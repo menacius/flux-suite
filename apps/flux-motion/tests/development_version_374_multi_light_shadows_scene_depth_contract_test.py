@@ -67,8 +67,8 @@ for index in range(4):
         assert f"{prefix}{index}" in shader
 assert "float sourceRadius = max(sourceSize, 0.0) * 0.5;" in shader
 assert "shadow_light.shadow_softness.evaluate(title_time)" in lifecycle
-assert "for (int sampleIndex = 0; sampleIndex < 8; ++sampleIndex)" in shader
 assert "for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex)" in shader
+assert "for (int tapIndex = 0; tapIndex < tapCount; ++tapIndex)" in shader
 assert "float sourceSize, int falloffMode, float lightVisibility" in shader
 assert "clamp(lightVisibility, 0.0, 1.0)" in shader
 assert "float visibility = shadow_visibility(worldPosition);" not in shader

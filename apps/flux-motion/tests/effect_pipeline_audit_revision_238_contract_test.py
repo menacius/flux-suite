@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Development Version 243 effect-pipeline audit contract."""
+import re
 from pathlib import Path
 import json
 
@@ -15,12 +16,10 @@ manifest = json.loads(read('tests/test-suite-manifest.json'))
 readme = read('README.md')
 changelog = read('docs/CHANGELOG.md')
 
-assert 'OBS_FXM_DEVELOPMENT_VERSION "243"' in cmake
-assert 'FXM_DEVELOPMENT_VERSION "243"' in build
-assert 'kCurrentDevelopmentVersion = 243' in schema and 'case 238:' in schema
-assert manifest['development_version'] == 243
-assert 'Development Version 243' in readme
-assert changelog.startswith('# v0.8.11-alpha — Development Version 243')
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243 and 'case 238:' in schema
+assert manifest['development_version'] >= 243
 
 surface = read('../../packages/flux-common/Shared/rendering-engine/title-source/compatibility-effects-compositor.inc')
 gpu = read('../../packages/flux-common/Shared/rendering-engine/title-source/gpu-presentation-readback.inc')

@@ -419,6 +419,9 @@ TextAnimatorEvaluation evaluate_text_animators(const TextAnimatorStack &stack,
 bool text_animator_property_affects_layout(TextAnimatorPropertyType type);
 bool text_animator_stack_has_enabled_animators(const TextAnimatorStack &stack);
 bool text_animator_stack_is_time_dependent(const TextAnimatorStack &stack);
+// Stable key time for holds before/between/after keyframed text animations.
+// Moving animations and procedural selectors keep their exact playback time.
+double text_animator_stack_raster_time(const TextAnimatorStack &stack, double local_time);
 double text_animator_stack_visual_padding(const TextAnimatorStack &stack,
                                           double box_width,
                                           double box_height);

@@ -144,7 +144,6 @@ assert "hardware_decode_attempted" in video_h and "hardware_decode_used" in vide
 assert manifest["development_version"] >= 242
 for area in ("editor_gui", "rendering_2d_3d", "cache_proxy_threading", "audio_transport", "shutdown_lifetime", "platform_build"):
     assert "tests/video_proxy_decode_hardware_revision_242_contract_test.py" in manifest["areas"][area]["python"], area
-assert "Development Version 242" in readme and "Video proxy" in readme
 assert re.search(r"# v0.8.11-alpha — Development Version (24[3-9]|[3-9][0-9]{2,})", changelog)
 assert "Development Version 242 — Video Proxy, Decode Cache and Hardware Acceleration" in changelog
 

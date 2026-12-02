@@ -31,6 +31,8 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QTransform>
+#include <QElapsedTimer>
+#include <deque>
 #include <QMatrix4x4>
 #include <QVector3D>
 #include <QHash>
@@ -247,6 +249,7 @@ signals:
     void color_picker_previewed(const QColor &color);
     void color_picked(const QColor &color, bool foreground);
     void external_image_layer_requested(const QString &image_path, const QPointF &canvas_pt);
+    void external_file_import_requested(const QString &path, const QPointF &canvas_pt);
     void external_text_layer_requested(const QString &text, const QPointF &canvas_pt);
     void asset_layer_requested(const QString &asset_id, const QPointF &canvas_pt);
     void edit_asset_requested(const QString &asset_id);
@@ -750,6 +753,9 @@ private:
     int diagnostics_repeated_prepared_playhead_count_ = 0;
     QElapsedTimer diagnostics_repeated_playhead_clock_;
     int live_fps_frame_count_ = 0;
+    /* Present times of the last second of playback, for a steady FPS readout. */
+    QElapsedTimer live_fps_clock_;
+    std::deque<qint64> live_present_times_ns_;
     double measured_live_fps_ = 0.0;
     QHash<QString, QImage> editor_quality_cache_;
     bool safe_guides_visible_ = false;

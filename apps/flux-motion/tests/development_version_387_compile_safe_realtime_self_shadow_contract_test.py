@@ -58,9 +58,10 @@ assert "float3 texelDirection = point_shadow_face_direction(" in sample_helper
 assert "float receiverDepth = point_shadow_receiver_depth_for_ray(" in sample_helper
 
 visibility = point[point.index("float point_shadow_visibility("):]
-assert visibility.count("point_shadow_point_sample_depths(") == 5
-assert visibility.count("step(sampleDepths.x + bias, sampleDepths.y)") == 3
-assert "step(centerDepths.x + bias, centerDepths.y)" in visibility
+# The filtered comparisons stay affordable to compile because their loops are
+# not unrolled.
+assert "[loop] for (int corner = 0; corner < 4; ++corner)" in point
+assert "[loop] for (int tapIndex = 0; tapIndex < tapCount; ++tapIndex)" in visibility
 
 # Real-time drag still rebuilds depth atlases; only the compile-explosive
 # visibility expansion was removed.

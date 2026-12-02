@@ -12,6 +12,7 @@
  */
 
 #include "cache-manager.h"
+#include "greek-caps.h"
 #include "asset-path-provider.h"
 #include "cache-frame-payload.h"
 #include "cache-tile-payload.h"
@@ -35,6 +36,8 @@
 #include "motion-blur-sampling.h"
 #include "title-gpu-text-renderer.h"
 #include "layer-transform-3d.h"
+#include "extrusion-mesh.h"
+#include "environment-map.h"
 #include "chart-renderer.h"
 #include "chart-data.h"
 #include "title-preferences.h"
@@ -54,11 +57,14 @@
 #include <graphics/vec3.h>
 #include <graphics/vec4.h>
 #include <graphics/matrix4.h>
-#include <graphics/image-file.h>
 #include <util/threading.h>
+#include <util/profiler.hpp>
 
 #include <cairo/cairo.h>
 #include <pango/pangocairo.h>
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
 #include <QSize>
@@ -70,6 +76,7 @@
 #include <QPainter>
 #include <QBrush>
 #include <QPainterPath>
+#include <QPainterPathStroker>
 #include <QtGlobal>
 #include <QFont>
 #include <QRawFont>
@@ -161,10 +168,19 @@ static gs_texrender_t *fxm_create_motion_blur_accumulation_target()
 static bool alias_global_gpu_frame_locked(
     const std::string &cache_key, const std::string &canonical_cache_key);
 
+static SceneMaskControlsOpener g_scene_mask_controls_opener = nullptr;
+
+void title_source_set_scene_mask_controls_opener(
+    SceneMaskControlsOpener opener)
+{
+    g_scene_mask_controls_opener = opener;
+}
+
 
 /* Ordered implementation modules. Keep this list in source order. The shared
  * session implementation includes the explicit extent/time render contract. */
 #include "title-source/source-runtime.inc"
+#include "title-source/source-cue-control.inc"
 #include "title-source/scene-masks-properties.inc"
 #include "title-source/layer-evaluation-layout.inc"
 #include "title-source/compatibility-text-rendering.inc"

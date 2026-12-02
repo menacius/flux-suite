@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -45,7 +46,7 @@ assert "|runtime-input=" in mask_graph
 
 assert "layer_is_editor_visible" in canvas_geometry
 assert "StingerSwitchMode::ManualSceneAnimation" in canvas_geometry
-assert 'OBS_FXM_DEVELOPMENT_VERSION "243"' in cmake
-assert 'FXM_DEVELOPMENT_VERSION "243"' in build_info
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
 
 print("Shape-like Stinger Scene A/B layer contract passed")

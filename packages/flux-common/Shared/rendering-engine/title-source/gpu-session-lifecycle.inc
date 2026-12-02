@@ -1054,8 +1054,10 @@ static gs_texture_t *render_gpu_group_graph_texture(
         } else if (child.type == LayerType::Adjustment) {
             gs_texture_t *coverage = render_gpu_adjustment_coverage(
                 session, title, child, title_time);
+            gs_texture_t *motion_adjusted = apply_gpu_adjustment_motion_blur(
+                session, child, title_time, frame);
             gs_texture_t *adjusted = apply_gpu_layer_effect_stack(
-                session, child, child_time, frame, session->width,
+                session, child, child_time, motion_adjusted, session->width,
                 session->height, nullptr, false, frame, true);
             gs_texrender_t *next = current_ping ? pong : ping;
             gs_texture_t *mixed = coverage && adjusted
@@ -1911,7 +1913,9 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         const QRectF padded_local_surface(
             entry.origin.x() * box_sx, entry.origin.y() * box_sy,
             entry.logical_width * box_sx, entry.logical_height * box_sy);
+        /* The walls of a solid can be on screen while its front plane is not. */
         if (!layer_has_free_transform_quad(*layer, local_time) &&
+            !fxm::transform3d::layer_has_extrusion(title, *layer, title_time) &&
             !fxm::transform3d::projected_local_bounds(
                 title, *layer, title_time, padded_local_surface,
                 prepared.projected_bounds, nullptr,
@@ -2313,6 +2317,10 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         double opacity = 1.0;
         bool conservative_alpha = false;
         bool subdivide_close_point_projection = false;
+        /* Set for the walls of a solid; origin and axes are then the layer
+         * basis and the mesh is in layer units. */
+        gs_vertbuffer_t *walls = nullptr;
+        QVector3D axis_w;
     };
     const bool point_shadow = shadow_light.type == TitleLightType::Point;
     std::vector<ShadowCaster> casters;
@@ -2361,12 +2369,41 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         const float x1 = x0 + static_cast<float>(sx * entry.logical_width);
         const float y1 = y0 + static_cast<float>(sy * entry.logical_height);
         const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(
-            title, *layer, title_time);
+            title, *layer,
+            gpu_layer_transform_time(title, *layer, title_time));
         const QVector3D p00 = world.map(QVector3D(x0, y0, 0.0f));
         const QVector3D p10 = world.map(QVector3D(x1, y0, 0.0f));
         const QVector3D p01 = world.map(QVector3D(x0, y1, 0.0f));
         const QVector3D p11 = world.map(QVector3D(x1, y1, 0.0f));
         scene_world_quads.push_back({p00, p10, p11, p01});
+        /* An extruded layer casts with its whole volume: front face, back face
+         * and walls. */
+        QVector3D back_offset;
+        double solid_depth = 0.0;
+        const double transform_time =
+            gpu_layer_transform_time(title, *layer, title_time);
+        if (!layer_has_free_transform_quad(*layer, local_time) &&
+            fxm::transform3d::layer_has_extrusion(
+                title, *layer, transform_time) &&
+            (layer->type == LayerType::Shape || entry.solid_text)) {
+            solid_depth = layer->geometry_extrusion_depth.evaluate(local_time);
+            back_offset = world.mapVector(QVector3D(
+                0.0f, 0.0f, static_cast<float>(solid_depth)));
+            const std::array<QVector3D, 4> back {
+                p00 + back_offset, p10 + back_offset,
+                p11 + back_offset, p01 + back_offset};
+            scene_world_quads.push_back(back);
+            for (const QVector3D &point : back) {
+                scene_world_points.push_back(point);
+                if (!point_shadow) {
+                    const QVector3D relative = point - light_position;
+                    light_space_points.push_back(QVector3D(
+                        QVector3D::dotProduct(relative, light_right),
+                        QVector3D::dotProduct(relative, light_up),
+                        -QVector3D::dotProduct(relative, forward)));
+                }
+            }
+        }
         if (casts_shadow) {
             const bool text_like_caster =
                 layer->type == LayerType::Text ||
@@ -2399,6 +2436,26 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
             casters.push_back({layer, &entry, p00, caster_axis_u, caster_axis_v,
                                opacity, text_like_caster,
                                subdivide_close_point_projection});
+            if (solid_depth > 0.0) {
+                ShadowCaster back_face = casters.back();
+                back_face.origin += back_offset;
+                casters.push_back(back_face);
+                if (ensure_gpu_extrusion_mesh(
+                        session, entry, *layer, entry.origin,
+                        entry.logical_width, entry.logical_height, sx, sy,
+                        solid_depth, local_time)) {
+                    ShadowCaster walls;
+                    walls.layer = layer;
+                    walls.entry = &entry;
+                    walls.origin = world.map(QVector3D(0.0f, 0.0f, 0.0f));
+                    walls.axis_u = world.mapVector(QVector3D(1.0f, 0.0f, 0.0f));
+                    walls.axis_v = world.mapVector(QVector3D(0.0f, 1.0f, 0.0f));
+                    walls.axis_w = world.mapVector(QVector3D(0.0f, 0.0f, 1.0f));
+                    walls.opacity = opacity;
+                    walls.walls = entry.extrusion_mesh;
+                    casters.push_back(walls);
+                }
+            }
         }
         for (const QVector3D &point : {p00, p10, p01, p11}) {
             scene_world_points.push_back(point);
@@ -2529,8 +2586,14 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         ? std::min(0.5, std::clamp(
               static_cast<double>(session->preview_quality_scale), 0.25, 1.0))
         : 1.0;
+    /* One Point atlas at 2048 px faces already takes about 200 MiB. With
+     * several shadowing Point lights, cap faces at 1024 px (about 50 MiB each)
+     * so the total does not grow past that single-light cost. */
+    const uint32_t point_face_limit =
+        session->point_shadow_light_count > 1u ? 1024u : 2048u;
     const uint32_t full_quality_face_size = point_shadow
-        ? std::max<uint32_t>(256u, authored_shadow_map_size / 2u)
+        ? std::clamp<uint32_t>(authored_shadow_map_size / 2u, 256u,
+                               point_face_limit)
         : authored_shadow_map_size;
     const uint32_t map_size = std::max<uint32_t>(
         256u, static_cast<uint32_t>(std::lround(
@@ -2590,6 +2653,10 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         session->shadow_effect, "planeAxisU");
     gs_eparam_t *plane_axis_v = fxm_effect_param(
         session->shadow_effect, "planeAxisV");
+    gs_eparam_t *plane_axis_w = fxm_effect_param(
+        session->shadow_effect, "planeAxisW");
+    gs_eparam_t *mesh_shadow_param = fxm_effect_param(
+        session->shadow_effect, "meshShadow");
     gs_eparam_t *opacity_param = fxm_effect_param(
         session->shadow_effect, "opacity");
     gs_eparam_t *alpha_cutoff = fxm_effect_param(
@@ -2629,7 +2696,8 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         !point_far_param || !shadow_kind_param || !shadow_right_param ||
         !shadow_up_param || !shadow_forward_param ||
         !shadow_projection_center_param || !shadow_projection_span_param ||
-        !shadow_near_param || !shadow_far_param) {
+        !shadow_near_param || !shadow_far_param || !plane_axis_w ||
+        !mesh_shadow_param) {
         log_shadow_failure(QStringLiteral("shadow-effect-parameters"));
         return false;
     }
@@ -2685,29 +2753,38 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
     gs_enable_blending(false);
     gs_enable_color(true, true, true, true);
     gs_set_cull_mode(GS_NEITHER);
-    gs_effect_set_float(alpha_cutoff, 0.0039215686f);
-    gs_effect_set_int(point_shadow_param, point_shadow ? 1 : 0);
     auto set_vec3 = [](gs_eparam_t *destination, const QVector3D &value) {
         struct vec3 v;
         vec3_set(&v, value.x(), value.y(), value.z());
         gs_effect_set_vec3(destination, &v);
     };
-    set_vec3(point_position_param, light_position);
-    set_vec3(shadow_right_param, light_right);
-    set_vec3(shadow_up_param, light_up);
-    set_vec3(shadow_forward_param, forward);
-    struct vec2 writer_projection_center;
-    vec2_set(&writer_projection_center, projection_center_x, projection_center_y);
-    gs_effect_set_vec2(shadow_projection_center_param,
-                       &writer_projection_center);
-    struct vec2 writer_projection_span;
-    vec2_set(&writer_projection_span, projection_span_x, projection_span_y);
-    gs_effect_set_vec2(shadow_projection_span_param, &writer_projection_span);
-    gs_effect_set_int(shadow_kind_param,
-        point_shadow ? 2 : (shadow_light.type == TitleLightType::Parallel ? 3 : 1));
-    gs_effect_set_float(shadow_near_param, near_plane);
-    gs_effect_set_float(shadow_far_param, far_plane);
-    gs_effect_set_float(point_far_param, far_plane);
+    /* libobs clears effect parameters after every pass, so each caster needs
+     * the complete set again. */
+    struct matrix4 caster_view_projection;
+    matrix4_identity(&caster_view_projection);
+    int caster_face = 0;
+    auto set_shared_caster_params = [&]() {
+        gs_effect_set_matrix4(matrix, &caster_view_projection);
+        gs_effect_set_int(point_face_param, caster_face);
+        gs_effect_set_float(alpha_cutoff, 0.0039215686f);
+        gs_effect_set_int(point_shadow_param, point_shadow ? 1 : 0);
+        set_vec3(point_position_param, light_position);
+        set_vec3(shadow_right_param, light_right);
+        set_vec3(shadow_up_param, light_up);
+        set_vec3(shadow_forward_param, forward);
+        struct vec2 writer_projection_center;
+        vec2_set(&writer_projection_center, projection_center_x, projection_center_y);
+        gs_effect_set_vec2(shadow_projection_center_param,
+                           &writer_projection_center);
+        struct vec2 writer_projection_span;
+        vec2_set(&writer_projection_span, projection_span_x, projection_span_y);
+        gs_effect_set_vec2(shadow_projection_span_param, &writer_projection_span);
+        gs_effect_set_int(shadow_kind_param,
+            point_shadow ? 2 : (shadow_light.type == TitleLightType::Parallel ? 3 : 1));
+        gs_effect_set_float(shadow_near_param, near_plane);
+        gs_effect_set_float(shadow_far_param, far_plane);
+        gs_effect_set_float(point_far_param, far_plane);
+    };
     gs_matrix_push();
     gs_matrix_identity();
     bool drew = false;
@@ -2725,10 +2802,13 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         for (const ShadowCaster &caster : casters) {
             if (!caster.entry || !caster.entry->texture)
                 continue;
+            set_shared_caster_params();
             gs_effect_set_texture(image, caster.entry->texture);
             set_vec3(plane_origin, caster.origin);
             set_vec3(plane_axis_u, caster.axis_u);
             set_vec3(plane_axis_v, caster.axis_v);
+            set_vec3(plane_axis_w, caster.axis_w);
+            gs_effect_set_int(mesh_shadow_param, caster.walls ? 1 : 0);
             gs_effect_set_float(opacity_param,
                                 static_cast<float>(caster.opacity));
             gs_effect_set_int(conservative_alpha,
@@ -2739,7 +2819,11 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
                 1.0f / static_cast<float>(std::max(1u, caster.entry->height)));
             gs_effect_set_vec2(source_texel_size, &texel_size);
             while (gs_effect_loop(session->shadow_effect, "Draw")) {
-                if (caster.subdivide_close_point_projection &&
+                if (caster.walls) {
+                    gs_load_vertexbuffer(caster.walls);
+                    gs_draw(GS_TRIS, 0, 0);
+                    gs_load_vertexbuffer(nullptr);
+                } else if (caster.subdivide_close_point_projection &&
                     session->close_point_text_shadow_grid) {
                     gs_load_vertexbuffer(
                         session->close_point_text_shadow_grid);
@@ -2764,7 +2848,7 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
             {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f},
             {0.0f, -1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}}};
         for (std::size_t face = 0; face < face_directions.size(); ++face) {
-            gs_effect_set_int(point_face_param, static_cast<int>(face));
+            caster_face = static_cast<int>(face);
             gs_set_viewport(static_cast<int>((face % 3u) * map_size),
                             static_cast<int>((face / 3u) * map_size),
                             static_cast<int>(map_size),
@@ -2777,9 +2861,7 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
                 light_projection * face_view;
             session->shadow_point_face_view_projections[shadow_slot][face] =
                 face_view_projection;
-            const struct matrix4 face_matrix_gs = qmatrix4x4_to_gs(
-                face_view_projection);
-            gs_effect_set_matrix4(matrix, &face_matrix_gs);
+            caster_view_projection = qmatrix4x4_to_gs(face_view_projection);
             draw_casters();
         }
     } else {
@@ -2793,9 +2875,8 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         gs_set_viewport(0, 0,
                         static_cast<int>(session->shadow_map_width[shadow_slot]),
                         static_cast<int>(session->shadow_map_height[shadow_slot]));
-        const struct matrix4 shadow_matrix = qmatrix4x4_to_gs(
+        caster_view_projection = qmatrix4x4_to_gs(
             session->shadow_view_projections[shadow_slot]);
-        gs_effect_set_matrix4(matrix, &shadow_matrix);
         draw_casters();
     }
     gs_matrix_pop();
@@ -2873,6 +2954,14 @@ static bool render_gpu_shadow_maps(TitleGpuRenderSession *session,
     if (!title.lighting_enabled)
         return false;
 
+    session->point_shadow_light_count = static_cast<uint32_t>(std::count_if(
+        title.layers.begin(), title.layers.end(), [&](const auto &candidate) {
+            return candidate && candidate->type == LayerType::Light &&
+                candidate->light.enabled && candidate->light.casts_shadows &&
+                candidate->light.type == TitleLightType::Point &&
+                gpu_layer_chain_visible(title, *candidate, title_time);
+        }));
+
     std::size_t light_slot = 0;
     bool rendered_any = false;
     auto append_light = [&](const TitleLight &light) {
@@ -2894,10 +2983,9 @@ static bool render_gpu_shadow_maps(TitleGpuRenderSession *session,
      * enabled non-shadow lights do, preserving 1:1 map/light alignment. */
     for (const auto &light_layer : title.layers) {
         if (!light_layer || light_layer->type != LayerType::Light ||
-            !light_layer->visible)
+            !gpu_layer_chain_visible(title, *light_layer, title_time))
             continue;
         TitleLight evaluated = light_layer->light;
-        evaluated.enabled = evaluated.enabled && light_layer->visible;
         evaluated.id = light_layer->id;
         evaluated.name = light_layer->name;
         const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(

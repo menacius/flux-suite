@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,7 +32,7 @@ def main() -> None:
 
     if not any(v in build for v in [f'FXM_DEVELOPMENT_VERSION "{v}"' for v in range(250, 300)]):
         raise AssertionError("missing build development version 250/251")
-    if not any(f'OBS_FXM_DEVELOPMENT_VERSION "{v}"' in cmake for v in range(250, 300)):
+    if not int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 250:
         raise AssertionError("missing cmake development version >=250")
 
     require(live, 'QGroupBox(QStringLiteral("Live Properties")', "single live properties panel")

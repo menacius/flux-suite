@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Development Version 224 end-to-end built-in effects pipeline contract."""
+import re
 from pathlib import Path
 import json
 
@@ -21,10 +22,10 @@ registry = read("src/rendering/title-effect-registry.cpp")
 loader = read("src/core/title-data.cpp")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 
-assert 'OBS_FXM_DEVELOPMENT_VERSION "243"' in cmake
-assert 'FXM_DEVELOPMENT_VERSION "243"' in build
-assert 'kCurrentDevelopmentVersion = 243' in schema and 'case 224:' in schema and 'case 225:' in schema
-assert manifest["development_version"] == 243
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243 and 'case 224:' in schema and 'case 225:' in schema
+assert manifest["development_version"] >= 243
 
 # The repaired 222/223 effects must use the actual auxiliary Gaussian output.
 for effect in ("Sharpen", "UnsharpMask", "HighPass", "Clarity", "BilateralSharpen", "Glare", "Halation"):

@@ -199,13 +199,17 @@ static inline QIcon fxm_tinted_svg_icon(const QString &icon_path,
     if (!renderer.isValid())
         return QIcon(icon_path);
 
+    /* Many glyphs are narrower or wider than tall; never stretch them. */
+    renderer.setAspectRatioMode(Qt::KeepAspectRatio);
+
     QIcon icon;
-    const int sizes[] = {16, 20, 24, 32};
+    const int sizes[] = {16, 20, 24, 28, 32, 36, 40, 48, 64};
     for (int size : sizes) {
         QPixmap pixmap(size, size);
         pixmap.fill(Qt::transparent);
         QPainter painter(&pixmap);
-        renderer.render(&painter);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        renderer.render(&painter, QRectF(0, 0, size, size));
         painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
         painter.fillRect(pixmap.rect(), color);
         icon.addPixmap(pixmap);

@@ -45,7 +45,7 @@ constexpr int kCacheTileSize = fxm::cache_tile_payload::kTileSize;
  * visual cache identity and prevents stale prerenders from surviving renderer
  * fixes. */
 constexpr const char *kGpuRendererCacheAbi =
-    "gpu-renderer-v31-lens-flare-dx11-keyword-fix-v32-asset-layers-v33-effects-cleanup-4-color-gradient-v34-linux-alpha8-text-temporal-frame-alias-v35-layer-space-effects-stack-v36-text-transition-ink-gutter-shared-blur-v37-live-cue-transition-persistence-v38-camera-timeline-animation-static-compatible-v39-parent-bind-matrix-3d-pipeline-completion-v41-procedural-noise-schema3-detail-core-v43-obs-effect-entrypoint-fix-v44-source-aware-effects-v48-3d-lighting-materials-v49-legacy-slice-retired-transactional-presentation-v50-negative-rotation-target-reset-v51-single-3d-exact-publication-v52-light-control-no-artwork-v53-axis-space-double-sided-v54-per-light-source-size-shadows-scene-depth-v55-complete-3d-point-shadows-v56-matrix-exact-rgb24-point-shadows-v57-float32-receiver-plane-point-shadows-v58-shared-point-cube-projection-v59-distance-stable-point-shadows-v60-pcss-contact-hardening-v61-shadow-runtime-recovery-v62-stable-multiscale-poisson-shadows-v63-restored-3d-shadow-visibility-v64-signed-point-shadow-clip-depth-v65-realtime-receiver-matched-point-pcf-v66-compile-safe-receiver-matched-point-pcf-v67-async-shader-compile-progress-v68-conservative-text-shadow-alpha-min-source-size-v69-explicit-planar-basis-text-footprint-v70-close-point-text-shadow-projection-grid-v71-native-chart-layer";
+    "gpu-renderer-v31-lens-flare-dx11-keyword-fix-v32-asset-layers-v33-effects-cleanup-4-color-gradient-v34-linux-alpha8-text-temporal-frame-alias-v35-layer-space-effects-stack-v36-text-transition-ink-gutter-shared-blur-v37-live-cue-transition-persistence-v38-camera-timeline-animation-static-compatible-v39-parent-bind-matrix-3d-pipeline-completion-v41-procedural-noise-schema3-detail-core-v43-obs-effect-entrypoint-fix-v44-source-aware-effects-v48-3d-lighting-materials-v49-legacy-slice-retired-transactional-presentation-v50-negative-rotation-target-reset-v51-single-3d-exact-publication-v52-light-control-no-artwork-v53-axis-space-double-sided-v54-per-light-source-size-shadows-scene-depth-v55-complete-3d-point-shadows-v56-matrix-exact-rgb24-point-shadows-v57-float32-receiver-plane-point-shadows-v58-shared-point-cube-projection-v59-distance-stable-point-shadows-v60-pcss-contact-hardening-v61-shadow-runtime-recovery-v62-stable-multiscale-poisson-shadows-v63-restored-3d-shadow-visibility-v64-signed-point-shadow-clip-depth-v65-realtime-receiver-matched-point-pcf-v66-compile-safe-receiver-matched-point-pcf-v67-async-shader-compile-progress-v68-conservative-text-shadow-alpha-min-source-size-v69-explicit-planar-basis-text-footprint-v70-close-point-text-shadow-projection-grid-v71-native-chart-layer-v72-light-timing-asset-clock-point-shadow-budget-v73-filtered-shadow-penumbra-v74-shape-extrusion-v75-text-extrusion-v76-solid-shadows-v77-per-range-all-caps";
 
 static bool gpu_ram_frame_contains(const CacheFrameKey &key)
 {
@@ -281,10 +281,8 @@ static quint64 available_system_memory_bytes()
 DiskFrameCache::DiskFrameCache(QObject *parent) : QObject(parent)
 {
     cache_dir_ = TitlePreferences::cache_disk_location();
+    cache_dir_snapshot_ = cache_dir_;
     QDir().mkpath(cache_dir_);
-    rebuildIndex();
-    bytes_used_ = scanBytesUsed();
-    publishBytesUsedLocked();
     const QFileInfo active_info(cache_dir_);
     QDir cache_parent(active_info.absolutePath());
     const QString obsolete_pattern =
@@ -293,9 +291,13 @@ DiskFrameCache::DiskFrameCache(QObject *parent) : QObject(parent)
              QStringList() << obsolete_pattern,
              QDir::Dirs | QDir::NoDotAndDotDot))
         cleanup_queue_.push_back(obsolete.absoluteFilePath());
+    /* A cache can contain many thousands of frame/tile files. Validating its
+     * manifest synchronously here blocked creation of the first Flux source —
+     * and therefore OBS scene-collection startup — for several seconds. The
+     * owned disk worker restores the index before consuming queued writes;
+     * realtime readers simply report a cache miss until it is ready. */
+    writer_active_ = true;
     writer_thread_ = std::thread(&DiskFrameCache::writerLoop, this);
-    if (!cleanup_queue_.empty())
-        writer_cv_.notify_one();
 }
 
 DiskFrameCache::~DiskFrameCache()
@@ -434,6 +436,20 @@ void DiskFrameCache::cancelQueuedWrites()
 
 void DiskFrameCache::writerLoop()
 {
+    {
+        QMutexLocker cache_lock(&mutex_);
+        rebuildIndex();
+        bytes_used_ = scanBytesUsed();
+        publishBytesUsedLocked();
+    }
+    index_ready_.store(true, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(writer_mutex_);
+        writer_active_ = false;
+        if (writer_queue_.empty() && cleanup_queue_.empty())
+            writer_idle_cv_.notify_all();
+    }
+
     for (;;) {
         WriteJob job;
         QString cleanup_dir;
@@ -503,6 +519,8 @@ QString DiskFrameCache::pathForTileDigest(const QByteArray &digest) const
 
 bool DiskFrameCache::contains(const CacheFrameKey &key) const
 {
+    if (!index_ready_.load(std::memory_order_acquire))
+        return false;
     /* Membership has its own short-lived read lock. Disk compression, manifest
      * writes and tile I/O continue under mutex_, but realtime/UI callers never
      * wait behind those operations merely to ask whether a key exists. */
@@ -663,6 +681,8 @@ bool DiskFrameCache::readTileLocked(const TileRef &ref, QImage &image) const
 
 bool DiskFrameCache::get(const CacheFrameKey &key, QImage &image) const
 {
+    if (!index_ready_.load(std::memory_order_acquire))
+        return false;
     QMutexLocker lock(&mutex_);
     if (!indexed_keys_.contains(key.toString()))
         return false;
@@ -972,6 +992,8 @@ bool DiskFrameCache::aliasLocked(
 
 QVector<CacheFrameKey> DiskFrameCache::keysForTitle(const QString &title_id) const
 {
+    if (!index_ready_.load(std::memory_order_acquire))
+        return {};
     QMutexLocker lock(&mutex_);
     QVector<CacheFrameKey> keys;
     keys.reserve(indexed_keys_.size());
@@ -1073,10 +1095,16 @@ void DiskFrameCache::setCacheDirectory(const QString &path)
     if (clean.isEmpty() || clean == cache_dir_)
         return;
     cache_dir_ = clean;
+    {
+        QWriteLocker location_lock(&location_mutex_);
+        cache_dir_snapshot_ = clean;
+    }
     QDir().mkpath(cache_dir_);
+    index_ready_.store(false, std::memory_order_release);
     rebuildIndex();
     bytes_used_ = scanBytesUsed();
     publishBytesUsedLocked();
+    index_ready_.store(true, std::memory_order_release);
     FXM_LOG_INFO("DiskCache", QStringLiteral(
         "Set disk cache directory=%1 indexedFrames=%2 bytes=%3")
         .arg(cache_dir_)
@@ -1086,8 +1114,8 @@ void DiskFrameCache::setCacheDirectory(const QString &path)
 
 QString DiskFrameCache::cacheDirectory() const
 {
-    QMutexLocker lock(&mutex_);
-    return cache_dir_;
+    QReadLocker lock(&location_mutex_);
+    return cache_dir_snapshot_;
 }
 
 quint64 DiskFrameCache::bytesUsed() const

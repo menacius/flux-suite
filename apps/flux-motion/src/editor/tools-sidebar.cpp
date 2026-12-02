@@ -15,6 +15,7 @@
 
 using fxm::editor::tool_icons::cursor_tool_icon;
 using fxm::editor::tool_icons::direct_selection_tool_icon;
+using fxm::editor::tool_icons::free_transform_tool_icon;
 using fxm::editor::tool_icons::gradient_tool_icon;
 using fxm::editor::tool_icons::pen_tool_icon;
 using fxm::editor::tool_icons::shape_display_name;
@@ -295,7 +296,7 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
                                          fxm_tr("OBSTitles.SelectionToolTooltip") + QStringLiteral(" (V)"));
     direct_selection_button_ = make_tool_button(fxm_tr("OBSTitles.DirectSelectionTool"), direct_selection_tool_icon(),
                                                 fxm_tr("OBSTitles.DirectSelectionToolTooltip") + QStringLiteral(" (A)"));
-    free_transform_button_ = make_tool_button(fxm_tr("OBSTitles.FreeTransformTool"), cursor_tool_icon(),
+    free_transform_button_ = make_tool_button(fxm_tr("OBSTitles.FreeTransformTool"), free_transform_tool_icon(),
                                               fxm_tr("OBSTitles.FreeTransformToolTooltip") + QStringLiteral(" (E)"));
     shape_button_ = make_tool_button(fxm_tr("OBSTitles.ShapeTool"), shape_tool_icon(selected_shape_),
                                      fxm_tr("OBSTitles.ShapeToolTooltip") + QStringLiteral(" (M)"));
@@ -315,7 +316,7 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
     selection_action->setChecked(true);
     auto *direct_selection_action = new QAction(direct_selection_tool_icon(), fxm_tr("OBSTitles.DirectSelectionTool"), this);
     direct_selection_action->setCheckable(true);
-    auto *free_transform_action = new QAction(cursor_tool_icon(), fxm_tr("OBSTitles.FreeTransformTool"), this);
+    auto *free_transform_action = new QAction(free_transform_tool_icon(), fxm_tr("OBSTitles.FreeTransformTool"), this);
     free_transform_action->setCheckable(true);
     auto *shape_action = new QAction(shape_tool_icon(selected_shape_), fxm_tr("OBSTitles.ShapeTool"), this);
     shape_action->setCheckable(true);

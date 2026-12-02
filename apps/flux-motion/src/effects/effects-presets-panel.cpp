@@ -304,7 +304,7 @@ void EffectsPresetsPanel::reload()
                 item = parent
                     ? new QTreeWidgetItem(parent, QStringList(category_display_name(segment, key)))
                     : new QTreeWidgetItem(tree_, QStringList(category_display_name(segment, key)));
-                item->setIcon(0, style()->standardIcon(QStyle::SP_DirIcon));
+                item->setIcon(0, fxm_icon("folder.svg"));
                 item->setData(0, kCategoryPathRole, key);
                 item->setFlags((item->flags() | Qt::ItemIsEnabled | Qt::ItemIsSelectable) &
                                ~Qt::ItemIsDragEnabled);

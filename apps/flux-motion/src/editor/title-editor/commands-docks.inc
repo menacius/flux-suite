@@ -74,21 +74,10 @@
     root->addWidget(toolbar_);
 
     /* ── Title name label bar ── */
-    const QPalette editor_pal = qApp->palette();
-    const QColor editor_window = editor_pal.color(QPalette::Window);
-    const QColor editor_base = editor_pal.color(QPalette::Base);
-    const QColor editor_text = editor_pal.color(QPalette::WindowText);
-    const QColor editor_field_text = editor_pal.color(QPalette::Text);
-    const QColor editor_button = editor_pal.color(QPalette::Button);
-    const QColor editor_button_text = editor_pal.color(QPalette::ButtonText);
-    const QColor editor_border = editor_pal.color(QPalette::Mid);
-    const QColor editor_highlight = editor_pal.color(QPalette::Highlight);
-    const QColor editor_hover = editor_button.lightness() < 128 ? editor_button.lighter(125) : editor_button.darker(108);
 
     auto *title_bar = new QWidget(this);
-    title_bar->setStyleSheet(QStringLiteral("background:%1;color:%2;")
-                                 .arg(editor_window.name(QColor::HexRgb),
-                                      editor_text.name(QColor::HexRgb)));
+    title_bar->setAttribute(Qt::WA_StyledBackground, true);
+    title_bar->setProperty("fxmBar", QStringLiteral("top"));
     auto *title_bar_layout = new QHBoxLayout(title_bar);
     title_bar_layout->setContentsMargins(0, 3, 0, 3);
     title_bar_layout->setSpacing(6);
@@ -105,18 +94,12 @@
     tf.setPointSize(tf.pointSize() + 1);
     tf.setBold(true);
     title_lbl_->setFont(tf);
-    title_lbl_->setStyleSheet(QStringLiteral("color:%1;").arg(editor_text.name(QColor::HexRgb)));
     title_lbl_->setToolTip(fxm_tr("OBSTitles.DoubleClickRename"));
     title_bar_layout->addWidget(title_lbl_, 0, Qt::AlignVCenter);
     title_name_edit_ = new QLineEdit(title_bar);
     title_name_edit_->setAlignment(Qt::AlignCenter);
     title_name_edit_->setFont(tf);
     title_name_edit_->setMinimumWidth(180);
-    title_name_edit_->setStyleSheet(QStringLiteral(
-        "QLineEdit{color:%1;background:%2;border:1px solid %3;border-radius:3px;padding:1px 6px;}")
-        .arg(editor_field_text.name(QColor::HexRgb),
-             editor_base.name(QColor::HexRgb),
-             editor_highlight.name(QColor::HexRgb)));
     title_name_edit_->hide();
     connect(title_name_edit_, &QLineEdit::returnPressed, this, [this]() {
         commit_title_name_edit(true);
@@ -134,9 +117,6 @@
     title_props_->setMinimumWidth(240);
 
     auto *canvas_panel = new QWidget(upper_split);
-    canvas_panel->setStyleSheet(QStringLiteral("background:%1;color:%2;")
-                                    .arg(editor_window.name(QColor::HexRgb),
-                                         editor_text.name(QColor::HexRgb)));
     auto *canvas_layout = new QVBoxLayout(canvas_panel);
     canvas_layout->setContentsMargins(0, 0, 0, 0);
     canvas_layout->setSpacing(0);
@@ -160,25 +140,8 @@
 
     auto *canvas_zoom_bar = new QWidget(canvas_panel);
     canvas_zoom_bar->setFixedHeight(34);
-    canvas_zoom_bar->setStyleSheet(QStringLiteral(
-        "QWidget{background:%1;border-top:1px solid %2;color:%3;}"
-        "QPushButton,QToolButton{color:%4;background:%5;border:1px solid %2;border-radius:3px;padding:3px 8px;}"
-        "QPushButton:hover,QToolButton:hover{background:%6;}"
-        "QToolButton::menu-indicator{image:none;}"
-        "QSpinBox{color:%7;background:%8;border:1px solid %2;border-radius:3px;padding:2px 6px;}"
-        "QSpinBox::up-button,QSpinBox::down-button{width:0;border:none;}"
-        "QSlider::groove:horizontal{height:4px;background:%8;border-radius:2px;}"
-        "QSlider::handle:horizontal{width:12px;margin:-5px 0;background:%4;border-radius:6px;}"
-        "QSlider::sub-page:horizontal{background:%9;border-radius:2px;}")
-        .arg(editor_window.name(QColor::HexRgb),
-             editor_border.name(QColor::HexRgb),
-             editor_text.name(QColor::HexRgb),
-             editor_button_text.name(QColor::HexRgb),
-             editor_button.name(QColor::HexRgb),
-             editor_hover.name(QColor::HexRgb),
-             editor_field_text.name(QColor::HexRgb),
-             editor_base.name(QColor::HexRgb),
-             editor_highlight.name(QColor::HexRgb)));
+    canvas_zoom_bar->setAttribute(Qt::WA_StyledBackground, true);
+    canvas_zoom_bar->setProperty("fxmBar", QStringLiteral("bottom"));
     auto *canvas_zoom_layout = new QHBoxLayout(canvas_zoom_bar);
     canvas_zoom_layout->setContentsMargins(10, 0, 10, 0);
     canvas_zoom_layout->setSpacing(8);
@@ -205,11 +168,6 @@
     fit_canvas->setCheckable(true);
     fit_canvas->setChecked(canvas_->fit_zoom_active());
     fit_canvas->setPopupMode(QToolButton::DelayedPopup);
-    fit_canvas->setStyleSheet(QStringLiteral(
-        "QToolButton:checked {"
-        " background-color: palette(highlight); color: palette(highlighted-text);"
-        " border: 1px solid palette(highlight); border-radius: 3px; }"
-        "QToolButton::menu-indicator{image:none;width:0px;}"));
     auto *fit_canvas_menu = new QMenu(fit_canvas);
     auto add_canvas_zoom_action = [fit_canvas_menu](const QString &text, int percent) {
         QAction *action = fit_canvas_menu->addAction(text);
@@ -309,10 +267,6 @@
     auto *safe_guides = new QToolButton(canvas_zoom_bar);
     safe_guides->setDefaultAction(act_safe_guides_);
     safe_guides->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    safe_guides->setStyleSheet(QStringLiteral(
-        "QToolButton:checked {"
-        " background-color: palette(highlight); color: palette(highlighted-text);"
-        " border: 1px solid palette(highlight); border-radius: 3px; }"));
     canvas_zoom_layout->addWidget(safe_guides);
 
     auto *overlay_graphics = new QToolButton(canvas_zoom_bar);
@@ -323,10 +277,6 @@
     overlay_graphics->setChecked(canvas_->overlay_graphics_visible());
     overlay_graphics->setToolTip(fxm_tr("OBSTitles.OverlayGraphicsTooltip"));
     overlay_graphics->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    overlay_graphics->setStyleSheet(QStringLiteral(
-        "QToolButton#editorOverlayGraphicsButton:checked {"
-        " background-color: palette(highlight); color: palette(highlighted-text);"
-        " border: 1px solid palette(highlight); border-radius: 3px; }"));
     canvas_zoom_layout->addWidget(overlay_graphics);
     connect(overlay_graphics, &QToolButton::toggled, canvas_,
             &CanvasPreview::set_overlay_graphics_visible);
@@ -340,10 +290,6 @@
     adaptive_rendering->setToolTip(fxm_tr("OBSTitles.AdaptiveRenderingTooltip"));
     adaptive_rendering->setToolButtonStyle(Qt::ToolButtonIconOnly);
     adaptive_rendering->setPopupMode(QToolButton::DelayedPopup);
-    adaptive_rendering->setStyleSheet(QStringLiteral(
-        "QToolButton#editorAdaptiveRenderingButton:checked {"
-        " background-color: palette(highlight); color: palette(highlighted-text);"
-        " border: 1px solid palette(highlight); border-radius: 3px; }"));
 
     auto *adaptive_menu = new QMenu(adaptive_rendering);
     auto *adaptive_group = new QActionGroup(adaptive_menu);
@@ -388,26 +334,8 @@
     editor_3d_bar->setObjectName(QStringLiteral("editor3DToolbar"));
     editor_3d_bar->setFixedHeight(34);
     editor_3d_bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    editor_3d_bar->setStyleSheet(QStringLiteral(
-        "QWidget#editor3DToolbar{background:%1;border-bottom:1px solid %2;color:%3;}"
-        "QWidget#editor3DToolbar QLabel{background:transparent;border:none;color:%3;}"
-        "QWidget#editor3DToolbar QPushButton,QWidget#editor3DToolbar QToolButton{"
-        "color:%4;background:%5;border:1px solid %2;border-radius:3px;padding:3px 8px;}"
-        "QWidget#editor3DToolbar QPushButton:hover,QWidget#editor3DToolbar QToolButton:hover{background:%6;}"
-        "QComboBox{color:palette(text);background:palette(base);border:1px solid palette(mid);"
-        "border-radius:3px;padding:2px 6px;min-height:20px;}"
-        "QComboBox::drop-down{border:none;width:18px;}"
-        "QWidget#editor3DToolbar QToolButton:checked{"
-        "background:palette(highlight);color:palette(highlighted-text);"
-        "border-color:palette(highlight);}"
-        "QWidget#editor3DToolbar QToolButton:checked:hover{"
-        "background:palette(highlight);color:palette(highlighted-text);}")
-        .arg(editor_window.name(QColor::HexRgb),
-             editor_border.name(QColor::HexRgb),
-             editor_text.name(QColor::HexRgb),
-             editor_button_text.name(QColor::HexRgb),
-             editor_button.name(QColor::HexRgb),
-             editor_hover.name(QColor::HexRgb)));
+    editor_3d_bar->setAttribute(Qt::WA_StyledBackground, true);
+    editor_3d_bar->setProperty("fxmBar", QStringLiteral("top"));
     auto *editor_3d_layout = new QHBoxLayout(editor_3d_bar);
     editor_3d_layout->setContentsMargins(10, 0, 10, 0);
     editor_3d_layout->setSpacing(6);
@@ -650,9 +578,16 @@
         project_dock_->setMinimumWidth(230);
     }
 
+    auto *graphic_props_scroll = new QScrollArea(this);
+    graphic_props_scroll->setObjectName(QStringLiteral("FxmGraphicPropertiesDockScroll"));
+    graphic_props_scroll->setWidgetResizable(true);
+    graphic_props_scroll->setMinimumWidth(title_props_->minimumWidth());
+    graphic_props_scroll->setFrameShape(QFrame::NoFrame);
+    graphic_props_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    graphic_props_scroll->setWidget(title_props_);
     graphic_props_dock_ = create_editor_dock(QString::fromUtf8(kGraphicPropertiesDockObjectName),
                                              fxm_tr("OBSTitles.GraphicProperties"),
-                                             title_props_);
+                                             graphic_props_scroll);
     auto *three_d_scene_scroll = new QScrollArea(this);
     three_d_scene_scroll->setObjectName(QStringLiteral("Fxm3DSceneDockScroll"));
     three_d_scene_scroll->setWidgetResizable(true);
@@ -738,27 +673,8 @@
 
     auto *timeline_transport = new QWidget(timeline_editor);
     timeline_transport->setFixedHeight(34);
-    const QPalette timeline_pal = qApp->palette();
-    const QColor timeline_window = timeline_pal.color(QPalette::Window);
-    const QColor timeline_base = timeline_pal.color(QPalette::Base);
-    const QColor timeline_text = timeline_pal.color(QPalette::WindowText);
-    const QColor timeline_button = timeline_pal.color(QPalette::Button);
-    const QColor timeline_button_text = timeline_pal.color(QPalette::ButtonText);
-    const QColor timeline_border = timeline_pal.color(QPalette::Mid);
-    const QColor timeline_highlight = timeline_pal.color(QPalette::Highlight);
-    const QColor timeline_hover = timeline_button.lightness() < 128 ? timeline_button.lighter(125) : timeline_button.darker(108);
-    timeline_transport->setStyleSheet(QStringLiteral(
-        "QWidget{background:%1;border-bottom:1px solid %2;color:%3;}"
-        "QToolButton{color:%4;background:transparent;padding:3px 7px;border:none;}"
-        "QToolButton:hover{background:%5;border-radius:2px;}"
-        "QToolButton:checked{background:%6;color:%7;border-radius:2px;}")
-        .arg(timeline_window.name(QColor::HexRgb),
-             timeline_border.name(QColor::HexRgb),
-             timeline_text.name(QColor::HexRgb),
-             timeline_button_text.name(QColor::HexRgb),
-             timeline_hover.name(QColor::HexRgb),
-             timeline_highlight.name(QColor::HexRgb),
-             timeline_pal.color(QPalette::HighlightedText).name(QColor::HexRgb)));
+    timeline_transport->setAttribute(Qt::WA_StyledBackground, true);
+    timeline_transport->setProperty("fxmBar", QStringLiteral("top"));
     auto *transport_layout = new QHBoxLayout(timeline_transport);
     transport_layout->setContentsMargins(8, 0, 8, 0);
     transport_layout->setSpacing(2);
@@ -771,12 +687,9 @@
     };
     transport_layout->addStretch(1);
     time_lbl_ = new QLabel("0.000 s", timeline_transport);
-    time_lbl_->setMinimumWidth(116);
-    time_lbl_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    time_lbl_->setStyleSheet(QStringLiteral(
-        "background:%1;color:%2;border-radius:2px;padding:2px 6px;")
-        .arg(timeline_highlight.name(QColor::HexRgb),
-             timeline_text.name(QColor::HexRgb)));
+    time_lbl_->setMinimumWidth(176);
+    time_lbl_->setAlignment(Qt::AlignCenter);
+    time_lbl_->setProperty("fxmRole", QStringLiteral("timecode"));
     transport_layout->addWidget(time_lbl_, 0, Qt::AlignVCenter);
     transport_layout->addSpacing(8);
     transport_layout->addWidget(make_transport_button(act_go_start_));
@@ -817,20 +730,8 @@
 
     auto *timeline_zoom_bar = new QWidget(timeline_panel);
     timeline_zoom_bar->setFixedHeight(34);
-    timeline_zoom_bar->setStyleSheet(QStringLiteral(
-        "QWidget{background:%1;border-top:1px solid %2;color:%3;}"
-        "QPushButton{color:%4;background:%5;border:1px solid %2;border-radius:3px;padding:3px 8px;}"
-        "QPushButton:hover{background:%6;}"
-        "QPushButton:checked{background:%8;color:%9;border-color:%8;}")
-        .arg(timeline_window.name(QColor::HexRgb),
-             timeline_border.name(QColor::HexRgb),
-             timeline_text.name(QColor::HexRgb),
-             timeline_button_text.name(QColor::HexRgb),
-             timeline_button.name(QColor::HexRgb),
-             timeline_hover.name(QColor::HexRgb),
-             timeline_base.name(QColor::HexRgb),
-             timeline_highlight.name(QColor::HexRgb),
-             timeline_pal.color(QPalette::HighlightedText).name(QColor::HexRgb)));
+    timeline_zoom_bar->setAttribute(Qt::WA_StyledBackground, true);
+    timeline_zoom_bar->setProperty("fxmBar", QStringLiteral("bottom"));
     auto *zoom_layout = new QHBoxLayout(timeline_zoom_bar);
     zoom_layout->setContentsMargins(10, 0, 10, 0);
     zoom_layout->setSpacing(8);
@@ -1074,24 +975,11 @@
                     const QString audio_path = media_path;
                     l->audio_source = audio_path.toStdString();
                     l->audio_out_point = std::max(0.0, l->out_time - l->in_time);
-                    QFile media(audio_path);
-                    if (media.open(QIODevice::ReadOnly)) {
-                        const QByteArray bytes = media.readAll();
-                        constexpr int peak_pairs = 512;
-                        l->audio_waveform.reserve(peak_pairs * 2);
-                        for (int bucket = 0; bucket < peak_pairs; ++bucket) {
-                            const qsizetype begin = bytes.size() * bucket / peak_pairs;
-                            const qsizetype end = bytes.size() * (bucket + 1) / peak_pairs;
-                            float lo = 0.0f, hi = 0.0f;
-                            for (qsizetype i = begin; i < end; ++i) {
-                                const float sample = (static_cast<unsigned char>(bytes.at(i)) - 127.5f) / 127.5f;
-                                lo = std::min(lo, sample);
-                                hi = std::max(hi, sample);
-                            }
-                            l->audio_waveform.push_back(lo);
-                            l->audio_waveform.push_back(hi);
-                        }
-                    }
+                    /* Waveforms are decoded asynchronously by the shared audio
+                     * runtime. Reading a complete compressed media file into
+                     * the UI thread here consumed memory proportional to the
+                     * file size and produced peaks from container bytes rather
+                     * than audio samples. */
                 } else if (type == LayerType::Video) {
                     const fxm::video::MediaInfo &media = video_media;
                     l->group_collapsed = true;
@@ -1184,10 +1072,7 @@
                     title_->layers.begin(), title_->layers.end(),
                     [](const auto &layer) { return layer && layer->type == LayerType::Light; });
                 if (light_count >= 4) return;
-                auto layer = std::make_shared<Layer>();
-                layer->id = TitleDataStore::make_uuid();
-                layer->type = LayerType::Light;
-                layer->dimension_mode = LayerDimensionMode::ThreeD;
+                auto layer = make_light_layer(*title_, light_type);
                 const char *base = light_type == TitleLightType::Ambient ? "Ambient Light" :
                                    light_type == TitleLightType::Point ? "Point Light" :
                                    light_type == TitleLightType::Spot ? "Spot Light" :
@@ -1199,15 +1084,7 @@
                 while (std::any_of(title_->layers.begin(), title_->layers.end(),
                     [&](const auto &other) { return other && other->name == candidate; }));
                 layer->name = candidate;
-                layer->position.static_value = {title_->width * 0.5, title_->height * 0.5};
-                layer->position_z.static_value = -1000.0;
-                layer->light.id = layer->id;
                 layer->light.name = layer->name;
-                layer->light.type = light_type;
-                layer->light.position.static_value = {0.0, 0.0, 0.0};
-                layer->light.target.static_value = {0.0, 0.0, 1000.0};
-                layer->light.casts_shadows = light_type == TitleLightType::Spot ||
-                                              light_type == TitleLightType::Parallel;
                 title_->add_layer(layer);
                 title_->default_light_enabled = false;
                 layers_->refresh();

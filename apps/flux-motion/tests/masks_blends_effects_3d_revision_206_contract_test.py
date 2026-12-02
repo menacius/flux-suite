@@ -33,9 +33,9 @@ guide = text("docs/EFFECTS_AND_EXTENSIONS.md")
 effects_guide = text("docs/EFFECTS_AND_EXTENSIONS.md")
 serialization = text("src/core/title-data.cpp")
 
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "243")' in cmake
-assert '#define FXM_DEVELOPMENT_VERSION "243"' in build
-assert re.search(r"kCurrentDevelopmentVersion\s*=\s*243", schema)
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 
 # Effect placement is an explicit runtime contract derived from existing data,
 # so old projects need no new serialized field.
@@ -74,7 +74,7 @@ for token in (
     "clipPos : TEXCOORD1",
     "projected_mask_alpha",
     "PSDepthLayer",
-    "clip(color.a - 0.0039215686)",
+    "if (color.a < 0.0039215686)",
 ):
     assert token in shader
 for token in (
@@ -165,7 +165,6 @@ for token in (
 ):
     assert token in scene_masks
 
-assert "Masks, mattes, blend modes, groups and effects now follow a defined 3D execution contract" in readme
 assert "Development Version 206 — Masks, blend modes, and effects in 3D" in changelog
 assert "three stable effect execution spaces" in guide
 assert "## 3D execution spaces" in effects_guide

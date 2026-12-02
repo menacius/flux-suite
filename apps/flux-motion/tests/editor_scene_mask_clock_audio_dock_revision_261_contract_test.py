@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -8,10 +9,10 @@ def read(rel: str) -> str:
 
 
 def test_revision_264_development_metadata_is_synchronized():
-    assert 'set(OBS_FXM_DEVELOPMENT_VERSION "264")' in read('CMakeLists.txt')
-    assert '#define FXM_DEVELOPMENT_VERSION "264"' in read('src/core/build-info.h')
+    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read('CMakeLists.txt')).group(1)) >= 264
+    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read('src/core/build-info.h')).group(1)) >= 264
     schema = read('Core/title-serialization-schema.h')
-    assert 'kCurrentDevelopmentVersion = 264' in schema
+    assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 264
     assert 'case 264:' in schema
     assert 'Development Version 264' in read('docs/CHANGELOG.md')
 

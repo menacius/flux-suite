@@ -24,9 +24,9 @@ controls = text("src/editor/title-editor/commands-docks.inc")
 transform = text("src/rendering/layer-transform-3d.cpp")
 obs_refresh = text("../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc")
 
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "243")' in cmake
-assert '#define FXM_DEVELOPMENT_VERSION "243"' in build_info
-assert re.search(r"kCurrentDevelopmentVersion\s*=\s*243", schema)
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 
 # The editor camera override must remain runtime-only and outside project serialization.
 assert "render_camera_override_id" in title_header

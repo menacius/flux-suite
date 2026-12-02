@@ -1,4 +1,5 @@
-    double left = 8.0 + std::max(0.0f, layer.stroke_width);
+    double left = 8.0 + animated_scalar_max_nonnegative(
+        layer.stroke_width_prop, layer.stroke_width);
     double right = left;
     double top = left;
     double bottom = left;
@@ -504,7 +505,9 @@ std::shared_ptr<Title> CacheManager::titleWithCueApplied(const std::shared_ptr<T
         if (value_row < 0 || value_row >= static_cast<int>(cue_title->live_text_rows.size()) ||
             col >= static_cast<int>(cue_title->live_text_rows[value_row].size()))
             continue;
-        const std::string cue_value = cue_title->live_text_rows[value_row][col];
+        std::vector<fxm::variables::Span> variable_spans;
+        const std::string cue_value = fxm::variables::expand(
+            cue_title->live_text_rows[value_row][col], &variable_spans);
         target->live_cue_hidden_if_empty = target->exposed_hide_if_empty && cue_value.empty();
         apply_live_text_cue_style_to_layer(*cue_title, *target, row);
         if (target->type == LayerType::Image) {
@@ -534,6 +537,7 @@ std::shared_ptr<Title> CacheManager::titleWithCueApplied(const std::shared_ptr<T
         rich_text_document_replace_text(target->rich_text, cue_value, insertion_format,
                                         target->rich_text.has_typing_format
                                             ? target->rich_text.typing_format_mask : 0);
+        target->rich_text.variable_spans = std::move(variable_spans);
     }
 
     /* Steady cue titles are deterministic. Runtime current/pending state must

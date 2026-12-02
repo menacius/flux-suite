@@ -38,11 +38,13 @@
                 const uint32_t color = eval_stroke_color(*layer_, t);
                 if (any_keyframe_at_time(
                         {&layer_->stroke_color_a, &layer_->stroke_color_r,
-                         &layer_->stroke_color_g, &layer_->stroke_color_b}, t)) {
+                         &layer_->stroke_color_g, &layer_->stroke_color_b,
+                         &layer_->stroke_width_prop}, t)) {
                     remove_keyframe_at(layer_->stroke_color_a, t);
                     remove_keyframe_at(layer_->stroke_color_r, t);
                     remove_keyframe_at(layer_->stroke_color_g, t);
                     remove_keyframe_at(layer_->stroke_color_b, t);
+                    remove_keyframe_at(layer_->stroke_width_prop, t);
                 } else {
                     add_or_replace_keyframe(layer_->stroke_color_a, t,
                                             (color >> 24) & 0xFF);
@@ -52,6 +54,10 @@
                                             (color >> 8) & 0xFF);
                     add_or_replace_keyframe(layer_->stroke_color_b, t,
                                             color & 0xFF);
+                    add_or_replace_keyframe(layer_->stroke_width_prop, t,
+                                            layer_->stroke_width_prop.is_animated()
+                                                ? layer_->stroke_width_prop.evaluate(t)
+                                                : layer_->stroke_width);
                 }
                 load_values();
                 emit_change();
@@ -125,123 +131,6 @@
         emit_change();
     });
 
-    auto apply_rule_editor_to_rule = [this](RichTextAutoStyleRule &rule) {
-        rule.enabled = chk_auto_rule_enabled_ ? chk_auto_rule_enabled_->isChecked() : true;
-        rule.display_name = edt_auto_rule_name_ ? edt_auto_rule_name_->text().trimmed().toStdString() : std::string();
-        rule.style_preset_id = cmb_auto_rule_style_->currentData().toString().toStdString();
-        rule.conflict_mode = cmb_auto_rule_conflict_mode_ ? cmb_auto_rule_conflict_mode_->currentData().toString().toStdString() : std::string("override_previous");
-        rule.match_mode = cmb_auto_rule_match_mode_ ? cmb_auto_rule_match_mode_->currentData().toString().toStdString() : std::string("all_matches");
-        rule.generalization_mode = cmb_auto_rule_generalization_ ? cmb_auto_rule_generalization_->currentData().toString().toStdString() : std::string("auto_merge");
-        rule.prevent_duplicates = chk_auto_rule_prevent_duplicates_ ? chk_auto_rule_prevent_duplicates_->isChecked() : true;
-        rule.allow_multiple_cases = chk_auto_rule_allow_multiple_cases_ ? chk_auto_rule_allow_multiple_cases_->isChecked() : true;
-        if (rule.allow_multiple_cases) rule.match_mode = "all_matches";
-        rule.stop_processing = chk_auto_rule_stop_processing_ ? chk_auto_rule_stop_processing_->isChecked() : false;
-        rule.require_stop_match = chk_auto_rule_require_stop_match_ ? chk_auto_rule_require_stop_match_->isChecked() : true;
-        rule.include_start_marker = chk_auto_rule_include_start_marker_ ? chk_auto_rule_include_start_marker_->isChecked() : true;
-        rule.include_end_marker = chk_auto_rule_include_end_marker_ ? chk_auto_rule_include_end_marker_->isChecked() : false;
-        rule.excludes_rule_ids = edt_auto_rule_excludes_ ? auto_style_split_ids(edt_auto_rule_excludes_->text()) : std::vector<std::string>();
-
-        /* Learned rules are regex-backed. The marker controls are only a
-         * friendly summary for those rules and must not replace the inferred
-         * regex when Save Rule is pressed. Replacing condition_type here made
-         * the rule stop matching, which exposed only the base style and looked
-         * as though Save had applied the base preset. */
-        if (rule.condition_type != "regex") {
-            rule.condition_type = "range_markers";
-            rule.start_condition = cmb_auto_rule_start_condition_->currentData().toString().toStdString();
-            rule.end_condition = cmb_auto_rule_end_condition_->currentData().toString().toStdString();
-            rule.start_offset = (size_t)spn_auto_rule_start_offset_->value();
-            rule.end_offset = (size_t)spn_auto_rule_end_offset_->value();
-            rule.start_custom_chars = edt_auto_rule_start_chars_->text().toStdString();
-            rule.end_custom_chars = edt_auto_rule_end_chars_->text().toStdString();
-            rule.start = rule.start_offset;
-            rule.length = rule.end_offset > rule.start_offset ? rule.end_offset - rule.start_offset : 0;
-        }
-    };
-    auto load_rule_to_editor = [this](const RichTextAutoStyleRule &rule) {
-        /* Loading one rule must never leak the previous rule's widget state or
-         * trigger write-back handlers. In particular, learned rules have an
-         * empty preset id and use their embedded cached style. */
-        const QSignalBlocker block_enabled(chk_auto_rule_enabled_);
-        const QSignalBlocker block_name(edt_auto_rule_name_);
-        const QSignalBlocker block_style(cmb_auto_rule_style_);
-        const QSignalBlocker block_start(cmb_auto_rule_start_condition_);
-        const QSignalBlocker block_end(cmb_auto_rule_end_condition_);
-        const QSignalBlocker block_start_offset(spn_auto_rule_start_offset_);
-        const QSignalBlocker block_end_offset(spn_auto_rule_end_offset_);
-        const QSignalBlocker block_start_chars(edt_auto_rule_start_chars_);
-        const QSignalBlocker block_end_chars(edt_auto_rule_end_chars_);
-        const QSignalBlocker block_conflict(cmb_auto_rule_conflict_mode_);
-        const QSignalBlocker block_match(cmb_auto_rule_match_mode_);
-        const QSignalBlocker block_generalization(cmb_auto_rule_generalization_);
-        const QSignalBlocker block_duplicates(chk_auto_rule_prevent_duplicates_);
-        const QSignalBlocker block_multiple(chk_auto_rule_allow_multiple_cases_);
-        const QSignalBlocker block_excludes(edt_auto_rule_excludes_);
-        const QSignalBlocker block_stop(chk_auto_rule_stop_processing_);
-        const QSignalBlocker block_require(chk_auto_rule_require_stop_match_);
-        const QSignalBlocker block_include_start(chk_auto_rule_include_start_marker_);
-        const QSignalBlocker block_include_end(chk_auto_rule_include_end_marker_);
-        if (chk_auto_rule_enabled_) chk_auto_rule_enabled_->setChecked(rule.enabled);
-        if (edt_auto_rule_name_) edt_auto_rule_name_->setText(QString::fromStdString(rule.display_name));
-        int idx = cmb_auto_rule_style_->findData(QString::fromStdString(rule.style_preset_id));
-        if (idx < 0 && !rule.style_preset_id.empty()) {
-            const QString missing_id = QString::fromStdString(rule.style_preset_id);
-            cmb_auto_rule_style_->addItem(QStringLiteral("Missing preset — %1").arg(missing_id), missing_id);
-            idx = cmb_auto_rule_style_->count() - 1;
-        }
-        if (idx < 0) idx = 0;
-        cmb_auto_rule_style_->setCurrentIndex(idx);
-        int sidx = cmb_auto_rule_start_condition_->findData(QString::fromStdString(rule.start_condition.empty() ? std::string("text_start") : rule.start_condition));
-        int eidx = cmb_auto_rule_end_condition_->findData(QString::fromStdString(rule.end_condition.empty() ? std::string("character_index") : rule.end_condition));
-        if (sidx >= 0) cmb_auto_rule_start_condition_->setCurrentIndex(sidx);
-        if (eidx >= 0) cmb_auto_rule_end_condition_->setCurrentIndex(eidx);
-        spn_auto_rule_start_offset_->setValue((int)rule.start_offset);
-        spn_auto_rule_end_offset_->setValue((int)(rule.end_offset ? rule.end_offset : rule.length));
-        edt_auto_rule_start_chars_->setText(QString::fromStdString(rule.start_custom_chars));
-        edt_auto_rule_end_chars_->setText(QString::fromStdString(rule.end_custom_chars));
-        if (cmb_auto_rule_conflict_mode_) { int cidx = cmb_auto_rule_conflict_mode_->findData(QString::fromStdString(rule.conflict_mode.empty() ? std::string("override_previous") : rule.conflict_mode)); if (cidx >= 0) cmb_auto_rule_conflict_mode_->setCurrentIndex(cidx); }
-        if (cmb_auto_rule_match_mode_) { int midx = cmb_auto_rule_match_mode_->findData(QString::fromStdString(rule.match_mode.empty() ? std::string("all_matches") : rule.match_mode)); if (midx >= 0) cmb_auto_rule_match_mode_->setCurrentIndex(midx); }
-        if (cmb_auto_rule_generalization_) { int gidx = cmb_auto_rule_generalization_->findData(QString::fromStdString(rule.generalization_mode.empty() ? std::string("auto_merge") : rule.generalization_mode)); if (gidx >= 0) cmb_auto_rule_generalization_->setCurrentIndex(gidx); }
-        if (chk_auto_rule_prevent_duplicates_) chk_auto_rule_prevent_duplicates_->setChecked(rule.prevent_duplicates);
-        if (chk_auto_rule_allow_multiple_cases_) chk_auto_rule_allow_multiple_cases_->setChecked(rule.allow_multiple_cases);
-        if (edt_auto_rule_excludes_) edt_auto_rule_excludes_->setText(auto_style_join_ids(rule.excludes_rule_ids));
-        if (chk_auto_rule_stop_processing_) chk_auto_rule_stop_processing_->setChecked(rule.stop_processing);
-        if (chk_auto_rule_require_stop_match_) chk_auto_rule_require_stop_match_->setChecked(rule.require_stop_match);
-        if (chk_auto_rule_include_start_marker_) chk_auto_rule_include_start_marker_->setChecked(rule.include_start_marker);
-        if (chk_auto_rule_include_end_marker_) chk_auto_rule_include_end_marker_->setChecked(rule.include_end_marker);
-        if (spn_auto_rule_chars_) spn_auto_rule_chars_->setValue((int)(rule.end_offset ? rule.end_offset : rule.length));
-    };
-    auto refresh_auto_rule_list = [this]() {
-        if (!lst_auto_style_rules_ || !layer_) return;
-        obsfxm::StylePresetLibrary library;
-        const int selected = lst_auto_style_rules_->currentRow();
-        auto populate = [&](QListWidget *list) {
-            if (!list) return;
-            QSignalBlocker blocker(list);
-            list->clear();
-            int i = 1;
-            for (const auto &rule : layer_->rich_text.auto_style_rules) {
-                const QString preset_name = library.displayNameForId(QString::fromStdString(rule.style_preset_id));
-                const QString display_name = auto_style_rule_descriptive_name(rule);
-                const QString rule_id = QString::fromStdString(rule.rule_id.empty() ? std::to_string(i) : rule.rule_id);
-                const QString details = rule.condition_type == "regex"
-                    ? QString::fromStdString(rule.regex_pattern)
-                    : QStringLiteral("%1 → %2").arg(
-                        auto_style_marker_label(rule.start_condition, rule.start_offset, rule.start_custom_chars),
-                        auto_style_marker_label(rule.end_condition, rule.end_offset ? rule.end_offset : rule.length, rule.end_custom_chars));
-                auto *item = new QListWidgetItem(QStringLiteral("%1. %2%3")
-                                                 .arg(i++).arg(display_name)
-                                                 .arg(rule.enabled ? QString() : QStringLiteral("  [off]")), list);
-                item->setData(Qt::UserRole, i - 2);
-                item->setToolTip(QStringLiteral("Rule ID: %1\nPreset: %2\nPattern: %3\n%4")
-                                 .arg(rule_id, preset_name, details,
-                                      rule.enabled ? QStringLiteral("Enabled") : QStringLiteral("Disabled")));
-            }
-            if (selected >= 0 && selected < list->count()) list->setCurrentRow(selected);
-        };
-        populate(lst_auto_style_rules_);
-        populate(lst_auto_rules_dialog_);
-    };
     auto cache_text_preset_format = [](const std::string &preset_id, RichTextCharFormat &format, uint32_t &mask) {
         mask = 0;
         if (preset_id.empty()) return;
@@ -280,6 +169,309 @@
         for (auto &rule : layer_->rich_text.auto_style_rules)
             cache_rule_format(rule);
         layer_->rich_text.normalize();
+    };
+    auto apply_rule_editor_to_rule = [this](RichTextAutoStyleRule &rule) {
+        rule.enabled = chk_auto_rule_enabled_->isChecked();
+        rule.display_name = edt_auto_rule_name_->text().trimmed().toStdString();
+        rule.style_preset_id = cmb_auto_rule_style_->currentData().toString().toStdString();
+        rule.override_manual_formatting = cmb_auto_rule_manual_priority_->currentData().toBool();
+        rule.conflict_mode = cmb_auto_rule_conflict_mode_->currentData().toString().toStdString();
+        rule.match_mode = cmb_auto_rule_match_mode_->currentData().toString().toStdString();
+        rule.allow_multiple_cases = rule.match_mode == "all_matches";
+        rule.generalization_mode = cmb_auto_rule_generalization_->currentData().toString().toStdString();
+        rule.prevent_duplicates = chk_auto_rule_prevent_duplicates_->isChecked();
+        rule.stop_processing = chk_auto_rule_stop_processing_->isChecked();
+        rule.require_stop_match = chk_auto_rule_require_stop_match_->isChecked();
+        rule.include_start_marker = chk_auto_rule_include_start_marker_->isChecked();
+        rule.include_end_marker = chk_auto_rule_include_end_marker_->isChecked();
+        rule.excludes_rule_ids.clear();
+        for (int i = 0; i < lst_auto_rule_excludes_->count(); ++i) {
+            const QListWidgetItem *item = lst_auto_rule_excludes_->item(i);
+            if (item->checkState() == Qt::Checked)
+                rule.excludes_rule_ids.push_back(item->data(Qt::UserRole).toString().toStdString());
+        }
+
+        const std::string type = cmb_auto_rule_type_->currentData().toString().toStdString();
+        if (type == "variable") {
+            rule.condition_type = "variable";
+            rule.variable_name = cmb_auto_rule_variable_->currentData().toString().toStdString();
+            rule.variable_index = static_cast<size_t>(spn_auto_rule_variable_index_->value());
+            /* "Any variable, every occurrence" has nothing to identify. */
+            if (rule.variable_name.empty() && rule.variable_index == 0)
+                rule.variable_index = 1;
+        } else if (type == "regex") {
+            /* Learned rules are regex-backed. Their inferred pattern is kept
+             * verbatim: the editor must not replace the inferred expression
+             * unless the operator actually typed in the pattern field. */
+            rule.condition_type = "regex";
+            if (edt_auto_rule_regex_->isModified())
+                rule.regex_pattern = edt_auto_rule_regex_->text().toStdString();
+            rule.regex_capture_group = static_cast<size_t>(spn_auto_rule_regex_group_->value());
+            rule.regex_case_sensitive = chk_auto_rule_regex_case_->isChecked();
+        } else {
+            rule.condition_type = "range_markers";
+            rule.start_condition = cmb_auto_rule_start_condition_->currentData().toString().toStdString();
+            rule.end_condition = cmb_auto_rule_end_condition_->currentData().toString().toStdString();
+            rule.start_offset = static_cast<size_t>(spn_auto_rule_start_offset_->value());
+            rule.end_offset = static_cast<size_t>(spn_auto_rule_end_offset_->value());
+            rule.start_custom_chars = edt_auto_rule_start_chars_->text().toStdString();
+            rule.end_custom_chars = edt_auto_rule_end_chars_->text().toStdString();
+            rule.start = rule.start_offset;
+            rule.length = rule.end_offset > rule.start_offset ? rule.end_offset - rule.start_offset : 0;
+        }
+    };
+    auto update_marker_field_visibility = [this]() {
+        const QString type = cmb_auto_rule_type_->currentData().toString();
+        auto_rule_range_page_->setVisible(type == "range_markers");
+        auto_rule_variable_page_->setVisible(type == "variable");
+        auto_rule_regex_page_->setVisible(type == "regex");
+        const bool excludes = cmb_auto_rule_conflict_mode_->currentData().toString() == "exclude_other_rules";
+        lst_auto_rule_excludes_->setVisible(excludes);
+        if (auto *form = qobject_cast<QFormLayout *>(auto_rule_advanced_widget_->layout()))
+            if (auto *label = form->labelForField(lst_auto_rule_excludes_))
+                label->setVisible(excludes);
+        const QString start = cmb_auto_rule_start_condition_->currentData().toString();
+        const QString end = cmb_auto_rule_end_condition_->currentData().toString();
+        auto update_offset = [](QSpinBox *spin, const QString &marker) {
+            spin->setVisible(marker != "text_start" && marker != "text_end");
+            if (marker == "character_index")
+                spin->setPrefix("Index ");
+            else if (marker == "character_count" || marker == "word_count")
+                spin->setPrefix("Count ");
+            else
+                spin->setPrefix("Occurrence ");
+        };
+        edt_auto_rule_start_chars_->setVisible(start == "custom_char");
+        edt_auto_rule_end_chars_->setVisible(end == "custom_char");
+        update_offset(spn_auto_rule_start_offset_, start);
+        update_offset(spn_auto_rule_end_offset_, end);
+        chk_auto_rule_include_start_marker_->setVisible(start == "custom_char");
+        chk_auto_rule_include_end_marker_->setVisible(end == "custom_char");
+        chk_auto_rule_require_stop_match_->setVisible(end != "text_end" && end != "character_index" && end != "character_count" && end != "word_count");
+    };
+    auto load_rule_to_editor = [this, update_marker_field_visibility](const RichTextAutoStyleRule &rule) {
+        /* Loading one rule must never leak the previous rule's widget state or
+         * trigger write-back handlers. In particular, learned rules have an
+         * empty preset id and use their embedded cached style. */
+        const QScopedValueRollback<bool> loading(loading_auto_rule_, true);
+        const QSignalBlocker block_style(cmb_auto_rule_style_);
+        const QSignalBlocker block_generalization(cmb_auto_rule_generalization_);
+        const QSignalBlocker block_excludes(lst_auto_rule_excludes_);
+        auto select = [](QComboBox *combo, const std::string &value, const char *fallback) {
+            const int index = combo->findData(QString::fromStdString(value.empty() ? std::string(fallback) : value));
+            combo->setCurrentIndex(index >= 0 ? index : 0);
+        };
+        /* Rewriting unchanged text would move the caret while typing. */
+        auto set_text = [](QLineEdit *edit, const QString &text) {
+            if (edit->text() != text && !(edit->hasFocus() && edit->text().trimmed() == text))
+                edit->setText(text);
+        };
+
+        chk_auto_rule_enabled_->setChecked(rule.enabled);
+        set_text(edt_auto_rule_name_, QString::fromStdString(rule.display_name));
+        RichTextAutoStyleRule unnamed = rule;
+        unnamed.display_name.clear();
+        edt_auto_rule_name_->setPlaceholderText(auto_style_rule_descriptive_name(unnamed));
+
+        int idx = cmb_auto_rule_style_->findData(QString::fromStdString(rule.style_preset_id));
+        if (idx < 0 && !rule.style_preset_id.empty()) {
+            const QString missing_id = QString::fromStdString(rule.style_preset_id);
+            cmb_auto_rule_style_->addItem(QStringLiteral("Missing preset — %1").arg(missing_id), missing_id);
+            idx = cmb_auto_rule_style_->count() - 1;
+        }
+        cmb_auto_rule_style_->setCurrentIndex(std::max(0, idx));
+        cmb_auto_rule_manual_priority_->setCurrentIndex(
+            cmb_auto_rule_manual_priority_->findData(rule.override_manual_formatting));
+
+        const bool legacy_range = rule.condition_type == "start_to_char";
+        select(cmb_auto_rule_type_,
+               rule.condition_type == "variable" || rule.condition_type == "regex"
+                   ? rule.condition_type : std::string("range_markers"),
+               "range_markers");
+        select(cmb_auto_rule_match_mode_, rule.match_mode, "all_matches");
+
+        select(cmb_auto_rule_start_condition_, legacy_range ? "character_index" : rule.start_condition, "text_start");
+        select(cmb_auto_rule_end_condition_, legacy_range ? "character_count" : rule.end_condition, "character_index");
+        spn_auto_rule_start_offset_->setValue((int)(legacy_range ? rule.start : rule.start_offset));
+        spn_auto_rule_end_offset_->setValue((int)(!legacy_range && rule.end_offset ? rule.end_offset : rule.length));
+        set_text(edt_auto_rule_start_chars_, QString::fromStdString(rule.start_custom_chars));
+        set_text(edt_auto_rule_end_chars_, QString::fromStdString(rule.end_custom_chars));
+        chk_auto_rule_require_stop_match_->setChecked(rule.require_stop_match);
+        chk_auto_rule_include_start_marker_->setChecked(rule.include_start_marker);
+        chk_auto_rule_include_end_marker_->setChecked(rule.include_end_marker);
+
+        /* Rebuilt from the live variable table on every load so newly added
+         * variables appear without reopening the dialog. */
+        fxm::variables::load_from_settings();
+        cmb_auto_rule_variable_->clear();
+        cmb_auto_rule_variable_->addItem(QStringLiteral("Any variable (by position)"), QString());
+        bool found = rule.variable_name.empty();
+        for (const auto &variable : fxm::variables::Store::instance().all()) {
+            const QString name = QString::fromStdString(variable.name);
+            cmb_auto_rule_variable_->addItem(name, name);
+            found = found || variable.name == rule.variable_name;
+        }
+        if (!found) {
+            const QString missing = QString::fromStdString(rule.variable_name);
+            cmb_auto_rule_variable_->addItem(QStringLiteral("Missing variable — %1").arg(missing), missing);
+        }
+        select(cmb_auto_rule_variable_, rule.variable_name, "");
+        spn_auto_rule_variable_index_->setValue((int)rule.variable_index);
+
+        const QString pattern = QString::fromStdString(rule.regex_pattern);
+        if (!edt_auto_rule_regex_->hasFocus() || edt_auto_rule_regex_->text() != pattern)
+            edt_auto_rule_regex_->setText(pattern);
+        spn_auto_rule_regex_group_->setValue((int)rule.regex_capture_group);
+        chk_auto_rule_regex_case_->setChecked(rule.regex_case_sensitive);
+
+        select(cmb_auto_rule_conflict_mode_, rule.conflict_mode, "override_previous");
+        select(cmb_auto_rule_generalization_, rule.generalization_mode, "auto_merge");
+        chk_auto_rule_prevent_duplicates_->setChecked(rule.prevent_duplicates);
+        chk_auto_rule_stop_processing_->setChecked(rule.stop_processing);
+
+        lst_auto_rule_excludes_->clear();
+        std::vector<std::string> unlisted = rule.excludes_rule_ids;
+        auto add_exclude = [this](const QString &label, const QString &id, bool checked) {
+            auto *item = new QListWidgetItem(label, lst_auto_rule_excludes_);
+            item->setData(Qt::UserRole, id);
+            item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+            item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+        };
+        if (layer_) {
+            int number = 0;
+            for (const auto &other : layer_->rich_text.auto_style_rules) {
+                ++number;
+                if (&other == &rule)
+                    continue;
+                const std::string index_id = std::to_string(number);
+                const std::string id = other.rule_id.empty() ? index_id : other.rule_id;
+                bool checked = false;
+                for (auto it = unlisted.begin(); it != unlisted.end();) {
+                    if (*it == id || *it == index_id) {
+                        checked = true;
+                        it = unlisted.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+                add_exclude(QStringLiteral("%1. %2").arg(number).arg(auto_style_rule_descriptive_name(other)),
+                            QString::fromStdString(id), checked);
+            }
+        }
+        for (const auto &id : unlisted)
+            add_exclude(QStringLiteral("Unknown rule — %1").arg(QString::fromStdString(id)),
+                        QString::fromStdString(id), true);
+        // Combo signals may be unchanged while loading, so refresh explicitly.
+        update_marker_field_visibility();
+    };
+    auto refresh_auto_rule_list = [this]() {
+        if (!lst_auto_style_rules_ || !layer_) return;
+        obsfxm::StylePresetLibrary library;
+        const int selected = lst_auto_style_rules_->currentRow();
+        auto populate = [&](QListWidget *list) {
+            if (!list) return;
+            QSignalBlocker blocker(list);
+            list->clear();
+            int i = 1;
+            for (const auto &rule : layer_->rich_text.auto_style_rules) {
+                const QString preset_name = rule.style_preset_id.empty()
+                    ? (rule.cached_mask ? QStringLiteral("Embedded style") : QStringLiteral("No style"))
+                    : library.displayNameForId(QString::fromStdString(rule.style_preset_id));
+                const QString display_name = auto_style_rule_descriptive_name(rule);
+                const QString rule_id = QString::fromStdString(rule.rule_id.empty() ? std::to_string(i) : rule.rule_id);
+                const QString details = rule.condition_type == "variable"
+                    ? (rule.variable_index > 0
+                        ? QStringLiteral("Variable #%1 %2").arg((int)rule.variable_index).arg(QString::fromStdString(rule.variable_name))
+                        : QStringLiteral("{!%1!}").arg(QString::fromStdString(rule.variable_name)))
+                    : rule.condition_type == "regex"
+                    ? QString::fromStdString(rule.regex_pattern)
+                    : QStringLiteral("%1 → %2").arg(
+                        auto_style_marker_label(rule.start_condition, rule.start_offset, rule.start_custom_chars),
+                        auto_style_marker_label(rule.end_condition, rule.end_offset ? rule.end_offset : rule.length, rule.end_custom_chars));
+                auto *item = new QListWidgetItem(QStringLiteral("%1. %2%3")
+                                                 .arg(i++).arg(display_name)
+                                                 .arg(rule.enabled ? QString() : QStringLiteral("  [off]")), list);
+                if (list == lst_auto_rules_dialog_)
+                    item->setText(item->text() + QStringLiteral("\n     ") + preset_name);
+                item->setData(Qt::UserRole, i - 2);
+                item->setToolTip(QStringLiteral("Rule ID: %1\nPreset: %2\nPattern: %3\n%4")
+                                 .arg(rule_id, preset_name, details,
+                                      rule.enabled ? QStringLiteral("Enabled") : QStringLiteral("Disabled")));
+            }
+            if (selected >= 0 && selected < list->count()) list->setCurrentRow(selected);
+        };
+        populate(lst_auto_style_rules_);
+        populate(lst_auto_rules_dialog_);
+    };
+    auto selected_auto_rule_row = [this]() {
+        const int row = lst_auto_style_rules_ ? lst_auto_style_rules_->currentRow() : -1;
+        return layer_ && row >= 0 && row < static_cast<int>(layer_->rich_text.auto_style_rules.size()) ? row : -1;
+    };
+    auto update_auto_rules_preview = [this, selected_auto_rule_row]() {
+        if (!layer_ || !auto_rules_dialog_->isVisible()) return;
+        RichTextDocument sample = layer_->rich_text.empty()
+            ? rich_text_document_from_layer_defaults(*layer_) : layer_->rich_text;
+        const QString typed = txt_auto_rules_demo_->toPlainText();
+        std::vector<fxm::variables::Span> spans;
+        const std::string text = fxm::variables::expand(typed.toStdString(), &spans);
+        if (text != sample.plain_text) {
+            /* Manual inline formatting belongs to the layer's own text only. */
+            sample.plain_text = text;
+            sample.ranges.clear();
+            sample.blocks.clear();
+        }
+        sample.auto_style_enabled = true;
+        sample.variable_spans = spans;
+        sample.normalize();
+
+        std::vector<std::pair<size_t, size_t>> matches;
+        const int row = selected_auto_rule_row();
+        QString hint;
+        if (row >= 0) {
+            const RichTextAutoStyleRule &rule = layer_->rich_text.auto_style_rules[static_cast<size_t>(row)];
+            matches = rich_text_auto_style_rule_ranges(rule, sample.plain_text, spans);
+            hint = matches.empty()
+                ? QStringLiteral("No match in the sample text.")
+                : QStringLiteral("%1 match(es) highlighted in the preview.").arg((int)matches.size());
+            if (rule.condition_type == "regex") {
+                try {
+                    const std::regex check(rule.regex_pattern);
+                    (void)check;
+                } catch (const std::regex_error &) {
+                    hint = QStringLiteral("⚠ This is not a valid regular expression.");
+                }
+            }
+            if (rule.style_preset_id.empty() && rule.cached_mask == 0)
+                hint = QStringLiteral("⚠ This rule has no style yet. Choose a preset under “Apply preset”.");
+            else if (!rule.enabled)
+                hint = QStringLiteral("This rule is switched off.");
+        }
+        lbl_auto_rule_hint_->setText(hint);
+
+        auto_rules_preview_->set_content(rich_text_effective_document_for_editor(sample), matches);
+
+        const int active_rules = (int)std::count_if(layer_->rich_text.auto_style_rules.begin(), layer_->rich_text.auto_style_rules.end(),
+            [](const RichTextAutoStyleRule &r){ return r.enabled; });
+        lbl_auto_rules_demo_status_->setText(typed.isEmpty()
+            ? QStringLiteral("No demo text")
+            : QStringLiteral("%1 characters • %2 line(s) • %3 active rule(s)%4")
+                .arg(typed.size()).arg(typed.count('\n') + 1).arg(active_rules)
+                .arg(layer_->rich_text.auto_style_enabled ? QString()
+                     : QStringLiteral(" • automatic styling is off for this layer")));
+    };
+    auto sync_auto_rule_editor_state = [this, selected_auto_rule_row, update_auto_rules_preview]() {
+        const int row = selected_auto_rule_row();
+        const int count = layer_ ? static_cast<int>(layer_->rich_text.auto_style_rules.size()) : 0;
+        auto_rule_editor_box_->setEnabled(row >= 0);
+        auto_rule_editor_box_->setVisible(row >= 0);
+        lbl_auto_rules_empty_->setVisible(row < 0);
+        btn_auto_rule_duplicate_->setEnabled(row >= 0 && count < 128);
+        btn_auto_rule_add_->setEnabled(layer_ && count < 128);
+        btn_auto_rule_delete_->setEnabled(row >= 0);
+        btn_auto_rule_up_->setEnabled(row > 0);
+        btn_auto_rule_down_->setEnabled(row >= 0 && row + 1 < count);
+        btn_auto_rules_clear_dialog_->setEnabled(count > 0);
+        update_auto_rules_preview();
     };
     auto format_to_json = [](const RichTextCharFormat &f) {
         auto stops_to_json = [](const std::vector<GradientStop> &stops) {
@@ -385,7 +577,8 @@
             {"rule_id", QString::fromStdString(r.rule_id)}, {"display_name", QString::fromStdString(r.display_name)},
             {"conflict_mode", QString::fromStdString(r.conflict_mode)}, {"match_mode", QString::fromStdString(r.match_mode)},
             {"stop_processing", r.stop_processing}, {"excludes_rule_ids", excludes}, {"condition_type", QString::fromStdString(r.condition_type)},
-            {"regex_pattern", QString::fromStdString(r.regex_pattern)}, {"regex_capture_group", (qint64)r.regex_capture_group},
+            {"override_manual_formatting", r.override_manual_formatting},
+            {"regex_pattern", QString::fromStdString(r.regex_pattern)}, {"variable_name", QString::fromStdString(r.variable_name)}, {"variable_index", (qint64)r.variable_index}, {"regex_capture_group", (qint64)r.regex_capture_group},
             {"regex_case_sensitive", r.regex_case_sensitive}, {"generalization_mode", QString::fromStdString(r.generalization_mode)}, {"prevent_duplicates", r.prevent_duplicates}, {"allow_multiple_cases", r.allow_multiple_cases}, {"start_condition", QString::fromStdString(r.start_condition)},
             {"end_condition", QString::fromStdString(r.end_condition)}, {"start_offset", (qint64)r.start_offset},
             {"end_offset", (qint64)r.end_offset}, {"start_custom_chars", QString::fromStdString(r.start_custom_chars)},
@@ -416,6 +609,7 @@
         r.conflict_mode = bounded_rule_string(o, "conflict_mode", QStringLiteral("override_previous"), 64);
         r.match_mode = bounded_rule_string(o, "match_mode", QStringLiteral("all_matches"), 64);
         r.stop_processing = o.value("stop_processing").toBool(false);
+        r.override_manual_formatting = o.value("override_manual_formatting").toBool(false);
         const QJsonArray excludes = o.value("excludes_rule_ids").toArray();
         for (int i = 0; i < excludes.size() && i < 128; ++i) {
             QString id = excludes.at(i).toString(); if (id.size() > 256) id.truncate(256);
@@ -423,6 +617,8 @@
         }
         r.condition_type = bounded_rule_string(o, "condition_type", QStringLiteral("range_markers"), 64);
         r.regex_pattern = bounded_rule_string(o, "regex_pattern", QString(), 65536);
+        r.variable_name = bounded_rule_string(o, "variable_name", QString(), 128);
+        r.variable_index = bounded_rule_size(o, "variable_index", 0, 64);
         r.regex_capture_group = bounded_rule_size(o, "regex_capture_group", 0, 1024);
         r.regex_case_sensitive = o.value("regex_case_sensitive").toBool(true);
         r.generalization_mode = bounded_rule_string(o, "generalization_mode", QStringLiteral("auto_merge"), 64);
@@ -471,7 +667,7 @@
     };
     connect(btn_auto_rules_save_as_, &QPushButton::clicked, this, [save_rule_set]() mutable { save_rule_set(QString()); });
     connect(btn_auto_rules_save_, &QPushButton::clicked, this, [this, save_rule_set]() mutable { save_rule_set(auto_style_rules_file_path_); });
-    connect(btn_auto_rules_load_, &QPushButton::clicked, this, [this, rule_from_json, invalidate_auto_text_styling, refresh_auto_rule_list, update_rule_set_status]() {
+    connect(btn_auto_rules_load_, &QPushButton::clicked, this, [this, rule_from_json, invalidate_auto_text_styling, update_rule_set_status]() {
         if (!layer_) return;
         const QString path = QFileDialog::getOpenFileName(this, "Load Auto Styling Rule Set", QString(),
             "GSP Auto Styling Rule Set (*.gsp-auto-style.json *.json);;All Files (*)");
@@ -504,7 +700,7 @@
             layer_->rich_text.auto_default_style_preset_id = preset_id.toStdString();
         }
         layer_->rich_text.auto_style_enabled = root.value("auto_style_enabled").toBool(true);
-        auto_style_rules_file_path_ = path; update_rule_set_status(); invalidate_auto_text_styling(); refresh_auto_rule_list(); emit property_changed();
+        auto_style_rules_file_path_ = path; update_rule_set_status(); invalidate_auto_text_styling(); refresh_auto_style_editor_(); emit property_changed();
         if (added_count < loaded.size()) QMessageBox::information(this, "Load Rule Set", QString("Added %1 rule(s); skipped or merged %2 equivalent duplicate(s).").arg(added_count).arg(loaded.size() - added_count));
     });
 
@@ -513,18 +709,21 @@
         if (layer_->rich_text.empty()) layer_->rich_text = rich_text_document_from_layer_defaults(*layer_);
         layer_->rich_text.auto_style_enabled = v;
         invalidate_auto_text_styling();
+        refresh_auto_style_editor_();
         emit property_changed();
     });
-    connect(cmb_auto_default_style_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, invalidate_auto_text_styling](int){
+    connect(cmb_auto_default_style_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, invalidate_auto_text_styling, update_auto_rules_preview](int){
         if (loading_values_ || !layer_ || !cmb_auto_default_style_) return;
         if (layer_->rich_text.empty()) layer_->rich_text = rich_text_document_from_layer_defaults(*layer_);
         layer_->rich_text.auto_default_style_preset_id = cmb_auto_default_style_->currentData().toString().toStdString();
         invalidate_auto_text_styling();
+        update_auto_rules_preview();
         emit property_changed();
     });
     connect(cmb_auto_rule_style_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this, invalidate_auto_text_styling, refresh_auto_rule_list](int) {
-        if (loading_values_ || !layer_ || !cmb_auto_rule_style_ || !lst_auto_style_rules_)
+            [this, invalidate_auto_text_styling, cache_rule_format, refresh_auto_rule_list,
+             sync_auto_rule_editor_state](int) {
+        if (loading_values_ || loading_auto_rule_ || !layer_ || !cmb_auto_rule_style_ || !lst_auto_style_rules_)
             return;
         const int row = lst_auto_style_rules_->currentRow();
         if (row < 0 || row >= static_cast<int>(layer_->rich_text.auto_style_rules.size()))
@@ -536,13 +735,13 @@
         rule.style_preset_id = selected_id;
         /* Preset resolution is authoritative at render time. An empty id keeps
          * the rule's embedded learned format. */
+        cache_rule_format(rule);
         invalidate_auto_text_styling();
         refresh_auto_rule_list();
-        if (lst_auto_style_rules_) lst_auto_style_rules_->setCurrentRow(row);
-        if (lst_auto_rules_dialog_) lst_auto_rules_dialog_->setCurrentRow(row);
+        sync_auto_rule_editor_state();
         emit property_changed();
     });
-    connect(btn_auto_learn_formatting_, &QPushButton::clicked, this, [this, invalidate_auto_text_styling, refresh_auto_rule_list](){
+    connect(btn_auto_learn_formatting_, &QPushButton::clicked, this, [this, invalidate_auto_text_styling](){
         if (!layer_) return;
         try {
             if (layer_->rich_text.empty())
@@ -570,7 +769,7 @@
             }
 
             invalidate_auto_text_styling();
-            refresh_auto_rule_list();
+            refresh_auto_style_editor_();
             emit property_changed();
 
             const qlonglong added = static_cast<qlonglong>(added_count);
@@ -588,47 +787,155 @@
                                   "GSP could not analyze this formatted text safely. No rules were changed.");
         }
     });
-    connect(btn_auto_rule_add_, &QPushButton::clicked, this, [this, apply_rule_editor_to_rule, cache_rule_format, invalidate_auto_text_styling, refresh_auto_rule_list](){
-        if (!layer_ || !cmb_auto_rule_style_) return;
-        const QString id = cmb_auto_rule_style_->currentData().toString();
-        if (id.isEmpty()) return;
-        if (layer_->rich_text.empty()) layer_->rich_text = rich_text_document_from_layer_defaults(*layer_);
-        RichTextAutoStyleRule rule;
-        rule.rule_id = std::string("rule_") + std::to_string(layer_->rich_text.auto_style_rules.size() + 1);
-        rule.enabled = true;
-        rule.style_preset_id = id.toStdString();
-        apply_rule_editor_to_rule(rule);
-        if (rule.display_name.empty()) rule.display_name = auto_style_rule_descriptive_name(rule).toStdString();
-        if (rule.rule_id.empty()) rule.rule_id = std::string("rule_") + std::to_string(layer_->rich_text.auto_style_rules.size() + 1);
-        cache_rule_format(rule);
-        layer_->rich_text.auto_style_rules.push_back(rule);
-        invalidate_auto_text_styling();
+    /* Single source of truth for the editor widgets: used both when the layer
+     * is (re)loaded and after the rule list changes. */
+    refresh_auto_style_editor_ = [this, load_rule_to_editor, refresh_auto_rule_list,
+                                  sync_auto_rule_editor_state]() {
+        if (!layer_ || !cmb_auto_default_style_ || !cmb_auto_rule_style_) return;
+        const QScopedValueRollback<bool> loading(loading_auto_rule_, true);
+        obsfxm::StylePresetLibrary library;
+        const auto presets = library.presets(obsfxm::StylePresetKind::Text);
+        auto fill_combo = [&](QComboBox *combo, bool include_none, const QString &selected) {
+            QSignalBlocker blocker(combo);
+            combo->clear();
+            if (include_none)
+                combo->addItem("None", QString());
+            else
+                combo->addItem("Embedded / learned style", QString());
+            for (const auto &preset : presets)
+                combo->addItem(preset.name + QStringLiteral(" — ") + preset.category, preset.id);
+            int idx = combo->findData(selected);
+            if (idx < 0 && !selected.isEmpty()) {
+                combo->addItem(QStringLiteral("Missing preset — %1").arg(selected), selected);
+                idx = combo->count() - 1;
+            }
+            combo->setCurrentIndex(idx >= 0 ? idx : 0);
+        };
+        const int previous_rule_row = lst_auto_style_rules_->currentRow();
+        const int count = static_cast<int>(layer_->rich_text.auto_style_rules.size());
+        fill_combo(cmb_auto_default_style_, true, QString::fromStdString(layer_->rich_text.auto_default_style_preset_id));
+        fill_combo(cmb_auto_rule_style_, false, QString());
+        for (QCheckBox *box : {chk_auto_style_enabled_, chk_auto_rules_dialog_enabled_}) {
+            const QSignalBlocker blocker(box);
+            box->setChecked(layer_->rich_text.auto_style_enabled);
+        }
         refresh_auto_rule_list();
-        emit property_changed();
-    });
-    connect(btn_auto_rule_update_, &QPushButton::clicked, this, [this, apply_rule_editor_to_rule, cache_rule_format, invalidate_auto_text_styling, refresh_auto_rule_list](){
-        if (!layer_ || !lst_auto_style_rules_ || !lst_auto_style_rules_->currentItem()) return;
-        int row = lst_auto_style_rules_->currentRow();
-        if (row < 0 || row >= (int)layer_->rich_text.auto_style_rules.size()) return;
-        auto &rule = layer_->rich_text.auto_style_rules[(size_t)row];
-        apply_rule_editor_to_rule(rule);
-        if (rule.display_name.empty()) rule.display_name = auto_style_rule_descriptive_name(rule).toStdString();
-        cache_rule_format(rule);
-        invalidate_auto_text_styling();
-        refresh_auto_rule_list();
+        const int restored_rule_row = count > 0 ? std::clamp(previous_rule_row, 0, count - 1) : -1;
+        for (QListWidget *list : {lst_auto_style_rules_, lst_auto_rules_dialog_}) {
+            const QSignalBlocker blocker(list);
+            list->setCurrentRow(restored_rule_row);
+        }
+        if (restored_rule_row >= 0)
+            load_rule_to_editor(layer_->rich_text.auto_style_rules[static_cast<size_t>(restored_rule_row)]);
+        sync_auto_rule_editor_state();
+    };
+    auto select_auto_rule = [this](int row) {
         lst_auto_style_rules_->setCurrentRow(row);
-        emit property_changed();
+    };
+    /* Writes the editor fields into the selected rule. Typing passes
+     * commit_undo=false and records one undo step when the field is left. */
+    auto commit_selected_rule = [this, selected_auto_rule_row, apply_rule_editor_to_rule,
+                                 cache_rule_format, invalidate_auto_text_styling,
+                                 refresh_auto_rule_list, load_rule_to_editor,
+                                 sync_auto_rule_editor_state](bool commit_undo) {
+        if (loading_values_ || loading_auto_rule_) return;
+        const int row = selected_auto_rule_row();
+        if (row < 0) return;
+        auto &rule = layer_->rich_text.auto_style_rules[static_cast<size_t>(row)];
+        apply_rule_editor_to_rule(rule);
+        cache_rule_format(rule);
+        invalidate_auto_text_styling();
+        refresh_auto_rule_list();
+        if (commit_undo)
+            load_rule_to_editor(layer_->rich_text.auto_style_rules[static_cast<size_t>(row)]);
+        sync_auto_rule_editor_state();
+        auto_rule_edit_pending_ = !commit_undo;
+        emit property_changed(commit_undo);
+    };
+    for (QComboBox *combo : {cmb_auto_rule_manual_priority_, cmb_auto_rule_type_,
+                             cmb_auto_rule_match_mode_, cmb_auto_rule_start_condition_,
+                             cmb_auto_rule_end_condition_, cmb_auto_rule_variable_,
+                             cmb_auto_rule_conflict_mode_, cmb_auto_rule_generalization_})
+        connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+                [commit_selected_rule](int) { commit_selected_rule(true); });
+    for (QSpinBox *spin : {spn_auto_rule_start_offset_, spn_auto_rule_end_offset_,
+                           spn_auto_rule_variable_index_, spn_auto_rule_regex_group_})
+        connect(spin, QOverload<int>::of(&QSpinBox::valueChanged), this,
+                [commit_selected_rule](int) { commit_selected_rule(true); });
+    for (QCheckBox *box : {chk_auto_rule_enabled_, chk_auto_rule_require_stop_match_,
+                           chk_auto_rule_include_start_marker_, chk_auto_rule_include_end_marker_,
+                           chk_auto_rule_regex_case_, chk_auto_rule_stop_processing_,
+                           chk_auto_rule_prevent_duplicates_})
+        connect(box, &QCheckBox::toggled, this,
+                [commit_selected_rule](bool) { commit_selected_rule(true); });
+    for (QLineEdit *edit : {edt_auto_rule_name_, edt_auto_rule_start_chars_,
+                            edt_auto_rule_end_chars_, edt_auto_rule_regex_}) {
+        connect(edit, &QLineEdit::textEdited, this,
+                [commit_selected_rule](const QString &) { commit_selected_rule(false); });
+        connect(edit, &QLineEdit::editingFinished, this, [this, commit_selected_rule]() {
+            if (auto_rule_edit_pending_)
+                commit_selected_rule(true);
+        });
+    }
+    connect(lst_auto_rule_excludes_, &QListWidget::itemChanged, this,
+            [this, commit_selected_rule](QListWidgetItem *) {
+        /* Deferred: committing rebuilds the list that is delivering the signal. */
+        QTimer::singleShot(0, this, [commit_selected_rule]() { commit_selected_rule(true); });
     });
-    connect(btn_auto_rule_delete_, &QPushButton::clicked, this, [this, invalidate_auto_text_styling, refresh_auto_rule_list](){
-        if (!layer_ || !lst_auto_style_rules_ || !lst_auto_style_rules_->currentItem()) return;
-        int row = lst_auto_style_rules_->currentRow();
-        if (row < 0 || row >= (int)layer_->rich_text.auto_style_rules.size()) return;
+    connect(auto_rules_dialog_, &QDialog::finished, this, [this, commit_selected_rule](int) {
+        if (auto_rule_edit_pending_)
+            commit_selected_rule(true);
+    });
+    connect(chk_auto_rules_dialog_enabled_, &QCheckBox::toggled, this, [this](bool enabled) {
+        chk_auto_style_enabled_->setChecked(enabled);
+    });
+    auto add_auto_rule = [this, cache_rule_format, invalidate_auto_text_styling, select_auto_rule]
+                         (RichTextAutoStyleRule rule, int position) {
+        if (!layer_ || layer_->rich_text.auto_style_rules.size() >= 128) return;
+        if (layer_->rich_text.empty()) layer_->rich_text = rich_text_document_from_layer_defaults(*layer_);
+        auto &rules = layer_->rich_text.auto_style_rules;
+        auto taken = [&rules](const std::string &id) {
+            return std::any_of(rules.begin(), rules.end(),
+                               [&id](const RichTextAutoStyleRule &r) { return r.rule_id == id; });
+        };
+        size_t number = rules.size() + 1;
+        while (taken("rule_" + std::to_string(number)))
+            ++number;
+        rule.rule_id = "rule_" + std::to_string(number);
+        cache_rule_format(rule);
+        position = std::clamp(position, 0, static_cast<int>(rules.size()));
+        rules.insert(rules.begin() + position, std::move(rule));
+        /* A hand-made rule on a layer that never used Auto Styling turns it on. */
+        layer_->rich_text.auto_style_enabled = true;
+        invalidate_auto_text_styling();
+        refresh_auto_style_editor_();
+        select_auto_rule(position);
+        emit property_changed();
+    };
+    connect(btn_auto_rule_add_, &QPushButton::clicked, this, [this, add_auto_rule]() {
+        if (!layer_) return;
+        RichTextAutoStyleRule rule;
+        /* Start with a visible result: the first word, in the first preset. */
+        rule.end_condition = "space";
+        rule.require_stop_match = false;
+        if (cmb_auto_rule_style_->count() > 1)
+            rule.style_preset_id = cmb_auto_rule_style_->itemData(1).toString().toStdString();
+        add_auto_rule(rule, static_cast<int>(layer_->rich_text.auto_style_rules.size()));
+    });
+    connect(btn_auto_rule_duplicate_, &QPushButton::clicked, this, [this, add_auto_rule, selected_auto_rule_row]() {
+        const int row = selected_auto_rule_row();
+        if (row >= 0)
+            add_auto_rule(layer_->rich_text.auto_style_rules[static_cast<size_t>(row)], row + 1);
+    });
+    connect(btn_auto_rule_delete_, &QPushButton::clicked, this, [this, selected_auto_rule_row, invalidate_auto_text_styling](){
+        const int row = selected_auto_rule_row();
+        if (row < 0) return;
         layer_->rich_text.auto_style_rules.erase(layer_->rich_text.auto_style_rules.begin() + row);
         invalidate_auto_text_styling();
-        refresh_auto_rule_list();
+        refresh_auto_style_editor_();
         emit property_changed();
     });
-    auto clear_all_auto_rules = [this, invalidate_auto_text_styling, refresh_auto_rule_list]() {
+    auto clear_all_auto_rules = [this, invalidate_auto_text_styling]() {
         if (!layer_ || layer_->rich_text.auto_style_rules.empty()) return;
         const auto result = QMessageBox::question(
             this, "Clear All Auto Styling Rules",
@@ -638,35 +945,48 @@
         if (result != QMessageBox::Yes) return;
         layer_->rich_text.auto_style_rules.clear();
         invalidate_auto_text_styling();
-        refresh_auto_rule_list();
+        refresh_auto_style_editor_();
         emit property_changed();
     };
     connect(btn_auto_rules_clear_, &QPushButton::clicked, this, clear_all_auto_rules);
     connect(btn_auto_rules_clear_dialog_, &QPushButton::clicked, this, clear_all_auto_rules);
 
-    connect(btn_auto_rule_up_, &QPushButton::clicked, this, [this, invalidate_auto_text_styling, refresh_auto_rule_list](){
-        if (!layer_ || !lst_auto_style_rules_) return;
-        int row = lst_auto_style_rules_->currentRow();
-        if (row <= 0 || row >= (int)layer_->rich_text.auto_style_rules.size()) return;
-        std::swap(layer_->rich_text.auto_style_rules[(size_t)row], layer_->rich_text.auto_style_rules[(size_t)row - 1]);
+    auto move_auto_rule = [this, selected_auto_rule_row, invalidate_auto_text_styling,
+                           refresh_auto_rule_list, select_auto_rule](int delta) {
+        const int row = selected_auto_rule_row();
+        if (row < 0) return;
+        const int target = row + delta;
+        auto &rules = layer_->rich_text.auto_style_rules;
+        if (target < 0 || target >= static_cast<int>(rules.size())) return;
+        std::swap(rules[(size_t)row], rules[(size_t)target]);
         invalidate_auto_text_styling();
-        refresh_auto_rule_list(); lst_auto_style_rules_->setCurrentRow(row - 1); emit property_changed();
-    });
-    connect(btn_auto_rule_down_, &QPushButton::clicked, this, [this, invalidate_auto_text_styling, refresh_auto_rule_list](){
-        if (!layer_ || !lst_auto_style_rules_) return;
-        int row = lst_auto_style_rules_->currentRow();
-        if (row < 0 || row + 1 >= (int)layer_->rich_text.auto_style_rules.size()) return;
-        std::swap(layer_->rich_text.auto_style_rules[(size_t)row], layer_->rich_text.auto_style_rules[(size_t)row + 1]);
-        invalidate_auto_text_styling();
-        refresh_auto_rule_list(); lst_auto_style_rules_->setCurrentRow(row + 1); emit property_changed();
-    });
-    auto open_rule_editor = [this](int row) {
-        if (!auto_rules_dialog_) return;
-        if (row < 0 && layer_ && !layer_->rich_text.auto_style_rules.empty()) row = 0;
-        if (lst_auto_style_rules_) lst_auto_style_rules_->setCurrentRow(row);
-        if (lst_auto_rules_dialog_) lst_auto_rules_dialog_->setCurrentRow(row);
-        if (txt_auto_rules_demo_ && txt_auto_rules_demo_->toPlainText().isEmpty() && layer_)
-            txt_auto_rules_demo_->setPlainText(QString::fromStdString(layer_->rich_text.plain_text));
+        refresh_auto_rule_list();
+        select_auto_rule(target);
+        emit property_changed();
+    };
+    connect(btn_auto_rule_up_, &QPushButton::clicked, this, [move_auto_rule]() { move_auto_rule(-1); });
+    connect(btn_auto_rule_down_, &QPushButton::clicked, this, [move_auto_rule]() { move_auto_rule(1); });
+
+    auto reset_auto_rules_demo = [this]() {
+        if (!layer_) return;
+        auto_rules_demo_layer_id_ = layer_->id;
+        txt_auto_rules_demo_->setPlainText(QString::fromStdString(
+            layer_->rich_text.plain_text.empty() ? layer_->text_content : layer_->rich_text.plain_text));
+    };
+    connect(btn_auto_rules_demo_reset_, &QPushButton::clicked, this, reset_auto_rules_demo);
+    auto open_rule_editor = [this, reset_auto_rules_demo, update_auto_rules_preview](int row) {
+        if (!auto_rules_dialog_ || !layer_) return;
+        if (row < 0) row = lst_auto_style_rules_->currentRow();
+        fxm::variables::load_from_settings();
+        if (auto_rules_demo_layer_id_ != layer_->id || txt_auto_rules_demo_->toPlainText().isEmpty())
+            reset_auto_rules_demo();
+        refresh_auto_style_editor_();
+        if (row >= 0) {
+            lst_auto_style_rules_->setCurrentRow(row);
+            if (lst_auto_rules_dialog_) lst_auto_rules_dialog_->setCurrentRow(row);
+        }
+        /* The preview is only computed while the dialog is on screen. */
+        QTimer::singleShot(0, auto_rules_dialog_, update_auto_rules_preview);
         auto_rules_dialog_->exec();
     };
     connect(btn_auto_rules_edit_, &QPushButton::clicked, this, [open_rule_editor]() mutable { open_rule_editor(-1); });
@@ -678,44 +998,19 @@
         if (lst_auto_style_rules_ && lst_auto_style_rules_->currentRow() != row)
             lst_auto_style_rules_->setCurrentRow(row);
     });
-    connect(txt_auto_rules_demo_, &QTextEdit::textChanged, this, [this]() {
-        if (!lbl_auto_rules_demo_status_ || !txt_auto_rules_demo_) return;
-        const QString text = txt_auto_rules_demo_->toPlainText();
-        if (text.isEmpty()) { lbl_auto_rules_demo_status_->setText("No demo text"); return; }
-        const int lines = text.count('\n') + 1;
-        const int spaces = text.count(' ');
-        const int tabs = text.count('\t');
-        const int active_rules = layer_ ? (int)std::count_if(layer_->rich_text.auto_style_rules.begin(), layer_->rich_text.auto_style_rules.end(),
-            [](const RichTextAutoStyleRule &r){ return r.enabled; }) : 0;
-        lbl_auto_rules_demo_status_->setText(QString("%1 characters • %2 line(s) • %3 spaces • %4 tabs • %5 active rule(s)")
-            .arg(text.size()).arg(lines).arg(spaces).arg(tabs).arg(active_rules));
-    });
+    connect(txt_auto_rules_demo_, &QTextEdit::textChanged, this, update_auto_rules_preview);
 
-    connect(lst_auto_style_rules_, &QListWidget::currentRowChanged, this, [this, load_rule_to_editor](int row){
+    connect(lst_auto_style_rules_, &QListWidget::currentRowChanged, this,
+            [this, load_rule_to_editor, sync_auto_rule_editor_state](int row){
         const bool valid = layer_ && row >= 0 && row < (int)layer_->rich_text.auto_style_rules.size();
-        if (auto_rule_editor_box_) auto_rule_editor_box_->setEnabled(valid);
         if (lst_auto_rules_dialog_ && lst_auto_rules_dialog_->currentRow() != row) {
             QSignalBlocker blocker(lst_auto_rules_dialog_);
             lst_auto_rules_dialog_->setCurrentRow(row);
         }
-        if (!valid) return;
-        const auto &rule = layer_->rich_text.auto_style_rules[(size_t)row];
-        load_rule_to_editor(rule);
+        if (valid)
+            load_rule_to_editor(layer_->rich_text.auto_style_rules[(size_t)row]);
+        sync_auto_rule_editor_state();
     });
-    auto update_marker_field_visibility = [this]() {
-        if (!cmb_auto_rule_start_condition_ || !cmb_auto_rule_end_condition_) return;
-        const QString start = cmb_auto_rule_start_condition_->currentData().toString();
-        const QString end = cmb_auto_rule_end_condition_->currentData().toString();
-        edt_auto_rule_start_chars_->setVisible(start == "custom_char");
-        edt_auto_rule_end_chars_->setVisible(end == "custom_char");
-        spn_auto_rule_start_offset_->setVisible(start == "character_index" || start == "character_count" || start == "word_count");
-        spn_auto_rule_end_offset_->setVisible(end == "character_index" || end == "character_count" || end == "word_count");
-        chk_auto_rule_include_start_marker_->setVisible(start == "custom_char");
-        chk_auto_rule_include_end_marker_->setVisible(end == "custom_char");
-        chk_auto_rule_require_stop_match_->setVisible(end != "text_end" && end != "character_index" && end != "character_count" && end != "word_count");
-    };
-    connect(cmb_auto_rule_start_condition_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [update_marker_field_visibility](int){ update_marker_field_visibility(); });
-    connect(cmb_auto_rule_end_condition_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [update_marker_field_visibility](int){ update_marker_field_visibility(); });
     update_marker_field_visibility();
 
     ticker_status_timer_ = new QTimer(this);
@@ -1132,6 +1427,8 @@ void PropertiesPanel::update_asset_playback_controls_visibility()
 
 void PropertiesPanel::set_layer(std::shared_ptr<Layer> layer, double t)
 {
+    if (active_color_popup_ && layer_ && (!layer || layer->id != layer_->id))
+        active_color_popup_->close();
     layer_    = layer;
     playhead_ = t;
     /* A null selection is represented by a genuinely empty inspector instead
@@ -1516,7 +1813,8 @@ void PropertiesPanel::update_playhead(double t)
                                                     &layer_->fill_color_g, &layer_->fill_color_b});
     set_group_kf_icon(btn_kf_appearance_stroke_,
                       {&layer_->stroke_color_a, &layer_->stroke_color_r,
-                       &layer_->stroke_color_g, &layer_->stroke_color_b});
+                       &layer_->stroke_color_g, &layer_->stroke_color_b,
+                       &layer_->stroke_width_prop});
 }
 
 void PropertiesPanel::update_ticker_runtime_button()
@@ -1674,7 +1972,10 @@ void PropertiesPanel::load_values()
         if (spn_rect_corner_bl_) spn_rect_corner_bl_->setValue(0.0);
         if (spn_corner_bevel_roundness_) spn_corner_bevel_roundness_->setValue(100.0);
         spn_size_->setValue(72);
-        if (cmb_font_style_) populate_font_style_combo(cmb_font_style_, cmb_font_->currentText(), fxm_tr("OBSTitles.Regular"));
+        if (cmb_font_style_) {
+            cmb_font_style_->clear();
+            cmb_font_style_->addItem(fxm_tr("OBSTitles.Regular"));
+        }
         chk_bold_->setChecked(false);
         chk_italic_->setChecked(false);
         if (chk_font_kerning_) chk_font_kerning_->setChecked(true);
@@ -2355,109 +2656,7 @@ void PropertiesPanel::load_values()
             cmb_clock_preset_->setVisible(is_clock);
     }
     txt_content_->setPlaceholderText(is_clock ? "H:i:s" : fxm_tr("OBSTitles.EnterTextPlaceholder"));
-    if (cmb_auto_default_style_ && cmb_auto_rule_style_) {
-        obsfxm::StylePresetLibrary library;
-        const auto presets = library.presets(obsfxm::StylePresetKind::Text);
-        auto fill_combo = [&](QComboBox *combo, bool include_none, const QString &selected) {
-            QSignalBlocker blocker(combo);
-            combo->clear();
-            if (include_none)
-                combo->addItem("None", QString());
-            else
-                combo->addItem("Embedded / learned style", QString());
-            for (const auto &preset : presets)
-                combo->addItem(preset.name + QStringLiteral(" — ") + preset.category, preset.id);
-            int idx = combo->findData(selected);
-            if (idx < 0 && !selected.isEmpty()) {
-                combo->addItem(QStringLiteral("Missing preset — %1").arg(selected), selected);
-                idx = combo->count() - 1;
-            }
-            combo->setCurrentIndex(idx >= 0 ? idx : 0);
-        };
-        fill_combo(cmb_auto_default_style_, true, QString::fromStdString(layer_->rich_text.auto_default_style_preset_id));
-        const QString first_rule = layer_->rich_text.auto_style_rules.empty()
-            ? QString()
-            : QString::fromStdString(layer_->rich_text.auto_style_rules.front().style_preset_id);
-        fill_combo(cmb_auto_rule_style_, false, first_rule);
-        if (chk_auto_style_enabled_) chk_auto_style_enabled_->setChecked(layer_->rich_text.auto_style_enabled);
-        auto populate_loaded_rules = [&](QListWidget *list) {
-            if (!list) return;
-            QSignalBlocker blocker(list);
-            list->clear();
-            int i = 1;
-            for (const auto &rule : layer_->rich_text.auto_style_rules) {
-                const QString preset_name = library.displayNameForId(QString::fromStdString(rule.style_preset_id));
-                const QString display_name = auto_style_rule_descriptive_name(rule);
-                const QString rule_id = QString::fromStdString(rule.rule_id.empty() ? std::to_string(i) : rule.rule_id);
-                const QString details = rule.condition_type == "regex"
-                    ? QString::fromStdString(rule.regex_pattern)
-                    : QStringLiteral("%1 → %2").arg(
-                        auto_style_marker_label(rule.start_condition, rule.start_offset, rule.start_custom_chars),
-                        auto_style_marker_label(rule.end_condition, rule.end_offset ? rule.end_offset : rule.length, rule.end_custom_chars));
-                auto *item = new QListWidgetItem(QStringLiteral("%1. %2%3")
-                                                 .arg(i++).arg(display_name)
-                                                 .arg(rule.enabled ? QString() : QStringLiteral("  [off]")), list);
-                item->setData(Qt::UserRole, i - 2);
-                item->setToolTip(QStringLiteral("Rule ID: %1\nPreset: %2\nPattern: %3\n%4")
-                                 .arg(rule_id, preset_name, details,
-                                      rule.enabled ? QStringLiteral("Enabled") : QStringLiteral("Disabled")));
-            }
-        };
-        const int previous_rule_row = lst_auto_style_rules_ ? lst_auto_style_rules_->currentRow() : -1;
-        populate_loaded_rules(lst_auto_style_rules_);
-        populate_loaded_rules(lst_auto_rules_dialog_);
-        if (!layer_->rich_text.auto_style_rules.empty()) {
-            const int restored_rule_row = std::clamp(previous_rule_row, 0,
-                static_cast<int>(layer_->rich_text.auto_style_rules.size()) - 1);
-            lst_auto_style_rules_->setCurrentRow(restored_rule_row);
-            if (lst_auto_rules_dialog_) lst_auto_rules_dialog_->setCurrentRow(restored_rule_row);
-            const auto &rule = layer_->rich_text.auto_style_rules[static_cast<size_t>(restored_rule_row)];
-            int preset_idx = cmb_auto_rule_style_->findData(QString::fromStdString(rule.style_preset_id));
-            if (preset_idx < 0) preset_idx = 0;
-            cmb_auto_rule_style_->setCurrentIndex(preset_idx);
-            int sidx = cmb_auto_rule_start_condition_->findData(QString::fromStdString(rule.start_condition.empty() ? std::string("text_start") : rule.start_condition));
-            int eidx = cmb_auto_rule_end_condition_->findData(QString::fromStdString(rule.end_condition.empty() ? std::string("character_index") : rule.end_condition));
-            if (chk_auto_rule_enabled_) chk_auto_rule_enabled_->setChecked(rule.enabled);
-            if (edt_auto_rule_name_) edt_auto_rule_name_->setText(QString::fromStdString(rule.display_name));
-            if (sidx >= 0) cmb_auto_rule_start_condition_->setCurrentIndex(sidx);
-            if (eidx >= 0) cmb_auto_rule_end_condition_->setCurrentIndex(eidx);
-            spn_auto_rule_start_offset_->setValue((int)rule.start_offset);
-            spn_auto_rule_end_offset_->setValue((int)(rule.end_offset ? rule.end_offset : rule.length));
-            edt_auto_rule_start_chars_->setText(QString::fromStdString(rule.start_custom_chars));
-            edt_auto_rule_end_chars_->setText(QString::fromStdString(rule.end_custom_chars));
-            if (cmb_auto_rule_conflict_mode_) { int cidx = cmb_auto_rule_conflict_mode_->findData(QString::fromStdString(rule.conflict_mode.empty() ? std::string("override_previous") : rule.conflict_mode)); if (cidx >= 0) cmb_auto_rule_conflict_mode_->setCurrentIndex(cidx); }
-            if (cmb_auto_rule_match_mode_) { int midx = cmb_auto_rule_match_mode_->findData(QString::fromStdString(rule.match_mode.empty() ? std::string("all_matches") : rule.match_mode)); if (midx >= 0) cmb_auto_rule_match_mode_->setCurrentIndex(midx); }
-            if (cmb_auto_rule_generalization_) { int gidx = cmb_auto_rule_generalization_->findData(QString::fromStdString(rule.generalization_mode.empty() ? std::string("auto_merge") : rule.generalization_mode)); if (gidx >= 0) cmb_auto_rule_generalization_->setCurrentIndex(gidx); }
-            if (chk_auto_rule_prevent_duplicates_) chk_auto_rule_prevent_duplicates_->setChecked(rule.prevent_duplicates);
-            if (chk_auto_rule_allow_multiple_cases_) chk_auto_rule_allow_multiple_cases_->setChecked(rule.allow_multiple_cases);
-            if (edt_auto_rule_excludes_) edt_auto_rule_excludes_->setText(auto_style_join_ids(rule.excludes_rule_ids));
-            if (chk_auto_rule_stop_processing_) chk_auto_rule_stop_processing_->setChecked(rule.stop_processing);
-            if (chk_auto_rule_require_stop_match_) chk_auto_rule_require_stop_match_->setChecked(rule.require_stop_match);
-            if (chk_auto_rule_include_start_marker_) chk_auto_rule_include_start_marker_->setChecked(rule.include_start_marker);
-            if (chk_auto_rule_include_end_marker_) chk_auto_rule_include_end_marker_->setChecked(rule.include_end_marker);
-            if (spn_auto_rule_chars_) spn_auto_rule_chars_->setValue((int)(rule.end_offset ? rule.end_offset : rule.length));
-        } else {
-            if (chk_auto_rule_enabled_) chk_auto_rule_enabled_->setChecked(true);
-            if (edt_auto_rule_name_) edt_auto_rule_name_->clear();
-            if (cmb_auto_rule_start_condition_) cmb_auto_rule_start_condition_->setCurrentIndex(0);
-            if (cmb_auto_rule_end_condition_) cmb_auto_rule_end_condition_->setCurrentIndex(cmb_auto_rule_end_condition_->findData("character_index"));
-            if (spn_auto_rule_start_offset_) spn_auto_rule_start_offset_->setValue(0);
-            if (spn_auto_rule_end_offset_) spn_auto_rule_end_offset_->setValue(0);
-            if (edt_auto_rule_start_chars_) edt_auto_rule_start_chars_->clear();
-            if (edt_auto_rule_end_chars_) edt_auto_rule_end_chars_->clear();
-            if (cmb_auto_rule_conflict_mode_) cmb_auto_rule_conflict_mode_->setCurrentIndex(0);
-            if (cmb_auto_rule_match_mode_) cmb_auto_rule_match_mode_->setCurrentIndex(0);
-            if (cmb_auto_rule_generalization_) cmb_auto_rule_generalization_->setCurrentIndex(0);
-            if (chk_auto_rule_prevent_duplicates_) chk_auto_rule_prevent_duplicates_->setChecked(true);
-            if (chk_auto_rule_allow_multiple_cases_) chk_auto_rule_allow_multiple_cases_->setChecked(true);
-            if (edt_auto_rule_excludes_) edt_auto_rule_excludes_->clear();
-            if (chk_auto_rule_stop_processing_) chk_auto_rule_stop_processing_->setChecked(false);
-            if (chk_auto_rule_require_stop_match_) chk_auto_rule_require_stop_match_->setChecked(true);
-            if (chk_auto_rule_include_start_marker_) chk_auto_rule_include_start_marker_->setChecked(true);
-            if (chk_auto_rule_include_end_marker_) chk_auto_rule_include_end_marker_->setChecked(false);
-            if (spn_auto_rule_chars_) spn_auto_rule_chars_->setValue(0);
-        }
-    }
+    if (refresh_auto_style_editor_) refresh_auto_style_editor_();
     if (spn_text_fit_min_scale_) spn_text_fit_min_scale_->setVisible(is_text_like && layer_->text_overflow_mode == 2 && !is_ticker);
     if (lbl_text_fit_scale_) lbl_text_fit_scale_->setVisible(is_text_like && layer_->text_overflow_mode == 2 && !is_ticker);
     if (auto *dynamic_form = qobject_cast<QFormLayout *>(dynamic_text_box_ ? dynamic_text_box_->layout() : nullptr)) {

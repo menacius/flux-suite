@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,5 +14,5 @@ def test_extrusion_switch_uses_public_qt_base_type_in_header():
     assert "new FxmSwitch" in popup
 
 def test_development_version_301():
-    assert '#define FXM_DEVELOPMENT_VERSION "301"' in read("src/core/build-info.h")
-    assert 'set(OBS_FXM_DEVELOPMENT_VERSION "301")' in read("CMakeLists.txt")
+    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read("src/core/build-info.h")).group(1)) >= 301
+    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read("CMakeLists.txt")).group(1)) >= 301

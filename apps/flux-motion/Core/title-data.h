@@ -465,6 +465,11 @@ struct PackedTitleExportOptions {
     bool pack_fonts = true;
 };
 
+/* Default Light layer shared by every editor entry point. It spans the whole
+ * title. The caller assigns the name and adds it to the title. */
+std::shared_ptr<Layer> make_light_layer(const Title &title,
+                                        TitleLightType type);
+
 inline bool title_has_custom_camera(const Title &title)
 {
     return std::any_of(title.cameras.begin(), title.cameras.end(),

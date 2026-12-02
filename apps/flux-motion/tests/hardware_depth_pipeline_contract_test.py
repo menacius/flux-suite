@@ -23,9 +23,9 @@ compositor = text("../../packages/flux-common/Shared/rendering-engine/title-sour
 destroy = text("../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc")
 serialization = text("src/core/title-data.cpp")
 
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "243")' in cmake
-assert '#define FXM_DEVELOPMENT_VERSION "243"' in build_info
-assert re.search(r"kCurrentDevelopmentVersion\s*=\s*243", schema)
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert "case 202:" in schema and "case 203:" in schema
 
 # A real color + depth/stencil attachment is owned by the GPU session.
@@ -88,7 +88,8 @@ assert "render_gpu_group_graph_texture" in compositor
 
 # Cut out fully transparent raster pixels before depth is written.
 assert "PSDepthLayer" in shader
-assert "clip(color.a - 0.0039215686)" in shader
+assert "if (color.a < 0.0039215686)" in shader
+assert "discard;" in shader
 assert "technique DepthDraw" in shader
 
 # Hardware depth is runtime/render-state only; no new persisted schema field.

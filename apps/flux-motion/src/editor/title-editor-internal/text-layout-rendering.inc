@@ -506,7 +506,7 @@ static QString display_text_for_style(const Layer &layer)
         : QString::fromStdString(effective_external_string(
               layer, ExternalPropertyPaths::TextContent, layer.text_content));
     if (layer.text_style == 1)
-        return locale_for_text_transform(text).toUpper(text);
+        return fxm::text::greek_caps_upper(text, locale_for_text_transform(text));
     return text;
 }
 

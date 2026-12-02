@@ -52,7 +52,7 @@ for token in (
     "float2 point_shadow_point_sample_depths(",
     "float3 texelDirection = point_shadow_face_direction(",
     "float receiverDepth = point_shadow_receiver_depth_for_ray(",
-    "(floor(localUv / faceTexelSize) + 0.5) * faceTexelSize",
+    "(floor(cornerUv / faceTexelSize) + 0.5) * faceTexelSize",
     "halfTexel, 1.0 - halfTexel",
 ):
     assert token in shader
@@ -61,8 +61,10 @@ point_visibility = shader[
     shader.index("float point_shadow_visibility("):
     shader.index("float shadow_visibility(")
 ]
-assert point_visibility.count("point_shadow_point_sample_depths(") == 5
-assert "if (sampleDepths.x + bias < sampleDepths.y)" in point_visibility
+# Definition, filtered comparison and blocker search: no other depth path.
+assert shader.count("point_shadow_point_sample_depths(") == 3
+assert "step(sampleDepths.x + bias, sampleDepths.y)" in shader
+assert "point_shadow_compare(" in point_visibility
 
 
 def normalize(vector):

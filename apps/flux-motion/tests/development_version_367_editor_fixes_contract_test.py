@@ -88,7 +88,8 @@ assert "empty_layer_overlay_contains" in canvas_hit
 
 # The solid grey background, collapsed keyframes, and OBS-native meter
 # integration are explicit authoring contracts.
-assert "QColor(0x4a, 0x4a, 0x4a), QColor(0x4a, 0x4a, 0x4a)" in canvas_paint
+assert "QColor(0x4a, 0x4a, 0x4a), QColor(0x4a, 0x4a, 0x4a)" in read("Editor/fxm-canvas-background.h")
+assert "fxm::ui::canvas_background_colors(checkerboard_pattern_)" in canvas_paint
 assert "timeline_properties_for_owner" in hierarchy
 assert "timeline_owner_keyframe_sections_expanded" in hierarchy
 assert "std::map<int, AggregateKeyframe> aggregate" in timeline

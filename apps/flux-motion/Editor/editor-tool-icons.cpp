@@ -19,6 +19,16 @@ namespace fxm::editor::tool_icons {
 namespace {
 
 constexpr double kToolIconPi = 3.14159265358979323846;
+/* Icons are authored on a 24 unit grid and rasterised larger than any button
+ * so that high-DPI displays only ever scale them down. */
+constexpr int kToolIconScale = 4;
+
+QPixmap blank_tool_pixmap()
+{
+    QPixmap pixmap(24 * kToolIconScale, 24 * kToolIconScale);
+    pixmap.fill(Qt::transparent);
+    return pixmap;
+}
 
 QPainterPath tool_shape_path(ShapeType shape_type, const QRectF &rect)
 {
@@ -116,10 +126,10 @@ QString shape_display_name(ShapeType shape_type)
 
 QIcon shape_tool_icon(ShapeType shape_type)
 {
-    QPixmap pixmap(24, 24);
-    pixmap.fill(Qt::transparent);
+    QPixmap pixmap = blank_tool_pixmap();
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.scale(kToolIconScale, kToolIconScale);
     painter.setPen(QPen(QColor(220, 220, 220),
                         shape_type == ShapeType::Line ? 2.4 : 1.8));
     painter.setBrush(shape_type == ShapeType::Line
@@ -131,10 +141,10 @@ QIcon shape_tool_icon(ShapeType shape_type)
 
 QIcon cursor_tool_icon()
 {
-    QPixmap pixmap(24, 24);
-    pixmap.fill(Qt::transparent);
+    QPixmap pixmap = blank_tool_pixmap();
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.scale(kToolIconScale, kToolIconScale);
     QPainterPath path;
     path.moveTo(6, 4);
     path.lineTo(6, 19);
@@ -152,10 +162,10 @@ QIcon cursor_tool_icon()
 
 QIcon direct_selection_tool_icon()
 {
-    QPixmap pixmap(24, 24);
-    pixmap.fill(Qt::transparent);
+    QPixmap pixmap = blank_tool_pixmap();
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.scale(kToolIconScale, kToolIconScale);
     QPainterPath path;
     path.moveTo(6, 4);
     path.lineTo(6, 19);
@@ -173,6 +183,11 @@ QIcon direct_selection_tool_icon()
     return QIcon(pixmap);
 }
 
+QIcon free_transform_tool_icon()
+{
+    return fxm_icon("free-transform.svg", QColor(230, 230, 230));
+}
+
 QIcon pen_tool_icon()
 {
     return fxm_icon("pen-nib.svg");
@@ -180,10 +195,10 @@ QIcon pen_tool_icon()
 
 QIcon gradient_tool_icon()
 {
-    QPixmap pixmap(24, 24);
-    pixmap.fill(Qt::transparent);
+    QPixmap pixmap = blank_tool_pixmap();
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.scale(kToolIconScale, kToolIconScale);
     const QRectF rect(4, 5, 16, 14);
     QLinearGradient gradient(rect.topLeft(), rect.topRight());
     gradient.setColorAt(0.0, QColor(255, 80, 80));
@@ -211,10 +226,10 @@ QString text_tool_display_name(LayerType type)
 
 QIcon text_tool_icon(LayerType type)
 {
-    QPixmap pixmap(24, 24);
-    pixmap.fill(Qt::transparent);
+    QPixmap pixmap = blank_tool_pixmap();
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.scale(kToolIconScale, kToolIconScale);
     painter.setPen(QPen(QColor(230, 230, 230), 1.7));
     painter.setBrush(Qt::NoBrush);
 

@@ -1,13 +1,18 @@
 #include "style-preset-runtime.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QStandardPaths>
 #include <QString>
 
 #include <algorithm>
+#include <chrono>
+#include <mutex>
+#include <unordered_map>
 
 namespace fxm::style_presets {
 namespace {
@@ -229,35 +234,88 @@ uint32_t text_preset_char_mask()
            RichTextCharLanguage | RichTextCharStroke;
 }
 
-bool resolve_text_preset(const std::string &preset_id,
-                         RichTextCharFormat &format, uint32_t &mask)
+/* Auto styling resolves presets on every evaluation of a text layer, which
+ * during animation means every frame, from the render threads as well. The
+ * preset file is therefore parsed once and re-read only when it changes; its
+ * timestamp is checked at most twice a second. */
+namespace {
+
+struct TextPresetCache {
+    std::mutex mutex;
+    QString path;
+    QDateTime modified;
+    qint64 size = -1;
+    bool loaded = false;
+    std::chrono::steady_clock::time_point checked;
+    std::unordered_map<std::string, QJsonObject> payloads;
+};
+
+TextPresetCache &text_preset_cache()
 {
-    QFile file(style_preset_path());
+    static TextPresetCache cache;
+    return cache;
+}
+
+void reload_text_presets(TextPresetCache &cache)
+{
+    cache.payloads.clear();
+    QFile file(cache.path);
     if (!file.open(QIODevice::ReadOnly))
-        return false;
+        return;
     const QJsonDocument document = QJsonDocument::fromJson(file.readAll());
     if (!document.isObject())
-        return false;
+        return;
     const QJsonArray presets =
         document.object().value(QStringLiteral("presets")).toArray();
     const int count = std::min<int>(presets.size(), kMaxStylePresets);
-    const QString requested_id = QString::fromStdString(preset_id);
     for (int index = 0; index < count; ++index) {
         const QJsonObject preset = presets.at(index).toObject();
-        if (preset.value(QStringLiteral("id")).toString() != requested_id ||
-            preset.value(QStringLiteral("kind")).toString() !=
+        if (preset.value(QStringLiteral("kind")).toString() !=
                 QStringLiteral("text") ||
-            !preset.value(QStringLiteral("payload")).isObject()) {
+            !preset.value(QStringLiteral("payload")).isObject())
             continue;
-        }
-        if (!apply_text_preset_payload(
-                preset.value(QStringLiteral("payload")).toObject(), format)) {
-            return false;
-        }
-        mask = text_preset_char_mask();
-        return true;
+        /* The first preset with an id wins, as the linear search did. */
+        cache.payloads.emplace(
+            preset.value(QStringLiteral("id")).toString().toStdString(),
+            preset.value(QStringLiteral("payload")).toObject());
     }
-    return false;
+}
+
+} // namespace
+
+bool resolve_text_preset(const std::string &preset_id,
+                         RichTextCharFormat &format, uint32_t &mask)
+{
+    if (preset_id.empty())
+        return false;
+    TextPresetCache &cache = text_preset_cache();
+    QJsonObject payload;
+    {
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        const auto now = std::chrono::steady_clock::now();
+        if (!cache.loaded || now - cache.checked >= std::chrono::milliseconds(500)) {
+            cache.checked = now;
+            if (cache.path.isEmpty())
+                cache.path = style_preset_path();
+            const QFileInfo info(cache.path);
+            const QDateTime modified = info.exists() ? info.lastModified() : QDateTime();
+            const qint64 size = info.exists() ? info.size() : -1;
+            if (!cache.loaded || modified != cache.modified || size != cache.size) {
+                reload_text_presets(cache);
+                cache.modified = modified;
+                cache.size = size;
+                cache.loaded = true;
+            }
+        }
+        const auto found = cache.payloads.find(preset_id);
+        if (found == cache.payloads.end())
+            return false;
+        payload = found->second;
+    }
+    if (!apply_text_preset_payload(payload, format))
+        return false;
+    mask = text_preset_char_mask();
+    return true;
 }
 
 } // namespace fxm::style_presets

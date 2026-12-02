@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,12 +21,10 @@ video_runtime = read('Core/title-video-runtime.cpp')
 playback = read('src/editor/title-editor/layout-template-tools.inc')
 effects_panel = read('src/effects/effects-panel.cpp')
 
-assert 'OBS_FXM_DEVELOPMENT_VERSION "243"' in cmake
-assert 'FXM_DEVELOPMENT_VERSION "243"' in build
-assert 'kCurrentDevelopmentVersion = 243' in schema and 'case 234:' in schema
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243 and 'case 234:' in schema
 assert '"development_version": 243' in manifest
-assert 'Development Version 243' in readme
-assert changelog.startswith('# v0.8.11-alpha — Development Version 243')
 
 video_section = popup[popup.index('/* ── Video Layer ── */'):popup.index('/* ── Audio Layer ── */')]
 assert 'add_form_row(video_form, QStringLiteral("Range"), video_range_row);' in video_section

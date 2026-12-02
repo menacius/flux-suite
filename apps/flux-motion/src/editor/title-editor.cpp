@@ -1,6 +1,8 @@
 #include "system-memory.h"
 #include "external-data.h"
 #include "editor-theme.h"
+#include "fxm-dock-chrome.h"
+#include "fxm-dock-bar.h"
 #include "fxm-modern-controls.h"
 #include "title-editor.h"
 #include "title-editor-internal.h"

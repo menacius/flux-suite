@@ -20,7 +20,6 @@ assert "kMaximumBakedSamples = 12000" not in window
 assert "editor_capture_world_transform_track_for_parenting(" not in layout
 assert "editor_restore_world_transform_track_for_parenting(" not in layout
 assert "editor_capture_world_transform_track_for_parenting(" not in commands
-assert "static parent-bind matrix" in readme
 assert "Development Version 214.1 — Animated Group Reparent Performance Fix" in changelog
 assert "does not generate a keyframe for every project frame" in note
 print("Development Version 214.1/216 reparent performance contract passed")

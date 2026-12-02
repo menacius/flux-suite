@@ -5,6 +5,7 @@
 
 #include <QWidget>
 #include <QGroupBox>
+#include <QPointer>
 #include <QScrollArea>
 #include <QListWidget>
 #include <QTreeWidget>
@@ -54,6 +55,8 @@ class QDialog;
 class QTextEdit;
 class TimecodeSpinBox;
 
+class AutoStylePreviewWidget;
+
 class PropertiesPanel : public QScrollArea {
     Q_OBJECT
 
@@ -73,6 +76,7 @@ public slots:
     void open_foreground_color_selector();
     void open_background_color_selector();
     void swap_foreground_background_colors();
+    void reopen_color_selector();
     void remember_next_color_popup_position(const QPoint &global_pos);
     bool apply_external_picked_color(const QColor &color, bool commit);
 
@@ -121,6 +125,15 @@ private:
 
     std::shared_ptr<Layer> layer_;
     std::shared_ptr<Title> title_;
+    /* 0 = none, 1 = solid, 2 = gradient. */
+    int paint_mode_of(bool stroke) const;
+    void refresh_none_swatches();
+
+    QPointer<QDialog> active_color_popup_;
+    std::function<void(bool stroke, const QColor &color)> external_solid_apply_;
+    std::function<void()> paint_swap_;
+    /* An eyedropper pick requested by the solid page of the colour selector. */
+    bool external_pick_solid_ = false;
     bool pending_color_popup_position_valid_ = false;
     QPoint pending_color_popup_position_;
     double playhead_ = 0.0;
@@ -375,6 +388,8 @@ private:
     QComboBox       *cmb_auto_rule_style_ = nullptr;
     QLineEdit       *edt_auto_rule_name_ = nullptr;
     QCheckBox       *chk_auto_rule_enabled_ = nullptr;
+    QComboBox       *cmb_auto_rule_variable_ = nullptr;
+    QSpinBox        *spn_auto_rule_variable_index_ = nullptr;
     QComboBox       *cmb_auto_rule_start_condition_ = nullptr;
     QSpinBox        *spn_auto_rule_start_offset_ = nullptr;
     QLineEdit       *edt_auto_rule_start_chars_ = nullptr;
@@ -385,13 +400,29 @@ private:
     QComboBox       *cmb_auto_rule_match_mode_ = nullptr;
     QComboBox       *cmb_auto_rule_generalization_ = nullptr;
     QCheckBox       *chk_auto_rule_prevent_duplicates_ = nullptr;
-    QCheckBox       *chk_auto_rule_allow_multiple_cases_ = nullptr;
-    QLineEdit       *edt_auto_rule_excludes_ = nullptr;
+    QListWidget     *lst_auto_rule_excludes_ = nullptr;
+    QComboBox       *cmb_auto_rule_type_ = nullptr;
+    QWidget         *auto_rule_range_page_ = nullptr;
+    QWidget         *auto_rule_variable_page_ = nullptr;
+    QWidget         *auto_rule_regex_page_ = nullptr;
+    QLineEdit       *edt_auto_rule_regex_ = nullptr;
+    QSpinBox        *spn_auto_rule_regex_group_ = nullptr;
+    QCheckBox       *chk_auto_rule_regex_case_ = nullptr;
+    QLabel          *lbl_auto_rule_hint_ = nullptr;
+    QLabel          *lbl_auto_rules_empty_ = nullptr;
+    QCheckBox       *chk_auto_rules_dialog_enabled_ = nullptr;
+    AutoStylePreviewWidget *auto_rules_preview_ = nullptr;
+    QPushButton     *btn_auto_rules_demo_reset_ = nullptr;
+    QPushButton     *btn_auto_rule_duplicate_ = nullptr;
+    std::function<void()> refresh_auto_style_editor_;
+    std::string      auto_rules_demo_layer_id_;
+    bool             loading_auto_rule_ = false;
+    bool             auto_rule_edit_pending_ = false;
     QCheckBox       *chk_auto_rule_stop_processing_ = nullptr;
+    QComboBox       *cmb_auto_rule_manual_priority_ = nullptr;
     QCheckBox       *chk_auto_rule_require_stop_match_ = nullptr;
     QCheckBox       *chk_auto_rule_include_start_marker_ = nullptr;
     QCheckBox       *chk_auto_rule_include_end_marker_ = nullptr;
-    QSpinBox        *spn_auto_rule_chars_ = nullptr; // legacy hidden fallback
     QPushButton     *btn_auto_learn_formatting_ = nullptr;
     QPushButton     *btn_auto_rules_load_ = nullptr;
     QPushButton     *btn_auto_rules_save_ = nullptr;
@@ -402,7 +433,6 @@ private:
     QToolButton     *btn_auto_rule_advanced_ = nullptr;
     QString          auto_style_rules_file_path_;
     QPushButton     *btn_auto_rule_add_ = nullptr;
-    QPushButton     *btn_auto_rule_update_ = nullptr;
     QPushButton     *btn_auto_rule_delete_ = nullptr;
     QPushButton     *btn_auto_rules_clear_dialog_ = nullptr;
     QPushButton     *btn_auto_rule_up_ = nullptr;
@@ -543,6 +573,11 @@ private:
     QDoubleSpinBox  *spn_light_target_y_ = nullptr;
     QDoubleSpinBox  *spn_light_target_z_ = nullptr;
     QWidget         *row_light_target_ = nullptr;
+    QWidget         *row_light_environment_map_ = nullptr;
+    QLineEdit       *edt_light_environment_path_ = nullptr;
+    QPushButton     *btn_light_environment_browse_ = nullptr;
+    QPushButton     *btn_light_environment_clear_ = nullptr;
+    QDoubleSpinBox  *spn_light_environment_rotation_ = nullptr;
     QCheckBox       *chk_light_casts_shadows_ = nullptr;
     QDoubleSpinBox  *spn_light_shadow_darkness_ = nullptr;
     QDoubleSpinBox  *spn_light_shadow_softness_ = nullptr;
@@ -592,6 +627,9 @@ private:
     QSpinBox        *spn_geometry_extrusion_segments_ = nullptr;
     QCheckBox       *chk_geometry_bevel_front_ = nullptr;
     QCheckBox       *chk_geometry_bevel_back_ = nullptr;
+    QComboBox       *cmb_geometry_bevel_profile_ = nullptr;
+    QDoubleSpinBox  *spn_geometry_bevel_curvature_ = nullptr;
+    QDoubleSpinBox  *spn_geometry_bevel_width_ = nullptr;
     QPushButton     *btn_kf_geometry_extrusion_depth_ = nullptr;
     QPushButton     *btn_kf_geometry_bevel_depth_ = nullptr;
     QWidget         *transform_box_ = nullptr;

@@ -9,7 +9,6 @@ readme = (root / "README.md").read_text(encoding="utf-8")
 changelog = (root / "docs/CHANGELOG.md").read_text(encoding="utf-8")
 rendering_doc = (root / "docs/RENDERING_AND_CACHE.md").read_text(encoding="utf-8")
 
-assert "indexed and batched state reads" in readme
 assert "Development Version 210" in changelog
 assert "Interactive transforms and GPU model authority" in rendering_doc
 assert "stale render session" in rendering_doc

@@ -148,6 +148,77 @@ static void render_layer_text(cairo_t *cr, const Title &title, const Layer &laye
             text_path.translate(0.0, -eval_baseline_shift(layer, t));
     }
 
+    if (SolidTextOutline *solid = t_solid_text_outline;
+        solid && !use_unified_text_animator) {
+        /* Raster pixels to layer-local units. */
+        const QPointF shift(-eval_origin_x(layer, t) * box_w - pad_left,
+                            -eval_origin_y(layer, t) * box_h - pad_top);
+        solid->glyphs.clear();
+        solid->clip = text_rect.adjusted(
+            -text_ink_clip_pad, -text_ink_clip_pad,
+            text_ink_clip_pad, text_ink_clip_pad).translated(shift);
+        auto add_glyph = [&](const QPainterPath &path, double stroke_pen) {
+            if (!path.isEmpty())
+                solid->glyphs.push_back({path.translated(shift), stroke_pen});
+        };
+        if (has_rich_text && exact_rich_text.valid) {
+            for (const ExactRichTextGlyphPiece &piece : exact_rich_text.pieces) {
+                if (piece.paint_index >= exact_rich_text.paint_runs.size())
+                    continue;
+                const RichTextStroke &stroke =
+                    exact_rich_text.paint_runs[piece.paint_index].style.stroke;
+                QPainterPath path = piece.path;
+                if (piece.clip_required) {
+                    QPainterPath clip;
+                    clip.addRect(piece.clip);
+                    path = path.intersected(clip);
+                }
+                add_glyph(path, stroke.enabled
+                    ? solid_text_stroke_pen(stroke.width, stroke.alignment)
+                    : 0.0);
+            }
+            /* Underline and strikethrough bars are solids too, placed exactly
+             * as draw_exact_rich_text_fill() paints them. */
+            for (const TextLayoutCluster &cluster :
+                 exact_rich_text.layout->clusters) {
+                if (cluster.line_index >= exact_rich_text.layout->lines.size())
+                    continue;
+                const TextLayoutLine &line =
+                    exact_rich_text.layout->lines[cluster.line_index];
+                for (const TextLayoutPaintSlice &slice :
+                     text_layout_cluster_paint_slices(
+                         *exact_rich_text.layout, cluster,
+                         exact_rich_text.paint_runs)) {
+                    if (slice.paint_index >= exact_rich_text.paint_runs.size())
+                        continue;
+                    const auto &style =
+                        exact_rich_text.paint_runs[slice.paint_index].style;
+                    const qreal thickness = std::max<qreal>(
+                        1.0, (line.ascent + line.descent) / 18.0);
+                    auto add_bar = [&](qreal y) {
+                        QPainterPath bar;
+                        bar.addRect(QRectF(
+                            text_rect.left() + slice.x0, y,
+                            std::max(0.0f, slice.x1 - slice.x0), thickness));
+                        add_glyph(bar, 0.0);
+                    };
+                    if (style.underline)
+                        add_bar(text_rect.top() + line.y + line.baseline +
+                                std::max<qreal>(1.0, line.descent * 0.2));
+                    if (style.strikethrough)
+                        add_bar(text_rect.top() + line.y + line.baseline -
+                                line.ascent * 0.35);
+                }
+            }
+        } else if (!has_rich_text) {
+            const double stroke_pen = solid_text_stroke_pen(
+                eval_outline_width(layer, t),
+                eval_outline_alignment(layer, t));
+            for (const QPainterPath &group : solid_text_path_groups(text_path))
+                add_glyph(group, stroke_pen);
+        }
+    }
+
     if (render_shadow) {
         QImage shadow_mask(img_w, img_h, QImage::Format_ARGB32_Premultiplied);
         shadow_mask.fill(Qt::transparent);

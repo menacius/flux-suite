@@ -1,5 +1,7 @@
 #include "standalone-welcome-screen.h"
 
+#include "build-info.h"
+
 #include "recent-projects.h"
 #include "title-assets.h"
 
@@ -219,7 +221,7 @@ StandaloneApplicationWindow::StandaloneApplicationWindow(QWidget *parent)
 {
     fxm_apply_brand_icon(this);
     setObjectName(QStringLiteral("FluxMotionStandaloneMainWindow"));
-    setWindowTitle(QStringLiteral("Flux Motion"));
+    setWindowTitle(QStringLiteral("Flux Motion") + QStringLiteral(" — " FXM_TITLEBAR_DISPLAY));
     resize(1280, 760);
     setMinimumSize(900, 600);
     pages_->setContentsMargins(0, 0, 0, 0);
@@ -246,7 +248,7 @@ void StandaloneApplicationWindow::showHome(QWidget *home)
     home_->show();
     home_->raise();
     home_->setFocus(Qt::OtherFocusReason);
-    setWindowTitle(QStringLiteral("Flux Motion — Home"));
+    setWindowTitle(QStringLiteral("Flux Motion — Home") + QStringLiteral(" — " FXM_TITLEBAR_DISPLAY));
 }
 
 void StandaloneApplicationWindow::showEditor(QWidget *editor,
@@ -262,8 +264,8 @@ void StandaloneApplicationWindow::showEditor(QWidget *editor,
     pages_->setCurrentWidget(editor);
     editor->show();
     setWindowTitle(project_name.trimmed().isEmpty()
-        ? QStringLiteral("Flux Motion")
-        : QStringLiteral("%1 — Flux Motion").arg(project_name));
+        ? QStringLiteral("Flux Motion") + QStringLiteral(" — " FXM_TITLEBAR_DISPLAY)
+        : QStringLiteral("%1 — Flux Motion").arg(project_name) + QStringLiteral(" — " FXM_TITLEBAR_DISPLAY));
 }
 
 void StandaloneApplicationWindow::resizeEvent(QResizeEvent *event)

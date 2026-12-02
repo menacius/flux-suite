@@ -475,13 +475,14 @@ QString CacheManager::contentHash(const Title &title) const
     QCryptographicHash hash(QCryptographicHash::Sha1);
     hash.addData(kGpuRendererCacheAbi);
     hash.addData("\0", 1);
+    // Keep the identical byte sequence, but serialize into one stream instead
+    // of allocating a buffer and stream for every scalar in every layer.
+    QByteArray bytes;
+    QDataStream stream(&bytes, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_5_15);
+    stream.setByteOrder(QDataStream::LittleEndian);
     auto add = [&](const auto &value) {
-        QByteArray bytes;
-        QDataStream stream(&bytes, QIODevice::WriteOnly);
-        stream.setVersion(QDataStream::Qt_5_15);
-        stream.setByteOrder(QDataStream::LittleEndian);
         stream << value;
-        hash.addData(bytes);
     };
     auto add_fill = [&](const RichTextFill &f) {
         add(f.type); add((quint32)f.color); add(f.gradient_type); add(f.gradient_spread);
@@ -500,7 +501,7 @@ QString CacheManager::contentHash(const Title &title) const
         add(QString::fromStdString(f.font_family)); add(QString::fromStdString(f.font_style));
         add(f.font_size); add(f.bold); add(f.italic); add(f.underline); add(f.strikethrough);
         add(f.kerning); add(f.kerning_mode); add(f.manual_kerning); add(f.tracking);
-        add(f.scale_x); add(f.scale_y); add(f.baseline_shift); add(f.text_style);
+        add(f.scale_x); add(f.scale_y); add(f.baseline_shift); add(caps_keyed_text_style(f.text_style));
         add(f.ligatures); add(f.stylistic_alternates); add(f.fractions); add(f.opentype_features);
         add(QString::fromStdString(f.language)); add_fill(f.fill); add_stroke(f.stroke);
     };
@@ -526,7 +527,7 @@ QString CacheManager::contentHash(const Title &title) const
         if (mask & RichTextCharScaleY) add(f.scale_y);
         if (mask & RichTextCharBaselineShift) add(f.baseline_shift);
         if (mask & RichTextCharFillColor) add_fill(f.fill);
-        if (mask & RichTextCharTextStyle) add(f.text_style);
+        if (mask & RichTextCharTextStyle) add(caps_keyed_text_style(f.text_style));
         if (mask & RichTextCharLigatures) add(f.ligatures);
         if (mask & RichTextCharStylisticAlternates) add(f.stylistic_alternates);
         if (mask & RichTextCharFractions) add(f.fractions);
@@ -685,6 +686,7 @@ QString CacheManager::contentHash(const Title &title) const
              * exclusion references can affect the applied visual result. */
             add(QString::fromStdString(rule.conflict_mode)); add(QString::fromStdString(rule.match_mode));
             add(rule.stop_processing); add(rule.require_stop_match);
+            add(rule.override_manual_formatting);
             add(rule.include_start_marker); add(rule.include_end_marker);
             add((quint64)rule.excludes_rule_ids.size());
             for (const auto &excluded_id : rule.excludes_rule_ids) add(QString::fromStdString(excluded_id));
@@ -823,6 +825,13 @@ QString CacheManager::contentHash(const Title &title) const
         add((int)layer->depth_mode);
         add(layer->depth_test); add(layer->write_to_depth);
         add(layer->double_sided); add(layer->backface_culling);
+        add(layer->geometry_extrusion_enabled);
+        add_anim(layer->geometry_extrusion_depth);
+        add_anim(layer->geometry_bevel_depth);
+        add(layer->geometry_bevel_segments);
+        add(layer->geometry_bevel_front); add(layer->geometry_bevel_back);
+        add(layer->geometry_bevel_curvature);
+        add(layer->geometry_bevel_width_percent);
         add(layer->material_accepts_lights);
         add(layer->material_casts_shadows);
         add(layer->material_accepts_shadows);
@@ -950,7 +959,7 @@ QString CacheManager::contentHash(const Title &title) const
         add(layer->char_scale_x); add_anim(layer->char_scale_x_prop);
         add(layer->char_scale_y); add_anim(layer->char_scale_y_prop);
         add(layer->baseline_shift); add_anim(layer->baseline_shift_prop);
-        add(layer->text_style); add(layer->text_underline); add(layer->text_strikethrough);
+        add(caps_keyed_text_style(layer->text_style)); add(layer->text_underline); add(layer->text_strikethrough);
         add(layer->text_ligatures); add(layer->text_stylistic_alternates);
         add(layer->text_fractions); add(layer->text_opentype_features);
         add(QString::fromStdString(layer->text_language));
@@ -985,6 +994,7 @@ QString CacheManager::contentHash(const Title &title) const
 
         add(layer->outline_enabled); add(layer->stroke_fill_type); add((quint32)layer->stroke_color);
         add(layer->stroke_width); add(layer->outline_opacity); add(layer->outline_join_style);
+        add_anim(layer->stroke_width_prop);
         add(layer->outline_on_front); add(layer->outline_alignment); add(layer->outline_antialias);
         add(layer->stroke_gradient_type); add(layer->stroke_gradient_spread);
         add((quint32)layer->stroke_gradient_start_color); add((quint32)layer->stroke_gradient_end_color);
@@ -1102,6 +1112,7 @@ QString CacheManager::contentHash(const Title &title) const
     /* Source proxy state, schema/development metadata and collapsed-dock UI
      * state are deliberately excluded: none of them changes rendered pixels,
      * so they must not invalidate the full-title visual cache. */
+    hash.addData(bytes);
     return QString::fromLatin1(hash.result().toHex());
 }
 
@@ -1177,6 +1188,27 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add_anim(light.shadow_darkness); add_anim(light.shadow_softness);
         add_anim(light.shadow_bias); add_anim(light.environment_rotation);
     }
+    /* Light layers are sampled on the title clock, like the renderer. */
+    for (const auto &light_layer : title.layers) {
+        if (!light_layer || light_layer->type != LayerType::Light)
+            continue;
+        const TitleLight &light = light_layer->light;
+        add_vec3(light.position);
+        add_vec3(light.target);
+        add_anim(light.color_a);
+        add_anim(light.color_r);
+        add_anim(light.color_g);
+        add_anim(light.color_b);
+        add_anim(light.intensity);
+        add_anim(light.source_size);
+        add_anim(light.falloff_distance);
+        add_anim(light.cone_angle);
+        add_anim(light.cone_feather);
+        add_anim(light.shadow_darkness);
+        add_anim(light.shadow_softness);
+        add_anim(light.shadow_bias);
+        add_anim(light.environment_rotation);
+    }
     for (const TitleCamera &camera : title.cameras) {
         add_anim(camera.position_x); add_anim(camera.position_y); add_anim(camera.position_z);
         add(camera.position_3d_path_enabled);
@@ -1206,6 +1238,12 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add_anim(layer->anchor_z); add_anim(layer->orientation_x);
         add_anim(layer->orientation_y); add_anim(layer->orientation_z);
         add_discrete(layer->camera_assignment);
+        add_anim(layer->geometry_extrusion_depth);
+        add_anim(layer->geometry_bevel_depth);
+        add(layer->geometry_bevel_segments);
+        add(layer->geometry_bevel_front); add(layer->geometry_bevel_back);
+        add(layer->geometry_bevel_curvature);
+        add(layer->geometry_bevel_width_percent);
         add(layer->transform_quad_tl_x); add(layer->transform_quad_tl_y);
         add(layer->transform_quad_tr_x); add(layer->transform_quad_tr_y);
         add(layer->transform_quad_br_x); add(layer->transform_quad_br_y);
@@ -1232,6 +1270,7 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add_anim(layer->stroke_color_a); add_anim(layer->stroke_color_r);
         add_anim(layer->stroke_color_g); add_anim(layer->stroke_color_b);
         add_anim(layer->stroke_offset_prop);
+        add_anim(layer->stroke_width_prop);
         add_anim(layer->background_enabled_prop); add_anim(layer->background_opacity_prop);
         add_anim(layer->background_padding_x_prop); add_anim(layer->background_padding_y_prop);
         add_anim(layer->background_padding_left_prop); add_anim(layer->background_padding_right_prop);

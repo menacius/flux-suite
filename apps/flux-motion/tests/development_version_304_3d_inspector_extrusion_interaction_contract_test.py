@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -5,8 +6,8 @@ read = lambda p: (ROOT / p).read_text(encoding="utf-8")
 
 
 def test_development_version_304_contract():
-    assert '#define FXM_DEVELOPMENT_VERSION "304"' in read('src/core/build-info.h')
-    assert 'set(OBS_FXM_DEVELOPMENT_VERSION "304")' in read('CMakeLists.txt')
+    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read('src/core/build-info.h')).group(1)) >= 304
+    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read('CMakeLists.txt')).group(1)) >= 304
 
 
 def test_3d_scene_uses_dedicated_dock():

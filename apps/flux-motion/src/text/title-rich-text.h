@@ -1,4 +1,5 @@
 #pragma once
+#include "../core/title-variables.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -193,6 +194,9 @@ struct RichTextAutoStyleRule {
      */
     std::string conflict_mode = "override_previous";
     std::string match_mode = "all_matches";
+    /* Only fields supplied by a winning rule may override manual formatting.
+     * False preserves the behavior of existing projects and rule sets. */
+    bool override_manual_formatting = false;
     bool stop_processing = false;
     std::vector<std::string> excludes_rule_ids;
 
@@ -229,6 +233,16 @@ struct RichTextAutoStyleRule {
     std::string regex_pattern;
     size_t regex_capture_group = 0;
     bool regex_case_sensitive = true;
+
+    /* condition_type == "variable" styles every occurrence of the named title
+     * variable's current value (see core/title-variables.h). Cues are expanded
+     * before styling, so the rule follows whatever {!NAME!} resolved to. */
+    std::string variable_name;
+    /* Position of the variable inside the cue: 0 = every occurrence, N = only
+     * the Nth {!token!} in the cue (counted among the tokens of variable_name
+     * when set, otherwise among all tokens). With an empty variable_name and
+     * N > 0 the rule styles "whatever variable is Nth". */
+    size_t variable_index = 0;
 
     /* Learning/generalization controls. auto_merge folds equivalent inferred
      * examples into one reusable rule; exact_only prevents structural
@@ -276,6 +290,9 @@ struct RichTextDocument {
     RichTextCharFormat auto_default_style_cached_format;
     uint32_t auto_default_style_cached_mask = 0;
     std::vector<RichTextAutoStyleRule> auto_style_rules;
+    /* Runtime-only (never serialized): where expanded title variables sit in
+     * plain_text. Set when a cue is applied; cleared by any text edit. */
+    std::vector<fxm::variables::Span> variable_spans;
 
     RichTextSelection selection;
     std::vector<RichTextTransaction> transactions;
@@ -390,6 +407,10 @@ size_t rich_text_merge_auto_style_rules(
 std::vector<RichTextAutoStyleRule> rich_text_infer_auto_style_rules(
     const RichTextDocument &doc);
 
+/* Byte ranges one rule matches in text, regardless of whether it is enabled. */
+std::vector<std::pair<size_t, size_t>> rich_text_auto_style_rule_ranges(
+    const RichTextAutoStyleRule &rule, const std::string &text,
+    const std::vector<fxm::variables::Span> &variable_spans);
 RichTextDocument rich_text_document_with_auto_styles(const RichTextDocument &doc,
                                                     const RichTextAutoStyleResolver &resolver);
 RichTextDocument rich_text_document_with_auto_styles_canonical(

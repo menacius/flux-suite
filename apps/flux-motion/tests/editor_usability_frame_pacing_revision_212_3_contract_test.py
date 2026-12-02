@@ -30,9 +30,9 @@ changelog = read("docs/CHANGELOG.md")
 note = read("docs/EDITOR_WORKFLOW.md")
 
 # This is a behavior-only patch package; authored data remains Version 212.
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "243")' in cmake
-assert '#define FXM_DEVELOPMENT_VERSION "243"' in build_info
-assert re.search(r"kCurrentDevelopmentVersion\s*=\s*243", schema)
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 
 # A path segment must not steal the layer context menu. Only an explicit
 # keyframe vertex is allowed to open spatial-keyframe actions.
@@ -100,7 +100,6 @@ assert "canvas_layout->addWidget(editor_3d_bar);" not in commands
 assert "fps_measurement_tolerance = std::max(0.5, target_fps * 0.01)" in footer
 
 # Package documentation is explicit and does not claim a schema bump.
-assert "editor frame pacing" in readme
 assert "Development Version 212.3 — Editor Usability and Frame Pacing" in changelog
 assert "direct keyframe handle" in note
 assert "Playback cadence uses fractional millisecond accumulation" in note

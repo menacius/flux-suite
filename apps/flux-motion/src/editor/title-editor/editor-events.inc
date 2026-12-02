@@ -394,6 +394,7 @@ static void copy_editor_layer_style_fields(Layer &dst, const Layer &src)
     dst.stroke_fill_type = src.stroke_fill_type;
     dst.stroke_color = src.stroke_color;
     dst.stroke_width = src.stroke_width;
+    dst.stroke_width_prop = src.stroke_width_prop;
     dst.stroke_offset = src.stroke_offset;
     dst.stroke_offset_prop = src.stroke_offset_prop;
     dst.outline_opacity = src.outline_opacity;
@@ -696,51 +697,21 @@ void TitleEditor::open_default_sidebar_color_popup(bool foreground)
 
     QDialog popup(this, Qt::Popup | Qt::FramelessWindowHint);
     popup.setModal(true);
-    popup.setMinimumWidth(320);
-    popup.setStyleSheet(QStringLiteral(
-        "QDialog{background:%1;border:1px solid %2;}"
-        "QTabWidget::pane{border:1px solid %2;background:%1;}"
-        "QTabBar::tab{color:%3;background:%4;border:1px solid %2;padding:4px 9px;}"
-        "QTabBar::tab:selected{background:%5;color:%6;}"
-        "QLabel{color:%3;background:transparent;}"
-        "QLineEdit{color:%3;background:%7;border:1px solid %2;border-radius:2px;padding:3px 5px;}"
-        "QPushButton{color:%3;background:%4;border:1px solid %2;border-radius:2px;padding:4px 8px;}"
-        "QPushButton:hover{background:%8;}"
-    ).arg(qApp->palette().color(QPalette::Window).name(QColor::HexRgb),
-          qApp->palette().color(QPalette::Mid).name(QColor::HexRgb),
-          qApp->palette().color(QPalette::WindowText).name(QColor::HexRgb),
-          qApp->palette().color(QPalette::Button).name(QColor::HexRgb),
-          qApp->palette().color(QPalette::Highlight).name(QColor::HexRgb),
-          qApp->palette().color(QPalette::HighlightedText).name(QColor::HexRgb),
-          qApp->palette().color(QPalette::Base).name(QColor::HexRgb),
-          (qApp->palette().color(QPalette::Button).lightness() < 128
-              ? qApp->palette().color(QPalette::Button).lighter(125)
-              : qApp->palette().color(QPalette::Button).darker(108)).name(QColor::HexRgb)));
-
     auto *root = new QVBoxLayout(&popup);
-    root->setContentsMargins(8, 8, 8, 8);
-    auto *tabs = new QTabWidget(&popup);
-    root->addWidget(tabs);
-
-    auto *color_tab = new QWidget(tabs);
-    auto *color_layout = new QVBoxLayout(color_tab);
-    color_layout->setContentsMargins(8, 8, 8, 8);
-    color_layout->setSpacing(8);
-    auto *label = new QLabel(foreground ? fxm_tr("OBSTitles.DefaultForegroundColor")
-                                         : fxm_tr("OBSTitles.DefaultBackgroundColor"), color_tab);
-    auto *swatch = new QPushButton(color_tab);
-    swatch->setFixedSize(90, 52);
-    auto *hex = new QLineEdit(color_tab);
-    auto update_controls = [&]() {
-        swatch->setStyleSheet(QStringLiteral("QPushButton{background:%1;border:1px solid %2;border-radius:2px;}")
-            .arg(target.name(QColor::HexArgb), qApp->palette().color(QPalette::Mid).name(QColor::HexRgb)));
-        hex->setText(target.alpha() < 255 ? target.name(QColor::HexArgb).toUpper()
-                                          : target.name(QColor::HexRgb).toUpper());
-        update_sidebar_color_swatches(nullptr);
-    };
-    auto apply_color = [&](const QColor &color) {
-        if (!color.isValid()) return;
+    root->setContentsMargins(10, 10, 10, 10);
+    root->setSpacing(8);
+    root->setSizeConstraint(QLayout::SetFixedSize);
+    root->addWidget(new QLabel(foreground ? fxm_tr("OBSTitles.DefaultForegroundColor")
+                                          : fxm_tr("OBSTitles.DefaultBackgroundColor"), &popup));
+    auto *picker = new fxm::ui::ColorPicker(&popup, 170);
+    picker->setFixedWidth(320);
+    picker->set_color(target);
+    picker->set_original(target);
+    root->addWidget(picker);
+    bool edited = false;
+    picker->changed = [this, foreground, &target, &edited](const QColor &color) {
         target = color;
+        edited = true;
         const uint32_t argb = argb_from_color(color);
         if (foreground) {
             default_new_layer_style_.fill_type = 0;
@@ -752,45 +723,16 @@ void TitleEditor::open_default_sidebar_color_popup(bool foreground)
         }
         save_sidebar_default_colors();
         save_new_layer_defaults();
-        update_controls();
+        update_sidebar_color_swatches(nullptr);
     };
-    connect(swatch, &QPushButton::clicked, &popup, [&]() {
-        QColor picked = fxm_pick_color(target, &popup,
-            foreground ? fxm_tr("OBSTitles.ForegroundColor") : fxm_tr("OBSTitles.BackgroundColor"));
-        apply_color(picked);
-    });
-    connect(hex, &QLineEdit::editingFinished, &popup, [&]() {
-        QColor parsed(hex->text().trimmed());
-        if (parsed.isValid()) apply_color(parsed);
-        else update_controls();
-    });
-    color_layout->addWidget(label);
-    color_layout->addWidget(swatch, 0, Qt::AlignLeft);
-    color_layout->addWidget(hex);
-    tabs->addTab(color_tab, fxm_tr("OBSTitles.Color"));
 
-    auto *gradient_tab = new QWidget(tabs);
-    auto *gradient_layout = new QVBoxLayout(gradient_tab);
-    auto *gradient_label = new QLabel(fxm_tr("OBSTitles.GradientDefaultsHint"), gradient_tab);
-    gradient_label->setWordWrap(true);
-    gradient_layout->addWidget(gradient_label);
-    gradient_layout->addStretch(1);
-    tabs->addTab(gradient_tab, fxm_tr("OBSTitles.Gradient"));
-
-    auto *swatches_tab = new QWidget(tabs);
-    auto *swatches_layout = new QVBoxLayout(swatches_tab);
-    auto *swatches_label = new QLabel(fxm_tr("OBSTitles.SavedDefaultsHint"), swatches_tab);
-    swatches_label->setWordWrap(true);
-    swatches_layout->addWidget(swatches_label);
-    swatches_layout->addStretch(1);
-    tabs->addTab(swatches_tab, fxm_tr("OBSTitles.Swatches"));
-
-    update_controls();
     popup.adjustSize();
     const QPoint cursor_pos = QCursor::pos();
     const QPoint desired_pos(cursor_pos.x() + 14, cursor_pos.y() - popup.height() / 2);
     popup.move(clamp_popup_position_to_screen(desired_pos, popup.size(), this));
     popup.exec();
+    if (edited)
+        remember_recent_color(target);
 }
 
 void TitleEditor::apply_effect_preset_to_layer(const QString &file_path, const std::string &layer_id)
@@ -1096,8 +1038,16 @@ void TitleEditor::refresh_playback_ui(double t, bool force_full_refresh)
             (!timeline_dock_ || timeline_dock_->isVisible()))
             timeline_->set_playhead(t);
         if (time_lbl_) {
-            const QString text = fxm_tr("OBSTitles.TimeFpsFormat")
-                .arg(format_timecode(t)).arg(obs_frame_rate(), 0, 'f', 2);
+            const double target_fps = obs_frame_rate();
+            const double live_fps = canvas_ ? canvas_->live_playback_fps() : 0.0;
+            const QString text = playing_
+                ? fxm_tr("OBSTitles.TimeFpsLiveFormat")
+                      .arg(format_timecode(t))
+                      .arg(live_fps, 0, 'f', 1)
+                      .arg(target_fps, 0, 'f', 2)
+                : fxm_tr("OBSTitles.TimeFpsFormat")
+                      .arg(format_timecode(t))
+                      .arg(target_fps, 0, 'f', 2);
             if (time_lbl_->text() != text)
                 time_lbl_->setText(text);
         }
@@ -1177,6 +1127,7 @@ void TitleEditor::on_title_modified(bool push_undo)
     if (shutting_down_)
         return;
     update_3d_toolbar_visibility();
+    update_alignment_toolbar(); /* locking changes what can be aligned */
     const bool force_visual_update = force_next_visual_update_;
     force_next_visual_update_ = false;
     /* Several Qt controls emit value-changed signals while a newly selected

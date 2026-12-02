@@ -104,6 +104,7 @@ private slots:
     void addCurrentAsPreset();
     void applySelectedPreset();
     void editSelectedPreset();
+    void cloneSelectedPreset();
     void deleteSelectedPreset();
     void importPresets();
     void exportPresets();
@@ -121,6 +122,7 @@ private:
     QToolButton *add_button_ = nullptr;
     QToolButton *apply_button_ = nullptr;
     QToolButton *edit_button_ = nullptr;
+    QToolButton *clone_button_ = nullptr;
     QToolButton *delete_button_ = nullptr;
     QToolButton *import_button_ = nullptr;
     QToolButton *export_button_ = nullptr;

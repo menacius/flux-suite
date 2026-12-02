@@ -641,7 +641,7 @@
 
     auto *auto_help = new QLabel("Automatically format names, labels, dates and other text patterns. Start by formatting an example, then let GSP learn it.", auto_style_box_);
     auto_help->setWordWrap(true);
-    auto_help->setToolTip("Auto Styling also applies to Live Text Cue values. Manual inline formatting remains editable and is applied after automatic rules.");
+    auto_help->setToolTip("Auto Styling also applies to Live Text Cue values. Each rule's Formatting priority chooses whether its preset or existing manual formatting wins on matched text.");
     auto_layout->addWidget(auto_help);
 
     auto *quick_setup_box = new QGroupBox("Quick Setup", auto_style_box_);
@@ -694,68 +694,221 @@
     auto_rules_dialog_ = new QDialog(this);
     auto_rules_dialog_->setWindowTitle("Auto Styling Rule Editor");
     auto_rules_dialog_->setModal(true);
-    auto_rules_dialog_->resize(980, 720);
-    auto *dialog_layout = new QVBoxLayout(auto_rules_dialog_);
-    dialog_layout->setContentsMargins(12, 12, 12, 12);
-    dialog_layout->setSpacing(8);
+    auto_rules_dialog_->resize(1040, 760);
+    auto_rules_dialog_->setStyleSheet(themed_dialog_style + QStringLiteral(
+        "QFrame#FxmAutoStyleCard{background:%1;border:1px solid %2;border-radius:6px;}"
+        "QLabel#FxmAutoStyleTitle{color:%3;font-size:15px;font-weight:600;}"
+        "QLabel#FxmAutoStyleHeading{color:%3;font-size:11px;font-weight:600;}"
+        "QGroupBox{color:%3;background:%1;border:1px solid %2;border-radius:6px;"
+        "margin-top:0;padding-top:24px;font-size:11px;font-weight:600;}"
+        "QGroupBox::title{subcontrol-origin:padding;left:10px;top:7px;}"
+        "QScrollArea,QWidget#FxmAutoStyleScrollBody{background:transparent;border:none;}"
+        "QListWidget{color:%3;background:%4;border:1px solid %2;border-radius:4px;}"
+        "QListWidget::item{padding:5px 6px;}"
+        "QListWidget::item:selected{background:%5;color:%6;}"
+        "QTextEdit{color:%3;background:%4;border:1px solid %2;border-radius:4px;}"
+        "QTextEdit:focus{border-color:%5;}")
+        .arg(section_bg_name, border_name, panel_text_name, control_bg_name,
+             highlight_name, highlighted_text_name));
 
-    auto *demo_box = new QGroupBox("Demo / Test", auto_rules_dialog_);
-    auto *demo_layout = new QVBoxLayout(demo_box);
-    demo_layout->setContentsMargins(8, 8, 8, 8);
-    auto *demo_hint = new QLabel("Type or paste sample text here to test the current rule set. Invisible characters and line/paragraph breaks are preserved.", demo_box);
-    demo_hint->setWordWrap(true);
-    txt_auto_rules_demo_ = new QTextEdit(demo_box);
+    auto dialog_field = [&](QWidget *widget) {
+        widget->setFixedHeight(24);
+        widget->setStyleSheet(control_style);
+    };
+    auto dialog_button = [&](const QString &text, const QString &tip, QWidget *parent) {
+        auto *button = new QPushButton(text, parent);
+        style_push_button(button);
+        button->setFixedHeight(24);
+        button->setToolTip(tip);
+        /* Return in a text field commits that field; it must not press a button. */
+        button->setAutoDefault(false);
+        return button;
+    };
+    auto dialog_switch = [&](const QString &text, const QString &tip, bool checked) {
+        auto *control = new FxmSwitch(text, auto_rules_dialog_);
+        style_checkbox(control);
+        control->setToolTip(tip);
+        control->setChecked(checked);
+        return control;
+    };
+    auto dialog_label = [](const QString &text, const char *role, QWidget *parent) {
+        auto *label = new QLabel(text, parent);
+        if (role)
+            label->setObjectName(QString::fromLatin1(role));
+        label->setWordWrap(true);
+        return label;
+    };
+    auto dialog_form = [&](QWidget *parent) {
+        auto *form = new QFormLayout(parent);
+        form->setContentsMargins(0, 0, 0, 0);
+        form->setHorizontalSpacing(10);
+        form->setVerticalSpacing(6);
+        form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        return form;
+    };
+    /* One label column width keeps the fields of all sections aligned. */
+    auto dialog_row = [](QFormLayout *form, const QString &text, QWidget *field) {
+        auto *label = new QLabel(text, form->parentWidget());
+        label->setFixedWidth(120);
+        label->setFixedHeight(24);
+        label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        form->addRow(label, field);
+    };
+    auto dialog_combo = [&](std::initializer_list<std::pair<const char *, const char *>> items,
+                            const QString &tip) {
+        auto *combo = new QComboBox(auto_rules_dialog_);
+        for (const auto &item : items)
+            combo->addItem(QString::fromLatin1(item.first), QString::fromLatin1(item.second));
+        dialog_field(combo);
+        combo->setToolTip(tip);
+        return combo;
+    };
+    auto dialog_line = [&](const QString &placeholder, const QString &tip) {
+        auto *edit = new QLineEdit(auto_rules_dialog_);
+        edit->setPlaceholderText(placeholder);
+        edit->setToolTip(tip);
+        dialog_field(edit);
+        return edit;
+    };
+    auto dialog_spin = [&](int minimum, int maximum, const QString &tip) {
+        auto *spin = new QSpinBox(auto_rules_dialog_);
+        spin->setRange(minimum, maximum);
+        spin->setToolTip(tip);
+        dialog_field(spin);
+        spin->setMinimumWidth(120);
+        return spin;
+    };
+
+    auto *dialog_layout = new QVBoxLayout(auto_rules_dialog_);
+    dialog_layout->setContentsMargins(14, 12, 14, 12);
+    dialog_layout->setSpacing(10);
+
+    auto *header_row = new QHBoxLayout();
+    header_row->addWidget(dialog_label("Auto Styling Rules", "FxmAutoStyleTitle",
+                                       auto_rules_dialog_), 1);
+    chk_auto_rules_dialog_enabled_ = dialog_switch(
+        "Enable automatic text styling",
+        "Apply this rule set to the selected text layer.", false);
+    header_row->addWidget(chk_auto_rules_dialog_enabled_);
+    dialog_layout->addLayout(header_row);
+
+    /* Preview card: sample text on the left, evaluated result on the right. */
+    auto *preview_card = new QFrame(auto_rules_dialog_);
+    preview_card->setObjectName(QStringLiteral("FxmAutoStyleCard"));
+    auto *preview_layout = new QGridLayout(preview_card);
+    preview_layout->setContentsMargins(10, 8, 10, 8);
+    preview_layout->setHorizontalSpacing(10);
+    preview_layout->setVerticalSpacing(6);
+    preview_layout->addWidget(dialog_label("Demo / Test", "FxmAutoStyleHeading", preview_card), 0, 0);
+    btn_auto_rules_demo_reset_ = dialog_button(
+        "Use layer text", "Replace the sample with the selected layer's text.", preview_card);
+    preview_layout->addWidget(btn_auto_rules_demo_reset_, 0, 1, Qt::AlignRight);
+    preview_layout->addWidget(dialog_label("Preview", "FxmAutoStyleHeading", preview_card), 0, 2);
+    txt_auto_rules_demo_ = new QTextEdit(preview_card);
+    txt_auto_rules_demo_->setAcceptRichText(false);
     txt_auto_rules_demo_->setPlaceholderText("NAME: Example text\nSECOND NAME: Another example");
-    txt_auto_rules_demo_->setMinimumHeight(115);
-    txt_auto_rules_demo_->setStyleSheet(control_style);
-    lbl_auto_rules_demo_status_ = new QLabel("No demo text", demo_box);
-    lbl_auto_rules_demo_status_->setWordWrap(true);
-    demo_layout->addWidget(demo_hint);
-    demo_layout->addWidget(txt_auto_rules_demo_);
-    demo_layout->addWidget(lbl_auto_rules_demo_status_);
-    dialog_layout->addWidget(demo_box);
+    txt_auto_rules_demo_->setToolTip("Type or paste sample text to test the rules. {!NAME!} variables are expanded in the preview.");
+    txt_auto_rules_demo_->setFixedHeight(150);
+    preview_layout->addWidget(txt_auto_rules_demo_, 1, 0, 1, 2);
+    auto_rules_preview_ = new AutoStylePreviewWidget(preview_card);
+    auto_rules_preview_->setFixedHeight(150);
+    preview_layout->addWidget(auto_rules_preview_, 1, 2);
+    lbl_auto_rules_demo_status_ = dialog_label("No demo text", nullptr, preview_card);
+    preview_layout->addWidget(lbl_auto_rules_demo_status_, 2, 0, 1, 3);
+    preview_layout->setColumnStretch(0, 1);
+    preview_layout->setColumnStretch(1, 1);
+    preview_layout->setColumnStretch(2, 3);
+    dialog_layout->addWidget(preview_card);
 
     auto *dialog_splitter = new QSplitter(Qt::Horizontal, auto_rules_dialog_);
-    auto *dialog_left = new QWidget(dialog_splitter);
-    auto *dialog_left_layout = new QVBoxLayout(dialog_left);
-    dialog_left_layout->setContentsMargins(0, 0, 4, 0);
-    dialog_left_layout->addWidget(new QLabel("Rules", dialog_left));
-    lst_auto_rules_dialog_ = new QListWidget(dialog_left);
-    lst_auto_rules_dialog_->setMinimumWidth(300);
-    lst_auto_rules_dialog_->setStyleSheet(control_style);
-    dialog_left_layout->addWidget(lst_auto_rules_dialog_);
+    dialog_splitter->setChildrenCollapsible(false);
 
-    auto *dialog_right = new QWidget(dialog_splitter);
-    auto *dialog_right_layout = new QVBoxLayout(dialog_right);
-    dialog_right_layout->setContentsMargins(4, 0, 0, 0);
-    auto *default_style_form = new QFormLayout();
-    style_form(default_style_form);
-    cmb_auto_default_style_ = new QComboBox(auto_rules_dialog_);
-    cmb_auto_default_style_->setFixedHeight(20);
-    cmb_auto_default_style_->setStyleSheet(control_style);
+    /* Left card: base style, rule list and list actions. */
+    auto *dialog_left = new QFrame(dialog_splitter);
+    dialog_left->setObjectName(QStringLiteral("FxmAutoStyleCard"));
+    dialog_left->setMinimumWidth(320);
+    auto *dialog_left_layout = new QVBoxLayout(dialog_left);
+    dialog_left_layout->setContentsMargins(10, 8, 10, 10);
+    dialog_left_layout->setSpacing(6);
+    dialog_left_layout->addWidget(dialog_label("Base style", "FxmAutoStyleHeading", dialog_left));
+    cmb_auto_default_style_ = new QComboBox(dialog_left);
+    dialog_field(cmb_auto_default_style_);
     cmb_auto_default_style_->setToolTip("Base preset for the entire text box. Rules are applied on top of this default style.");
-    default_style_form->addRow("Base style", cmb_auto_default_style_);
-    dialog_right_layout->addLayout(default_style_form);
+    dialog_left_layout->addWidget(cmb_auto_default_style_);
+    dialog_left_layout->addWidget(dialog_label("Rules (applied top to bottom)", "FxmAutoStyleHeading", dialog_left));
+    auto *add_row = new QHBoxLayout();
+    btn_auto_rule_add_ = dialog_button("+ Add rule", "Add a new rule and edit it on the right.", dialog_left);
+    btn_auto_rule_duplicate_ = dialog_button("Duplicate", "Add a copy of the selected rule below it.", dialog_left);
+    add_row->addWidget(btn_auto_rule_add_, 1);
+    add_row->addWidget(btn_auto_rule_duplicate_, 1);
+    dialog_left_layout->addLayout(add_row);
+    lst_auto_rules_dialog_ = new QListWidget(dialog_left);
+    dialog_left_layout->addWidget(lst_auto_rules_dialog_, 1);
+    auto *list_row = new QHBoxLayout();
+    btn_auto_rule_up_ = dialog_button("↑", "Move selected rule earlier. Earlier rules are evaluated first.", dialog_left);
+    btn_auto_rule_down_ = dialog_button("↓", "Move selected rule later. Later rules can override earlier ones depending on conflict mode.", dialog_left);
+    btn_auto_rule_delete_ = dialog_button("Delete", "Delete the selected rule.", dialog_left);
+    btn_auto_rules_clear_dialog_ = dialog_button("Clear All…", "Remove every Auto Styling rule after confirmation.", dialog_left);
+    for (auto *button : {btn_auto_rule_up_, btn_auto_rule_down_, btn_auto_rule_delete_, btn_auto_rules_clear_dialog_})
+        list_row->addWidget(button, 1);
+    dialog_left_layout->addLayout(list_row);
+
+    /* Right side: the selected rule, grouped into Style, Match and Advanced. */
+    auto *dialog_right = new QScrollArea(dialog_splitter);
+    dialog_right->setWidgetResizable(true);
+    dialog_right->setFrameShape(QFrame::NoFrame);
+    dialog_right->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *dialog_right_body = new QWidget(dialog_right);
+    dialog_right_body->setObjectName(QStringLiteral("FxmAutoStyleScrollBody"));
+    auto *dialog_right_layout = new QVBoxLayout(dialog_right_body);
+    dialog_right_layout->setContentsMargins(0, 0, 0, 0);
+    dialog_right_layout->setSpacing(8);
+    lbl_auto_rules_empty_ = dialog_label(
+        "No rules yet.\n\nChoose “+ Add rule” to build one by hand, or format part of the layer text and use “Learn from formatted example…” in the properties panel.",
+        nullptr, dialog_right_body);
+    lbl_auto_rules_empty_->setAlignment(Qt::AlignCenter);
+    lbl_auto_rules_empty_->setMinimumHeight(220);
+    dialog_right_layout->addWidget(lbl_auto_rules_empty_);
+
     auto_rule_editor_box_ = new QGroupBox("Selected Rule", auto_rules_dialog_);
     auto_rule_editor_box_->setEnabled(false);
     auto *rule_editor_layout = new QVBoxLayout(auto_rule_editor_box_);
-    rule_editor_layout->setContentsMargins(8, 8, 8, 8);
-    rule_editor_layout->setSpacing(5);
-    auto *rule_form = new QFormLayout();
-    style_form(rule_form);
+    rule_editor_layout->setContentsMargins(10, 8, 10, 10);
+    rule_editor_layout->setSpacing(8);
+
+    auto *style_section = new QWidget(auto_rule_editor_box_);
+    auto *rule_form = dialog_form(style_section);
+    edt_auto_rule_name_ = dialog_line("Automatic name", "Optional friendly name shown in the rule list.");
     cmb_auto_rule_style_ = new QComboBox(auto_rules_dialog_);
-    cmb_auto_rule_style_->setFixedHeight(20);
-    cmb_auto_rule_style_->setStyleSheet(control_style);
+    dialog_field(cmb_auto_rule_style_);
     cmb_auto_rule_style_->setToolTip("Text style preset to apply when this rule matches.");
-    edt_auto_rule_name_ = new QLineEdit(auto_rules_dialog_);
-    edt_auto_rule_name_->setPlaceholderText("Optional rule name");
-    edt_auto_rule_name_->setFixedHeight(20);
-    edt_auto_rule_name_->setStyleSheet(control_style);
-    edt_auto_rule_name_->setToolTip("Optional friendly name shown in the rule list. Leave empty to use the preset name.");
-    chk_auto_rule_enabled_ = new FxmSwitch("This rule is active", auto_rules_dialog_);
-    chk_auto_rule_enabled_->setToolTip("Disable this rule without deleting it.");
-    chk_auto_rule_enabled_->setChecked(true);
-    style_checkbox(chk_auto_rule_enabled_);
+    cmb_auto_rule_manual_priority_ = new QComboBox(auto_rules_dialog_);
+    cmb_auto_rule_manual_priority_->addItem("Manual formatting wins", false);
+    cmb_auto_rule_manual_priority_->addItem("Rule style wins", true);
+    dialog_field(cmb_auto_rule_manual_priority_);
+    cmb_auto_rule_manual_priority_->setToolTip("Choose whether this rule's style or existing manual formatting takes priority on matched text. Text outside the match keeps its formatting.");
+    chk_auto_rule_enabled_ = dialog_switch("This rule is active", "Disable this rule without deleting it.", true);
+    dialog_row(rule_form, "Rule name", edt_auto_rule_name_);
+    dialog_row(rule_form, "Apply preset", cmb_auto_rule_style_);
+    dialog_row(rule_form, "Formatting priority", cmb_auto_rule_manual_priority_);
+    dialog_row(rule_form, "Active", chk_auto_rule_enabled_);
+    rule_editor_layout->addWidget(style_section);
+
+    rule_editor_layout->addWidget(dialog_label("Match", "FxmAutoStyleHeading", auto_rule_editor_box_));
+    auto *match_section = new QWidget(auto_rule_editor_box_);
+    auto *match_form = dialog_form(match_section);
+    cmb_auto_rule_type_ = dialog_combo({{"Text between two markers", "range_markers"},
+                                        {"Title variable", "variable"},
+                                        {"Pattern (regular expression)", "regex"}},
+                                       "How this rule finds the text it styles. Learned rules use a pattern.");
+    cmb_auto_rule_match_mode_ = dialog_combo({{"All matches", "all_matches"},
+                                              {"First match only", "first_match"}},
+                                             "Apply to every matching range in the text box or only to the first one.");
+    dialog_row(match_form, "Match by", cmb_auto_rule_type_);
+    dialog_row(match_form, "Apply to", cmb_auto_rule_match_mode_);
+    rule_editor_layout->addWidget(match_section);
+
     auto fill_auto_marker_combo = [](QComboBox *combo) {
         combo->addItem("Start of text", "text_start");
         combo->addItem("End of text", "text_end");
@@ -769,63 +922,37 @@
         combo->addItem("End of paragraph", "paragraph_end");
         combo->addItem("Custom character", "custom_char");
     };
-    cmb_auto_rule_start_condition_ = new QComboBox(auto_rules_dialog_);
-    cmb_auto_rule_end_condition_ = new QComboBox(auto_rules_dialog_);
-    fill_auto_marker_combo(cmb_auto_rule_start_condition_);
-    fill_auto_marker_combo(cmb_auto_rule_end_condition_);
-    cmb_auto_rule_start_condition_->setFixedHeight(20);
-    cmb_auto_rule_end_condition_->setFixedHeight(20);
-    cmb_auto_rule_start_condition_->setStyleSheet(control_style);
-    cmb_auto_rule_end_condition_->setStyleSheet(control_style);
-    cmb_auto_rule_start_condition_->setToolTip("Where the styled range begins. Marker rules scan the entire text box, not only the beginning.");
-    cmb_auto_rule_end_condition_->setToolTip("Where the styled range ends. For marker-based rules, this is searched after each matching From marker.");
-    spn_auto_rule_start_offset_ = new QSpinBox(auto_rules_dialog_);
-    spn_auto_rule_end_offset_ = new QSpinBox(auto_rules_dialog_);
-    for (auto *spin : {spn_auto_rule_start_offset_, spn_auto_rule_end_offset_}) {
-        spin->setRange(0, 100000);
-        spin->setFixedHeight(20);
-        spin->setStyleSheet(control_style);
-        spin->setToolTip("Offset / occurrence number. For Character index, this is the exact character position. For marker rules, 0 means the first matching marker.");
-    }
-    edt_auto_rule_start_chars_ = new QLineEdit(auto_rules_dialog_);
-    edt_auto_rule_end_chars_ = new QLineEdit(auto_rules_dialog_);
-    edt_auto_rule_start_chars_->setMaxLength(8);
-    edt_auto_rule_end_chars_->setMaxLength(8);
-    edt_auto_rule_start_chars_->setPlaceholderText("custom");
-    edt_auto_rule_end_chars_->setPlaceholderText("custom");
-    edt_auto_rule_start_chars_->setFixedHeight(20);
-    edt_auto_rule_end_chars_->setFixedHeight(20);
-    edt_auto_rule_start_chars_->setStyleSheet(control_style);
-    edt_auto_rule_end_chars_->setStyleSheet(control_style);
-    edt_auto_rule_start_chars_->setToolTip("Characters to search for when From is set to Custom character. Example: : or #.");
-    edt_auto_rule_end_chars_->setToolTip("Characters to search for when To is set to Custom character. Example: , or ).");
-    auto *start_row = new QWidget(auto_rules_dialog_);
-    auto *start_lay = new QHBoxLayout(start_row);
-    start_lay->setContentsMargins(0, 0, 0, 0);
-    start_lay->setSpacing(4);
-    start_lay->addWidget(cmb_auto_rule_start_condition_, 2);
-    start_lay->addWidget(spn_auto_rule_start_offset_, 1);
-    start_lay->addWidget(edt_auto_rule_start_chars_, 1);
-    auto *end_row = new QWidget(auto_rules_dialog_);
-    auto *end_lay = new QHBoxLayout(end_row);
-    end_lay->setContentsMargins(0, 0, 0, 0);
-    end_lay->setSpacing(4);
-    end_lay->addWidget(cmb_auto_rule_end_condition_, 2);
-    end_lay->addWidget(spn_auto_rule_end_offset_, 1);
-    end_lay->addWidget(edt_auto_rule_end_chars_, 1);
+    auto marker_row = [&](QComboBox *&combo, QSpinBox *&spin, QLineEdit *&chars,
+                          const QString &combo_tip, const QString &chars_tip) {
+        auto *row = new QWidget(auto_rules_dialog_);
+        auto *layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(6);
+        combo = dialog_combo({}, combo_tip);
+        fill_auto_marker_combo(combo);
+        spin = dialog_spin(0, 100000, "Index/count, or marker occurrence starting at 0. For Start of paragraph: 0 = first line, 1 = second line, 2 = third line. Stop occurrences are counted after the selected start; 0 = the next matching stop.");
+        chars = dialog_line("Characters", chars_tip);
+        chars->setMaxLength(8);
+        layout->addWidget(combo, 2);
+        layout->addWidget(spin, 1);
+        layout->addWidget(chars, 1);
+        return row;
+    };
 
-    chk_auto_rule_require_stop_match_ = new FxmSwitch("Require stop match", auto_rules_dialog_);
-    chk_auto_rule_require_stop_match_->setChecked(true);
-    chk_auto_rule_require_stop_match_->setToolTip("When enabled, the rule is skipped if the Stop matching at condition is not found after the Start condition. This prevents accidental styling to the line/text end when a delimiter is missing in live text cues.");
-    style_checkbox(chk_auto_rule_require_stop_match_);
-    chk_auto_rule_include_start_marker_ = new FxmSwitch("Include From custom character", auto_rules_dialog_);
-    chk_auto_rule_include_start_marker_->setChecked(true);
-    chk_auto_rule_include_start_marker_->setToolTip("When From is Custom character, include that character in the styled range. Disable it to start styling after the marker.");
-    style_checkbox(chk_auto_rule_include_start_marker_);
-    chk_auto_rule_include_end_marker_ = new FxmSwitch("Include To custom character", auto_rules_dialog_);
-    chk_auto_rule_include_end_marker_->setChecked(false);
-    chk_auto_rule_include_end_marker_->setToolTip("When Stop matching at is Custom character, include that stop character in the styled range. Leave disabled to stop before the marker.");
-    style_checkbox(chk_auto_rule_include_end_marker_);
+    auto_rule_range_page_ = new QWidget(auto_rule_editor_box_);
+    auto *range_form = dialog_form(auto_rule_range_page_);
+    auto *start_row = marker_row(cmb_auto_rule_start_condition_, spn_auto_rule_start_offset_, edt_auto_rule_start_chars_,
+        "Where the styled range begins. Marker rules scan the entire text box, not only the beginning.",
+        "Characters to search for when From is set to Custom character. Example: : or #.");
+    auto *end_row = marker_row(cmb_auto_rule_end_condition_, spn_auto_rule_end_offset_, edt_auto_rule_end_chars_,
+        "Where the styled range ends. For marker-based rules, this is searched after each matching From marker.",
+        "Characters to search for when To is set to Custom character. Example: , or ).");
+    chk_auto_rule_require_stop_match_ = dialog_switch("Require stop match",
+        "When enabled, the rule is skipped if the Stop matching at condition is not found after the Start condition. This prevents accidental styling to the line/text end when a delimiter is missing in live text cues.", true);
+    chk_auto_rule_include_start_marker_ = dialog_switch("Include From custom character",
+        "When From is Custom character, include that character in the styled range. Disable it to start styling after the marker.", true);
+    chk_auto_rule_include_end_marker_ = dialog_switch("Include To custom character",
+        "When Stop matching at is Custom character, include that stop character in the styled range. Leave disabled to stop before the marker.", false);
     auto *marker_options_row = new QWidget(auto_rules_dialog_);
     auto *marker_options_lay = new QVBoxLayout(marker_options_row);
     marker_options_lay->setContentsMargins(0, 0, 0, 0);
@@ -833,50 +960,37 @@
     marker_options_lay->addWidget(chk_auto_rule_require_stop_match_);
     marker_options_lay->addWidget(chk_auto_rule_include_start_marker_);
     marker_options_lay->addWidget(chk_auto_rule_include_end_marker_);
+    dialog_row(range_form, "Start matching at", start_row);
+    dialog_row(range_form, "Stop matching at", end_row);
+    dialog_row(range_form, "Options", marker_options_row);
+    rule_editor_layout->addWidget(auto_rule_range_page_);
 
-    cmb_auto_rule_conflict_mode_ = new QComboBox(auto_rules_dialog_);
-    cmb_auto_rule_conflict_mode_->addItem("Override previous rules", "override_previous");
-    cmb_auto_rule_conflict_mode_->addItem("Respect previous rules", "respect_previous");
-    cmb_auto_rule_conflict_mode_->addItem("Apply only if empty", "apply_if_empty");
-    cmb_auto_rule_conflict_mode_->addItem("Merge", "merge");
-    cmb_auto_rule_conflict_mode_->addItem("Exclude selected rules", "exclude_other_rules");
-    cmb_auto_rule_conflict_mode_->setFixedHeight(20);
-    cmb_auto_rule_conflict_mode_->setStyleSheet(control_style);
-    cmb_auto_rule_conflict_mode_->setToolTip("How this rule behaves when another rule already styled the same text. Override wins, Respect keeps previous fields, Apply only if empty affects unstyled text, Exclude blocks selected rules.");
-    cmb_auto_rule_match_mode_ = new QComboBox(auto_rules_dialog_);
-    cmb_auto_rule_match_mode_->addItem("All matches", "all_matches");
-    cmb_auto_rule_match_mode_->addItem("First match only", "first_match");
-    cmb_auto_rule_match_mode_->setFixedHeight(20);
-    cmb_auto_rule_match_mode_->setStyleSheet(control_style);
-    cmb_auto_rule_match_mode_->setToolTip("Apply to every matching range in the text box or only to the first one.");
-    cmb_auto_rule_generalization_ = new QComboBox(auto_rules_dialog_);
-    cmb_auto_rule_generalization_->addItem("Smart merge equivalent examples", "auto_merge");
-    cmb_auto_rule_generalization_->addItem("Exact structure only", "exact_only");
-    cmb_auto_rule_generalization_->addItem("Always keep separate", "keep_separate");
-    cmb_auto_rule_generalization_->setFixedHeight(20);
-    cmb_auto_rule_generalization_->setStyleSheet(control_style);
-    cmb_auto_rule_generalization_->setToolTip("Controls whether learned examples that describe the same reusable structure are folded into one rule.");
-    chk_auto_rule_prevent_duplicates_ = new FxmSwitch("Skip exact duplicate rules", auto_rules_dialog_);
-    chk_auto_rule_prevent_duplicates_->setChecked(true);
-    chk_auto_rule_allow_multiple_cases_ = new FxmSwitch("Apply one rule to every matching case", auto_rules_dialog_);
-    chk_auto_rule_allow_multiple_cases_->setChecked(true);
-    edt_auto_rule_excludes_ = new QLineEdit(auto_rules_dialog_);
-    edt_auto_rule_excludes_->setPlaceholderText("Rule IDs to exclude, comma-separated");
-    edt_auto_rule_excludes_->setFixedHeight(20);
-    edt_auto_rule_excludes_->setStyleSheet(control_style);
-    edt_auto_rule_excludes_->setToolTip("Comma-separated rule IDs to block where this rule matches. Example: rule_1, rule_3. Use with Conflict: Exclude selected rules.");
-    chk_auto_rule_stop_processing_ = new FxmSwitch("Stop later rules on this matched text", auto_rules_dialog_);
-    chk_auto_rule_stop_processing_->setToolTip("After this rule matches, later rules in the list cannot change the same characters. Useful for speaker names, labels, or protected prefixes.");
-    style_checkbox(chk_auto_rule_stop_processing_);
-    spn_auto_rule_chars_ = new QSpinBox(auto_rules_dialog_);
-    spn_auto_rule_chars_->hide();
-    rule_form->addRow("Rule name", edt_auto_rule_name_);
-    rule_form->addRow("Apply preset", cmb_auto_rule_style_);
-    rule_form->addRow("Active", chk_auto_rule_enabled_);
-    rule_form->addRow("Start matching at", start_row);
-    rule_form->addRow("Stop matching at", end_row);
-    rule_form->addRow("Stop safety", marker_options_row);
-    rule_editor_layout->addLayout(rule_form);
+    auto_rule_variable_page_ = new QWidget(auto_rule_editor_box_);
+    auto *variable_form = dialog_form(auto_rule_variable_page_);
+    cmb_auto_rule_variable_ = dialog_combo({}, "Style the current value of a title variable (the {!NAME!} tokens used in Live Text Cues). Manage variables from the Live Text Cues import/export menu.");
+    spn_auto_rule_variable_index_ = dialog_spin(0, 64, "Which {!token!} in the cue this rule styles: 1 = the first variable, 2 = the second, and so on. With a variable selected, positions are counted among that variable's occurrences; with Any variable, among all variables in the cue.");
+    spn_auto_rule_variable_index_->setSpecialValueText("Every occurrence");
+    spn_auto_rule_variable_index_->setPrefix("Occurrence #");
+    dialog_row(variable_form, "Variable", cmb_auto_rule_variable_);
+    dialog_row(variable_form, "Position", spn_auto_rule_variable_index_);
+    rule_editor_layout->addWidget(auto_rule_variable_page_);
+
+    auto_rule_regex_page_ = new QWidget(auto_rule_editor_box_);
+    auto *regex_form = dialog_form(auto_rule_regex_page_);
+    edt_auto_rule_regex_ = dialog_line("Example: \\d+", "Regular expression (ECMAScript syntax) evaluated on the text.");
+    edt_auto_rule_regex_->setMaxLength(65536);
+    spn_auto_rule_regex_group_ = dialog_spin(0, 1024, "Style only this capture group. 0 styles the whole match.");
+    spn_auto_rule_regex_group_->setSpecialValueText("Whole match");
+    spn_auto_rule_regex_group_->setPrefix("Group ");
+    chk_auto_rule_regex_case_ = dialog_switch("Match upper/lower case", "When off, the pattern ignores letter case.", true);
+    dialog_row(regex_form, "Pattern", edt_auto_rule_regex_);
+    dialog_row(regex_form, "Style", spn_auto_rule_regex_group_);
+    dialog_row(regex_form, "Case", chk_auto_rule_regex_case_);
+    rule_editor_layout->addWidget(auto_rule_regex_page_);
+
+    lbl_auto_rule_hint_ = dialog_label(QString(), nullptr, auto_rule_editor_box_);
+    rule_editor_layout->addWidget(lbl_auto_rule_hint_);
+
     btn_auto_rule_advanced_ = new QToolButton(auto_rule_editor_box_);
     btn_auto_rule_advanced_->setText("Advanced options");
     btn_auto_rule_advanced_->setCheckable(true);
@@ -885,16 +999,29 @@
     btn_auto_rule_advanced_->setArrowType(Qt::RightArrow);
     rule_editor_layout->addWidget(btn_auto_rule_advanced_);
     auto_rule_advanced_widget_ = new QWidget(auto_rule_editor_box_);
-    auto *advanced_form = new QFormLayout(auto_rule_advanced_widget_);
-    style_form(advanced_form);
-    advanced_form->setContentsMargins(0, 0, 0, 0);
-    advanced_form->addRow("Apply to", cmb_auto_rule_match_mode_);
-    advanced_form->addRow("Learned examples", cmb_auto_rule_generalization_);
-    advanced_form->addRow("Duplicates", chk_auto_rule_prevent_duplicates_);
-    advanced_form->addRow("Reusable cases", chk_auto_rule_allow_multiple_cases_);
-    advanced_form->addRow("If rules overlap", cmb_auto_rule_conflict_mode_);
-    advanced_form->addRow("Exclude rules", edt_auto_rule_excludes_);
-    advanced_form->addRow("Protect match", chk_auto_rule_stop_processing_);
+    auto *advanced_form = dialog_form(auto_rule_advanced_widget_);
+    cmb_auto_rule_conflict_mode_ = dialog_combo({{"Override previous rules", "override_previous"},
+                                                 {"Respect previous rules", "respect_previous"},
+                                                 {"Apply only if empty", "apply_if_empty"},
+                                                 {"Merge", "merge"},
+                                                 {"Exclude selected rules", "exclude_other_rules"}},
+        "How this rule behaves when another rule already styled the same text. Override wins, Respect keeps previous fields, Apply only if empty affects unstyled text, Exclude blocks selected rules.");
+    lst_auto_rule_excludes_ = new QListWidget(auto_rules_dialog_);
+    lst_auto_rule_excludes_->setFixedHeight(90);
+    lst_auto_rule_excludes_->setToolTip("Ticked rules cannot style the text matched by this rule.");
+    chk_auto_rule_stop_processing_ = dialog_switch("Stop later rules on this matched text",
+        "After this rule matches, later rules in the list cannot change the same characters. Useful for speaker names, labels, or protected prefixes.", false);
+    cmb_auto_rule_generalization_ = dialog_combo({{"Smart merge equivalent examples", "auto_merge"},
+                                                  {"Exact structure only", "exact_only"},
+                                                  {"Always keep separate", "keep_separate"}},
+        "Controls whether learned examples that describe the same reusable structure are folded into one rule.");
+    chk_auto_rule_prevent_duplicates_ = dialog_switch("Skip exact duplicate rules",
+        "Do not add a learned or loaded rule that is identical to this one.", true);
+    dialog_row(advanced_form, "If rules overlap", cmb_auto_rule_conflict_mode_);
+    dialog_row(advanced_form, "Rules to block", lst_auto_rule_excludes_);
+    dialog_row(advanced_form, "Protect match", chk_auto_rule_stop_processing_);
+    dialog_row(advanced_form, "Learned examples", cmb_auto_rule_generalization_);
+    dialog_row(advanced_form, "Duplicates", chk_auto_rule_prevent_duplicates_);
     auto_rule_advanced_widget_->setVisible(false);
     rule_editor_layout->addWidget(auto_rule_advanced_widget_);
     QObject::connect(btn_auto_rule_advanced_, &QToolButton::toggled, auto_rule_advanced_widget_, &QWidget::setVisible);
@@ -902,33 +1029,20 @@
         btn_auto_rule_advanced_->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
     });
     dialog_right_layout->addWidget(auto_rule_editor_box_);
-    auto *rule_buttons = new QHBoxLayout();
-    btn_auto_rule_add_ = new QPushButton("Add rule", auto_rules_dialog_);
-    btn_auto_rule_update_ = new QPushButton("Save rule", auto_rules_dialog_);
-    btn_auto_rule_delete_ = new QPushButton("Delete", auto_rules_dialog_);
-    btn_auto_rules_clear_dialog_ = new QPushButton("Clear All…", auto_rules_dialog_);
-    btn_auto_rule_up_ = new QPushButton("↑", auto_rules_dialog_);
-    btn_auto_rule_down_ = new QPushButton("↓", auto_rules_dialog_);
-    btn_auto_rule_add_->setToolTip("Create a new rule from the editor fields below.");
-    btn_auto_rule_update_->setToolTip("Save the current editor fields into the selected rule.");
-    btn_auto_rule_delete_->setToolTip("Delete the selected rule.");
-    btn_auto_rules_clear_dialog_->setToolTip("Remove every Auto Styling rule after confirmation.");
-    btn_auto_rule_up_->setToolTip("Move selected rule earlier. Earlier rules are evaluated first.");
-    btn_auto_rule_down_->setToolTip("Move selected rule later. Later rules can override earlier ones depending on conflict mode.");
-    for (auto *b : {btn_auto_rule_add_, btn_auto_rule_update_, btn_auto_rule_delete_, btn_auto_rules_clear_dialog_, btn_auto_rule_up_, btn_auto_rule_down_}) {
-        style_push_button(b);
-        rule_buttons->addWidget(b);
-    }
-    rule_editor_layout->addLayout(rule_buttons);
+    dialog_right_layout->addStretch(1);
+    dialog_right->setWidget(dialog_right_body);
 
     dialog_splitter->addWidget(dialog_left);
     dialog_splitter->addWidget(dialog_right);
     dialog_splitter->setStretchFactor(0, 1);
     dialog_splitter->setStretchFactor(1, 2);
     dialog_layout->addWidget(dialog_splitter, 1);
-    auto *dialog_buttons = new QDialogButtonBox(QDialogButtonBox::Close, auto_rules_dialog_);
-    QObject::connect(dialog_buttons, &QDialogButtonBox::rejected, auto_rules_dialog_, &QDialog::reject);
-    dialog_layout->addWidget(dialog_buttons);
+    auto *footer_row = new QHBoxLayout();
+    footer_row->addWidget(dialog_label("Changes are applied immediately and can be undone in the editor.", nullptr, auto_rules_dialog_), 1);
+    auto *dialog_close = dialog_button("Close", "Close the rule editor.", auto_rules_dialog_);
+    QObject::connect(dialog_close, &QPushButton::clicked, auto_rules_dialog_, &QDialog::accept);
+    footer_row->addWidget(dialog_close);
+    dialog_layout->addLayout(footer_row);
     fxm_add_panel_section(vl, auto_style_box_);
 
     /* ── Live Properties ── */

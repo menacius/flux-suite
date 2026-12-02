@@ -1,18 +1,19 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-compat = (ROOT / '../../packages/flux-common/Shared/rendering-engine/title-source/compatibility-layer-raster.inc').read_text()
-hierarchy = (ROOT / 'src/editor/title-editor-internal/hierarchy-model.inc').read_text()
-props_h = (ROOT / 'src/editor/properties-panel.h').read_text()
-popup = (ROOT / 'src/editor/properties-panel/popup-state.inc').read_text()
-sync = (ROOT / 'src/editor/properties-panel/property-synchronization.inc').read_text()
-schema = (ROOT / 'Core/title-serialization-schema.h').read_text()
-cmake = (ROOT / 'CMakeLists.txt').read_text()
-manifest = (ROOT / 'tests/test-suite-manifest.json').read_text()
+compat = (ROOT / '../../packages/flux-common/Shared/rendering-engine/title-source/compatibility-layer-raster.inc').read_text(encoding="utf-8")
+hierarchy = (ROOT / 'src/editor/title-editor-internal/hierarchy-model.inc').read_text(encoding="utf-8")
+props_h = (ROOT / 'src/editor/properties-panel.h').read_text(encoding="utf-8")
+popup = (ROOT / 'src/editor/properties-panel/popup-state.inc').read_text(encoding="utf-8")
+sync = (ROOT / 'src/editor/properties-panel/property-synchronization.inc').read_text(encoding="utf-8")
+schema = (ROOT / 'Core/title-serialization-schema.h').read_text(encoding="utf-8")
+cmake = (ROOT / 'CMakeLists.txt').read_text(encoding="utf-8")
+manifest = (ROOT / 'tests/test-suite-manifest.json').read_text(encoding="utf-8")
 
 # Development Version 243 metadata and migration continuity.
-assert 'OBS_FXM_DEVELOPMENT_VERSION "243"' in cmake
-assert 'kCurrentDevelopmentVersion = 243' in schema
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert 'case 232:' in schema
 assert '"development_version": 243' in manifest
 

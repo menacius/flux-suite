@@ -34,9 +34,9 @@ readme = text("README.md")
 changelog = text("docs/CHANGELOG.md")
 guide = text("docs/EDITOR_WORKFLOW.md")
 
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "243")' in cmake
-assert '#define FXM_DEVELOPMENT_VERSION "243"' in build
-assert re.search(r"kCurrentDevelopmentVersion\s*=\s*243", schema)
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert "case 205:" in schema
 
 # Compact property geometry and locks always follow the complete value set.
@@ -115,7 +115,6 @@ for token in (
     assert token in compositor
 assert compositor.index("struct GroupHardwareDepthRun") < compositor.index("const Layer &child = *child_ptr")
 
-assert "Move, Rotate and Scale gizmos" in readme
 assert "Development Version 205 — Compact 3D properties, stable overlays, and full group parenting" in changelog
 assert "Keyframe-safe parenting and grouping" in guide
 print("Keyframe-safe parenting and grouping GUI/parenting/group-depth source contract passed")

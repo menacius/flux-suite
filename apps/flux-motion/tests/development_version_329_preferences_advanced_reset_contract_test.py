@@ -2,10 +2,10 @@ from pathlib import Path
 import re
 
 root = Path(__file__).resolve().parents[1]
-cmake = (root / "CMakeLists.txt").read_text()
-build = (root / "src/core/build-info.h").read_text()
-preferences = (root / "src/editor/title-editor/signal-handlers.inc").read_text()
-source_properties = (root / "../../packages/flux-common/Shared/rendering-engine/title-source/source-registration.inc").read_text()
+cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+build = (root / "src/core/build-info.h").read_text(encoding="utf-8")
+preferences = (root / "src/editor/title-editor/signal-handlers.inc").read_text(encoding="utf-8")
+source_properties = (root / "../../packages/flux-common/Shared/rendering-engine/title-source/source-registration.inc").read_text(encoding="utf-8")
 
 cmake_version = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake)
 build_version = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build)

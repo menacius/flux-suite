@@ -1,6 +1,7 @@
 #include "external-data.h"
 #include "external-data-log.h"
 #include "performance-counters.h"
+#include "title-variables.h"
 
 #include "title-data.h"
 #include "layer-model.h"
@@ -1537,6 +1538,21 @@ std::string effective_live_text_cue_value(const Title &title, int row,
         using_live_value, using_fallback_value);
     return format_external_data_value(resolved, cell->binding.formatter_config,
                                       cell->binding.formatter);
+}
+
+std::string render_live_text_cue_value(const Title &title, int row,
+                                       const Layer &layer,
+                                       const std::string &authored_value,
+                                       bool *using_live_value,
+                                       bool *using_fallback_value,
+                                       std::vector<fxm::variables::Span> *variable_spans)
+{
+    /* Title variables: {!NAME!} tokens expand when a cue is applied. The dock
+     * table keeps showing/editing the authored token via
+     * effective_live_text_cue_value(), which must not expand. */
+    return fxm::variables::expand(effective_live_text_cue_value(
+        title, row, layer, authored_value, using_live_value, using_fallback_value),
+        variable_spans);
 }
 
 void apply_live_text_runtime_binding(Title &title, int row, Layer &layer)

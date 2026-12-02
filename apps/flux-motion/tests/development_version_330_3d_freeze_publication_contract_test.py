@@ -31,7 +31,8 @@ assert int(build.split('FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 3
 assert int(cmake.split('OBS_FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 330
 assert manifest["development_version"] >= 330
 
-# The old fields remain round-trippable, but cannot be authored or rendered.
+# The old fields remain round-trippable. The alpha-slice renderer stays retired;
+# the same depth fields now drive real wall geometry for Shape layers.
 for field in (
     "geometry_extrusion_enabled",
     "geometry_extrusion_depth",
@@ -44,23 +45,25 @@ for field in (
     assert field in model
     assert f'j["{field}"]' in serialization or f'json_bool(j, "{field}"' in serialization or f'json_int(j, "{field}"' in serialization or f'j.contains("{field}")' in serialization
 
-assert "fxm_add_panel_section(vl, geometry_options_box_" not in popup
-assert "geometry_options_box_->setVisible(false)" in popup
-assert "geometry_options_box_->setVisible(false)" in selection
-assert "tracks.push_back(&layer.geometry_extrusion_depth)" not in hierarchy
-assert "tracks.push_back(&layer.geometry_bevel_depth)" not in hierarchy
+assert "fxm_add_panel_section(vl, geometry_options_box_" in popup
+assert "geometry_options_box_->setVisible(extrudable_shape)" in selection
 assert "legacy_slice_extrusion_production_enabled = false" in renderer
 assert "legacy_slice_extrusion_production_enabled &&" in renderer
+assert "build_side_walls(" in renderer
 
+# Bevel is still not rendered, so it must not affect animation or cache state.
 for relative in (
     "Core/asset-runtime.cpp",
     "../../packages/flux-common/Shared/rendering-engine/title-source/source-runtime.inc",
     "src/cache/cache-manager/cache-policy-invalidation.inc",
     "src/cache/cache-manager/disk-cache-storage.inc",
 ):
-    text = read(relative)
-    assert "geometry_extrusion" not in text
-    assert "geometry_bevel" not in text
+    assert "geometry_bevel" not in read(relative)
+for relative in (
+    "src/cache/cache-manager/cache-policy-invalidation.inc",
+    "src/cache/cache-manager/disk-cache-storage.inc",
+):
+    assert "geometry_extrusion_depth" in read(relative)
 
 self_depth_start = session.index(
     "static bool gpu_layer_requires_self_depth_geometry(\n"
@@ -87,5 +90,4 @@ assert "texture != session->final_texture" in registration
 assert "action=reject-unpublished" in registration
 assert "v49-legacy-slice-retired-transactional-presentation" in cache_abi
 
-assert "### Development Version 330" in read("README.md")
 assert "## Development Version 330" in read("docs/CHANGELOG.md")

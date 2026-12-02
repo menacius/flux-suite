@@ -1,6 +1,6 @@
 from pathlib import Path
-pointer = Path('src/canvas/canvas-preview/pointer-events.inc').read_text()
-release = Path('src/canvas/canvas-preview/gpu-frame-rendering.inc').read_text()
+pointer = Path('src/canvas/canvas-preview/pointer-events.inc').read_text(encoding="utf-8")
+release = Path('src/canvas/canvas-preview/gpu-frame-rendering.inc').read_text(encoding="utf-8")
 required_pointer = [
     'if (alt_duplicate_active_)',
     'drag_layer_states_ is the',

@@ -1447,6 +1447,59 @@ bool text_animator_stack_is_time_dependent(const TextAnimatorStack &stack)
     return false;
 }
 
+double text_animator_stack_raster_time(const TextAnimatorStack &stack, double local_time)
+{
+    if (!std::isfinite(local_time))
+        return local_time;
+    double lower = -std::numeric_limits<double>::infinity();
+    double upper = std::numeric_limits<double>::infinity();
+    bool moving = false;
+    const auto include = [&](const AnimatedProperty &property, double offset) {
+        if (property.keyframes.empty()) return;
+        const double first = property.keyframes.front().time + offset;
+        const double last = property.keyframes.back().time + offset;
+        if (!std::isfinite(first) || !std::isfinite(last) ||
+            (local_time > first && local_time < last)) {
+            moving = true;
+        } else if (local_time >= last) {
+            lower = std::max(lower, last);
+        } else {
+            upper = std::min(upper, first);
+        }
+    };
+    for (const TextAnimator &animator : stack.animators) {
+        if (!animator.enabled) continue;
+        for (const TextAnimatorProperty &property : animator.properties) {
+            if (!property.enabled) continue;
+            include(property.value, animator.local_time_offset);
+            include(property.secondary, animator.local_time_offset);
+            include(property.tertiary, animator.local_time_offset);
+            include(property.quaternary, animator.local_time_offset);
+        }
+        for (const TextSelector &selector : animator.selectors) {
+            if (!selector.enabled) continue;
+            if (selector.type == TextSelectorType::Procedural ||
+                selector.type == TextSelectorType::Wiggly)
+                return local_time;
+            const AnimatedProperty *properties[] = {
+                &selector.start, &selector.end, &selector.offset, &selector.amount,
+                &selector.ease_high, &selector.ease_low, &selector.smoothness,
+                &selector.completion, &selector.stagger_percent,
+                &selector.amplitude, &selector.frequency, &selector.phase,
+                &selector.speed, &selector.falloff, &selector.minimum,
+                &selector.maximum, &selector.custom_index,
+                &selector.wiggly_amount, &selector.wiggly_frequency,
+                &selector.correlation, &selector.temporal_phase,
+                &selector.spatial_phase, &selector.minimum_influence,
+                &selector.maximum_influence};
+            for (const auto *property : properties)
+                include(*property, animator.local_time_offset);
+        }
+    }
+    if (moving) return local_time;
+    return std::isfinite(lower) ? lower : (std::isfinite(upper) ? upper : 0.0);
+}
+
 double text_animator_stack_visual_padding(const TextAnimatorStack &stack,
                                           double box_width,
                                           double box_height)

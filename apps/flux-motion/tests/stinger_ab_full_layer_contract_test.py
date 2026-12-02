@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -52,7 +53,7 @@ assert "layer.type == LayerType::TransitionInput" in gpu
 assert "layer.in_time = 0.0;" in core
 assert "layer.out_time = std::max(0.001, title.duration);" in core
 assert "layer.size.static_value = {canvas_width, canvas_height};" in core
-assert 'OBS_FXM_DEVELOPMENT_VERSION "243"' in cmake
-assert 'FXM_DEVELOPMENT_VERSION "243"' in build_info
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
 
 print("Full manual Stinger Scene A/B visual-layer contract passed")

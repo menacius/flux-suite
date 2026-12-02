@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -90,7 +91,7 @@ for token in (
 assert 'stinger_transition_register();' in plugin
 assert '../../plugins/obs/flux-motion/src/stinger-transition.cpp' in cmake
 assert '../../plugins/obs/flux-motion/src/stinger-transition.h' in cmake
-assert 'OBS_FXM_DEVELOPMENT_VERSION "243"' in cmake
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
 
 for key in (
     'OBSTitles.GraphicTypeStinger=',

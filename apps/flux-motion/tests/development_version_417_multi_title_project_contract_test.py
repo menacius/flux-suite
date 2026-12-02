@@ -70,7 +70,7 @@ assert "fxm_icon(icon_name)" in project_panel
 assert "PaletteChange" in project_panel
 assert "FluxMotionProjectBrowser" in project_panel
 assert "FluxMotionDockToolbar" in project_panel
-assert "QDockWidget { border: 1px solid #474747; border-radius: 4px; }" in editor_theme
+assert "QDockWidget::title {" in editor_theme
 assert "QToolBar#FluxMotionDockToolbar" in editor_theme
 assert "Project loading was cancelled" in serialization
 assert "QEventLoop::AllEvents" in loading

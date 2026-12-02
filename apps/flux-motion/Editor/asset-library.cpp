@@ -1,4 +1,5 @@
 #include "asset-library.h"
+#include "fxm-dock-bar.h"
 #include "title-assets.h"
 #include "title-localization.h"
 
@@ -92,9 +93,13 @@ AssetLibraryPanel::AssetLibraryPanel(bool animated_assets, QWidget *parent,
     : QWidget(parent), animated_assets_(animated_assets),
       filter_by_animation_(filter_by_animation)
 {
-    auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(6, 6, 6, 6);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    auto *root = new QVBoxLayout;
+    root->setContentsMargins(8, 8, 8, 8);
     root->setSpacing(6);
+    outer->addLayout(root, 1);
 
     auto *filters = new QHBoxLayout();
     search_ = new QLineEdit(this);
@@ -117,19 +122,16 @@ AssetLibraryPanel::AssetLibraryPanel(bool animated_assets, QWidget *parent,
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
     root->addWidget(list_, 1);
 
-    auto *buttons = new QHBoxLayout();
-    buttons->addStretch(1);
-    insert_button_ = new QToolButton(this);
-    insert_button_->setText(fxm_tr("OBSTitles.InsertAsset"));
-    insert_button_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    insert_button_->setIcon(fxm_icon("add.svg"));
-    delete_button_ = new QToolButton(this);
-    delete_button_->setText(fxm_tr("OBSTitles.DeleteAsset"));
-    delete_button_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    delete_button_->setIcon(fxm_icon("delete.svg"));
-    buttons->addWidget(insert_button_);
-    buttons->addWidget(delete_button_);
-    root->addLayout(buttons);
+    auto *bar = fxm::ui::make_dock_bar(this);
+    auto *edit_button = fxm::ui::add_dock_bar_button(
+        bar, "edit.svg", fxm_tr("OBSTitles.EditAsset"));
+    delete_button_ = fxm::ui::add_dock_bar_button(
+        bar, "delete.svg", fxm_tr("OBSTitles.DeleteAsset"));
+    fxm::ui::add_dock_bar_stretch(bar);
+    insert_button_ = fxm::ui::add_dock_bar_button(
+        bar, "add-to-scene.svg", fxm_tr("OBSTitles.InsertAsset"));
+    outer->addWidget(bar);
+    connect(edit_button, &QToolButton::clicked, this, &AssetLibraryPanel::editSelected);
 
     connect(search_, &QLineEdit::textChanged, this, &AssetLibraryPanel::refreshList);
     connect(category_filter_, QOverload<int>::of(&QComboBox::currentIndexChanged),

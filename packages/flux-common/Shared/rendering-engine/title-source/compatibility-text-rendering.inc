@@ -136,6 +136,76 @@ struct ExactRichTextRaster {
     bool valid = false;
 };
 
+/* Vector outline of one text raster, in layer-local units. Extrusion walls are
+ * built from it, so Clock, Ticker, auto styles and live data always match the
+ * glyphs that were actually painted. */
+struct SolidTextGlyph {
+    QPainterPath path;
+    /* Total pen width of an outward stroke around this glyph; 0 for none. */
+    double stroke_pen = 0.0;
+};
+
+struct SolidTextOutline {
+    std::vector<SolidTextGlyph> glyphs;
+    QRectF clip;
+    uint64_t revision = 0;
+};
+
+/* Set only while render_gpu_layer_base_raster() paints an extruded layer. */
+static thread_local SolidTextOutline *t_solid_text_outline = nullptr;
+
+static double solid_text_stroke_pen(double width, int alignment)
+{
+    if (width <= 0.0 || alignment == 2)
+        return 0.0;
+    return alignment == 1 ? width : width * 2.0;
+}
+
+/* Splits a whole-line path into groups of overlapping subpaths, so every group
+ * holds an outline together with its holes. */
+static std::vector<QPainterPath> solid_text_path_groups(const QPainterPath &path)
+{
+    std::vector<QPainterPath> parts;
+    for (int i = 0; i < path.elementCount(); ++i) {
+        const QPainterPath::Element element = path.elementAt(i);
+        if (element.type == QPainterPath::MoveToElement) {
+            parts.emplace_back();
+            parts.back().setFillRule(path.fillRule());
+            parts.back().moveTo(element.x, element.y);
+        } else if (parts.empty()) {
+            continue;
+        } else if (element.type == QPainterPath::LineToElement) {
+            parts.back().lineTo(element.x, element.y);
+        } else if (element.type == QPainterPath::CurveToElement &&
+                   i + 2 < path.elementCount()) {
+            const QPainterPath::Element second = path.elementAt(i + 1);
+            const QPainterPath::Element end = path.elementAt(i + 2);
+            parts.back().cubicTo(element.x, element.y, second.x, second.y,
+                                 end.x, end.y);
+            i += 2;
+        }
+    }
+
+    std::vector<QPainterPath> groups;
+    std::vector<QRectF> bounds;
+    for (const QPainterPath &part : parts) {
+        QPainterPath merged = part;
+        QRectF merged_bounds = part.controlPointRect();
+        for (std::size_t i = groups.size(); i-- > 0;) {
+            if (!bounds[i].intersects(merged_bounds))
+                continue;
+            merged.addPath(groups[i]);
+            merged_bounds = merged_bounds.united(bounds[i]);
+            groups.erase(groups.begin() + static_cast<std::ptrdiff_t>(i));
+            bounds.erase(bounds.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        merged.setFillRule(path.fillRule());
+        groups.push_back(std::move(merged));
+        bounds.push_back(merged_bounds);
+    }
+    return groups;
+}
+
 static QRawFont exact_rich_text_raw_font(const TextLayoutRun &run)
 {
     QRawFont raw = text_layout_registered_raw_font(run.font);

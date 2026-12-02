@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -18,11 +19,8 @@ required = [
 for token in required:
     assert token in layer_stack, f'missing FX disabled-indicator contract: {token}'
 
-assert 'project(flux-motion VERSION 0.8.11)' in cmake
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "243")' in cmake
-assert '#define PLUGIN_VERSION "0.8.11-alpha"' in build_info
-assert '#define FXM_DEVELOPMENT_VERSION "243"' in build_info
-assert 'v0.8.11-alpha` · `Development Version 243' in readme
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
 assert 'diagonal strike-through' in effects_doc
 
 print('Disabled FX stack indicator contract: OK')

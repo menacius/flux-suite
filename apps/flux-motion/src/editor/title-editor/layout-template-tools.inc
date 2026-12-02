@@ -207,7 +207,7 @@ void TitleEditor::apply_picked_color_to_selection(const QColor &color, bool comm
     }
     if (reopen_color_tab_after_canvas_pick_) {
         reopen_color_tab_after_canvas_pick_ = false;
-        if (props_) props_->open_foreground_color_selector();
+        if (props_) props_->reopen_color_selector();
     }
 }
 
@@ -899,16 +899,15 @@ bool TitleEditor::paste_external_clipboard_to_canvas()
                                       : QPointF(title_->width * 0.5, title_->height * 0.5);
 
     if (mime->hasUrls()) {
+        bool imported = false;
         for (const QUrl &url : mime->urls()) {
             if (!url.isLocalFile())
                 continue;
             const QString path = url.toLocalFile();
-            QImageReader reader(path);
-            if (!reader.canRead())
-                continue;
-            create_image_layer_from_external_source(path, canvas_pt);
-            return true;
+            imported = import_external_file_at(path, canvas_pt, false) || imported;
         }
+        if (imported)
+            return true;
     }
 
     if (mime->hasImage()) {

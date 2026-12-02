@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -10,6 +11,6 @@ assert "required_padding = std::clamp" in renderer
 assert "extents.outside + 2.5f" in renderer
 assert "cluster_animation->blur" in renderer
 assert "cluster_animation->stroke_width_delta" in renderer
-assert "OBS_FXM_DEVELOPMENT_VERSION \"231\"" in cmake
-assert "FXM_DEVELOPMENT_VERSION \"231\"" in build
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 231
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 231
 print("gpu text glyph overdraw contract: ok")

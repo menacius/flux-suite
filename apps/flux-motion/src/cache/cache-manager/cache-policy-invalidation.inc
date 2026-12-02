@@ -22,6 +22,27 @@
         add_anim(light.shadow_bias, 0.00001);
         add_anim(light.environment_rotation, 0.05);
     }
+    /* Light layers are sampled on the title clock, like the renderer. */
+    for (const auto &light_layer : title.layers) {
+        if (!light_layer || light_layer->type != LayerType::Light)
+            continue;
+        const TitleLight &light = light_layer->light;
+        add_vec3(light.position, 0.25);
+        add_vec3(light.target, 0.25);
+        add_anim(light.color_a, 1.0 / 255.0);
+        add_anim(light.color_r, 1.0 / 255.0);
+        add_anim(light.color_g, 1.0 / 255.0);
+        add_anim(light.color_b, 1.0 / 255.0);
+        add_anim(light.intensity, 0.001);
+        add_anim(light.source_size, 0.05);
+        add_anim(light.falloff_distance, 0.25);
+        add_anim(light.cone_angle, 0.05);
+        add_anim(light.cone_feather, 0.05);
+        add_anim(light.shadow_darkness, 0.001);
+        add_anim(light.shadow_softness, 0.05);
+        add_anim(light.shadow_bias, 0.00001);
+        add_anim(light.environment_rotation, 0.05);
+    }
     for (const TitleCamera &camera : title.cameras) {
         add_anim(camera.position_x, 0.25); add_anim(camera.position_y, 0.25);
         add_anim(camera.position_z, 0.25);
@@ -58,6 +79,12 @@
         add(quant(layer->transform_quad_br_x, 0.0005)); add(quant(layer->transform_quad_br_y, 0.0005));
         add(quant(layer->transform_quad_bl_x, 0.0005)); add(quant(layer->transform_quad_bl_y, 0.0005));
         add_anim(layer->opacity, 0.002);
+        add_anim(layer->geometry_extrusion_depth, 0.25);
+        add_anim(layer->geometry_bevel_depth, 0.25);
+        add(layer->geometry_bevel_segments);
+        add(layer->geometry_bevel_front); add(layer->geometry_bevel_back);
+        add(quant(layer->geometry_bevel_curvature, 0.01));
+        add(quant(layer->geometry_bevel_width_percent, 0.01));
         add(layer->material_accepts_lights);
         add(layer->material_casts_shadows);
         add(layer->material_accepts_shadows);
@@ -94,6 +121,7 @@
         add_anim(layer->stroke_color_a, 1.0 / 255.0); add_anim(layer->stroke_color_r, 1.0 / 255.0);
         add_anim(layer->stroke_color_g, 1.0 / 255.0); add_anim(layer->stroke_color_b, 1.0 / 255.0);
         add_anim(layer->stroke_offset_prop, 0.25);
+        add_anim(layer->stroke_width_prop, 0.25);
         add_anim(layer->background_enabled_prop, 1.0);
         add_anim(layer->background_opacity_prop, 0.002);
         add_anim(layer->background_padding_x_prop, 0.25);
@@ -198,8 +226,13 @@ bool CacheManager::titleHasTimelineChanges(const Title &title) const
                         return title_light_has_authored_keyframes(light);
                     }))
         return true;
+    if (fxm::transform3d::title_camera_has_animation(title))
+        return true;
     for (const auto &layer : title.layers) {
         if (!layer) continue;
+        if (layer->type == LayerType::Light &&
+            title_light_has_authored_keyframes(layer->light))
+            return true;
         if (layer->type == LayerType::Clock || layer->type == LayerType::Ticker ||
             layer->type == LayerType::Video || layer->type == LayerType::Chart ||
             fxm::asset_runtime::layer_uses_independent_playback(*layer))
@@ -208,6 +241,15 @@ bool CacheManager::titleHasTimelineChanges(const Title &title) const
                         [](const LayerTransition &transition) { return transition.enabled; }))
             return true;
         auto animated = [](const auto &prop) { return !prop.keyframes.empty(); };
+        if (animated(layer->geometry_extrusion_depth) ||
+            animated(layer->geometry_bevel_depth))
+            return true;
+        if ((layer->position_3d_path_enabled && animated(layer->position_3d)) ||
+            animated(layer->position_z) || animated(layer->scale_z) ||
+            animated(layer->rotation_x) || animated(layer->rotation_y) ||
+            animated(layer->anchor_z) || animated(layer->orientation_x) ||
+            animated(layer->orientation_y) || animated(layer->orientation_z))
+            return true;
         if (animated(layer->position) || animated(layer->scale) || animated(layer->rotation) ||
             animated(layer->opacity) || animated(layer->material_ambient) ||
             animated(layer->material_diffuse) || animated(layer->material_specular) ||
@@ -229,6 +271,7 @@ bool CacheManager::titleHasTimelineChanges(const Title &title) const
             animated(layer->text_color_g) || animated(layer->text_color_b) ||
             animated(layer->fill_color_a) || animated(layer->fill_color_r) ||
             animated(layer->fill_color_g) || animated(layer->fill_color_b) ||
+            animated(layer->stroke_width_prop) ||
             animated(layer->stroke_color_a) || animated(layer->stroke_color_r) ||
             animated(layer->stroke_color_g) || animated(layer->stroke_color_b) ||
             animated(layer->chart_animation_progress) ||

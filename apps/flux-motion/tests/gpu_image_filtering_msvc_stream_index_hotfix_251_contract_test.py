@@ -8,7 +8,8 @@ exist in Core/layer-model.h and fails MSVC compilation.
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-INC = ROOT / "src" / "obs" / "title-source" / "source-lifecycle-playback.inc"
+INC = (ROOT.parents[1] / "packages" / "flux-common" / "Shared" /
+       "rendering-engine" / "title-source" / "source-lifecycle-playback.inc")
 MODEL = ROOT / "Core" / "layer-model.h"
 
 inc = INC.read_text(encoding="utf-8")

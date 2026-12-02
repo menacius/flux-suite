@@ -1,105 +1,52 @@
         auto *selected_stop_row = new QWidget(stops_box);
-        auto *selected_stop_layout = new QGridLayout(selected_stop_row);
+        auto *selected_stop_layout = new QHBoxLayout(selected_stop_row);
         selected_stop_layout->setContentsMargins(0, 0, 0, 0);
-        selected_stop_layout->setHorizontalSpacing(6);
-        selected_stop_layout->setVerticalSpacing(5);
-        auto *selected_stop_label = new QLabel(fxm_tr("OBSTitles.NoStopSelected"), selected_stop_row);
-        auto *selected_stop_color = new QPushButton(selected_stop_row);
-        selected_stop_color->setFixedSize(28, 18);
+        selected_stop_layout->setSpacing(4);
         auto *selected_stop_location = make_spin(0.0, 100.0, 1.0, 0);
         selected_stop_location->setSuffix(QStringLiteral("%"));
-        selected_stop_location->setFixedWidth(58);
-        auto *selected_stop_opacity = make_spin(0.0, 100.0, 1.0, 0);
-        selected_stop_opacity->setSuffix(QStringLiteral("%"));
-        selected_stop_opacity->setFixedWidth(58);
-        auto *selected_stop_delete = new QPushButton(QStringLiteral("×"), selected_stop_row);
-        selected_stop_delete->setFixedSize(22, 22);
-        selected_stop_delete->setToolTip(fxm_tr("OBSTitles.DeleteSelectedStopTooltip"));
-        selected_stop_layout->addWidget(selected_stop_label, 0, 0, 1, 5);
-        selected_stop_layout->addWidget(new QLabel(fxm_tr("OBSTitles.Color"), selected_stop_row), 1, 0);
-        selected_stop_layout->addWidget(selected_stop_color, 1, 1);
-        selected_stop_layout->addWidget(new QLabel(fxm_tr("OBSTitles.Location"), selected_stop_row), 1, 2);
-        selected_stop_layout->addWidget(selected_stop_location, 1, 3);
-        selected_stop_layout->addWidget(selected_stop_delete, 1, 4);
-        selected_stop_layout->addWidget(new QLabel(fxm_tr("OBSTitles.Opacity"), selected_stop_row), 2, 2);
-        selected_stop_layout->addWidget(selected_stop_opacity, 2, 3);
+        selected_stop_location->setFixedWidth(64);
+        auto *duplicate_stop = new QPushButton(fxm_tr("OBSTitles.Duplicate"), selected_stop_row);
+        auto *delete_stop = new QPushButton(fxm_tr("OBSTitles.Delete"), selected_stop_row);
+        delete_stop->setToolTip(fxm_tr("OBSTitles.DeleteStopTooltip"));
+        duplicate_stop->setToolTip(fxm_tr("OBSTitles.DuplicateStopTooltip"));
+        selected_stop_layout->addWidget(new QLabel(fxm_tr("OBSTitles.Location"), selected_stop_row));
+        selected_stop_layout->addWidget(selected_stop_location);
+        selected_stop_layout->addStretch(1);
+        selected_stop_layout->addWidget(duplicate_stop);
+        selected_stop_layout->addWidget(delete_stop);
         stops_layout->addWidget(selected_stop_row);
 
         bool syncing_selected_stop_controls = false;
-        auto *stop_actions = new QWidget(stops_box);
-        auto *stop_actions_layout = new QHBoxLayout(stop_actions);
-        stop_actions_layout->setContentsMargins(0, 0, 0, 0);
-        stop_actions_layout->setSpacing(5);
-        auto *add_stop = new QPushButton(fxm_tr("OBSTitles.AddStop"), stop_actions);
-        auto *duplicate_stop = new QPushButton(fxm_tr("OBSTitles.Duplicate"), stop_actions);
-        auto *sort_stops = new QPushButton(fxm_tr("OBSTitles.Sort"), stop_actions);
-        auto *delete_stop = new QPushButton(fxm_tr("OBSTitles.Delete"), stop_actions);
-        delete_stop->setToolTip(fxm_tr("OBSTitles.DeleteStopTooltip"));
-        duplicate_stop->setToolTip(fxm_tr("OBSTitles.DuplicateStopTooltip"));
-        add_stop->setToolTip(fxm_tr("OBSTitles.AddStopTooltip"));
-        stop_actions_layout->addWidget(add_stop);
-        stop_actions_layout->addWidget(duplicate_stop);
-        stop_actions_layout->addWidget(sort_stops);
-        stop_actions_layout->addWidget(delete_stop);
-        stop_actions_layout->addStretch(1);
-        stops_layout->addWidget(stop_actions);
-        auto *gradient_color_picker = new color_widgets::ColorDialog(stops_box, Qt::Widget);
-        fxm_prepare_embedded_color_dialog(
-            gradient_color_picker,
-            color_from_argb(stroke
-                ? (inline_text_stroke ? initial_inline_stroke.fill.gradient_start_color
-                                      : layer_->stroke_gradient_start_color)
-                : (inline_text_fill ? initial_inline_fill.gradient_start_color
-                                    : layer_->gradient_start_color)));
-        properties_limit_gradient_stop_color_dialog(gradient_color_picker);
-        if (auto *buttons = gradient_color_picker->findChild<QDialogButtonBox *>(QStringLiteral("buttonBox"))) {
-            for (auto *button : buttons->buttons()) {
-                if (buttons->buttonRole(button) == QDialogButtonBox::ActionRole) {
-                    connect(button, &QAbstractButton::clicked, &popup, [this, &popup]() {
-                        remember_next_color_popup_position(popup.pos());
-                        popup.accept();
-                        emit color_picker_tool_requested();
-                    });
-                }
-            }
-        }
-        gradient_color_picker->setVisible(true);
+        auto *gradient_color_picker = new fxm::ui::ColorPicker(stops_box, 110);
+        gradient_color_picker->set_eyedropper(obs_icon("eyedropper.svg"),
+                                              fxm_tr("OBSTitles.PickColor"), request_eyedropper);
         gradient_color_picker->setEnabled(false);
         stops_layout->addWidget(gradient_color_picker);
+        preview->setToolTip(fxm_tr("OBSTitles.GradientStopsHint").arg(2));
         int active_gradient_stop = -1;
-        bool syncing_gradient_color_picker = false;
         auto set_gradient_color_picker_target = [&](int stop_index) {
-            if (stop_index < 0 || stop_index >= preview->stop_count()) {
-                active_gradient_stop = -1;
-                if (layer_ && external_gradient_layer_id_ == layer_->id)
-                    external_gradient_stop_index_ = -1;
-                gradient_color_picker->setEnabled(false);
-                return;
+            const bool valid = stop_index >= 0 && stop_index < preview->stop_count();
+            active_gradient_stop = valid ? stop_index : -1;
+            gradient_color_picker->setEnabled(valid);
+            if (paint_mode == 2 && layer_) {
+                external_gradient_layer_id_ = layer_->id;
+                external_gradient_stop_index_ = active_gradient_stop;
+                external_gradient_stroke_ = stroke;
+                external_gradient_inline_ = inline_text_fill || inline_text_stroke;
             }
-
-            active_gradient_stop = stop_index;
-            external_gradient_layer_id_ = layer_ ? layer_->id : std::string();
-            external_gradient_stop_index_ = stop_index;
-            external_gradient_stroke_ = stroke;
-            external_gradient_inline_ = inline_text_fill || inline_text_stroke;
-            gradient_color_picker->setEnabled(true);
+            if (!valid)
+                return;
             QColor color = color_from_argb(preview->stop_color_argb(stop_index));
             color.setAlphaF(preview->stop_opacity(stop_index));
-            syncing_gradient_color_picker = true;
-            {
-                QSignalBlocker blocker(gradient_color_picker);
-                gradient_color_picker->setColor(color);
-            }
-            syncing_gradient_color_picker = false;
+            gradient_color_picker->set_color(color);
+            gradient_color_picker->set_original(color);
         };
 
         gradient_layout->addWidget(gradient_form);
         gradient_layout->addWidget(preview);
         fxm_add_panel_section(gradient_layout, stops_box);
         fxm_add_panel_section(gradient_layout, preset_box);
-        tabs->addTab(gradient_tab, fxm_tr("OBSTitles.Gradient"));
-        // With the Color tab hidden, open directly on Gradient.
-        tabs->setCurrentWidget(gradient_tab);
+        root->addWidget(gradient_tab);
 
         auto preview_change_in_progress = std::make_shared<bool>(false);
 
@@ -109,29 +56,12 @@
             const bool can_delete_selected = has_selection && preview->stop_count() > 2;
 
             syncing_selected_stop_controls = true;
-            selected_stop_label->setText(has_selection
-                ? fxm_tr("OBSTitles.SelectedStop").arg(selected < 2 ? (selected == 0 ? fxm_tr("OBSTitles.StartLower") : fxm_tr("OBSTitles.EndLower"))
-                                                               : fxm_tr("OBSTitles.IntermediateLower"))
-                : fxm_tr("OBSTitles.NoStopSelected"));
-            selected_stop_color->setEnabled(has_selection);
             selected_stop_location->setEnabled(has_selection);
-            selected_stop_opacity->setEnabled(has_selection);
-            selected_stop_delete->setEnabled(can_delete_selected);
             delete_stop->setEnabled(can_delete_selected);
             duplicate_stop->setEnabled(has_selection);
-
-            if (has_selection) {
-                style_color_button(selected_stop_color, preview->stop_color_argb(selected));
-                selected_stop_color->setText(QString());
-                selected_stop_location->setValue(preview->stop_position(selected) * 100.0);
-                selected_stop_opacity->setValue(preview->stop_opacity(selected) * 100.0);
-            } else {
-                selected_stop_color->setStyleSheet(QStringLiteral("QPushButton{background:%1;border:1px solid %2;border-radius:2px;padding:0;}")
-                                                   .arg(control_bg_name, border_name));
-                selected_stop_color->setText(QString());
-                selected_stop_location->setValue(0.0);
-                selected_stop_opacity->setValue(0.0);
-            }
+            selected_stop_location->setValue(
+                has_selection ? preview->stop_position(selected) * 100.0 : 0.0);
+            preview->setToolTip(fxm_tr("OBSTitles.GradientStopsHint").arg(preview->stop_count()));
             syncing_selected_stop_controls = false;
         };
         bool syncing_gradient_model = false;
@@ -377,7 +307,7 @@
                                   fill.gradient_center_y,
                                   fill.gradient_scale);
             preview->set_extra_stops(extra_stops);
-            preview->set_selected_stop(-1);
+            preview->set_selected_stop(0);
             apply_gradient();
         };
 
@@ -452,20 +382,53 @@
                 return;
             preview->set_stop_color(stop_index, picked);
         };
-        auto show_stop_color_popup = [=, &set_gradient_color_picker_target](int stop_index, const QPoint &global_pos) {
-            Q_UNUSED(global_pos);
-            if (stop_index < 0 || stop_index >= preview->stop_count())
-                return;
-            set_gradient_color_picker_target(stop_index);
+        auto show_current_page = [=, &paint_mode, &popup]() {
+            none_page->setVisible(paint_mode == 0);
+            solid_page->setVisible(paint_mode == 1);
+            gradient_tab->setVisible(paint_mode == 2);
         };
-
-        connect(tabs, &QTabWidget::currentChanged, &popup, [=, &selected_color](int idx) {
-            emit gradient_editor_active_changed(idx == 2);
-            if (idx == 0)
-                apply_solid_color(selected_color);
-            else if (idx == 2)
+        select_paint_mode = [=, &paint_mode, &selected_color, &popup, &apply_and_sync_color,
+                             &solid_color_edited, &set_gradient_color_picker_target](int mode) {
+            if (mode == paint_mode)
+                return;
+            paint_mode = mode;
+            show_current_page();
+            if (mode != 2)
+                external_gradient_stop_index_ = -1;
+            emit gradient_editor_active_changed(mode == 2);
+            if (mode == 0) {
+                if (stroke) {
+                    if (inline_text_stroke) {
+                        RichTextCharFormat fmt = current_text_char_format();
+                        fmt.stroke.enabled = false;
+                        if (!text_edit_active())
+                            layer_->outline_enabled = false;
+                        apply_text_char_format(fmt, RichTextCharStroke);
+                    } else {
+                        layer_->outline_enabled = false;
+                        layer_->stroke_fill_type = 0;
+                    }
+                    update_main_swatch();
+                    emit_live_visual_change();
+                } else {
+                    QColor transparent = selected_color;
+                    transparent.setAlpha(0);
+                    apply_solid_color(transparent);
+                }
+            } else if (mode == 1) {
+                QColor visible = selected_color;
+                if (visible.alpha() == 0)
+                    visible.setAlpha(255);
+                apply_and_sync_color(visible, true);
+            } else {
+                set_gradient_color_picker_target(std::max(0, preview->selected_stop()));
                 apply_gradient();
-        });
+            }
+            /* The popup changes height with its page; keep it on screen. */
+            QTimer::singleShot(0, &popup, [&popup]() {
+                popup.move(clamp_popup_position_to_screen(popup.pos(), popup.size(), &popup));
+            });
+        };
         connect(this, &PropertiesPanel::gradient_model_refresh_requested,
                 &popup, [=]() { update_preview(); });
         connect(type, QOverload<int>::of(&QComboBox::currentIndexChanged), &popup, [=](int){ apply_gradient(); });
@@ -474,16 +437,12 @@
                 &popup, [=](QAbstractButton *button) {
                     type->setCurrentIndex(std::max(0, type->findData(type_group->id(button))));
                 });
-        connect(gradient_color_picker, &color_widgets::ColorDialog::colorChanged, &popup,
-                [=, &active_gradient_stop, &syncing_gradient_color_picker, &apply_gradient_stop_color](const QColor &color) {
-                    if (syncing_gradient_color_picker)
-                        return;
-                    apply_gradient_stop_color(active_gradient_stop, color);
-                });
+        gradient_color_picker->changed = [=, &active_gradient_stop](const QColor &color) {
+            apply_gradient_stop_color(active_gradient_stop, color);
+        };
         preview->selection_changed = [=, &set_gradient_color_picker_target](int stop_index) {
             sync_stop_rows();
-            if (gradient_color_picker->isVisible())
-                set_gradient_color_picker_target(stop_index);
+            set_gradient_color_picker_target(stop_index);
         };
         preview->gradient_changed = [=]() {
             *preview_change_in_progress = true;
@@ -510,14 +469,6 @@
             apply_gradient();
             *preview_change_in_progress = false;
         };
-        preview->color_popup_requested = [=, &show_stop_color_popup](int stop_index, const QPoint &global_pos) {
-            show_stop_color_popup(stop_index, global_pos);
-        };
-        connect(selected_stop_color, &QPushButton::clicked, &popup, [=, &show_stop_color_popup]() {
-            const int selected = preview->selected_stop();
-            if (selected < 0) return;
-            show_stop_color_popup(selected, preview->stop_global_anchor(selected));
-        });
         connect(selected_stop_location, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &popup,
                 [=, &syncing_selected_stop_controls](double value) {
                     if (syncing_selected_stop_controls) return;
@@ -525,30 +476,10 @@
                     if (selected < 0) return;
                     preview->set_stop_position(selected, value / 100.0);
                 });
-        connect(selected_stop_opacity, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &popup,
-                [=, &syncing_selected_stop_controls](double value) {
-                    if (syncing_selected_stop_controls) return;
-                    const int selected = preview->selected_stop();
-                    if (selected < 0) return;
-                    preview->set_stop_opacity(selected, value / 100.0);
-                });
-        connect(selected_stop_delete, &QPushButton::clicked, &popup, [=]() {
-            const int selected = preview->selected_stop();
-            if (selected < 0 || preview->stop_count() <= 2) return;
-            preview->remove_stop(selected);
-        });
         for (auto *spin : {start_pos, end_pos, start_opacity, end_opacity, gradient_opacity,
                            angle, center_x, center_y, scale, focal_x, focal_y}) {
             connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &popup, [=](double){ apply_gradient(); });
         }
-        connect(start_color, &QPushButton::clicked, &popup, [=, &show_stop_color_popup]() {
-            preview->set_selected_stop(0);
-            show_stop_color_popup(0, preview->stop_global_anchor(0));
-        });
-        connect(end_color, &QPushButton::clicked, &popup, [=, &show_stop_color_popup]() {
-            preview->set_selected_stop(1);
-            show_stop_color_popup(1, preview->stop_global_anchor(1));
-        });
         connect(duplicate_stop, &QPushButton::clicked, &popup, [=]() {
             int src = preview->selected_stop();
             if (src < 0) return;
@@ -557,42 +488,16 @@
             const double pos = std::clamp(preview->stop_position(src) + 0.08, 0.0, 1.0);
             preview->add_stop(pos, color);
         });
-        connect(add_stop, &QPushButton::clicked, &popup, [=]() {
-            preview->add_stop(0.5);
-        });
         connect(delete_stop, &QPushButton::clicked, &popup, [=]() {
             const int selected = preview->selected_stop();
             if (selected < 0 || preview->stop_count() <= 2) return;
             preview->remove_stop(selected);
         });
-        connect(sort_stops, &QPushButton::clicked, &popup, [=]() {
-            if (start_pos->value() <= end_pos->value()) return;
-            const double p0 = start_pos->value(), p1 = end_pos->value();
-            const double o0 = start_opacity->value(), o1 = end_opacity->value();
-            const uint32_t c0 = preview->stop_color_argb(0);
-            const uint32_t c1 = preview->stop_color_argb(1);
-            start_pos->setValue(p1); end_pos->setValue(p0);
-            start_opacity->setValue(o1); end_opacity->setValue(o0);
-            if (stroke && !inline_text_stroke) {
-                layer_->stroke_gradient_start_color = c1;
-                layer_->stroke_gradient_end_color = c0;
-            } else if (!inline_text_fill) {
-                layer_->gradient_start_color = c1;
-                layer_->gradient_end_color = c0;
-            }
-            preview->set_stop_color(0, color_from_argb(c1));
-            preview->set_stop_color(1, color_from_argb(c0));
-            apply_gradient();
-        });
 
         update_preview();
-        const bool is_gradient_value = stroke
-            ? (inline_text_stroke ? initial_inline_stroke.fill.type == 1
-                                  : layer_->stroke_fill_type == 2)
-            : (inline_text_fill ? initial_inline_fill.type == 1
-                                                                  : layer_->fill_type == 1);
-        tabs->setCurrentIndex(is_gradient_value ? 2 : 0);
-        emit gradient_editor_active_changed(is_gradient_value);
+        preview->set_selected_stop(0);
+        show_current_page();
+        emit gradient_editor_active_changed(paint_mode == 2);
         live_visual_dirty = false;
         auto *source_button = stroke ? btn_appearance_stroke_color_ : btn_appearance_fill_color_;
         popup.adjustSize();
@@ -614,9 +519,20 @@
         popup.raise();
         popup.activateWindow();
         popup_loop.exec();
+        active_color_popup_ = nullptr;
+        if (!closing_for_eyedropper) {
+            external_pick_solid_ = false;
+            external_gradient_stop_index_ = -1;
+        }
         emit gradient_editor_active_changed(false);
         if (live_visual_dirty)
             emit_change();
+        if (switch_target) {
+            QTimer::singleShot(0, this, [this, stroke]() {
+                if (stroke) open_foreground_color_selector();
+                else open_background_color_selector();
+            });
+        }
     };
     btn_appearance_fill_color_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(btn_appearance_fill_color_, &QWidget::customContextMenuRequested,
@@ -897,7 +813,7 @@
                 });
                 connect(weight, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
                         &popup, [this, inline_stroke, apply_text_char_format,
-                                 current_text_char_format, emit_change](double v) {
+                                 current_text_char_format, local_time, emit_change](double v) {
                             if (!layer_ || loading_values_) return;
                             if (inline_stroke) {
                                 RichTextCharFormat fmt = current_text_char_format();
@@ -908,7 +824,10 @@
                                 apply_text_char_format(fmt, RichTextCharStroke);
                             } else {
                                 layer_->stroke_width = (float)v;
-                                layer_->outline_enabled = v > 0.0;
+                                set_animated_value(layer_->stroke_width_prop,
+                                                   local_time(), v);
+                                layer_->outline_enabled =
+                                    v > 0.0 || layer_->stroke_width_prop.is_animated();
                                 if (v > 0.0 && layer_->stroke_fill_type == 0)
                                     layer_->stroke_fill_type = 1;
                             }

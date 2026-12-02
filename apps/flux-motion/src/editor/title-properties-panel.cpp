@@ -992,15 +992,9 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
         if (!title_ || loading_values_) return;
         const auto light_count = std::count_if(title_->layers.begin(), title_->layers.end(), [](const auto &layer) { return layer && layer->type == LayerType::Light; });
         if (light_count >= 4) return;
-        auto layer = std::make_shared<Layer>();
-        layer->id = TitleDataStore::make_uuid();
+        auto layer = make_light_layer(*title_, TitleLightType::Point);
         layer->name = unique_light_name("Light");
-        layer->type = LayerType::Light;
-        layer->dimension_mode = LayerDimensionMode::ThreeD;
-        layer->position.static_value = {title_->width * 0.5, title_->height * 0.5};
-        layer->position_z.static_value = -1000.0;
-        layer->light.id = layer->id; layer->light.name = layer->name;
-        layer->light.type = TitleLightType::Point;
+        layer->light.name = layer->name;
         const QString id = QString::fromStdString(layer->id);
         title_->layers.push_back(layer);
         title_->default_light_enabled = false;

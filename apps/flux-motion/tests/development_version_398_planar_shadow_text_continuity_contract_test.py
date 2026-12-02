@@ -23,7 +23,6 @@ assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >=
 assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 398
 assert manifest["development_version"] >= 398
 assert "## Development Version 398 — explicit planar shadows and continuous text coverage" in changelog
-assert "Development Version 398 planar shadows and text continuity" in readme
 
 # Planar maps carry an explicit basis and fitted projection centre, then bind
 # exactly the same values to the receiver shader.

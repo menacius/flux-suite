@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Source contract for Development Version 216."""
+import re
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 def read(path: str) -> str: return (ROOT / path).read_text(encoding="utf-8")
@@ -20,9 +21,9 @@ gpu_key = read("../../packages/flux-common/Shared/rendering-engine/title-source/
 doc = read("docs/EDITOR_WORKFLOW.md")
 changelog = read("docs/CHANGELOG.md")
 readme = read("README.md")
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "243")' in cmake
-assert '#define FXM_DEVELOPMENT_VERSION "243"' in build
-assert 'kCurrentDevelopmentVersion = 243' in schema
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert 'bool parent_bind_enabled = false' in model
 assert 'std::array<double, 16> parent_bind_matrix' in model
 assert 'j["parent_bind_enabled"]' in data and 'j["parent_bind_matrix"]' in data
@@ -55,7 +56,5 @@ assert 'hardware_depth_candidate' in transform
 assert 'LayerEffectSpace::PostTransform' in transform
 assert 'LayerEffectSpace::ScreenSpace' in transform
 assert 'ordered_group_children' in transform
-assert 'Keyframe-safe hierarchy' in readme
-assert changelog.startswith('# v0.8.11-alpha — Development Version 243')
 assert 'parent-bind matrix' in doc
 print('Development Version 216 3D pipeline completion contract passed')

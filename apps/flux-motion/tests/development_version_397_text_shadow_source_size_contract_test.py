@@ -26,7 +26,6 @@ assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >=
 assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 397
 assert manifest["development_version"] >= 397
 assert "## Development Version 397 — continuous text shadows and Source Size floor" in changelog
-assert "Development Version 397 text-shadow continuity" in readme
 
 # Text-like cutout casters use projected-footprint conservative alpha only in
 # the shadow writer. Solid/image/video casters keep the original single sample.

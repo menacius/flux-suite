@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,8 +14,7 @@ layer_effects = read('src/effects/layer-effects.h')
 readme = read('README.md')
 changelog = read('docs/CHANGELOG.md')
 
-assert 'kCurrentDevelopmentVersion = 244' in schema
-assert 'Development Version 244' in readme
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 244
 assert 'Development Version 244 — Serialization and Migration Audit' in changelog
 
 # Effect/plugin serialization envelope.

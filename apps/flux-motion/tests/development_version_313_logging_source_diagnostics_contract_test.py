@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -11,7 +12,7 @@ runtime = read("../../packages/flux-common/Shared/rendering-engine/title-source/
 tick = read("../../packages/flux-common/Shared/rendering-engine/title-source/gpu-effects-transitions.inc")
 render = read("../../packages/flux-common/Shared/rendering-engine/title-source/source-registration.inc")
 
-assert 'FXM_DEVELOPMENT_VERSION "313"' in build
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 313
 assert 'QString group;' in logger_h
 for group in ["Core and application", "OBS source", "Editor and interface", "Title model and animation", "Rendering", "Cache and media"]:
     assert group in logger

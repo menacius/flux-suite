@@ -8,6 +8,11 @@ TitleDock::TitleDock(QWidget *parent)
     setFeatures(QDockWidget::DockWidgetMovable |
                 QDockWidget::DockWidgetFloatable);
     build_ui();
+    /* OBS's preview canvas and several host panels intentionally use NoFocus.
+     * Clicking them therefore does not make Qt clear a focused cue editor.
+     * Observe application-wide pointer presses so a click anywhere outside the
+     * active cue field definitively ends its editing session. */
+    qApp->installEventFilter(this);
 
     const QPointer<TitleDock> command_guard(this);
     if (auto *host = fxm::editor_host::editor_host()) {
@@ -91,6 +96,7 @@ TitleDock::TitleDock(QWidget *parent)
                             continue;
                         if (!synchronize_live_text_table_bindings(*title, update.source_id))
                             continue;
+                        refresh_active_live_text_row_without_recue(title);
                         TitleDataStore::instance().touch_runtime_change();
                         CacheManager::instance().refreshLiveCueStructureAsync(title);
                         if (title->id == external_table_guard->selected_id())
@@ -179,6 +185,15 @@ TitleDock::TitleDock(QWidget *parent)
             update_playlist_countdown_label();
     });
     live_refresh_timer_->start();
+    auto *pending_changes_timer = new QTimer(this);
+    pending_changes_timer->setInterval(500); // One complete red/yellow cycle per second.
+    connect(pending_changes_timer, &QTimer::timeout, this, [this]() {
+        refresh_title_list_cue_visual_states();
+        auto title = TitleDataStore::instance().get_title(selected_id());
+        if (title && text_table_)
+            update_live_text_runtime_status(title);
+    });
+    pending_changes_timer->start();
     connect(&CacheManager::instance(), &CacheManager::liveCueStateChanged, this,
             [this](const QString &title_id, int row) {
                 if (title_id.isEmpty() && row < 0) {
@@ -286,6 +301,34 @@ void TitleDock::changeEvent(QEvent *event)
 bool TitleDock::eventFilter(QObject *watched, QEvent *event)
 {
     if (!event)
+        return QObject::eventFilter(watched, event);
+
+    if (event->type() == QEvent::MouseButtonPress) {
+        LiveTextCueField *active_field = nullptr;
+        for (QWidget *focus = QApplication::focusWidget(); focus;
+             focus = focus->parentWidget()) {
+            active_field = dynamic_cast<LiveTextCueField *>(focus);
+            if (active_field)
+                break;
+        }
+        if (active_field) {
+            QWidget *pressed_widget = qobject_cast<QWidget *>(watched);
+            const bool pressed_inside_field = pressed_widget &&
+                (pressed_widget == active_field ||
+                 active_field->isAncestorOf(pressed_widget));
+            if (!pressed_inside_field)
+                active_field->clearFocus();
+        }
+    }
+
+    QWidget *watched_widget = qobject_cast<QWidget *>(watched);
+    const bool detached_live_text_event = live_text_columns_dialog_ && watched_widget &&
+        (watched_widget == live_text_columns_dialog_ ||
+         live_text_columns_dialog_->isAncestorOf(watched_widget));
+    const bool dock_event = watched == this ||
+        (watched_widget && isAncestorOf(watched_widget)) ||
+        detached_live_text_event;
+    if (!dock_event)
         return QObject::eventFilter(watched, event);
 
     if (event->type() == QEvent::StyleChange ||
@@ -483,6 +526,8 @@ void TitleDock::update_live_text_runtime_status(const std::shared_ptr<Title> &ti
             row == title->current_cue_row,
             row == title->pending_cue_row || waiting_for_prerender || preview,
             ending && !preview_on_program)));
+        if (title_has_pending_changes(title->id, row))
+            cue->setIcon(obs_icon("cue.svg", title_cue_visual_color(TitleCueVisualState::PendingChanges)));
     }
 
     schedule_title_list_cache_icon_update(title_id);
@@ -516,6 +561,10 @@ void TitleDock::refresh_title_list_cue_visual_states()
             item->setData(kTitleCueVisualStateRole, state);
             visual_state_changed = true;
         }
+        // Pending is a stable semantic state and text. Its color still needs
+        // a repaint on each blink timer even when the model role is unchanged.
+        if (state == static_cast<int>(TitleCueVisualState::PendingChanges))
+            visual_state_changed = true;
     }
 
     // Repaint once after all item roles have been updated.  This is both
@@ -703,6 +752,7 @@ void TitleDock::adjust_live_text_table_columns(bool fill_to_viewport)
 
 TitleDock::~TitleDock()
 {
+    qApp->removeEventFilter(this);
     program_command_subscription_.reset();
     leavePreview();
     release_live_cue_preview_source();
@@ -802,9 +852,11 @@ void TitleDock::load_dock_settings()
     }
 
     const QByteArray splitter_state = settings.value(QString::fromUtf8(kDockSplitterStateKey)).toByteArray();
+    saved_splitter_state_ = splitter_state;
     if (!splitter_state.isEmpty() && sections_ && !sections_->restoreState(splitter_state)) {
         /* Corrupt UI state must not prevent the dock from opening. The bounded
          * fallback sizes below rebuild a valid splitter layout. */
+        saved_splitter_state_.clear();
         settings.remove(QString::fromUtf8(kDockSplitterStateKey));
     }
     if (!has_saved_expanded_splitter && sections_) {
@@ -827,7 +879,7 @@ void TitleDock::save_dock_settings() const
                       fxm::serialization::kCurrentDockSettingsSchemaVersion);
     settings.setValue(QString::fromUtf8(kDockSavedDevelopmentVersionKey),
                       fxm::serialization::kCurrentDevelopmentVersion);
-    if (sections_)
+    if (sections_ && !splitter_restore_pending_)
         settings.setValue(QString::fromUtf8(kDockSplitterStateKey), sections_->saveState());
     settings.setValue(QString::fromUtf8(kTemplateIconViewKey), template_icon_view_);
     settings.setValue(QString::fromUtf8(kVisibilityFilterKey), visibility_filter_active_);
@@ -865,21 +917,52 @@ void TitleDock::install_host_state_callbacks()
     auto *host = fxm::editor_host::editor_host();
     if (!host)
         return;
+
+    /* Source activation is a burst operation in OBS. Keep the existing
+     * leading refresh plus the 75 ms settling refresh, but coalesce each burst
+     * into one of each instead of allocating two timers for every lifecycle
+     * signal. This preserves binding/route correctness while allowing OBS's
+     * mixer and media-control updates to drain from the same Qt event queue. */
+    if (!host_state_refresh_timer_) {
+        host_state_refresh_timer_ = new QTimer(this);
+        host_state_refresh_timer_->setSingleShot(true);
+        host_state_refresh_timer_->setInterval(0);
+        connect(host_state_refresh_timer_, &QTimer::timeout, this, [this]() {
+            refresh_for_host_state_change();
+            if (host_preview_route_refresh_pending_ && isPreviewReady())
+                sync_live_cue_preview_output_route();
+            host_preview_route_refresh_pending_ = false;
+        });
+    }
+    if (!host_state_settle_timer_) {
+        host_state_settle_timer_ = new QTimer(this);
+        host_state_settle_timer_->setSingleShot(true);
+        host_state_settle_timer_->setInterval(75);
+        connect(host_state_settle_timer_, &QTimer::timeout, this, [this]() {
+            refresh_for_host_state_change();
+        });
+    }
+
     host_event_subscription_ = host->subscribe(
         [this](fxm::editor_host::HostEvent event) {
-            QTimer::singleShot(0, this, [this, event]() {
-                refresh_for_host_state_change();
-                if ((event == fxm::editor_host::HostEvent::PreviewRouteChanged ||
-                     event == fxm::editor_host::HostEvent::SceneChanged) &&
-                    isPreviewReady()) {
-                    sync_live_cue_preview_output_route();
-                }
-            });
-            if (event == fxm::editor_host::HostEvent::SourceStateChanged) {
-                QTimer::singleShot(75, this, [this]() {
-                    refresh_for_host_state_change();
-                });
-            }
+            /* libobs lifecycle signals may originate outside the Qt thread.
+             * Only the queued closure touches timers or dock state. Multiple
+             * queued closures still collapse onto the same two timers. */
+            QMetaObject::invokeMethod(
+                this,
+                [this, event]() {
+                    host_preview_route_refresh_pending_ =
+                        host_preview_route_refresh_pending_ ||
+                        event == fxm::editor_host::HostEvent::PreviewRouteChanged ||
+                        event == fxm::editor_host::HostEvent::SceneChanged;
+                    if (host_state_refresh_timer_ &&
+                        !host_state_refresh_timer_->isActive())
+                        host_state_refresh_timer_->start();
+                    if (event == fxm::editor_host::HostEvent::SourceStateChanged &&
+                        host_state_settle_timer_)
+                        host_state_settle_timer_->start();
+                },
+                Qt::QueuedConnection);
         });
 }
 
@@ -905,8 +988,11 @@ void TitleDock::build_ui()
 {
     container_ = new QWidget(this);
     auto *root = new QVBoxLayout(container_);
-    root->setContentsMargins(0, 0, 0, 0);
+    /* Keep children inside the one-pixel dock frame. */
+    root->setContentsMargins(1, 0, 1, 1);
     root->setSpacing(0);
+    container_->setObjectName(QStringLiteral("fxmTitleDockBody"));
+    fxm::ui::apply_obs_dock_body_style(container_);
 
     auto *build_label = new QLabel(QStringLiteral(FXM_BUILD_DISPLAY), container_);
     build_label->setObjectName(QStringLiteral("fxmCurrentBuildLabel"));
@@ -1120,6 +1206,10 @@ void TitleDock::build_ui()
     data_sources_menu->addAction(obs_icon("import.svg"),
                                  QStringLiteral("Populate from external table…"),
                                  this, &TitleDock::on_map_external_table);
+    data_sources_menu->addSeparator();
+    data_sources_menu->addAction(obs_icon("edit.svg"),
+                                 QStringLiteral("Variables…"),
+                                 this, &TitleDock::on_edit_variables);
     btn_data_sources_->setMenu(data_sources_menu);
     btn_data_sources_->setPopupMode(QToolButton::InstantPopup);
     btn_data_sources_->setStyleSheet(QStringLiteral("QToolButton::menu-indicator{image:none;width:0px;}"));
@@ -1176,7 +1266,9 @@ void TitleDock::build_ui()
     live_cue_preview_panel_ = new QFrame(sections_);
     live_cue_preview_panel_->setObjectName(
         QStringLiteral("FluxMotionCuePreviewPanel"));
-    live_cue_preview_panel_->setFrameShape(QFrame::StyledPanel);
+    fxm::ui::ObsThemedStyle::install(live_cue_preview_panel_, [](const QString &selector) {
+        return fxm::ui::obs_panel_style(QStringLiteral("QFrame") + selector);
+    });
     live_cue_preview_panel_->setProperty("fxmReadOnly", true);
     live_cue_preview_panel_->setFocusPolicy(Qt::NoFocus);
     live_cue_preview_panel_->setToolTip(
@@ -1246,8 +1338,7 @@ void TitleDock::build_ui()
 
     text_table_ = new LiveTextCueTable(live_text_table_host_);
     text_table_->setStyleSheet(QStringLiteral(
-        "QTableCornerButton::section{background:palette(button);"
-        "border:1px solid palette(mid);}"));
+        "QTableCornerButton::section{background:palette(button);border:none;}"));
     text_table_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(text_table_, &QTableWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         if (!text_table_)
@@ -1290,6 +1381,7 @@ void TitleDock::build_ui()
                 }
             }
             if (changed) {
+                refresh_active_live_text_row_without_recue(title);
                 TitleDataStore::instance().save();
                 TitleDataStore::instance().touch_runtime_change();
                 CacheManager::instance().refreshLiveCueStructureAsync(title);

@@ -14,6 +14,13 @@ Clicking a text layer can enter on-canvas editing. Cursor movement and character
 
 Auto-style rules apply formatting to ranges selected by conditions such as text start/end, paragraph start/end, whitespace, newline, custom characters, word counts, and character counts. Rules can combine conditions, exclude another rule, include or omit stop characters, and avoid applying when a required stop condition is absent.
 
+In the Rule Editor, **Formatting priority** is set separately for each rule.
+**Manual formatting wins** preserves existing inline overrides and is the default
+for older projects. **Rule style wins** lets the winning rule's style fields
+override manual formatting within its matches. Other text and manual properties
+that the rule does not supply keep their formatting. This setting is independent
+of **If rules overlap**, and is saved in projects and exported rule sets.
+
 Live text cues apply auto styling when values are committed, so dock-driven text uses the same formatting logic as editor-authored text.
 
 ## Clock and ticker layers
@@ -272,3 +279,11 @@ Stroke order is **Behind → Fill → Front**. Fill and stroke use separate clip
 ### Undo/Redo, Text Styles and auto-size
 
 Committed property edits create one title-level transaction and rebuild the inline adapter from the restored canonical snapshot. Native local Undo/Redo remains for ordinary typing. Text Style editing embeds the same Properties implementation as text layers. A manual width/height bounding-box edit disables only the corresponding `size to text` axis in the same geometry transaction.
+
+## Title variables
+
+Open **Import/Export Live Text Cues → Variables…** to edit one global table of name/value pairs shared by every title and kept between OBS sessions. In any Live Text Cue cell, write `{!NAME!}` to insert a variable's value; several variables and plain text can be mixed (`{!NAME1!} & {!NAME2!}`). Tokens expand when a cue is applied, so the dock still shows and edits the token while the title renders the value. Expansion is single-level and unknown names stay visible as the literal token. Changing a variable updates cue caches, but the cue currently on air changes only when the next cue is applied.
+
+In the Auto Text Style rule editor, **Match variable** styles every occurrence of that variable's current value instead of using start/stop markers (the rule is stored as `condition_type: "variable"` with `variable_name`).
+
+**Match variable by position.** The same rule can also use the **Variable #** box: 1 styles the first `{!token!}` in the cue, 2 the second, and so on, whichever variables they are (so `{!NAME1!} & {!NAME2!}` can give the first name one style and the second another). With a variable also selected, positions are counted among that variable's occurrences only. *Any position* styles every occurrence. Positions are recorded when a cue is applied, so a position rule has no effect on text typed directly into the title.

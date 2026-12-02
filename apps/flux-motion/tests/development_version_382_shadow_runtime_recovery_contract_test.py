@@ -88,9 +88,9 @@ for forbidden in (
 # shadowmap preference instead of hard-coding 512/1024.
 for token in (
     "authored_shadow_map_size",
-    "for (int sampleIndex = 0; sampleIndex < 8; ++sampleIndex)",
-    "if (blockerCount < 0.5)\n        return 1.0;",
     "for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex)",
+    "if (blockers.y <= 0.0001)\n            return 1.0;",
+    "for (int tapIndex = 0; tapIndex < tapCount; ++tapIndex)",
 ):
     assert token in lifecycle or token in shader
 

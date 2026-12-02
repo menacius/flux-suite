@@ -68,15 +68,16 @@ for token in (
 ):
     assert token in editor_drop
 
-# Main layer rows paint their own layer color. Selection is opaque, while the
-# unselected state retains the same color at alpha 72. Native OBS/Qt palette
+# Main layer rows are neutral: the layer color is a left stripe (plus the type
+# swatch and timeline clip) and selection is a shared accent tint. Native OBS/Qt palette
 # fills are also cleared from every embedded row control, except popup views,
 # so the row surface is visually continuous.
 for token in (
     "class LayerRowWidget final : public QWidget",
     'setObjectName(QStringLiteral("layerListColorRow"))',
-    "background.setAlpha(item_ && item_->isSelected() ? 255 : 72);",
-    "painter.fillRect(rect(), background);",
+    "tint.setAlpha(kLayerSelectedRowAlpha);",
+    "painter.fillRect(rect(), effective_background());",
+    "painter.fillRect(QRect(0, 0, kLayerColorStripeWidth, height()),",
     "new LayerRowWidget(",
     "item, layer_color(*l, row), list_",
     "void LayerStack::refresh_layer_row_backgrounds()",
@@ -93,9 +94,9 @@ for token in (
     "const QColor disabled_base",
     "const QColor highlighted_text",
     "constexpr int kLayerFieldHeight = 16;",
-    "auto make_row_combo_style = [&](const QColor &row_color)",
-    "auto make_row_name_style = [&](const QColor &row_color)",
-    "row_color.name(QColor::HexRgb)",
+    "auto make_row_combo_style = [&](const QColor &field_border)",
+    "auto make_row_name_style = [&](const QColor &field_border)",
+    "field_border.name(QColor::HexRgb)",
     "QComboBox#layerRowSelector{color:%1;background:%2;border:1px solid %3;",
     "QComboBox#layerRowSelector::drop-down{background:%2;",
     "QLineEdit#layerNameField{color:%1;background:%2;border:1px solid %3;",
@@ -115,8 +116,8 @@ for token in (
     "widget->resize(widget->width(), kLayerFieldHeight);",
     "enforce_layer_row_compact_field(widget);",
     "name_layout->addWidget(name, 1, Qt::AlignVCenter);",
-    "make_row_combo_style(effective_layer_color);",
-    "make_row_name_style(effective_layer_color);",
+    "make_row_combo_style(pal.color(QPalette::Mid));",
+    "make_row_name_style(pal.color(QPalette::Mid));",
     "name->setStyleSheet(layer_name_style);",
     "mode->setStyleSheet(layer_combo_style);",
     "matte->setStyleSheet(layer_combo_style);",
@@ -134,8 +135,8 @@ row_name_style = stack[
 ]
 assert "rgba(0,0,0,0)" not in row_combo_style
 assert "rgba(0,0,0,0)" not in row_name_style
-assert "QComboBox#layerRowSelector:hover,QComboBox#layerRowSelector:focus{border-color:%3;}" in row_combo_style
-assert "QLineEdit#layerNameField:hover,QLineEdit#layerNameField:focus{border-color:%3;}" in row_name_style
+assert "QComboBox#layerRowSelector:hover,QComboBox#layerRowSelector:focus{border-color:%4;}" in row_combo_style
+assert "QLineEdit#layerNameField:hover,QLineEdit#layerNameField:focus{border-color:%4;}" in row_name_style
 assert stack.count("setProperty(kLayerRowCompactFieldProperty, true);") == 2
 assert stack.count("new CompactLayerComboBox(row_widget)") == 3
 assert "new CompactLayerLineEdit(" in stack

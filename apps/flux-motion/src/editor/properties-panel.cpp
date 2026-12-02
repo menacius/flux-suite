@@ -4,6 +4,8 @@
 #include "external-data-binding-dialog.h"
 #include "external-data-settings-dialog.h"
 #include "external-data.h"
+#include "title-variables.h"
+#include "title-variables-settings.h"
 #include "fxm-modern-controls.h"
 #include "title-logger.h"
 #include "title-serialization-schema.h"
@@ -12,6 +14,9 @@
 #include <memory>
 #include <algorithm>
 #include <QRegularExpression>
+#include <QPainterPath>
+#include <QScrollArea>
+#include <regex>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -40,6 +45,56 @@
 #include "open-color-palette.h"
 
 namespace {
+class LazyFontComboBox final : public QComboBox {
+public:
+    using QComboBox::QComboBox;
+
+    bool fontsLoaded() const { return fonts_loaded_; }
+    bool containsLoadedFamily(const QString &family) const
+    {
+        return findText(family, Qt::MatchFixedString) >= 0;
+    }
+
+protected:
+    void showPopup() override
+    {
+        if (!fonts_loaded_) {
+            const QString selected = currentText();
+            QSignalBlocker blocker(this);
+            const QStringList families = QFontDatabase().families();
+            for (const QString &family : families) {
+                if (findText(family, Qt::MatchFixedString) < 0)
+                    addItem(family, family);
+            }
+            setEditText(selected);
+            fonts_loaded_ = true;
+        }
+        QComboBox::showPopup();
+    }
+
+private:
+    bool fonts_loaded_ = false;
+};
+
+class LazyFontStyleComboBox final : public QComboBox {
+public:
+    explicit LazyFontStyleComboBox(QWidget *parent = nullptr) : QComboBox(parent)
+    {
+        setProperty("fxmLazyFontStyles", true);
+    }
+
+protected:
+    void showPopup() override
+    {
+        setProperty("fxmPopulateFontStylesNow", true);
+        populate_font_style_combo(
+            this, property("fxmFontStyleFamily").toString(),
+            property("fxmFontStylePreferred").toString());
+        setProperty("fxmPopulateFontStylesNow", false);
+        QComboBox::showPopup();
+    }
+};
+
 constexpr double kAudioMinimumDb = -96.0;
 constexpr double kAudioMaximumDb = 12.0;
 
@@ -83,6 +138,7 @@ protected:
 }
 
 /* Ordered implementation modules. Keep this list in source order. */
+#include "properties-panel/auto-style-preview.inc"
 #include "properties-panel/popup-state.inc"
 #include "properties-panel/construction-gradient-image-signals.inc"
 #include "properties-panel/construction-transform-character.inc"

@@ -23,7 +23,6 @@ assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >=
 assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 399
 assert manifest["development_version"] >= 399
 assert "# v0.8.13-alpha — Development Version 399" in changelog
-assert "Development Version 399 close Point-light text-shadow projection" in readme
 
 for token in (
     "gs_vertbuffer_t *close_point_text_shadow_grid = nullptr;",

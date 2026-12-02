@@ -2,7 +2,7 @@ namespace {
 
 static QString fxm_editor_caption(const QString &base)
 {
-    return base + QStringLiteral(" — ") + QStringLiteral(FXM_BUILD_DISPLAY);
+    return base + QStringLiteral(" — ") + QStringLiteral(FXM_TITLEBAR_DISPLAY);
 }
 double editor_playback_ui_frame_duration()
 {
@@ -502,9 +502,9 @@ QString editor_font_awesome_family()
             QStringLiteral("Font Awesome 5 Free"),
             QStringLiteral("FontAwesome")
         };
-        const QStringList available = QFontDatabase().families();
+        QFontDatabase database;
         for (const QString &candidate : preferred) {
-            if (available.contains(candidate, Qt::CaseInsensitive))
+            if (database.hasFamily(candidate))
                 return candidate;
         }
         return QString();
@@ -2061,6 +2061,7 @@ TitleEditor::TitleEditor(
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
 
     build_ui();
+    fxm::ui::DockChrome::install(this);
     for (QTabWidget *tabs : findChildren<QTabWidget *>())
         tabs->setTabPosition(QTabWidget::North);
     for (QWidget *field : findChildren<QWidget *>())
@@ -2211,6 +2212,8 @@ TitleEditor::TitleEditor(
 
 TitleEditor::~TitleEditor()
 {
+    /* The editor can live inside OBS; never leave OBS at 1 ms resolution. */
+    hold_playback_timer_resolution(false);
     begin_shutdown();
     save_sidebar_default_colors();
     save_new_layer_defaults();

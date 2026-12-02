@@ -141,12 +141,14 @@
 #include <functional>
 
 #include <QtColorWidgets/ColorDialog>
+#include "fxm-color-picker.h"
 
 
 /* Ordered implementation modules. Keep this list in source order. */
 #include "title-editor-internal/widget-property-helpers.inc"
 #include "title-editor-internal/rich-text-color-utils.inc"
 #include "title-editor-internal/rich-text-model-adapters.inc"
+#include "text/greek-caps.h"
 #include "title-editor-internal/text-layout-rendering.inc"
 #include "title-editor-internal/canvas-rendering-helpers.inc"
 #include "title-editor-internal/hierarchy-model.inc"

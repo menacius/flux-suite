@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -51,7 +52,7 @@ assert "const double new_offset = timeline_pre_roll();" in graph
 
 assert "OBSTitles.StingerPreRoll=" in locale
 assert "OBSTitles.StingerPostRoll=" in locale
-assert 'OBS_FXM_DEVELOPMENT_VERSION "243"' in cmake
-assert 'FXM_DEVELOPMENT_VERSION "243"' in build_info
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
 
 print("Stinger timeline roll-regions contract passed")

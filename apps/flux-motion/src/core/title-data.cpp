@@ -18,6 +18,7 @@
 #include "text-animator-presets.h"
 #include "host-context-provider.h"
 #include "logger.h"
+#include "utf8-filesystem.h"
 
 #include <QSaveFile>
 #include <QString>
@@ -828,7 +829,7 @@ static ExternalDataSourceDefinition external_source_from_json(const json &j)
 
 static bool file_exists(const std::string &path)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(fxm::filesystem_path_from_utf8(path), std::ios::binary);
     return f.is_open();
 }
 
@@ -899,7 +900,7 @@ static std::string mime_type_for_file_name(const std::string &file_name)
 
 static bool read_binary_file(const std::string &path, std::string &out, std::streamoff max_bytes, std::string *error)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(fxm::filesystem_path_from_utf8(path), std::ios::binary);
     if (!f.is_open()) {
         if (error) *error = "Could not open asset file: " + path;
         return false;
@@ -1062,7 +1063,7 @@ static bool restore_embedded_image_asset(const json &j, std::string &image_path)
 
 static bool read_json_file(const std::string &path, json &out, std::string *error)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(fxm::filesystem_path_from_utf8(path), std::ios::binary);
     if (!f.is_open()) {
         if (error) *error = "Could not open the file.";
         return false;
@@ -1236,6 +1237,25 @@ std::shared_ptr<Layer> Title::find_layer(const std::string &lid) const
     for (auto &l : layers)
         if (l && l->id == lid) return l;
     return nullptr;
+}
+
+std::shared_ptr<Layer> make_light_layer(const Title &title,
+                                        TitleLightType type)
+{
+    auto layer = std::make_shared<Layer>();
+    layer->id = TitleDataStore::make_uuid();
+    layer->type = LayerType::Light;
+    layer->dimension_mode = LayerDimensionMode::ThreeD;
+    layer->out_time = std::max(0.001, title.duration);
+    layer->position.static_value = {title.width * 0.5, title.height * 0.5};
+    layer->position_z.static_value = -1000.0;
+    layer->light.id = layer->id;
+    layer->light.type = type;
+    layer->light.position.static_value = {0.0, 0.0, 0.0};
+    layer->light.target.static_value = {0.0, 0.0, 1000.0};
+    layer->light.casts_shadows = type == TitleLightType::Spot ||
+                                 type == TitleLightType::Parallel;
+    return layer;
 }
 
 void Title::add_layer(std::shared_ptr<Layer> l)
@@ -2110,11 +2130,14 @@ TitleDataStore::get_title_snapshot(const std::string &id) const
 void TitleDataStore::delete_title(const std::string &id)
 {
     bool deleted = false;
+    bool was_cued = false;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         for (const auto &title : titles_) {
-            if (title && title->id == id)
+            if (title && title->id == id) {
+                was_cued = title->current_cue_row >= 0 || title->pending_cue_row >= 0;
                 title_mutexes_.erase(title.get());
+            }
         }
         const auto old_size = titles_.size();
         titles_.erase(
@@ -2127,8 +2150,10 @@ void TitleDataStore::delete_title(const std::string &id)
     }
 
     if (deleted) {
-        fxm::ticker_runtime::clear_title(id);
-        fxm::asset_runtime::clear_title(id);
+        if (!was_cued) {
+            fxm::ticker_runtime::clear_title(id);
+            fxm::asset_runtime::clear_title(id);
+        }
         notify_change();
     }
 }
@@ -3058,9 +3083,12 @@ static json rich_doc_to_json(const RichTextDocument &doc)
                               {"conflict_mode", rule.conflict_mode},
                               {"match_mode", rule.match_mode},
                               {"stop_processing", rule.stop_processing},
+                              {"override_manual_formatting", rule.override_manual_formatting},
                               {"excludes_rule_ids", rule.excludes_rule_ids},
                               {"condition_type", rule.condition_type},
                               {"regex_pattern", rule.regex_pattern},
+                              {"variable_name", rule.variable_name},
+                              {"variable_index", rule.variable_index},
                               {"regex_capture_group", rule.regex_capture_group},
                               {"regex_case_sensitive", rule.regex_case_sensitive},
                               {"generalization_mode", rule.generalization_mode},
@@ -3170,6 +3198,7 @@ static RichTextDocument rich_doc_from_json(const json &j, const Layer &layer)
             rule.conflict_mode = bounded_string(rj, "conflict_mode", "override_previous", kMaxNameLength);
             rule.match_mode = bounded_string(rj, "match_mode", "all_matches", kMaxNameLength);
             rule.stop_processing = json_bool(rj, "stop_processing", false);
+            rule.override_manual_formatting = json_bool(rj, "override_manual_formatting", false);
             rule.excludes_rule_ids.clear();
             if (rj.contains("excludes_rule_ids") && rj["excludes_rule_ids"].is_array()) {
                 for (size_t xi = 0; xi < std::min(rj["excludes_rule_ids"].size(), (size_t)64); ++xi) {
@@ -3180,6 +3209,8 @@ static RichTextDocument rich_doc_from_json(const json &j, const Layer &layer)
             if (rule.rule_id.empty()) rule.rule_id = std::to_string(i + 1);
             rule.condition_type = bounded_string(rj, "condition_type", "range_markers", kMaxNameLength);
             rule.regex_pattern = bounded_string(rj, "regex_pattern", "", 4096);
+            rule.variable_name = bounded_string(rj, "variable_name", "", 128);
+            rule.variable_index = (size_t)std::clamp(json_int(rj, "variable_index", 0), 0, 64);
             rule.regex_capture_group = (size_t)std::clamp(json_int(rj, "regex_capture_group", 0), 0, 64);
             rule.regex_case_sensitive = json_bool(rj, "regex_case_sensitive", true);
             rule.generalization_mode = bounded_string(rj, "generalization_mode", "auto_merge", 32);
@@ -3761,6 +3792,8 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["geometry_extrusion_segments"] = l.geometry_extrusion_segments;
     j["geometry_bevel_front"] = l.geometry_bevel_front;
     j["geometry_bevel_back"] = l.geometry_bevel_back;
+    j["geometry_bevel_curvature"] = l.geometry_bevel_curvature;
+    j["geometry_bevel_width_percent"] = l.geometry_bevel_width_percent;
     if (l.type == LayerType::Light) j["light"] = light_to_json(l.light);
 
     j["text_content"]  = l.text_content;
@@ -3822,6 +3855,7 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["stroke_fill_type"] = l.stroke_fill_type;
     j["stroke_color"]  = l.stroke_color;
     j["stroke_width"]  = l.stroke_width;
+    j["stroke_width_prop"] = aprop_to_json(l.stroke_width_prop);
     j["stroke_offset"] = l.stroke_offset;
     j["stroke_offset_prop"] = aprop_to_json(l.stroke_offset_prop);
     j["outline_opacity"] = l.outline_opacity;
@@ -5082,10 +5116,16 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     if (j.contains("geometry_bevel_depth")) l->geometry_bevel_depth = aprop_from_json(j["geometry_bevel_depth"], "geometry_bevel_depth");
     l->geometry_extrusion_depth.static_value = std::clamp(l->geometry_extrusion_depth.static_value, 0.0, 100000.0);
     l->geometry_bevel_depth.static_value = std::clamp(l->geometry_bevel_depth.static_value, 0.0, 100000.0);
-    l->geometry_bevel_segments = std::clamp(json_int(j, "geometry_bevel_segments", 3), 1, 16);
+    l->geometry_bevel_segments = std::clamp(json_int(j, "geometry_bevel_segments", 6), 1, 16);
     l->geometry_extrusion_segments = std::clamp(json_int(j, "geometry_extrusion_segments", 12), 1, 64);
     l->geometry_bevel_front = json_bool(j, "geometry_bevel_front", true);
     l->geometry_bevel_back = json_bool(j, "geometry_bevel_back", true);
+    l->geometry_bevel_curvature = std::clamp(
+        finite_or(json_double(j, "geometry_bevel_curvature", 100.0), 100.0),
+        -100.0, 100.0);
+    l->geometry_bevel_width_percent = std::clamp(
+        finite_or(json_double(j, "geometry_bevel_width_percent", 100.0), 100.0),
+        10.0, 400.0);
     /* Development Version 330 keeps legacy geometry values for the future
      * retained-mesh migration, but loading them must not mutate the layer into
      * 3D or re-enter the retired alpha-slice hardware-depth path. */
@@ -5174,6 +5214,10 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     l->stroke_fill_type = std::clamp(json_int(j, "stroke_fill_type", 1), 0, 2);
     l->stroke_color  = json_color(j, "stroke_color", (uint32_t)0xFF000000);
     l->stroke_width  = std::clamp(finite_or(json_double(j, "stroke_width", 0.0), 0.0), 0.0, 512.0);
+    l->stroke_width_prop.static_value = l->stroke_width;
+    if (j.contains("stroke_width_prop"))
+        l->stroke_width_prop = aprop_from_json(j["stroke_width_prop"], "stroke_width");
+    l->stroke_width_prop.static_value = std::clamp(l->stroke_width_prop.static_value, 0.0, 512.0);
     const bool has_general_stroke_offset = j.contains("stroke_offset") ||
                                            j.contains("stroke_offset_prop");
     l->stroke_offset = (float)std::clamp(
@@ -6096,6 +6140,7 @@ static json title_to_json(const Title &t, bool include_embedded_assets = true,
         lights.push_back(light_to_json(light));
     jt["lights"] = std::move(lights);
     jt["default_light_enabled"] = t.default_light_enabled;
+    jt["light_timing_version"] = 1;
     jt["lighting_enabled"] = t.lighting_enabled;
     jt["environment_exposure"] = t.environment_exposure;
     if (t.graphic_type == TitleGraphicType::Stinger) {
@@ -6371,9 +6416,22 @@ static std::shared_ptr<Title> title_from_json(const json &input, bool regenerate
             layer->name = legacy.name; layer->type = LayerType::Light;
             layer->visible = legacy.enabled; layer->dimension_mode = LayerDimensionMode::ThreeD;
             layer->light = legacy; layer->light.id = layer->id; layer->light.name = layer->name;
+            layer->out_time = t->duration;
             t->layers.push_back(std::move(layer));
         }
         t->lights.clear();
+    }
+    /* Lights used to ignore In/Out, and new Light layers kept the generic
+     * 5 second range. Extend that untouched range once so older titles stay
+     * lit for their whole duration. */
+    if (json_int(jt, "light_timing_version", 0) < 1) {
+        for (auto &layer : t->layers) {
+            if (layer && layer->type == LayerType::Light &&
+                layer->in_time <= 0.0 &&
+                std::abs(layer->out_time - 5.0) < 1.0e-9 &&
+                t->duration > layer->out_time)
+                layer->out_time = t->duration;
+        }
     }
     t->default_light_enabled = json_bool(jt, "default_light_enabled", true);
     t->lighting_enabled = json_bool(jt, "lighting_enabled", true);
@@ -8216,8 +8274,20 @@ void TitleDataStore::load()
             }
         }
         size_t loaded_count = 0;
+        bool same_collection = false;
         {
             std::lock_guard<std::recursive_mutex> lock(mutex_);
+            same_collection = !loaded_path_.empty() && loaded_path_ == path;
+            if (same_collection) {
+                for (auto &incoming : loaded) {
+                    const auto existing = std::find_if(titles_.begin(), titles_.end(),
+                        [&](const auto &title) {
+                            return title && incoming && title->id == incoming->id;
+                        });
+                    if (existing != titles_.end())
+                        copy_title_cue_runtime_state(*incoming, **existing);
+                }
+            }
             loaded_path_ = path;
             clear_title_publications_locked();
             titles_ = std::move(loaded);
@@ -8230,8 +8300,10 @@ void TitleDataStore::load()
             persistence_ready_for_save_ = true;
             loaded_count = titles_.size();
         }
-        fxm::ticker_runtime::clear_all();
-        fxm::asset_runtime::clear_all();
+        if (!same_collection) {
+            fxm::ticker_runtime::clear_all();
+            fxm::asset_runtime::clear_all();
+        }
         notify_change();
         host_log(fxm::LogLevel::Info, QStringLiteral(
             "Loaded %1 title(s) for this scene collection.")

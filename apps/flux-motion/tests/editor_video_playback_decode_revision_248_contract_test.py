@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Development Version 248 source contract: editor first-frame raster and playback decode cadence."""
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,9 +15,8 @@ video_cpp = read('Core/title-video-runtime.cpp')
 gpu_lifecycle = read('../../packages/flux-common/Shared/rendering-engine/title-source/gpu-session-lifecycle.inc')
 source_playback = read('../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc')
 
-assert any(f'FXM_DEVELOPMENT_VERSION "{v}"' in build_info for v in range(248, 300))
-assert any(f'OBS_FXM_DEVELOPMENT_VERSION "{v}"' in cmake for v in range(248, 300))
-assert 'Development Version 248' in readme
+assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 248
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 248
 
 # Editor playback must not abort prefetch for every adjacent playhead tick.
 assert 'linear_playback_generation_is_safe' in video_cpp

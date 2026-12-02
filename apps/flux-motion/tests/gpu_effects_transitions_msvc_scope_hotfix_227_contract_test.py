@@ -1,7 +1,8 @@
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-source_dir = root / "src" / "obs" / "title-source"
+source_dir = (root.parents[1] / "packages" / "flux-common" / "Shared" /
+              "rendering-engine" / "title-source")
 gpu_tick = (source_dir / "gpu-effects-transitions.inc").read_text(encoding="utf-8")
 
 # MSVC reports every following static helper as a local function when the

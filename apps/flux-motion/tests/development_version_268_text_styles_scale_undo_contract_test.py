@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Development Version 268 contracts: editable text styles, glyph scale and Properties history."""
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]

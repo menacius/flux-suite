@@ -1,4 +1,24 @@
     auto *live_text_settings_menu = new QMenu(btn_live_text_settings_);
+    act_titles_collapsed_ = live_text_settings_menu->addAction(
+        fxm_tr("OBSTitles.CollapseTitlesAndGraphics"));
+    act_titles_collapsed_->setCheckable(true);
+    connect(act_titles_collapsed_, &QAction::toggled, this,
+            [this](bool collapsed) { set_titles_collapsed(collapsed); });
+    if (auto *host = fxm::editor_host::editor_host(); host && host->supports_scene_transition_cues()) {
+        auto *uncue = live_text_settings_menu->addAction(QStringLiteral("Uncue before scene transition"));
+        uncue->setToolTip(QStringLiteral(
+            "Enable uncue before transitions only for sources that have the option enabled in their Properties."));
+        uncue->setCheckable(true);
+        uncue->setChecked(host->uncue_before_scene_transition());
+        connect(uncue, &QAction::toggled, this, [host](bool enabled) {
+            host->set_uncue_before_scene_transition(enabled);
+        });
+        connect(live_text_settings_menu, &QMenu::aboutToShow, this, [host, uncue] {
+            const QSignalBlocker blocker(uncue);
+            uncue->setChecked(host->uncue_before_scene_transition());
+        });
+    }
+    live_text_settings_menu->addSeparator();
     auto *lines_widget = new QWidget(live_text_settings_menu);
     auto *lines_layout = new QHBoxLayout(lines_widget);
     lines_layout->setContentsMargins(8, 4, 8, 4);
@@ -199,7 +219,10 @@
     playlist_timer_->setInterval(250);
     connect(playlist_timer_, &QTimer::timeout, this, &TitleDock::on_playlist_tick);
 
+    load_title_variables();
     load_dock_settings();
+    // Restore the widget constraints and disclosure rail together with the flag.
+    set_titles_collapsed(titles_collapsed_, false);
     if (btn_visibility_filter_) btn_visibility_filter_->setChecked(visibility_filter_active_);
     if (act_playlist_loop_) act_playlist_loop_->setChecked(playlist_loop_);
     if (act_playlist_reverse_) act_playlist_reverse_->setChecked(playlist_reverse_);
@@ -665,11 +688,9 @@ void TitleDock::commit_live_text_cell_edit(const std::shared_ptr<Title> &title,
             continue;
         QWidget *widget = text_table_->cellWidget(target_row, col + kLiveFirstValueColumn);
         if (auto *edit = dynamic_cast<LiveTextCueField *>(widget)) {
-            if (edit->toPlainText() == text)
+            if (edit->raw_text() == text)
                 continue;
-            QSignalBlocker block(edit);
-            edit->setPlainText(text);
-            edit->update_tooltip(text);
+            edit->set_raw_text(text);
         } else if (auto *image = dynamic_cast<LiveImageCueField *>(widget)) {
             if (image->path() == text)
                 continue;
@@ -677,6 +698,7 @@ void TitleDock::commit_live_text_cell_edit(const std::shared_ptr<Title> &title,
         }
     }
 
+    refresh_active_live_text_row_without_recue(title);
     TitleDataStore::instance().save();
     TitleDataStore::instance().touch_runtime_change();
     /* A row can also be the previous/outgoing side of another row's persistence
@@ -1072,10 +1094,12 @@ bool TitleDock::enterPreview(const std::shared_ptr<Title> &title, int row)
             col >= static_cast<int>(preview_title->live_text_rows[value_row].size()))
             continue;
         apply_live_text_runtime_binding(*preview_title, value_row, *target);
-        const std::string cue_value = effective_live_text_cue_value(
+        std::vector<fxm::variables::Span> variable_spans;
+        const std::string cue_value = render_live_text_cue_value(
             *preview_title, value_row, *target,
-            preview_title->live_text_rows[value_row][col]);
-        apply_live_cue_layer_value(*preview_title, target, row, cue_value);
+            preview_title->live_text_rows[value_row][col], nullptr, nullptr, &variable_spans);
+        apply_live_cue_layer_value(*preview_title, target, row, cue_value,
+                                   &variable_spans);
     }
 
     preview_title->current_cue_row = row;
@@ -1474,9 +1498,9 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
                 next_value_row >= 0 && next_value_row < (int)title->live_text_rows.size() &&
                 col < (int)title->live_text_rows[previous_value_row].size() &&
                 col < (int)title->live_text_rows[next_value_row].size() &&
-                effective_live_text_cue_value(*title, previous_value_row, *target,
+                render_live_text_cue_value(*title, previous_value_row, *target,
                     title->live_text_rows[previous_value_row][col]) ==
-                effective_live_text_cue_value(*title, next_value_row, *target,
+                render_live_text_cue_value(*title, next_value_row, *target,
                     title->live_text_rows[next_value_row][col]))
                 title->cue_persistent_text_columns[col] = true;
         }
@@ -1494,9 +1518,12 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
                 col >= (int)title->live_text_rows[value_row].size())
                 continue;
             apply_live_text_runtime_binding(*title, value_row, *target);
-            const std::string cue_value = effective_live_text_cue_value(
-                *title, value_row, *target, title->live_text_rows[value_row][col]);
-            apply_live_cue_layer_value(*title, target, row, cue_value);
+            std::vector<fxm::variables::Span> variable_spans;
+            const std::string cue_value = render_live_text_cue_value(
+                *title, value_row, *target, title->live_text_rows[value_row][col],
+                nullptr, nullptr, &variable_spans);
+            apply_live_cue_layer_value(*title, target, row, cue_value,
+                                       &variable_spans);
         }
         title->current_cue_row = row;
         title->pending_cue_row = -1;

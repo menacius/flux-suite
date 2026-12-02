@@ -7,7 +7,8 @@
     edit_image_path_->setFixedHeight(20);
     edit_image_path_->setStyleSheet(control_style);
     btn_image_external_binding_ = new QToolButton(image_form_widget);
-    btn_image_external_binding_->setText(QStringLiteral("⛓"));
+    btn_image_external_binding_->setIcon(fxm_icon("link-data.svg"));
+    btn_image_external_binding_->setAccessibleName(QStringLiteral("External data binding"));
     btn_image_external_binding_->setCheckable(true);
     btn_image_external_binding_->setFixedSize(28, 22);
     btn_image_external_binding_->setToolTip(QStringLiteral("Bind image path to external data"));
@@ -831,6 +832,36 @@
             [this, can_edit, emit_change](bool value) {
                 if (!can_edit()) return; layer_->geometry_bevel_back = value; FXM_LOG_DEBUG("RenderDiagnostics", QStringLiteral("stage=geometry-edit property=back-bevel layer=%1 value=%2").arg(QString::fromStdString(layer_->id)).arg(value ? 1 : 0)); emit_change();
             });
+    connect(spn_geometry_bevel_width_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+            [this, can_edit, emit_change](double value) {
+                if (!can_edit()) return;
+                layer_->geometry_bevel_width_percent = value;
+                emit_change();
+            });
+    connect(spn_geometry_bevel_curvature_, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+            [this, can_edit, emit_change](double value) {
+                if (!can_edit()) return;
+                layer_->geometry_bevel_curvature = value;
+                /* Keep the preset selector honest about the current shape. */
+                int preset = cmb_geometry_bevel_profile_->count() - 1;
+                for (int i = 0; i < cmb_geometry_bevel_profile_->count() - 1; ++i) {
+                    if (std::abs(cmb_geometry_bevel_profile_->itemData(i).toDouble() - value) < 0.5)
+                        preset = i;
+                }
+                const QSignalBlocker block(cmb_geometry_bevel_profile_);
+                cmb_geometry_bevel_profile_->setCurrentIndex(preset);
+                emit_change();
+            });
+    connect(cmb_geometry_bevel_profile_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this, can_edit, emit_change](int index) {
+                if (!can_edit() || index < 0) return;
+                const double curvature = cmb_geometry_bevel_profile_->itemData(index).toDouble();
+                if (curvature > 100.0) return; /* Custom keeps the current curve. */
+                layer_->geometry_bevel_curvature = curvature;
+                const QSignalBlocker block(spn_geometry_bevel_curvature_);
+                spn_geometry_bevel_curvature_->setValue(curvature);
+                emit_change();
+            });
     connect(btn_material_emissive_color_, &QPushButton::clicked, this,
             [this, can_edit, local_time, emit_change]() {
                 if (!can_edit()) return;
@@ -1416,11 +1447,131 @@
                 style_color_button(btn_text_color_, fmt.fill.color);
                 emit_change();
             });
+    /* Applies a solid paint to the fill or stroke of the current layer. Shared
+     * by the colour selector and by canvas eyedropper picks. */
+    external_solid_apply_ = [this, text_edit_active, local_time, apply_text_char_format,
+                             current_text_char_format](bool stroke, const QColor &color) {
+        if (!layer_ || loading_values_ || !color.isValid()) return;
+        const uint32_t argb = argb_from_color(color);
+        const bool text_like = layer_->type == LayerType::Text ||
+                               layer_->type == LayerType::Clock ||
+                               layer_->type == LayerType::Ticker;
+        if (stroke) {
+            if (text_like) {
+                RichTextCharFormat fmt = current_text_char_format();
+                fmt.stroke.enabled = true;
+                if (fmt.stroke.width <= 0.0f)
+                    fmt.stroke.width = layer_->stroke_width > 0.0f
+                        ? layer_->stroke_width : 1.0f;
+                fmt.stroke.fill.type = 0;
+                fmt.stroke.fill.color = argb;
+                if (!text_edit_active()) {
+                    layer_->stroke_color = argb;
+                    set_stroke_color_channels_at(*layer_, local_time(), argb);
+                }
+                apply_text_char_format(fmt, RichTextCharStroke);
+            } else {
+                layer_->outline_enabled = true;
+                layer_->stroke_fill_type = 1;
+                if (layer_->stroke_width <= 0.0f && !layer_->stroke_width_prop.is_animated())
+                    layer_->stroke_width = 1.0f;
+                layer_->stroke_color = argb;
+                set_stroke_color_channels_at(*layer_, local_time(), argb);
+            }
+        } else if (text_like) {
+            RichTextCharFormat fmt = current_text_char_format();
+            fmt.fill.type = 0;
+            fmt.fill.color = argb;
+            if (!text_edit_active())
+                set_color_channels_at(*layer_, true, local_time(), argb);
+            apply_text_char_format(fmt, RichTextCharFillColor);
+        } else {
+            layer_->fill_type = 0;
+            layer_->fill_color = argb;
+            set_color_channels_at(*layer_, false, local_time(), argb);
+        }
+    };
+
+    paint_swap_ = [this, text_edit_active, local_time, emit_change, apply_text_char_format,
+                   current_text_char_format]() {
+        if (!layer_ || loading_values_) return;
+        const bool text_like = layer_->type == LayerType::Text ||
+                               layer_->type == LayerType::Clock ||
+                               layer_->type == LayerType::Ticker;
+        if (text_like) {
+            RichTextCharFormat fmt = current_text_char_format();
+            RichTextFill fill = fmt.fill;
+            RichTextFill stroke_fill = fmt.stroke.fill;
+            if (!fmt.stroke.enabled) {
+                stroke_fill.type = 0;
+                stroke_fill.color &= 0x00FFFFFFu;
+            }
+            fmt.fill = stroke_fill;
+            fmt.stroke.fill = fill;
+            fmt.stroke.enabled = fill.type == 1 || (fill.color >> 24) != 0;
+            if (fmt.stroke.enabled && fmt.stroke.width <= 0.0f)
+                fmt.stroke.width = 1.0f;
+            if (!text_edit_active()) {
+                set_color_channels_at(*layer_, true, local_time(), fmt.fill.color);
+                layer_->stroke_color = fmt.stroke.fill.color;
+                set_stroke_color_channels_at(*layer_, local_time(), fmt.stroke.fill.color);
+            }
+            apply_text_char_format(fmt, RichTextCharFillColor | RichTextCharStroke);
+        } else {
+            const int fill_mode = paint_mode_of(false);
+            const int stroke_mode = paint_mode_of(true);
+            uint32_t fill_argb = argb_from_color(color_from_argb(eval_fill_color(*layer_, local_time())));
+            uint32_t stroke_argb = argb_from_color(color_from_argb(eval_stroke_color(*layer_, local_time())));
+            if (stroke_mode == 0)
+                stroke_argb &= 0x00FFFFFFu;
+
+            std::swap(layer_->gradient_type, layer_->stroke_gradient_type);
+            std::swap(layer_->gradient_spread, layer_->stroke_gradient_spread);
+            std::swap(layer_->gradient_start_color, layer_->stroke_gradient_start_color);
+            std::swap(layer_->gradient_end_color, layer_->stroke_gradient_end_color);
+            std::swap(layer_->gradient_start_pos, layer_->stroke_gradient_start_pos);
+            std::swap(layer_->gradient_end_pos, layer_->stroke_gradient_end_pos);
+            std::swap(layer_->gradient_start_opacity, layer_->stroke_gradient_start_opacity);
+            std::swap(layer_->gradient_end_opacity, layer_->stroke_gradient_end_opacity);
+            std::swap(layer_->gradient_opacity, layer_->stroke_gradient_opacity);
+            std::swap(layer_->gradient_angle, layer_->stroke_gradient_angle);
+            std::swap(layer_->gradient_center_x, layer_->stroke_gradient_center_x);
+            std::swap(layer_->gradient_center_y, layer_->stroke_gradient_center_y);
+            std::swap(layer_->gradient_scale, layer_->stroke_gradient_scale);
+            std::swap(layer_->gradient_focal_x, layer_->stroke_gradient_focal_x);
+            std::swap(layer_->gradient_focal_y, layer_->stroke_gradient_focal_y);
+            std::swap(layer_->gradient_stops, layer_->stroke_gradient_stops);
+
+            layer_->fill_type = stroke_mode == 2 ? 1 : 0;
+            layer_->fill_color = stroke_argb;
+            set_color_channels_at(*layer_, false, local_time(), stroke_argb);
+            layer_->stroke_fill_type = fill_mode == 0 ? 0 : (fill_mode == 2 ? 2 : 1);
+            layer_->outline_enabled = fill_mode != 0;
+            if (layer_->outline_enabled && layer_->stroke_width <= 0.0f &&
+                !layer_->stroke_width_prop.is_animated())
+                layer_->stroke_width = 1.0f;
+            layer_->stroke_color = fill_argb;
+            set_stroke_color_channels_at(*layer_, local_time(), fill_argb);
+        }
+        emit_change();
+        load_values();
+    };
+
     auto open_color_selector = [this, can_edit, text_edit_active, emit_change, apply_text_char_format, current_text_char_format, apply_text_fill_format, local_time, control_style,
                                 panel_bg_name, panel_text_name, control_bg_name, control_text_name,
                                 button_bg_name, button_text_name, border_name, highlight_name,
                                 highlighted_text_name, subtle_text_name, hover_bg_name, section_bg_name](bool stroke) {
         if (!can_edit()) return;
+        if (active_color_popup_) {
+            /* Only one selector at a time: close it, then open the new target
+             * once its event loop has returned. */
+            active_color_popup_->close();
+            QTimer::singleShot(0, this, [this, stroke]() {
+                if (stroke) open_background_color_selector();
+                else open_foreground_color_selector();
+            });
+            return;
+        }
         const bool text_like = layer_->type == LayerType::Text ||
                                layer_->type == LayerType::Clock ||
                                layer_->type == LayerType::Ticker;
