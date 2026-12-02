@@ -126,8 +126,14 @@
                     return;
                 if (foreground) {
                     default_foreground_color_ = color;
-                    if (!(props_ && props_->apply_external_picked_color(color, true)))
+                    if (!(props_ && props_->apply_external_picked_color(color, true))) {
                         apply_picked_color_to_selection(color, true);
+                    } else if (reopen_color_tab_after_canvas_pick_) {
+                        reopen_color_tab_after_canvas_pick_ = false;
+                        QTimer::singleShot(0, props_, [panel = props_]() {
+                            panel->reopen_color_selector();
+                        });
+                    }
                 } else {
                     default_background_color_ = color;
                 }
@@ -743,43 +749,71 @@ void TitleEditor::distribute_selected_layers(bool horizontal)
     if (timeline_) timeline_->update();
 }
 
+void TitleEditor::update_alignment_toolbar()
+{
+    if (!align_target_button_ || !distribute_mode_button_)
+        return;
+
+    int movable = 0;
+    if (title_) {
+        for (const auto &id : selected_layer_ids_for_operation()) {
+            const auto layer = title_->find_layer(id);
+            if (layer && !layer->locked && layer->type != LayerType::Audio)
+                ++movable;
+        }
+    }
+
+    /* The same minimums align_selected_layers() and
+     * distribute_selected_layers() enforce. */
+    const bool to_selection = alignment_target_ == 0 || alignment_target_ == 4;
+    const bool can_align = movable >= (to_selection ? 2 : 1);
+    const bool can_distribute = movable >= 3;
+
+    const char *target_icon = "align-to-artboard.svg";
+    if (alignment_target_ == 0) target_icon = "align-to-selection-bounds.svg";
+    else if (alignment_target_ == 4) target_icon = "align-to-selection-anchors.svg";
+    else if (alignment_target_ == 1) target_icon = "align-to-title-safe.svg";
+    else if (alignment_target_ == 2) target_icon = "align-to-action-safe.svg";
+
+    /* The two mode buttons stay clickable while anything is selected, so the
+     * mode can still be changed; they dim while it cannot be applied. */
+    const QColor dimmed = qApp->palette().color(QPalette::Disabled,
+                                                QPalette::ButtonText);
+    const auto show_mode = [&dimmed, movable](QToolButton *button,
+                                              const char *icon, bool applicable) {
+        button->setEnabled(movable > 0);
+        button->setIcon(applicable ? fxm::ui::stateful_icon(icon)
+                                   : fxm_icon(icon, dimmed));
+    };
+    show_mode(align_target_button_, target_icon, can_align);
+    show_mode(distribute_mode_button_,
+              distribute_to_anchors_ ? "distribute-to-anchors.svg"
+                                     : "distribute-to-bounds.svg",
+              can_distribute);
+
+    for (QAction *action : align_actions_)
+        action->setEnabled(can_align);
+    if (distribute_horizontal_action_ && distribute_vertical_action_) {
+        distribute_horizontal_action_->setIcon(fxm::ui::stateful_icon(
+            distribute_to_anchors_ ? "distribute-horizontal-anchors.svg"
+                                   : "distribute-horizontal.svg"));
+        distribute_vertical_action_->setIcon(fxm::ui::stateful_icon(
+            distribute_to_anchors_ ? "distribute-vertical-anchors.svg"
+                                   : "distribute-vertical.svg"));
+        distribute_horizontal_action_->setEnabled(can_distribute);
+        distribute_vertical_action_->setEnabled(can_distribute);
+    }
+}
+
 void TitleEditor::build_toolbar()
 {
     constexpr int kEditorToolbarIconSize = 18;
     constexpr int kEditorToolbarButtonExtent = 30;
-    const QPalette pal = qApp->palette();
-    const QColor window = pal.color(QPalette::Window);
-    const QColor text = pal.color(QPalette::WindowText);
-    const QColor button = pal.color(QPalette::Button);
-    const QColor button_text = pal.color(QPalette::ButtonText);
-    const QColor border = pal.color(QPalette::Mid);
-    const QColor highlight = pal.color(QPalette::Highlight);
-    const QColor highlighted_text = pal.color(QPalette::HighlightedText);
-    const QColor base = pal.color(QPalette::Base);
-    const QColor hover = button.lightness() < 128 ? button.lighter(125) : button.darker(108);
-
     toolbar_ = new QToolBar(this);
     toolbar_->setMovable(false);
     toolbar_->setToolButtonStyle(Qt::ToolButtonIconOnly);
     toolbar_->setIconSize(QSize(kEditorToolbarIconSize, kEditorToolbarIconSize));
-    toolbar_->setStyleSheet(QStringLiteral(
-        "QToolBar{background:%1;border-bottom:1px solid %2;spacing:2px;}"
-        "QToolButton{color:%3;background:transparent;min-width:%4px;min-height:%4px;max-width:%4px;max-height:%4px;padding:0;border:none;}"
-        "QToolButton:hover{background:%5;border-radius:3px;}"
-        "QToolButton:pressed{background:%6;color:%7;border-radius:3px;}"
-        "QToolButton:checked{background:%6;color:%7;border-radius:3px;}"
-        "QToolButton[toolButtonStyle=\"1\"]{min-width:auto;max-width:none;padding:2px 8px;}"
-        "QDoubleSpinBox{color:%8;background:%9;border:1px solid %2;border-radius:3px;padding:2px 4px;}"
-        "QDoubleSpinBox::up-button,QDoubleSpinBox::down-button{width:0;border:none;}")
-        .arg(window.name(QColor::HexRgb),
-             border.name(QColor::HexRgb),
-             button_text.name(QColor::HexRgb),
-             QString::number(kEditorToolbarButtonExtent),
-             hover.name(QColor::HexRgb),
-             highlight.name(QColor::HexRgb),
-             highlighted_text.name(QColor::HexRgb),
-             text.name(QColor::HexRgb),
-             base.name(QColor::HexRgb)));
+    toolbar_->setProperty("fxmBar", QStringLiteral("main"));
 
     act_go_start_ = new QAction(obs_icon("go-to-start.svg"), fxm_tr("OBSTitles.GoToStart"), this);
     act_prev_kf_ = new QAction(obs_icon("previous-keyframe.svg"), fxm_tr("OBSTitles.PreviousKeyframe"), this);
@@ -807,7 +841,6 @@ void TitleEditor::build_toolbar()
     align_target->setAccessibleName(fxm_tr("OBSTitles.AlignmentTarget"));
     align_target->setPopupMode(QToolButton::InstantPopup);
     align_target->setFixedSize(kEditorToolbarButtonExtent, kEditorToolbarButtonExtent);
-    align_target->setStyleSheet(QStringLiteral("QToolButton::menu-indicator{image:none;}"));
     auto *align_menu = new QMenu(align_target);
     QAction *target_selection_bounds = align_menu->addAction(fxm_tr("OBSTitles.AlignToSelectionBounds"));
     QAction *target_selection_anchors = align_menu->addAction(fxm_tr("OBSTitles.AlignToSelectionAnchors"));
@@ -820,6 +853,13 @@ void TitleEditor::build_toolbar()
     target_action_safe->setCheckable(true);
     target_artboard->setCheckable(true);
     target_artboard->setChecked(true);
+    target_selection_bounds->setIcon(obs_icon("align-to-selection-bounds.svg"));
+    target_selection_anchors->setIcon(obs_icon("align-to-selection-anchors.svg"));
+    target_title_safe->setIcon(obs_icon("align-to-title-safe.svg"));
+    target_action_safe->setIcon(obs_icon("align-to-action-safe.svg"));
+    target_artboard->setIcon(obs_icon("align-to-artboard.svg"));
+    align_target_button_ = align_target;
+    align_actions_.clear();
     auto update_alignment_target = [this, align_target, target_selection_bounds, target_selection_anchors, target_title_safe, target_action_safe, target_artboard](int target) {
         alignment_target_ = target;
         target_selection_bounds->setChecked(target == 0);
@@ -837,6 +877,7 @@ void TitleEditor::build_toolbar()
         else if (target == 2)
             tooltip = fxm_tr("OBSTitles.AlignToActionSafeGuides");
         align_target->setToolTip(tooltip);
+        update_alignment_toolbar();
     };
     connect(target_selection_bounds, &QAction::triggered, this, [update_alignment_target]() { update_alignment_target(0); });
     connect(target_selection_anchors, &QAction::triggered, this, [update_alignment_target]() { update_alignment_target(4); });
@@ -847,8 +888,9 @@ void TitleEditor::build_toolbar()
     toolbar_->addWidget(align_target);
 
     auto add_align_action = [this](const char *icon_name, const QString &tip, int x_mode, int y_mode) {
-        QAction *action = toolbar_->addAction(obs_icon(icon_name), tip);
+        QAction *action = toolbar_->addAction(fxm::ui::stateful_icon(icon_name), tip);
         action->setToolTip(tip);
+        align_actions_.push_back(action);
         connect(action, &QAction::triggered, this, [this, x_mode, y_mode]() {
             align_selected_layers(x_mode, y_mode);
         });
@@ -867,7 +909,6 @@ void TitleEditor::build_toolbar()
     distribute_mode->setToolButtonStyle(Qt::ToolButtonIconOnly);
     distribute_mode->setPopupMode(QToolButton::InstantPopup);
     distribute_mode->setFixedSize(kEditorToolbarButtonExtent, kEditorToolbarButtonExtent);
-    distribute_mode->setStyleSheet(QStringLiteral("QToolButton::menu-indicator{image:none;}"));
 
     auto *distribute_menu = new QMenu(distribute_mode);
     auto *distribute_group = new QActionGroup(distribute_menu);
@@ -879,15 +920,20 @@ void TitleEditor::build_toolbar()
     distribute_group->addAction(distribute_bounds);
     distribute_group->addAction(distribute_anchors);
     distribute_bounds->setChecked(true);
+    distribute_bounds->setIcon(obs_icon("distribute-to-bounds.svg"));
+    distribute_anchors->setIcon(obs_icon("distribute-to-anchors.svg"));
+    distribute_mode_button_ = distribute_mode;
     distribute_mode->setToolTip(fxm_tr("OBSTitles.DistributeToBounds"));
     distribute_mode->setAccessibleName(fxm_tr("OBSTitles.DistributeMode"));
     connect(distribute_bounds, &QAction::triggered, this, [this, distribute_mode]() {
         distribute_to_anchors_ = false;
         distribute_mode->setToolTip(fxm_tr("OBSTitles.DistributeToBounds"));
+        update_alignment_toolbar();
     });
     connect(distribute_anchors, &QAction::triggered, this, [this, distribute_mode]() {
         distribute_to_anchors_ = true;
         distribute_mode->setToolTip(fxm_tr("OBSTitles.DistributeToAnchors"));
+        update_alignment_toolbar();
     });
     distribute_mode->setMenu(distribute_menu);
     toolbar_->addWidget(distribute_mode);
@@ -900,8 +946,9 @@ void TitleEditor::build_toolbar()
         });
         return action;
     };
-    add_distribute_action("distribute-horizontal.svg", fxm_tr("OBSTitles.DistributeHorizontally"), true);
-    add_distribute_action("distribute-vertical.svg", fxm_tr("OBSTitles.DistributeVertically"), false);
+    distribute_horizontal_action_ = add_distribute_action("distribute-horizontal.svg", fxm_tr("OBSTitles.DistributeHorizontally"), true);
+    distribute_vertical_action_ = add_distribute_action("distribute-vertical.svg", fxm_tr("OBSTitles.DistributeVertically"), false);
+    update_alignment_toolbar();
 
     toolbar_->addSeparator();
     auto add_flip_action = [this](const char *icon_name, const QString &text, bool horizontal) {

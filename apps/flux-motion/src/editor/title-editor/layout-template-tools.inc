@@ -207,7 +207,7 @@ void TitleEditor::apply_picked_color_to_selection(const QColor &color, bool comm
     }
     if (reopen_color_tab_after_canvas_pick_) {
         reopen_color_tab_after_canvas_pick_ = false;
-        if (props_) props_->open_foreground_color_selector();
+        if (props_) props_->reopen_color_selector();
     }
 }
 

@@ -79,6 +79,7 @@
      * Advanced > Shadowmap Size, previously disabled shadow slots are retried
      * instead of remaining unavailable for the lifetime of the session. */
     uint32_t shadow_map_preference_size = 0u;
+    uint32_t point_shadow_light_count = 0u;
     std::array<bool, 4> shadow_failure_logged {};
     std::array<bool, 4> shadow_success_logged {};
     std::array<bool, 4> shadow_receiver_binding_logged {};
@@ -218,6 +219,22 @@
     gs_effect_t *blit_effect = nullptr;
     gs_effect_t *copy_effect = nullptr;
     gs_effect_t *lit_copy_effect = nullptr;
+    gs_effect_t *shadowed_lit_copy_effect = nullptr;
+    gs_effect_t *extrusion_effect = nullptr;
+    /* Image-based lighting of the active Environment light. `key` identifies
+     * the loaded file; a failed load keeps the key so it is not retried every
+     * frame. */
+    struct EnvironmentMapGpu {
+        std::string key;
+        gs_texture_t *radiance = nullptr;
+        gs_texture_t *irradiance = nullptr;
+        float max_lod = 0.0f;
+    } environment_map;
+    gs_effect_t *shadowed_extrusion_effect = nullptr;
+    /* Walls of individual glyph outlines, reused while a Ticker moves or a
+     * Clock changes some of its digits. */
+    std::unordered_map<std::string,
+        std::vector<fxm::extrusion::SideVertex>> glyph_wall_cache;
     gs_effect_t *shadow_effect = nullptr;
     gs_effect_t *motion_composite_effect = nullptr;
     gs_effect_t *adjustment_mix_effect = nullptr;
@@ -386,7 +403,8 @@ static void start_shader_compile_worker_if_needed(TitleGpuRenderSession *session
 static bool queue_shader_compile_job(TitleGpuRenderSession *session,
                                      const std::string &id,
                                      const std::string &label,
-                                     std::function<bool()> run)
+                                     std::function<bool()> run,
+                                     std::function<void()> prepare = {})
 {
     if (!session || id.empty() || !run)
         return false;
@@ -413,7 +431,8 @@ static bool queue_shader_compile_job(TitleGpuRenderSession *session,
         session->shader_compile_total_jobs = 0;
     }
     session->shader_compile_queue.push_back(
-        TitleGpuRenderSession::ShaderCompileJob{id, label, std::move(run)});
+        TitleGpuRenderSession::ShaderCompileJob{
+            id, label, std::move(run), std::move(prepare)});
     session->shader_compile_queued_ids.insert(id);
     ++session->shader_compile_total_jobs;
     session->shader_compile_progress_percent = shader_compile_progress_locked(session);
@@ -454,6 +473,13 @@ static void shader_compile_worker_loop(TitleGpuRenderSession *session)
 
         const auto started = std::chrono::steady_clock::now();
         bool ok = false;
+        if (job.prepare) {
+            try {
+                job.prepare();
+            } catch (...) {
+                /* The locked compile below remains the authoritative path. */
+            }
+        }
         obs_enter_graphics();
         try {
             ok = job.run();
@@ -523,11 +549,50 @@ static void stop_shader_compile_worker(TitleGpuRenderSession *session)
         session->shader_compile_thread.join();
 }
 
+/* D3DCompiler needs seconds for a large effect, and every user of the shared
+ * graphics context waits while it runs there. libobs keeps compiled D3D11
+ * shaders in an on-disk cache, so compile once on a private context first. The
+ * regular compile then loads from that cache. Any failure here leaves the
+ * regular compile to do the whole job. */
+static void prewarm_gpu_shader_cache(const char *source, const char *filename)
+{
+    static std::mutex mutex;
+    static std::unordered_set<std::string> warmed;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!source || !filename || warmed.count(filename) != 0)
+        return;
+    struct obs_video_info video = {};
+    if (!obs_get_video_info(&video) || !video.graphics_module ||
+        !std::strstr(video.graphics_module, "d3d11"))
+        return;
+    graphics_t *context = nullptr;
+    if (gs_create(&context, video.graphics_module, video.adapter) !=
+        GS_SUCCESS)
+        return;
+    const auto started = std::chrono::steady_clock::now();
+    gs_enter_context(context);
+    gs_effect_t *effect = gs_effect_create(source, filename, nullptr);
+    const bool ok = effect != nullptr;
+    if (effect)
+        gs_effect_destroy(effect);
+    gs_leave_context();
+    gs_destroy(context);
+    if (ok)
+        warmed.insert(filename);
+    FXM_LOG_INFO("GpuPipeline", QStringLiteral(
+        "stage=shader-prewarm file=%1 result=%2 elapsedUs=%3")
+        .arg(QString::fromUtf8(filename))
+        .arg(ok ? QStringLiteral("ok") : QStringLiteral("failed"))
+        .arg(static_cast<qlonglong>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started).count())));
+}
+
 static bool ensure_session_shader_effect(
     TitleGpuRenderSession *session, gs_effect_t *current,
     const std::string &id, const char *label,
     const char *source, const char *filename,
-    gs_effect_t **destination)
+    gs_effect_t **destination, bool prewarm = false)
 {
     if (!session)
         return false;
@@ -554,7 +619,10 @@ static bool ensure_session_shader_effect(
                 session->last_error = session->last_error_storage.c_str();
             }
             return ok;
-        });
+        },
+        prewarm ? std::function<void()>([source, filename]() {
+            prewarm_gpu_shader_cache(source, filename);
+        }) : std::function<void()>());
     if (queued)
         mark_shader_compile_pending(session, human_label.c_str());
     return false;
@@ -1089,8 +1157,29 @@ static MotionBaseRaster render_gpu_layer_base_raster(const Title &title,
     ScopedSceneMaskPlaceholderPreview scene_mask_preview_scope(
         base_layer.use_as_scene_mask && scene_mask_placeholder_preview);
     ScopedRasterVideoDecodeClient video_decode_scope(video_decode_client);
-    render_layer_unmasked(layer_cr.get(), title, base_layer, title_time,
-                          canvas_w, canvas_h);
+    std::shared_ptr<SolidTextOutline> solid_text;
+    /* base_layer is flattened to 2D for rasterization; ask the authored one. */
+    if (layer.geometry_extrusion_enabled &&
+        layer.dimension_mode == LayerDimensionMode::ThreeD &&
+        (base_layer.type == LayerType::Text ||
+         base_layer.type == LayerType::Clock ||
+         base_layer.type == LayerType::Ticker)) {
+        static std::atomic<uint64_t> revisions {0};
+        solid_text = std::make_shared<SolidTextOutline>();
+        solid_text->revision = ++revisions;
+    }
+    SolidTextOutline *const previous_outline = t_solid_text_outline;
+    t_solid_text_outline = solid_text.get();
+    try {
+        render_layer_unmasked(layer_cr.get(), title, base_layer, title_time,
+                              canvas_w, canvas_h);
+    } catch (...) {
+        t_solid_text_outline = previous_outline;
+        throw;
+    }
+    t_solid_text_outline = previous_outline;
+    if (solid_text && !solid_text->glyphs.empty())
+        result.solid_text = std::move(solid_text);
     layer_cr.reset();
     cairo_surface_flush(surface.get());
     surface.reset();
@@ -1166,6 +1255,7 @@ static bool begin_gpu_target(gs_texrender_t *target, uint32_t width, uint32_t he
 static QRect gpu_text_surface_rect(const Title &title, const Layer &layer,
                                    double local_time)
 {
+    ProfileScope("FXM text surface");
     QRect surface = clipped_effect_surface_rect(
         layer, local_time, std::max(1, title.width), std::max(1, title.height));
     const double box_width = std::max(0.0, eval_box_width(layer, local_time));
@@ -1904,6 +1994,8 @@ static bool upload_gpu_layer_raster(TitleGpuRenderSession *session,
         entry.effect_cache_last_used = 0;
         if (entry.transform_grid)
             gs_vertexbuffer_destroy(entry.transform_grid);
+        release_gpu_extrusion_mesh(entry.extrusion_mesh,
+                                   entry.extrusion_mesh_key);
         entry.transform_grid = nullptr;
         entry.transform_grid_key.clear();
         entry.width = entry.height = 0;

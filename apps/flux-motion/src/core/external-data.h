@@ -1,6 +1,7 @@
 #pragma once
 
 #include "external-data-types.h"
+#include "title-variables.h"
 
 #include <atomic>
 #include <cstdint>
@@ -207,6 +208,15 @@ std::string effective_live_text_cue_value(const Title &title, int row,
                                           const std::string &authored_value,
                                           bool *using_live_value = nullptr,
                                           bool *using_fallback_value = nullptr);
+/* Same as effective_live_text_cue_value() but with title variables ({!NAME!})
+ * expanded. Use when applying/rendering a cue; use the plain version when
+ * displaying or editing the authored cell. */
+std::string render_live_text_cue_value(const Title &title, int row,
+                                       const Layer &layer,
+                                       const std::string &authored_value,
+                                       bool *using_live_value = nullptr,
+                                       bool *using_fallback_value = nullptr,
+                                       std::vector<fxm::variables::Span> *variable_spans = nullptr);
 void apply_live_text_runtime_binding(Title &title, int row, Layer &layer);
 
 /* Materialize source-managed table rows as normal cue rows and cell bindings.

@@ -30,7 +30,10 @@
         index_by_id.insert(row_id, row);
         QCryptographicHash hash(QCryptographicHash::Sha1);
         for (const std::string &cell : title->live_text_rows[static_cast<size_t>(row)]) {
-            const QByteArray bytes = QByteArray::fromStdString(cell);
+            /* Hash the variable-expanded value so editing a title variable
+             * invalidates every cue row that references it. */
+            const QByteArray bytes = QByteArray::fromStdString(
+                fxm::variables::expand(cell));
             hash.addData(bytes);
             hash.addData("\0", 1);
         }

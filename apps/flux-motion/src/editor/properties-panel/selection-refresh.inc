@@ -350,6 +350,20 @@
         set_form_row_visible(spn_light_cone_angle_, spot);
         set_form_row_visible(spn_light_cone_feather_, spot);
         set_form_row_visible(row_light_target_, targeted);
+        const bool environment = light.type == TitleLightType::Environment;
+        edt_light_environment_path_->setText(
+            QString::fromStdString(light.environment_path));
+        edt_light_environment_path_->setToolTip(
+            light.environment_path.empty()
+                ? QStringLiteral("Equirectangular panorama (.hdr, .png, .jpg ...). "
+                                 "Lights 3D layers and appears in their Reflection.")
+                : QString::fromStdString(light.environment_path));
+        btn_light_environment_clear_->setEnabled(
+            !light.environment_path.empty());
+        spn_light_environment_rotation_->setValue(
+            light.environment_rotation.evaluate(playhead_));
+        set_form_row_visible(row_light_environment_map_, environment);
+        set_form_row_visible(spn_light_environment_rotation_, environment);
         set_form_row_visible(chk_light_casts_shadows_, shadow_capable);
         set_form_row_visible(spn_light_shadow_darkness_, shadow_capable);
         set_form_row_visible(spn_light_shadow_softness_, shadow_capable);
@@ -376,10 +390,16 @@
         appearance_emissive_intensity_label_->setVisible(material_supported);
 
     if (geometry_options_box_) {
-        /* Legacy slice extrusion is migration-only in Development 330. */
-        geometry_options_box_->setVisible(false);
+        const bool extrudable_shape =
+            (layer_->type == LayerType::Shape &&
+             layer_->shape_type != ShapeType::Line &&
+             (layer_->shape_type != ShapeType::Path || layer_->path_closed)) ||
+            layer_->type == LayerType::Text ||
+            layer_->type == LayerType::Clock ||
+            layer_->type == LayerType::Ticker;
+        geometry_options_box_->setVisible(extrudable_shape);
         if (auto *panel = fxm_panel_for_content(geometry_options_box_))
-            panel->setVisible(false);
+            panel->setVisible(extrudable_shape);
     }
     if (chk_geometry_extrusion_) chk_geometry_extrusion_->setChecked(layer_->geometry_extrusion_enabled);
     if (spn_geometry_extrusion_depth_) spn_geometry_extrusion_depth_->setValue(layer_->geometry_extrusion_depth.evaluate(lt));
@@ -388,6 +408,18 @@
     if (spn_geometry_extrusion_segments_) spn_geometry_extrusion_segments_->setValue(layer_->geometry_extrusion_segments);
     if (chk_geometry_bevel_front_) chk_geometry_bevel_front_->setChecked(layer_->geometry_bevel_front);
     if (chk_geometry_bevel_back_) chk_geometry_bevel_back_->setChecked(layer_->geometry_bevel_back);
+    if (spn_geometry_bevel_width_) spn_geometry_bevel_width_->setValue(layer_->geometry_bevel_width_percent);
+    if (spn_geometry_bevel_curvature_) spn_geometry_bevel_curvature_->setValue(layer_->geometry_bevel_curvature);
+    if (cmb_geometry_bevel_profile_) {
+        int preset = cmb_geometry_bevel_profile_->count() - 1; /* Custom */
+        for (int i = 0; i < cmb_geometry_bevel_profile_->count() - 1; ++i) {
+            if (std::abs(cmb_geometry_bevel_profile_->itemData(i).toDouble() -
+                         layer_->geometry_bevel_curvature) < 0.5)
+                preset = i;
+        }
+        const QSignalBlocker block(cmb_geometry_bevel_profile_);
+        cmb_geometry_bevel_profile_->setCurrentIndex(preset);
+    }
     spn_opacity_->setValue(layer_->opacity.is_animated()
                            ? layer_->opacity.evaluate(lt)
                            : layer_->opacity.static_value);
@@ -422,6 +454,8 @@
         btn_appearance_stroke_color_->setEnabled(supports_outline);
         btn_appearance_stroke_color_->setVisible(supports_outline);
     }
+    if (!is_scene_mask_layer)
+        refresh_none_swatches();
     if (btn_appearance_stroke_label_) btn_appearance_stroke_label_->setVisible(supports_outline);
     if (spn_appearance_stroke_width_) {
         spn_appearance_stroke_width_->setValue(layer_->stroke_width_prop.is_animated()
@@ -920,6 +954,8 @@
         if (spn_gradient_focal_x_) spn_gradient_focal_x_->setValue(fmt.fill.gradient_focal_x);
         if (spn_gradient_focal_y_) spn_gradient_focal_y_->setValue(fmt.fill.gradient_focal_y);
 
+        refresh_none_swatches();
+
         const bool fill_type_mixed = summary.fill_mixed & RichTextFillTypeMixed;
         const bool fill_swatch_mixed =
             (summary.mixed & RichTextCharFillColor) != 0;
@@ -1155,9 +1191,21 @@ void PropertiesPanel::remember_next_color_popup_position(const QPoint &global_po
 
 bool PropertiesPanel::apply_external_picked_color(const QColor &color, bool commit)
 {
-    if (!color.isValid() || !layer_ || external_gradient_stop_index_ < 0 ||
-        external_gradient_layer_id_ != layer_->id)
+    if (!color.isValid() || !layer_ || external_gradient_layer_id_ != layer_->id)
         return false;
+    if (external_gradient_stop_index_ < 0) {
+        if (!external_pick_solid_ || !external_solid_apply_)
+            return false;
+        external_solid_apply_(external_gradient_stroke_, color);
+        refresh_none_swatches();
+        if (commit) {
+            external_pick_solid_ = false;
+            emit property_changed(true);
+        } else {
+            emit live_visual_changed();
+        }
+        return true;
+    }
 
     const uint32_t argb = argb_from_color(color);
     if (external_gradient_inline_) {
@@ -1291,5 +1339,62 @@ void PropertiesPanel::open_background_color_selector()
 
 void PropertiesPanel::swap_foreground_background_colors()
 {
-    return;
+    if (!paint_swap_ || !btn_appearance_stroke_color_ ||
+        !btn_appearance_stroke_color_->isEnabled() ||
+        btn_appearance_stroke_color_->isHidden())
+        return;
+    paint_swap_();
+}
+
+void PropertiesPanel::reopen_color_selector()
+{
+    if (external_gradient_stroke_)
+        open_background_color_selector();
+    else
+        open_foreground_color_selector();
+}
+
+int PropertiesPanel::paint_mode_of(bool stroke) const
+{
+    if (!layer_)
+        return 0;
+    const double t = std::clamp(playhead_ - layer_->in_time, 0.0,
+                                std::max(0.0, layer_->out_time - layer_->in_time));
+    if (layer_->type == LayerType::Text || layer_->type == LayerType::Clock ||
+        layer_->type == LayerType::Ticker) {
+        const RichTextCharFormatSummary summary = summarize_rich_text_char_format(
+            *layer_, active_text_edit_layer_id_ == layer_->id, t);
+        const RichTextCharFormat format = summary.valid
+            ? summary.format : rich_text_char_format_from_layer(*layer_);
+        if (stroke && !format.stroke.enabled)
+            return 0;
+        const RichTextFill &fill = stroke ? format.stroke.fill : format.fill;
+        if (fill.type == 1)
+            return 2;
+        return (fill.color >> 24) == 0 ? 0 : 1;
+    }
+    if (stroke) {
+        if (!layer_->outline_enabled || layer_->stroke_fill_type == 0)
+            return 0;
+        if (layer_->stroke_fill_type == 2)
+            return 2;
+        return color_from_argb(eval_stroke_color(*layer_, t)).alpha() == 0 ? 0 : 1;
+    }
+    if (layer_->fill_type == 1)
+        return 2;
+    return color_from_argb(eval_fill_color(*layer_, t)).alpha() == 0 ? 0 : 1;
+}
+
+/* The usual "no paint" glyph: a red diagonal on white. */
+void PropertiesPanel::refresh_none_swatches()
+{
+    const QString style = QStringLiteral(
+        "QPushButton{border:1px solid palette(mid);border-radius:2px;"
+        "background:qlineargradient(x1:0,y1:1,x2:1,y2:0,stop:0 #ffffff,stop:0.44 #ffffff,"
+        "stop:0.45 #e03131,stop:0.55 #e03131,stop:0.56 #ffffff,stop:1 #ffffff);}"
+        "QPushButton:hover{border:1px solid palette(highlight);}");
+    if (btn_appearance_fill_color_ && paint_mode_of(false) == 0)
+        btn_appearance_fill_color_->setStyleSheet(style);
+    if (btn_appearance_stroke_color_ && paint_mode_of(true) == 0)
+        btn_appearance_stroke_color_->setStyleSheet(style);
 }

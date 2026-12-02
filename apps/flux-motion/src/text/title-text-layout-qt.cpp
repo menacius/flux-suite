@@ -1,5 +1,6 @@
 #include "title-text-layout.h"
 #include "title-text-layout-qt-font-registry.h"
+#include "greek-caps.h"
 
 #include <QByteArray>
 #include <QFont>
@@ -976,8 +977,40 @@ ImmutableTextLayout build_text_layout(const TextLayoutRequest &source_request)
 
         const RichTextCharFormat base_format =
             rich_text_format_at(request.document, paragraph.start);
-        QTextLayout layout(paragraph_text,
-                           font_from_rich_format(base_format,
+        /* All Caps is applied to the shaped string itself. QTextLayout ignores
+         * QFont capitalization in per-range formats and honours only the base
+         * font, so a range could neither be capitalized on its own nor stop
+         * the capitals of a range before it. Greek capitals also drop the
+         * tonos. Both mappings are 1:1 per UTF-16 unit, so paragraph_text
+         * stays authoritative for every position map. */
+        QString shaped_text = paragraph_text;
+        {
+            const std::vector<size_t> caps_breaks =
+                format_breaks(request.document, paragraph);
+            for (size_t i = 0; i + 1 < caps_breaks.size(); ++i) {
+                if (caps_breaks[i + 1] <= caps_breaks[i] ||
+                    rich_text_format_at(request.document, caps_breaks[i]).text_style != 1)
+                    continue;
+                const int first = paragraph_positions.qpos_from_byte(
+                    caps_breaks[i] - paragraph.start);
+                const int last = paragraph_positions.qpos_from_byte(
+                    caps_breaks[i + 1] - paragraph.start);
+                fxm::text::greek_caps_strip_accents(shaped_text, first, last - first);
+                for (int q = std::max(0, first); q < std::min(last, int(shaped_text.size())); ++q) {
+                    const QChar upper = shaped_text.at(q).toUpper();
+                    if (upper != shaped_text.at(q))
+                        shaped_text[q] = upper;
+                }
+            }
+        }
+        /* The capitals are already in shaped_text, so the base font must not
+         * add them again: a capitalized base font would spread to the ranges
+         * after it. */
+        RichTextCharFormat neutral_base_format = base_format;
+        if (neutral_base_format.text_style == 1)
+            neutral_base_format.text_style = 0;
+        QTextLayout layout(shaped_text,
+                           font_from_rich_format(neutral_base_format,
                                                  request.device_scale));
         layout.setFormats(formats_for_paragraph(request.document, paragraph,
                                                 paragraph_positions,

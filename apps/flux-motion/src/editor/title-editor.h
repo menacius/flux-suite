@@ -224,6 +224,7 @@ private:
     void build_toolbar();
     void update_corner_toolbar();
     void update_3d_toolbar_visibility();
+    void update_alignment_toolbar();
     void update_title_bar();
     void set_dirty(bool dirty);
     void begin_title_name_edit();
@@ -387,6 +388,7 @@ private:
     void refresh_playback_ui(double t, bool force_full_refresh);
     void reset_playback_timer_cadence();
     void schedule_next_playback_timer_interval();
+    void hold_playback_timer_resolution(bool hold);
     void try_start_playback_after_prerender();
     void update_display_refresh_pacing();
     void ensure_editor_audio_preview();
@@ -438,8 +440,13 @@ private:
     QElapsedTimer          playback_inspector_ui_clock_;
     QElapsedTimer          playback_diagnostics_clock_;
     QElapsedTimer          playback_pointer_ui_clock_;
-    double                 playback_timer_fractional_error_ms_ = 0.0;
     double                 playback_timer_frame_duration_ms_ = 0.0;
+    /* Absolute tick deadlines (start + n frames) so dispatch latency of one
+     * tick is not added to every following one. */
+    QElapsedTimer          playback_cadence_clock_;
+    double                 playback_next_deadline_ms_ = 0.0;
+    bool                   playback_timer_resolution_held_ = false;
+    QTimer                *playback_resolution_watchdog_ = nullptr;
     double                 display_refresh_hz_ = 60.0;
     bool                   dock_layout_transition_ = false;
 
@@ -501,6 +508,11 @@ private:
     QLabel          *status_activity_label_ = nullptr;
 
     QToolBar        *toolbar_   = nullptr;
+    QToolButton     *align_target_button_ = nullptr;
+    QToolButton     *distribute_mode_button_ = nullptr;
+    std::vector<QAction *> align_actions_;
+    QAction         *distribute_horizontal_action_ = nullptr;
+    QAction         *distribute_vertical_action_ = nullptr;
     QWidget         *editor_3d_toolbar_ = nullptr;
     QWidget         *dynamic_toolbar_widget_ = nullptr;
     QAction         *dynamic_toolbar_action_ = nullptr;

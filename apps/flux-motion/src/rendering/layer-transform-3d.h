@@ -55,6 +55,11 @@ struct EvaluatedTransform {
 bool layer_supports_3d(const Layer &layer);
 bool layer_or_ancestor_uses_3d(const Title &title, const Layer &layer);
 bool title_camera_has_animation(const Title &title);
+/* True when the layer renders as an extruded solid at this time: a closed 3D
+ * Shape, or a Text, Clock or Ticker without Text Animators, with Extrusion
+ * enabled and a positive depth. */
+bool layer_has_extrusion(const Title &title, const Layer &layer,
+                         double title_time);
 bool layer_passes_backface_culling(const Title &title, const Layer &layer,
                                    double title_time);
 /* Broader planar-surface compatibility shared by hardware and ordered

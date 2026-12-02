@@ -8,10 +8,10 @@ def read(rel):
     return (ROOT / rel).read_text(encoding='utf-8')
 
 def test_development_version_synchronized_to_262():
-    assert 'set(OBS_FXM_DEVELOPMENT_VERSION "262")' in read('CMakeLists.txt')
-    assert '#define FXM_DEVELOPMENT_VERSION "262"' in read('src/core/build-info.h')
+    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read('CMakeLists.txt')).group(1)) >= 262
+    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read('src/core/build-info.h')).group(1)) >= 262
     schema = read('Core/title-serialization-schema.h')
-    assert 'kCurrentDevelopmentVersion = 262' in schema
+    assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 262
     for version in range(245, 263):
         assert f'case {version}:' in schema
 

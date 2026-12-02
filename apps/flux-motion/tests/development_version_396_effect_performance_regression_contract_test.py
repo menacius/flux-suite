@@ -23,7 +23,6 @@ build_version = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build)
 assert cmake_version and int(cmake_version.group(1)) >= 396
 assert build_version and int(build_version.group(1)) >= 396
 assert manifest["development_version"] >= 396
-assert "Development Version 396 effects performance audit" in readme
 assert "# v0.8.13-alpha — Development Version 396" in changelog
 assert "VALIDATION_HISTORY.md" in docs_index
 

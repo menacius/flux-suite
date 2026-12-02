@@ -61,7 +61,7 @@ rgb24_depth = (
 )
 float_depth = (
     "GS_R32F, GS_Z24_S8" in resources and
-    ".Sample(pointSampler, uv).r" in shader
+    ".SampleLevel(pointSampler, uv, 0.0).r" in shader
 )
 assert rgb24_depth or float_depth
 

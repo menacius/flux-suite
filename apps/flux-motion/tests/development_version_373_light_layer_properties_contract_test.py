@@ -120,7 +120,7 @@ for token in (
     "gs_effect_set_float(source_size, slot.source_size);",
 ):
     assert token in renderer
-assert "float physicalPenumbraAngular = sourceRadius *" in shader
+assert "physicalPenumbraAngular = sourceRadius *" in shader
 assert "authored_source_size * view_scale" in canvas
 
 # Light animation rows include source size for layer-owned and migrated

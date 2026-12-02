@@ -58,21 +58,14 @@
     auto *live_editing_button = new QToolButton(toolbar_);
     live_editing_button->setDefaultAction(act_live_editing_);
     live_editing_button->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    live_editing_button->setStyleSheet(QStringLiteral(
-        "QToolButton{color:%1;background:transparent;min-width:0;max-width:none;min-height:%2px;max-height:%2px;padding:2px 8px;border:none;}"
-        "QToolButton:hover{background:%3;border-radius:3px;}"
-        "QToolButton:checked{background:%4;color:%5;border-radius:3px;}")
-        .arg(button_text.name(QColor::HexRgb),
-             QString::number(kEditorToolbarButtonExtent),
-             hover.name(QColor::HexRgb),
-             highlight.name(QColor::HexRgb),
-             highlighted_text.name(QColor::HexRgb)));
+    live_editing_button->setProperty("fxmTextButton", true);
     toolbar_->addWidget(live_editing_button);
 
 }
 
 void TitleEditor::update_corner_toolbar()
 {
+    update_alignment_toolbar();
     if ((!anchor_toolbar_widget_ && !boolean_toolbar_widget_ &&
          !corner_toolbar_widget_ && !point_toolbar_widget_) || !canvas_)
         return;
@@ -735,6 +728,9 @@ void TitleEditor::create_project_title()
     if (!created)
         return;
     fxm::editor::apply_standalone_new_title_settings(created, settings);
+    /* open_title() loads the published snapshot, which still holds the
+     * defaults create_title() published. Publish the authored settings first. */
+    TitleDataStore::instance().notify_change();
     project_title_ids_.push_back(created->id);
     current_project_.active_title_id = created->id;
     project_dirty_ = true;

@@ -8,6 +8,7 @@ for token in ["generalization_mode", "prevent_duplicates", "allow_multiple_cases
 assert "rich_text_merge_auto_style_rules" in cpp
 assert "Smart merge equivalent examples" in ui
 assert "Skip exact duplicate rules" in ui
-assert "Apply one rule to every matching case" in ui
+assert "First match only" in ui
+assert 'rule.allow_multiple_cases = rule.match_mode == "all_matches";' in sync
 assert "rich_text_merge_auto_style_rules" in sync
 print("auto styling rule generalization contract passed")

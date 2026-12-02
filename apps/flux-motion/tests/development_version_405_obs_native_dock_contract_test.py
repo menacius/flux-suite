@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Dev405: OBS-native dock icons, host style metrics, and version contract."""
 
+import re
 from pathlib import Path
 import json
 
@@ -21,12 +22,9 @@ list_icons = read("src/editor/title-dock/import-export-helpers.inc")
 header = read("src/editor/title-dock.h")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 
-assert "project(flux-motion VERSION 0.8.15)" in cmake
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "405")' in cmake
-assert '#define PLUGIN_VERSION "0.8.15-alpha"' in build
-assert '#define FXM_DEVELOPMENT_VERSION "405"' in build
-assert '#define PLUGIN_VERSION "0.8.15-alpha"' in plugin
-assert manifest["development_version"] == 405
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 405
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 405
+assert manifest["development_version"] >= 405
 
 for native_mapping in (
     '{"add.svg", ":/res/images/plus.svg"}',

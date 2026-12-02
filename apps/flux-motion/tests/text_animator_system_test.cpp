@@ -936,6 +936,51 @@ int main()
         assert(near(exit.selectors.front().completion.keyframes.back().time, 2.0));
     }
 
+    // Holding an intro/outro raster must be equivalent to evaluating the real
+    // timeline, including backwards seeks, unit crops and rebound cue offsets.
+    for (const auto &record : migration_table) {
+        TextAnimatorStack held_stack;
+        held_stack.animators = {
+            make_builtin_text_animator_preset(record.legacy_preset_id, 0.75, false, 2.0),
+            make_builtin_text_animator_preset(record.legacy_preset_id, 0.75, true, 2.0)};
+        assert(near(text_animator_stack_raster_time(held_stack, 0.9),
+                    text_animator_stack_raster_time(held_stack, 1.1)));
+        for (double offset : {0.0, 3.0}) {
+            for (auto &animator : held_stack.animators)
+                animator.local_time_offset = offset;
+            for (double time : {3.0, 1.5, 1.25, 1.1, 0.9, 0.75, 0.25, 0.0, -1.0}) {
+                const double actual_time = time + offset;
+                const auto expected = evaluate_text_animators(held_stack, layout, actual_time);
+                const auto cached = evaluate_text_animators(held_stack, layout,
+                    text_animator_stack_raster_time(held_stack, actual_time));
+                assert(expected.clusters.size() == cached.clusters.size());
+                for (size_t i = 0; i < expected.clusters.size(); ++i) {
+                    const auto &a = expected.clusters[i];
+                    const auto &b = cached.clusters[i];
+                    for (auto member : {&TextAnimatorClusterState::position_x,
+                         &TextAnimatorClusterState::position_y,
+                         &TextAnimatorClusterState::scale_x, &TextAnimatorClusterState::scale_y,
+                         &TextAnimatorClusterState::opacity, &TextAnimatorClusterState::blur,
+                         &TextAnimatorClusterState::rotation, &TextAnimatorClusterState::visibility,
+                         &TextAnimatorClusterState::reveal, &TextAnimatorClusterState::reveal_x0,
+                         &TextAnimatorClusterState::reveal_y0, &TextAnimatorClusterState::reveal_x1,
+                         &TextAnimatorClusterState::reveal_y1, &TextAnimatorClusterState::unit_clip_x0,
+                         &TextAnimatorClusterState::unit_clip_y0, &TextAnimatorClusterState::unit_clip_x1,
+                         &TextAnimatorClusterState::unit_clip_y1})
+                        assert(near(a.*member, b.*member));
+                    assert(a.has_reveal_bounds == b.has_reveal_bounds);
+                    assert(a.has_unit_clip_bounds == b.has_unit_clip_bounds);
+                }
+            }
+        }
+        TextSelector procedural;
+        procedural.type = TextSelectorType::Procedural;
+        held_stack.animators.front().selectors.push_back(procedural);
+        assert(near(text_animator_stack_raster_time(held_stack, 10.1), 10.1));
+        held_stack.animators.front().selectors.back().type = TextSelectorType::Wiggly;
+        assert(near(text_animator_stack_raster_time(held_stack, 10.2), 10.2));
+    }
+
     std::cout << "text animator system tests passed in "
               << elapsed.count() << " ms stress time\n";
     return 0;

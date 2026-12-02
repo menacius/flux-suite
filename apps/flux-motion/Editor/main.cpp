@@ -1,3 +1,4 @@
+#include "title-variables-settings.h"
 #include "standalone-editor-host.h"
 #include "standalone-obs-graphics-runtime.h"
 #include "standalone-welcome-screen.h"
@@ -436,6 +437,7 @@ int main(int argc, char **argv)
     startup_progress.completeStage(QStringLiteral("effects"));
 
     startup_progress.beginStage(QStringLiteral("workspace"));
+    fxm::variables::load_from_settings();
     TitleDataStore::instance().load();
     startup_progress.completeStage(QStringLiteral("workspace"));
 

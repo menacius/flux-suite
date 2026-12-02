@@ -1078,10 +1078,9 @@ static void apply_stackable_pixel_effects_to_surface(cairo_surface_t *surface, c
 
 
 
-static bool layer_has_non_transform_animation(const Layer &layer)
+static bool layer_has_non_text_raster_animation(const Layer &layer)
 {
-    return text_animator_stack_is_time_dependent(layer.text_animators) ||
-           layer_has_effect_animation(layer) ||
+    return layer_has_effect_animation(layer) ||
            layer.size.is_animated() ||
            layer.image_size.is_animated() ||
            layer.origin_prop.is_animated() ||
@@ -1157,6 +1156,12 @@ static bool layer_has_non_transform_animation(const Layer &layer)
            layer.shadow_color_r.is_animated() ||
            layer.shadow_color_g.is_animated() ||
            layer.shadow_color_b.is_animated();
+}
+
+static bool layer_has_non_transform_animation(const Layer &layer)
+{
+    return text_animator_stack_is_time_dependent(layer.text_animators) ||
+           layer_has_non_text_raster_animation(layer);
 }
 
 static QRect image_alpha_bounds(const QImage &image)
@@ -1427,15 +1432,18 @@ static void evict_effect_layer_cache_if_needed(TitleSourceData *data,
 static std::string effect_layer_cache_key(const TitleSourceData *data, const Title &title, const Layer &layer,
                                           double title_time, int canvas_w, int canvas_h,
                                           bool force_time_key = false,
-                                          bool ignore_general_transitions = false)
+                                          bool ignore_general_transitions = false,
+                                          const std::string *content_fingerprint = nullptr)
 {
+    ProfileScope("FXM raster key");
     const double t = std::max(0.0, title_time - layer.in_time);
     std::ostringstream key;
     key << layer.id << "|rev=" << (data ? data->seen_store_revision : 0)
         << "|canvas=" << canvas_w << 'x' << canvas_h
         << "|type=" << (int)layer.type;
     if (!data)
-        key << "|content=" << layer_render_fingerprint(layer);
+        key << "|content=" << (content_fingerprint ? *content_fingerprint
+                                                   : layer_render_fingerprint(layer));
     key << "|box=" << eval_box_width(layer, t) << 'x' << eval_box_height(layer, t)
         << "|origin=" << eval_origin_x(layer, t) << ',' << eval_origin_y(layer, t)
         << "|stack=" << layer.effects.size()

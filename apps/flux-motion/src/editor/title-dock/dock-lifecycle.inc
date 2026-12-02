@@ -852,9 +852,11 @@ void TitleDock::load_dock_settings()
     }
 
     const QByteArray splitter_state = settings.value(QString::fromUtf8(kDockSplitterStateKey)).toByteArray();
+    saved_splitter_state_ = splitter_state;
     if (!splitter_state.isEmpty() && sections_ && !sections_->restoreState(splitter_state)) {
         /* Corrupt UI state must not prevent the dock from opening. The bounded
          * fallback sizes below rebuild a valid splitter layout. */
+        saved_splitter_state_.clear();
         settings.remove(QString::fromUtf8(kDockSplitterStateKey));
     }
     if (!has_saved_expanded_splitter && sections_) {
@@ -877,7 +879,7 @@ void TitleDock::save_dock_settings() const
                       fxm::serialization::kCurrentDockSettingsSchemaVersion);
     settings.setValue(QString::fromUtf8(kDockSavedDevelopmentVersionKey),
                       fxm::serialization::kCurrentDevelopmentVersion);
-    if (sections_)
+    if (sections_ && !splitter_restore_pending_)
         settings.setValue(QString::fromUtf8(kDockSplitterStateKey), sections_->saveState());
     settings.setValue(QString::fromUtf8(kTemplateIconViewKey), template_icon_view_);
     settings.setValue(QString::fromUtf8(kVisibilityFilterKey), visibility_filter_active_);
@@ -986,8 +988,11 @@ void TitleDock::build_ui()
 {
     container_ = new QWidget(this);
     auto *root = new QVBoxLayout(container_);
-    root->setContentsMargins(0, 0, 0, 0);
+    /* Keep children inside the one-pixel dock frame. */
+    root->setContentsMargins(1, 0, 1, 1);
     root->setSpacing(0);
+    container_->setObjectName(QStringLiteral("fxmTitleDockBody"));
+    fxm::ui::apply_obs_dock_body_style(container_);
 
     auto *build_label = new QLabel(QStringLiteral(FXM_BUILD_DISPLAY), container_);
     build_label->setObjectName(QStringLiteral("fxmCurrentBuildLabel"));
@@ -1201,6 +1206,10 @@ void TitleDock::build_ui()
     data_sources_menu->addAction(obs_icon("import.svg"),
                                  QStringLiteral("Populate from external table…"),
                                  this, &TitleDock::on_map_external_table);
+    data_sources_menu->addSeparator();
+    data_sources_menu->addAction(obs_icon("edit.svg"),
+                                 QStringLiteral("Variables…"),
+                                 this, &TitleDock::on_edit_variables);
     btn_data_sources_->setMenu(data_sources_menu);
     btn_data_sources_->setPopupMode(QToolButton::InstantPopup);
     btn_data_sources_->setStyleSheet(QStringLiteral("QToolButton::menu-indicator{image:none;width:0px;}"));
@@ -1257,7 +1266,9 @@ void TitleDock::build_ui()
     live_cue_preview_panel_ = new QFrame(sections_);
     live_cue_preview_panel_->setObjectName(
         QStringLiteral("FluxMotionCuePreviewPanel"));
-    live_cue_preview_panel_->setFrameShape(QFrame::StyledPanel);
+    fxm::ui::ObsThemedStyle::install(live_cue_preview_panel_, [](const QString &selector) {
+        return fxm::ui::obs_panel_style(QStringLiteral("QFrame") + selector);
+    });
     live_cue_preview_panel_->setProperty("fxmReadOnly", true);
     live_cue_preview_panel_->setFocusPolicy(Qt::NoFocus);
     live_cue_preview_panel_->setToolTip(
@@ -1327,8 +1338,7 @@ void TitleDock::build_ui()
 
     text_table_ = new LiveTextCueTable(live_text_table_host_);
     text_table_->setStyleSheet(QStringLiteral(
-        "QTableCornerButton::section{background:palette(button);"
-        "border:1px solid palette(mid);}"));
+        "QTableCornerButton::section{background:palette(button);border:none;}"));
     text_table_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(text_table_, &QTableWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         if (!text_table_)

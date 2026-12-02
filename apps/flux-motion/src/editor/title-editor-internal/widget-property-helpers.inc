@@ -459,7 +459,7 @@ class GradientEditorPreview : public QWidget {
 public:
     explicit GradientEditorPreview(QWidget *parent = nullptr) : QWidget(parent)
     {
-        setMinimumSize(440, 128);
+        setMinimumSize(300, 80);
         setMouseTracking(true);
         setFocusPolicy(Qt::StrongFocus);
     }
@@ -473,7 +473,6 @@ public:
         for (auto &color : colors_) color.setAlpha(255);
         positions_.assign({std::clamp(start_pos, 0.0, 1.0), std::clamp(end_pos, 0.0, 1.0)});
         stop_opacities_.assign({std::clamp(start_opacity, 0.0, 1.0), std::clamp(end_opacity, 0.0, 1.0)});
-        if (selected_stop_ >= stop_count()) selected_stop_ = -1;
         opacity_ = std::clamp(opacity, 0.0, 1.0);
         angle_ = angle;
         center_x_ = center_x;
@@ -484,6 +483,10 @@ public:
 
     void set_extra_stops(const std::vector<GradientStop> &stops)
     {
+        /* Stops are stored sorted, so follow the selection by position. */
+        const double selected_position =
+            selected_stop_ >= 2 && selected_stop_ < stop_count()
+                ? positions_[selected_stop_] : -1.0;
         while (colors_.size() > 2) {
             colors_.pop_back();
             positions_.pop_back();
@@ -495,6 +498,14 @@ public:
             colors_.push_back(c);
             positions_.push_back(std::clamp((double)stop.position, 0.0, 1.0));
             stop_opacities_.push_back(std::clamp((double)stop.opacity, 0.0, 1.0));
+        }
+        if (selected_position >= 0.0) {
+            for (int i = 2; i < stop_count(); ++i) {
+                if (std::abs(positions_[i] - selected_position) < 0.0005) {
+                    selected_stop_ = i;
+                    break;
+                }
+            }
         }
         if (selected_stop_ >= stop_count()) selected_stop_ = -1;
         update();
@@ -575,6 +586,20 @@ public:
         changed();
         if (selection_changed) selection_changed(selected_stop_);
     }
+    /* Mirrors the ramp, keeping stop 0 as the start and stop 1 as the end. */
+    void reverse()
+    {
+        if (stop_count() < 2) return;
+        for (int i = 0; i < stop_count(); ++i)
+            positions_[i] = 1.0 - positions_[i];
+        std::swap(colors_[0], colors_[1]);
+        std::swap(positions_[0], positions_[1]);
+        std::swap(stop_opacities_[0], stop_opacities_[1]);
+        if (selected_stop_ == 0 || selected_stop_ == 1)
+            selected_stop_ = 1 - selected_stop_;
+        changed();
+        if (selection_changed) selection_changed(selected_stop_);
+    }
     void set_selected_stop(int index)
     {
         selected_stop_ = (index >= 0 && index < stop_count()) ? index : -1;
@@ -597,8 +622,6 @@ protected:
     {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        p.fillRect(rect(), QColor(43, 43, 43));
-
         const QRectF ramp = gradient_line_rect();
         draw_checkerboard(p, ramp.toAlignedRect());
         p.fillRect(ramp, preview_brush(ramp));
@@ -650,10 +673,6 @@ protected:
             p.drawRect(swatch.adjusted(0, 0, -1, -1));
         }
 
-        p.setPen(QColor(210, 210, 210));
-        p.drawText(QRectF(ramp.left(), 6, ramp.width(), 20),
-                   fxm_tr("OBSTitles.GradientStopsHint")
-                       .arg(stop_count()));
     }
 
     void mousePressEvent(QMouseEvent *event) override
@@ -662,7 +681,13 @@ protected:
             QWidget::mousePressEvent(event);
             return;
         }
+        setFocus(Qt::MouseFocusReason);
         int hit = hit_stop(event->pos());
+        if (hit < 0 && gradient_line_rect().adjusted(-6, -4, 6, 4).contains(event->position())) {
+            const QRectF line = gradient_line_rect();
+            hit = add_stop((event->position().x() - line.left()) /
+                           std::max(1.0, (double)line.width()));
+        }
         if (hit >= 0) {
             set_selected_stop(hit);
             dragging_stop_ = true;
@@ -671,6 +696,17 @@ protected:
             return;
         }
         QWidget::mousePressEvent(event);
+    }
+
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if ((event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) &&
+            selected_stop_ >= 0 && stop_count() > 2) {
+            remove_stop(selected_stop_);
+            event->accept();
+            return;
+        }
+        QWidget::keyPressEvent(event);
     }
 
     void mouseMoveEvent(QMouseEvent *event) override
@@ -701,23 +737,3 @@ protected:
         QWidget::mouseReleaseEvent(event);
     }
 
-    void mouseDoubleClickEvent(QMouseEvent *event) override
-    {
-        int hit = hit_stop(event->pos());
-        if (hit >= 0) {
-            set_selected_stop(hit);
-            if (stop_count() > 2) {
-                remove_stop(hit);
-            }
-            event->accept();
-            return;
-        }
-        if (gradient_line_rect().adjusted(-6, -12, 6, 12).contains(event->position())) {
-            const QRectF line = gradient_line_rect();
-            const double pos = std::clamp((double)(event->position().x() - line.left()) / std::max(1.0, (double)line.width()), 0.0, 1.0);
-            add_stop(pos);
-            event->accept();
-            return;
-        }
-        QWidget::mouseDoubleClickEvent(event);
-    }

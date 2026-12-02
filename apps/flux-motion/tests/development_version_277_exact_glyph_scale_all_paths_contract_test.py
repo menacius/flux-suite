@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -6,8 +7,8 @@ def read(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
 
 def test_version_and_cache_revision_are_277():
-    assert 'set(OBS_FXM_DEVELOPMENT_VERSION "277")' in read('CMakeLists.txt')
-    assert '#define FXM_DEVELOPMENT_VERSION "277"' in read('src/core/build-info.h')
+    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read('CMakeLists.txt')).group(1)) >= 277
+    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read('src/core/build-info.h')).group(1)) >= 277
     assert '|gpu-text-pipeline=277' in read('../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc')
 
 def test_gpu_bakes_both_axes_into_vector_coverage_once():

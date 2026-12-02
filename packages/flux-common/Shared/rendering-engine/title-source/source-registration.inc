@@ -175,6 +175,8 @@ static void title_gpu_render_session_prepare_auxiliary_layers(
         } else {
             if (it->second.transform_grid)
                 gs_vertexbuffer_destroy(it->second.transform_grid);
+            release_gpu_extrusion_mesh(it->second.extrusion_mesh,
+                                       it->second.extrusion_mesh_key);
             it = session->layers.erase(it);
         }
     }
@@ -1317,6 +1319,8 @@ static void render_scene_mask_stroke_over_current_target(
         gs_texture_destroy(entry.texture);
     if (entry.transform_grid)
         gs_vertexbuffer_destroy(entry.transform_grid);
+    release_gpu_extrusion_mesh(entry.extrusion_mesh,
+                               entry.extrusion_mesh_key);
 }
 
 struct SceneMaskBoxLayout {
@@ -1546,6 +1550,8 @@ static void destroy_runtime_scene_mask_raster(
         gs_texrender_destroy(runtime.raster.effect_cache);
     if (runtime.raster.transform_grid)
         gs_vertexbuffer_destroy(runtime.raster.transform_grid);
+    release_gpu_extrusion_mesh(runtime.raster.extrusion_mesh,
+                               runtime.raster.extrusion_mesh_key);
     if (runtime.target)
         gs_texrender_destroy(runtime.target);
     runtime.raster.effect_cache = nullptr;

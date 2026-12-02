@@ -31,6 +31,7 @@ namespace {
  * over transition overlays so a transition never makes its host strip hard to
  * trim. */
 constexpr int kLayerTrimHandleVisualWidth = 8;
+constexpr qreal kLayerStripRadius = 4.0;
 constexpr int kLayerTrimHitWidth = 12;
 constexpr int kTransitionDurationHitWidth = 9;
 
@@ -1198,9 +1199,10 @@ void TimelineWidget::select_layer_from_mouse(const std::string &layer_id, Qt::Ke
 
     std::vector<std::string> next_ids;
     if (modifiers & Qt::ShiftModifier) {
-        std::set<std::string> selected;
-        if (modifiers & Qt::ControlModifier)
-            selected.insert(selected_layer_ids_.begin(), selected_layer_ids_.end());
+        /* As on the canvas, a modified click only ever adds to the existing
+         * selection; Shift adds the whole range up to the clicked layer. */
+        std::set<std::string> selected(selected_layer_ids_.begin(),
+                                       selected_layer_ids_.end());
 
         const std::string anchor = selection_anchor_layer_id_.empty()
             ? (selected_layer_ids_.empty() ? layer_id : selected_layer_ids_.back())
@@ -1392,14 +1394,13 @@ void TimelineWidget::paintEvent(QPaintEvent *ev)
     const QColor highlighted_text = pal.color(QPalette::HighlightedText);
     const QColor ruler_bg = window.lightness() < 128 ? window.darker(116) : window.darker(106);
     const QColor property_bg = subtle(window);
-    const QColor selected_row = with_alpha(highlight, window.lightness() < 128 ? 90 : 65);
+    const QColor selected_row = with_alpha(highlight, window.lightness() < 128 ? 60 : 45);
     const QColor tick_major = with_alpha(text, 150);
     const QColor tick_minor = with_alpha(text, 80);
     const QColor label_text = with_alpha(text, 165);
     const QColor playhead_color = TitlePreferences::timeline_color(TitlePreferences::TimelineColorRole::Current);
     const QColor pause_color = TitlePreferences::timeline_color(TitlePreferences::TimelineColorRole::Pause);
     const QColor loop_color = TitlePreferences::timeline_color(TitlePreferences::TimelineColorRole::Loop);
-    const QColor handle_color = with_alpha(text, 150);
 
     auto refresh_audio_waveform_from_store = [&](const std::shared_ptr<Layer> &audio_layer) {
         if (!audio_layer || audio_layer->type != LayerType::Audio || !title_)
@@ -1859,7 +1860,12 @@ void TimelineWidget::paintEvent(QPaintEvent *ev)
                     fxm_background_aware_muted_foreground(bar_col, pal);
                 const QColor strip_waveform_foreground =
                     fxm_background_aware_opposite_foreground(bar_col, pal);
-                p.fillRect(strip_rect, bar_col);
+                QPainterPath strip_shape;
+                strip_shape.addRoundedRect(QRectF(strip_rect),
+                                           kLayerStripRadius, kLayerStripRadius);
+                p.setRenderHint(QPainter::Antialiasing, true);
+                p.fillPath(strip_shape, bar_col);
+                p.setRenderHint(QPainter::Antialiasing, false);
                 if (layer->type == LayerType::Video) {
                     const auto streams = linked_audio_stream_layers(layer->id);
                     if (!streams.empty() && strip_rect.width() > 4) {
@@ -2002,9 +2008,13 @@ void TimelineWidget::paintEvent(QPaintEvent *ev)
                         p.drawLine(lx, strip_rect.bottom(), lx + strip_rect.height(), strip_rect.top());
                     p.restore();
                 }
+                p.setRenderHint(QPainter::Antialiasing, true);
                 p.setBrush(Qt::NoBrush);
-                p.setPen(with_alpha(strip_foreground, 150));
-                p.drawRect(strip_rect);
+                p.setPen(sel ? QPen(highlighted_text, 1.5)
+                             : QPen(with_alpha(strip_foreground, 70), 1.0));
+                p.drawRoundedRect(QRectF(strip_rect).adjusted(0.5, 0.5, -0.5, -0.5),
+                                  kLayerStripRadius, kLayerStripRadius);
+                p.setRenderHint(QPainter::Antialiasing, false);
 
                 /* Draw the normal layer label first so transition strips remain
                  * visually on top, like dedicated Premiere timeline items. */
@@ -2053,7 +2063,9 @@ void TimelineWidget::paintEvent(QPaintEvent *ev)
                         fxm_composite_over(transition_fill, bar_col);
                     const QColor transition_foreground =
                         fxm_background_aware_foreground(transition_background, pal);
-                    p.fillRect(transition_bounds, transition_fill);
+                    QPainterPath transition_shape;
+                    transition_shape.addRect(QRectF(transition_bounds));
+                    p.fillPath(transition_shape.intersected(strip_shape), transition_fill);
                     p.save();
                     p.setClipRect(transition_bounds);
                     p.setPen(QPen(with_alpha(transition_foreground, 45), 1));
@@ -2110,12 +2122,16 @@ void TimelineWidget::paintEvent(QPaintEvent *ev)
                 }
 
                 /* Trim handles for mouse resizing of unlocked layer in/out. */
-                if (!layer->locked) {
-                    p.fillRect(x0, y + 3, kLayerTrimHandleVisualWidth,
-                               rowh - 6, handle_color);
-                    p.fillRect(x1 - kLayerTrimHandleVisualWidth, y + 3,
-                               kLayerTrimHandleVisualWidth, rowh - 6,
-                               handle_color);
+                if (!layer->locked &&
+                    strip_rect.width() > 2 * kLayerTrimHandleVisualWidth) {
+                    /* A short grip reads as "draggable edge" without turning
+                     * every clip end into a solid block. */
+                    const QColor grip = with_alpha(strip_foreground, sel ? 230 : 140);
+                    const int grip_h = std::max(6, rowh - 16);
+                    const int grip_y = y + (rowh - grip_h) / 2;
+                    const int inset = kLayerTrimHandleVisualWidth / 2 - 1;
+                    p.fillRect(x0 + inset, grip_y, 2, grip_h, grip);
+                    p.fillRect(x1 - inset - 2, grip_y, 2, grip_h, grip);
                 }
 
             } else {
@@ -2251,8 +2267,12 @@ void TimelineWidget::paintEvent(QPaintEvent *ev)
     QString tc = format_timecode(playhead_);
     QRect tc_rect(phx + 8, 2, 96, 18);
     if (tc_rect.right() > W) tc_rect.moveRight(phx - 8);
-    p.fillRect(tc_rect, highlight);
-    p.setPen(highlighted_text);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+    p.setBrush(playhead_color);
+    p.drawRoundedRect(tc_rect, 4, 4);
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setPen(fxm_background_aware_foreground(playhead_color, pal));
     p.drawText(tc_rect.adjusted(4, 0, -4, 0), Qt::AlignVCenter, tc);
 
     if (drag_mode_ == DragMode::Marquee && marquee_moved_) {
@@ -3100,10 +3120,14 @@ void TimelineWidget::mousePressEvent(QMouseEvent *ev)
     drag_start_out_ = 0.0;
     dragged_keyframes_.clear();
     dragged_layer_strips_.clear();
+    strip_drag_moved_ = false;
     marquee_moved_ = false;
 
     if (graph_editor_enabled_ && graph_mouse_press(ev))
         return;
+
+    const bool extend_selection =
+        ev->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier);
 
     /* Outer strip trims have priority over transition overlays.  Without this
      * early hit-test, an in/out transition consumes the same pixels as the
@@ -3150,7 +3174,8 @@ void TimelineWidget::mousePressEvent(QMouseEvent *ev)
             if (std::min(in_distance, out_distance) <= kLayerTrimHitWidth) {
                 select_layer_from_mouse(layer->id, ev->modifiers());
                 clear_transition_selection();
-                if (!layer->locked) {
+                /* A Ctrl+click that deselected the layer must not drag it. */
+                if (!layer->locked && is_layer_selected(layer->id)) {
                     const DragMode trim_mode = in_distance <= out_distance
                         ? DragMode::TrimIn : DragMode::TrimOut;
                     begin_layer_strip_drag(layer->id, trim_mode,
@@ -3248,14 +3273,17 @@ void TimelineWidget::mousePressEvent(QMouseEvent *ev)
             ev->accept();
             return;
         }
-        if (hit_layer && title_->find_layer(hit_owner_id))
-            select_layer_from_mouse(hit_owner_id, ev->modifiers());
-        const bool shift = ev->modifiers() & Qt::ShiftModifier;
+        if (hit_layer && title_->find_layer(hit_owner_id)) {
+            if (!extend_selection)
+                select_layer_from_mouse(hit_owner_id, ev->modifiers());
+            else if (!is_layer_selected(hit_owner_id))
+                select_layer_from_mouse(hit_owner_id, Qt::ControlModifier);
+        }
         const auto rows = timeline_rows(title_);
         const int graph_channel = hit_row >= 0 && hit_row < (int)rows.size() &&
                 rows[hit_row].is_property_channel
             ? static_cast<int>(graph_mode_for_component(rows[hit_row].property_channel)) : 3;
-        if (shift) {
+        if (extend_selection) {
             select_keyframe(hit_owner_id, hit_prop.name(), hit_idx, true, true);
             set_graph_channel_mode(graph_channel);
             ev->accept();
@@ -3321,6 +3349,10 @@ void TimelineWidget::mousePressEvent(QMouseEvent *ev)
         if (hit_strip) {
             clear_transition_selection();
             select_layer_from_mouse(layer->id, ev->modifiers());
+            if (!is_layer_selected(layer->id)) {
+                ev->accept();
+                return;
+            }
         }
         if (std::abs(ev->pos().x() - x0) <= kLayerTrimHitWidth) {
             begin_layer_strip_drag(layer->id, DragMode::TrimIn, x_to_time(ev->pos().x()));
@@ -3346,14 +3378,14 @@ void TimelineWidget::mousePressEvent(QMouseEvent *ev)
         clear_transition_selection();
         const bool property_row = row >= 0 && row < (int)rows.size() &&
                                   rows[row].is_property;
-        if (!property_row && !selected_layer_ids_.empty()) {
+        if (!property_row && !extend_selection && !selected_layer_ids_.empty()) {
             set_selected_layers({});
             emit layers_selected({});
         }
         drag_mode_ = DragMode::Marquee;
         marquee_start_ = ev->pos();
         marquee_current_ = ev->pos();
-        marquee_additive_ = ev->modifiers() & Qt::ShiftModifier;
+        marquee_additive_ = extend_selection;
         marquee_moved_ = false;
         if (!marquee_additive_)
             selected_keyframes_.clear();
@@ -3363,9 +3395,25 @@ void TimelineWidget::mousePressEvent(QMouseEvent *ev)
     }
 
     clear_transition_selection();
-    set_selected_layers({});
-    emit layers_selected({});
+    /* Right-clicks and modified clicks never clear the selection. */
+    if (ev->button() == Qt::LeftButton && !extend_selection) {
+        set_selected_layers({});
+        emit layers_selected({});
+    }
     ev->accept();
+}
+
+bool TimelineWidget::dragged_strips_differ() const
+{
+    if (!title_)
+        return false;
+    return std::any_of(
+        dragged_layer_strips_.begin(), dragged_layer_strips_.end(),
+        [this](const DraggedLayerStrip &dragged) {
+            const auto layer = title_->find_layer(dragged.layer_id);
+            return layer && (std::abs(layer->in_time - dragged.start_in) > 1e-9 ||
+                             std::abs(layer->out_time - dragged.start_out) > 1e-9);
+        });
 }
 
 void TimelineWidget::mouseMoveEvent(QMouseEvent *ev)
@@ -3553,6 +3601,7 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent *ev)
             }
         }
         update();
+        strip_drag_moved_ = strip_drag_moved_ || dragged_strips_differ();
         emit layer_timing_changed(false);
         return;
     }
@@ -3593,6 +3642,7 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent *ev)
             layer->out_time = std::min(title_->duration, new_in + duration);
         }
         update();
+        strip_drag_moved_ = strip_drag_moved_ || dragged_strips_differ();
         emit layer_timing_changed(false);
         return;
     }
@@ -3728,9 +3778,13 @@ void TimelineWidget::mouseReleaseEvent(QMouseEvent *ev)
     }
 
     const bool transition_changed = drag_mode_ == DragMode::TransitionDuration;
-    const bool strip_timing_changed = drag_mode_ == DragMode::TrimIn ||
-                                      drag_mode_ == DragMode::TrimOut ||
-                                      drag_mode_ == DragMode::Layer;
+    const bool strip_drag = drag_mode_ == DragMode::TrimIn ||
+                            drag_mode_ == DragMode::TrimOut ||
+                            drag_mode_ == DragMode::Layer;
+    /* A plain click must not create an undo step or rebuild the layer list. */
+    const bool strip_timing_changed = strip_drag && strip_drag_moved_;
+    if (strip_drag && !strip_drag_moved_)
+        changed = false;
     const bool audio_fade_changed = drag_mode_ == DragMode::AudioFadeIn || drag_mode_ == DragMode::AudioFadeOut;
     if (strip_timing_changed) {
         for (const auto &dragged : dragged_layer_strips_) {

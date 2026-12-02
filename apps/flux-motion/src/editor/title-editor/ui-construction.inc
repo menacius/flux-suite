@@ -377,9 +377,13 @@ QWidget *TitleEditor::create_styles_panel()
 QWidget *TitleEditor::create_color_swatches_panel()
 {
     auto *panel = new QWidget(this);
-    auto *layout = new QVBoxLayout(panel);
+    auto *outer = new QVBoxLayout(panel);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    auto *layout = new QVBoxLayout;
     layout->setContentsMargins(8, 8, 8, 8);
     layout->setSpacing(8);
+    outer->addLayout(layout, 1);
 
     auto *recent_label = new QLabel(fxm_tr("OBSTitles.RecentColors"), panel);
     QFont section_font = recent_label->font();
@@ -446,28 +450,9 @@ QWidget *TitleEditor::create_color_swatches_panel()
     library_label->setFont(section_font);
     layout->addWidget(library_label);
 
-    auto *library_toolbar = new QWidget(panel);
-    auto *library_toolbar_layout = new QHBoxLayout(library_toolbar);
-    library_toolbar_layout->setContentsMargins(0, 0, 0, 0);
-    library_toolbar_layout->setSpacing(4);
-    color_library_combo_ = new QComboBox(library_toolbar);
+    color_library_combo_ = new QComboBox(panel);
     color_library_combo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    color_library_add_button_ = new QToolButton(library_toolbar);
-    color_library_add_button_->setIcon(obs_icon("add.svg"));
-    color_library_add_button_->setToolTip(fxm_tr("OBSTitles.New"));
-    color_library_rename_button_ = new QToolButton(library_toolbar);
-    color_library_rename_button_->setIcon(obs_icon("settings.svg"));
-    color_library_rename_button_->setToolTip(fxm_tr("OBSTitles.Rename"));
-    color_library_delete_button_ = new QToolButton(library_toolbar);
-    color_library_delete_button_->setIcon(obs_icon("delete.svg"));
-    color_library_delete_button_->setToolTip(fxm_tr("OBSTitles.Delete"));
-    for (auto *button : {color_library_add_button_, color_library_rename_button_, color_library_delete_button_})
-        button->setFixedSize(26, 24);
-    library_toolbar_layout->addWidget(color_library_combo_, 1);
-    library_toolbar_layout->addWidget(color_library_add_button_);
-    library_toolbar_layout->addWidget(color_library_rename_button_);
-    library_toolbar_layout->addWidget(color_library_delete_button_);
-    layout->addWidget(library_toolbar);
+    layout->addWidget(color_library_combo_);
 
     auto *library_scroll = new QScrollArea(panel);
     library_scroll->setWidgetResizable(true);
@@ -477,6 +462,15 @@ QWidget *TitleEditor::create_color_swatches_panel()
     color_library_swatches_grid_ = static_cast<ResponsiveSwatchGrid *>(color_library_swatch_widget_);
     library_scroll->setWidget(color_library_swatch_widget_);
     layout->addWidget(library_scroll, 1);
+
+    auto *library_bar = fxm::ui::make_dock_bar(panel);
+    color_library_add_button_ = fxm::ui::add_dock_bar_button(
+        library_bar, "add.svg", fxm_tr("OBSTitles.New"));
+    color_library_rename_button_ = fxm::ui::add_dock_bar_button(
+        library_bar, "rename.svg", fxm_tr("OBSTitles.Rename"));
+    color_library_delete_button_ = fxm::ui::add_dock_bar_button(
+        library_bar, "delete.svg", fxm_tr("OBSTitles.Delete"));
+    outer->addWidget(library_bar);
 
     connect(color_library_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
         if (index < 0 || index >= (int)color_libraries_.size())

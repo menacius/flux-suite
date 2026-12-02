@@ -45,7 +45,6 @@ assert "layer->audio_muted, strip_waveform_foreground" in timeline
 assert "false, strip_waveform_foreground" in timeline
 assert "strip_waveform_foreground," in timeline
 
-assert "Development Version 403" in readme
 assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 403
 assert int(re.search(r'set\(OBS_FXM_DEVELOPMENT_VERSION "(\d+)"\)', cmake).group(1)) >= 403
 

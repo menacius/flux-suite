@@ -42,7 +42,7 @@ for token in (
     "faceProjection.xy /",
     "max(faceProjection.z, 0.000001)",
     'fxm_effect_param(\n        session->shadow_effect, "pointShadowFace")',
-    "gs_effect_set_int(point_face_param, static_cast<int>(face));",
+    "caster_face = static_cast<int>(face);",
 ):
     assert token in shader or token in lifecycle
 assert (

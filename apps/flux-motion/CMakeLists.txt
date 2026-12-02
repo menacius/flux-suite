@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(flux-motion VERSION 0.8.21)
+project(flux-motion VERSION 0.8.30)
 
 # Resolve shared packages and host adapters from the monorepo. Cache entries
 # keep embedded/non-standard checkouts possible.
@@ -39,7 +39,7 @@ flux_extract_semver("${FLUX_MOTION_OBS_VERSION_LABEL}"
 # Manually assigned development delivery identifier. Update this once for each
 # package handed to the user. It is intentionally source-controlled and does
 # not change when the same checkout is rebuilt.
-set(OBS_FXM_DEVELOPMENT_VERSION "430")
+set(OBS_FXM_DEVELOPMENT_VERSION "431")
 
 # ── C++ standard ────────────────────────────────────────────────────
 set(CMAKE_CXX_STANDARD 17)
@@ -589,11 +589,15 @@ set(OBS_FXM_TEXT_HEADERS
 
 set(OBS_FXM_RENDERING_SOURCES
     src/rendering/chart-renderer.cpp
+    src/rendering/environment-map.cpp
+    src/rendering/extrusion-mesh.cpp
     src/rendering/layer-transform-3d.cpp
     src/rendering/title-gpu-text-sdf.cpp
 )
 set(OBS_FXM_RENDERING_HEADERS
     src/rendering/chart-renderer.h
+    src/rendering/environment-map.h
+    src/rendering/extrusion-mesh.h
     src/rendering/layer-transform-3d.h
     src/rendering/title-gpu-text-sdf.h
 )
@@ -626,6 +630,10 @@ set(OBS_FXM_CANVAS_HEADERS
 set(OBS_FXM_EDITOR_MODULE_HEADERS
     Editor/asset-library.h
     Editor/editor-theme.h
+    Editor/fxm-dock-chrome.h
+    Editor/fxm-canvas-background.h
+    Editor/fxm-color-picker.h
+    Editor/fxm-dock-bar.h
     Editor/editor-tool-icons.h
     Editor/external-data-settings-dialog.h
     Editor/external-data-binding-dialog.h
@@ -684,6 +692,7 @@ set(OBS_FXM_OBS_DOCK_HEADERS
     Editor/fxm-modern-controls.h
     Editor/hold-menu-tool-button.h
     Editor/long-press-tool-button.h
+    Editor/obs-dock-style.h
     Editor/timecode-spinbox.h
     Editor/title-assets.h
     src/editor/title-dock.h
@@ -1699,6 +1708,9 @@ if(OBS_FXM_BUILD_TESTS)
       src/text/title-rich-text.cpp)
   target_include_directories(rich_text_model_test PRIVATE Core ${FLUX_SUITE_COMMON_DIR}/Shared src src/core src/layers src/effects src/timeline src/text)
   target_compile_definitions(rich_text_model_test PRIVATE OBS_FXM_RICH_TEXT_STANDALONE_TEST)
+  target_compile_options(rich_text_model_test PRIVATE
+      $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+  target_link_libraries(rich_text_model_test PRIVATE nlohmann_json::nlohmann_json)
   add_test(NAME rich_text_model_test COMMAND rich_text_model_test)
 
   add_executable(text_layout_contract_test
@@ -1761,7 +1773,9 @@ if(OBS_FXM_BUILD_TESTS)
   target_include_directories(text_animator_system_test PRIVATE
       Core ${FLUX_SUITE_COMMON_DIR}/Shared src src/timeline src/text src/transitions)
   target_compile_options(text_animator_system_test PRIVATE
-      $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+      $<$<CXX_COMPILER_ID:MSVC>:/utf-8>
+      $<$<CXX_COMPILER_ID:MSVC>:/UNDEBUG>
+      $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-UNDEBUG>)
   add_test(NAME text_animator_system_test COMMAND text_animator_system_test)
 
   add_executable(text_animator_preset_io_test
@@ -2316,7 +2330,7 @@ if(OBS_FXM_BUILD_TESTS)
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt${QT_VERSION_MAJOR}::Core>")
   endif()
   add_executable(live_text_cue_field_ui_test tests/live_text_cue_field_ui_test.cpp)
-  target_include_directories(live_text_cue_field_ui_test PRIVATE Editor)
+  target_include_directories(live_text_cue_field_ui_test PRIVATE Editor src/core)
   target_link_libraries(live_text_cue_field_ui_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
   add_test(NAME live_text_cue_field_ui_test COMMAND live_text_cue_field_ui_test)
   set_tests_properties(live_text_cue_field_ui_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal")
@@ -2351,6 +2365,7 @@ if(OBS_FXM_BUILD_TESTS)
   endif()
   if(WIN32)
     add_executable(source_frame_reuse_integration_test tests/source_frame_reuse_integration_test.cpp)
+    target_include_directories(source_frame_reuse_integration_test PRIVATE src/text)
     target_link_libraries(source_frame_reuse_integration_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets OBS::libobs)
     add_dependencies(source_frame_reuse_integration_test flux-motion-obs-plugin)
     add_test(NAME source_frame_reuse_integration_test
@@ -2358,7 +2373,7 @@ if(OBS_FXM_BUILD_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/data" "$ENV{ProgramFiles}/obs-studio")
     set_tests_properties(source_frame_reuse_integration_test PROPERTIES
         SKIP_RETURN_CODE 77 TIMEOUT 90
-        ENVIRONMENT "QT_QPA_PLATFORM=minimal;QT_PLUGIN_PATH=${fxm_test_qt_plugins}"
+        ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_PLUGIN_PATH=${fxm_test_qt_plugins}"
         ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:$<TARGET_FILE_DIR:flux-motion-obs-plugin>;PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt${QT_VERSION_MAJOR}::Core>;PATH=path_list_prepend:$ENV{ProgramFiles}/obs-studio/bin/64bit")
   endif()

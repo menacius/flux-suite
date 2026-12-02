@@ -1403,6 +1403,7 @@ void CanvasPreview::set_playback_active(bool active)
 void CanvasPreview::reset_live_playback_fps_measurement()
 {
     live_fps_frame_count_ = 0;
+    live_present_times_ns_.clear();
     measured_live_fps_ = 0.0;
     render_cost_accumulator_ns_ = 0;
     render_cost_sample_count_ = 0;
@@ -1423,6 +1424,13 @@ void CanvasPreview::reset_live_playback_fps_measurement()
 void CanvasPreview::record_live_playback_present()
 {
     ++live_fps_frame_count_;
+    if (!live_fps_clock_.isValid())
+        live_fps_clock_.start();
+    const qint64 now = live_fps_clock_.nsecsElapsed();
+    live_present_times_ns_.push_back(now);
+    while (live_present_times_ns_.size() > 2 &&
+           now - live_present_times_ns_.front() > 1000000000LL)
+        live_present_times_ns_.pop_front();
 }
 
 void CanvasPreview::record_frame_pipeline_sample(
@@ -1566,9 +1574,21 @@ CanvasPreview::DiagnosticsSample CanvasPreview::take_diagnostics_sample()
     sample.requested_height = diagnostics_requested_height_;
     sample.render_target_width = diagnostics_render_target_width_;
     sample.render_target_height = diagnostics_render_target_height_;
-    sample.playback_fps = transport_playback_active_
-        ? 1000.0 * double(live_fps_frame_count_) / double(sample.elapsed_ms)
-        : 0.0;
+    /* Frames per second over the last second of presents. Counting frames
+     * in each 250 ms sample swung the readout by a whole frame (about 4 fps
+     * at 25 fps) depending on where the sample boundary fell. */
+    sample.playback_fps = 0.0;
+    if (transport_playback_active_ && live_present_times_ns_.size() >= 2) {
+        /* A stall (no present for 250 ms) counts as elapsed time, so the
+         * readout drops instead of holding the last steady value. */
+        const qint64 now = live_fps_clock_.nsecsElapsed();
+        const qint64 end = now - live_present_times_ns_.back() > 250000000LL
+            ? now : live_present_times_ns_.back();
+        const qint64 span = end - live_present_times_ns_.front();
+        if (span > 0)
+            sample.playback_fps = 1.0e9 *
+                double(live_present_times_ns_.size() - 1) / double(span);
+    }
 
     average_render_cost_ms_ = sample.average_render_ms;
     measured_live_fps_ = sample.playback_fps;

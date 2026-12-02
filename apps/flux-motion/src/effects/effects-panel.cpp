@@ -1,4 +1,5 @@
 #include "title-editor-internal.h"
+#include "fxm-dock-bar.h"
 #include "fxm-modern-controls.h"
 #include "effect-preset-catalog.h"
 #include "effect-animation-utils.h"
@@ -79,6 +80,10 @@ static QString fxm_effects_panel_style()
         "QToolButton:hover{background:@hover@;border-color:@mid@;}"
         "QToolButton:pressed{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
         "QToolButton:checked{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
+        /* The footer keeps the flat look shared by every dock button bar. */
+        "QToolBar#FluxMotionDockToolbar QToolButton{background:transparent;border:1px solid transparent;border-radius:4px;padding:3px;max-height:26px;}"
+        "QToolBar#FluxMotionDockToolbar QToolButton:hover{background:@hover@;border-color:@mid@;}"
+        "QToolBar#FluxMotionDockToolbar QToolButton:checked{background:@highlight@;border-color:@highlight@;}"
         "QScrollArea{background:@window@;border:none;}"
         "QWidget#FluxMotionEffectsSettingsContainer{background:@window@;}"
         "QMenu{color:@windowText@;background:@window@;border:1px solid @mid@;}"
@@ -417,36 +422,27 @@ EffectsPanel::EffectsPanel(QWidget *parent) : QWidget(parent)
     setStyleSheet(fxm_effects_panel_style());
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(3, 3, 3, 3);
-    layout->setSpacing(6);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
 
-    auto *button_bar = new QWidget(this);
-    button_bar->setObjectName(QStringLiteral("FluxMotionEffectsButtonBar"));
-    auto *button_layout = new QHBoxLayout(button_bar);
-    button_layout->setContentsMargins(6, 4, 6, 4);
-    button_layout->setSpacing(4);
-
-    auto add_button = [button_bar, button_layout](const char *icon, const QString &tip) {
-        auto *button = new QToolButton(button_bar);
-        button->setIcon(obs_icon(icon));
-        button->setIconSize(QSize(16, 16));
-        button->setToolTip(tip);
-        button->setAutoRaise(true);
-        button_layout->addWidget(button);
-        return button;
-    };
-
-    auto *btn_add = add_button("add.svg", fxm_tr("OBSTitles.AddEffect"));
+    auto *button_bar = fxm::ui::make_dock_bar(this);
+    auto *btn_add = fxm::ui::add_dock_bar_button(
+        button_bar, "add.svg", fxm_tr("OBSTitles.AddEffect"));
+    btn_respect_masks_ = fxm::ui::add_dock_bar_button(
+        button_bar, "timeline-mask.svg",
+        fxm_tr("OBSTitles.ApplyEffectStackAfterMask"));
+    btn_respect_masks_->setCheckable(true);
+    btn_respect_masks_->setToolTip(fxm_tr("OBSTitles.ApplyEffectStackAfterMaskTooltip"));
     btn_stack_enabled_ = new FxmSwitch(tr("Effect Stack"), button_bar);
     btn_stack_enabled_->setToolTip(tr("Enable or disable the complete effect stack"));
     btn_stack_enabled_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     btn_stack_enabled_->setChecked(true);
-    button_layout->addWidget(btn_stack_enabled_);
-    btn_respect_masks_ = add_button("timeline-mask.svg", fxm_tr("OBSTitles.ApplyEffectStackAfterMask"));
-    btn_respect_masks_->setCheckable(true);
-    btn_respect_masks_->setToolTip(fxm_tr("OBSTitles.ApplyEffectStackAfterMaskTooltip"));
-    btn_stack_menu_ = add_button("settings.svg", tr("Effect stack actions"));
-    button_layout->addStretch(1);
+    button_bar->addWidget(btn_stack_enabled_);
+    fxm::ui::add_dock_bar_stretch(button_bar);
+    btn_stack_menu_ = fxm::ui::add_dock_bar_button(
+        button_bar, "settings.svg", tr("Effect stack actions"));
+    /* A narrow dock must not push the options button into an overflow menu. */
+    button_bar->setMinimumWidth(button_bar->sizeHint().width());
 
     auto *settings_scroll = new QScrollArea(this);
     settings_scroll->setWidgetResizable(true);
@@ -4326,7 +4322,7 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
         paste->setEnabled(QApplication::clipboard()->mimeData()->hasFormat(
             QString::fromUtf8(kEffectStackMimeType)));
         QAction *replace = menu.addAction(tr("Replace effect…"));
-        QAction *reset = menu.addAction(panel->style()->standardIcon(QStyle::SP_BrowserReload), tr("Defaults"));
+        QAction *reset = menu.addAction(fxm_icon("reset.svg"), tr("Defaults"));
         menu.addSeparator();
         QAction *duplicate = menu.addAction(obs_icon("duplicate.svg"),
                                              fxm_tr("OBSTitles.DuplicateEffect"));

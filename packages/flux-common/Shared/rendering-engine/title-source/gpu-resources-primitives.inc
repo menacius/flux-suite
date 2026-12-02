@@ -539,6 +539,7 @@ struct MotionBaseRaster {
     double logical_height = 0.0;
     QRectF layer_box_rect;
     QRectF image_clip_rect;
+    std::shared_ptr<const SolidTextOutline> solid_text;
     bool video_frame = false;
     bool video_exact_frame = true;
     qint64 video_frame_number = -1;

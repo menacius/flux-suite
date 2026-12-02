@@ -34,9 +34,9 @@ assert contract in manifest["areas"]["rendering_2d_3d"]["python"]
 for token in (
     "float physicalSearchAngular = sourceRadius /",
     "max(receiverDistance, 0.0001);",
-    "faceTexel, 0.12);",
-    "for (int sampleIndex = 0; sampleIndex < 8; ++sampleIndex)",
-    "if (blockerCount < 0.5)\n        return 1.0;",
+    "minimumAngular, max(minimumAngular, 0.18));",
+    "for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex)",
+    "if (blockers.y <= 0.0001)\n            return 1.0;",
 ):
     assert token in shader
 point_filter = shader[
@@ -44,32 +44,24 @@ point_filter = shader[
     shader.index("float shadow_visibility(")
 ]
 assert "receiverDistance * safeNear" not in point_filter
-assert "faceTexel, 0.55" not in point_filter
 
-# A compact contact kernel is blended into the wider depth-derived Poisson
-# kernel. This preserves a coherent umbra while Source Size and true
-# caster/receiver separation progressively broaden the penumbra.
+# One filter whose tap count and comparison footprint follow the penumbra.
 for token in (
-    "float coreAngular = min(filterAngular,",
-    "float coreOccluded = 0.0;",
-    "float wideOccluded = 0.0;",
-    "float physicalPenumbraAngular = sourceRadius *",
-    "float penumbraMix = clamp(physicalPenumbraAngular /",
+    "physicalPenumbraAngular = sourceRadius *",
+    "int tapCount = shadow_tap_count(radiusTexels);",
+    "shadow_lattice_step(radiusTexels, tapCount)",
+    "searchCoverage = saturate(blockers.y * 4.0);",
 ):
     assert token in point_filter
-assert (
-    "float shadow = lerp(coreShadow, wideShadow, penumbraMix);" in point_filter
-    or "float shadow = max(lerp(coreShadow, wideShadow, penumbraMix)," in point_filter
-)
 
-# The sample pattern has one fixed rotation per light. Per-pixel world hashes
-# caused the reported grain/crawling artifacts.
-rotation = shader[
-    shader.index("float2 shadow_sample_rotation("):
-    shader.index("float shadow_linear_depth(")
+# The sample disk is fixed. Per-pixel world hashes caused the reported
+# grain/crawling artifacts.
+disk = shader[
+    shader.index("float2 shadow_disk_offset("):
+    shader.index("int shadow_tap_count(")
 ]
-assert "0.61803398875" in rotation
-assert "sin(dot(worldPosition" not in rotation
+assert "2.39996323" in disk
+assert "worldPosition" not in disk
 
 # Keep the complete runtime-proven six-face writer/receiver projection and the
 # real-time overlay scheduling fix from Development Version 382.

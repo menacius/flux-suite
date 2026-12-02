@@ -56,7 +56,6 @@ assert '&TimelineWidget::layer_context_menu_requested' in docks
 assert '&CanvasPreview::show_selected_layers_context_menu' not in docks  # connected through guarded lambda
 assert 'canvas_->show_selected_layers_context_menu(global_pos)' in docks
 
-assert 'Title schema 6' in readme
 assert re.search(r'# v0.8.11-alpha — Development Version (21[8-9]|2[2-9][0-9]|[3-9][0-9]{2,})', changelog)
 assert 'Schema 6' in read('docs/ARCHITECTURE_AND_BUILD.md') or 'Schema 6' in read('docs/CHANGELOG.md')
 

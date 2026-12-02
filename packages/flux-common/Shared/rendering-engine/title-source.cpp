@@ -12,6 +12,7 @@
  */
 
 #include "cache-manager.h"
+#include "greek-caps.h"
 #include "asset-path-provider.h"
 #include "cache-frame-payload.h"
 #include "cache-tile-payload.h"
@@ -35,6 +36,8 @@
 #include "motion-blur-sampling.h"
 #include "title-gpu-text-renderer.h"
 #include "layer-transform-3d.h"
+#include "extrusion-mesh.h"
+#include "environment-map.h"
 #include "chart-renderer.h"
 #include "chart-data.h"
 #include "title-preferences.h"
@@ -55,9 +58,13 @@
 #include <graphics/vec4.h>
 #include <graphics/matrix4.h>
 #include <util/threading.h>
+#include <util/profiler.hpp>
 
 #include <cairo/cairo.h>
 #include <pango/pangocairo.h>
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
 #include <QSize>
@@ -69,6 +76,7 @@
 #include <QPainter>
 #include <QBrush>
 #include <QPainterPath>
+#include <QPainterPathStroker>
 #include <QtGlobal>
 #include <QFont>
 #include <QRawFont>

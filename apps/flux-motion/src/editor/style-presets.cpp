@@ -1,6 +1,10 @@
 #include "style-presets.h"
+#include "text/greek-caps.h"
+#include "fxm-canvas-background.h"
+#include "fxm-dock-bar.h"
 #include "properties-panel.h"
 #include "title-localization.h"
+#include "title-assets.h"
 #include "title-serialization-schema.h"
 #include "style-preset-runtime.h"
 
@@ -27,6 +31,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QUuid>
+#include <QRegularExpression>
 #include <QMessageBox>
 #include <QPointer>
 #include <QSaveFile>
@@ -573,7 +578,8 @@ protected:
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.fillRect(rect(), palette().color(QPalette::Base));
+        fxm::ui::paint_canvas_background(
+            painter, rect(), fxm::ui::saved_canvas_background(), 12);
         const QRectF frame = QRectF(rect()).adjusted(10, 10, -10, -10);
         painter.setPen(palette().color(QPalette::Mid));
         painter.setBrush(Qt::NoBrush);
@@ -582,7 +588,7 @@ protected:
 
         QString text = sample_;
         if (layer_->text_style == 1)
-            text = text.toUpper();
+            text = fxm::text::greek_caps_upper(text, QLocale(QLocale::Greek, QLocale::Greece));
 
         QFont font(QString::fromStdString(layer_->font_family));
         if (!layer_->font_style.empty())
@@ -1415,9 +1421,13 @@ QPixmap StylePresetLibrary::thumbnail(const StylePreset &preset, const QSize &si
     } else {
         Layer preview_layer;
         applyTextPreset(preset, preview_layer);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(35, 35, 35));
-        p.drawRoundedRect(r, 5, 5);
+        QPainterPath background_clip;
+        background_clip.addRoundedRect(r, 5, 5);
+        p.save();
+        p.setClipPath(background_clip);
+        fxm::ui::paint_canvas_background(
+            p, r, fxm::ui::saved_canvas_background(), 8);
+        p.restore();
 
         QFont font(QString::fromStdString(preview_layer.font_family));
         if (!preview_layer.font_style.empty())
@@ -1529,9 +1539,13 @@ void StylePresetLibrary::ensureDefaults()
 StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
     : QWidget(parent), kind_(kind)
 {
-    auto *layout = new QVBoxLayout(this);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    auto *layout = new QVBoxLayout;
     layout->setContentsMargins(8, 8, 8, 8);
     layout->setSpacing(6);
+    outer->addLayout(layout, 1);
 
     auto *top = new QHBoxLayout;
     search_ = new QLineEdit(this);
@@ -1554,24 +1568,29 @@ StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
     layout->addWidget(list_, 1);
 
-    auto *buttons = new QHBoxLayout;
-    add_button_ = new QToolButton(this); add_button_->setText(QStringLiteral("+"));
-    add_button_->setToolTip(kind_ == StylePresetKind::Gradient
-                                ? fxm_tr("OBSTitles.SaveGradientPreset")
-                                : fxm_tr("OBSTitles.SaveStylePreset"));
-    apply_button_ = new QToolButton(this); apply_button_->setText(QStringLiteral("✓")); apply_button_->setToolTip(fxm_tr("OBSTitles.ApplyStylePreset"));
-    edit_button_ = new QToolButton(this); edit_button_->setText(QStringLiteral("Edit")); edit_button_->setToolTip(QStringLiteral("Edit text style properties"));
-    delete_button_ = new QToolButton(this); delete_button_->setText(QStringLiteral("−")); delete_button_->setToolTip(fxm_tr("OBSTitles.DeleteStylePreset"));
-    import_button_ = new QToolButton(this); import_button_->setText(QStringLiteral("Import")); import_button_->setToolTip(fxm_tr("OBSTitles.ImportStylePresets"));
-    export_button_ = new QToolButton(this); export_button_->setText(QStringLiteral("Export")); export_button_->setToolTip(fxm_tr("OBSTitles.ExportStylePresets"));
-    buttons->addWidget(add_button_);
-    buttons->addWidget(apply_button_);
-    buttons->addWidget(edit_button_);
-    buttons->addWidget(delete_button_);
-    buttons->addStretch(1);
-    buttons->addWidget(import_button_);
-    buttons->addWidget(export_button_);
-    layout->addLayout(buttons);
+    auto *bar = fxm::ui::make_dock_bar(this);
+    add_button_ = fxm::ui::add_dock_bar_button(
+        bar, "add.svg", kind_ == StylePresetKind::Gradient
+                            ? fxm_tr("OBSTitles.SaveGradientPreset")
+                            : fxm_tr("OBSTitles.SaveStylePreset"));
+    clone_button_ = fxm::ui::add_dock_bar_button(
+        bar, "duplicate.svg", kind_ == StylePresetKind::Gradient
+                                  ? QStringLiteral("Duplicate gradient")
+                                  : QStringLiteral("Duplicate text style"));
+    edit_button_ = fxm::ui::add_dock_bar_button(
+        bar, "edit.svg", QStringLiteral("Edit text style properties"));
+    delete_button_ = fxm::ui::add_dock_bar_button(
+        bar, "delete.svg", fxm_tr("OBSTitles.DeleteStylePreset"));
+    fxm::ui::add_dock_bar_stretch(bar);
+    import_button_ = fxm::ui::add_dock_bar_button(
+        bar, "import.svg", fxm_tr("OBSTitles.ImportStylePresets"));
+    export_button_ = fxm::ui::add_dock_bar_button(
+        bar, "export.svg", fxm_tr("OBSTitles.ExportStylePresets"));
+    apply_button_ = fxm::ui::add_dock_bar_button(
+        bar, "apply.svg", fxm_tr("OBSTitles.ApplyStylePreset"));
+    outer->addWidget(bar);
+    for (QToolButton *button : {clone_button_, edit_button_, delete_button_, apply_button_})
+        button->setEnabled(false);
 
     connect(search_, &QLineEdit::textChanged, this, &StylePresetPanel::refreshList);
     connect(category_filter_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &StylePresetPanel::refreshList);
@@ -1579,8 +1598,11 @@ StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
         connect(list_, &QListWidget::itemClicked, this, [this](QListWidgetItem *) {
             applySelectedPreset();
         });
-        apply_button_->hide();
-        edit_button_->hide();
+        for (QToolButton *unused : {apply_button_, edit_button_}) {
+            for (QAction *action : bar->actions())
+                if (bar->widgetForAction(action) == unused)
+                    action->setVisible(false);
+        }
     } else {
         connect(list_, &QListWidget::itemDoubleClicked, this, [this]() {
             applySelectedPreset();
@@ -1593,6 +1615,7 @@ StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
                 delete_button_->setEnabled(user_preset);
                 edit_button_->setEnabled(preset && kind_ == StylePresetKind::Text);
                 apply_button_->setEnabled(preset != nullptr);
+                clone_button_->setEnabled(preset != nullptr);
             });
     connect(list_, &QListWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         auto *item = list_->itemAt(pos);
@@ -1605,18 +1628,20 @@ StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
         QMenu menu(list_);
         QAction *edit_action = kind_ == StylePresetKind::Text
             ? menu.addAction(QStringLiteral("Edit")) : nullptr;
+        QAction *clone_action = menu.addAction(QStringLiteral("Duplicate"));
         QAction *remove_action = StylePresetLibrary::isBuiltIn(*preset)
             ? nullptr : menu.addAction(fxm_tr("OBSTitles.DeleteStylePreset"));
-        if (!edit_action && !remove_action)
-            return;
         QAction *chosen = menu.exec(list_->viewport()->mapToGlobal(pos));
         if (chosen == edit_action)
             editSelectedPreset();
+        else if (chosen == clone_action)
+            cloneSelectedPreset();
         else if (chosen == remove_action)
             deleteSelectedPreset();
     });
     connect(add_button_, &QToolButton::clicked, this, &StylePresetPanel::addCurrentAsPreset);
     connect(apply_button_, &QToolButton::clicked, this, &StylePresetPanel::applySelectedPreset);
+    connect(clone_button_, &QToolButton::clicked, this, &StylePresetPanel::cloneSelectedPreset);
     connect(edit_button_, &QToolButton::clicked, this, &StylePresetPanel::editSelectedPreset);
     connect(delete_button_, &QToolButton::clicked, this, &StylePresetPanel::deleteSelectedPreset);
     connect(import_button_, &QToolButton::clicked, this, &StylePresetPanel::importPresets);
@@ -1630,6 +1655,11 @@ StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
     StylePresetLibrary::subscribe(this, [this]() {
         reload();
     });
+    if (kind_ == StylePresetKind::Text) {
+        fxm::ui::subscribe_canvas_background(this, [this]() {
+            refreshList();
+        });
+    }
 }
 
 void StylePresetPanel::setCreatePresetCallback(std::function<StylePreset(const QString &, const QString &)> callback)
@@ -1665,6 +1695,8 @@ void StylePresetPanel::refreshList()
 {
     const QString needle = search_->text().trimmed();
     const QString category = category_filter_->currentData().toString();
+    const QString current_id = list_->currentItem()
+        ? list_->currentItem()->data(Qt::UserRole).toString() : QString();
     list_->clear();
     for (const auto &preset : library_.presets(kind_)) {
         if (!category.isEmpty() && preset.category != category) continue;
@@ -1672,12 +1704,19 @@ void StylePresetPanel::refreshList()
         const bool gradient = kind_ == StylePresetKind::Gradient;
         const QSize thumbnail_size = gradient ? QSize(32, 32) : QSize(96, 48);
         const QString label = gradient ? QString() : preset.name + QStringLiteral("\n") + preset.category;
-        auto *item = new QListWidgetItem(QIcon(StylePresetLibrary::thumbnail(preset, thumbnail_size)), label, list_);
+        /* A selected item must keep its true colours; Qt would otherwise tint
+         * the thumbnail with the selection colour. */
+        const QPixmap thumbnail = StylePresetLibrary::thumbnail(preset, thumbnail_size);
+        QIcon icon(thumbnail);
+        icon.addPixmap(thumbnail, QIcon::Selected);
+        auto *item = new QListWidgetItem(icon, label, list_);
         item->setData(Qt::UserRole, preset.id);
         item->setToolTip(gradient ? StylePresetLibrary::gradientDescription(preset)
                                   : preset.name + QStringLiteral(" — ") + preset.category);
         if (gradient)
             item->setSizeHint(QSize(42, 42));
+        if (preset.id == current_id)
+            list_->setCurrentItem(item);
     }
 }
 
@@ -1734,6 +1773,47 @@ void StylePresetPanel::editSelectedPreset()
     library_.upsert(dialog.editedPreset());
     rebuildCategoryFilter();
     refreshList();
+}
+
+void StylePresetPanel::cloneSelectedPreset()
+{
+    const StylePreset *preset = selectedPreset();
+    if (!preset)
+        return;
+
+    StylePreset clone = *preset;
+    clone.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    /* A copy of a built-in style belongs to the user, so it can be removed. */
+    if (StylePresetLibrary::isBuiltIn(clone))
+        clone.category = QStringLiteral("User");
+
+    QStringList taken;
+    for (const StylePreset &existing : library_.presets(kind_))
+        taken << existing.name;
+    /* Cloning a clone numbers it instead of stacking "copy copy". */
+    QString stem = preset->name;
+    stem.remove(QRegularExpression(QStringLiteral(" copy( [0-9]+)?$"),
+                                   QRegularExpression::CaseInsensitiveOption));
+    const QString base = stem + QStringLiteral(" copy");
+    clone.name = base;
+    for (int number = 2; taken.contains(clone.name, Qt::CaseInsensitive); ++number)
+        clone.name = QStringLiteral("%1 %2").arg(base).arg(number);
+
+    library_.upsert(clone);
+    /* Show and select the new preset even if a filter would have hidden it. */
+    search_->clear();
+    rebuildCategoryFilter();
+    category_filter_->setCurrentIndex(0);
+    refreshList();
+    for (int row = 0; row < list_->count(); ++row) {
+        if (list_->item(row)->data(Qt::UserRole).toString() == clone.id) {
+            list_->setCurrentRow(row);
+            list_->scrollToItem(list_->item(row));
+            break;
+        }
+    }
+    /* Otherwise focus hops to another button while the list is rebuilt. */
+    list_->setFocus(Qt::OtherFocusReason);
 }
 
 void StylePresetPanel::deleteSelectedPreset()

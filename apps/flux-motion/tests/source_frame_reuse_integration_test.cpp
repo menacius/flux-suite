@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <numeric>
+#include "title-rich-text.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -48,6 +50,47 @@ QJsonObject scalar(double value)
 {
     return {{"static_value", value}, {"keyframes", QJsonArray{}}};
 }
+QJsonObject text_style_title(const QString &id, bool override_manual,
+                            bool automatic, bool reference_rule = false,
+                            bool regex = false)
+{
+    const QString first = QString::fromUtf8(u8"\u0391\u03a1\u03a7\u0397\n");
+    const QString text = first + QString::fromUtf8(u8"\u039a\u0395\u0399\u039c\u0395\u039d\u039f \U0001F642");
+    const int start = first.toUtf8().size(), length = text.toUtf8().size();
+    constexpr int mask = RichTextCharFontSize | RichTextCharFillColor;
+    const QJsonObject blue{{"font_family", "Arial"}, {"font_size", 20},
+        {"fill", QJsonObject{{"type", 0}, {"color", 4281558783.0}}}};
+    const QJsonObject red{{"font_family", "Arial"}, {"font_size", 36},
+        {"fill", QJsonObject{{"type", 0}, {"color", 4294901760.0}}}};
+    QJsonArray ranges{QJsonObject{{"start", 0},
+        {"length", reference_rule ? start : length}, {"mask", mask}, {"format", blue}}};
+    if (reference_rule)
+        ranges.append(QJsonObject{{"start", start}, {"length", length-start},
+            {"mask", mask}, {"format", red}});
+    const QJsonObject rule{{"rule_id", "second-line"}, {"enabled", true},
+        {"style_preset_id", "missing-integration-preset"},
+        {"condition_type", regex ? "regex" : "range_markers"},
+        {"regex_pattern", QString::fromUtf8(u8"\u039a[^\r\n]+")},
+        {"regex_capture_group", 0}, {"start_condition", "paragraph_start"},
+        {"start_offset", 1}, {"end_condition", "paragraph_end"}, {"end_offset", 0},
+        {"match_mode", "first_match"}, {"allow_multiple_cases", false},
+        {"override_manual_formatting", override_manual},
+        {"cached_mask", mask}, {"cached_format", red}};
+    const QJsonObject rich{{"version", 2}, {"plain_text", text},
+        {"default_format", blue}, {"ranges", ranges},
+        {"auto_style_enabled", automatic}, {"auto_style_rules", QJsonArray{rule}}};
+    const QJsonObject layer{{"id", "text"}, {"name", "Unicode text"}, {"type", 0},
+        {"visible", true}, {"in_time", 0.0}, {"out_time", 10.0},
+        {"font_family", "Arial"}, {"font_size", 20}, {"font_size_prop", scalar(20)},
+        {"text_content", text}, {"rich_text", rich},
+        {"rect_width", 246.0}, {"rect_height", 134.0}, {"origin_x", 0.0}, {"origin_y", 0.0},
+        {"size", QJsonObject{{"static_value", QJsonObject{{"x",246.0},{"y",134.0}}}, {"keyframes",QJsonArray{}}}},
+        {"position", QJsonObject{{"static_value", QJsonObject{{"x",5.0},{"y",5.0}}}, {"keyframes",QJsonArray{}}}}};
+    return {{"id", id}, {"name", id}, {"schema_version", 6},
+        {"width", int(width)}, {"height", int(height)}, {"duration", 10.0},
+        {"pause_time", 1.0}, {"playback_mode", 2}, {"frame_rate", 25.0},
+        {"bg_color", 0}, {"layers", QJsonArray{layer}}};
+}
 QString write_project(const QString &directory)
 {
     QJsonArray titles;
@@ -72,6 +115,11 @@ QString write_project(const QString &directory)
             {"pause_time", 1.0}, {"playback_mode", 2}, {"cue_end_behavior", 0},
             {"frame_rate", 25.0}, {"bg_color", 0}, {"layers", layers}});
     }
+    titles.append(text_style_title("manual-reference", false, false));
+    titles.append(text_style_title("rule-reference", false, false, true));
+    titles.append(text_style_title("manual-priority", false, true));
+    titles.append(text_style_title("rule-priority", true, true));
+    titles.append(text_style_title("regex-priority", true, true, false, true));
     const QString path = directory + "/frames.fxmproj";
     QFile file(path);
     require(file.open(QIODevice::WriteOnly), "cannot write test project");
@@ -127,13 +175,17 @@ void render_views(void *opaque, uint32_t, uint32_t)
     } catch (const std::exception &e) { job.error = e.what(); }
     job.done.store(true, std::memory_order_release);
 }
-void run_views(QApplication &app, RenderJob &job, obs_source_t *source, bool backdrop = false)
+void capture_views(QApplication &app, RenderJob &job, obs_source_t *source, bool backdrop = false)
 {
     job.source = source; job.different_backgrounds = backdrop; job.error.clear();
     job.done.store(false); job.pending.store(true);
     for (int i = 0; i < 500 && !job.done.load(std::memory_order_acquire); ++i) pump(app, 10);
     require(job.done.load(), "render callback timed out");
     require(job.error.empty(), job.error.c_str());
+}
+void run_views(QApplication &app, RenderJob &job, obs_source_t *source, bool backdrop = false)
+{
+    capture_views(app, job, source, backdrop);
     const auto pixel = job.images[0].pixelColor(48, 72);
     require(pixel.alpha() > 0, "test source did not render visible pixels");
     if (backdrop) {
@@ -180,7 +232,8 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     app.setApplicationName("Flux frame reuse test");
-    if (argc != 4) return 77;
+    if (argc != 4 && argc != 6) return 77;
+    const bool benchmark = argc == 6;
 #ifdef _WIN32
     const std::wstring plugin_bin = QFileInfo(QString::fromUtf8(argv[1])).absolutePath().toStdWString();
     const std::wstring obs_bin = (QString::fromUtf8(argv[3]) + "/bin/64bit").toStdWString();
@@ -198,8 +251,8 @@ int main(int argc, char **argv)
     obs_video_info video{};
     const QByteArray graphics = (obs_root + "/bin/64bit/libobs-d3d11.dll").toUtf8();
     video.graphics_module = graphics.constData(); video.fps_num = 25; video.fps_den = 1;
-    video.base_width = video.output_width = width;
-    video.base_height = video.output_height = height;
+    video.base_width = video.output_width = benchmark ? 1920 : width;
+    video.base_height = video.output_height = benchmark ? 1080 : height;
     video.output_format = VIDEO_FORMAT_NV12; video.colorspace = VIDEO_CS_709;
     video.range = VIDEO_RANGE_PARTIAL; video.scale_type = OBS_SCALE_BICUBIC;
     const QString cwd = QDir::currentPath(); QDir::setCurrent(QString::fromUtf8(data_path));
@@ -215,6 +268,25 @@ int main(int argc, char **argv)
         obs_module_t *module = nullptr;
         require(obs_open_module(&module, argv[1], argv[2]) == MODULE_SUCCESS &&
                 obs_init_module(module), "cannot load Flux plugin");
+        if (benchmark) {
+            auto *source = make_source(QString::fromUtf8(argv[4]), argv[5], "JnS performance test");
+            obs_set_output_source(0, source);
+            pump(app, 4000);
+            const uint32_t first_frames = obs_get_total_frames(), first_skipped = obs_get_lagged_frames();
+            std::vector<double> costs;
+            for (int i=0; i<30; ++i) {
+                pump(app, 200);
+                costs.push_back(double(obs_get_average_frame_time_ns())/1000000.0);
+            }
+            const double mean = std::accumulate(costs.begin(),costs.end(),0.0)/costs.size();
+            std::sort(costs.begin(),costs.end());
+            std::printf("PERFORMANCE mean_frame_ms=%.4f median_ms=%.4f p95_ms=%.4f fps=%.3f frames=%u skipped=%u\n",
+                mean, costs[costs.size()/2], costs[size_t(costs.size()*.95)],
+                obs_get_active_fps(), obs_get_total_frames()-first_frames, obs_get_lagged_frames()-first_skipped);
+            obs_set_output_source(0,nullptr); remove_source(source);
+            obs_wait_for_destroy_queue(); obs_shutdown();
+            return 0;
+        }
         obs_source_info solid{}; solid.id = "frame_reuse_live_input";
         solid.type = OBS_SOURCE_TYPE_INPUT;
         solid.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_CUSTOM_DRAW;
@@ -281,6 +353,37 @@ int main(int argc, char **argv)
             obs_set_output_source(0, nullptr);
             remove_source(source);
             graphics_sources.pop_back();
+        }
+        QImage manual_reference, rule_reference;
+        for (const char *id : {"manual-reference", "rule-reference", "manual-priority", "rule-priority", "regex-priority"}) {
+            auto *source = make_source(project, id, id);
+            graphics_sources.push_back(source);
+            obs_set_output_source(0,source);
+            pump(app,700); obs_source_media_play_pause(source,true); pump(app,100);
+            bool visible = false;
+            for (int attempt=0; attempt<100 && !visible; ++attempt) {
+                capture_views(app,job,source);
+                for (int y=0; y<job.images[0].height() && !visible; ++y)
+                    for (int x=0; x<job.images[0].width(); ++x)
+                        if (job.images[0].pixelColor(x,y).alpha()>0) {visible=true; break;}
+                if (!visible) pump(app,20);
+            }
+            require(visible,"text source did not publish visible glyphs");
+            const QImage image=job.images[0];
+            if (std::string(id)=="manual-reference") manual_reference=image;
+            else if (std::string(id)=="rule-reference") {
+                rule_reference=image;
+                require(rule_reference != manual_reference,"text reference styles must visibly differ");
+            } else {
+                const QImage reference = std::string(id)=="manual-priority" ? manual_reference : rule_reference;
+                if (image != reference) {
+                    image.save(QString("style-%1-actual.png").arg(id));
+                    reference.save(QString("style-%1-reference.png").arg(id));
+                    throw std::runtime_error(std::string("plugin text styling differs from reference: ")+id);
+                }
+            }
+            std::printf("PASS %s: Unicode glyphs, font size, color and rule priority\n",id);
+            obs_set_output_source(0,nullptr); remove_source(source); graphics_sources.pop_back();
         }
         obs_remove_main_render_callback(render_views, &job);
         callback_registered = false;

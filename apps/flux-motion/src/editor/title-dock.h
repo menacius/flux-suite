@@ -67,6 +67,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void changeEvent(QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private slots:
     void on_add();
@@ -89,6 +90,9 @@ private slots:
     void on_import_append_live_text_data();
     void on_export_live_text_data();
     void on_map_external_table();
+    void on_edit_variables();
+    void load_title_variables();
+    void save_title_variables() const;
     void on_toggle_external_data_source();
     void on_show_external_data_settings();
     void on_refresh_external_data();
@@ -187,6 +191,10 @@ private:
     QToolButton  *titles_compact_cue_state_ = nullptr;
     QToolButton  *titles_compact_cache_state_ = nullptr;
     QSplitter    *sections_   = nullptr;
+    /* Splitter geometry is only meaningful after the dock has been laid out.
+     * Until the first show, the saved state is held here and never overwritten. */
+    bool          splitter_restore_pending_ = true;
+    QByteArray    saved_splitter_state_;
     QListWidget  *list_       = nullptr;
     QToolButton *btn_add_    = nullptr;
     QToolButton *btn_dup_    = nullptr;

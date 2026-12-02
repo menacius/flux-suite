@@ -301,7 +301,8 @@ static bool layer_uses_image_cue_value(const std::shared_ptr<Layer> &layer)
 
 static void apply_live_cue_layer_value(
     Title &title, const std::shared_ptr<Layer> &target, int cue_row,
-    const std::string &value)
+    const std::string &value,
+    const std::vector<fxm::variables::Span> *variable_spans = nullptr)
 {
     if (!target)
         return;
@@ -318,6 +319,10 @@ static void apply_live_cue_layer_value(
     if (!target->expose_text)
         return;
 
+    /* Re-applying already-expanded text (variable_spans == nullptr) must keep
+     * the token positions recorded when the cue was first applied. */
+    const std::string previous_plain_text = target->rich_text.plain_text;
+    std::vector<fxm::variables::Span> kept_spans = target->rich_text.variable_spans;
     target->text_content = value;
     if (target->rich_text.empty())
         target->rich_text = rich_text_document_from_layer_defaults(*target);
@@ -337,6 +342,10 @@ static void apply_live_cue_layer_value(
     rich_text_document_replace_text(target->rich_text, target->text_content, insertion_format,
                                         target->rich_text.has_typing_format
                                             ? target->rich_text.typing_format_mask : 0);
+    if (variable_spans)
+        target->rich_text.variable_spans = *variable_spans;
+    else if (target->rich_text.plain_text == previous_plain_text)
+        target->rich_text.variable_spans = std::move(kept_spans);
 }
 
 static void refresh_active_live_text_row_without_recue(
@@ -359,11 +368,12 @@ static void refresh_active_live_text_row_without_recue(
             col >= static_cast<int>(title->live_text_rows[value_row].size()))
             continue;
         apply_live_text_runtime_binding(*title, value_row, *target);
-        apply_live_cue_layer_value(
-            *title, target, cue_row,
-            effective_live_text_cue_value(
-                *title, value_row, *target,
-                title->live_text_rows[value_row][col]));
+        std::vector<fxm::variables::Span> variable_spans;
+        const std::string cue_value = render_live_text_cue_value(
+            *title, value_row, *target,
+            title->live_text_rows[value_row][col], nullptr, nullptr, &variable_spans);
+        apply_live_cue_layer_value(*title, target, cue_row, cue_value,
+                                   &variable_spans);
     }
 }
 
@@ -772,7 +782,8 @@ static void apply_obs_native_toolbar_icon_size(QToolBar *toolbar)
     const int style_extent = std::min(size.width(), size.height());
     const QString style = QStringLiteral(
         "QToolButton { icon-size: %1px; }")
-                              .arg(style_extent);
+                              .arg(style_extent) +
+        fxm::ui::obs_dock_toolbar_style();
     if (toolbar->property("fxmObsIconSize").toSize() != size ||
         toolbar->styleSheet() != style) {
         toolbar->setProperty("fxmObsIconSize", size);
@@ -905,9 +916,9 @@ static QString dock_highlight_button_style(bool hide_menu_indicator = false,
     if (include_persistence_state) {
         style += QStringLiteral(
             "QToolButton[persistenceState=\"background\"]{"
-            "background:palette(midlight);color:palette(text);"
+            "background:palette(button);color:palette(text);"
             "border:1px solid palette(highlight);}"
-            "QToolButton[persistenceState=\"background\"]:hover{background:palette(mid);}");
+            "QToolButton[persistenceState=\"background\"]:hover{background:palette(light);}");
     }
     style += QStringLiteral(
         "QToolButton:checked{"

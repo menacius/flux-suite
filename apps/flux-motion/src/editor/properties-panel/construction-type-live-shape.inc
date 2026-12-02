@@ -3,14 +3,13 @@
          * handles can be dragged on the canvas while this panel remains open. */
         QDialog popup(this, Qt::Tool | Qt::FramelessWindowHint);
         popup.setModal(false);
-        popup.setMinimumWidth(560);
-        popup.setMinimumHeight(560);
+        active_color_popup_ = &popup;
         QString popup_css = QStringLiteral(
             "QDialog{background:@panel@;border:1px solid @border@;}"
-            "QTabWidget::pane{border:1px solid @border@;background:@panel@;}"
-            "QTabBar::tab{color:@text@;background:@button@;border:1px solid @border@;padding:4px 9px;}"
-            "QTabBar::tab:selected{background:@highlight@;color:@highlightedText@;}"
-            "QTabBar::tab:disabled{color:@subtle@;background:@button@;}"
+            "QToolButton#FxmSegment{color:@text@;background:@button@;border:1px solid @border@;border-radius:2px;padding:4px 10px;}"
+            "QToolButton#FxmSegment:hover{background:@hover@;}"
+            "QToolButton#FxmSegment:checked{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
+            "QToolButton#FxmSegment:disabled{color:@subtle@;}"
             "QLabel{color:@text@;font-size:10px;background:transparent;}"
             "QPushButton{color:@buttonText@;background:@button@;border:1px solid @border@;border-radius:2px;padding:3px 8px;font-size:10px;}"
             "QPushButton:hover{background:@hover@;}"
@@ -34,19 +33,55 @@
         auto *root = new QVBoxLayout(&popup);
         root->setContentsMargins(8, 8, 8, 8);
         root->setSpacing(4);
-        auto *popup_header = new QHBoxLayout;
+        root->setSizeConstraint(QLayout::SetFixedSize);
+        bool switch_target = false;
+        auto *header = new fxm::ui::WindowDragHandle(&popup);
+        header->setCursor(Qt::SizeAllCursor);
+        auto *popup_header = new QHBoxLayout(header);
         popup_header->setContentsMargins(0, 0, 0, 0);
+        popup_header->setSpacing(6);
+        QList<QToolButton *> target_buttons;
+        auto *target_switch = fxm::ui::make_segmented(
+            header, {fxm_tr("OBSTitles.Fill"), fxm_tr("OBSTitles.Stroke")}, stroke ? 1 : 0,
+            [this, stroke, &popup, &switch_target](int target) {
+                if ((target == 1) == stroke) return;
+                switch_target = true;
+                remember_next_color_popup_position(popup.pos());
+                popup.close();
+            },
+            &target_buttons);
+        target_switch->setCursor(Qt::ArrowCursor);
+        target_buttons[0]->setEnabled(btn_appearance_fill_color_ &&
+                                      btn_appearance_fill_color_->isEnabled());
+        target_buttons[1]->setEnabled(btn_appearance_stroke_color_ &&
+                                      btn_appearance_stroke_color_->isEnabled() &&
+                                      !btn_appearance_stroke_color_->isHidden());
+        popup_header->addWidget(target_switch);
         popup_header->addStretch();
-        auto *close_popup = new QToolButton(&popup);
+        auto *close_popup = new QToolButton(header);
         close_popup->setText(QStringLiteral("×"));
         close_popup->setToolTip(fxm_tr("OBSTitles.Close"));
         close_popup->setAutoRaise(true);
+        close_popup->setCursor(Qt::ArrowCursor);
         close_popup->setFixedSize(22, 22);
         popup_header->addWidget(close_popup);
-        root->addLayout(popup_header);
-        auto *tabs = new QTabWidget(&popup);
-        // Keep the selector as the existing tabbed popup; do not open a separate Gradient Editor window.
-        root->addWidget(tabs);
+        root->addWidget(header);
+
+        const int initial_paint_mode = paint_mode_of(stroke);
+        int paint_mode = initial_paint_mode;
+        /* Assigned once both pages exist. Runs only for user choices, so merely
+         * opening the selector never edits the layer. */
+        std::function<void(int)> select_paint_mode;
+        root->addWidget(fxm::ui::make_segmented(
+            &popup, {fxm_tr("OBSTitles.None"), fxm_tr("OBSTitles.Solid"), fxm_tr("OBSTitles.Gradient")},
+            initial_paint_mode,
+            [&select_paint_mode](int mode) {
+                if (select_paint_mode) select_paint_mode(mode);
+            }));
+        auto *none_page = new QLabel(stroke ? fxm_tr("OBSTitles.NoColor") : fxm_tr("OBSTitles.NoColor"), &popup);
+        none_page->setAlignment(Qt::AlignCenter);
+        none_page->setFixedSize(320, 72);
+        root->addWidget(none_page);
         bool live_visual_dirty = false;
         auto emit_live_visual_change = [&]() {
             if (loading_values_)
@@ -55,7 +90,7 @@
             emit live_visual_changed();
         };
 
-        auto update_main_swatch = [this, stroke, text_fill, text_edit_active, current_text_char_format]() {
+        auto style_main_swatch = [this, stroke, text_fill, text_edit_active, current_text_char_format]() {
             if (stroke) {
                 const bool inline_stroke = layer_ &&
                     (layer_->type == LayerType::Text || layer_->type == LayerType::Clock ||
@@ -123,57 +158,42 @@
                 if (!text_fill && btn_fill_color_) style_color_button(btn_fill_color_, eval_fill_color(*layer_, t));
             }
         };
-        auto apply_solid_color = [this, stroke, text_fill, text_edit_active, local_time, &emit_live_visual_change,
-                                  apply_text_fill_format, apply_text_char_format, current_text_char_format,
+        auto update_main_swatch = [this, stroke, text_fill, local_time,
+                                   current_text_char_format, style_main_swatch]() {
+            style_main_swatch();
+            refresh_none_swatches();
+            if (!stroke || !layer_)
+                return;
+            /* Choosing a stroke paint can give the layer its first stroke
+             * width, so the width field has to follow. */
+            const bool text_like = layer_->type == LayerType::Text ||
+                                   layer_->type == LayerType::Clock ||
+                                   layer_->type == LayerType::Ticker;
+            const double width = text_like
+                ? current_text_char_format().stroke.width
+                : (layer_->stroke_width_prop.is_animated()
+                       ? layer_->stroke_width_prop.evaluate(local_time())
+                       : layer_->stroke_width);
+            for (QDoubleSpinBox *spin : {spn_appearance_stroke_width_, spn_outline_width_}) {
+                if (!spin) continue;
+                const QSignalBlocker blocker(spin);
+                spin->setValue(width);
+            }
+        };
+        auto apply_solid_color = [this, stroke, &emit_live_visual_change,
                                   update_main_swatch](const QColor &color) {
             if (!layer_ || loading_values_ || !color.isValid()) return;
-            const uint32_t argb = argb_from_color(color);
-            if (stroke) {
-                const bool inline_stroke =
-                    (layer_->type == LayerType::Text || layer_->type == LayerType::Clock ||
-                     layer_->type == LayerType::Ticker);
-                if (inline_stroke) {
-                    RichTextCharFormat fmt = current_text_char_format();
-                    fmt.stroke.enabled = true;
-                    if (fmt.stroke.width <= 0.0f)
-                        fmt.stroke.width = layer_->stroke_width > 0.0f
-                            ? layer_->stroke_width : 1.0f;
-                    fmt.stroke.fill.type = 0;
-                    fmt.stroke.fill.color = argb;
-                    if (!text_edit_active()) {
-                        layer_->stroke_color = argb;
-                        set_stroke_color_channels_at(*layer_, local_time(), argb);
-                    }
-                    apply_text_char_format(fmt, RichTextCharStroke);
-                } else {
-                    layer_->outline_enabled = true;
-                    layer_->stroke_fill_type = 1;
-                    layer_->stroke_color = argb;
-                    set_stroke_color_channels_at(*layer_, local_time(), argb);
-                }
-            } else {
-                if (text_fill) {
-                    RichTextCharFormat fmt = current_text_char_format();
-                    fmt.fill.type = 0;
-                    fmt.fill.color = argb;
-                    if (!text_edit_active())
-                        set_color_channels_at(*layer_, true, local_time(), argb);
-                    apply_text_char_format(fmt, RichTextCharFillColor);
-                } else {
-                    layer_->fill_type = 0;
-                    layer_->fill_color = argb;
-                    set_color_channels_at(*layer_, false, local_time(), argb);
-                }
-            }
+            external_solid_apply_(stroke, color);
             update_main_swatch();
             emit_live_visual_change();
         };
 
-        auto *color_tab = new QWidget(tabs);
-        color_tab->setMinimumSize(430, 430);
-        auto *color_layout = new QHBoxLayout(color_tab);
-        color_layout->setContentsMargins(8, 8, 8, 8);
-        color_layout->setSpacing(8);
+        auto *solid_page = new QWidget(&popup);
+        solid_page->setFixedWidth(320);
+        auto *solid_layout = new QVBoxLayout(solid_page);
+        solid_layout->setContentsMargins(0, 0, 0, 0);
+        solid_layout->setSpacing(6);
+        root->addWidget(solid_page);
 
         QColor initial = stroke
             ? color_from_argb(inline_text_stroke
@@ -183,9 +203,7 @@
                 ? initial_inline_fill.color
                 : (text_fill ? eval_text_color(*layer_, local_time()) : eval_fill_color(*layer_, local_time())));
         QColor selected_color = initial.isValid() ? initial : QColor(Qt::white);
-        QColor background_color = QColor(Qt::white);
-        const QColor original_color = selected_color;
-        bool syncing_color_controls = false;
+        bool solid_color_edited = false;
         bool closing_for_eyedropper = false;
         QStringList recent_color_hexes = fxm_load_recent_color_hexes();
         if (title_) {
@@ -194,13 +212,9 @@
                 if (!recent_color_hexes.contains(value, Qt::CaseInsensitive))
                     recent_color_hexes << value;
             }
-        } else {
-            static QStringList fallback_recent_color_hexes;
-            for (const QString &hex : fallback_recent_color_hexes) {
-                if (!recent_color_hexes.contains(hex, Qt::CaseInsensitive))
-                    recent_color_hexes << hex;
-            }
         }
+        while (recent_color_hexes.size() > 16)
+            recent_color_hexes.removeLast();
 
         auto color_hex = [](const QColor &color) {
             return color.alpha() < 255
@@ -210,129 +224,72 @@
                     .arg(color.blue(), 2, 16, QLatin1Char('0'))
                     .arg(color.alpha(), 2, 16, QLatin1Char('0'))
                     .toUpper()
-                : QStringLiteral("#%1%2%3")
-                    .arg(color.red(), 2, 16, QLatin1Char('0'))
-                    .arg(color.green(), 2, 16, QLatin1Char('0'))
-                    .arg(color.blue(), 2, 16, QLatin1Char('0'))
-                    .toUpper();
+                : color.name(QColor::HexRgb).toUpper();
         };
-        auto parse_hex = [](QString text, QColor &color) {
-            text = text.trimmed();
-            if (text.startsWith(QStringLiteral("#"))) text.remove(0, 1);
-            if (text.size() != 6 && text.size() != 8) return false;
-            bool ok = false;
-            const uint value = text.toUInt(&ok, 16);
-            if (!ok) return false;
-            color = text.size() == 6
-                ? QColor((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF, 255)
-                : QColor((value >> 24) & 0xFF, (value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF);
-            return color.isValid();
+        auto parse_hex = [](const QString &text, QColor &color) {
+            return properties_parse_color_hex(text, color);
         };
-        auto swatch_style = [&](const QColor &color, int size = 32) {
+        auto swatch_style = [border_name, highlight_name](const QColor &color, int size,
+                                                          bool current = false) {
             return QStringLiteral(
-                "QPushButton{background:%1;border:1px solid %2;border-radius:3px;"
+                "QPushButton{background:%1;border:%4px solid %2;border-radius:3px;"
                 "min-width:%3px;min-height:%3px;max-width:%3px;max-height:%3px;padding:0;}")
-                .arg(color.name(QColor::HexArgb), border_name)
-                .arg(size);
-        };
-        auto none_swatch_style = [&](int size = 36) {
-            return QStringLiteral(
-                "QPushButton{background:%1;border:1px solid %2;border-radius:3px;"
-                "min-width:%3px;min-height:%3px;max-width:%3px;max-height:%3px;"
-                "padding:0;color:%4;font-size:24px;font-weight:bold;}")
-                .arg(control_bg_name, border_name)
-                .arg(size)
-                .arg(highlight_name);
+                .arg(color.name(QColor::HexArgb), current ? highlight_name : border_name)
+                .arg(size - (current ? 4 : 2))
+                .arg(current ? 2 : 1);
         };
 
-        auto *wheel_column = new QWidget(color_tab);
-        auto *wheel_layout = new QVBoxLayout(wheel_column);
-        wheel_layout->setContentsMargins(0, 0, 0, 0);
-        wheel_layout->setSpacing(6);
+        auto request_eyedropper = [this, &popup, &closing_for_eyedropper, &paint_mode, stroke]() {
+            /* Reuse the editor's canvas eyedropper; the selector reopens at the
+             * same place once a colour has been picked. */
+            closing_for_eyedropper = true;
+            if (paint_mode != 2) {
+                external_pick_solid_ = true;
+                external_gradient_stop_index_ = -1;
+            }
+            external_gradient_layer_id_ = layer_ ? layer_->id : std::string();
+            external_gradient_stroke_ = stroke;
+            remember_next_color_popup_position(popup.pos());
+            popup.accept();
+            emit color_picker_tool_requested();
+        };
 
-        auto *picker_row = new QWidget(wheel_column);
-        auto *picker_row_layout = new QHBoxLayout(picker_row);
-        picker_row_layout->setContentsMargins(0, 0, 0, 0);
-        picker_row_layout->setSpacing(8);
+        auto *solid_picker = new fxm::ui::ColorPicker(solid_page, 170);
+        solid_picker->set_color(selected_color);
+        solid_picker->set_original(selected_color);
+        solid_picker->set_eyedropper(obs_icon("eyedropper.svg"), fxm_tr("OBSTitles.PickColor"),
+                                     request_eyedropper);
+        solid_layout->addWidget(solid_picker);
 
-        auto *picker_actions = new QWidget(picker_row);
-        auto *picker_actions_layout = new QVBoxLayout(picker_actions);
-        picker_actions_layout->setContentsMargins(0, 0, 0, 0);
-        picker_actions_layout->setSpacing(6);
-        auto *add_to_library_button = new QPushButton(fxm_tr("OBSTitles.AddToLibrary"), picker_actions);
-        add_to_library_button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        picker_actions_layout->addWidget(add_to_library_button);
-        picker_actions_layout->addStretch(1);
-
-        auto *color_picker = new color_widgets::ColorDialog(picker_row, Qt::Widget);
-        fxm_prepare_embedded_color_dialog(color_picker, selected_color);
-        picker_row_layout->addWidget(picker_actions);
-        picker_row_layout->addWidget(color_picker, 1);
-        wheel_layout->addWidget(picker_row, 1);
-        connect(color_picker, &QDialog::rejected, &popup, &QDialog::reject);
-
-        auto *swatch_row = new QWidget(wheel_column);
-        auto *swatch_row_layout = new QHBoxLayout(swatch_row);
-        swatch_row_layout->setContentsMargins(0, 0, 0, 0);
-        swatch_row_layout->setSpacing(6);
-        auto *none_button = new QPushButton(QStringLiteral("╱"), swatch_row);
-        none_button->setToolTip(fxm_tr("OBSTitles.NoColor"));
-        none_button->setStyleSheet(none_swatch_style(30));
-        auto *background_button = new QPushButton(swatch_row);
-        background_button->setToolTip(fxm_tr("OBSTitles.BackgroundColor"));
-        auto *foreground_button = new QPushButton(swatch_row);
-        foreground_button->setToolTip(fxm_tr("OBSTitles.ForegroundColor"));
-        auto *swap_button = new QPushButton(QStringLiteral("⇄"), swatch_row);
-        swap_button->setToolTip(fxm_tr("OBSTitles.SwapForegroundBackground"));
-        swap_button->setFixedSize(30, 30);
-        auto *eyedropper_button = new QPushButton(QStringLiteral("⌕"), swatch_row);
-        eyedropper_button->setIcon(obs_icon("eyedropper.svg"));
-        eyedropper_button->setText(QString());
-        eyedropper_button->setToolTip(fxm_tr("OBSTitles.PickColor"));
-        eyedropper_button->setFixedSize(30, 30);
-        swatch_row_layout->addWidget(none_button);
-        swatch_row_layout->addWidget(background_button);
-        swatch_row_layout->addWidget(foreground_button);
-        swatch_row_layout->addWidget(swap_button);
-        swatch_row_layout->addStretch(1);
-        swatch_row_layout->addWidget(eyedropper_button);
-        wheel_layout->addWidget(swatch_row);
-
-        auto *recent_label = new QLabel(fxm_tr("OBSTitles.RecentColors"), wheel_column);
-        wheel_layout->addWidget(recent_label);
-        auto *recent_row = new QWidget(wheel_column);
-        auto *recent_layout = new QHBoxLayout(recent_row);
-        recent_layout->setContentsMargins(0, 0, 0, 0);
-        recent_layout->setSpacing(8);
+        solid_layout->addWidget(new QLabel(fxm_tr("OBSTitles.RecentColors"), solid_page));
+        auto *recent_grid = new ResponsiveSwatchGrid(solid_page, 20, 4);
         std::vector<QPushButton *> recent_buttons;
         for (int i = 0; i < 16; ++i) {
-            auto *b = new QPushButton(recent_row);
-            b->setFixedSize(20, 20);
-            recent_layout->addWidget(b);
-            recent_buttons.push_back(b);
+            auto *button = new QPushButton(recent_grid);
+            button->setFixedSize(20, 20);
+            recent_grid->addSwatch(button);
+            recent_buttons.push_back(button);
         }
-        recent_layout->addStretch(1);
-        wheel_layout->addWidget(recent_row);
-
-        color_layout->addWidget(wheel_column, 1);
+        recent_grid->setFixedSize(320, 44);
+        solid_layout->addWidget(recent_grid);
 
         auto update_recent_buttons = [&]() {
+            const QString current = color_hex(selected_color);
             for (int i = 0; i < (int)recent_buttons.size(); ++i) {
-                auto *b = recent_buttons[i];
-                b->setText(QString());
-                if (i < recent_color_hexes.size()) {
-                    QColor c;
-                    parse_hex(recent_color_hexes[i], c);
-                    b->setEnabled(true);
-                    b->setStyleSheet(swatch_style(c, 22));
-                    b->setToolTip(fxm_color_swatch_tooltip(fxm_tr("OBSTitles.RecentColors"), c, color_hex(c)));
+                auto *button = recent_buttons[i];
+                QColor color;
+                if (i < recent_color_hexes.size() && parse_hex(recent_color_hexes[i], color)) {
+                    button->setEnabled(true);
+                    button->setStyleSheet(swatch_style(
+                        color, 20, color_hex(color).compare(current, Qt::CaseInsensitive) == 0));
+                    button->setToolTip(fxm_color_swatch_tooltip(fxm_tr("OBSTitles.RecentColors"), color, color_hex(color)));
                 } else {
-                    b->setEnabled(false);
-                    b->setStyleSheet(QStringLiteral(
+                    button->setEnabled(false);
+                    button->setStyleSheet(QStringLiteral(
                         "QPushButton{background:%1;border:1px solid %2;border-radius:3px;"
-                        "min-width:22px;min-height:22px;max-width:22px;max-height:22px;padding:0;}")
+                        "min-width:18px;min-height:18px;max-width:18px;max-height:18px;padding:0;}")
                         .arg(section_bg_name, border_name));
-                    b->setToolTip(QString());
+                    button->setToolTip(QString());
                 }
             }
         };
@@ -342,9 +299,6 @@
                 title_->editor_recent_color_hexes.clear();
                 for (const QString &hex : recent_color_hexes)
                     title_->editor_recent_color_hexes.push_back(hex.toStdString());
-            } else {
-                static QStringList fallback_recent_color_hexes;
-                fallback_recent_color_hexes = recent_color_hexes;
             }
             fxm_save_recent_color_hexes(recent_color_hexes);
             update_recent_buttons();
@@ -358,15 +312,12 @@
             persist_recent_colors();
         };
 
-        QString last_committed_recent_hex;
-        auto commit_recent_color = [&](const QColor &color, bool force) {
+        /* Called once, when the selector closes: the list must not reorder
+         * under the pointer while the user is choosing from it. */
+        auto commit_recent_color = [&](const QColor &color) {
             if (!color.isValid() || color.alpha() <= 0)
                 return;
-
-            const QString hex = color_hex(color).toUpper();
-            if (!force && hex.compare(last_committed_recent_hex, Qt::CaseInsensitive) == 0)
-                return;
-
+            const QString hex = color_hex(color);
             for (int i = recent_color_hexes.size() - 1; i >= 0; --i) {
                 if (recent_color_hexes[i].compare(hex, Qt::CaseInsensitive) == 0)
                     recent_color_hexes.removeAt(i);
@@ -374,141 +325,73 @@
             recent_color_hexes.prepend(hex);
             while (recent_color_hexes.size() > 16)
                 recent_color_hexes.removeLast();
-
-            last_committed_recent_hex = hex;
             persist_recent_colors();
-        };
-
-        QTimer recent_commit_timer(&popup);
-        recent_commit_timer.setSingleShot(true);
-        recent_commit_timer.setInterval(450);
-        connect(&recent_commit_timer, &QTimer::timeout, &popup,
-                [&]() { commit_recent_color(selected_color, false); });
-
-        auto update_color_controls = [&](bool sync_picker = true, bool refresh_recent = true) {
-            syncing_color_controls = true;
-            foreground_button->setStyleSheet(swatch_style(selected_color, 30));
-            background_button->setStyleSheet(swatch_style(background_color, 30));
-            foreground_button->setToolTip(fxm_color_swatch_tooltip(fxm_tr("OBSTitles.ForegroundColor"), selected_color, color_hex(selected_color)));
-            background_button->setToolTip(fxm_color_swatch_tooltip(fxm_tr("OBSTitles.BackgroundColor"), background_color, color_hex(background_color)));
-            if (sync_picker) {
-                QSignalBlocker blocker(color_picker);
-                color_picker->setColor(selected_color);
-            }
-            if (refresh_recent)
-                update_recent_buttons();
-            syncing_color_controls = false;
         };
 
         auto apply_and_sync_color = [&](const QColor &color, bool update_picker) {
             if (!color.isValid()) return;
             selected_color = color;
-            update_color_controls(update_picker, false);
+            solid_color_edited = true;
+            if (update_picker)
+                solid_picker->set_color(color);
+            update_recent_buttons();
             apply_solid_color(color);
-            if (color.alpha() > 0)
-                recent_commit_timer.start();
+        };
+        solid_picker->changed = [&apply_and_sync_color](const QColor &color) {
+            apply_and_sync_color(color, false);
         };
 
-        connect(color_picker, &color_widgets::ColorDialog::colorChanged, &popup,
-                [=, &apply_and_sync_color, &syncing_color_controls](const QColor &color) {
-                    if (syncing_color_controls) return;
-                    apply_and_sync_color(color, false);
-                });
-        connect(add_to_library_button, &QPushButton::clicked, &popup, [this, &selected_color]() {
-            if (selected_color.isValid() && selected_color.alpha() > 0)
-                emit color_library_add_requested(selected_color);
-        });
-        connect(none_button, &QPushButton::clicked, &popup, [=, &selected_color, &update_color_controls, &update_main_swatch, &emit_live_visual_change, &apply_text_fill_format]() {
-            if (!layer_) return;
-            QColor none = selected_color;
-            none.setAlpha(0);
-            selected_color = none;
-            if (stroke) {
-                layer_->outline_enabled = false;
-                layer_->stroke_fill_type = 0;
-            } else {
-                const uint32_t argb = argb_from_color(none);
-                if (text_fill) {
-                    if (text_edit_active()) {
-                        RichTextCharFormat fmt = current_text_char_format();
-                        fmt.fill.type = 0;
-                        fmt.fill.color = argb;
-                        apply_text_char_format(fmt, RichTextCharFillColor);
-                    } else {
-                        layer_->fill_type = 0;
-                        layer_->text_color = argb;
-                        set_color_channels_at(*layer_, true, local_time(), argb);
-                        apply_text_fill_format();
-                    }
-                } else {
-                    layer_->fill_type = 0;
-                    layer_->fill_color = argb;
-                    set_color_channels_at(*layer_, false, local_time(), argb);
-                }
-            }
-            update_color_controls();
-            update_main_swatch();
-            emit_live_visual_change();
-        });
-        connect(swap_button, &QPushButton::clicked, &popup, [=, &selected_color, &background_color, &apply_and_sync_color]() {
-            const QColor new_foreground = background_color;
-            background_color = selected_color;
-            apply_and_sync_color(new_foreground, true);
-        });
-        connect(eyedropper_button, &QPushButton::clicked, &popup, [this, &popup, &closing_for_eyedropper]() {
-            // Reuse the editor/sidebar eyedropper instead of spawning a second color picker.
-            // Store the current popup position so the Color tab can reappear in exactly
-            // the same place after the canvas pick completes.
-            closing_for_eyedropper = true;
-            remember_next_color_popup_position(popup.pos());
-            popup.accept();
-            emit color_picker_tool_requested();
-        });
         for (int i = 0; i < (int)recent_buttons.size(); ++i) {
             auto *button = recent_buttons[i];
-            connect(button, &QPushButton::clicked, &popup, [=, &apply_and_sync_color, &parse_hex]() {
-                QColor c;
-                if (i < recent_color_hexes.size() && parse_hex(recent_color_hexes[i], c)) {
-                    apply_and_sync_color(c, true);
-                    commit_recent_color(c, true);
-                }
+            connect(button, &QPushButton::clicked, &popup, [i, &recent_color_hexes, &apply_and_sync_color, &parse_hex]() {
+                QColor color;
+                if (i < recent_color_hexes.size() && parse_hex(recent_color_hexes[i], color))
+                    apply_and_sync_color(color, true);
             });
             button->setContextMenuPolicy(Qt::CustomContextMenu);
-            connect(button, &QPushButton::customContextMenuRequested, &popup, [=, &parse_hex](const QPoint &pos) {
-                QColor c;
-                if (i >= recent_color_hexes.size() || !parse_hex(recent_color_hexes[i], c))
+            connect(button, &QPushButton::customContextMenuRequested, &popup,
+                    [this, i, button, &recent_color_hexes, &parse_hex, &remove_recent_color_at](const QPoint &pos) {
+                QColor color;
+                if (i >= recent_color_hexes.size() || !parse_hex(recent_color_hexes[i], color))
                     return;
                 QMenu menu(button);
                 QAction *add_action = menu.addAction(fxm_tr("OBSTitles.AddToLibrary"));
                 QAction *delete_action = menu.addAction(fxm_tr("OBSTitles.Delete"));
                 QAction *selected = menu.exec(button->mapToGlobal(pos));
                 if (selected == add_action)
-                    emit color_library_add_requested(c);
+                    emit color_library_add_requested(color);
                 else if (selected == delete_action)
                     remove_recent_color_at(i);
             });
         }
-        connect(&popup, &QDialog::finished, &popup, [=, &recent_commit_timer, &commit_recent_color, &selected_color, &closing_for_eyedropper]() mutable {
-            recent_commit_timer.stop();
-            if (!closing_for_eyedropper)
-                commit_recent_color(selected_color, true);
+        connect(&popup, &QDialog::finished, &popup, [&](int) {
+            if (!closing_for_eyedropper && solid_color_edited && paint_mode == 1)
+                commit_recent_color(selected_color);
+        });
+        update_recent_buttons();
+
+        auto *library_row = new QHBoxLayout;
+        library_row->setSpacing(4);
+        auto *swatches_combo = new QComboBox(solid_page);
+        auto *add_to_library_button = new QPushButton(QStringLiteral("+"), solid_page);
+        add_to_library_button->setFixedSize(28, 24);
+        add_to_library_button->setToolTip(fxm_tr("OBSTitles.AddToLibrary"));
+        library_row->addWidget(swatches_combo, 1);
+        library_row->addWidget(add_to_library_button);
+        solid_layout->addLayout(library_row);
+        connect(add_to_library_button, &QPushButton::clicked, &popup, [this, &selected_color]() {
+            if (selected_color.isValid() && selected_color.alpha() > 0)
+                emit color_library_add_requested(selected_color);
         });
 
-        update_color_controls();
-        tabs->addTab(color_tab, fxm_tr("OBSTitles.Color"));
-
-        auto *swatches_tab = new QWidget(tabs);
-        auto *swatches_layout = new QVBoxLayout(swatches_tab);
-        swatches_layout->setContentsMargins(8, 8, 8, 8);
-        swatches_layout->setSpacing(6);
-        auto *swatches_combo = new QComboBox(swatches_tab);
-        auto *swatches_scroll = new QScrollArea(swatches_tab);
+        auto *swatches_scroll = new QScrollArea(solid_page);
         swatches_scroll->setWidgetResizable(true);
         swatches_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        auto *swatches_grid_widget = new ResponsiveSwatchGrid(swatches_scroll);
+        swatches_scroll->setFrameShape(QFrame::NoFrame);
+        swatches_scroll->setFixedHeight(92);
+        auto *swatches_grid_widget = new ResponsiveSwatchGrid(swatches_scroll, 20, 4);
         swatches_scroll->setWidget(swatches_grid_widget);
-        swatches_layout->addWidget(swatches_combo);
-        swatches_layout->addWidget(swatches_scroll, 1);
+        solid_layout->addWidget(swatches_scroll);
         auto swatch_libraries = std::make_shared<std::vector<PropertiesColorLibrary>>(properties_load_color_libraries());
         for (const auto &library : *swatch_libraries)
             swatches_combo->addItem(library.name);
@@ -522,11 +405,10 @@
             for (int i = 0; i < (int)colors.size(); ++i) {
                 const auto entry = colors[i];
                 auto *button = new QPushButton(swatches_grid_widget);
-                button->setFixedSize(24, 24);
-                button->setText(QString());
+                button->setFixedSize(20, 20);
                 button->setToolTip(fxm_color_swatch_tooltip(entry.name, entry.color, color_hex(entry.color)));
-                button->setStyleSheet(swatch_style(entry.color, 24));
-                connect(button, &QPushButton::clicked, &popup, [=, &apply_and_sync_color]() {
+                button->setStyleSheet(swatch_style(entry.color, 20));
+                connect(button, &QPushButton::clicked, &popup, [entry, &apply_and_sync_color]() {
                     apply_and_sync_color(entry.color, true);
                 });
                 swatches_grid_widget->addSwatch(button);
@@ -535,12 +417,11 @@
         connect(swatches_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), &popup,
                 [&refresh_swatches_tab](int) { refresh_swatches_tab(); });
         refresh_swatches_tab();
-        tabs->addTab(swatches_tab, fxm_tr("OBSTitles.Swatches"));
 
-        auto *gradient_tab = new QWidget(tabs);
+        auto *gradient_tab = new QWidget(&popup);
+        gradient_tab->setFixedWidth(320);
         auto *gradient_layout = new QVBoxLayout(gradient_tab);
-        gradient_tab->setMinimumSize(430, 430);
-        gradient_layout->setContentsMargins(8, 8, 8, 8);
+        gradient_layout->setContentsMargins(0, 0, 0, 0);
         gradient_layout->setSpacing(6);
 
         auto *preset_box = new QGroupBox(fxm_tr("OBSTitles.Presets"), gradient_tab);
@@ -595,24 +476,16 @@
         repeat_mode->addItem(fxm_tr("OBSTitles.Repeat"), 2);
         repeat_mode->addItem(fxm_tr("OBSTitles.Reflect"), 1);
         repeat_mode->setStyleSheet(control_style);
-        auto *smoothness = new QSpinBox(gradient_form);
-        smoothness->setRange(0, 100);
-        smoothness->setValue(100);
-        smoothness->setSuffix(QStringLiteral("%"));
-        smoothness->setStyleSheet(control_style);
         // Compact square-layout controls: keep only the essentials visible.
         name_edit->hide();
         gradient_form_layout->addWidget(new QLabel(fxm_tr("OBSTitles.Type"), gradient_form), 0, 0);
         gradient_form_layout->addWidget(type, 0, 1);
-        gradient_form_layout->addWidget(new QLabel(fxm_tr("OBSTitles.Smooth"), gradient_form), 0, 2);
-        gradient_form_layout->addWidget(smoothness, 0, 3);
         gradient_form_layout->addWidget(new QLabel(fxm_tr("OBSTitles.SpreadLabel"), gradient_form), 1, 0);
         gradient_form_layout->addWidget(repeat_mode, 1, 1);
         gradient_form_layout->setColumnStretch(1, 1);
 
         auto *preview = new GradientEditorPreview(gradient_tab);
-        preview->setMinimumHeight(88);
-        preview->setMaximumHeight(100);
+        preview->setFixedHeight(80);
 
         auto *type_group = new QButtonGroup(gradient_tab);
         type_group->setExclusive(true);
@@ -643,8 +516,13 @@
         auto *focal_y = make_spin(-100.0, 100.0, 0.01);
         auto *reverse_gradient = new FxmSwitch(fxm_tr("OBSTitles.ReverseGradient"), gradient_tab);
         auto *dither_gradient = new FxmSwitch(fxm_tr("OBSTitles.Dither"), gradient_tab);
-        for (auto *w : {gradient_opacity, angle, center_x, center_y, scale, focal_x, focal_y})
+        for (auto *w : {gradient_opacity, center_x, center_y, scale, focal_x, focal_y})
             w->hide();
+        gradient_form_layout->addWidget(new QLabel(fxm_tr("OBSTitles.Angle"), gradient_form), 0, 2);
+        gradient_form_layout->addWidget(angle, 0, 3);
+        auto *reverse_stops = new QPushButton(fxm_tr("OBSTitles.ReverseOrder"), gradient_form);
+        gradient_form_layout->addWidget(reverse_stops, 1, 2, 1, 2);
+        connect(reverse_stops, &QPushButton::clicked, &popup, [preview]() { preview->reverse(); });
         reverse_gradient->hide();
         dither_gradient->hide();
 

@@ -491,6 +491,8 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
             gs_texrender_destroy(pair.second.effect_cache);
         if (pair.second.transform_grid)
             gs_vertexbuffer_destroy(pair.second.transform_grid);
+        release_gpu_extrusion_mesh(pair.second.extrusion_mesh,
+                                   pair.second.extrusion_mesh_key);
         pair.second.transform_grid = nullptr;
         pair.second.transform_grid_key.clear();
     }
@@ -570,6 +572,17 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
         gs_effect_destroy(session->blit_effect);
     if (session->copy_effect)
         gs_effect_destroy(session->copy_effect);
+    if (session->environment_map.radiance)
+        gs_texture_destroy(session->environment_map.radiance);
+    if (session->environment_map.irradiance)
+        gs_texture_destroy(session->environment_map.irradiance);
+    session->environment_map = {};
+    if (session->shadowed_extrusion_effect)
+        gs_effect_destroy(session->shadowed_extrusion_effect);
+    if (session->extrusion_effect)
+        gs_effect_destroy(session->extrusion_effect);
+    if (session->shadowed_lit_copy_effect)
+        gs_effect_destroy(session->shadowed_lit_copy_effect);
     if (session->lit_copy_effect)
         gs_effect_destroy(session->lit_copy_effect);
     if (session->shadow_effect)
@@ -605,6 +618,7 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
                                            std::size_t last_layer,
                                            bool transform_only_update)
 {
+    ProfileScope("FXM prepare");
     if (!session || session->destroying.load())
         return;
     std::lock_guard<std::mutex> lock(session->mutex);
@@ -868,6 +882,7 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
         if (needed_ids.find(id) == needed_ids.end())
             continue;
         live_ids.insert(id);
+        auto &entry = session->layers[id];
         const double layer_time = gpu_layer_render_time(
             session->title, layer, session->time);
         Layer base_key_layer = layer;
@@ -884,6 +899,15 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
                     return effect.type != LayerEffectType::TrimPaths;
                 }),
             base_key_layer.effects.end());
+        /* Authored content belongs to the immutable model snapshot. Reusing
+         * its fingerprint avoids serializing every layer on every time tick.
+         * Evaluated properties, media clocks and file revisions still enter
+         * the time-dependent key below on each update. */
+        if (model_changed || entry.content_fingerprint.empty() ||
+            entry.content_fingerprint_revision != session->model_revision) {
+            entry.content_fingerprint = layer_render_fingerprint(base_key_layer);
+            entry.content_fingerprint_revision = session->model_revision;
+        }
         const double base_local_time = std::max(0.0, layer_time - layer.in_time);
         const bool preserve_effect_surface =
             layer_requires_preserved_effect_surface(layer, base_local_time);
@@ -903,10 +927,19 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
                 -transition_blur_padding, -transition_blur_padding,
                 transition_blur_padding, transition_blur_padding);
         }
+        // A text intro/outro does not keep changing its pixels during the hold
+        // between animations. Keep the exact draw time but reuse that raster.
+        const double raster_key_time = layer.type == LayerType::Text &&
+                !layer_has_non_text_raster_animation(base_key_layer)
+            ? layer.in_time + text_animator_stack_raster_time(
+                  layer.text_animators, base_local_time)
+            : layer_time;
         std::string key = effect_layer_cache_key(
-            nullptr, session->title, base_key_layer, layer_time,
+            nullptr, session->title, base_key_layer, raster_key_time,
             std::max(1, session->title.width),
-            std::max(1, session->title.height), false, true) +
+            std::max(1, session->title.height), false, true,
+            &entry.content_fingerprint) +
+            (layer.geometry_extrusion_enabled ? "|solid" : "") +
             "|gpu-render-scale=" + std::to_string(gpu_session_raster_scale(session)) +
             "|gpu-base-surface=" + std::to_string(base_surface_rect.x()) + ',' +
             std::to_string(base_surface_rect.y()) + ',' +
@@ -978,7 +1011,6 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
                 ? "|scene-mask-placeholder-preview=1"
                 : "|scene-mask-placeholder-preview=0";
 
-        auto &entry = session->layers[id];
         /* Moving/rotating a layer or one of its parents changes only the GPU
          * world matrix. Keep the existing transform-neutral raster and avoid
          * synchronous text/vector/image regeneration on the UI thread. */
@@ -1082,6 +1114,8 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
         entry.base_box_width = current_box_width;
         entry.base_box_height = current_box_height;
 
+        /* Only the compatibility raster below captures a solid outline. */
+        entry.solid_text.reset();
         bool gpu_text_prepared = false;
         if (gpu_text_candidate) {
             std::string text_failure;
@@ -1204,6 +1238,7 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
                 ? raster.logical_height : raster.image.height();
             entry.layer_box_rect = raster.layer_box_rect;
             entry.image_clip_rect = raster.image_clip_rect;
+            entry.solid_text = raster.solid_text;
         }
         entry.pending_upload = true;
         raster_changed = true;
@@ -1226,6 +1261,8 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
         } else {
             if (it->second.transform_grid)
                 gs_vertexbuffer_destroy(it->second.transform_grid);
+            release_gpu_extrusion_mesh(it->second.extrusion_mesh,
+                                       it->second.extrusion_mesh_key);
             it = session->layers.erase(it);
         }
         raster_changed = true;

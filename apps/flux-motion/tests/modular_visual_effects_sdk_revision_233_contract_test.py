@@ -1,26 +1,25 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-api = (ROOT / 'src/extensions/fxm-plugin-api.h').read_text()
-catalog_h = (ROOT / 'src/extensions/effect-extension-catalog.h').read_text()
-catalog_cpp = (ROOT / 'src/extensions/effect-extension-catalog.cpp').read_text()
-effects_panel = (ROOT / 'src/effects/effects-panel.cpp').read_text()
-layer_model = (ROOT / 'Core/layer-model.h').read_text()
-props_h = (ROOT / 'src/editor/properties-panel.h').read_text()
-timeline = (ROOT / 'src/timeline/timeline-widget.cpp').read_text()
-popup = (ROOT / 'src/editor/properties-panel/popup-state.inc').read_text()
-sync = (ROOT / 'src/editor/properties-panel/property-synchronization.inc').read_text()
-readme = (ROOT / 'README.md').read_text()
-changelog = (ROOT / 'docs/CHANGELOG.md').read_text()
+api = (ROOT / 'src/extensions/fxm-plugin-api.h').read_text(encoding="utf-8")
+catalog_h = (ROOT / 'src/extensions/effect-extension-catalog.h').read_text(encoding="utf-8")
+catalog_cpp = (ROOT / 'src/extensions/effect-extension-catalog.cpp').read_text(encoding="utf-8")
+effects_panel = (ROOT / 'src/effects/effects-panel.cpp').read_text(encoding="utf-8")
+layer_model = (ROOT / 'Core/layer-model.h').read_text(encoding="utf-8")
+props_h = (ROOT / 'src/editor/properties-panel.h').read_text(encoding="utf-8")
+timeline = (ROOT / 'src/timeline/timeline-widget.cpp').read_text(encoding="utf-8")
+popup = (ROOT / 'src/editor/properties-panel/popup-state.inc').read_text(encoding="utf-8")
+sync = (ROOT / 'src/editor/properties-panel/property-synchronization.inc').read_text(encoding="utf-8")
+readme = (ROOT / 'README.md').read_text(encoding="utf-8")
+changelog = (ROOT / 'docs/CHANGELOG.md').read_text(encoding="utf-8")
 
 def require(text, needle, label):
     assert needle in text, f'missing {label}: {needle}'
 
 # Development Version 243 metadata is the new current release.
-require((ROOT / 'CMakeLists.txt').read_text(), 'OBS_FXM_DEVELOPMENT_VERSION "243"', 'CMake version')
-require((ROOT / 'src/core/build-info.h').read_text(), 'FXM_DEVELOPMENT_VERSION "243"', 'runtime version')
-require((ROOT / 'Core/title-serialization-schema.h').read_text(), 'kCurrentDevelopmentVersion = 243', 'schema version')
-assert changelog.startswith('# v0.8.11-alpha — Development Version 243')
+require((ROOT / 'CMakeLists.txt').read_text(encoding="utf-8"), 'OBS_FXM_DEVELOPMENT_VERSION "243"', 'CMake version')
+require((ROOT / 'src/core/build-info.h').read_text(encoding="utf-8"), 'FXM_DEVELOPMENT_VERSION "243"', 'runtime version')
+require((ROOT / 'Core/title-serialization-schema.h').read_text(encoding="utf-8"), 'kCurrentDevelopmentVersion = 243', 'schema version')
 require(readme, 'Development Version 243 fixes parented/direct-image Color Overlay raster invalidation', 'README current summary')
 
 # Strip-length locked Video/Audio range workflow.

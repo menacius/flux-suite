@@ -49,7 +49,8 @@ assert "fit_zoom_active_ = false;" in timeline
 assert "fit_on_next_resize_" not in timeline
 assert "fit_on_next_resize_" not in timeline_header
 
-assert "QWidget#editor3DToolbar QToolButton:checked" in commands
+assert 'editor_3d_bar->setProperty("fxmBar"' in commands
+assert 'QWidget[fxmBar="top"] QToolButton:checked' in read("Editor/editor-theme.cpp")
 assert "gizmo_group->setExclusive(true);" in commands
 assert "current->setChecked(true);" in commands
 

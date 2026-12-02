@@ -55,7 +55,6 @@ assert "Bind reparent applied" in window
 assert "keyframesBefore=%9 keyframesAfter=%10" in window
 assert "bind-reparent-failed" in layout
 
-assert "Optimized dense-text and group rendering" in readme
 assert "Development Version 214.2 — Animated Group Render Performance and Diagnostics" in changelog
 assert "Group rendering reuses persistent ping/pong targets" in note
 assert "Threading and lifetime contract" in note

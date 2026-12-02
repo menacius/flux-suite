@@ -646,9 +646,40 @@ bool title_camera_has_animation(const Title &title)
         });
 }
 
+bool layer_has_extrusion(const Title &title, const Layer &layer,
+                         double title_time)
+{
+    if (!layer.geometry_extrusion_enabled ||
+        layer.dimension_mode != LayerDimensionMode::ThreeD)
+        return false;
+    if (layer.type == LayerType::Shape) {
+        if (layer.shape_type == ShapeType::Line ||
+            (layer.shape_type == ShapeType::Path && !layer.path_closed))
+            return false;
+    } else if (layer.type == LayerType::Text ||
+               layer.type == LayerType::Clock ||
+               layer.type == LayerType::Ticker) {
+        /* Text Animators move glyphs individually; walls do not follow them
+         * yet, so those layers stay flat. */
+        if (std::any_of(layer.text_animators.animators.begin(),
+                        layer.text_animators.animators.end(),
+                        [](const TextAnimator &animator) {
+                            return animator.enabled;
+                        }))
+            return false;
+    } else {
+        return false;
+    }
+    return layer.geometry_extrusion_depth.evaluate(
+               local_time(title, layer, title_time)) > 0.001;
+}
+
 bool layer_passes_backface_culling(const Title &title, const Layer &layer,
                                    double title_time)
 {
+    /* A solid stays visible when its front face turns away. */
+    if (layer_has_extrusion(title, layer, title_time))
+        return true;
     /* Double-sided and disabled-culling surfaces remain visible from either
      * side for every planar artwork type, including Text/Clock/Ticker. */
     if ((!layer.backface_culling || layer.double_sided) ||

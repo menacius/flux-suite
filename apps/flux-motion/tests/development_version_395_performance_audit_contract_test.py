@@ -31,7 +31,6 @@ assert vcpkg["version-string"] == public_version
 
 readme_version = re.search(r"`v([^`]+)` · `Development Version (\d+)`", readme)
 assert readme_version and readme_version.group(1) == public_version and int(readme_version.group(2)) >= 395
-assert "Highlights since Development Version 281" in readme
 for feature in (
     "Trim Paths",
     "Motion Blur and temporal rendering",

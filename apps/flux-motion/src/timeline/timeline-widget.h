@@ -261,6 +261,7 @@ private:
     bool   keep_playhead_visible();
     void   set_pixels_per_sec(double pixels_per_sec, double anchor_time, int anchor_x);
     bool   is_layer_selected(const std::string &layer_id) const;
+    bool   dragged_strips_differ() const;
     void   select_layer_from_mouse(const std::string &layer_id, Qt::KeyboardModifiers modifiers);
     void   begin_layer_strip_drag(const std::string &layer_id, DragMode mode, double start_time);
     QRect  playhead_dirty_rect(int playhead_x) const;
@@ -329,6 +330,7 @@ private:
     QPoint marquee_current_;
     bool marquee_additive_ = false;
     bool marquee_moved_ = false;
+    bool strip_drag_moved_ = false;
     double pixels_per_sec_ = 80.0;
     int    scroll_x_       = 0;
     int    scroll_y_       = 0;

@@ -1,10 +1,13 @@
 #include "title-editor-internal.h"
+#include "fxm-dock-bar.h"
 #include "fxm-modern-controls.h"
 
 #include <functional>
 #include <map>
 #include <unordered_map>
 
+#include <QSplitter>
+#include <QSettings>
 #include <QPainter>
 #include <QColorDialog>
 #include <QDropEvent>
@@ -65,6 +68,42 @@ static QPoint layer_list_drop_position(QDropEvent *event)
  * extra room for the vertical scrollbar so the splitter can never compress
  * the layer list until controls paint over one another. */
 constexpr int kLayerStackMinimumWidth = 946;
+constexpr int kLayerColorStripeWidth = 3;
+/* Matches the selected row of TimelineWidget so one selection band runs across
+ * both panes. */
+constexpr int kLayerSelectedRowAlpha = 60;
+
+/* Optional column groups the user can hide to give the timeline more room.
+ * Widths include the row spacing that disappears with each cell. */
+struct LayerColumnGroup {
+    const char *key;
+    const char *label;
+    int width;
+};
+constexpr LayerColumnGroup kLayerColumnGroups[] = {
+    {"mode", "Blend Mode", kLayerModeWidth + kLayerListSpacing},
+    {"matte", "Track Matte",
+     kLayerMaskWidth + 2 * kLayerMatteControlWidth + 3 * kLayerListSpacing},
+    {"parent", "Parent", kLayerParentWidth + kLayerListSpacing},
+};
+constexpr const char *kLayerColumnProperty = "fxmLayerColumn";
+constexpr const char *kHiddenLayerColumnsKey = "layerList/hiddenColumns";
+
+static QStringList hidden_layer_columns()
+{
+    return QSettings(QStringLiteral("FluxMotion"), QStringLiteral("EditorPanels"))
+        .value(QString::fromLatin1(kHiddenLayerColumnsKey))
+        .toStringList();
+}
+
+static void apply_layer_column_cells(QWidget *root, const QStringList &hidden)
+{
+    for (QWidget *cell : root->findChildren<QWidget *>()) {
+        const QString key = cell->property(kLayerColumnProperty).toString();
+        if (!key.isEmpty())
+            cell->setVisible(!hidden.contains(key));
+    }
+}
 
 class LayerListWidget final : public QListWidget {
 public:
@@ -485,8 +524,10 @@ public:
 
     QColor effective_background() const
     {
-        QColor tint = layer_color_;
-        tint.setAlpha(item_ && item_->isSelected() ? 255 : 72);
+        if (!item_ || !item_->isSelected())
+            return base_background_;
+        QColor tint = theme_palette_.color(QPalette::Highlight);
+        tint.setAlpha(kLayerSelectedRowAlpha);
         return fxm_composite_over(tint, base_background_);
     }
 
@@ -504,17 +545,10 @@ protected:
     {
         refresh_contrast();
         QPainter painter(this);
-        painter.fillRect(rect(), base_background_);
-        QColor background = layer_color_;
-        background.setAlpha(item_ && item_->isSelected() ? 255 : 72);
-        painter.fillRect(rect(), background);
-        if (item_ && item_->isSelected()) {
-            QColor outline = fxm_background_aware_foreground(
-                layer_color_, theme_palette_);
-            outline.setAlpha(210);
-            painter.setPen(QPen(outline, 1.0));
-            painter.drawRect(rect().adjusted(0, 0, -1, -1));
-        }
+        painter.fillRect(rect(), effective_background());
+        /* The layer colour identifies the row without flooding it. */
+        painter.fillRect(QRect(0, 0, kLayerColorStripeWidth, height()),
+                         layer_color_);
     }
 
 private:
@@ -992,8 +1026,6 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
     const QColor disabled_text = pal.color(QPalette::Disabled, QPalette::WindowText);
     const QColor border = pal.color(QPalette::Mid);
     const QColor button = pal.color(QPalette::Button);
-    const QColor button_text = pal.color(QPalette::ButtonText);
-    const QColor hover = button.lightness() < 128 ? button.lighter(125) : button.darker(108);
     setObjectName(QStringLiteral("layerStack"));
     setStyleSheet(QStringLiteral("QWidget#layerStack{background:%1;color:%2;}")
                       .arg(window.name(QColor::HexRgb),
@@ -1021,6 +1053,7 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
         label->setStyleSheet(QStringLiteral("color:%1;font-size:10px;font-weight:bold;")
                                  .arg(disabled_text.name(QColor::HexRgb)));
         ch->addWidget(label);
+        return label;
     };
     auto add_header_icon = [&](const char *icon_name, int w, const QString &tip = QString()) {
         QToolButton *icon = new QToolButton(columns);
@@ -1030,9 +1063,10 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
         icon->setAutoRaise(true);
         icon->setEnabled(false);
         icon->setToolTip(tip);
-        icon->setStyleSheet(QStringLiteral("QToolButton{background:transparent;border:none;color:%1;}")
+        icon->setStyleSheet(QStringLiteral("QToolButton{background:transparent;border:none;padding:0;color:%1;}")
                                 .arg(disabled_text.name(QColor::HexRgb)));
         ch->addWidget(icon);
+        return icon;
     };
     /* Keep switch columns permanent but visually quiet: the layer-list header
      * should only advertise the editable data columns requested by the user.
@@ -1053,13 +1087,24 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
     name->setStyleSheet(QStringLiteral("color:%1;font-size:10px;font-weight:bold;")
                             .arg(disabled_text.name(QColor::HexRgb)));
     ch->addWidget(name, 1);
-    add_header(fxm_tr("OBSTitles.ModeHeader"), kLayerModeWidth, Qt::AlignLeft | Qt::AlignVCenter);
-    add_header(fxm_tr("OBSTitles.MatteSourceHeader"), kLayerMaskWidth, Qt::AlignLeft | Qt::AlignVCenter);
-    add_header_icon("matte-alpha.svg", kLayerMatteControlWidth, fxm_tr("OBSTitles.MatteAlphaLumaHeaderTooltip"));
-    add_header_icon("matte-normal.svg", kLayerMatteControlWidth, fxm_tr("OBSTitles.MatteNormalInvertedHeaderTooltip"));
-    add_header(fxm_tr("OBSTitles.ParentHeader"), kLayerParentWidth, Qt::AlignLeft | Qt::AlignVCenter);
+    const auto in_column = [](QWidget *header, const char *key) {
+        header->setProperty(kLayerColumnProperty, QString::fromLatin1(key));
+    };
+    in_column(add_header(fxm_tr("OBSTitles.ModeHeader"), kLayerModeWidth, Qt::AlignLeft | Qt::AlignVCenter), "mode");
+    in_column(add_header(fxm_tr("OBSTitles.MatteSourceHeader"), kLayerMaskWidth, Qt::AlignLeft | Qt::AlignVCenter), "matte");
+    in_column(add_header_icon("matte-alpha.svg", kLayerMatteControlWidth, fxm_tr("OBSTitles.MatteAlphaLumaHeaderTooltip")), "matte");
+    in_column(add_header_icon("matte-normal.svg", kLayerMatteControlWidth, fxm_tr("OBSTitles.MatteNormalInvertedHeaderTooltip")), "matte");
+    in_column(add_header(fxm_tr("OBSTitles.ParentHeader"), kLayerParentWidth, Qt::AlignLeft | Qt::AlignVCenter), "parent");
     add_header(QStringLiteral("2D/3D"), kLayerDimensionWidth);
     vl->addWidget(columns);
+    columns->setContextMenuPolicy(Qt::CustomContextMenu);
+    columns->setToolTip(QStringLiteral("Right-click to show or hide columns"));
+    connect(columns, &QWidget::customContextMenuRequested, this,
+            [this, columns](const QPoint &pos) {
+                QMenu menu(this);
+                populate_column_menu(&menu);
+                menu.exec(columns->mapToGlobal(pos));
+            });
 
     auto *layer_list = new LayerListWidget(this);
     list_ = layer_list;
@@ -1096,16 +1141,7 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
     toolbar->setIconSize(QSize(16, 16));
     toolbar->setContentsMargins(0, 0, 0, 0);
     toolbar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    toolbar->setStyleSheet(QStringLiteral(
-        "QToolBar{background:%1;border-top:1px solid %2;spacing:2px;}"
-        "QToolButton{color:%3;background:transparent;border:none;padding:3px;}"
-        "QToolButton:hover{background:%4;border-radius:2px;}"
-        "QToolButton:disabled{color:%5;}")
-        .arg(window.name(QColor::HexRgb),
-             border.name(QColor::HexRgb),
-             button_text.name(QColor::HexRgb),
-             hover.name(QColor::HexRgb),
-             disabled_text.name(QColor::HexRgb)));
+    toolbar->setObjectName(QStringLiteral("FluxMotionDockToolbar"));
 
     auto make_layer_tool = [&](const QString &text, const QIcon &icon, const QString &tip) {
         auto *button = new QToolButton(toolbar);
@@ -1117,6 +1153,8 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
         button->setToolButtonStyle(Qt::ToolButtonIconOnly);
         button->setAutoRaise(true);
         button->setFocusPolicy(Qt::StrongFocus);
+        button->setFixedSize(fxm::ui::kDockBarButtonWidth,
+                             fxm::ui::kDockBarButtonHeight);
         return button;
     };
 
@@ -1200,7 +1238,22 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
     toolbar->addWidget(btn_move_down_);
     toolbar->addSeparator();
     toolbar->addWidget(btn_del_);
+
+    auto *toolbar_spacer = new QWidget(toolbar);
+    toolbar_spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    toolbar->addWidget(toolbar_spacer);
+    auto *columns_button = fxm::ui::add_dock_bar_button(
+        toolbar, "columns.svg", QStringLiteral("Show or hide layer list columns"));
+    columns_button->setPopupMode(QToolButton::InstantPopup);
+    columns_button->setStyleSheet(QStringLiteral("QToolButton::menu-indicator{image:none;width:0px;}"));
+    auto *columns_menu = new QMenu(columns_button);
+    connect(columns_menu, &QMenu::aboutToShow, this, [this, columns_menu]() {
+        columns_menu->clear();
+        populate_column_menu(columns_menu);
+    });
+    columns_button->setMenu(columns_menu);
     vl->addWidget(toolbar);
+    apply_column_visibility(false);
 
     connect(btn_move_up_, &QToolButton::clicked, this, &LayerStack::on_move_up);
     connect(btn_move_down_, &QToolButton::clicked, this, &LayerStack::on_move_down);
@@ -1213,6 +1266,48 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
     connect(list_, &QListWidget::customContextMenuRequested,
             this, &LayerStack::show_layer_context_menu);
     list_->viewport()->installEventFilter(this);
+}
+
+void LayerStack::populate_column_menu(QMenu *menu)
+{
+    const QStringList hidden = hidden_layer_columns();
+    for (const LayerColumnGroup &group : kLayerColumnGroups) {
+        const QString key = QString::fromLatin1(group.key);
+        QAction *action = menu->addAction(QString::fromLatin1(group.label));
+        action->setCheckable(true);
+        action->setChecked(!hidden.contains(key));
+        connect(action, &QAction::toggled, this, [this, key](bool visible) {
+            QStringList next = hidden_layer_columns();
+            next.removeAll(key);
+            if (!visible)
+                next.append(key);
+            QSettings(QStringLiteral("FluxMotion"), QStringLiteral("EditorPanels"))
+                .setValue(QString::fromLatin1(kHiddenLayerColumnsKey), next);
+            apply_column_visibility(true);
+        });
+    }
+}
+
+void LayerStack::apply_column_visibility(bool resize_pane)
+{
+    const QStringList hidden = hidden_layer_columns();
+    apply_layer_column_cells(this, hidden);
+
+    int width = kLayerStackMinimumWidth;
+    for (const LayerColumnGroup &group : kLayerColumnGroups) {
+        if (hidden.contains(QString::fromLatin1(group.key)))
+            width -= group.width;
+    }
+    setMinimumWidth(width);
+
+    /* The timeline pane takes over whatever the hidden columns released. */
+    if (!resize_pane || !parentWidget())
+        return;
+    parentWidget()->setMinimumWidth(width);
+    if (auto *splitter = qobject_cast<QSplitter *>(parentWidget()->parentWidget())) {
+        const int total = splitter->width();
+        splitter->setSizes({width, std::max(0, total - width)});
+    }
 }
 
 void LayerStack::changeEvent(QEvent *event)
@@ -1414,11 +1509,13 @@ void LayerStack::populate()
     QString prev_id = list_->currentItem()
         ? list_->currentItem()->data(Qt::UserRole).toString()
         : QString();
+    const std::vector<std::string> prev_selection = selected_ids();
 
     list_->blockSignals(true);
     list_->clear();
     if (!title_) { list_->blockSignals(false); return; }
 
+    const QStringList hidden_columns = hidden_layer_columns();
     const QPalette pal = palette();
     const QColor text = pal.color(QPalette::WindowText);
     const QColor field_text = pal.color(QPalette::Text);
@@ -1453,11 +1550,11 @@ void LayerStack::populate()
         "QToolButton{color:palette(button-text);background-color:rgba(0,0,0,0);border:none;}"
         "QToolButton:hover{background-color:rgba(127,127,127,36);color:palette(button-text);}"
         "QToolButton:checked{background-color:rgba(127,127,127,48);color:palette(button-text);}");
-    auto make_row_combo_style = [&](const QColor &row_color) {
+    auto make_row_combo_style = [&](const QColor &field_border) {
         return QStringLiteral(
             "QComboBox#layerRowSelector{color:%1;background:%2;border:1px solid %3;"
             "border-radius:3px;padding:0 4px;min-height:%8px;max-height:%8px;}"
-            "QComboBox#layerRowSelector:hover,QComboBox#layerRowSelector:focus{border-color:%3;}"
+            "QComboBox#layerRowSelector:hover,QComboBox#layerRowSelector:focus{border-color:%4;}"
             "QComboBox#layerRowSelector:disabled{color:%6;background:%7;border-color:%3;}"
             "QComboBox#layerRowSelector::drop-down{background:%2;border:0;border-left:1px solid %3;}"
             "QComboBox#layerRowSelector::drop-down:disabled{background:%7;}"
@@ -1467,24 +1564,24 @@ void LayerStack::populate()
             "QComboBox#layerRowSelector QAbstractItemView::item:selected{background:%4;color:%5;}")
             .arg(field_text.name(QColor::HexRgb),
                  base.name(QColor::HexRgb),
-                 row_color.name(QColor::HexRgb),
+                 field_border.name(QColor::HexRgb),
                  highlight.name(QColor::HexRgb),
                  highlighted_text.name(QColor::HexRgb),
                  disabled_field_text.name(QColor::HexRgb),
                  disabled_base.name(QColor::HexRgb),
                  QString::number(kLayerFieldHeight));
     };
-    auto make_row_name_style = [&](const QColor &row_color) {
+    auto make_row_name_style = [&](const QColor &field_border) {
         return QStringLiteral(
             "QLineEdit#layerNameField{color:%1;background:%2;border:1px solid %3;"
             "border-radius:3px;padding:0 4px;min-height:%8px;max-height:%8px;"
             "selection-background-color:%4;selection-color:%5;}"
-            "QLineEdit#layerNameField:hover,QLineEdit#layerNameField:focus{border-color:%3;}"
+            "QLineEdit#layerNameField:hover,QLineEdit#layerNameField:focus{border-color:%4;}"
             "QLineEdit#layerNameField:read-only,QLineEdit#layerNameField:disabled{"
             "color:%6;background:%7;border-color:%3;}")
             .arg(field_text.name(QColor::HexRgb),
                  base.name(QColor::HexRgb),
-                 row_color.name(QColor::HexRgb),
+                 field_border.name(QColor::HexRgb),
                  highlight.name(QColor::HexRgb),
                  highlighted_text.name(QColor::HexRgb),
                  disabled_field_text.name(QColor::HexRgb),
@@ -2062,9 +2159,9 @@ void LayerStack::populate()
         type->setToolTip(fxm_tr("OBSTitles.LayerColorTooltip"));
         const QColor effective_layer_color = layer_color(*l, row);
         const QString layer_combo_style =
-            make_row_combo_style(effective_layer_color);
+            make_row_combo_style(pal.color(QPalette::Mid));
         const QString layer_name_style =
-            make_row_name_style(effective_layer_color);
+            make_row_name_style(pal.color(QPalette::Mid));
         const QColor type_foreground = fxm_background_aware_foreground(
             effective_layer_color, pal);
         QIcon authored_type_icon = layer_type_icon(l->type, type_foreground);
@@ -2134,7 +2231,7 @@ void LayerStack::populate()
                   "QToolButton{background:transparent;border:none;color:%1;"
                   "font-size:10px;font-weight:bold;padding:0;}")
                   .arg(fxm_background_aware_muted_foreground(
-                      effective_layer_color, pal).name(QColor::HexRgb)));
+                      pal.color(QPalette::Window), pal).name(QColor::HexRgb)));
         if (has_effect_stack) {
             connect(fx_indicator, &QToolButton::toggled, this,
                     [this, id = l->id, item, fx_indicator](bool enabled) {
@@ -2221,7 +2318,8 @@ void LayerStack::populate()
                     emit layer_blend_mode_changed(id, (EffectBlendMode)mode->itemData(index).toInt());
                 });
         add_fixed_control_column(mode, kLayerModeWidth,
-                                 !is_non_raster_layer);
+                                 !is_non_raster_layer)
+            ->setProperty(kLayerColumnProperty, QStringLiteral("mode"));
 
         QComboBox *matte = new CompactLayerComboBox(row_widget);
         matte->setObjectName(QStringLiteral("layerRowSelector"));
@@ -2251,7 +2349,8 @@ void LayerStack::populate()
         const int matte_idx = matte->findData(QString::fromStdString(l->mask_source_id));
         matte->setCurrentIndex(matte_idx >= 0 ? matte_idx : 0);
         add_fixed_control_column(matte, kLayerMaskWidth,
-                                 !is_non_raster_layer);
+                                 !is_non_raster_layer)
+            ->setProperty(kLayerColumnProperty, QStringLiteral("matte"));
 
         const bool has_matte = !l->mask_source_id.empty() && l->mask_mode != MaskMode::None;
         const bool uses_luma = l->mask_mode == MaskMode::Luma || l->mask_mode == MaskMode::InvertedLuma;
@@ -2289,7 +2388,8 @@ void LayerStack::populate()
         matte_type->setStyleSheet(row_button_style);
         matte_type->setEnabled(has_matte);
         add_fixed_control_column(matte_type, kLayerMatteControlWidth,
-                                 !is_non_raster_layer);
+                                 !is_non_raster_layer)
+            ->setProperty(kLayerColumnProperty, QStringLiteral("matte"));
 
         QToolButton *matte_invert = new LayerRowIconButton(row_widget);
         matte_invert->setCheckable(true);
@@ -2307,7 +2407,8 @@ void LayerStack::populate()
         matte_invert->setStyleSheet(row_button_style);
         matte_invert->setEnabled(has_matte);
         add_fixed_control_column(matte_invert, kLayerMatteControlWidth,
-                                 !is_non_raster_layer);
+                                 !is_non_raster_layer)
+            ->setProperty(kLayerColumnProperty, QStringLiteral("matte"));
 
         auto selected_matte_mode = [matte_type, matte_invert]() {
             const bool inverted = matte_invert->isChecked();
@@ -2388,7 +2489,8 @@ void LayerStack::populate()
                     emit layer_parent_changed(
                         id, parent->itemData(index).toString().toStdString());
                 });
-        add_fixed_control_column(parent, kLayerParentWidth, !is_audio_layer);
+        add_fixed_control_column(parent, kLayerParentWidth, !is_audio_layer)
+            ->setProperty(kLayerColumnProperty, QStringLiteral("parent"));
 
         const bool supports_3d = !layer_type_is_audio(l->type) &&
                                  l->type != LayerType::Adjustment;
@@ -2435,6 +2537,7 @@ void LayerStack::populate()
         for (QWidget *child : row_widget->findChildren<QWidget *>())
             enforce_layer_row_compact_field(child);
 
+        apply_layer_column_cells(row_widget, hidden_columns);
         list_->setItemWidget(item, row_widget);
         if ((prev_id.isEmpty() && list_->currentItem() == nullptr) ||
             prev_id == item->data(Qt::UserRole).toString())
@@ -2691,6 +2794,22 @@ void LayerStack::populate()
     /* Hard invariant: the layer-list section and TimelineWidget are two
      * renderers of the same flattened row model. */
     Q_ASSERT(list_->count() == static_cast<int>(shared_timeline_rows.size()));
+    /* Rebuilding the rows (after a timeline edit, for example) must not shrink
+     * a multi-selection to the current item. setSelected() is explicit, unlike
+     * setCurrentItem(), which toggles rows while Ctrl is held. */
+    if (prev_selection.size() > 1) {
+        const std::set<std::string> keep(prev_selection.begin(), prev_selection.end());
+        for (int i = 0; i < list_->count(); ++i) {
+            QListWidgetItem *item = list_->item(i);
+            if (item->data(Qt::UserRole + 1).toString() != QStringLiteral("layer"))
+                continue;
+            const QString id = item->data(Qt::UserRole).toString();
+            const bool selected = keep.count(id.toStdString()) != 0;
+            item->setSelected(selected);
+            if (selected && id == prev_id)
+                list_->setCurrentItem(item, QItemSelectionModel::NoUpdate);
+        }
+    }
     list_->blockSignals(false);
     update_property_rows();
     on_selection_changed();

@@ -4,6 +4,8 @@
 #include "external-data-binding-dialog.h"
 #include "external-data-settings-dialog.h"
 #include "external-data.h"
+#include "title-variables.h"
+#include "title-variables-settings.h"
 #include "fxm-modern-controls.h"
 #include "title-logger.h"
 #include "title-serialization-schema.h"
@@ -12,6 +14,9 @@
 #include <memory>
 #include <algorithm>
 #include <QRegularExpression>
+#include <QPainterPath>
+#include <QScrollArea>
+#include <regex>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -133,6 +138,7 @@ protected:
 }
 
 /* Ordered implementation modules. Keep this list in source order. */
+#include "properties-panel/auto-style-preview.inc"
 #include "properties-panel/popup-state.inc"
 #include "properties-panel/construction-gradient-image-signals.inc"
 #include "properties-panel/construction-transform-character.inc"

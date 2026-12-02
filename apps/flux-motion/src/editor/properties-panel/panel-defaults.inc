@@ -243,6 +243,8 @@ void PropertiesPanel::reset_panel_defaults(const QString &panel_key)
         layer_->geometry_bevel_segments = defaults.geometry_bevel_segments;
         layer_->geometry_bevel_front = defaults.geometry_bevel_front;
         layer_->geometry_bevel_back = defaults.geometry_bevel_back;
+        layer_->geometry_bevel_curvature = defaults.geometry_bevel_curvature;
+        layer_->geometry_bevel_width_percent = defaults.geometry_bevel_width_percent;
     } else if (layer_->type == LayerType::Chart &&
                key.contains(QStringLiteral("chart_axes_grid"))) {
         layer_->chart_axes_enabled = defaults.chart_axes_enabled;

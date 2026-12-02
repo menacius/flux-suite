@@ -1,4 +1,5 @@
 #include "title-editor-internal.h"
+#include "fxm-canvas-background.h"
 #include "layer-transform-3d.h"
 #include "effect-preset-catalog.h"
 #include "effect-runtime.h"

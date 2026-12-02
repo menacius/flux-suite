@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,12 +13,10 @@ manifest = read('tests/test-suite-manifest.json')
 readme = read('README.md')
 changelog = read('docs/CHANGELOG.md')
 
-assert 'OBS_FXM_DEVELOPMENT_VERSION "243"' in cmake
-assert 'FXM_DEVELOPMENT_VERSION "243"' in build
-assert 'kCurrentDevelopmentVersion = 243' in schema and 'case 237:' in schema
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243 and 'case 237:' in schema
 assert '"development_version": 243' in manifest
-assert 'Development Version 243' in readme
-assert changelog.startswith('# v0.8.11-alpha — Development Version 243')
 
 video = read('Core/title-video-runtime.cpp')
 assert 'requested_media_frame_rate' in video

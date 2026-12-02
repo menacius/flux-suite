@@ -37,23 +37,7 @@ static bool image_path_is_svg(const QString &path)
 
 static QSize image_intrinsic_size(const QString &path)
 {
-    if (image_path_is_svg(path)) {
-        QSvgRenderer renderer(path);
-        if (!renderer.isValid()) return QSize();
-        QSize size = renderer.defaultSize();
-        if (!size.isValid() || size.isEmpty())
-            size = renderer.viewBox().size();
-        return size;
-    }
-
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    QSize size = reader.size();
-    if (size.isValid() && !size.isEmpty())
-        return size;
-
-    const QImage image = reader.read();
-    return image.isNull() ? QSize() : image.size();
+    return fxm::image_intrinsic_size_for_path(path.toStdString());
 }
 
 static void unpremultiply_bgra_for_obs(uint8_t *pixels, size_t pixel_count)
@@ -692,6 +676,7 @@ static void apply_live_text_row(const std::shared_ptr<Title> &title, int row);
 static std::string program_cue_identity(const std::shared_ptr<Title> &title,
                                         int row, const std::string &row_id)
 {
+    ProfileScope("FXM cue identity");
     if (!title) return {};
     if (!row_id.empty()) {
         const auto it = std::find(title->live_text_row_ids.begin(), title->live_text_row_ids.end(), row_id);
@@ -713,6 +698,7 @@ static std::string program_cue_identity(const std::shared_ptr<Title> &title,
 static std::shared_ptr<Title> source_program_playback_title(
     TitleSourceData *data, const std::shared_ptr<Title> &authored)
 {
+    ProfileScope("FXM program snapshot");
     if (!authored || data->editor_transport_controlled ||
         !data->scene_mask_foreground_active)
         return authored;
@@ -750,7 +736,17 @@ static std::shared_ptr<Title> source_program_playback_title(
     data->program_authored_instance = authored.get();
     const bool captured = data->program_state.update(
         authored, data->program_authored_identity, !data->waiting_for_cue);
-    if (identity_changed || captured || runtime_changed) {
+    if (captured && data->program_state.title->pending_cue_row >= 0 &&
+        data->program_state.title->current_cue_row >= 0) {
+        /* Handoffs advance the source-local snapshot, while authored layers
+         * can still contain the first cued row. Materialize the current row
+         * before rendering its outro; apply the pending row only at handoff. */
+        apply_live_text_row(data->program_state.title,
+                            data->program_state.title->current_cue_row);
+    }
+    // A fresh capture already has the authored cue identity: normalizing the
+    // row for its outro does not change it. Only compare a retained snapshot.
+    if (!captured && (identity_changed || runtime_changed)) {
         data->program_state.authored_identity =
             program_cue_identity(data->program_state.title, cue_row, cue_id);
         data->program_state.pending_changes = data->program_authored_identity !=
@@ -2008,9 +2004,10 @@ static void apply_live_text_row(const std::shared_ptr<Title> &title, int row)
         bool using_live_value = false;
         bool using_fallback_value = false;
         const std::string authored_value = title->live_text_rows[value_row][col];
-        const std::string cue_value = effective_live_text_cue_value(
+        std::vector<fxm::variables::Span> variable_spans;
+        const std::string cue_value = render_live_text_cue_value(
             *title, value_row, *target, authored_value,
-            &using_live_value, &using_fallback_value);
+            &using_live_value, &using_fallback_value, &variable_spans);
 
         ExternalDataLog::write_lazy(
             ExternalDataLogLevel::Debug, "CueApply", [&]() {
@@ -2034,6 +2031,10 @@ static void apply_live_text_row(const std::shared_ptr<Title> &title, int row)
                 return stream.str();
             });
         apply_live_cue_layer_value(*title, target, row, cue_value);
+        /* Title-variable token positions for position-based auto-style rules;
+         * set after the text replace, which clears them. */
+        if (target->type == LayerType::Text && target->expose_text)
+            target->rich_text.variable_spans = std::move(variable_spans);
     }
 }
 

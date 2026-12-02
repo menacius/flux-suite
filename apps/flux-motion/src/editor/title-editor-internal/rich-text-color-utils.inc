@@ -3,7 +3,7 @@ private:
     QRectF preview_rect() const { return gradient_line_rect(); }
     QRectF gradient_line_rect() const
     {
-        return QRectF(24, 42, std::max(1, width() - 48), 28);
+        return QRectF(10, 22, std::max(1, width() - 20), 28);
     }
     QPointF stop_point(int index) const
     {

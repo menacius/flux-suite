@@ -35,14 +35,14 @@ for token in (
     "return float4(encode_shadow_depth(depth), 1.0);",
 ):
     assert token not in shader
-assert ".Sample(pointSampler, uv).r" in shader
+assert ".SampleLevel(pointSampler, uv, 0.0).r" in shader
 assert "return float4(clamp(depth, 0.0, 1.0), 0.0, 0.0, 1.0);" in shader
 
 # Soft Point-light taps compare against the depth where each neighbouring ray
 # intersects the current receiver plane.  This lets one visual layer cast and
 # receive without producing a wedge-shaped self-shadow.
 for token in (
-    "float3 receiverNormal = normalize(worldNormal);",
+    "float3 receiverNormal = normalize(surfaceNormal);",
     "float receiverPlaneNumerator = dot(fromLight, receiverNormal);",
     "dot(sampleDirection, receiverNormal)",
     "float planeDistance = receiverPlaneNumerator /",

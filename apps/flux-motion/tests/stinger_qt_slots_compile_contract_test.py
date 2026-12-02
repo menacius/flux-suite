@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -77,11 +78,16 @@ static void ensure_inputs(Title &title)
 }
 int main() { Title title; ensure_inputs(title); return title.layers.size() == 2 ? 0 : 1; }
 """
-with tempfile.TemporaryDirectory() as td:
-    src = Path(td) / "qt_slots_probe.cpp"
-    exe = Path(td) / "qt_slots_probe"
-    src.write_text(probe, encoding="utf-8")
-    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)], check=True)
-    subprocess.run([str(exe)], check=True)
+compiler = shutil.which("g++") or shutil.which("clang++")
+if compiler is None:
+    # MSVC-only machines still enforce the source checks above.
+    print("Stinger Qt keyword compile probe skipped: no g++ or clang++")
+else:
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / "qt_slots_probe.cpp"
+        exe = Path(td) / "qt_slots_probe"
+        src.write_text(probe, encoding="utf-8")
+        subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
 
 print("Stinger Qt keyword compile contract passed")

@@ -14,6 +14,15 @@
 #include "chart-data.h"
 #include "image-layer-utils.h"
 #include "live-text-cue-utils.h"
+#include "title-variables.h"
+
+/* All Caps renders Greek without tonos (greek-caps.h). Folding a revision into
+ * the key for the All Caps style retires frames cached before that rule
+ * existed, which would otherwise keep showing accented capitals. */
+static int caps_keyed_text_style(int text_style)
+{
+    return text_style == 1 ? 1001 : text_style;
+}
 #include "layer-transform-3d.h"
 #include "performance-counters.h"
 #include "frame-rate-provider.h"

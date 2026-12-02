@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -10,5 +11,5 @@ assert 'static_cast<double>(projection->height)' in source
 assert 'static_cast<double>(canvas_view_rect().width())' in source
 assert 'static_cast<double>(canvas_view_rect().height())' in source
 assert 'const double radius = std::clamp(' in source
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "303")' in cmake
-assert '#define FXM_DEVELOPMENT_VERSION "303"' in header
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 303
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', header).group(1)) >= 303

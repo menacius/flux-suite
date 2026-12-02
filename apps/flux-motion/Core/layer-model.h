@@ -703,10 +703,18 @@ struct Layer {
     bool geometry_extrusion_enabled = false;
     AnimatedProperty geometry_extrusion_depth { "geometry_extrusion_depth", 0.0 };
     AnimatedProperty geometry_bevel_depth { "geometry_bevel_depth", 0.0 };
-    int geometry_bevel_segments = 3;
+    int geometry_bevel_segments = 6;
     int geometry_extrusion_segments = 12;
     bool geometry_bevel_front = true;
     bool geometry_bevel_back = true;
+    /* Retained-mesh bevel profile. geometry_bevel_depth is the bevel height
+     * along the extrusion axis; the width is that height scaled by
+     * geometry_bevel_width_percent. The silhouette stays on the outline and
+     * the flat faces shrink inwards.
+     * Curvature runs from -100 (concave cove) through 0 (straight chamfer) to
+     * +100 (circular round-over). */
+    double geometry_bevel_curvature = 100.0;
+    double geometry_bevel_width_percent = 100.0;
 
     /* Illustrator-style Free Transform quad offsets, normalized to the local
      * layer box. Zero values preserve the ordinary affine transform. The four

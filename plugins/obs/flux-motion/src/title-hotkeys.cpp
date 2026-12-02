@@ -234,8 +234,10 @@ static void apply_live_text_row(const std::shared_ptr<Title> &title, int row,
             col >= (int)title->live_text_rows[value_row].size())
             continue;
         apply_live_text_runtime_binding(*title, value_row, *target);
-        const std::string cue_value = effective_live_text_cue_value(
-            *title, value_row, *target, title->live_text_rows[value_row][col]);
+        std::vector<fxm::variables::Span> variable_spans;
+        const std::string cue_value = render_live_text_cue_value(
+            *title, value_row, *target, title->live_text_rows[value_row][col],
+            nullptr, nullptr, &variable_spans);
         target->live_cue_hidden_if_empty = target->exposed_hide_if_empty && cue_value.empty();
         if (target->type == LayerType::Image) {
             fxm::apply_exposed_image_cue_value(*target, cue_value);
@@ -253,6 +255,7 @@ static void apply_live_text_row(const std::shared_ptr<Title> &title, int row,
         rich_text_document_replace_text(target->rich_text, target->text_content, insertion_format,
                                         target->rich_text.has_typing_format
                                             ? target->rich_text.typing_format_mask : 0);
+        target->rich_text.variable_spans = std::move(variable_spans);
     }
 }
 

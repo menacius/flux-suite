@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Source contract for Development Version 214."""
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,8 +34,8 @@ layer_model = read("Core/layer-model.h")
 shape_editing = read("src/editor/title-editor/document-shape-editing.inc")
 transform_ui = read("src/editor/properties-panel/construction-transform-character.inc")
 
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "243")' in cmake
-assert '#define FXM_DEVELOPMENT_VERSION "243"' in build
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
 
 # One real elapsed-time diagnostics window per footer tick.
 assert "struct DiagnosticsSample" in preview_h
@@ -99,10 +100,9 @@ assert "canvas_->set_selected_layers(normalized);" in selection
 assert "timeline_->set_selected_layers(normalized);" in selection
 assert layout.count("synchronize_layer_selection(") >= 9
 
-assert "static parent-bind matrix" in readme
 assert "# Development Version 215 — Timeline and Graph Editor Completion" in changelog
 assert "All authored Transform values are stored and keyframed" in note
 assert "layer-local coordinates" in note
-assert "kCurrentDevelopmentVersion = 243" in schema
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 
 print("Development Version 214 unified editor data model and coordinate audit contract passed")

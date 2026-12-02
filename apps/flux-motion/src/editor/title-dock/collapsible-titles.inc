@@ -136,10 +136,11 @@ void TitleDock::set_titles_collapsed(bool collapsed, bool persist)
         titles_expanded_content_->show();
         if (isFloating() && titles_expanded_width_ >= kTitlesMinimumExpandedWidth)
             resize(titles_expanded_width_, height());
-        if (sections_ && (state_changed ||
-                          sections_->sizes().value(0) <= compact_height)) {
-            const int requested = std::max(kTitlesDefaultExpandedSplitterSize,
-                                           titles_expanded_splitter_size_);
+        if (sections_ && !splitter_restore_pending_ &&
+            (state_changed || sections_->sizes().value(0) <= compact_height)) {
+            const int requested = titles_expanded_splitter_size_ > compact_height
+                ? titles_expanded_splitter_size_
+                : kTitlesDefaultExpandedSplitterSize;
             QTimer::singleShot(0, this, [this, requested, compact_height]() {
                 if (!sections_ || titles_collapsed_)
                     return;
@@ -226,6 +227,34 @@ void TitleDock::update_titles_compact_rail()
         ? fxm_tr("OBSTitles.TitlesRailCacheOff")
         : QStringLiteral("%1%").arg(cache_status.progress_percent));
     titles_compact_cache_state_->setToolTip(aggregate_live_cue_cache_tooltip(cache_status));
+}
+
+void TitleDock::showEvent(QShowEvent *event)
+{
+    QDockWidget::showEvent(event);
+    if (!splitter_restore_pending_)
+        return;
+    /* Re-apply the persisted Titles / Live Text Cues divider once real geometry
+     * exists; sizes restored on a never-shown splitter are discarded by layout. */
+    QTimer::singleShot(0, this, [this]() {
+        if (!splitter_restore_pending_ || !sections_)
+            return;
+        splitter_restore_pending_ = false;
+        if (titles_collapsed_)
+            return;
+        if (!saved_splitter_state_.isEmpty())
+            sections_->restoreState(saved_splitter_state_);
+        QList<int> sizes = sections_->sizes();
+        const int minimum = titles_compact_rail_height(titles_compact_rail_) +
+                            obs_layout_spacing(sections_);
+        if (sizes.size() >= 2 && saved_splitter_state_.isEmpty() &&
+            titles_expanded_splitter_size_ > minimum) {
+            const int delta = titles_expanded_splitter_size_ - sizes[0];
+            sizes[0] += delta;
+            sizes[1] = std::max(1, sizes[1] - delta);
+            sections_->setSizes(sizes);
+        }
+    });
 }
 
 void TitleDock::resizeEvent(QResizeEvent *event)

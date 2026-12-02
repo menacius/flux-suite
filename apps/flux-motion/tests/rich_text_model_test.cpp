@@ -2,6 +2,8 @@
 
 #include <cassert>
 #include <iostream>
+#include <stdexcept>
+#include <nlohmann/json.hpp>
 
 static RichTextDocument text_doc(const std::string &text)
 {
@@ -668,6 +670,50 @@ static void test_learned_regex_auto_style_from_manual_prefix()
 }
 
 
+static void test_learned_exact_text_names_preserve_utf8()
+{
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {"Short text", "Short text"},
+        {std::string(40, 'A'), std::string(32, 'A')},
+        {std::string(31, 'A') + u8"Ωtail", std::string(31, 'A')},
+        {std::string(30, 'A') + u8"Ωtail", std::string(30, 'A') + u8"Ω"},
+        {std::string(31, 'A') + u8"中tail", std::string(31, 'A')},
+        {std::string(30, 'A') + u8"中tail", std::string(30, 'A')},
+        {std::string(29, 'A') + u8"中tail", std::string(29, 'A') + u8"中"},
+        {std::string(31, 'A') + u8"😀tail", std::string(31, 'A')},
+        {std::string(30, 'A') + u8"😀tail", std::string(30, 'A')},
+        {std::string(29, 'A') + u8"😀tail", std::string(29, 'A')},
+        {std::string(28, 'A') + u8"😀tail", std::string(28, 'A') + u8"😀"},
+        {u8"Aαααααααααααααααααααα", u8"Aααααααααααααααα"},
+    };
+    for (const auto &sample : cases) {
+        RichTextDocument doc = text_doc(sample.first);
+        RichTextCharFormat format = doc.default_format;
+        format.bold = true;
+        doc.ranges.push_back({0, doc.plain_text.size(), format, RichTextCharBold});
+        const auto learned = rich_text_infer_auto_style_rules(doc);
+        if (learned.size() != 1)
+            throw std::runtime_error("Expected one learned exact-text rule");
+        const auto &rule = learned.front();
+        // Strict JSON serialization must accept both the label and full pattern.
+        const nlohmann::json saved = {{"display_name", rule.display_name},
+                                      {"regex_pattern", rule.regex_pattern}};
+        const auto reloaded = nlohmann::json::parse(saved.dump());
+        if (reloaded.at("display_name") != "Exact text: " + sample.second ||
+            reloaded.at("regex_pattern") != rule.regex_pattern)
+            throw std::runtime_error("Learned rule did not preserve its UTF-8 text: " +
+                                     saved.dump() + "; expected label: Exact text: " + sample.second);
+
+        doc.ranges.clear();
+        doc.auto_style_enabled = true;
+        doc.auto_style_rules = learned;
+        const auto styled = rich_text_document_with_auto_styles(doc, {});
+        if (!rich_text_format_at(styled, 0).bold ||
+            !rich_text_format_at(styled, doc.plain_text.size() - 1).bold)
+            throw std::runtime_error("Learned rule must still match the full sample");
+    }
+}
+
 static RichTextDocument learned_prefix_document(const std::string &text,
                                                  const std::string &formatted_prefix)
 {
@@ -736,6 +782,109 @@ static void test_learned_regex_recognizes_invisible_and_structural_characters()
     }
 }
 
+static void test_auto_style_manual_priority()
+{
+    auto require = [](bool condition, const char *message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    for (const std::string newline : {"\n", "\r\n"}) {
+        RichTextDocument doc = text_doc(
+            u8"ΠΡΟΓΡΑΜΜΑ" + newline + u8"10:00 - 11:00 | Άνοιγμα" +
+            newline + u8"21:30 - 22:30 | Τέλος");
+        RichTextCharFormat manual = doc.default_format;
+        manual.font_family = "CF Din-CondensedLight";
+        manual.font_size = 40;
+        manual.underline = true;
+        doc.ranges = {{0, doc.plain_text.size(), manual,
+                       RichTextCharFontFamily | RichTextCharFontSize | RichTextCharUnderline}};
+        doc.auto_style_enabled = true;
+        RichTextAutoStyleRule times;
+        times.start_condition = "newline";
+        times.end_condition = "custom_char";
+        times.end_custom_chars = "|";
+        times.cached_format.font_family = "CF Din-CondensedBold";
+        times.cached_format.font_size = 72;
+        times.cached_mask = RichTextCharFontFamily | RichTextCharFontSize;
+        for (bool override_manual : {false, true}) {
+            times.override_manual_formatting = override_manual;
+            doc.auto_style_rules = {times};
+            const auto styled = rich_text_document_with_auto_styles(doc, {});
+            for (const char *time : {"10:00", "21:30"}) {
+                const auto format = rich_text_format_at(styled, doc.plain_text.find(time));
+                require(format.font_size == (override_manual ? 72 : 40),
+                        "Rule priority must control the matched font size");
+                require(format.font_family == (override_manual ? "CF Din-CondensedBold" : "CF Din-CondensedLight"),
+                        "Rule priority must control the matched font family");
+                require(format.underline, "Priority must preserve manual fields absent from the rule");
+            }
+            for (size_t position : {size_t{0}, doc.plain_text.find(u8"Άνοιγμα"), doc.plain_text.find(u8"Τέλος")})
+                require(rich_text_format_at(styled, position).font_size == 40,
+                        "Text outside the match must preserve manual formatting");
+            require(doc.ranges.front().format.font_size == 40,
+                    "Automatic styling must not mutate authored formatting");
+        }
+
+        times.override_manual_formatting = true;
+        RichTextAutoStyleRule resolved_rule = times;
+        resolved_rule.style_preset_id = "big-title";
+        resolved_rule.cached_format.font_size = 12;
+        doc.auto_style_rules = {resolved_rule};
+        auto resolved = rich_text_document_with_auto_styles(doc,
+            [&](const std::string &id, RichTextCharFormat &format, uint32_t &mask) {
+                if (id != "big-title") return false;
+                format = times.cached_format;
+                mask = times.cached_mask;
+                return true;
+            });
+        require(rich_text_format_at(resolved, doc.plain_text.find("10:00")).font_size == 72,
+                "Resolved presets must override stale cached values and manual formatting");
+
+        RichTextAutoStyleRule regex_rule = times;
+        regex_rule.condition_type = "regex";
+        regex_rule.regex_pattern = "[0-9]{2}:[0-9]{2} - [0-9]{2}:[0-9]{2}";
+        doc.auto_style_rules = {regex_rule};
+        resolved = rich_text_document_with_auto_styles(doc, {});
+        require(rich_text_format_at(resolved, doc.plain_text.find("21:30")).font_size == 72,
+                "Regex rules must support the same manual priority as marker rules");
+
+        RichTextAutoStyleRule later = times;
+        later.override_manual_formatting = false;
+        later.cached_mask = RichTextCharFontFamily;
+        later.cached_format.font_family = "Other family";
+        doc.auto_style_rules = {times, later};
+        auto styled = rich_text_document_with_auto_styles(doc, {});
+        const size_t position = doc.plain_text.find("10:00");
+        auto format = rich_text_format_at(styled, position);
+        require(format.font_size == 72 && format.font_family == manual.font_family,
+                "Each winning field must use its own rule's priority");
+
+        doc.auto_style_rules.back().conflict_mode = "respect_previous";
+        styled = rich_text_document_with_auto_styles(doc, {});
+        require(rich_text_format_at(styled, position).font_family == times.cached_format.font_family,
+                "A rule respecting previous fields must not change their priority");
+        doc.auto_style_rules.back().conflict_mode = "apply_if_empty";
+        styled = rich_text_document_with_auto_styles(doc, {});
+        require(rich_text_format_at(styled, position).font_size == 72,
+                "A skipped rule must not change manual priority");
+
+        doc.auto_style_rules = {times, later};
+        doc.auto_style_rules.front().stop_processing = true;
+        styled = rich_text_document_with_auto_styles(doc, {});
+        require(rich_text_format_at(styled, position).font_family == times.cached_format.font_family,
+                "Protected matches must preserve their formatting priority");
+        doc.auto_style_rules.front().enabled = false;
+        styled = rich_text_document_with_auto_styles(doc, {});
+        require(rich_text_format_at(styled, position).font_size == 40,
+                "A disabled rule must not override manual formatting");
+
+        later = times;
+        later.override_manual_formatting = false;
+        std::vector<RichTextAutoStyleRule> merged;
+        require(rich_text_merge_auto_style_rules(merged, {times, later}) == 2,
+                "Rules with different manual priority must not be merged");
+    }
+}
+
 static void test_anisotropic_scale_detection_across_multistyle_ranges()
 {
     RichTextDocument uniform = text_doc("AB");
@@ -768,6 +917,13 @@ static void test_anisotropic_scale_detection_across_multistyle_ranges()
 
 int main()
 {
+    try {
+        test_learned_exact_text_names_preserve_utf8();
+        test_auto_style_manual_priority();
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
     test_anisotropic_scale_detection_across_multistyle_ranges();
     test_mixed_styles_and_transactions();
     test_sparse_overrides_follow_defaults();

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,8 +16,8 @@ utils = read('src/core/live-text-cue-utils.h')
 schema = read('Core/title-serialization-schema.h')
 
 def test_live_cue_fill_stroke_per_row_revision_255_contract():
-    assert 'OBS_FXM_DEVELOPMENT_VERSION "255"' in cmake
-    assert 'FXM_DEVELOPMENT_VERSION "255"' in build
+    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 255
+    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 255
 
     assert 'struct LiveTextCueStyleOverride' in model
     assert 'live_text_cue_style_overrides' in model

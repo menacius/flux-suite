@@ -36,6 +36,13 @@ static QString auto_style_rule_descriptive_name(const RichTextAutoStyleRule &rul
     if (!rule.display_name.empty())
         return QString::fromStdString(rule.display_name);
 
+    if (rule.condition_type == "variable")
+        return rule.variable_index > 0
+            ? (rule.variable_name.empty()
+                ? QStringLiteral("Variable #%1").arg((int)rule.variable_index)
+                : QStringLiteral("Variable #%1 of {!%2!}").arg((int)rule.variable_index).arg(QString::fromStdString(rule.variable_name)))
+            : QStringLiteral("Variable {!%1!}").arg(QString::fromStdString(rule.variable_name));
+
     if (rule.condition_type == "regex") {
         const QString pattern = QString::fromStdString(rule.regex_pattern);
         QString beginning = (pattern.startsWith('^') || pattern.contains(QStringLiteral("(?:^|")))
@@ -73,15 +80,6 @@ static QString auto_style_rule_descriptive_name(const RichTextAutoStyleRule &rul
         return auto_style_marker_label(r.end_condition, r.end_offset ? r.end_offset : r.length, r.end_custom_chars);
     };
     return QStringLiteral("%1 to %2").arg(start_name(rule), end_name(rule));
-}
-
-static std::vector<std::string> auto_style_split_ids(const QString &text)
-{
-    std::vector<std::string> ids;
-    const QStringList parts = text.split(QRegularExpression(QStringLiteral("[,;\\s]+")), Qt::SkipEmptyParts);
-    for (const QString &part : parts)
-        ids.push_back(part.trimmed().toStdString());
-    return ids;
 }
 
 struct PropertiesColorLibraryColor {
@@ -179,14 +177,6 @@ static std::vector<PropertiesColorLibrary> properties_load_color_libraries()
         }
     }
     return libraries;
-}
-
-static QString auto_style_join_ids(const std::vector<std::string> &ids)
-{
-    QStringList parts;
-    for (const auto &id : ids)
-        if (!id.empty()) parts << QString::fromStdString(id);
-    return parts.join(QStringLiteral(", "));
 }
 
 void PropertiesPanel::set_undo_redo_available(bool undo_available, bool redo_available)
@@ -593,7 +583,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     transform_grid->setColumnMinimumWidth(1, 0);
     transform_grid->setColumnMinimumWidth(2, 0);
     transform_grid->setColumnMinimumWidth(3, 0);
-    transform_grid->setColumnMinimumWidth(4, 30);
+    transform_grid->setColumnMinimumWidth(4, 0);
     transform_grid->setColumnMinimumWidth(5, 0);
     transform_grid->setColumnStretch(1, 1);
     transform_grid->setColumnStretch(2, 1);
@@ -605,7 +595,10 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         spin->setMinimumWidth(0);
         spin->setMaximumWidth(QWIDGETSIZE_MAX);
         spin->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        spin->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
+        /* Values are scrubbed by dragging the axis label, typed, or stepped
+         * with the wheel and arrow keys. Arrow buttons would take the room
+         * the number needs in a narrow dock. */
+        spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
         spin->setPrefix(QString());
         spin->setStyleSheet(control_style);
     };
@@ -777,7 +770,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     orientation_layout->setColumnMinimumWidth(1, 0);
     orientation_layout->setColumnMinimumWidth(2, 0);
     orientation_layout->setColumnMinimumWidth(3, 0);
-    orientation_layout->setColumnMinimumWidth(4, 30);
+    orientation_layout->setColumnMinimumWidth(4, 0);
     orientation_layout->setColumnMinimumWidth(5, 0);
     orientation_layout->setColumnStretch(1, 1);
     orientation_layout->setColumnStretch(2, 1);
@@ -1025,6 +1018,47 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     add_form_row(light_form, fxm_tr("OBSTitles.LightTarget"),
                  row_light_target_);
 
+    /* Environment map: an equirectangular HDR/LDR panorama that lights and
+     * reflects in 3D layers that accept lights. */
+    row_light_environment_map_ = new QWidget(light_options_box_);
+    auto *environment_map_layout = new QHBoxLayout(row_light_environment_map_);
+    environment_map_layout->setContentsMargins(0, 0, 0, 0);
+    environment_map_layout->setSpacing(3);
+    edt_light_environment_path_ = new QLineEdit(row_light_environment_map_);
+    edt_light_environment_path_->setReadOnly(true);
+    edt_light_environment_path_->setPlaceholderText(
+        QStringLiteral("None (uniform environment)"));
+    edt_light_environment_path_->setFixedHeight(20);
+    edt_light_environment_path_->setStyleSheet(control_style);
+    edt_light_environment_path_->setToolTip(QStringLiteral(
+        "Equirectangular panorama (.hdr, .png, .jpg ...). Lights 3D layers "
+        "and appears in their Reflection."));
+    btn_light_environment_browse_ = new QPushButton(
+        QStringLiteral("..."), row_light_environment_map_);
+    btn_light_environment_clear_ = new QPushButton(
+        QStringLiteral("x"), row_light_environment_map_);
+    for (QPushButton *button : {btn_light_environment_browse_,
+                                btn_light_environment_clear_}) {
+        button->setFixedSize(24, 20);
+        style_push_button(button);
+    }
+    btn_light_environment_browse_->setToolTip(
+        QStringLiteral("Choose environment map"));
+    btn_light_environment_clear_->setToolTip(
+        QStringLiteral("Remove environment map"));
+    environment_map_layout->addWidget(edt_light_environment_path_, 1);
+    environment_map_layout->addWidget(btn_light_environment_browse_);
+    environment_map_layout->addWidget(btn_light_environment_clear_);
+    add_form_row(light_form, QStringLiteral("Environment Map"),
+                 row_light_environment_map_);
+    spn_light_environment_rotation_ = mk_dspin(-360.0, 360.0, 1.0);
+    spn_light_environment_rotation_->setDecimals(1);
+    spn_light_environment_rotation_->setSuffix(QStringLiteral("°"));
+    spn_light_environment_rotation_->setToolTip(QStringLiteral(
+        "Rotates the environment map around the vertical axis."));
+    add_form_row(light_form, QStringLiteral("Map Rotation"),
+                 spn_light_environment_rotation_);
+
     chk_light_casts_shadows_ = new FxmSwitch(
         fxm_tr("OBSTitles.LightCastsShadows"), light_options_box_);
     style_checkbox(chk_light_casts_shadows_);
@@ -1113,6 +1147,36 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     connect_light_scalar(spn_light_shadow_softness_,
                          &TitleLight::shadow_softness);
     connect_light_scalar(spn_light_shadow_bias_, &TitleLight::shadow_bias);
+    connect_light_scalar(spn_light_environment_rotation_,
+                         &TitleLight::environment_rotation);
+    connect(btn_light_environment_browse_, &QPushButton::clicked, this,
+            [this, light_property_changed]() {
+                if (!layer_ || layer_->type != LayerType::Light)
+                    return;
+                const QString current = QString::fromStdString(
+                    layer_->light.environment_path);
+                const QString path = QFileDialog::getOpenFileName(
+                    this, QStringLiteral("Choose environment map"),
+                    current.isEmpty() ? QString()
+                                      : QFileInfo(current).absolutePath(),
+                    QStringLiteral(
+                        "Environment maps (*.hdr *.png *.jpg *.jpeg *.bmp "
+                        "*.tif *.tiff *.webp);;All files (*)"));
+                if (path.isEmpty())
+                    return;
+                layer_->light.environment_path = path.toUtf8().toStdString();
+                load_values();
+                light_property_changed(true);
+            });
+    connect(btn_light_environment_clear_, &QPushButton::clicked, this,
+            [this, light_property_changed]() {
+                if (!layer_ || layer_->type != LayerType::Light ||
+                    layer_->light.environment_path.empty())
+                    return;
+                layer_->light.environment_path.clear();
+                load_values();
+                light_property_changed(true);
+            });
 
     auto connect_light_target =
         [this, light_property_changed](QDoubleSpinBox *spin, int component) {
@@ -1260,7 +1324,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     geometry_options_box_->setStyleSheet(QStringLiteral("background:%1;").arg(section_bg_name));
     auto *geometry_form = new QFormLayout(geometry_options_box_);
     style_form(geometry_form);
-    chk_geometry_extrusion_ = new FxmSwitch(QStringLiteral("Extrusion / Bevel"), geometry_options_box_);
+    chk_geometry_extrusion_ = new FxmSwitch(QStringLiteral("Extrusion"), geometry_options_box_);
     style_checkbox(chk_geometry_extrusion_);
     geometry_form->addRow(chk_geometry_extrusion_);
 
@@ -1284,32 +1348,60 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         spn_geometry_extrusion_depth_, geometry_options_box_);
     add_scrubbable_option_row(geometry_form, QStringLiteral("Extrusion Depth"),
                               extrusion_depth_row, spn_geometry_extrusion_depth_);
-    add_scrubbable_option_row(geometry_form, QStringLiteral("Body Segments"),
-                              spn_geometry_extrusion_segments_, spn_geometry_extrusion_segments_);
+    /* Mesh walls need no extrusion segment count; the widget stays hidden so
+     * the saved value keeps round-tripping. */
+    spn_geometry_extrusion_segments_->setVisible(false);
+
+    /* Bevel: size, adjustable profile and which faces receive it. */
     QWidget *bevel_depth_row = make_option_kf_row(
-        btn_kf_geometry_bevel_depth_, QStringLiteral("Toggle Bevel Depth keyframe"),
+        btn_kf_geometry_bevel_depth_, QStringLiteral("Toggle Bevel Size keyframe"),
         spn_geometry_bevel_depth_, geometry_options_box_);
-    add_scrubbable_option_row(geometry_form, QStringLiteral("Bevel Depth"),
+    spn_geometry_bevel_depth_->setToolTip(QStringLiteral(
+        "Bevel height along the extrusion axis. The outline stays put and the "
+        "flat faces shrink inwards. 0 disables the bevel."));
+    add_scrubbable_option_row(geometry_form, QStringLiteral("Bevel Size"),
                               bevel_depth_row, spn_geometry_bevel_depth_);
-    add_scrubbable_option_row(geometry_form, QStringLiteral("Bevel Segments"),
-                              spn_geometry_bevel_segments_, spn_geometry_bevel_segments_);
+
+    spn_geometry_bevel_width_ = mk_dspin(10.0, 400.0, 5.0);
+    spn_geometry_bevel_width_->setDecimals(0);
+    spn_geometry_bevel_width_->setSuffix(QStringLiteral(" %"));
+    spn_geometry_bevel_width_->setToolTip(QStringLiteral(
+        "Inward width of the bevel relative to its height."));
+    add_scrubbable_option_row(geometry_form, QStringLiteral("Bevel Width"),
+                              spn_geometry_bevel_width_, spn_geometry_bevel_width_);
+
+    cmb_geometry_bevel_profile_ = new QComboBox(geometry_options_box_);
+    cmb_geometry_bevel_profile_->addItem(QStringLiteral("Chamfer"), 0.0);
+    cmb_geometry_bevel_profile_->addItem(QStringLiteral("Round"), 100.0);
+    cmb_geometry_bevel_profile_->addItem(QStringLiteral("Cove"), -100.0);
+    cmb_geometry_bevel_profile_->addItem(QStringLiteral("Custom"), 1000.0);
+    cmb_geometry_bevel_profile_->setFixedHeight(20);
+    cmb_geometry_bevel_profile_->setStyleSheet(control_style);
+    add_form_row(geometry_form, QStringLiteral("Bevel Profile"),
+                 cmb_geometry_bevel_profile_);
+
+    spn_geometry_bevel_curvature_ = mk_dspin(-100.0, 100.0, 1.0);
+    spn_geometry_bevel_curvature_->setDecimals(0);
+    spn_geometry_bevel_curvature_->setSuffix(QStringLiteral(" %"));
+    spn_geometry_bevel_curvature_->setToolTip(QStringLiteral(
+        "Profile shape: 100 = round-over, 0 = straight chamfer, "
+        "-100 = concave cove."));
+    add_scrubbable_option_row(geometry_form, QStringLiteral("Curvature"),
+                              spn_geometry_bevel_curvature_,
+                              spn_geometry_bevel_curvature_);
+
+    spn_geometry_bevel_segments_->setToolTip(QStringLiteral(
+        "Number of facets across the bevel profile."));
+    add_form_row(geometry_form, QStringLiteral("Bevel Segments"),
+                 spn_geometry_bevel_segments_);
+
     chk_geometry_bevel_front_ = new FxmSwitch(QStringLiteral("Front Bevel"), geometry_options_box_);
     chk_geometry_bevel_back_ = new FxmSwitch(QStringLiteral("Back Bevel"), geometry_options_box_);
     style_checkbox(chk_geometry_bevel_front_);
     style_checkbox(chk_geometry_bevel_back_);
-    auto *bevel_sides = new QWidget(geometry_options_box_);
-    auto *bevel_sides_layout = new QHBoxLayout(bevel_sides);
-    bevel_sides_layout->setContentsMargins(0, 0, 0, 0);
-    bevel_sides_layout->setSpacing(10);
-    bevel_sides_layout->addWidget(chk_geometry_bevel_front_);
-    bevel_sides_layout->addWidget(chk_geometry_bevel_back_);
-    bevel_sides_layout->addStretch(1);
-    geometry_form->addRow(bevel_sides);
-    /* Development Version 330: retain the widgets only as an internal bridge
-     * for loading old documents. The alpha-slice implementation is not real
-     * mesh geometry and is no longer user-facing or part of production output.
-     * A new Geometry section will return with the retained-mesh renderer. */
-    geometry_options_box_->setVisible(false);
+    geometry_form->addRow(chk_geometry_bevel_front_);
+    geometry_form->addRow(chk_geometry_bevel_back_);
+    fxm_add_panel_section(vl, geometry_options_box_, QStringLiteral("Geometry"));
 
     /* ── Video Layer ── */
     video_box_ = new QGroupBox(QStringLiteral("Video Timing & Loading"), inner);
@@ -2094,7 +2186,8 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     txt_content_->setMinimumHeight(42);
     txt_content_->setStyleSheet(control_style);
     btn_text_external_binding_ = new QToolButton(inner);
-    btn_text_external_binding_->setText(QStringLiteral("⛓"));
+    btn_text_external_binding_->setIcon(fxm_icon("link-data.svg"));
+    btn_text_external_binding_->setAccessibleName(QStringLiteral("External data binding"));
     btn_text_external_binding_->setCheckable(true);
     btn_text_external_binding_->setAutoRaise(false);
     btn_text_external_binding_->setFixedSize(28, 28);

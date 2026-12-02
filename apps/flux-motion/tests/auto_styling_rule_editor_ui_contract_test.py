@@ -17,6 +17,9 @@ checks = {
     'rule controls parented to dialog': 'new QGroupBox("Selected Rule", auto_rules_dialog_)' in construction,
     'main panel does not contain selected-rule editor': 'auto_layout->addWidget(auto_rule_editor_box_)' not in construction,
     'dialog members declared': 'QDialog         *auto_rules_dialog_' in header,
+    'add rule is outside the selected-rule box': 'btn_auto_rule_add_ = dialog_button("+ Add rule", "Add a new rule and edit it on the right.", dialog_left)' in construction,
+    'manual rule enables auto styling': 'layer_->rich_text.auto_style_enabled = true;' in sync,
+    'live preview exists': 'new AutoStylePreviewWidget' in construction,
 }
 failed = [name for name, ok in checks.items() if not ok]
 for name, ok in checks.items():

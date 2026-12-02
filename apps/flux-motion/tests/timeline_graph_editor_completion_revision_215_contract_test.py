@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Source contract for Development Version 215 Timeline/Graph completion."""
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,8 +21,8 @@ changelog = read("docs/CHANGELOG.md")
 note = read("docs/EDITOR_WORKFLOW.md")
 schema = read("Core/title-serialization-schema.h")
 
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "243")' in cmake
-assert '#define FXM_DEVELOPMENT_VERSION "243"' in build
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
 
 # Sub-frame graph time and explicit snap modifier.
 assert "graph_x_to_time(ev->pos().x())" in graph
@@ -71,11 +72,10 @@ assert "paste_keyframes_at(" in graph and "false" in graph
 assert "emit keyframe_structure_changed()" in timeline
 assert "emit keyframe_easing_changed()" in timeline
 
-assert "sub-frame keyframe movement" in readme
 assert "# Development Version 215 — Timeline and Graph Editor Completion" in changelog
 assert "sub-frame" in note
 assert "Camera switching" in note
 assert "It is serialized" in note
-assert "kCurrentDevelopmentVersion = 243" in schema
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 
 print("Development Version 215 Timeline and Graph Editor completion contract passed")

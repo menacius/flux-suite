@@ -53,10 +53,51 @@ void TitleEditor::next_keyframe()
 
 
 
+#ifdef _WIN32
+/* winmm, declared here to keep <windows.h> out of the editor sources. */
+extern "C" __declspec(dllimport) unsigned int __stdcall timeBeginPeriod(unsigned int);
+extern "C" __declspec(dllimport) unsigned int __stdcall timeEndPeriod(unsigned int);
+#pragma comment(lib, "winmm.lib")
+#endif
+
+/* Windows 11 applies timer resolution per process. Without a request of its
+ * own the editor's timers advance in 15.6 ms steps, so a 40 ms frame tick
+ * fired at 31 or 47 ms and 25 fps playback ran at about 22. Hold 1 ms while
+ * the transport runs, as media players do, and release it once the transport
+ * timer has stopped or the editor closes. */
+void TitleEditor::hold_playback_timer_resolution(bool hold)
+{
+#ifdef _WIN32
+    if (hold && !playback_timer_resolution_held_) {
+        playback_timer_resolution_held_ = timeBeginPeriod(1) == 0;
+    } else if (!hold && playback_timer_resolution_held_) {
+        timeEndPeriod(1);
+        playback_timer_resolution_held_ = false;
+    }
+    if (!hold || !playback_timer_resolution_held_)
+        return;
+    if (!playback_resolution_watchdog_) {
+        playback_resolution_watchdog_ = new QTimer(this);
+        playback_resolution_watchdog_->setSingleShot(true);
+        playback_resolution_watchdog_->setInterval(500);
+        connect(playback_resolution_watchdog_, &QTimer::timeout, this, [this]() {
+            if (play_timer_ && play_timer_->isActive())
+                playback_resolution_watchdog_->start();
+            else
+                hold_playback_timer_resolution(false);
+        });
+    }
+    if (!playback_resolution_watchdog_->isActive())
+        playback_resolution_watchdog_->start();
+#else
+    (void)hold;
+#endif
+}
+
 void TitleEditor::reset_playback_timer_cadence()
 {
-    playback_timer_fractional_error_ms_ = 0.0;
     playback_timer_frame_duration_ms_ = 0.0;
+    playback_cadence_clock_.invalidate();
     schedule_next_playback_timer_interval();
 }
 
@@ -64,21 +105,27 @@ void TitleEditor::schedule_next_playback_timer_interval()
 {
     if (!play_timer_)
         return;
+    hold_playback_timer_resolution(true);
     const double exact_ms = std::max(
         1.0, editor_playback_ui_frame_duration() * 1000.0);
-    if (std::abs(playback_timer_frame_duration_ms_ - exact_ms) > 1e-6) {
+    /* setInterval() restarts the timer from now, so a relative interval
+     * would add every tick's dispatch latency to the cadence (40 ms ticks
+     * arriving every ~41-42 ms played 25 fps at ~24). Aim at absolute
+     * deadlines instead; fractional rates such as 29.97 need no rounding
+     * correction either. */
+    if (!playback_cadence_clock_.isValid() ||
+        std::abs(playback_timer_frame_duration_ms_ - exact_ms) > 1e-6) {
         playback_timer_frame_duration_ms_ = exact_ms;
-        playback_timer_fractional_error_ms_ = 0.0;
+        playback_cadence_clock_.start();
+        playback_next_deadline_ms_ = 0.0;
     }
-
-    const int base_ms = std::max(1, static_cast<int>(std::floor(exact_ms)));
-    playback_timer_fractional_error_ms_ += exact_ms - std::floor(exact_ms);
-    int interval_ms = base_ms;
-    if (playback_timer_fractional_error_ms_ >= 1.0 - 1e-9) {
-        ++interval_ms;
-        playback_timer_fractional_error_ms_ -= 1.0;
-    }
-    play_timer_->setInterval(interval_ms);
+    const double now_ms = playback_cadence_clock_.nsecsElapsed() / 1.0e6;
+    playback_next_deadline_ms_ += exact_ms;
+    /* After a real stall, resume the cadence instead of firing a burst. */
+    if (playback_next_deadline_ms_ < now_ms)
+        playback_next_deadline_ms_ = now_ms + exact_ms;
+    play_timer_->setInterval(std::max(1, static_cast<int>(
+        std::lround(playback_next_deadline_ms_ - now_ms))));
 }
 
 void TitleEditor::tick()
@@ -94,7 +141,12 @@ void TitleEditor::tick()
     const CachePlaybackSettings cache_settings = CacheManager::instance().playbackSettings();
     double dt = obs_frame_duration();
     if (!cache_settings.play_every_frame) {
-        dt = playback_clock_.isValid() ? playback_clock_.restart() / 1000.0 : 0.0;
+        /* Nanosecond precision: restart() truncates to whole milliseconds. */
+        dt = 0.0;
+        if (playback_clock_.isValid()) {
+            dt = playback_clock_.nsecsElapsed() / 1.0e9;
+            playback_clock_.restart();
+        }
         if (dt <= 0.0) dt = play_timer_->interval() / 1000.0;
         dt *= std::max(0.01, cache_settings.speed_percent / 100.0);
         if (cache_settings.skip_frames > 0)

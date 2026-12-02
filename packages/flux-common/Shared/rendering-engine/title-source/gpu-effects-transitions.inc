@@ -947,6 +947,9 @@ static void apply_layer_world_transform_gs(const Title &title, const Layer &laye
  *  output share this exact session implementation.
  * ══════════════════════════════════════════════════════════════════ */
 
+static void release_gpu_extrusion_mesh(gs_vertbuffer_t *&mesh,
+                                       std::string &key);
+
 static constexpr const char *kGpuFrameBlitEffect = R"(
 uniform float4x4 ViewProj;
 uniform texture2d image;
@@ -1355,6 +1358,13 @@ uniform float4 materialPrimary;       /* ambient, diffuse, specular, shininess *
 uniform float4 materialPbr;           /* metallic, roughness, reflection, emissive intensity */
 uniform float4 materialEmissive;      /* straight RGBA; alpha scales emission */
 uniform float environmentExposure;
+/* Image-based lighting from an Environment light's equirectangular map. The
+ * mapping must match fxm::environment (environment-map.h). */
+uniform texture2d environmentRadiance;
+uniform texture2d environmentIrradiance;
+uniform int environmentMapEnabled;
+uniform float4 environmentMapParams;  /* rotation (turns), max LOD */
+uniform float3 environmentMapTint;    /* colour * intensity * exposure */
 uniform texture2d shadowMap0;
 uniform int shadowEnabled0;
 uniform int shadowKind0;
@@ -1441,8 +1451,16 @@ uniform float lightSourceSize3;
 uniform int lightFalloff3;
 sampler_state textureSampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
 sampler_state pointSampler { Filter = Point; AddressU = Clamp; AddressV = Clamp; };
+sampler_state environmentSampler { Filter = Linear; AddressU = Wrap; AddressV = Clamp; };
 struct VertDataIn { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 struct VertDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; float4 clipPos : TEXCOORD1; };
+float2 environment_uv(float3 direction)
+{
+    float3 d = normalize(direction);
+    float u = atan2(d.x, d.z) / 6.28318530718 + 0.5 + environmentMapParams.x;
+    float v = acos(clamp(-d.y, -1.0, 1.0)) / 3.14159265359;
+    return float2(u - floor(u), v);
+}
 VertDataOut VSDefault(VertDataIn v)
 {
     VertDataOut o;
@@ -1733,12 +1751,12 @@ void accumulate_light(float4 positionType, float4 directionIntensity,
 R"(float sample_shadow_depth(int shadowIndex, float2 uv)
 {
     if (shadowIndex == 0)
-        return shadowMap0.Sample(pointSampler, uv).r;
+        return shadowMap0.SampleLevel(pointSampler, uv, 0.0).r;
     if (shadowIndex == 1)
-        return shadowMap1.Sample(pointSampler, uv).r;
+        return shadowMap1.SampleLevel(pointSampler, uv, 0.0).r;
     if (shadowIndex == 2)
-        return shadowMap2.Sample(pointSampler, uv).r;
-    return shadowMap3.Sample(pointSampler, uv).r;
+        return shadowMap2.SampleLevel(pointSampler, uv, 0.0).r;
+    return shadowMap3.SampleLevel(pointSampler, uv, 0.0).r;
 }
 float sample_planar_shadow_depth(int shadowIndex, float2 uv)
 {
@@ -1749,43 +1767,24 @@ float sample_planar_shadow_depth(int shadowIndex, float2 uv)
         return 1.0;
     return sample_shadow_depth(shadowIndex, uv);
 }
-/* A fixed low-discrepancy disk avoids the square bands of the old 5x5 grid.
- * Entry zero intentionally samples the centre so sub-texel blockers cannot
- * fall between every blocker-search tap. */
-float2 shadow_poisson_offset(int sampleIndex)
+/* Evenly spaced (Vogel) disk. The pattern is fixed, so it cannot crawl while
+ * geometry moves. */
+float2 shadow_disk_offset(int sampleIndex, int sampleCount)
 {
-    if (sampleIndex == 0) return float2( 0.0000,  0.0000);
-    if (sampleIndex == 1) return float2(-0.6134,  0.6175);
-    if (sampleIndex == 2) return float2( 0.1700, -0.0403);
-    if (sampleIndex == 3) return float2(-0.2994, -0.7919);
-    if (sampleIndex == 4) return float2( 0.6457,  0.4932);
-    if (sampleIndex == 5) return float2(-0.6518, -0.2132);
-    if (sampleIndex == 6) return float2( 0.4210, -0.7407);
-    if (sampleIndex == 7) return float2( 0.8841, -0.1757);
-    if (sampleIndex == 8) return float2(-0.1012,  0.2969);
-    if (sampleIndex == 9) return float2( 0.3102,  0.7910);
-    if (sampleIndex == 10) return float2(-0.8762,  0.0577);
-    if (sampleIndex == 11) return float2(-0.2798,  0.8992);
-    if (sampleIndex == 12) return float2( 0.1428, -0.9442);
-    if (sampleIndex == 13) return float2( 0.6754, -0.4491);
-    if (sampleIndex == 14) return float2(-0.9410, -0.3261);
-    return float2(0.9480, 0.3172);
+    float radius = sqrt((float(sampleIndex) + 0.5) / float(sampleCount));
+    float angle = float(sampleIndex) * 2.39996323;
+    return float2(cos(angle), sin(angle)) * radius;
 }
-float2 rotate_shadow_offset(float2 offset, float2 rotation)
+/* Wider kernels take more taps, so neighbouring taps stay close together. */
+int shadow_tap_count(float radiusTexels)
 {
-    return float2(offset.x * rotation.x - offset.y * rotation.y,
-                  offset.x * rotation.y + offset.y * rotation.x);
+    return int(clamp(ceil(radiusTexels * radiusTexels * 0.8), 12.0, 40.0));
 }
-float2 shadow_sample_rotation(float3 worldPosition, int shadowIndex)
+/* Beyond the tap budget, each bilinear comparison spans as many texels as the
+ * taps are apart. This turns separate shifted shadow copies into one ramp. */
+float shadow_lattice_step(float radiusTexels, int tapCount)
 {
-    /* Keep one deterministic rotation per light. Hashing every world-space
-     * pixel independently turned the low-sample kernel into visible grain and
-     * crawling artifacts as geometry moved through the scene. The Poisson
-     * distribution is already non-grid-shaped, so spatial randomization is
-     * unnecessary. */
-    float phase = frac((float(shadowIndex) + 1.0) * 0.61803398875) *
-        6.28318530718 + worldPosition.x * 0.0;
-    return float2(cos(phase), sin(phase));
+    return max(1.0, radiusTexels * sqrt(3.14159265 / float(tapCount)));
 }
 float shadow_linear_depth(float depth, int shadowKind,
                           float nearPlane, float farPlane)
@@ -1793,6 +1792,101 @@ float shadow_linear_depth(float depth, int shadowKind,
     float safeNear = max(nearPlane, 0.0001);
     float safeFar = max(farPlane, safeNear + 0.0001);
     return safeNear + depth * (safeFar - safeNear);
+}
+/* Normalized depth of the receiver plane along the light ray through uv.
+ * plane = receiver normal dotted with (relative, right, up, forward);
+ * projection = (half span, projection centre);
+ * range = (near, far, depth at the shaded pixel). */
+float planar_receiver_depth(float2 uv, int shadowKind, float4 plane,
+                            float4 projection, float3 range)
+{
+    float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    float numerator = plane.x - dot(plane.yz, projection.zw);
+    float denominator = plane.w;
+    if (shadowKind == 1)
+        denominator += dot(plane.yz, projection.xy * ndc);
+    else
+        numerator -= dot(plane.yz, projection.xy * ndc);
+    if (abs(denominator) <= 0.0001)
+        return range.z;
+    float depth = numerator / denominator;
+    if (depth <= 0.000001)
+        return range.z;
+    float normalized = (depth - range.x) / max(range.y - range.x, 0.0001);
+    return clamp(normalized, range.z - 0.25, range.z + 0.25);
+}
+/* Bilinear blend of four depth comparisons: removes the texel staircase that a
+ * single point comparison draws along every shadow edge. */
+float planar_shadow_compare_level(int shadowIndex, float2 uv, float2 texelSize,
+                            float latticeStep, float bias, int shadowKind,
+                            float4 plane, float4 projection, float3 range)
+{
+    float2 cell = texelSize * latticeStep;
+    float2 grid = uv / cell - 0.5;
+    float2 base = floor(grid);
+    float2 blend = grid - base;
+    float4 occluded = float4(0.0, 0.0, 0.0, 0.0);
+    [loop] for (int corner = 0; corner < 4; ++corner) {
+        float2 offset = float2(float(corner - (corner / 2) * 2),
+                               float(corner / 2));
+        float2 cornerUv = (base + offset + 0.5) * cell;
+        cornerUv = (floor(cornerUv / texelSize) + 0.5) * texelSize;
+        float casterDepth = sample_planar_shadow_depth(shadowIndex, cornerUv);
+        float receiverDepth = planar_receiver_depth(
+            cornerUv, shadowKind, plane, projection, range);
+        float result = step(casterDepth + bias, receiverDepth);
+        if (corner == 0) occluded.x = result;
+        else if (corner == 1) occluded.y = result;
+        else if (corner == 2) occluded.z = result;
+        else occluded.w = result;
+    }
+    return lerp(lerp(occluded.x, occluded.y, blend.x),
+                lerp(occluded.z, occluded.w, blend.x), blend.y);
+}
+)"
+R"(/* Blocker depth and weight under one search tap. The bilinear weights make the
+ * estimate change continuously, so the penumbra width has no hard steps. */
+float2 planar_blocker_sample(int shadowIndex, float2 uv, float2 texelSize,
+                             float bias, int shadowKind, float4 plane,
+                             float4 projection, float3 range)
+{
+    float2 grid = uv / texelSize - 0.5;
+    float2 base = floor(grid);
+    float2 blend = grid - base;
+    float2 blockers = float2(0.0, 0.0);
+    [loop] for (int corner = 0; corner < 4; ++corner) {
+        float2 offset = float2(float(corner - (corner / 2) * 2),
+                               float(corner / 2));
+        float2 cornerUv = (base + offset + 0.5) * texelSize;
+        float casterDepth = sample_planar_shadow_depth(shadowIndex, cornerUv);
+        float receiverDepth = planar_receiver_depth(
+            cornerUv, shadowKind, plane, projection, range);
+        float2 weight = lerp(1.0 - blend, blend, offset);
+        float blocked = step(casterDepth + bias, receiverDepth) *
+            weight.x * weight.y;
+        blockers += float2(shadow_linear_depth(
+            casterDepth, shadowKind, range.x, range.y), 1.0) * blocked;
+    }
+    return blockers;
+}
+/* Fractional spacings blend two fixed power-of-two lattices. A lattice whose
+ * size varied per pixel would shift its samples and draw contour bands. */
+float planar_shadow_compare(int shadowIndex, float2 uv, float2 texelSize,
+                            float latticeStep, float bias, int shadowKind,
+                            float4 plane, float4 projection, float3 range)
+{
+    float level = log2(max(latticeStep, 1.0));
+    float lowLevel = floor(level);
+    float levelBlend = level - lowLevel;
+    int levelCount = levelBlend > 0.001 ? 2 : 1;
+    float result = 0.0;
+    [loop] for (int levelIndex = 0; levelIndex < levelCount; ++levelIndex) {
+        float value = planar_shadow_compare_level(shadowIndex, uv, texelSize,
+            exp2(lowLevel + float(levelIndex)), bias, shadowKind, plane,
+            projection, range);
+        result = levelIndex == 0 ? value : lerp(result, value, levelBlend);
+    }
+    return result;
 }
 float planar_shadow_visibility(int shadowIndex, float3 worldPosition,
                                int shadowKind, float3 lightPosition,
@@ -1802,7 +1896,7 @@ float planar_shadow_visibility(int shadowIndex, float3 worldPosition,
                                float nearPlane, float farPlane,
                                float2 projectionSpan, float darkness,
                                float bias, float softness, float sourceSize,
-                               float2 texelSize)
+                               float2 texelSize, float3 surfaceNormal)
 {
     float3 relative = worldPosition - lightPosition;
     float depth = dot(relative, basisForward);
@@ -1827,110 +1921,70 @@ float planar_shadow_visibility(int shadowIndex, float3 worldPosition,
         return 1.0;
     float receiverLinear = shadow_linear_depth(
         receiverDepth, shadowKind, nearPlane, farPlane);
+    float3 receiverNormal = normalize(surfaceNormal);
+    float4 plane = float4(dot(receiverNormal, relative),
+                          dot(receiverNormal, basisRightCenterX.xyz),
+                          dot(receiverNormal, basisUpCenterY.xyz),
+                          dot(receiverNormal, basisForward));
+    float4 projection = float4(halfSpan, projectionCenter);
+    float3 range = float3(nearPlane, farPlane, receiverDepth);
     float sourceRadius = max(sourceSize, 0.0) * 0.5;
     float2 safeSpan = max(projectionSpan, float2(0.0001, 0.0001));
-    float faceTexel = max(texelSize.x, texelSize.y);
-    /* Preserve the perceptual range of the pre-PCSS control: its old 5x5
-     * kernel reached one complete authored radius from the centre. */
-    float manualRadius = max(softness, 0.0) * faceTexel * 2.0;
-    float2 rotation = shadow_sample_rotation(worldPosition, shadowIndex);
-    if (sourceRadius <= 0.0001) {
-        /* A punctual emitter has no blocker-dependent penumbra to estimate.
-         * Running it through the sparse blocker search was the Development
-         * 381 regression: valid hard/manual-soft shadows could early-out as
-         * fully lit. A direct low-discrepancy PCF resolve is deterministic,
-         * non-blocky and cheaper than the former 25-tap square grid. */
-        float2 filterRadius = max(
-            float2(faceTexel * 0.75, faceTexel * 0.75),
-            float2(manualRadius, manualRadius));
-        float occluded = 0.0;
-        for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
-            float2 disk = rotate_shadow_offset(
-                shadow_poisson_offset(sampleIndex), rotation);
-            float casterDepth = sample_planar_shadow_depth(
-                shadowIndex, uv + disk * filterRadius);
-            occluded += step(casterDepth + bias, receiverDepth);
+    float2 minimumRadius = texelSize * 1.5;
+    /* Authored softness is a fraction of the map (texels of a 2048 map), so a
+     * reduced-resolution preview keeps the same penumbra width. */
+    float manualUv = max(softness, 0.0) * 2.0 / 2048.0;
+    float2 manualRadius = float2(manualUv, manualUv);
+    float2 physicalSearch = shadowKind == 1
+        ? sourceRadius / max(safeSpan * receiverLinear,
+              float2(0.0001, 0.0001))
+        : sourceRadius / safeSpan;
+    float2 physicalPenumbra = float2(0.0, 0.0);
+    /* Fades the result in where the search barely touches a caster, so the
+     * limit of the search never shows as an edge. */
+    float searchCoverage = 1.0;
+    if (max(physicalSearch.x / texelSize.x,
+            physicalSearch.y / texelSize.y) > 1.0) {
+        float2 searchRadius = clamp(
+            physicalSearch + manualRadius + minimumRadius,
+            minimumRadius, float2(0.16, 0.16));
+        /* The centre tap keeps thin casters from slipping between taps. */
+        float2 blockers = planar_blocker_sample(shadowIndex, uv, texelSize,
+            bias, shadowKind, plane, projection, range);
+        [loop] for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
+            /* Taps fade towards the rim of the search disk. */
+            float tapWeight = 1.0 - (float(sampleIndex) + 0.5) / 16.0;
+            blockers += planar_blocker_sample(shadowIndex,
+                uv + shadow_disk_offset(sampleIndex, 16) * searchRadius,
+                texelSize, bias, shadowKind, plane, projection, range) *
+                tapWeight;
         }
-        float shadow = occluded / 16.0;
-        return 1.0 - clamp(darkness, 0.0, 1.0) * shadow;
+        if (blockers.y <= 0.0001)
+            return 1.0;
+        float blockerLinear = blockers.x / blockers.y;
+        searchCoverage = saturate(blockers.y * 4.0);
+        float separation = max(receiverLinear - blockerLinear, 0.0);
+        physicalPenumbra = shadowKind == 1
+            ? sourceRadius / safeSpan * separation /
+                max(receiverLinear * blockerLinear, 0.0001)
+            : sourceRadius / safeSpan * separation /
+                max(blockerLinear, 1.0);
     }
-    float2 physicalSearch = float2(0.0, 0.0);
-    if (shadowKind == 1) {
-        physicalSearch = sourceRadius /
-            max(safeSpan * receiverLinear, float2(0.0001, 0.0001));
-    } else {
-        physicalSearch = sourceRadius / safeSpan;
+    float2 filterRadius = clamp(manualRadius + physicalPenumbra,
+        minimumRadius, max(minimumRadius, float2(0.16, 0.16)));
+    float radiusTexels = max(filterRadius.x / texelSize.x,
+                             filterRadius.y / texelSize.y);
+    int tapCount = shadow_tap_count(radiusTexels);
+    float latticeStep = shadow_lattice_step(radiusTexels, tapCount);
+    float occluded = 0.0;
+    [loop] for (int tapIndex = 0; tapIndex < tapCount; ++tapIndex) {
+        occluded += planar_shadow_compare(shadowIndex,
+            uv + shadow_disk_offset(tapIndex, tapCount) * filterRadius,
+            texelSize, latticeStep, bias, shadowKind, plane, projection,
+            range);
     }
-    /* Blocker search follows emitter extent only. Manual softness belongs to
-     * the final filter; mixing it into the search can jump over a real caster
-     * and produce holes or isolated artifacts. */
-    float2 minimumSearch = float2(faceTexel, faceTexel);
-    float2 searchRadius = clamp(max(minimumSearch, physicalSearch),
-        float2(faceTexel, faceTexel), float2(0.10, 0.10));
-    float blockerDepthSum = 0.0;
-    float blockerCount = 0.0;
-    for (int sampleIndex = 0; sampleIndex < 8; ++sampleIndex) {
-        float2 disk = rotate_shadow_offset(
-            shadow_poisson_offset(sampleIndex), rotation);
-        float2 sampleUv = uv + disk * searchRadius;
-        float casterDepth = sample_planar_shadow_depth(
-            shadowIndex, sampleUv);
-        if (casterDepth + bias < receiverDepth) {
-            blockerDepthSum += shadow_linear_depth(
-                casterDepth, shadowKind, nearPlane, farPlane);
-            blockerCount += 1.0;
-        }
-    }
-    if (blockerCount < 0.5)
-        return 1.0;
-    float blockerLinear = blockerDepthSum / blockerCount;
-    float separation = max(receiverLinear - blockerLinear, 0.0);
-    float2 physicalPenumbra = shadowKind == 1
-        ? sourceRadius / safeSpan * separation /
-            max(receiverLinear * blockerLinear, 0.0001)
-        : sourceRadius / safeSpan * separation /
-            max(blockerLinear, 1.0);
-    float2 minimumFilter = float2(faceTexel * 0.75, faceTexel * 0.75);
-    float2 filterRadius = clamp(max(minimumFilter,
-        float2(manualRadius, manualRadius) + physicalPenumbra),
-        minimumFilter, float2(0.16, 0.16));
-    /* A compact contact kernel guarantees a stable umbra. Blend toward the
-     * wider physical kernel only as blocker/receiver separation creates a
-     * real penumbra; this prevents a few far-away samples from diluting a
-     * valid shadow into near invisibility. */
-    float2 coreRadius = min(filterRadius,
-        max(minimumFilter * 2.0,
-            float2(manualRadius, manualRadius) * 0.5));
-    float coreOccluded = 0.0;
-    for (int sampleIndex = 0; sampleIndex < 8; ++sampleIndex) {
-        float2 disk = rotate_shadow_offset(
-            shadow_poisson_offset(sampleIndex), rotation);
-        float casterDepth = sample_planar_shadow_depth(
-            shadowIndex, uv + disk * coreRadius);
-        coreOccluded += step(casterDepth + bias, receiverDepth);
-    }
-    float wideOccluded = 0.0;
-    float2 filterRotation = float2(
-        rotation.x * -0.30901699 - rotation.y * 0.95105652,
-        rotation.x *  0.95105652 + rotation.y * -0.30901699);
-    for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
-        float2 disk = rotate_shadow_offset(
-            shadow_poisson_offset(sampleIndex), filterRotation);
-        float casterDepth = sample_planar_shadow_depth(
-            shadowIndex, uv + disk * filterRadius);
-        wideOccluded += step(casterDepth + bias, receiverDepth);
-    }
-    float centerDepth = sample_planar_shadow_depth(shadowIndex, uv);
-    float centerShadow = step(centerDepth + bias, receiverDepth);
-    float coreShadow = max(centerShadow, coreOccluded / 8.0);
-    float wideShadow = wideOccluded / 16.0;
-    float penumbraAmount = max(physicalPenumbra.x, physicalPenumbra.y);
-    float contactScale = max(faceTexel * 6.0, manualRadius * 0.5);
-    float penumbraMix = clamp(penumbraAmount /
-        max(contactScale, 0.0001), 0.0, 1.0);
-    float shadow = max(lerp(coreShadow, wideShadow, penumbraMix),
-                       coreShadow * 0.25);
-    return 1.0 - clamp(darkness, 0.0, 1.0) * shadow;
+    return 1.0 - clamp(darkness, 0.0, 1.0) * searchCoverage *
+        occluded / float(tapCount);
 }
 )"
 R"(int point_shadow_face_index(float3 direction)
@@ -2009,21 +2063,13 @@ float point_shadow_receiver_depth_for_ray(
     return sampleReceiverDepth;
 }
 float2 point_shadow_point_sample_depths(
-    int shadowIndex, float3 sampleDirection, float receiverDistance,
-    float3 receiverNormal, float receiverPlaneNumerator, float farPlane,
-    float2 atlasTexelSize)
+    int shadowIndex, int faceIndex, float2 texelCenter,
+    float receiverDistance, float3 receiverNormal,
+    float receiverPlaneNumerator, float farPlane)
 {
-    int faceIndex = point_shadow_face_index(sampleDirection);
     float2 tile = faceIndex <= 2
         ? float2(float(faceIndex), 0.0)
         : float2(float(faceIndex - 3), 1.0);
-    float2 faceTexelSize = atlasTexelSize * float2(3.0, 2.0);
-    float2 localUv = point_shadow_face_local_uv(
-        faceIndex, sampleDirection, faceTexelSize);
-    float2 halfTexel = faceTexelSize * 0.5;
-    float2 texelCenter = clamp(
-        (floor(localUv / faceTexelSize) + 0.5) * faceTexelSize,
-        halfTexel, 1.0 - halfTexel);
     float casterDepth = sample_shadow_depth(
         shadowIndex, (tile + texelCenter) / float2(3.0, 2.0));
     float3 texelDirection = point_shadow_face_direction(
@@ -2033,11 +2079,95 @@ float2 point_shadow_point_sample_depths(
         receiverPlaneNumerator, farPlane);
     return float2(casterDepth, receiverDepth);
 }
+/* Bilinear blend of four depth comparisons inside one cube face. */
+float point_shadow_compare_level(
+    int shadowIndex, float3 sampleDirection, float receiverDistance,
+    float3 receiverNormal, float receiverPlaneNumerator, float farPlane,
+    float2 atlasTexelSize, float latticeStep, float bias)
+{
+    int faceIndex = point_shadow_face_index(sampleDirection);
+    float2 faceTexelSize = atlasTexelSize * float2(3.0, 2.0);
+    float2 localUv = point_shadow_face_local_uv(
+        faceIndex, sampleDirection, faceTexelSize);
+    float2 halfTexel = faceTexelSize * 0.5;
+    float2 cell = faceTexelSize * latticeStep;
+    float2 grid = localUv / cell - 0.5;
+    float2 base = floor(grid);
+    float2 blend = grid - base;
+    float4 occluded = float4(0.0, 0.0, 0.0, 0.0);
+    [loop] for (int corner = 0; corner < 4; ++corner) {
+        float2 offset = float2(float(corner - (corner / 2) * 2),
+                               float(corner / 2));
+        float2 cornerUv = (base + offset + 0.5) * cell;
+        float2 texelCenter = clamp(
+            (floor(cornerUv / faceTexelSize) + 0.5) * faceTexelSize,
+            halfTexel, 1.0 - halfTexel);
+        float2 sampleDepths = point_shadow_point_sample_depths(
+            shadowIndex, faceIndex, texelCenter, receiverDistance,
+            receiverNormal, receiverPlaneNumerator, farPlane);
+        float result = step(sampleDepths.x + bias, sampleDepths.y);
+        if (corner == 0) occluded.x = result;
+        else if (corner == 1) occluded.y = result;
+        else if (corner == 2) occluded.z = result;
+        else occluded.w = result;
+    }
+    return lerp(lerp(occluded.x, occluded.y, blend.x),
+                lerp(occluded.z, occluded.w, blend.x), blend.y);
+}
+float point_shadow_compare(
+    int shadowIndex, float3 sampleDirection, float receiverDistance,
+    float3 receiverNormal, float receiverPlaneNumerator, float farPlane,
+    float2 atlasTexelSize, float latticeStep, float bias)
+{
+    float level = log2(max(latticeStep, 1.0));
+    float lowLevel = floor(level);
+    float levelBlend = level - lowLevel;
+    int levelCount = levelBlend > 0.001 ? 2 : 1;
+    float result = 0.0;
+    [loop] for (int levelIndex = 0; levelIndex < levelCount; ++levelIndex) {
+        float value = point_shadow_compare_level(
+            shadowIndex, sampleDirection, receiverDistance, receiverNormal,
+            receiverPlaneNumerator, farPlane, atlasTexelSize,
+            exp2(lowLevel + float(levelIndex)), bias);
+        result = levelIndex == 0 ? value : lerp(result, value, levelBlend);
+    }
+    return result;
+}
+/* Continuous blocker estimate for one search tap inside one cube face. */
+float2 point_blocker_sample(
+    int shadowIndex, float3 sampleDirection, float receiverDistance,
+    float3 receiverNormal, float receiverPlaneNumerator, float farPlane,
+    float2 atlasTexelSize, float bias)
+{
+    int faceIndex = point_shadow_face_index(sampleDirection);
+    float2 faceTexelSize = atlasTexelSize * float2(3.0, 2.0);
+    float2 localUv = point_shadow_face_local_uv(
+        faceIndex, sampleDirection, faceTexelSize);
+    float2 halfTexel = faceTexelSize * 0.5;
+    float2 grid = localUv / faceTexelSize - 0.5;
+    float2 base = floor(grid);
+    float2 blend = grid - base;
+    float2 blockers = float2(0.0, 0.0);
+    [loop] for (int corner = 0; corner < 4; ++corner) {
+        float2 offset = float2(float(corner - (corner / 2) * 2),
+                               float(corner / 2));
+        float2 texelCenter = clamp((base + offset + 0.5) * faceTexelSize,
+            halfTexel, 1.0 - halfTexel);
+        float2 sampleDepths = point_shadow_point_sample_depths(
+            shadowIndex, faceIndex, texelCenter, receiverDistance,
+            receiverNormal, receiverPlaneNumerator, farPlane);
+        float2 weight = lerp(1.0 - blend, blend, offset);
+        float blocked = step(sampleDepths.x + bias, sampleDepths.y) *
+            weight.x * weight.y;
+        blockers += float2(sampleDepths.x * farPlane, 1.0) * blocked;
+    }
+    return blockers;
+}
 float point_shadow_visibility(int shadowIndex, float3 worldPosition,
                               float3 lightPosition, float nearPlane,
                               float farPlane, float darkness, float bias,
                               float softness, float sourceSize,
-                              float2 atlasTexelSize)
+                              float2 atlasTexelSize, float3 surfaceNormal)
 {
     float3 fromLight = worldPosition - lightPosition;
     float receiverDistance = length(fromLight);
@@ -2047,116 +2177,70 @@ float point_shadow_visibility(int shadowIndex, float3 worldPosition,
     if (receiverDepth <= 0.0 || receiverDepth >= 1.0)
         return 1.0;
     float3 direction = fromLight / receiverDistance;
-    float3 receiverNormal = normalize(worldNormal);
+    float3 receiverNormal = normalize(surfaceNormal);
     float receiverPlaneNumerator = dot(fromLight, receiverNormal);
     float3 tangentSeed = abs(direction.y) < 0.999
         ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     float3 tangent = normalize(cross(tangentSeed, direction));
     float3 bitangent = normalize(cross(direction, tangent));
-    float faceTexel = max(atlasTexelSize.x * 3.0,
-                          atlasTexelSize.y * 2.0);
+    /* A face spans two units at unit distance, so this is one texel's angle. */
+    float texelAngle = 2.0 * max(atlasTexelSize.x * 3.0,
+                                 atlasTexelSize.y * 2.0);
     float sourceRadius = max(sourceSize, 0.0) * 0.5;
-    float manualAngular = max(softness, 0.0) * faceTexel * 2.0;
-    float2 rotation = shadow_sample_rotation(worldPosition, shadowIndex);
-    if (sourceRadius <= 0.0001) {
-        /* Punctual/manual-soft Point shadows use the same direct Poisson PCF
-         * contract as the last runtime-proven path. Every tap still intersects
-         * the receiver plane, so self-shadow wedges stay fixed without the
-         * fragile blocker-search early-out introduced in Development 381. */
-        float filterAngular = max(faceTexel * 0.75, manualAngular);
-        float occluded = 0.0;
-        for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
-            float2 disk = rotate_shadow_offset(
-                shadow_poisson_offset(sampleIndex), rotation);
-            float3 sampleDirection = normalize(direction +
-                (tangent * disk.x + bitangent * disk.y) * filterAngular);
-            float2 sampleDepths = point_shadow_point_sample_depths(
-                shadowIndex, sampleDirection, receiverDistance,
-                receiverNormal, receiverPlaneNumerator, farPlane,
-                atlasTexelSize);
-            occluded += step(sampleDepths.x + bias, sampleDepths.y);
-        }
-        float shadow = occluded / 16.0;
-        return 1.0 - clamp(darkness, 0.0, 1.0) * shadow;
-    }
-    /* Search only the emitter's apparent angular radius at the receiver.
-     * The previous near-plane divisor exploded when a light approached any
-     * object, scattering blocker taps across unrelated cube faces. */
+    /* Authored softness is measured on a 1024 px face, independent of the
+     * resolution actually used. */
+    float manualAngular = max(softness, 0.0) * 2.0 / 1024.0;
+    float minimumAngular = texelAngle * 1.5;
     float physicalSearchAngular = sourceRadius /
         max(receiverDistance, 0.0001);
-    float searchAngular = clamp(max(faceTexel, physicalSearchAngular),
-                                faceTexel, 0.12);
-    float blockerDistanceSum = 0.0;
-    float blockerCount = 0.0;
-    for (int sampleIndex = 0; sampleIndex < 8; ++sampleIndex) {
-        float2 disk = rotate_shadow_offset(
-            shadow_poisson_offset(sampleIndex), rotation);
-        float3 sampleDirection = normalize(direction +
-            (tangent * disk.x + bitangent * disk.y) * searchAngular);
-        float2 sampleDepths = point_shadow_point_sample_depths(
-            shadowIndex, sampleDirection, receiverDistance, receiverNormal,
-            receiverPlaneNumerator, farPlane, atlasTexelSize);
-        if (sampleDepths.x + bias < sampleDepths.y) {
-            blockerDistanceSum += sampleDepths.x * farPlane;
-            blockerCount += 1.0;
+    float physicalPenumbraAngular = 0.0;
+    float searchCoverage = 1.0;
+    if (physicalSearchAngular > texelAngle) {
+        float searchAngular = clamp(
+            physicalSearchAngular + manualAngular + minimumAngular,
+            minimumAngular, max(minimumAngular, 0.18));
+        float2 blockers = point_blocker_sample(
+            shadowIndex, direction, receiverDistance, receiverNormal,
+            receiverPlaneNumerator, farPlane, atlasTexelSize, bias);
+        [loop] for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
+            float2 disk = shadow_disk_offset(sampleIndex, 16);
+            float3 sampleDirection = normalize(direction +
+                (tangent * disk.x + bitangent * disk.y) * searchAngular);
+            float tapWeight = 1.0 - (float(sampleIndex) + 0.5) / 16.0;
+            blockers += point_blocker_sample(
+                shadowIndex, sampleDirection, receiverDistance,
+                receiverNormal, receiverPlaneNumerator, farPlane,
+                atlasTexelSize, bias) * tapWeight;
         }
+        /* Most visible pixels have no blocker and stop after the search. */
+        if (blockers.y <= 0.0001)
+            return 1.0;
+        float blockerDistance = blockers.x / blockers.y;
+        searchCoverage = saturate(blockers.y * 4.0);
+        physicalPenumbraAngular = sourceRadius *
+            max(receiverDistance - blockerDistance, 0.0) /
+            max(blockerDistance * receiverDistance, 0.0001);
     }
-    /* Most visible pixels have no blocker and stop after 8 taps. The costly
-     * filter runs only inside an actual shadow. */
-    if (blockerCount < 0.5)
-        return 1.0;
-    float blockerDistance = blockerDistanceSum / blockerCount;
-    float physicalPenumbraAngular = sourceRadius *
-        max(receiverDistance - blockerDistance, 0.0) /
-        max(blockerDistance * receiverDistance, 0.0001);
-    float filterAngular = clamp(max(faceTexel * 0.75,
-        manualAngular + physicalPenumbraAngular),
-        faceTexel * 0.75, 0.18);
-    float2 filterRotation = float2(
-        rotation.x * -0.30901699 - rotation.y * 0.95105652,
-        rotation.x *  0.95105652 + rotation.y * -0.30901699);
-    float coreAngular = min(filterAngular,
-        max(faceTexel * 1.5, manualAngular * 0.5));
-    float coreOccluded = 0.0;
-    for (int sampleIndex = 0; sampleIndex < 8; ++sampleIndex) {
-        float2 disk = rotate_shadow_offset(
-            shadow_poisson_offset(sampleIndex), rotation);
-        float3 sampleDirection = normalize(direction +
-            (tangent * disk.x + bitangent * disk.y) * coreAngular);
-        float2 sampleDepths = point_shadow_point_sample_depths(
-            shadowIndex, sampleDirection, receiverDistance,
-            receiverNormal, receiverPlaneNumerator, farPlane,
-            atlasTexelSize);
-        coreOccluded += step(sampleDepths.x + bias, sampleDepths.y);
-    }
-    float wideOccluded = 0.0;
-    for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
-        float2 disk = rotate_shadow_offset(
-            shadow_poisson_offset(sampleIndex), filterRotation);
+    float filterAngular = clamp(manualAngular + physicalPenumbraAngular,
+        minimumAngular, max(minimumAngular, 0.18));
+    float radiusTexels = filterAngular / texelAngle;
+    int tapCount = shadow_tap_count(radiusTexels);
+    float latticeStep = shadow_lattice_step(radiusTexels, tapCount);
+    float occluded = 0.0;
+    [loop] for (int tapIndex = 0; tapIndex < tapCount; ++tapIndex) {
+        float2 disk = shadow_disk_offset(tapIndex, tapCount);
         float3 sampleDirection = normalize(direction +
             (tangent * disk.x + bitangent * disk.y) * filterAngular);
-        /* Each tap compares the stored texel-centre ray against its matching
-         * receiver-plane intersection without expanding shader work 4x. */
-        float2 sampleDepths = point_shadow_point_sample_depths(
-            shadowIndex, sampleDirection, receiverDistance,
-            receiverNormal, receiverPlaneNumerator, farPlane,
-            atlasTexelSize);
-        wideOccluded += step(sampleDepths.x + bias, sampleDepths.y);
+        occluded += point_shadow_compare(
+            shadowIndex, sampleDirection, receiverDistance, receiverNormal,
+            receiverPlaneNumerator, farPlane, atlasTexelSize, latticeStep,
+            bias);
     }
-    float2 centerDepths = point_shadow_point_sample_depths(
-        shadowIndex, direction, receiverDistance, receiverNormal,
-        receiverPlaneNumerator, farPlane, atlasTexelSize);
-    float centerShadow = step(centerDepths.x + bias, centerDepths.y);
-    float coreShadow = max(centerShadow, coreOccluded / 8.0);
-    float wideShadow = wideOccluded / 16.0;
-    float contactScale = max(faceTexel * 6.0, manualAngular * 0.5);
-    float penumbraMix = clamp(physicalPenumbraAngular /
-        max(contactScale, 0.0001), 0.0, 1.0);
-    float shadow = max(lerp(coreShadow, wideShadow, penumbraMix),
-                       coreShadow * 0.25);
-    return 1.0 - clamp(darkness, 0.0, 1.0) * shadow;
+    return 1.0 - clamp(darkness, 0.0, 1.0) * searchCoverage *
+        occluded / float(tapCount);
 }
-float shadow_visibility(int shadowIndex, float3 worldPosition,
+)"
+R"(float shadow_visibility(int shadowIndex, float3 worldPosition,
                         float4x4 shadowMatrix, int enabled, int shadowKind,
                         float3 shadowLightPosition,
                         float4 shadowBasisRightCenterX,
@@ -2164,34 +2248,127 @@ float shadow_visibility(int shadowIndex, float3 worldPosition,
                         float3 shadowBasisForward, float shadowNear,
                         float shadowFar, float2 shadowProjectionSpan,
                         float darkness, float bias, float softness,
-                        float sourceSize, float2 texelSize)
+                        float sourceSize, float2 texelSize,
+                        float3 surfaceNormal)
 {
     if (enabled == 0)
         return 1.0;
     if (shadowKind == 2)
         return point_shadow_visibility(
             shadowIndex, worldPosition, shadowLightPosition, shadowNear,
-            shadowFar, darkness, bias, softness, sourceSize, texelSize);
+            shadowFar, darkness, bias, softness, sourceSize, texelSize,
+            surfaceNormal);
     if (shadowKind == 1 || shadowKind == 3)
         return planar_shadow_visibility(
             shadowIndex, worldPosition, shadowKind, shadowLightPosition,
             shadowBasisRightCenterX, shadowBasisUpCenterY,
             shadowBasisForward, shadowNear, shadowFar,
             shadowProjectionSpan, darkness, bias, softness, sourceSize,
-            texelSize);
+            texelSize, surfaceNormal);
     return 1.0;
 }
 )"
 R"(
-float4 apply_material_lighting(float4 premultipliedColor, float2 uv)
+/* One inlined copy of the shadow kernels serves all four light slots. */
+float light_slot_shadow_visibility(int lightSlot, float3 worldPosition,
+                                   float3 surfaceNormal)
+{
+    float4x4 slotShadowViewProj = shadowViewProj0;
+    int slotShadowEnabled = shadowEnabled0;
+    int slotShadowKind = shadowKind0;
+    float3 slotShadowLightPosition = shadowLightPosition0;
+    float4 slotShadowBasisRightCenterX = shadowBasisRightCenterX0;
+    float4 slotShadowBasisUpCenterY = shadowBasisUpCenterY0;
+    float3 slotShadowBasisForward = shadowBasisForward0;
+    float slotShadowNear = shadowNear0;
+    float slotShadowFar = shadowFar0;
+    float2 slotShadowProjectionSpan = shadowProjectionSpan0;
+    float slotShadowDarkness = shadowDarkness0;
+    float slotShadowBias = shadowBias0;
+    float slotShadowSoftness = shadowSoftness0;
+    float slotLightSourceSize = lightSourceSize0;
+    float2 slotShadowTexelSize = shadowTexelSize0;
+    if (lightSlot == 1) {
+        slotShadowViewProj = shadowViewProj1;
+        slotShadowEnabled = shadowEnabled1;
+        slotShadowKind = shadowKind1;
+        slotShadowLightPosition = shadowLightPosition1;
+        slotShadowBasisRightCenterX = shadowBasisRightCenterX1;
+        slotShadowBasisUpCenterY = shadowBasisUpCenterY1;
+        slotShadowBasisForward = shadowBasisForward1;
+        slotShadowNear = shadowNear1;
+        slotShadowFar = shadowFar1;
+        slotShadowProjectionSpan = shadowProjectionSpan1;
+        slotShadowDarkness = shadowDarkness1;
+        slotShadowBias = shadowBias1;
+        slotShadowSoftness = shadowSoftness1;
+        slotLightSourceSize = lightSourceSize1;
+        slotShadowTexelSize = shadowTexelSize1;
+    }
+    else if (lightSlot == 2) {
+        slotShadowViewProj = shadowViewProj2;
+        slotShadowEnabled = shadowEnabled2;
+        slotShadowKind = shadowKind2;
+        slotShadowLightPosition = shadowLightPosition2;
+        slotShadowBasisRightCenterX = shadowBasisRightCenterX2;
+        slotShadowBasisUpCenterY = shadowBasisUpCenterY2;
+        slotShadowBasisForward = shadowBasisForward2;
+        slotShadowNear = shadowNear2;
+        slotShadowFar = shadowFar2;
+        slotShadowProjectionSpan = shadowProjectionSpan2;
+        slotShadowDarkness = shadowDarkness2;
+        slotShadowBias = shadowBias2;
+        slotShadowSoftness = shadowSoftness2;
+        slotLightSourceSize = lightSourceSize2;
+        slotShadowTexelSize = shadowTexelSize2;
+    }
+    else if (lightSlot == 3) {
+        slotShadowViewProj = shadowViewProj3;
+        slotShadowEnabled = shadowEnabled3;
+        slotShadowKind = shadowKind3;
+        slotShadowLightPosition = shadowLightPosition3;
+        slotShadowBasisRightCenterX = shadowBasisRightCenterX3;
+        slotShadowBasisUpCenterY = shadowBasisUpCenterY3;
+        slotShadowBasisForward = shadowBasisForward3;
+        slotShadowNear = shadowNear3;
+        slotShadowFar = shadowFar3;
+        slotShadowProjectionSpan = shadowProjectionSpan3;
+        slotShadowDarkness = shadowDarkness3;
+        slotShadowBias = shadowBias3;
+        slotShadowSoftness = shadowSoftness3;
+        slotLightSourceSize = lightSourceSize3;
+        slotShadowTexelSize = shadowTexelSize3;
+    }
+    return shadow_visibility(lightSlot, worldPosition,
+        slotShadowViewProj,
+        slotShadowEnabled,
+        slotShadowKind,
+        slotShadowLightPosition,
+        slotShadowBasisRightCenterX,
+        slotShadowBasisUpCenterY,
+        slotShadowBasisForward,
+        slotShadowNear,
+        slotShadowFar,
+        slotShadowProjectionSpan,
+        slotShadowDarkness,
+        slotShadowBias,
+        slotShadowSoftness,
+        slotLightSourceSize,
+        slotShadowTexelSize,
+        surfaceNormal);
+}
+/* shadowPosition and shadowNormal describe the receiver used for shadow
+ * lookups; they differ from the shaded point only on extrusion walls. */
+float4 light_surface(float4 premultipliedColor, float3 worldPosition,
+                     float3 surfaceNormal, float3 shadowPosition,
+                     float3 shadowNormal)
 {
     if (lightingEnabled == 0 || premultipliedColor.a <= 0.000001)
         return premultipliedColor;
     float alpha = clamp(premultipliedColor.a, 0.0, 1.0);
     float3 baseColor = max(premultipliedColor.rgb / max(alpha, 0.000001),
                            float3(0.0, 0.0, 0.0));
-    float3 worldPosition = planeOrigin + planeAxisU * uv.x + planeAxisV * uv.y;
-    float3 normal = normalize(worldNormal);
+    float3 normal = normalize(surfaceNormal);
     float3 viewDirection = normalize(cameraWorldPosition - worldPosition);
     /* Double-sided planar artwork should remain illuminable from the visible
      * side after negative scale or a camera crossing. */
@@ -2211,52 +2388,39 @@ float4 apply_material_lighting(float4 premultipliedColor, float2 uv)
     float3 ambientLight = float3(0.0, 0.0, 0.0);
     float3 environmentLight = float3(0.0, 0.0, 0.0);
 
-    float shadowVisibility0 = shadow_visibility(0, worldPosition,
-        shadowViewProj0, shadowEnabled0, shadowKind0, shadowLightPosition0,
-        shadowBasisRightCenterX0, shadowBasisUpCenterY0,
-        shadowBasisForward0, shadowNear0, shadowFar0,
-        shadowProjectionSpan0, shadowDarkness0,
-        shadowBias0, shadowSoftness0, lightSourceSize0, shadowTexelSize0);
-    float shadowVisibility1 = shadow_visibility(1, worldPosition,
-        shadowViewProj1, shadowEnabled1, shadowKind1, shadowLightPosition1,
-        shadowBasisRightCenterX1, shadowBasisUpCenterY1,
-        shadowBasisForward1, shadowNear1, shadowFar1,
-        shadowProjectionSpan1, shadowDarkness1,
-        shadowBias1, shadowSoftness1, lightSourceSize1, shadowTexelSize1);
-    float shadowVisibility2 = shadow_visibility(2, worldPosition,
-        shadowViewProj2, shadowEnabled2, shadowKind2, shadowLightPosition2,
-        shadowBasisRightCenterX2, shadowBasisUpCenterY2,
-        shadowBasisForward2, shadowNear2, shadowFar2,
-        shadowProjectionSpan2, shadowDarkness2,
-        shadowBias2, shadowSoftness2, lightSourceSize2, shadowTexelSize2);
-    float shadowVisibility3 = shadow_visibility(3, worldPosition,
-        shadowViewProj3, shadowEnabled3, shadowKind3, shadowLightPosition3,
-        shadowBasisRightCenterX3, shadowBasisUpCenterY3,
-        shadowBasisForward3, shadowNear3, shadowFar3,
-        shadowProjectionSpan3, shadowDarkness3,
-        shadowBias3, shadowSoftness3, lightSourceSize3, shadowTexelSize3);
+    float4 shadowVisibility = float4(1.0, 1.0, 1.0, 1.0);
+    /*FXM_SHADOWS_BEGIN*/
+    [loop] for (int lightSlot = 0; lightSlot < 4; ++lightSlot) {
+        float visibility = light_slot_shadow_visibility(
+            lightSlot, shadowPosition, shadowNormal);
+        if (lightSlot == 0) shadowVisibility.x = visibility;
+        else if (lightSlot == 1) shadowVisibility.y = visibility;
+        else if (lightSlot == 2) shadowVisibility.z = visibility;
+        else shadowVisibility.w = visibility;
+    }
+    /*FXM_SHADOWS_END*/
 
     accumulate_light(lightPositionType0, lightDirectionIntensity0,
         lightColorEnabled0, lightParams0, lightSourceSize0, lightFalloff0,
-        shadowVisibility0, worldPosition, normal,
+        shadowVisibility.x, worldPosition, normal,
         viewDirection, baseColor, metallic, roughness, diffuseAmount,
         specularAmount, shininess, diffuseLight, specularLight, ambientLight,
         environmentLight);
     accumulate_light(lightPositionType1, lightDirectionIntensity1,
         lightColorEnabled1, lightParams1, lightSourceSize1, lightFalloff1,
-        shadowVisibility1, worldPosition, normal,
+        shadowVisibility.y, worldPosition, normal,
         viewDirection, baseColor, metallic, roughness, diffuseAmount,
         specularAmount, shininess, diffuseLight, specularLight, ambientLight,
         environmentLight);
     accumulate_light(lightPositionType2, lightDirectionIntensity2,
         lightColorEnabled2, lightParams2, lightSourceSize2, lightFalloff2,
-        shadowVisibility2, worldPosition, normal,
+        shadowVisibility.z, worldPosition, normal,
         viewDirection, baseColor, metallic, roughness, diffuseAmount,
         specularAmount, shininess, diffuseLight, specularLight, ambientLight,
         environmentLight);
     accumulate_light(lightPositionType3, lightDirectionIntensity3,
         lightColorEnabled3, lightParams3, lightSourceSize3, lightFalloff3,
-        shadowVisibility3, worldPosition, normal,
+        shadowVisibility.w, worldPosition, normal,
         viewDirection, baseColor, metallic, roughness, diffuseAmount,
         specularAmount, shininess, diffuseLight, specularLight, ambientLight,
         environmentLight);
@@ -2267,10 +2431,38 @@ float4 apply_material_lighting(float4 premultipliedColor, float2 uv)
         (baseColor * ambientAmount + reflectionAmount *
          lerp(float3(0.04, 0.04, 0.04), baseColor, metallic) *
          (0.2 + 0.8 * fresnelView));
+    if (environmentMapEnabled != 0) {
+        /* Diffuse comes from the convolved irradiance map, glossy reflection
+         * from a mip chosen by roughness. Both honour the Ambient and
+         * Reflection material amounts like the uniform environment does. */
+        float3 irradiance = environmentIrradiance.SampleLevel(
+            environmentSampler, environment_uv(normal), 0.0).rgb *
+            environmentMapTint;
+        float3 reflected = reflect(-viewDirection, normal);
+        float3 glossy = environmentRadiance.SampleLevel(
+            environmentSampler, environment_uv(reflected),
+            roughness * environmentMapParams.y).rgb * environmentMapTint;
+        /* The map is the scene's light, so its diffuse term follows the
+         * Diffuse amount (the Ambient amount is a small fill for flat colour
+         * lights and would leave the map almost black). Reflection uses an
+         * artistic base reflectance of 16% for non-metals so Reflection = 100%
+         * is clearly visible; metals reflect their base colour. */
+        float3 f0 = lerp(float3(0.16, 0.16, 0.16), baseColor, metallic);
+        float3 fresnelReflectance = f0 + (1.0 - f0) * fresnelView;
+        environmentContribution += irradiance * baseColor * diffuseAmount *
+            (1.0 - metallic) + glossy * (reflectionAmount + specularAmount) *
+            fresnelReflectance;
+    }
     float3 litColor = baseColor * (ambientLight * ambientAmount +
         diffuseLight * (1.0 - metallic)) + specularLight +
         environmentContribution + materialEmissive.rgb * emissiveAmount * materialEmissive.a;
     return float4(max(litColor, float3(0.0, 0.0, 0.0)) * alpha, alpha);
+}
+float4 apply_material_lighting(float4 premultipliedColor, float2 uv)
+{
+    float3 facePosition = planeOrigin + planeAxisU * uv.x + planeAxisV * uv.y;
+    return light_surface(premultipliedColor, facePosition, worldNormal,
+        facePosition, worldNormal);
 }
 float4 layer_color(VertDataOut v)
 {
@@ -2298,6 +2490,116 @@ technique Draw { pass { vertex_shader = VSDefault(v); pixel_shader = PSLayer(v);
 technique DepthDraw { pass { vertex_shader = VSDefault(v); pixel_shader = PSDepthLayer(v); } }
 )";
 
+/* The lit copy ships as two effects. A layer without a ready shadow map uses
+ * the variant without shadow kernels, which D3DCompiler builds in well under a
+ * second. The [loop] attributes stop fxc from unrolling every shadow tap, which
+ * took minutes while the graphics lock was held. They are HLSL-only. */
+static std::string build_gpu_lit_layer_copy_effect_source(bool with_shadows)
+{
+    std::string source = kGpuLitLayerCopyEffect;
+    if (!with_shadows) {
+        const std::string begin_marker = "/*FXM_SHADOWS_BEGIN*/";
+        const std::string end_marker = "/*FXM_SHADOWS_END*/";
+        const std::size_t begin = source.find(begin_marker);
+        const std::size_t end = source.find(end_marker);
+        if (begin != std::string::npos && end != std::string::npos &&
+            end > begin)
+            source.erase(begin, end + end_marker.size() - begin);
+    }
+    if (gs_get_device_type() != GS_DEVICE_DIRECT3D_11) {
+        const std::string attribute = "[loop] ";
+        for (std::size_t at = source.find(attribute); at != std::string::npos;
+             at = source.find(attribute, at))
+            source.erase(at, attribute.size());
+    }
+    return source;
+}
+
+/* Side walls of extruded layers. Appended to a lit effect so they share its
+ * materials, lights, shadows and transitions. Each wall continues the colour
+ * found just inside the face outline. */
+static constexpr const char *kGpuExtrusionMeshSnippet = R"(
+/* Explicit basis vectors avoid backend-specific matrix packing. */
+uniform float3 meshOrigin;
+uniform float3 meshAxisX;
+uniform float3 meshAxisY;
+uniform float3 meshAxisZ;
+uniform float3 meshNormalX;
+uniform float3 meshNormalY;
+uniform float3 meshNormalZ;
+struct MeshDataIn { float4 pos : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; };
+struct MeshDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; float4 clipPos : TEXCOORD1; float3 worldPosition : TEXCOORD2; float3 surfaceNormal : TEXCOORD3; };
+MeshDataOut VSMesh(MeshDataIn v)
+{
+    MeshDataOut o;
+    o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+    o.clipPos = o.pos;
+    o.uv = v.uv;
+    o.worldPosition = meshOrigin + meshAxisX * v.pos.x +
+        meshAxisY * v.pos.y + meshAxisZ * v.pos.z;
+    o.surfaceNormal = meshNormalX * v.normal.x + meshNormalY * v.normal.y +
+        meshNormalZ * v.normal.z;
+    return o;
+}
+float4 PSMesh(MeshDataOut v) : TARGET
+{
+    VertDataOut flat;
+    flat.pos = v.pos;
+    flat.uv = v.uv;
+    flat.clipPos = v.clipPos;
+    float4 color = image.Sample(textureSampler, v.uv) *
+        (weight * transition_alpha(v.uv) * projected_mask_alpha(flat));
+    if (color.a < 0.0039215686)
+        discard;
+    float3 normal = normalize(v.surfaceNormal);
+    if (lightingEnabled != 0) {
+        /* A wall grazed by a light would shadow itself in stripes. Look the
+         * shadow up slightly outside the solid, on the exact plane of the
+         * triangle rather than on the smoothed normal. */
+        float3 geometric = cross(ddx(v.worldPosition), ddy(v.worldPosition));
+        float3 plane = dot(geometric, geometric) > 0.0000001
+            ? normalize(geometric) : normal;
+        if (dot(plane, normal) < 0.0)
+            plane = -plane;
+        return light_surface(color, v.worldPosition, normal,
+            v.worldPosition + plane * 3.0, plane);
+    }
+    /* Unlit layers still need the walls to read as depth. */
+    float facing = abs(dot(normal,
+        normalize(cameraWorldPosition - v.worldPosition)));
+    return float4(color.rgb * (0.45 + 0.35 * facing), color.a);
+}
+technique Mesh { pass { vertex_shader = VSMesh(v); pixel_shader = PSMesh(v); } }
+)";
+
+static const char *gpu_extrusion_mesh_effect_source(bool with_shadows)
+{
+    if (with_shadows) {
+        static const std::string shadowed =
+            build_gpu_lit_layer_copy_effect_source(true) +
+            kGpuExtrusionMeshSnippet;
+        return shadowed.c_str();
+    }
+    static const std::string unshadowed =
+        build_gpu_lit_layer_copy_effect_source(false) +
+        kGpuExtrusionMeshSnippet;
+    return unshadowed.c_str();
+}
+
+/* Requires an active graphics context. The returned pointer stays valid for the
+ * process lifetime, as queued shader compile jobs require. */
+static const char *gpu_lit_layer_copy_effect_source(bool with_shadows)
+{
+    if (with_shadows) {
+        static const std::string shadowed =
+            build_gpu_lit_layer_copy_effect_source(true);
+        return shadowed.c_str();
+    }
+    static const std::string unshadowed =
+        build_gpu_lit_layer_copy_effect_source(false);
+    return unshadowed.c_str();
+}
+
 /* Alpha-aware shadow depth writer shared by planar maps and the six viewports
  * of a Point-light 3x2 atlas. The real Z attachment chooses the nearest
  * caster; Point maps store normalized radial distance for direction-based
@@ -2308,6 +2610,9 @@ uniform float4x4 shadowViewProj;
 uniform float3 planeOrigin;
 uniform float3 planeAxisU;
 uniform float3 planeAxisV;
+/* Extrusion walls are a mesh in layer units on the three basis vectors. */
+uniform float3 planeAxisW;
+uniform int meshShadow;
 uniform float opacity;
 uniform float alphaCutoff;
 uniform int conservativeAlpha;
@@ -2340,6 +2645,9 @@ VertDataOut VSShadow(VertDataIn v)
 {
     VertDataOut o;
     float3 worldPosition = planeOrigin + planeAxisU * v.uv.x + planeAxisV * v.uv.y;
+    if (meshShadow != 0)
+        worldPosition = planeOrigin + planeAxisU * v.pos.x +
+            planeAxisV * v.pos.y + planeAxisW * v.pos.z;
     o.lightClip = mul(float4(worldPosition, 1.0), shadowViewProj);
     if (pointShadow != 0) {
         float3 faceProjection = point_shadow_face_projection(
@@ -2807,6 +3115,8 @@ static gs_texture_t *extension_image_texture(const QString &absolute_path)
 struct TitleGpuRenderSession {
     struct LayerRaster {
         std::string key;
+        std::string content_fingerprint;
+        uint64_t content_fingerprint_revision = std::numeric_limits<uint64_t>::max();
         std::string effect_cache_key;
         QImage pending_image;
         /* First-publication safety net for GPU text. The compatibility raster
@@ -2859,6 +3169,9 @@ struct TitleGpuRenderSession {
          * evaluated transform actually changes. */
         gs_vertbuffer_t *transform_grid = nullptr;
         std::string transform_grid_key;
+        gs_vertbuffer_t *extrusion_mesh = nullptr;
+        std::string extrusion_mesh_key;
+        std::shared_ptr<const SolidTextOutline> solid_text;
         uint32_t width = 0;
         uint32_t height = 0;
     };
@@ -2926,4 +3239,6 @@ struct TitleGpuRenderSession {
         std::string id;
         std::string label;
         std::function<bool()> run;
+        /* Optional work that runs before the graphics lock is taken. */
+        std::function<void()> prepare;
     };

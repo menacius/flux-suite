@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -17,8 +18,8 @@ set_title_definition = sync.index("void PropertiesPanel::set_title")
 assert constructor_end < anchor_definition < set_title_definition
 assert '#include "properties-panel/auto-style-and-property-actions.inc"' in cpp
 assert '#include "properties-panel/property-synchronization.inc"' in cpp
-assert 'set(OBS_FXM_DEVELOPMENT_VERSION "243")' in cmake
-assert '#define FXM_DEVELOPMENT_VERSION "243"' in build
-assert "kCurrentDevelopmentVersion = 243" in schema
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert "case 206:" in schema
 print("Development Version 206 MSVC anchor-preset scope contract passed")

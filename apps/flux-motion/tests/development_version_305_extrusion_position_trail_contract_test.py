@@ -1,9 +1,10 @@
+import re
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 def read(path): return (ROOT/path).read_text(encoding='utf-8')
 def test_version_305_contract():
-    assert '#define FXM_DEVELOPMENT_VERSION "305"' in read('src/core/build-info.h')
-    assert 'set(OBS_FXM_DEVELOPMENT_VERSION "305")' in read('CMakeLists.txt')
+    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read('src/core/build-info.h')).group(1)) >= 305
+    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read('CMakeLists.txt')).group(1)) >= 305
 def test_extrusion_extends_behind_front_face():
     src=read('../../packages/flux-common/Shared/rendering-engine/title-source/gpu-presentation-readback.inc')
     assert 'const double z = -extrusion_depth * t;' in src

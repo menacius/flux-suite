@@ -1369,9 +1369,12 @@ static std::vector<TimelinePropertyRef> timeline_properties(Layer &layer)
                                          &layer.material_emissive_color_g,
                                          &layer.material_emissive_color_b}));
         props.push_back({&layer.material_emissive_intensity, nullptr});
-        if (layer.type == LayerType::Text || layer.type == LayerType::Clock ||
-            layer.type == LayerType::Ticker || layer.type == LayerType::Shape) {
-        }
+        if ((layer.type == LayerType::Shape ||
+             layer.type == LayerType::Text ||
+             layer.type == LayerType::Clock ||
+             layer.type == LayerType::Ticker) &&
+            layer.geometry_extrusion_enabled)
+            props.push_back({&layer.geometry_extrusion_depth, nullptr});
     } else {
         props.push_back({nullptr, &layer.position});
         props.push_back({nullptr, &layer.scale});

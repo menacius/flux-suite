@@ -1019,9 +1019,6 @@ protected:
         if (underMouse())
             header = header.lightness() < 128 ? header.lighter(106) : header.darker(102);
         painter.fillRect(rect(), header);
-        QColor accent = pal.color(QPalette::Highlight);
-        accent.setAlpha(155);
-        painter.fillRect(QRect(0, 0, width(), 2), accent);
 
         QColor border = pal.color(QPalette::Mid);
         border.setAlpha(155);
@@ -1385,18 +1382,13 @@ void FxmCollapsiblePanel::paintEvent(QPaintEvent *event)
     const QPalette pal = palette();
 
     QColor body = pal.color(QPalette::Window);
-    body = body.lightness() < 128 ? body.lighter(112) : body.darker(104);
+    body = body.lightness() < 128 ? body.lighter(108) : body.darker(104);
     QColor border = pal.color(QPalette::Mid);
     border.setAlpha(165);
 
     painter.setPen(QPen(border, 1.0));
     painter.setBrush(body);
-    painter.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 2.0, 2.0);
-
-    QColor accent = pal.color(QPalette::Highlight);
-    accent.setAlpha(155);
-    painter.fillRect(QRect(1, 0, std::max(0, width() - 2), 2), accent);
-
+    painter.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 4.0, 4.0);
 }
 
 void FxmCollapsiblePanel::dragEnterEvent(QDragEnterEvent *event)
@@ -1484,14 +1476,14 @@ QString fxm_transform_panel_control_style(const QPalette &palette)
                                                         : button_bg.darker(108);
     return QStringLiteral(
         "QDoubleSpinBox,QSpinBox,QComboBox,QLineEdit,QTextEdit{color:%1;background:%2;"
-        "border:1px solid %3;border-radius:2px;padding:1px 3px;font-size:10px;"
+        "border:1px solid %3;border-radius:3px;padding:1px 3px;font-size:10px;"
         "min-height:18px;max-height:20px;selection-background-color:%4;}"
         "QDoubleSpinBox:focus,QSpinBox:focus,QComboBox:focus,QLineEdit:focus,QTextEdit:focus{border-color:%4;}"
         "QDoubleSpinBox::up-button,QDoubleSpinBox::down-button,"
-        "QSpinBox::up-button,QSpinBox::down-button{width:12px;background:%5;border-left:1px solid %3;}"
+        "QSpinBox::up-button,QSpinBox::down-button{width:12px;background:transparent;border:none;}"
         "QDoubleSpinBox::up-button:hover,QDoubleSpinBox::down-button:hover,"
         "QSpinBox::up-button:hover,QSpinBox::down-button:hover{background:%6;}"
-        "QComboBox::drop-down{width:16px;background:%5;border-left:1px solid %3;}"
+        "QComboBox::drop-down{width:16px;background:transparent;border:none;}"
         "QComboBox::drop-down:hover{background:%6;}"
         "QComboBox QAbstractItemView{color:%1;background:%2;border:1px solid %3;"
         "selection-background-color:%4;selection-color:%7;outline:0;padding:2px;}"
@@ -1514,8 +1506,9 @@ QString fxm_transform_panel_button_style(const QPalette &palette)
                                                         : button_bg.darker(108);
     return QStringLiteral(
         "QPushButton,QToolButton{color:%1;background:%2;border:1px solid %3;"
-        "border-radius:2px;font-size:10px;padding:1px 6px;min-height:18px;max-height:20px;}"
+        "border-radius:3px;font-size:10px;padding:1px 2px;min-height:18px;max-height:20px;}"
         "QPushButton:hover,QToolButton:hover{background:%4;border-color:%3;}"
+        "QPushButton:focus,QToolButton:focus{border-color:%5;}"
         "QPushButton:pressed,QToolButton:pressed,QToolButton:checked{background:%5;color:%6;border-color:%5;}"
         "QPushButton:disabled,QToolButton:disabled{color:%7;background:%2;border-color:%3;}")
         .arg(button_text.name(QColor::HexRgb), button_bg.name(QColor::HexRgb),
@@ -1526,22 +1519,13 @@ QString fxm_transform_panel_button_style(const QPalette &palette)
 
 QIcon fxm_panel_defaults_icon(const QPalette &palette)
 {
-    const QColor color = palette.color(QPalette::ButtonText);
-    QPixmap pixmap(18, 18);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    QPen pen(color, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    painter.setPen(pen);
-    QRectF arc_rect(4.0, 4.0, 10.0, 10.0);
-    painter.drawArc(arc_rect, 35 * 16, 285 * 16);
-    QPainterPath arrow;
-    arrow.moveTo(5.2, 4.2);
-    arrow.lineTo(4.0, 8.0);
-    arrow.lineTo(7.8, 6.9);
-    painter.drawPath(arrow);
-    painter.end();
-    return QIcon(pixmap);
+    return fxm_icon("reset.svg", palette.color(QPalette::ButtonText));
+}
+
+static void set_style_if_changed(QWidget *widget, const QString &style)
+{
+    if (widget->styleSheet() != style)
+        widget->setStyleSheet(style);
 }
 
 void fxm_apply_transform_panel_widget_style(QWidget *root)
@@ -1566,7 +1550,7 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
             spin->setSizePolicy(responsive_fields ? QSizePolicy::Ignored
                                                   : QSizePolicy::Expanding,
                                 QSizePolicy::Fixed);
-            spin->setStyleSheet(control_style);
+            set_style_if_changed(spin, control_style);
             return;
         }
         if (auto *combo = qobject_cast<QComboBox *>(widget)) {
@@ -1576,7 +1560,7 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
             combo->setSizePolicy(responsive_fields ? QSizePolicy::Ignored
                                                    : QSizePolicy::Expanding,
                                  QSizePolicy::Fixed);
-            combo->setStyleSheet(control_style);
+            set_style_if_changed(combo, control_style);
             ensure_combo_caret(combo);
             combo->setMaxVisibleItems(12);
             if (combo->view()) {
@@ -1584,7 +1568,7 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
                 combo->view()->setMinimumWidth(std::max(0, combo->width()));
                 combo->view()->setAutoFillBackground(true);
                 combo->view()->viewport()->setAutoFillBackground(true);
-                combo->view()->setStyleSheet(QStringLiteral(
+                set_style_if_changed(combo->view(), QStringLiteral(
                     "QAbstractItemView{color:%1;background:%2;border:1px solid %3;"
                     "selection-background-color:%4;selection-color:%5;outline:0;padding:2px;}"
                     "QAbstractItemView::item{min-height:22px;padding:4px 8px;background:%2;color:%1;}"
@@ -1606,11 +1590,11 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
             line->setSizePolicy(responsive_fields ? QSizePolicy::Ignored
                                                   : QSizePolicy::Expanding,
                                 QSizePolicy::Fixed);
-            line->setStyleSheet(control_style);
+            set_style_if_changed(line, control_style);
             return;
         }
         if (auto *text = qobject_cast<QTextEdit *>(widget)) {
-            text->setStyleSheet(control_style);
+            set_style_if_changed(text, control_style);
             return;
         }
         if (auto *button = qobject_cast<QAbstractButton *>(widget)) {
@@ -1646,7 +1630,7 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
             const bool preserve_custom_fill = button->property("argb").isValid() ||
                                               button->property("buttonFillKind").isValid();
             if (!preserve_custom_fill)
-                button->setStyleSheet(button_style);
+                set_style_if_changed(button, button_style);
             return;
         }
         if (auto *slider = qobject_cast<QSlider *>(widget)) {

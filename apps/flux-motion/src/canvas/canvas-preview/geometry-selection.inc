@@ -156,6 +156,7 @@ void CanvasPreview::set_checkerboard_pattern(int pattern)
     settings.endGroup();
     settings.sync();
     update();
+    fxm::ui::notify_canvas_background_changed();
 }
 
 void CanvasPreview::set_selection_tool_active()

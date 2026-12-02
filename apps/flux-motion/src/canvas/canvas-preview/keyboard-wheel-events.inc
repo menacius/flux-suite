@@ -776,25 +776,12 @@ void CanvasPreview::draw_static_checkerboard(QPainter &p, const QRect &canvas_re
     if (canvas_rect_px.isEmpty())
         return;
 
-    auto checkerboard_colors = [this]() {
-        if (checkerboard_pattern_ == 3)
-            return std::pair<QColor, QColor>(Qt::white, Qt::white);
-        if (checkerboard_pattern_ == 4)
-            return std::pair<QColor, QColor>(Qt::black, Qt::black);
-        if (checkerboard_pattern_ == 5)
-            return std::pair<QColor, QColor>(QColor(0x4a, 0x4a, 0x4a), QColor(0x4a, 0x4a, 0x4a));
-        if (checkerboard_pattern_ == 0)
-            return std::pair<QColor, QColor>(QColor(0xee, 0xee, 0xee), QColor(0xc8, 0xc8, 0xc8));
-        if (checkerboard_pattern_ == 2)
-            return std::pair<QColor, QColor>(QColor(0x1f, 0x1f, 0x1f), QColor(0x36, 0x36, 0x36));
-        return std::pair<QColor, QColor>(QColor(0x33, 0x33, 0x33), QColor(0x4a, 0x4a, 0x4a));
-    };
-
     constexpr int checker_size = 12;
     constexpr int tile_size = checker_size * 2;
     if (checkerboard_tile_.isNull() || checkerboard_tile_pattern_ != checkerboard_pattern_) {
         fxm::perf::add(fxm::perf::Counter::PatternRenderCacheMisses);
-        const auto [checker_a, checker_b] = checkerboard_colors();
+        const auto [checker_a, checker_b] =
+            fxm::ui::canvas_background_colors(checkerboard_pattern_);
         checkerboard_tile_ = QPixmap(tile_size, tile_size);
         checkerboard_tile_.fill(checker_a);
         if (checker_a != checker_b) {
@@ -1359,7 +1346,11 @@ void CanvasPreview::paintEvent(QPaintEvent *)
             gpu_shader_compile_overlay_key_ != shader_compile_key ||
             gpu_overlay_cache_.size() != pixel_size ||
             std::abs(gpu_overlay_cache_.devicePixelRatio() - dpr) > 0.001;
-        if (artwork_prepared || update_underlay || update_overlay)
+        /* A freshly rendered transport frame is already authorized by
+         * playback_present_pending_. Marking it as an editing present would
+         * cap it to the monitor cadence and keep it out of the FPS count. */
+        if ((artwork_prepared && !playback_present_pending_) ||
+            update_underlay || update_overlay)
             editing_present_pending_ = true;
         if (shader_compile_visible) {
             gpu_overlay_cache_ = QImage();

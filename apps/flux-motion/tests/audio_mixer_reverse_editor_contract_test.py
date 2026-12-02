@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Source contracts for v188 mixer visibility and reverse editor audio."""
 
+import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -59,9 +60,9 @@ assert "data->editor_playback_reverse" in registration
 assert "data->playback_reverse" in tick
 
 # Delivery identity and migration ledger.
-assert 'OBS_FXM_DEVELOPMENT_VERSION "243"' in cmake
-assert 'FXM_DEVELOPMENT_VERSION "243"' in build_info
-assert "kCurrentDevelopmentVersion = 243" in schema
+assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
+assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert "case 189:" in schema
 
 print("PASS audio mixer visibility and reverse editor audio contracts")

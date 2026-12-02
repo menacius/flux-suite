@@ -62,5 +62,33 @@ int main(int argc, char **argv)
     type(*field, QStringLiteral("No"));
     require(field->toPlainText() == read_only_text, "Managed read-only values remain protected");
     field->editing_finished = {};
+
+    // Variables: resolved in italics at rest, authored token while editing.
+    fxm::variables::Store::instance().set_all({{"NAME", "Maria"}});
+    field->setReadOnly(false);
+    table.setFocus(); QApplication::processEvents();
+    field->set_raw_text(QStringLiteral("Hello {!NAME!}"));
+    require(field->toPlainText() == QStringLiteral("Hello Maria"), "At rest the value is shown");
+    require(field->raw_text() == QStringLiteral("Hello {!NAME!}"), "The authored token is kept");
+    QTextCursor probe = field->textCursor();
+    probe.setPosition(3);
+    require(!probe.charFormat().fontItalic(), "Plain text stays upright");
+    probe.setPosition(9);
+    require(probe.charFormat().fontItalic(), "The variable value is italic");
+    committed.clear();
+    field->editing_finished = [&](const QString &text) { committed = text; };
+    field->setFocus(Qt::OtherFocusReason); QApplication::processEvents();
+    require(committed != QStringLiteral("Hello Maria"), "A focus bounce never commits the value");
+    double_click_word(*field);
+    require(field->toPlainText() == QStringLiteral("Hello {!NAME!}"), "Editing shows the token again");
+    probe = field->textCursor();
+    probe.setPosition(9);
+    require(!probe.charFormat().fontItalic(), "The authored text is upright");
+    table.setFocus(); QApplication::processEvents();
+    require(committed == QStringLiteral("Hello {!NAME!}"), "The token is committed");
+    require(field->toPlainText() == QStringLiteral("Hello Maria"), "The value returns after editing");
+    field->set_raw_text(QStringLiteral("{!UNKNOWN!}"));
+    require(field->toPlainText() == QStringLiteral("{!UNKNOWN!}"), "Unknown variables stay literal");
+    field->editing_finished = {};
     std::cout << "Cue word selection, editing, commit and hotkey/read-only guards passed\n";
 }

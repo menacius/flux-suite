@@ -1,5 +1,6 @@
 #include "scene-mask-dock.h"
 #include "scene-mask-panel.h"
+#include "obs-dock-style.h"
 
 #include "title-data.h"
 #include "title-source.h"
@@ -80,12 +81,13 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         const QRectF pad = QRectF(rect()).adjusted(5.0, 5.0, -5.0, -5.0);
-        painter.setPen(QPen(palette().color(QPalette::Mid), 1.0));
+        painter.setPen(QPen(fxm::ui::obs_border_color(), 1.0));
         painter.setBrush(palette().color(QPalette::Base));
-        painter.drawRoundedRect(pad, 8.0, 8.0);
+        painter.drawRoundedRect(pad, fxm::ui::kObsBorderRadius,
+                                fxm::ui::kObsBorderRadius);
 
         const QPointF center = pad.center();
-        painter.setPen(QPen(palette().color(QPalette::Mid), 1.0, Qt::DashLine));
+        painter.setPen(QPen(fxm::ui::obs_hover_border_color(), 1.0, Qt::DashLine));
         painter.drawLine(QPointF(pad.left() + 8.0, center.y()),
                          QPointF(pad.right() - 8.0, center.y()));
         painter.drawLine(QPointF(center.x(), pad.top() + 8.0),
@@ -778,6 +780,8 @@ SceneMaskDock::SceneMaskDock(QWidget *parent) : QDockWidget(parent)
     cards_layout_->addWidget(empty_label_);
     cards_layout_->addStretch(1);
     scroll_->setWidget(container_);
+    scroll_->setObjectName(QStringLiteral("fxmSceneMaskDockBody"));
+    fxm::ui::apply_obs_dock_body_style(scroll_);
     setWidget(scroll_);
 
     refresh_timer_ = new QTimer(this);
@@ -843,8 +847,10 @@ void SceneMaskDock::rebuild_cards(const std::vector<MaskEntry> &entries)
                 entry.program ? QStringLiteral("Sections/Monitor")
                               : QStringLiteral("Sections/Preview"), container_);
             section_panel->setObjectName(QStringLiteral("sceneMaskSection"));
-            section_panel->setStyleSheet(QStringLiteral(
-                "QFrame#sceneMaskSection { border-top: 2px solid palette(highlight); }"));
+            fxm::ui::ObsThemedStyle::install(section_panel, [](const QString &selector) {
+                return QStringLiteral("QFrame%1{border-top:1px solid %2;}")
+                    .arg(selector, fxm::ui::obs_border_color().name());
+            });
             cards_layout_->addWidget(section_panel);
             section_layout = section_panel->content_layout();
         }
@@ -861,9 +867,9 @@ void SceneMaskDock::rebuild_cards(const std::vector<MaskEntry> &entries)
             entry.collapse_key, section_layout->parentWidget());
         card->root = panel;
         card->root->setObjectName(QStringLiteral("sceneMaskControlCard"));
-        card->root->setStyleSheet(QStringLiteral(
-            "QFrame#sceneMaskControlCard { border: 1px solid palette(mid); "
-            "border-radius: 6px; }"));
+        fxm::ui::ObsThemedStyle::install(card->root, [](const QString &selector) {
+            return fxm::ui::obs_panel_style(QStringLiteral("QFrame") + selector);
+        });
         auto *outer = panel->content_layout();
 
         card->status = new QLabel(card->root);
@@ -885,7 +891,6 @@ void SceneMaskDock::rebuild_cards(const std::vector<MaskEntry> &entries)
         card->position = new QLabel(card->root);
         card->position->setAlignment(Qt::AlignCenter);
         auto *reset = new QPushButton(QStringLiteral("Center"), card->root);
-        reset->setMaximumHeight(24);
         position_box->addWidget(position_caption);
         position_box->addWidget(card->joystick, 0, Qt::AlignCenter);
         position_box->addWidget(card->position);
@@ -906,7 +911,6 @@ void SceneMaskDock::rebuild_cards(const std::vector<MaskEntry> &entries)
         card->zoom_value = new QLabel(card->root);
         card->zoom_value->setAlignment(Qt::AlignCenter);
         auto *zoom_reset = new QPushButton(QStringLiteral("Reset 100%"), card->root);
-        zoom_reset->setMaximumHeight(24);
         zoom_box->addWidget(zoom_caption);
         zoom_box->addWidget(card->zoom, 0, Qt::AlignCenter);
         zoom_box->addLayout(wide_tele);

@@ -1,5 +1,6 @@
 #include "title-rich-text.h"
 #include "pattern-resource-cache.h"
+#include "../core/title-variables.h"
 #include <regex>
 #include <sstream>
 #ifndef OBS_FXM_RICH_TEXT_STANDALONE_TEST
@@ -896,6 +897,7 @@ static void rich_text_document_replace_range_impl(
     const RichTextCharFormat *insertion_format, uint32_t insertion_mask,
     bool input_is_canonical)
 {
+    doc.variable_spans.clear();
     if (!input_is_canonical)
         doc.normalize();
     const std::string old = doc.plain_text;
@@ -990,6 +992,7 @@ static void rich_text_document_replace_text_impl(
     const RichTextCharFormat *insertion_format, uint32_t insertion_mask,
     bool input_is_canonical)
 {
+    doc.variable_spans.clear();
     if (!input_is_canonical)
         doc.normalize();
     const std::string old = doc.plain_text;
@@ -1363,7 +1366,9 @@ static std::vector<std::pair<size_t, size_t>> regex_auto_style_ranges(
     return ranges;
 }
 
-static std::vector<std::pair<size_t, size_t>> auto_style_rule_ranges(const RichTextAutoStyleRule &rule, const std::string &text)
+static std::vector<std::pair<size_t, size_t>> auto_style_rule_ranges(
+    const RichTextAutoStyleRule &rule, const std::string &text,
+    const std::vector<fxm::variables::Span> &variable_spans)
 {
     fxm::perf::add(fxm::perf::Counter::FormattingRuleEvaluations);
     const size_t text_len = text.size();
@@ -1371,6 +1376,41 @@ static std::vector<std::pair<size_t, size_t>> auto_style_rule_ranges(const RichT
 
     if (rule.condition_type == "regex")
         return regex_auto_style_ranges(rule, text);
+
+    if (rule.condition_type == "variable") {
+        if (rule.variable_name.empty() && rule.variable_index == 0)
+            return ranges;
+        if (!variable_spans.empty()) {
+            /* Exact token positions are known (cue applied with variables). */
+            std::vector<std::pair<size_t, size_t>> candidates;
+            for (const auto &span : variable_spans) {
+                if (span.end <= span.start || span.end > text.size())
+                    continue;
+                if (!rule.variable_name.empty() &&
+                    !fxm::variables::names_equal(span.name, rule.variable_name))
+                    continue;
+                candidates.push_back({span.start, span.end});
+            }
+            if (rule.variable_index > 0) {
+                if (rule.variable_index <= candidates.size())
+                    ranges.push_back(candidates[rule.variable_index - 1]);
+            } else {
+                ranges = std::move(candidates);
+            }
+        } else if (rule.variable_index == 0) {
+            /* No position data (e.g. typed text): fall back to the value. */
+            std::string value;
+            if (!fxm::variables::Store::instance().lookup(rule.variable_name, &value) ||
+                value.empty())
+                return ranges;
+            for (size_t at = text.find(value); at != std::string::npos;
+                 at = text.find(value, at + value.size()))
+                ranges.push_back({at, at + value.size()});
+        }
+        if (rule.match_mode == "first_match" && ranges.size() > 1)
+            ranges.resize(1);
+        return ranges;
+    }
 
     /* Backwards compatibility for files/rules from the original start_to_char UI. */
     if (rule.condition_type == "start_to_char") {
@@ -1432,6 +1472,13 @@ static std::vector<std::pair<size_t, size_t>> auto_style_rule_ranges(const RichT
     return ranges;
 }
 
+std::vector<std::pair<size_t, size_t>> rich_text_auto_style_rule_ranges(
+    const RichTextAutoStyleRule &rule, const std::string &text,
+    const std::vector<fxm::variables::Span> &variable_spans)
+{
+    return auto_style_rule_ranges(rule, text, variable_spans);
+}
+
 static void merge_auto_format_bits(RichTextCharFormat &target, const RichTextCharFormat &source, uint32_t mask)
 {
     rich_text_merge_char_format(target, source, mask);
@@ -1488,6 +1535,7 @@ RichTextDocument rich_text_document_with_auto_styles_canonical(
 
     std::vector<RichTextCharFormat> formats(unit_count, out.default_format);
     std::vector<uint32_t> claimed_masks(unit_count, 0);
+    std::vector<uint32_t> manual_override_masks(unit_count, 0);
     std::vector<bool> blocked_for_future_rules(unit_count, false);
 
     auto normalized_units = [&](size_t start, size_t length) {
@@ -1504,7 +1552,8 @@ RichTextDocument rich_text_document_with_auto_styles_canonical(
     auto merge_masked_range = [&](size_t start, size_t length,
                                   const RichTextCharFormat &format,
                                   uint32_t mask,
-                                  const std::string &mode) {
+                                  const std::string &mode,
+                                  bool override_manual_formatting) {
         const auto [first, last] = normalized_units(start, length);
         for (size_t unit = first; unit < last && unit < unit_count; ++unit) {
             if (blocked_for_future_rules[unit])
@@ -1518,6 +1567,10 @@ RichTextDocument rich_text_document_with_auto_styles_canonical(
                 continue;
             merge_auto_format_bits(formats[unit], format, effective_mask);
             claimed_masks[unit] |= effective_mask;
+            // The winning rule owns priority only for the fields it applied.
+            manual_override_masks[unit] &= ~effective_mask;
+            if (override_manual_formatting)
+                manual_override_masks[unit] |= effective_mask;
         }
     };
 
@@ -1531,7 +1584,8 @@ RichTextDocument rich_text_document_with_auto_styles_canonical(
         resolved_rule_ranges(out.auto_style_rules.size());
     for (size_t ri = 0; ri < out.auto_style_rules.size(); ++ri)
         resolved_rule_ranges[ri] =
-            auto_style_rule_ranges(out.auto_style_rules[ri], out.plain_text);
+            auto_style_rule_ranges(out.auto_style_rules[ri], out.plain_text,
+                                   out.variable_spans);
 
     std::vector<std::vector<bool>> excluded_by_rule(
         out.auto_style_rules.size(), std::vector<bool>(unit_count, false));
@@ -1569,7 +1623,7 @@ RichTextDocument rich_text_document_with_auto_styles_canonical(
                     merge_masked_range(
                         boundaries[segment],
                         boundaries[segment_end] - boundaries[segment], fmt,
-                        mask, rule.conflict_mode);
+                        mask, rule.conflict_mode, rule.override_manual_formatting);
                 }
                 segment = segment_end;
             }
@@ -1611,14 +1665,14 @@ RichTextDocument rich_text_document_with_auto_styles_canonical(
         }
     }
 
-    /* Manual inline styles remain authoritative over automatic rules. */
+    /* Preserve manual fields unless their winning rule explicitly overrides them. */
     for (const auto &range : out.ranges) {
         if (range.length == 0 || range.start >= text_len)
             continue;
         const auto [first, last] = normalized_units(range.start, range.length);
         for (size_t unit = first; unit < last && unit < unit_count; ++unit)
             rich_text_merge_char_format(formats[unit], range.format,
-                                        range.mask);
+                                        range.mask & ~manual_override_masks[unit]);
     }
 
     out.ranges.clear();
@@ -1913,7 +1967,10 @@ bool rich_text_auto_style_rules_equivalent(const RichTextAutoStyleRule &a,
                                            const RichTextAutoStyleRule &b)
 {
     return a.condition_type == b.condition_type &&
+           a.override_manual_formatting == b.override_manual_formatting &&
            a.regex_pattern == b.regex_pattern &&
+           a.variable_name == b.variable_name &&
+           a.variable_index == b.variable_index &&
            a.regex_capture_group == b.regex_capture_group &&
            a.regex_case_sensitive == b.regex_case_sensitive &&
            a.start_condition == b.start_condition &&
@@ -2018,7 +2075,9 @@ std::vector<RichTextAutoStyleRule> rich_text_infer_auto_style_rules(
             rule.regex_pattern = regex_escape_structural_literal(sample);
             rule.regex_capture_group = 0;
             rule.match_mode = "first_match";
-            rule.display_name = "Exact text: " + sample.substr(0, std::min<size_t>(sample.size(), 32));
+            // Keep the preview within 32 bytes without splitting a UTF-8 scalar.
+            const size_t preview_end = rich_text_utf8_previous_boundary(sample, 32);
+            rule.display_name = "Exact text: " + sample.substr(0, preview_end);
         }
         rule.generalization_mode = "auto_merge";
         rule.prevent_duplicates = true;

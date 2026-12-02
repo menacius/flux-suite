@@ -1,3 +1,17 @@
+# 2026 - v0.8.30-alpha — Development Version 431
+
+- Added adjustable bevels and real retained-mesh walls for extruded Shape,
+  Text, Clock and Ticker layers.
+- Added environment maps (`.hdr` or LDR panoramas) for Environment lights.
+- Added global title variables (`{!NAME!}`) for Live Text Cues, with
+  variable-aware auto text style rules and a per-rule formatting priority.
+- Reworked soft shadows and fixed slow editor playback on Windows 11.
+- Redesigned the Editor theme, colour picker, gradient editor and dock button
+  bars; Flux Motion docks in OBS now follow the active OBS theme.
+- Greek All Caps renders capitals without tonos.
+- See the [complete changelog since v0.8.21](https://github.com/menacius/flux-suite/blob/v0.8.30-alpha/docs/releases/v0.8.30-alpha.md)
+  for timeline selection, layer list, performance and validation changes.
+
 # 2026 - v0.8.21-alpha — Development Version 430
 
 - Preserved Program artwork through authoring edits and outgoing outros, with

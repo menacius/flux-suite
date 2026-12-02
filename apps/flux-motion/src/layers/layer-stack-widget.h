@@ -42,6 +42,7 @@ class QResizeEvent;
 class QPaintEvent;
 class QPainter;
 class QScrollBar;
+class QMenu;
 /* ══════════════════════════════════════════════════════════════════
  *  LayerStack  – AE-style layer list on the left of the timeline
  * ══════════════════════════════════════════════════════════════════ */
@@ -142,6 +143,8 @@ private:
     void update_property_rows();
     void sync_order_from_list();
     void refresh_layer_row_backgrounds();
+    void populate_column_menu(QMenu *menu);
+    void apply_column_visibility(bool resize_pane);
     std::string selected_id() const;
 
     std::shared_ptr<Title> title_;

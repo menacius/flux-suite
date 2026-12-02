@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import re
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 def text(p): return (root/p).read_text(encoding="utf-8")
@@ -10,7 +11,7 @@ loader=text("src/core/title-data.cpp")
 shader=text("data/effect-transitions/shaders/detail/detail.effect")
 noise=text("data/effect-transitions/shaders/noise/noise.effect")
 registry=text("src/rendering/title-effect-registry.cpp")
-assert 'FXM_DEVELOPMENT_VERSION "243"' in build
+assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
 for name in ("Sharpen","UnsharpMask","HighPass","Clarity","BilateralSharpen"):
     assert f"LayerEffectType::{name}" in runtime
     assert name in enum

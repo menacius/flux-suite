@@ -37,11 +37,9 @@ contract = (
 assert contract in manifest["areas"]["editor_gui"]["python"]
 assert contract in manifest["areas"]["rendering_2d_3d"]["python"]
 
-# Development 381 sent every light through a sparse blocker search. A
-# punctual light has no blocker-dependent penumbra, so a missed/sparse search
-# could return fully lit even though the centre ray was behind a caster. Point,
-# Spot and Parallel paths now resolve those shadows directly with a stable
-# 16-tap Poisson disk. This is also cheaper than the former 25-tap square PCF.
+# Every blocker search includes the centre ray, so a thin caster cannot fall
+# between the sparse taps and leave a lit hole. Emitters smaller than a texel
+# skip the search and go straight to the filter.
 planar = shader[
     shader.index("float planar_shadow_visibility("):
     shader.index("int point_shadow_face_index(")
@@ -50,43 +48,22 @@ point = shader[
     shader.index("float point_shadow_visibility("):
     shader.index("float shadow_visibility(")
 ]
-for visibility in (planar, point):
-    assert "if (sourceRadius <= 0.0001)" in visibility
-    branch_start = visibility.index("if (sourceRadius <= 0.0001)")
-    direct = visibility[
-        branch_start:
-        visibility.index("physicalSearch", branch_start)
-    ]
-    assert "for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex)" in direct
-    assert "if (blockerCount < 0.5)" not in direct
-    assert "occluded / 16.0" in direct
+assert "float2 blockers = planar_blocker_sample(shadowIndex, uv," in planar
+assert "float2 blockers = point_blocker_sample(" in point
+assert "if (physicalSearchAngular > texelAngle)" in point
 
-# Manual softness belongs to the visibility filter, not blocker discovery.
-# Finite Source Size still drives blocker/receiver PCSS separation, while the
-# exact centre ray anchors the umbra and prevents valid shadows being diluted
-# into isolated specks.
+# Authored softness is independent of the map resolution, and every comparison
+# is filtered so edges do not follow the texel grid.
 for token in (
-    "float manualRadius = max(softness, 0.0) * faceTexel * 2.0;",
-    "float2 searchRadius = clamp(max(minimumSearch, physicalSearch),",
-    "float centerDepth = sample_planar_shadow_depth(shadowIndex, uv);",
-    "float coreShadow = max(centerShadow, coreOccluded / 8.0);",
-    "float manualAngular = max(softness, 0.0) * faceTexel * 2.0;",
-    "float searchAngular = clamp(max(faceTexel, physicalSearchAngular),",
-    "float shadow = max(lerp(coreShadow, wideShadow, penumbraMix),",
+    "float manualUv = max(softness, 0.0) * 2.0 / 2048.0;",
+    "float manualAngular = max(softness, 0.0) * 2.0 / 1024.0;",
+    "float planar_shadow_compare(",
+    "float point_shadow_compare(",
 ):
     assert token in shader
-assert (
-    "float centerUvDepth = sample_shadow_depth(" in shader
-    or "float centerShadow = point_shadow_bilinear_occlusion(" in shader
-    or (
-        "float2 centerDepths = point_shadow_point_sample_depths(" in shader
-        and "float centerShadow = step(centerDepths.x + bias, centerDepths.y);" in shader
-    )
-)
-assert "sample_planar_shadow_depth" in planar
 assert "return 1.0;" in shader[
     shader.index("float sample_planar_shadow_depth("):
-    shader.index("float2 shadow_poisson_offset(")
+    shader.index("float2 shadow_disk_offset(")
 ]
 
 # R32F remains the high-precision primary target. If an OBS backend cannot
