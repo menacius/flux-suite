@@ -17,9 +17,14 @@ foreach ($RelativePath in $RequiredVersionFiles) {
         $Errors.Add("Missing version file: $RelativePath")
         continue
     }
-    $Label = (Get-Content -Raw -LiteralPath $Path).Trim()
+    # The release label is the first line; a component may add its Development Version below it.
+    $Lines = @(Get-Content -LiteralPath $Path | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $Label = if ($Lines.Count -gt 0) { $Lines[0] } else { '' }
     if ($Label -notmatch '^\d{4} - v\.?\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$') {
         $Errors.Add("Invalid version label in ${RelativePath}: $Label")
+    }
+    if ($Lines.Count -gt 2 -or ($Lines.Count -eq 2 -and $Lines[1] -notmatch '^Development Version \d+$')) {
+        $Errors.Add("Invalid Development Version line in ${RelativePath}")
     }
 }
 
