@@ -33,9 +33,8 @@ class Result:
 
 
 def current_development_version(root: Path) -> int:
-    cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
-    match = re.search(
-        r'set\(OBS_FXM_DEVELOPMENT_VERSION\s+"([0-9]+)"\)', cmake)
+    version = (root / "VERSION.txt").read_text(encoding="utf-8")
+    match = re.search(r"^Development Version ([0-9]+)\s*$", version, re.M)
     if not match:
         raise ValueError("cannot determine the current development version")
     return int(match.group(1))

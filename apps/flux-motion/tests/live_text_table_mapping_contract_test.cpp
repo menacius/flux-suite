@@ -120,8 +120,6 @@ int main(int argc, char **argv)
                   "explicit restore action");
     ok &= require(dock, "liveCueCellState",
                   "new cue cell UI state property");
-    ok &= require_before(dock, "void TitleDock::on_map_external_table()",
-                          "TitleDock::create_template_title", "handler stays outside split template factory");
 
     ok &= require(cmake, "external-data-table-mapping-dialog.cpp", "dialog built");
     ok &= require(cmake, "live_text_table_mapping_contract_test", "mapping contract registered");

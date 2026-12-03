@@ -76,6 +76,7 @@ static void hash_char_format(StableHash &hash, const RichTextCharFormat &format,
         hash.scalar(format.manual_kerning);
     }
     if (mask & RichTextCharTracking) hash.scalar(format.tracking);
+    if (mask & RichTextCharWordSpacing) hash.scalar(format.word_spacing);
     if (mask & RichTextCharScaleX) hash.scalar(format.scale_x);
     if (mask & RichTextCharScaleY) hash.scalar(format.scale_y);
     if (mask & RichTextCharBaselineShift) hash.scalar(format.baseline_shift);

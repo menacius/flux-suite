@@ -1,3 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-  <rect x="9" y="9" width="11" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><circle cx="9.5" cy="9.5" r="6.5" fill="currentColor"/>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class="icon icon-tabler icons-tabler-outline icon-tabler-stack-front"
+>
+  <!-- Tabler Icons: stack-front (MIT), via npm @tabler/icons 3.35.0 -->
+  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+  <path d="M12 4l-8 4l8 4l8 -4l-8 -4" fill="currentColor" />
+  <path d="M8 14l-4 2l8 4l8 -4l-4 -2" />
+  <path d="M8 10l-4 2l8 4l8 -4l-4 -2" />
 </svg>

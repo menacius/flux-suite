@@ -168,6 +168,12 @@ static void style_color_button(QPushButton *button, uint32_t argb)
 {
     if (!button) return;
     QColor c = color_from_argb(argb);
+    if (auto *swatch = dynamic_cast<fxm::ui::PaintSwatchButton *>(button)) {
+        fxm::ui::set_swatch_brush(swatch, QBrush(c));
+        swatch->setText(QString());
+        swatch->setToolTip(c.name(QColor::HexArgb));
+        return;
+    }
     button->setText(c.name(QColor::HexArgb));
     button->setToolTip(QString());
     button->setStyleSheet(QString(
@@ -181,6 +187,8 @@ static void style_color_button(QPushButton *button, uint32_t argb)
 static void style_scene_mask_placeholder_button(QPushButton *button)
 {
     if (!button) return;
+    if (auto *swatch = dynamic_cast<fxm::ui::PaintSwatchButton *>(button))
+        fxm::ui::clear_swatch_brush(swatch);
     button->setText(QString());
     button->setToolTip(fxm_tr("OBSTitles.UseAsSceneMask"));
     button->setStyleSheet(QStringLiteral(
@@ -194,30 +202,52 @@ static void style_scene_mask_placeholder_button(QPushButton *button)
     button->setProperty("buttonFillKind", QStringLiteral("scene-mask-placeholder"));
 }
 
-static void style_gradient_button(QPushButton *button, uint32_t start_argb, uint32_t end_argb, int gradient_type)
+/* The layer's own fill paint in the form the swatch renderer takes. */
+static RichTextFill layer_fill_for_swatch(const Layer &layer)
+{
+    RichTextFill fill;
+    fill.type = layer.fill_type == 1 ? 1 : 0;
+    fill.color = layer.fill_color;
+    fill.gradient_type = layer.gradient_type;
+    fill.gradient_spread = layer.gradient_spread;
+    fill.gradient_start_color = layer.gradient_start_color;
+    fill.gradient_end_color = layer.gradient_end_color;
+    fill.gradient_start_pos = layer.gradient_start_pos;
+    fill.gradient_end_pos = layer.gradient_end_pos;
+    fill.gradient_start_opacity = layer.gradient_start_opacity;
+    fill.gradient_end_opacity = layer.gradient_end_opacity;
+    fill.gradient_opacity = layer.gradient_opacity;
+    fill.gradient_angle = layer.gradient_angle;
+    fill.gradient_center_x = layer.gradient_center_x;
+    fill.gradient_center_y = layer.gradient_center_y;
+    fill.gradient_scale = layer.gradient_scale;
+    fill.gradient_focal_x = layer.gradient_focal_x;
+    fill.gradient_focal_y = layer.gradient_focal_y;
+    fill.gradient_stops = layer.gradient_stops;
+    return fill;
+}
+
+static void style_gradient_button(fxm::ui::PaintSwatchButton *button,
+                                  const RichTextFill &fill)
 {
     if (!button) return;
-    QColor start = color_from_argb(start_argb);
-    QColor end = color_from_argb(end_argb);
-    button->setText(QString());
-    const int type = normalized_gradient_type(gradient_type);
-    const bool radial = type == 1;
+    const int type = normalized_gradient_type(fill.gradient_type);
     QString type_name = fxm_tr("OBSTitles.LinearGradient");
     if (type == 1) type_name = fxm_tr("OBSTitles.RadialGradient");
     else if (type == 2) type_name = fxm_tr("OBSTitles.ConicalGradient");
+    button->setText(QString());
     button->setToolTip(type_name);
-    const QString fill = radial
-        ? QStringLiteral("qradialgradient(cx:0.5,cy:0.5,radius:0.65,fx:0.5,fy:0.5,stop:0 %1,stop:1 %2)")
-              .arg(start.name(QColor::HexArgb), end.name(QColor::HexArgb))
-        : QStringLiteral("qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %1,stop:1 %2)")
-              .arg(start.name(QColor::HexArgb), end.name(QColor::HexArgb));
-    button->setStyleSheet(QStringLiteral(
-        "QPushButton{background:%1;border:1px solid #555;border-radius:3px;padding:3px 8px;}").arg(fill));
+    button->setProperty("buttonFillKind", QStringLiteral("gradient"));
+    RichTextFill shown = fill;
+    shown.gradient_type = type;
+    fxm::ui::set_swatch_brush(button, fxm::ui::swatch_gradient_brush(shown));
 }
 
 static void style_color_button_mixed(QPushButton *button)
 {
     if (!button) return;
+    if (auto *swatch = dynamic_cast<fxm::ui::PaintSwatchButton *>(button))
+        fxm::ui::clear_swatch_brush(swatch);
     button->setText(fxm_tr("OBSTitles.M"));
     button->setToolTip(fxm_tr("OBSTitles.MixedValues"));
     button->setStyleSheet(

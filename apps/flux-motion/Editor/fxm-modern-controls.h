@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QIcon>
 #include <QLabel>
+#include <QMargins>
 #include <QPointer>
 #include <QToolButton>
 #include <QWidget>
@@ -11,6 +12,8 @@
 #include <vector>
 
 class QAbstractButton;
+class QButtonGroup;
+class QLineEdit;
 class QAbstractSpinBox;
 class QColor;
 class QDoubleSpinBox;
@@ -156,6 +159,17 @@ public:
     void setPersistenceKey(const QString &group, const QString &key);
     void setOrderPersistenceEnabled(bool enabled);
     QString persistenceKey() const { return persistence_key_; }
+    QString persistenceGroup() const { return persistence_group_; }
+
+    /* A panel is shown only when its content asks for it (setVisible) and the
+     * inspector filter has not removed it. */
+    void setVisible(bool visible) override;
+    bool isAvailable() const;
+    void setFilteredOut(bool filtered);
+    /* Temporarily opens a collapsed panel (search results) without touching
+     * the saved expanded state. */
+    void setSearchReveal(bool reveal);
+    bool isBodyShown() const { return expanded_ || search_reveal_; }
 
 public slots:
     void setExpanded(bool expanded);
@@ -195,10 +209,65 @@ private:
     QHBoxLayout *header_actions_ = nullptr;
     bool expanded_ = true;
     bool persist_order_ = true;
+    bool requested_visible_ = true;
+    bool filtered_out_ = false;
+    bool search_reveal_ = false;
     QString persistence_group_;
     QString persistence_key_;
     int drop_indicator_edge_ = 0; // -1 top, +1 bottom, 0 none
 };
+
+/* Where the inspector's category icons sit. Top and bottom are horizontal
+ * bars; top-left and top-right are vertical rails starting at the top. */
+enum class FxmInspectorTabsPosition { Top, TopLeft, TopRight, Bottom };
+
+/* The stored, editor-wide choice. Setting it re-lays every open inspector. */
+FxmInspectorTabsPosition fxm_inspector_tabs_position();
+void fxm_set_inspector_tabs_position(FxmInspectorTabsPosition position);
+
+class FxmInspectorTabBar;
+
+/* Sticky search toolbar plus icon-only category tabs for a stack of
+ * collapsible inspector sections. A section joins a tab through the
+ * "fxmPanelCategory" property of its content widget. */
+class FxmInspectorHeader final : public QWidget {
+    Q_OBJECT
+public:
+    explicit FxmInspectorHeader(QVBoxLayout *sections, QWidget *parent = nullptr);
+
+    /* Re-applies the current search and tab after the sections changed. */
+    void refresh();
+    /* Space the owning scroll area must keep free around its viewport. */
+    QMargins reservedMargins() const;
+    /* Positions the toolbar and the tabs: `outer` is the area inside the
+     * scroll area's frame, `viewport` the geometry left for the sections. */
+    void place(const QRect &outer, const QRect &viewport);
+    void setShown(bool shown);
+    void setTabsPosition(FxmInspectorTabsPosition position);
+
+signals:
+    void geometryInvalidated();
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    std::vector<FxmCollapsiblePanel *> panels() const;
+    void toggle_all();
+
+    QPointer<QVBoxLayout> sections_;
+    QLineEdit *search_ = nullptr;
+    QToolButton *btn_toggle_all_ = nullptr;
+    FxmInspectorTabBar *tabs_ = nullptr;
+    QLabel *empty_ = nullptr;
+    int category_ = 0;
+    bool shown_ = true;
+};
+
+/* Puts the given sections first, in this order. An order the user saved by
+ * dragging sections still wins. */
+void fxm_apply_default_panel_order(QVBoxLayout *layout,
+                                   const std::vector<QWidget *> &contents);
 
 /* Shared compact inspector styling derived from the Transform panel. Use these
  * for every editor inspector/effects panel so equivalent controls keep the same

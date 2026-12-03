@@ -58,7 +58,7 @@ int main(int argc, char **argv)
     require(lifecycle, "title_cue_visual_state(*title, waiting_for_prerender)");
     require(population, "title_cue_visual_state(*t, waiting_for_prerender)");
     require(actions, "static_cast<int>(TitleCueVisualState::Inactive)");
-    require(cmake, "set(OBS_FXM_DEVELOPMENT_VERSION");
+    require(cmake, "flux_generate_version_header");
 
     std::cout << "title thumbnail cue state contract: PASS\n";
     return 0;

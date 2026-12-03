@@ -23,6 +23,8 @@
 #include "effect-runtime.h"
 #include "extensions/effect-extension-catalog.h"
 #include "build-info.h"
+#include "template-library-dialog.h"
+#include "mogrt-export-dialog.h"
 #include "external-data-settings-dialog.h"
 #include "external-data-binding-dialog.h"
 #include "external-data-table-mapping-dialog.h"

@@ -1,3 +1,31 @@
+# 2026 - v0.8.40-alpha — Development Version 454
+
+- Conical gradients on shapes, strokes and backgrounds now render as conical
+  instead of linear, matching text.
+
+# 2026 - v0.8.40-alpha — Development Version 453
+
+- Fixed gradients on text: intermediate colour stops are no longer dropped.
+- Animated text now draws Reflect and Repeat spread, Radial focal point,
+  Conical gradients and fades to transparency like static text.
+- Editing only the intermediate stops of a text gradient now refreshes cached
+  frames. Existing prerender caches are rebuilt once.
+
+# 2026 - v0.8.40-alpha — Development Version 452
+
+- Replaced the built-in templates with 31 new ones in five series, including
+  TV Panel layouts with Scene Mask windows and an Events set, and redesigned
+  the Templates Library (now also in the standalone Editor).
+- Added Motion Graphics Template (`.mogrt`) export through After Effects.
+- Added a library of 89 gradients in 13 categories.
+- Added responsive layout: stacks, tables and pins.
+- Reorganized the properties panel with search and category tabs, rebuilt the
+  Text Animators editor and redrew native charts.
+- Added word spacing, variable insertion in Live Text Cue cells, new tool
+  palette buttons and a single Tabler icon set.
+- See the [complete changelog since v0.8.30](https://github.com/menacius/flux-suite/blob/v0.8.40-alpha/docs/releases/v0.8.40-alpha.md)
+  for the full list and compatibility notes.
+
 # 2026 - v0.8.30-alpha — Development Version 431
 
 - Added adjustable bevels and real retained-mesh walls for extruded Shape,

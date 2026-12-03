@@ -209,6 +209,7 @@ enum RichTextFormatProperty {
      * adapter. A fragment without a manual mask but with this marker is an
      * inherited/evaluated visual fragment, not pasted authoring data. */
     RichTextPropCanonicalAdapter,
+    RichTextPropWordSpacing,
 };
 
 static QVariantList rich_text_gradient_stops_to_variant(
@@ -273,6 +274,7 @@ static void store_rich_text_format_properties(QTextCharFormat &out, const RichTe
     out.setProperty(RichTextPropKerningMode, format.kerning_mode);
     out.setProperty(RichTextPropManualKerning, (double)format.manual_kerning);
     out.setProperty(RichTextPropTracking, (double)format.tracking);
+    out.setProperty(RichTextPropWordSpacing, (double)format.word_spacing);
     out.setProperty(RichTextPropScaleX, (double)format.scale_x);
     out.setProperty(RichTextPropScaleY, (double)format.scale_y);
     out.setProperty(RichTextPropBaselineShift, (double)format.baseline_shift);
@@ -347,6 +349,7 @@ static void store_editor_rich_text_format_properties_masked(QTextCharFormat &out
         out.setProperty(RichTextPropManualKerning, (double)format.manual_kerning);
     }
     if (mask & RichTextCharTracking) out.setProperty(RichTextPropTracking, (double)format.tracking);
+    if (mask & RichTextCharWordSpacing) out.setProperty(RichTextPropWordSpacing, (double)format.word_spacing);
     if (mask & RichTextCharScaleX) out.setProperty(RichTextPropScaleX, (double)format.scale_x);
     if (mask & RichTextCharScaleY) out.setProperty(RichTextPropScaleY, (double)format.scale_y);
     if (mask & RichTextCharBaselineShift) out.setProperty(RichTextPropBaselineShift, (double)format.baseline_shift);
@@ -416,6 +419,7 @@ static void apply_editor_rich_text_extended_font_properties(QFont &font, const R
     font.setKerning(format.kerning_mode != 2 && format.kerning);
     font.setLetterSpacing(QFont::AbsoluteSpacing,
                           format.tracking + (format.kerning_mode == 2 ? format.manual_kerning : 0.0f));
+    font.setWordSpacing(format.word_spacing);
     /* QTextDocument is the compatibility/overlay raster, not the GPU glyph
      * pipeline. Reproduce the same final geometry explicitly: use V Scale as a
      * uniform font-size multiplier, then compensate X with H/V stretch. This
@@ -461,6 +465,7 @@ static void apply_editor_rich_text_extended_char_format(QTextCharFormat &out, co
     out.setFontKerning(format.kerning_mode != 2 && format.kerning);
     out.setFontLetterSpacingType(QFont::AbsoluteSpacing);
     out.setFontLetterSpacing(format.tracking + (format.kerning_mode == 2 ? format.manual_kerning : 0.0f));
+    out.setFontWordSpacing(format.word_spacing);
 }
 
 static void apply_editor_rich_text_baseline_delta(QTextCharFormat &out,
@@ -509,6 +514,7 @@ static RichTextCharFormat rich_text_format_from_qtext_format(const QTextCharForm
     if (fmt.hasProperty(RichTextPropKerningMode)) out.kerning_mode = fmt.property(RichTextPropKerningMode).toInt();
     if (fmt.hasProperty(RichTextPropManualKerning)) out.manual_kerning = (float)fmt.property(RichTextPropManualKerning).toDouble();
     if (fmt.hasProperty(RichTextPropTracking)) out.tracking = (float)fmt.property(RichTextPropTracking).toDouble();
+    if (fmt.hasProperty(RichTextPropWordSpacing)) out.word_spacing = (float)fmt.property(RichTextPropWordSpacing).toDouble();
     if (fmt.hasProperty(RichTextPropScaleX)) out.scale_x = (float)fmt.property(RichTextPropScaleX).toDouble();
     if (fmt.hasProperty(RichTextPropScaleY)) out.scale_y = (float)fmt.property(RichTextPropScaleY).toDouble();
     if (fmt.hasProperty(RichTextPropBaselineShift)) out.baseline_shift = (float)fmt.property(RichTextPropBaselineShift).toDouble();
@@ -689,11 +695,11 @@ static QTextBlockFormat qtext_block_format_from_rich_text_paragraph(
 {
     QTextBlockFormat out;
     out.setAlignment(rich_text_qt_alignment(format.align_h));
-    out.setLeftMargin(std::max(0.0f, format.indent_left) * visual_scale);
-    out.setRightMargin(std::max(0.0f, format.indent_right) * visual_scale);
+    out.setLeftMargin(format.indent_left * visual_scale);
+    out.setRightMargin(format.indent_right * visual_scale);
     out.setTextIndent(format.indent_first_line * visual_scale);
-    out.setTopMargin(std::max(0.0f, format.space_before) * visual_scale);
-    out.setBottomMargin(std::max(0.0f, format.space_after) * visual_scale);
+    out.setTopMargin(format.space_before * visual_scale);
+    out.setBottomMargin(format.space_after * visual_scale);
     if (std::abs(format.line_spacing) >= 0.0001f)
         out.setLineHeight(format.line_spacing * visual_scale, QTextBlockFormat::LineDistanceHeight);
     else

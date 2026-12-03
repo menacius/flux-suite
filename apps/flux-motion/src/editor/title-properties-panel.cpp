@@ -68,7 +68,7 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
 
     spn_duration_ = new TimecodeSpinBox(this);
     spn_duration_->setRange(0.1, 3600.0);
-    spn_duration_->setFixedHeight(20);
+    spn_duration_->setFixedHeight(24);
     add_form_row(fl, fxm_tr("OBSTitles.LengthLabel"), spn_duration_);
 
     resolution_row_ = new QWidget(this);
@@ -78,11 +78,11 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     spn_width_ = new QSpinBox(resolution_row_);
     spn_width_->setRange(1, 16384);
     spn_width_->setSuffix(QStringLiteral(" px"));
-    spn_width_->setFixedHeight(20);
+    spn_width_->setFixedHeight(24);
     spn_height_ = new QSpinBox(resolution_row_);
     spn_height_->setRange(1, 16384);
     spn_height_->setSuffix(QStringLiteral(" px"));
-    spn_height_->setFixedHeight(20);
+    spn_height_->setFixedHeight(24);
     resolution_layout->addWidget(spn_width_, 1);
     resolution_layout->addWidget(new QLabel(QString::fromUtf8("\xC3\x97"), resolution_row_));
     resolution_layout->addWidget(spn_height_, 1);
@@ -93,7 +93,7 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     spn_frame_rate_->setDecimals(3);
     spn_frame_rate_->setSingleStep(1.0);
     spn_frame_rate_->setSuffix(QStringLiteral(" fps"));
-    spn_frame_rate_->setFixedHeight(20);
+    spn_frame_rate_->setFixedHeight(24);
     add_form_row(fl, fxm_tr("OBSTitles.FrameRateLabel"), spn_frame_rate_);
 
     cmb_cue_end_behavior_ = new QComboBox(this);
@@ -101,7 +101,7 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     cmb_cue_end_behavior_->addItem(fxm_tr("OBSTitles.CueEndShowNothing"), 1);
     cmb_cue_end_behavior_->addItem(fxm_tr("OBSTitles.CueEndShowFirstFrame"), 2);
     cmb_cue_end_behavior_->setToolTip(fxm_tr("OBSTitles.CueEndBehaviorTooltip"));
-    cmb_cue_end_behavior_->setFixedHeight(20);
+    cmb_cue_end_behavior_->setFixedHeight(24);
     add_form_row(fl, fxm_tr("OBSTitles.CueEndBehaviorLabel"), cmb_cue_end_behavior_);
 
     auto *playback_row = new QWidget(this);
@@ -133,19 +133,19 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     spn_pause_frame_ = new TimecodeSpinBox(this);
     spn_pause_frame_->setRange(0.0, 3600.0);
     spn_pause_frame_->setToolTip(fxm_tr("OBSTitles.PauseFrameTooltip"));
-    spn_pause_frame_->setFixedHeight(20);
+    spn_pause_frame_->setFixedHeight(24);
     add_form_row(fl, fxm_tr("OBSTitles.PauseFrameLabel"), spn_pause_frame_);
 
 
     spn_loop_start_ = new TimecodeSpinBox(this);
     spn_loop_start_->setRange(0.0, 3600.0);
     spn_loop_start_->setToolTip(fxm_tr("OBSTitles.LoopStartTooltip"));
-    spn_loop_start_->setFixedHeight(20);
+    spn_loop_start_->setFixedHeight(24);
 
     spn_loop_end_ = new TimecodeSpinBox(this);
     spn_loop_end_->setRange(0.0, 3600.0);
     spn_loop_end_->setToolTip(fxm_tr("OBSTitles.LoopEndTooltip"));
-    spn_loop_end_->setFixedHeight(20);
+    spn_loop_end_->setFixedHeight(24);
 
     scene_controls_ = new QWidget(this);
     scene_controls_->setObjectName(QStringLiteral("Fxm3DSceneControls"));
@@ -193,7 +193,7 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
                                            begin_camera_drag,
                                            end_camera_drag);
         label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        label->setStyleSheet(QStringLiteral("font-size:10px;background:transparent;"));
+        label->setStyleSheet(QStringLiteral("font-size:11px;background:transparent;"));
         return label;
     };
     auto add_camera_row = [camera_form, &make_camera_label](
@@ -214,9 +214,9 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
         spin->setRange(minimum, maximum);
         spin->setDecimals(decimals);
         spin->setKeyboardTracking(true);
-        spin->setFixedHeight(20);
+        spin->setFixedHeight(24);
         spin->setMinimumWidth(66);
-        spin->setStyleSheet(QStringLiteral("font-size:10px;padding:0 2px;"));
+        spin->setStyleSheet(QStringLiteral("font-size:11px;padding:0 2px;"));
         return spin;
     };
     auto make_xyz_row = [camera_box_ = camera_box_, &make_camera_label](
@@ -266,14 +266,20 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     camera_select_layout->setContentsMargins(0, 0, 0, 0);
     camera_select_layout->setSpacing(2);
     cmb_camera_ = new QComboBox(camera_select_row);
-    cmb_camera_->setFixedHeight(20);
-    btn_camera_add_ = new QPushButton(QStringLiteral("+"), camera_select_row);
-    btn_camera_delete_ = new QPushButton(QStringLiteral("−"), camera_select_row);
+    cmb_camera_->setFixedHeight(24);
+    btn_camera_add_ = new QPushButton(camera_select_row);
+    btn_camera_add_->setIcon(fxm_icon("add.svg"));
+    btn_camera_add_->setStyleSheet(QStringLiteral("padding:0;"));
+    btn_camera_delete_ = new QPushButton(camera_select_row);
+    btn_camera_delete_->setIcon(fxm_icon("minus.svg"));
+    btn_camera_delete_->setStyleSheet(QStringLiteral("padding:0;"));
     btn_camera_actions_ = new QToolButton(camera_select_row);
     btn_camera_add_->setFixedSize(22, 20);
     btn_camera_delete_->setFixedSize(22, 20);
     btn_camera_actions_->setFixedSize(24, 20);
-    btn_camera_actions_->setText(QStringLiteral("⋯"));
+    btn_camera_actions_->setIcon(fxm_icon("dots.svg"));
+    btn_camera_actions_->setStyleSheet(QStringLiteral(
+        "QToolButton{padding:0;}QToolButton::menu-indicator{image:none;width:0;}"));
     btn_camera_actions_->setPopupMode(QToolButton::InstantPopup);
     btn_camera_add_->setToolTip(QStringLiteral("Add camera"));
     btn_camera_delete_->setToolTip(QStringLiteral("Delete selected camera"));
@@ -293,14 +299,14 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
 
     chk_camera_canvas_default_ = new FxmSwitch(
         QStringLiteral("Match canvas (legacy 2D view)"), camera_box_);
-    chk_camera_canvas_default_->setStyleSheet(QStringLiteral("font-size:10px;"));
+    chk_camera_canvas_default_->setStyleSheet(QStringLiteral("font-size:11px;"));
     add_camera_row(QString(), chk_camera_canvas_default_);
     cmb_camera_projection_ = new QComboBox(camera_box_);
     cmb_camera_projection_->addItem(QStringLiteral("Perspective"),
                                     static_cast<int>(CameraProjection::Perspective));
     cmb_camera_projection_->addItem(QStringLiteral("Orthographic"),
                                     static_cast<int>(CameraProjection::Orthographic));
-    cmb_camera_projection_->setFixedHeight(20);
+    cmb_camera_projection_->setFixedHeight(24);
     btn_kf_camera_projection_ = make_camera_keyframe_button(
         QStringLiteral("camera projection"));
     add_camera_row(QStringLiteral("Projection"),
@@ -412,9 +418,9 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
         spin->setSingleStep(step);
         spin->setDecimals(decimals);
         spin->setKeyboardTracking(true);
-        spin->setFixedHeight(20);
+        spin->setFixedHeight(24);
         spin->setMinimumWidth(66);
-        spin->setStyleSheet(QStringLiteral("font-size:10px;padding:0 2px;"));
+        spin->setStyleSheet(QStringLiteral("font-size:11px;padding:0 2px;"));
         return spin;
     };
     auto make_light_xyz_row = [this](QDoubleSpinBox *x, QDoubleSpinBox *y,
@@ -441,8 +447,8 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
                                            light_box_);
     chk_default_light_ = new FxmSwitch(
         QStringLiteral("Use compatibility light when no lights exist"), light_box_);
-    chk_lighting_enabled_->setStyleSheet(QStringLiteral("font-size:10px;"));
-    chk_default_light_->setStyleSheet(QStringLiteral("font-size:10px;"));
+    chk_lighting_enabled_->setStyleSheet(QStringLiteral("font-size:11px;"));
+    chk_default_light_->setStyleSheet(QStringLiteral("font-size:11px;"));
     add_light_row(QString(), chk_lighting_enabled_);
     add_light_row(QString(), chk_default_light_);
     spn_environment_exposure_ = make_light_spin(-16.0, 16.0, 0.1, 2);
@@ -454,9 +460,13 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     light_select_layout->setContentsMargins(0, 0, 0, 0);
     light_select_layout->setSpacing(2);
     cmb_light_ = new QComboBox(light_select_row);
-    cmb_light_->setFixedHeight(20);
-    btn_light_add_ = new QPushButton(QStringLiteral("+"), light_select_row);
-    btn_light_delete_ = new QPushButton(QStringLiteral("−"), light_select_row);
+    cmb_light_->setFixedHeight(24);
+    btn_light_add_ = new QPushButton(light_select_row);
+    btn_light_add_->setIcon(fxm_icon("add.svg"));
+    btn_light_add_->setStyleSheet(QStringLiteral("padding:0;"));
+    btn_light_delete_ = new QPushButton(light_select_row);
+    btn_light_delete_->setIcon(fxm_icon("minus.svg"));
+    btn_light_delete_->setStyleSheet(QStringLiteral("padding:0;"));
     btn_light_add_->setFixedSize(22, 20);
     btn_light_delete_->setFixedSize(22, 20);
     btn_light_add_->setToolTip(QStringLiteral("Add light (maximum four renderer slots)"));
@@ -467,7 +477,7 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     add_light_row(QStringLiteral("Light"), light_select_row);
 
     chk_light_enabled_ = new FxmSwitch(QStringLiteral("Enabled"), light_box_);
-    chk_light_enabled_->setStyleSheet(QStringLiteral("font-size:10px;"));
+    chk_light_enabled_->setStyleSheet(QStringLiteral("font-size:11px;"));
     add_light_row(QString(), chk_light_enabled_);
     cmb_light_type_ = new QComboBox(light_box_);
     cmb_light_type_->addItem(QStringLiteral("Ambient"),
@@ -480,11 +490,11 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
                              static_cast<int>(TitleLightType::Parallel));
     cmb_light_type_->addItem(QStringLiteral("Environment"),
                              static_cast<int>(TitleLightType::Environment));
-    cmb_light_type_->setFixedHeight(20);
+    cmb_light_type_->setFixedHeight(24);
     add_light_row(QStringLiteral("Type"), cmb_light_type_);
 
     btn_light_color_ = new QPushButton(QStringLiteral("Color"), light_box_);
-    btn_light_color_->setFixedHeight(20);
+    btn_light_color_->setFixedHeight(24);
     add_light_row(QStringLiteral("Color"), btn_light_color_);
     spn_light_intensity_ = make_light_spin(0.0, 100000.0, 1.0, 2);
     spn_light_intensity_->setSuffix(QStringLiteral(" %"));
@@ -513,11 +523,12 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
                                 static_cast<int>(TitleLightFalloff::Linear));
     cmb_light_falloff_->addItem(QStringLiteral("Inverse Square"),
                                 static_cast<int>(TitleLightFalloff::InverseSquare));
-    cmb_light_falloff_->setFixedHeight(20);
+    cmb_light_falloff_->setFixedHeight(24);
     add_light_row(QStringLiteral("Falloff"), cmb_light_falloff_);
     spn_light_falloff_start_ = make_light_spin(0.0, 10000000.0);
     spn_light_falloff_distance_ = make_light_spin(0.0001, 10000000.0);
     /* Falloff Start is derived from Source Size and is intentionally not shown. */
+    spn_light_falloff_start_->hide();
     add_light_row(QStringLiteral("Falloff Distance"), spn_light_falloff_distance_);
     spn_light_cone_angle_ = make_light_spin(0.1, 179.0, 0.5, 2);
     spn_light_cone_angle_->setSuffix(QStringLiteral("°"));
@@ -528,7 +539,7 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
 
     chk_light_casts_shadows_ = new FxmSwitch(
         QStringLiteral("Cast Shadows"), light_box_);
-    chk_light_casts_shadows_->setStyleSheet(QStringLiteral("font-size:10px;"));
+    chk_light_casts_shadows_->setStyleSheet(QStringLiteral("font-size:11px;"));
     add_light_row(QString(), chk_light_casts_shadows_);
     spn_light_shadow_darkness_ = make_light_spin(0.0, 100.0, 1.0, 2);
     spn_light_shadow_darkness_->setSuffix(QStringLiteral(" %"));
@@ -553,12 +564,12 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     cmb_stinger_switch_mode_->addItem(
         fxm_tr("OBSTitles.StingerManualSceneAnimation"),
         static_cast<int>(StingerSwitchMode::ManualSceneAnimation));
-    cmb_stinger_switch_mode_->setFixedHeight(20);
+    cmb_stinger_switch_mode_->setFixedHeight(24);
     add_form_row(fl, fxm_tr("OBSTitles.StingerSwitchMode"), cmb_stinger_switch_mode_);
 
     spn_stinger_transition_timecode_ = new TimecodeSpinBox(this);
     spn_stinger_transition_timecode_->setRange(0.0, 3600.0);
-    spn_stinger_transition_timecode_->setFixedHeight(20);
+    spn_stinger_transition_timecode_->setFixedHeight(24);
     add_form_row(fl, fxm_tr("OBSTitles.StingerTransitionPoint"), spn_stinger_transition_timecode_);
 
     chk_stinger_audio_ = new FxmSwitch(fxm_tr("OBSTitles.StingerOptionalAudio"), this);
@@ -570,8 +581,8 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     spn_stinger_post_roll_ = new TimecodeSpinBox(this);
     spn_stinger_pre_roll_->setRange(0.0, 3600.0);
     spn_stinger_post_roll_->setRange(0.0, 3600.0);
-    spn_stinger_pre_roll_->setFixedHeight(20);
-    spn_stinger_post_roll_->setFixedHeight(20);
+    spn_stinger_pre_roll_->setFixedHeight(24);
+    spn_stinger_post_roll_->setFixedHeight(24);
     add_form_row(fl, fxm_tr("OBSTitles.StingerPreRoll"), spn_stinger_pre_roll_);
     add_form_row(fl, fxm_tr("OBSTitles.StingerPostRoll"), spn_stinger_post_roll_);
 
@@ -580,7 +591,7 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
                                       static_cast<int>(StingerRenderMode::ProceduralLive));
     cmb_stinger_render_mode_->addItem(fxm_tr("OBSTitles.StingerPrerenderedProxy"),
                                       static_cast<int>(StingerRenderMode::PrerenderedProxy));
-    cmb_stinger_render_mode_->setFixedHeight(20);
+    cmb_stinger_render_mode_->setFixedHeight(24);
     add_form_row(fl, fxm_tr("OBSTitles.StingerRenderMode"), cmb_stinger_render_mode_);
 
     lbl_stinger_validation_ = new QLabel(this);
@@ -1311,8 +1322,8 @@ void TitlePropertiesPanel::apply_theme_style()
         "border-radius:2px;padding:2px;}"
         "QToolButton:hover{background:%8;border-color:%3;}"
         "QToolButton:checked{background:%9;color:%10;border-color:%9;}"
-        "QLabel{color:%11;font-size:10px;font-weight:normal;background:transparent;}"
-        "QCheckBox{color:%11;font-size:10px;font-weight:normal;background:transparent;}")
+        "QLabel{color:%11;font-size:11px;font-weight:normal;background:transparent;}"
+        "QCheckBox{color:%11;font-size:11px;font-weight:normal;background:transparent;}")
         .arg(text.name(QColor::HexRgb),
              section_bg.name(QColor::HexRgb),
              border.name(QColor::HexRgb),
@@ -1693,7 +1704,7 @@ void TitlePropertiesPanel::load_values()
         btn_light_color_->setText(light_color.name(QColor::HexRgb).toUpper());
         btn_light_color_->setStyleSheet(QStringLiteral(
             "QPushButton{background:%1;color:%2;border:1px solid palette(mid);"
-            "border-radius:2px;font-size:10px;}")
+            "border-radius:2px;font-size:11px;}")
             .arg(light_color.name(QColor::HexArgb),
                  light_color.lightnessF() < 0.5 ? QStringLiteral("white")
                                                 : QStringLiteral("black")));

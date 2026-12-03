@@ -261,6 +261,7 @@ void CanvasPreview::set_shape_tool_active(ShapeType shape_type)
         shape_type = ShapeType::Rectangle;
     active_tool_ = CanvasTool::Shape;
     active_shape_type_ = shape_type;
+    box_layer_type_ = LayerType::Shape;
     drawing_shape_ = false;
     color_picker_tooltip_visible_ = false;
     clear_path_point_selection();
@@ -268,6 +269,12 @@ void CanvasPreview::set_shape_tool_active(ShapeType shape_type)
     invalidate_canvas_overlay_caches();
     setCursor(Qt::CrossCursor);
     update();
+}
+
+void CanvasPreview::set_box_tool_active(LayerType type)
+{
+    set_shape_tool_active(ShapeType::Rectangle);
+    box_layer_type_ = type;
 }
 
 void CanvasPreview::set_pen_tool_active()

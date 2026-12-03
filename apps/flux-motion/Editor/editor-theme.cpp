@@ -3,6 +3,7 @@
 
 #include <QApplication>
 #include <QPalette>
+#include <QProxyStyle>
 #include <QSettings>
 #include <QStyleFactory>
 #include <QStyleHints>
@@ -10,6 +11,35 @@
 #include <utility>
 
 namespace {
+
+/* Dock title buttons, the toolbar overflow button and the line edit clear
+ * button ask the style for their glyphs; hand them the application's set. */
+class FluxMotionStyle final : public QProxyStyle {
+public:
+    FluxMotionStyle() : QProxyStyle(QStyleFactory::create(QStringLiteral("Fusion"))) {}
+
+    QIcon standardIcon(StandardPixmap standard, const QStyleOption *option,
+                       const QWidget *widget) const override
+    {
+        const char *file_name = nullptr;
+        switch (standard) {
+        case SP_TitleBarCloseButton:
+        case SP_DockWidgetCloseButton:
+        case SP_LineEditClearButton: file_name = "x.svg"; break;
+        case SP_TitleBarNormalButton:
+        case SP_TitleBarMaxButton: file_name = "float-panel.svg"; break;
+        case SP_ToolBarHorizontalExtensionButton: file_name = "chevrons-right.svg"; break;
+        case SP_ToolBarVerticalExtensionButton: file_name = "keyframes-expand.svg"; break;
+        default: break;
+        }
+        if (file_name) {
+            const QIcon icon = fxm_icon(file_name);
+            if (!icon.isNull())
+                return icon;
+        }
+        return QProxyStyle::standardIcon(standard, option, widget);
+    }
+};
 
 constexpr const char *kSettingsOrg = "FluxMotion";
 constexpr const char *kSettingsApp = "Dock";
@@ -181,22 +211,50 @@ QToolBar#FluxMotionDockToolbar QToolButton:disabled {
 QToolBar#FluxMotionDockToolbar QToolButton::menu-indicator { image: none; width: 0; }
 
 /* Main toolbar: square icon buttons; text actions size to their content. */
-QToolBar[fxmBar="main"] { border-bottom: 1px solid @border; }
+QToolBar[fxmBar="main"] { border-bottom: 1px solid @border; padding: 4px 8px; spacing: 2px; }
+QToolBar[fxmBar="main"]::separator:horizontal { margin: 5px 5px; }
 QToolBar[fxmBar="main"] QToolButton {
-    background: transparent; border-color: transparent; padding: 0;
+    background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 0;
     min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px;
 }
 QToolBar[fxmBar="main"] QToolButton:hover { background: @hover; }
 QToolBar[fxmBar="main"] QToolButton:pressed { background: @gutter; }
 QToolBar[fxmBar="main"] QToolButton:checked { background: @selection; border-color: @accent; }
+QToolBar[fxmBar="main"] QToolButton:disabled { background: transparent; border-color: transparent; }
+/* Buttons that open a menu are a little wider and say so with an arrow. */
+QToolBar[fxmBar="main"] QToolButton[fxmMenuButton="true"] {
+    min-width: 36px; max-width: 36px; padding: 0 10px 0 0;
+}
+QToolBar[fxmBar="main"] QToolButton[fxmMenuButton="true"]::menu-indicator {
+    subcontrol-origin: border; subcontrol-position: right center;
+    width: 8px; height: 8px; right: 3px;
+}
 QToolBar[fxmBar="main"] QToolButton[fxmTextButton="true"] {
     min-width: 76px; max-width: 220px; padding: 0 10px; border-color: @border;
 }
 QToolBar[fxmBar="main"] QToolButton[fxmTextButton="true"]:checked { border-color: @accent; }
-QToolBar[fxmBar="main"] QToolButton::menu-indicator { image: none; width: 0; }
-QToolBar[fxmBar="main"] QDoubleSpinBox { padding: 2px 4px; }
+QToolBar[fxmBar="main"] QDoubleSpinBox, QToolBar[fxmBar="main"] QComboBox {
+    border-radius: 6px; padding: 2px 6px; min-height: 20px;
+}
+QToolBar[fxmBar="main"] QLabel { color: @muted; background: transparent; padding: 0 4px; }
 QToolBar[fxmBar="main"] QDoubleSpinBox::up-button,
 QToolBar[fxmBar="main"] QDoubleSpinBox::down-button { width: 0; border: none; }
+
+/* Tool palette: quiet until hovered, the active tool filled with the accent. */
+QWidget#FluxMotionToolsSidebarPanel { background: @window; }
+QWidget#FluxMotionToolsSidebarPanel QToolButton {
+    background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 0;
+}
+QWidget#FluxMotionToolsSidebarPanel QToolButton:hover { background: @hover; }
+QWidget#FluxMotionToolsSidebarPanel QToolButton:checked { background: @accent; border-color: @accent; }
+QWidget#FluxMotionToolsSidebarPanel QToolButton::menu-indicator { image: none; width: 0; }
+QWidget#FluxMotionToolsSidebarPanel QToolButton[fxmSwatchSwap="true"] {
+    background: @button; border-color: @border_strong; border-radius: 5px;
+}
+QWidget#FluxMotionToolsSidebarPanel QToolButton[fxmSwatchSwap="true"]:hover {
+    background: @hover; border-color: @accent;
+}
+QFrame#FluxMotionToolSeparator { background: @border_strong; border: none; }
 
 /* Viewer, timeline-transport and timeline-footer strips. */
 QWidget[fxmBar="top"], QWidget[fxmBar="bottom"] { background: @window; }
@@ -205,7 +263,8 @@ QWidget[fxmBar="bottom"] { border-top: 1px solid @border; }
 QWidget[fxmBar="top"] QLabel, QWidget[fxmBar="bottom"] QLabel { background: transparent; }
 QWidget[fxmBar="top"] QPushButton, QWidget[fxmBar="top"] QToolButton,
 QWidget[fxmBar="bottom"] QPushButton, QWidget[fxmBar="bottom"] QToolButton {
-    background: transparent; border: 1px solid transparent; padding: 3px 8px; min-height: 16px;
+    background: transparent; border: 1px solid transparent; border-radius: 6px;
+    padding: 3px 7px; min-height: 18px;
 }
 QWidget[fxmBar="top"] QPushButton:hover, QWidget[fxmBar="top"] QToolButton:hover,
 QWidget[fxmBar="bottom"] QPushButton:hover, QWidget[fxmBar="bottom"] QToolButton:hover {
@@ -285,8 +344,7 @@ EditorTheme current_editor_theme()
 void apply_editor_theme(QApplication &application, EditorTheme theme)
 {
     Q_UNUSED(theme);
-    if (QStyle *fusion = QStyleFactory::create(QStringLiteral("Fusion")))
-        application.setStyle(fusion);
+    application.setStyle(new FluxMotionStyle);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     /* Keeps native window frames and system dialogs in step with the theme. */
     QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);

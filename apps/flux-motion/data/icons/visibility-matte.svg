@@ -1,12 +1,28 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 64 64">
-  <!-- Generator: Adobe Illustrator 29.7.1, SVG Export Plug-In . SVG Version: 2.1.1 Build 8)  -->
-  <defs>
-    <style>
-      .st0 {
-        fill: currentColor;
-      }
-    </style>
-  </defs>
-  <path class="st0" d="M22,40c0-5.5,4.5-10,10-10s10,4.5,10,10-4.5,10-10,10-10-4.5-10-10"/>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class="icon icon-tabler icons-tabler-outline icon-tabler-eye-dotted"
+>
+  <!-- Tabler Icons: eye-dotted (MIT), via npm @tabler/icons 3.35.0 -->
+  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+  <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+  <path d="M21 12h.01" />
+  <path d="M3 12h.01" />
+  <path d="M5 15h.01" />
+  <path d="M5 9h.01" />
+  <path d="M19 15h.01" />
+  <path d="M12 18h.01" />
+  <path d="M12 6h.01" />
+  <path d="M8 17h.01" />
+  <path d="M8 7h.01" />
+  <path d="M16 17h.01" />
+  <path d="M16 7h.01" />
+  <path d="M19 9h.01" />
 </svg>

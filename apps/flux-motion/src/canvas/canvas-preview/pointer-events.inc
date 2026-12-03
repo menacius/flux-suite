@@ -292,6 +292,9 @@ bool CanvasPreview::duplicate_selected_layers_for_drag()
                    !title_->find_layer(clone->transform_parent_id)) {
             clone->transform_parent_id.clear();
         }
+        remap_layout_pin_targets(clone->layout, cloned_ids_by_original,
+            [this](const std::string &id) { return title_->find_layer(id) != nullptr; });
+        clone->layout.has_resolved_position = false;
         auto mask_clone = cloned_ids_by_original.find(clone->mask_source_id);
         if (mask_clone != cloned_ids_by_original.end()) {
             clone->mask_source_id = mask_clone->second;

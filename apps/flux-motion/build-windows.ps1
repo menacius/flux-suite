@@ -115,43 +115,23 @@ function ConvertTo-PackageComponent {
     return $Sanitized
 }
 
-$CMakeListsPath = Join-Path $ScriptDir "CMakeLists.txt"
-if (-not (Test-Path $CMakeListsPath)) {
-    Write-Error "CMakeLists.txt was not found at: $CMakeListsPath"
-    exit 1
+# Each component's VERSION.txt is the single source of its release label (first
+# line) and development version ("Development Version <number>").
+function Read-ComponentVersion {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) {
+        throw "VERSION.txt was not found at: $Path"
+    }
+    $Lines = @(Get-Content -LiteralPath $Path)
+    $Label = $Lines[0].Trim()
+    $Development = $Lines | Where-Object { $_ -match '^Development Version \d+\s*$' } | Select-Object -First 1
+    if ($Label -notmatch 'v\.?\d+\.\d+\.\d+' -or -not $Development) {
+        throw "VERSION.txt needs a release label and a 'Development Version <number>' line: $Path"
+    }
+    [pscustomobject]@{ Label = $Label; Development = [regex]::Match($Development, '\d+').Value }
 }
-$CMakeListsText = Get-Content -Raw -LiteralPath $CMakeListsPath
-$ProjectVersionMatch = [regex]::Match(
-    $CMakeListsText,
-    '(?is)project\s*\(\s*[^\s\)]+\s+VERSION\s+([0-9]+(?:\.[0-9]+)*)'
-)
-if (-not $ProjectVersionMatch.Success) {
-    Write-Error "Could not read the project version from CMakeLists.txt."
-    exit 1
-}
-$ProjectVersion = $ProjectVersionMatch.Groups[1].Value
-$DevelopmentVersion = Get-CMakeQuotedValue -Text $CMakeListsText -VariableName "OBS_FXM_DEVELOPMENT_VERSION"
-if ([string]::IsNullOrWhiteSpace($DevelopmentVersion)) {
-    Write-Error "Could not read OBS_FXM_DEVELOPMENT_VERSION from CMakeLists.txt."
-    exit 1
-}
-$VersionFilePath = Join-Path $ScriptDir "VERSION.txt"
-if (-not (Test-Path -LiteralPath $VersionFilePath)) {
-    Write-Error "VERSION.txt was not found at: $VersionFilePath"
-    exit 1
-}
-$ReleaseLabel = (Get-Content -Raw -LiteralPath $VersionFilePath).Trim()
-$ReleaseVersionMatch = [regex]::Match(
-    $ReleaseLabel,
-    '(?i)(?:^|\s-\s)v?(\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?)$'
-)
-if (-not $ReleaseVersionMatch.Success -or
-    -not $ReleaseVersionMatch.Groups[1].Value.StartsWith(
-        "$ProjectVersion-", [StringComparison]::OrdinalIgnoreCase) -and
-    $ReleaseVersionMatch.Groups[1].Value -ne $ProjectVersion) {
-    Write-Error "Flux Suite version label '$ReleaseLabel' does not match project version '$ProjectVersion'."
-    exit 1
-}
+$EditorVersion = Read-ComponentVersion (Join-Path $ScriptDir "VERSION.txt")
+$PluginVersion = Read-ComponentVersion (Join-Path $RepositoryRoot "plugins\obs\flux-motion\VERSION.txt")
 
 if ([string]::IsNullOrWhiteSpace($PackagePlatform)) {
     switch ($Architecture.ToLowerInvariant()) {
@@ -171,9 +151,9 @@ if ([string]::IsNullOrWhiteSpace($PackageOutputDir)) {
 $PackageOutputDir = [IO.Path]::GetFullPath($PackageOutputDir)
 $PluginDistributionDir = Join-Path $PackageOutputDir "Flux Motion Plugin for OBS"
 $EditorDistributionDir = Join-Path $PackageOutputDir "Flux Motion"
-$PackageFileName = "$(ConvertTo-PackageComponent $PackageName)_$(ConvertTo-PackageComponent $ReleaseLabel)_$(ConvertTo-PackageComponent $PackagePlatform).zip"
+$PackageFileName = "$(ConvertTo-PackageComponent $PackageName)_$(ConvertTo-PackageComponent $PluginVersion.Label)_$(ConvertTo-PackageComponent $PackagePlatform).zip"
 $PackageZipPath = Join-Path $PluginDistributionDir $PackageFileName
-$EditorPackageFileName = "Flux_Motion_$(ConvertTo-PackageComponent $ReleaseLabel)_$(ConvertTo-PackageComponent $PackagePlatform).zip"
+$EditorPackageFileName = "Flux_Motion_$(ConvertTo-PackageComponent $EditorVersion.Label)_$(ConvertTo-PackageComponent $PackagePlatform).zip"
 $EditorPackageZipPath = Join-Path $EditorDistributionDir $EditorPackageFileName
 
 $VcpkgToolchain = Join-Path $VcpkgDir "scripts\buildsystems\vcpkg.cmake"
@@ -270,9 +250,7 @@ Assert-UniqueSourceDefinition -File $TitleEditorSource -Definitions @(
 
 $TitleDockSource = Assert-RepoFileExists -Name "EditorTitleDock" -RelativePath $ModuleSources.EditorTitleDock
 Assert-UniqueSourceDefinition -File $TitleDockSource -Definitions @(
-    "void TitleDock::select_title(",
-    "std::shared_ptr<Title> TitleDock::create_template_title(",
-    "void TitleDock::create_title_from_template("
+    "void TitleDock::select_title("
 )
 
 # 1. Verify CMake and Visual Studio
@@ -651,11 +629,11 @@ if ($SkipPackage) {
         }
         New-Item -ItemType Directory -Force -Path $DistributionDir | Out-Null
     }
-    Copy-Item -Force -LiteralPath (Join-Path $ScriptDir "VERSION.txt") -Destination $StagedPluginRoot
+    Set-Content -LiteralPath (Join-Path $StagedPluginRoot "VERSION.txt") -Value $PluginVersion.Label
     $ObsPluginChangelog = Join-Path $RepositoryRoot "plugins\obs\flux-motion\CHANGELOG.md"
     Copy-Item -Force -LiteralPath $ObsPluginChangelog -Destination $StagedPluginRoot
     Copy-Item -Recurse -Force -LiteralPath $StagedPluginRoot -Destination $PluginDistributionDir
-    Copy-Item -Force -LiteralPath (Join-Path $ScriptDir "VERSION.txt") -Destination $PluginDistributionDir
+    Set-Content -LiteralPath (Join-Path $PluginDistributionDir "VERSION.txt") -Value $PluginVersion.Label
 
     $EditorRuntimeSource = Join-Path $BuildDir "flux-motion-editor\bin"
     if (-not (Test-Path (Join-Path $EditorRuntimeSource "Flux Motion.exe"))) {
@@ -663,7 +641,7 @@ if ($SkipPackage) {
         exit 1
     }
     Copy-Item -Recurse -Force (Join-Path $EditorRuntimeSource "*") $EditorDistributionDir
-    Copy-Item -Force -LiteralPath (Join-Path $ScriptDir "VERSION.txt") -Destination $EditorDistributionDir
+    Set-Content -LiteralPath (Join-Path $EditorDistributionDir "VERSION.txt") -Value $EditorVersion.Label
     Copy-Item -Force -LiteralPath (Join-Path $ScriptDir "docs\CHANGELOG.md") -Destination $EditorDistributionDir
     foreach ($ExcludedEditorArtifact in @(
         "Flux Motion.pdb",

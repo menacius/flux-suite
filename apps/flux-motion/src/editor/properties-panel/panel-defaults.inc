@@ -1,3 +1,47 @@
+void PropertiesPanel::refresh_media_preview(const QString &path)
+{
+    if (!media_preview_ || !layer_)
+        return;
+    const bool video = layer_->type == LayerType::Video;
+    media_preview_->setEmptyText(video ? QStringLiteral("Choose a video")
+                                       : QStringLiteral("Choose an image"));
+    media_preview_->setAcceptedSuffixes(
+        video ? QStringList{}
+              : QStringList{QStringLiteral("png"), QStringLiteral("jpg"),
+                            QStringLiteral("jpeg"), QStringLiteral("bmp"),
+                            QStringLiteral("gif"), QStringLiteral("webp"),
+                            QStringLiteral("tif"), QStringLiteral("tiff"),
+                            QStringLiteral("svg")});
+    if (!video) {
+        media_preview_->setImageFile(path);
+        return;
+    }
+    /* The poster is decoded under its own id, so it never competes with the
+     * canvas for the layer's playback frames. */
+    media_poster_id_ = "inspector-poster:" + layer_->id;
+    const QFileInfo info(path);
+    if (path.isEmpty() || !info.isFile()) {
+        media_preview_->setPicture(path, QImage(), QString(), QString());
+        return;
+    }
+    Layer poster;
+    poster.id = media_poster_id_;
+    poster.type = LayerType::Video;
+    poster.video_source = layer_->video_source;
+    poster.video_source_fingerprint = layer_->video_source_fingerprint;
+    poster.video_out_point = 1.0;
+    poster.out_time = 1.0;
+    const fxm::video::VideoFrame frame =
+        fxm::video::FrameRuntime::instance().frame_for_layer(
+            poster, 0.0, 0.0, fxm::video::VideoDecodeClient::Editor);
+    QStringList detail;
+    if (!frame.image.isNull())
+        detail << QStringLiteral("%1 × %2").arg(frame.image.width()).arg(frame.image.height());
+    detail << info.suffix().toUpper() << QLocale().formattedDataSize(info.size());
+    media_preview_->setPicture(path, frame.image, detail.join(QStringLiteral("  ·  ")),
+                               QStringLiteral("Loading preview..."));
+}
+
 void PropertiesPanel::reset_panel_defaults(const QString &panel_key)
 {
     if (!layer_ || loading_values_)
@@ -39,8 +83,12 @@ void PropertiesPanel::reset_panel_defaults(const QString &panel_key)
             const uint32_t mask = RichTextCharFontFamily | RichTextCharFontStyle |
                 RichTextCharFontSize | RichTextCharBold | RichTextCharItalic |
                 RichTextCharKerning | RichTextCharTracking |
+                RichTextCharWordSpacing |
                 RichTextCharScaleX | RichTextCharScaleY |
-                RichTextCharBaselineShift;
+                RichTextCharBaselineShift | RichTextCharUnderline |
+                RichTextCharStrikethrough | RichTextCharTextStyle |
+                RichTextCharLigatures | RichTextCharStylisticAlternates |
+                RichTextCharFractions | RichTextCharOpenTypeFeatures;
             apply_rich_text_format_to_layer_range(
                 *layer_, format, mask, active_text_selection);
             RichTextParagraphFormat paragraph =
@@ -269,6 +317,7 @@ void PropertiesPanel::reset_panel_defaults(const QString &panel_key)
         layer_->chart_background_enabled = defaults.chart_background_enabled;
         layer_->chart_fill_enabled = defaults.chart_fill_enabled;
         layer_->chart_outline_enabled = defaults.chart_outline_enabled;
+        layer_->chart_smooth_lines = defaults.chart_smooth_lines;
         layer_->chart_background_color = defaults.chart_background_color;
         set_animated_value(layer_->chart_line_thickness, t,
                            defaults.chart_line_thickness.evaluate(0.0));

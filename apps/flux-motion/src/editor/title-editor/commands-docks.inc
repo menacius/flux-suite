@@ -367,7 +367,7 @@
         button->setToolButtonStyle(Qt::ToolButtonIconOnly);
         button->setCheckable(true);
         button->setToolTip(tooltip);
-        button->setFixedWidth(34);
+        button->setFixedSize(30, 26);
         gizmo_group->addButton(button, static_cast<int>(mode));
         return button;
     };
@@ -388,18 +388,32 @@
         static_cast<int>(canvas_->gizmo_space())));
     gizmo_space->setMinimumWidth(82);
 
-    auto *frame_selected_3d = new QPushButton(QStringLiteral("Frame Selected"), editor_3d_bar);
+    auto *frame_selected_3d = new QPushButton(editor_3d_bar);
+    frame_selected_3d->setIcon(obs_icon("frame-selected.svg"));
+    frame_selected_3d->setFixedSize(30, 26);
+    frame_selected_3d->setStyleSheet(QStringLiteral("padding:0;"));
+    frame_selected_3d->setAccessibleName(QStringLiteral("Frame Selected"));
     frame_selected_3d->setToolTip(QStringLiteral("Frame selected 3D layers (F)"));
-    auto *frame_all_3d = new QPushButton(QStringLiteral("Frame All"), editor_3d_bar);
+    auto *frame_all_3d = new QPushButton(editor_3d_bar);
+    frame_all_3d->setIcon(obs_icon("frame-all.svg"));
+    frame_all_3d->setFixedSize(30, 26);
+    frame_all_3d->setStyleSheet(QStringLiteral("padding:0;"));
+    frame_all_3d->setAccessibleName(QStringLiteral("Frame All"));
     frame_all_3d->setToolTip(QStringLiteral("Frame all 3D layers (Shift+F)"));
     auto *depth_debug_3d = new QToolButton(editor_3d_bar);
-    depth_debug_3d->setText(QStringLiteral("Depth"));
+    depth_debug_3d->setIcon(obs_icon("depth.svg"));
+    depth_debug_3d->setFixedSize(30, 26);
+    depth_debug_3d->setStyleSheet(QStringLiteral("padding:0;"));
+    depth_debug_3d->setAccessibleName(QStringLiteral("Depth"));
     depth_debug_3d->setCheckable(true);
     depth_debug_3d->setChecked(canvas_->depth_debug_visible());
     depth_debug_3d->setToolTip(QStringLiteral(
         "Show editor-only camera-depth and depth-state overlay"));
     auto *normals_debug_3d = new QToolButton(editor_3d_bar);
-    normals_debug_3d->setText(QStringLiteral("Normals"));
+    normals_debug_3d->setIcon(obs_icon("normals.svg"));
+    normals_debug_3d->setFixedSize(30, 26);
+    normals_debug_3d->setStyleSheet(QStringLiteral("padding:0;"));
+    normals_debug_3d->setAccessibleName(QStringLiteral("Normals"));
     normals_debug_3d->setCheckable(true);
     normals_debug_3d->setChecked(canvas_->normals_visible());
     normals_debug_3d->setToolTip(QStringLiteral(
@@ -537,7 +551,7 @@
     upper_split->addWidget(canvas_panel);
 
     props_ = new PropertiesPanel(this);
-    props_->setMinimumWidth(180);
+    props_->setMinimumWidth(320);
     upper_split->setStretchFactor(0, 1);
 
     if (execution_context_.host == fxm::editor::EditorHostKind::Standalone) {
@@ -634,7 +648,7 @@
     tools_dock_ = create_editor_dock(QStringLiteral("FluxMotionToolsDock"),
                                      fxm_tr("OBSTitles.Tools"),
                                      tools_sidebar_);
-    tools_dock_->setMinimumWidth(46);
+    tools_dock_->setMinimumWidth(48);
     tools_dock_->setMaximumWidth(64);
     if (project_dock_)
         addDockWidget(Qt::LeftDockWidgetArea, project_dock_);
@@ -1413,6 +1427,23 @@
             });
     connect(layers_, &LayerStack::group_layers_requested,
             this, &TitleEditor::group_selected_layers);
+    connect(layers_, &LayerStack::insert_table_requested,
+            this, &TitleEditor::insert_table_layer);
+    if (tools_sidebar_) {
+        /* The palette reuses the Add Layer handlers through the layer stack. */
+        layers_->populate_light_menu(tools_sidebar_->light_menu());
+        /* Video, audio and canvas-wide layers share the Add Layer handler. */
+        connect(tools_sidebar_, &ToolsSidebar::add_layer_requested,
+                layers_, &LayerStack::add_layer_requested);
+        connect(tools_sidebar_, &ToolsSidebar::insert_light_requested, this, [this]() {
+            emit layers_->add_light_requested(TitleLightType::Point);
+        });
+        connect(tools_sidebar_, &ToolsSidebar::insert_camera_requested,
+                layers_, &LayerStack::add_camera_requested);
+    }
+    connect(layers_, &LayerStack::layout_stack_requested, this, [this](int direction) {
+        create_layout_stack_from_selection(static_cast<LayoutDirection>(direction));
+    });
     connect(layers_, &LayerStack::ungroup_layers_requested,
             this, &TitleEditor::ungroup_selected_layers);
     connect(layers_, &LayerStack::add_to_group_requested,
@@ -1756,6 +1787,8 @@
     connect(props_, &PropertiesPanel::keyframe_navigation_requested,
             this, &TitleEditor::on_playhead_changed);
 
+    connect(props_, &PropertiesPanel::layout_structure_action_requested,
+            this, &TitleEditor::handle_layout_structure_action);
     connect(props_, &PropertiesPanel::property_changed,
             this, [this](bool commit_undo) {
                 if (updating_layer_panels_)

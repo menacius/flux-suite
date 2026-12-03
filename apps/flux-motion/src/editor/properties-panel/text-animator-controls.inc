@@ -183,6 +183,33 @@ int text_animator_property_component_count(TextAnimatorPropertyType type)
     }
 }
 
+/* The add menu groups the long property list by what it changes. */
+struct TextAnimatorPropertyGroup {
+    const char *title;
+    std::vector<TextAnimatorPropertyType> types;
+};
+
+const std::vector<TextAnimatorPropertyGroup> &text_animator_property_groups()
+{
+    using T = TextAnimatorPropertyType;
+    static const std::vector<TextAnimatorPropertyGroup> groups = {
+        {"Transform", {T::Position, T::AnchorPoint, T::Scale, T::HorizontalScale,
+                       T::VerticalScale, T::Rotation, T::CharacterRotation, T::Skew,
+                       T::SkewAxis}},
+        {"Appearance", {T::Opacity, T::FillColor, T::FillOpacity, T::StrokeColor,
+                        T::StrokeWidth, T::StrokeOpacity, T::Blur, T::GlowIntensity,
+                        T::ShadowOffset, T::ShadowOpacity}},
+        {"Typography and spacing", {T::FontSize, T::Tracking, T::WordSpacing,
+                                    T::BaselineShift, T::LineSpacing,
+                                    T::SpaceBeforeParagraph, T::SpaceAfterParagraph,
+                                    T::LineAlignmentOffset, T::TextBoxPositionOffset,
+                                    T::TextBoxScale}},
+        {"Reveal", {T::CharacterVisibility, T::CharacterReveal, T::CharacterReplacement,
+                    T::ScrambleAmount}},
+    };
+    return groups;
+}
+
 QString text_animator_component_label(TextAnimatorPropertyType type, int component)
 {
     if (text_animator_property_is_color(type)) {
@@ -207,143 +234,200 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
     text_animators_box_ = new QGroupBox(QStringLiteral("Text Animators"), parent);
     text_animators_box_->setStyleSheet(QStringLiteral(
         "QGroupBox{background:%1;border:none;margin:0;padding:0;font-size:11px;}"
-        "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}")
+        "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
+        "QLabel{font-size:11px;background:transparent;}")
         .arg(section_bg.name(QColor::HexRgb)));
     auto *layout = new QVBoxLayout(text_animators_box_);
-    layout->setContentsMargins(10, 28, 10, 10);
+    layout->setContentsMargins(10, 8, 10, 10);
     layout->setSpacing(6);
 
-    auto make_button = [this](const QString &text, const QString &tip) {
-        auto *button = new QPushButton(text, text_animators_box_);
-        button->setFixedHeight(20);
-        button->setToolTip(tip);
-        return button;
-    };
+    /* ── Add ── */
+    btn_text_animator_add_ = new QPushButton(QStringLiteral("Add animator"), text_animators_box_);
+    btn_text_animator_add_->setIcon(fxm_icon("add.svg", palette.color(QPalette::HighlightedText)));
+    btn_text_animator_add_->setToolTip(QStringLiteral(
+        "Add a blank animator, a ready-made entrance or exit, or import a preset file."));
+    fxm_style_primary_button(btn_text_animator_add_);
+    layout->addWidget(btn_text_animator_add_);
 
-    auto *preset_row = new QHBoxLayout();
-    btn_text_animator_apply_preset_ = make_button(QStringLiteral("Apply Preset…"),
-        QStringLiteral("Apply a built-in or imported generic Text Animator preset."));
-    btn_text_animator_save_preset_ = make_button(QStringLiteral("Save as Preset…"),
-        QStringLiteral("Save the selected editable animator as a reusable preset."));
-    preset_row->addWidget(btn_text_animator_apply_preset_);
-    preset_row->addWidget(btn_text_animator_save_preset_);
-    layout->addLayout(preset_row);
+    lbl_text_animators_empty_ = fxm_make_inspector_hint(QStringLiteral(
+        "No animators yet. An animator moves, fades or restyles the text character by "
+        "character, word by word or line by line."), text_animators_box_);
+    layout->addWidget(lbl_text_animators_empty_);
 
-    lst_text_animators_ = new QListWidget(text_animators_box_);
-    lst_text_animators_->setMinimumHeight(90);
+    /* ── Animator list ── */
+    text_animator_detail_ = new QWidget(text_animators_box_);
+    auto *detail = new QVBoxLayout(text_animator_detail_);
+    detail->setContentsMargins(0, 0, 0, 0);
+    detail->setSpacing(6);
+    layout->addWidget(text_animator_detail_);
+
+    lst_text_animators_ = new QListWidget(text_animator_detail_);
     lst_text_animators_->setSelectionMode(QAbstractItemView::SingleSelection);
-    layout->addWidget(lst_text_animators_);
+    lst_text_animators_->setToolTip(QStringLiteral(
+        "Tick to switch an animator on or off. Animators apply from top to bottom."));
+    fxm_style_inspector_list(lst_text_animators_);
+    detail->addWidget(lst_text_animators_);
 
     auto *animator_actions = new QHBoxLayout();
-    btn_text_animator_add_ = make_button(QStringLiteral("+ Animator"),
-                                         QStringLiteral("Add a new Text Animator."));
-    btn_text_animator_duplicate_ = make_button(QStringLiteral("Duplicate"),
-                                               QStringLiteral("Duplicate the selected animator."));
-    btn_text_animator_delete_ = make_button(QStringLiteral("Delete"),
-                                            QStringLiteral("Delete the selected animator."));
-    btn_text_animator_up_ = make_button(QStringLiteral("↑"), QStringLiteral("Move animator up."));
-    btn_text_animator_down_ = make_button(QStringLiteral("↓"), QStringLiteral("Move animator down."));
-    animator_actions->addWidget(btn_text_animator_add_);
+    animator_actions->setSpacing(3);
+    btn_text_animator_duplicate_ = fxm_make_tool_button("duplicate.svg", QString(),
+        QStringLiteral("Duplicate animator"), text_animator_detail_);
+    btn_text_animator_up_ = fxm_make_tool_button("move-up.svg", QString(),
+        QStringLiteral("Move animator up"), text_animator_detail_);
+    btn_text_animator_down_ = fxm_make_tool_button("move-down.svg", QString(),
+        QStringLiteral("Move animator down"), text_animator_detail_);
+    btn_text_animator_save_preset_ = fxm_make_tool_button("save.svg", QString(),
+        QStringLiteral("Save animator as a reusable preset…"), text_animator_detail_);
+    btn_text_animator_delete_ = fxm_make_tool_button("delete.svg", QString(),
+        QStringLiteral("Delete animator"), text_animator_detail_);
     animator_actions->addWidget(btn_text_animator_duplicate_);
-    animator_actions->addWidget(btn_text_animator_delete_);
     animator_actions->addWidget(btn_text_animator_up_);
     animator_actions->addWidget(btn_text_animator_down_);
-    layout->addLayout(animator_actions);
+    animator_actions->addWidget(btn_text_animator_save_preset_);
+    animator_actions->addStretch(1);
+    animator_actions->addWidget(btn_text_animator_delete_);
+    detail->addLayout(animator_actions);
 
-    auto *animator_form = new QFormLayout();
-    animator_form->setContentsMargins(0, 0, 0, 0);
-    animator_form->setHorizontalSpacing(6);
-    animator_form->setVerticalSpacing(4);
-    edt_text_animator_name_ = new QLineEdit(text_animators_box_);
-    chk_text_animator_enabled_ = new FxmSwitch(QStringLiteral("Enabled"), text_animators_box_);
-    chk_text_animator_expanded_ = new FxmSwitch(QStringLiteral("Expanded"), text_animators_box_);
-    chk_text_animator_transform_as_unit_ = new FxmSwitch(
-        QStringLiteral("Transform selected unit as a group"), text_animators_box_);
-    chk_text_animator_transform_as_unit_->setToolTip(QStringLiteral(
-        "Use one shared transform origin for every glyph in the selected word, "
-        "line, sentence, paragraph, or rich-text run."));
-    auto *state_row = new QWidget(text_animators_box_);
-    auto *state_layout = new QHBoxLayout(state_row);
-    state_layout->setContentsMargins(0, 0, 0, 0);
-    state_layout->addWidget(chk_text_animator_enabled_);
-    state_layout->addWidget(chk_text_animator_expanded_);
-    state_layout->addStretch(1);
-    cmb_text_animator_blend_ = new QComboBox(text_animators_box_);
-    cmb_text_animator_blend_->addItem(QStringLiteral("Add"), (int)TextAnimatorBlendMode::Add);
-    cmb_text_animator_blend_->addItem(QStringLiteral("Replace"), (int)TextAnimatorBlendMode::Replace);
-    cmb_text_animator_blend_->addItem(QStringLiteral("Multiply"), (int)TextAnimatorBlendMode::Multiply);
-    cmb_text_animator_granularity_ = new QComboBox(text_animators_box_);
+    /* ── Settings of the selected animator ── */
+    auto *settings = new FxmSubsection(QStringLiteral("Animator settings"),
+                                       QStringLiteral("textanimator.settings"),
+                                       text_animator_detail_);
+    auto *settings_host = new QWidget(settings);
+    auto *animator_form = fxm_make_inspector_form(settings_host);
+    edt_text_animator_name_ = new QLineEdit(settings_host);
+    cmb_text_animator_granularity_ = new QComboBox(settings_host);
     for (int i = (int)TextAnimatorUnit::Grapheme; i <= (int)TextAnimatorUnit::Sentence; ++i)
         cmb_text_animator_granularity_->addItem(
             text_animator_unit_label((TextAnimatorUnit)i), i);
-    cmb_text_animator_change_behaviour_ = new QComboBox(text_animators_box_);
+    cmb_text_animator_granularity_->setToolTip(QStringLiteral(
+        "The unit this animator treats as one piece."));
+    seg_text_animator_blend_ = new FxmSegmentedControl(settings_host);
+    seg_text_animator_blend_->addOption(QStringLiteral("Add"), nullptr,
+        QStringLiteral("Add to the result of the animators above."));
+    seg_text_animator_blend_->addOption(QStringLiteral("Replace"), nullptr,
+        QStringLiteral("Replace the result of the animators above."));
+    seg_text_animator_blend_->addOption(QStringLiteral("Multiply"), nullptr,
+        QStringLiteral("Multiply with the result of the animators above."));
+    cmb_text_animator_change_behaviour_ = new QComboBox(settings_host);
     for (int i = (int)TextChangeBehaviour::Restart;
          i <= (int)TextChangeBehaviour::ReevaluateFullText; ++i)
         cmb_text_animator_change_behaviour_->addItem(
             text_change_behaviour_label((TextChangeBehaviour)i), i);
-    animator_form->addRow(QStringLiteral("Name"), edt_text_animator_name_);
-    animator_form->addRow(QStringLiteral("State"), state_row);
-    animator_form->addRow(QStringLiteral("Blend"), cmb_text_animator_blend_);
-    animator_form->addRow(QStringLiteral("Granularity"), cmb_text_animator_granularity_);
-    animator_form->addRow(QStringLiteral("Unit transform"),
-                          chk_text_animator_transform_as_unit_);
-    animator_form->addRow(QStringLiteral("On text change"), cmb_text_animator_change_behaviour_);
-    layout->addLayout(animator_form);
+    cmb_text_animator_change_behaviour_->setToolTip(QStringLiteral(
+        "What the animation does when the text changes, for example from a Live Text Cue."));
+    for (QComboBox *combo : {cmb_text_animator_granularity_, cmb_text_animator_change_behaviour_}) {
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        combo->setMinimumContentsLength(4);
+    }
+    fxm_add_inspector_row(animator_form, QStringLiteral("Name"), edt_text_animator_name_);
+    fxm_add_inspector_row(animator_form, QStringLiteral("Animate by"), cmb_text_animator_granularity_);
+    fxm_add_inspector_row(animator_form, QStringLiteral("Blend"), seg_text_animator_blend_);
+    fxm_add_inspector_row(animator_form, QStringLiteral("On new text"), cmb_text_animator_change_behaviour_);
+    settings->body()->addWidget(settings_host);
+    chk_text_animator_transform_as_unit_ = new FxmSwitch(
+        QStringLiteral("Transform each unit as one piece"), settings);
+    chk_text_animator_transform_as_unit_->setToolTip(QStringLiteral(
+        "Use one shared transform origin for every glyph in the selected word, "
+        "line, sentence, paragraph, or rich-text run."));
+    settings->body()->addWidget(chk_text_animator_transform_as_unit_);
+    detail->addWidget(settings);
 
-    tree_text_animator_items_ = new QTreeWidget(text_animators_box_);
-    tree_text_animator_items_->setHeaderHidden(true);
-    tree_text_animator_items_->setMinimumHeight(130);
-    tree_text_animator_items_->setSelectionMode(QAbstractItemView::SingleSelection);
-    layout->addWidget(tree_text_animator_items_);
+    /* ── Properties and selectors ── */
+    auto make_item_block = [this, detail](const QString &title, const QString &key,
+                                          const QString &button_tip, const QString &list_tip,
+                                          const QString &empty_text, QToolButton **button,
+                                          QLabel **empty, QListWidget **list) {
+        auto *block = new FxmSubsection(title, key, text_animator_detail_);
+        *button = fxm_make_tool_button("add.svg", QStringLiteral("Add"), button_tip, block);
+        block->addHeaderWidget(*button);
+        *empty = fxm_make_inspector_hint(empty_text, block);
+        block->body()->addWidget(*empty);
+        *list = new QListWidget(block);
+        (*list)->setSelectionMode(QAbstractItemView::SingleSelection);
+        (*list)->setToolTip(list_tip);
+        fxm_style_inspector_list(*list);
+        block->body()->addWidget(*list);
+        detail->addWidget(block);
+        return block;
+    };
+    sec_text_animator_properties_ = make_item_block(
+        QStringLiteral("Properties"), QStringLiteral("textanimator.properties"),
+        QStringLiteral("Add a property to animate."),
+        QStringLiteral("What changes. Tick to switch a property on or off."),
+        QStringLiteral("Nothing changes yet. Add a property such as Position or Opacity."),
+        &btn_text_animator_add_property_, &lbl_text_animator_properties_empty_,
+        &lst_text_animator_properties_);
+    sec_text_animator_selectors_ = make_item_block(
+        QStringLiteral("Selectors"), QStringLiteral("textanimator.selectors"),
+        QStringLiteral("Add a selector."),
+        QStringLiteral("Which text is affected. Tick to switch a selector on or off."),
+        QStringLiteral("The properties affect all of the text. Add a selector to sweep "
+                       "across it or to pick parts of it."),
+        &btn_text_animator_add_selector_, &lbl_text_animator_selectors_empty_,
+        &lst_text_animator_selectors_);
 
-    auto *item_actions = new QHBoxLayout();
-    btn_text_animator_add_property_ = make_button(QStringLiteral("+ Property"),
-                                                  QStringLiteral("Add an animatable property."));
-    btn_text_animator_add_selector_ = make_button(QStringLiteral("+ Selector"),
-                                                  QStringLiteral("Add a reusable selector."));
-    btn_text_animator_delete_item_ = make_button(QStringLiteral("Delete"),
-                                                 QStringLiteral("Delete the selected property or selector."));
-    btn_text_animator_item_up_ = make_button(QStringLiteral("↑"), QStringLiteral("Move selected item up."));
-    btn_text_animator_item_down_ = make_button(QStringLiteral("↓"), QStringLiteral("Move selected item down."));
-    item_actions->addWidget(btn_text_animator_add_property_);
-    item_actions->addWidget(btn_text_animator_add_selector_);
-    item_actions->addWidget(btn_text_animator_delete_item_);
-    item_actions->addWidget(btn_text_animator_item_up_);
-    item_actions->addWidget(btn_text_animator_item_down_);
-    layout->addLayout(item_actions);
-
-    text_animator_item_editor_host_ = new QWidget(text_animators_box_);
+    /* ── Selected property or selector ── */
+    sec_text_animator_item_ = new FxmSubsection(QString(), QStringLiteral("textanimator.item"),
+                                                text_animator_detail_);
+    btn_text_animator_item_up_ = fxm_make_tool_button("move-up.svg", QString(),
+        QStringLiteral("Move up"), sec_text_animator_item_);
+    btn_text_animator_item_down_ = fxm_make_tool_button("move-down.svg", QString(),
+        QStringLiteral("Move down"), sec_text_animator_item_);
+    btn_text_animator_delete_item_ = fxm_make_tool_button("delete.svg", QString(),
+        QStringLiteral("Delete"), sec_text_animator_item_);
+    sec_text_animator_item_->addHeaderWidget(btn_text_animator_item_up_);
+    sec_text_animator_item_->addHeaderWidget(btn_text_animator_item_down_);
+    sec_text_animator_item_->addHeaderWidget(btn_text_animator_delete_item_);
+    text_animator_item_editor_host_ = new QWidget(sec_text_animator_item_);
     auto *editor_layout = new QVBoxLayout(text_animator_item_editor_host_);
     editor_layout->setContentsMargins(0, 0, 0, 0);
     editor_layout->setSpacing(0);
-    layout->addWidget(text_animator_item_editor_host_);
+    sec_text_animator_item_->body()->addWidget(text_animator_item_editor_host_);
+    detail->addWidget(sec_text_animator_item_);
     fxm_add_panel_section(panel_layout, text_animators_box_);
 
     connect(lst_text_animators_, &QListWidget::currentRowChanged,
             this, [this](int) {
                 if (loading_values_) return;
-                refresh_text_animator_controls();
+                load_text_animator_details();
             });
-    connect(tree_text_animator_items_, &QTreeWidget::itemSelectionChanged,
-            this, [this]() {
+    /* Rebuilding a list from inside its own signal is unsafe, so check box
+     * changes are applied on the next turn of the event loop. */
+    connect(lst_text_animators_, &QListWidget::itemChanged, this,
+            [this](QListWidgetItem *item) {
                 if (loading_values_) return;
-                rebuild_text_animator_item_editor();
+                const std::string id = item->data(Qt::UserRole).toString().toStdString();
+                const bool enabled = item->checkState() == Qt::Checked;
+                QTimer::singleShot(0, this, [this, id, enabled]() {
+                    set_text_animator_enabled(id, enabled);
+                });
             });
+    auto bind_item_list = [this](QListWidget *list, QListWidget *other) {
+        connect(list, &QListWidget::currentItemChanged, this,
+                [this, other](QListWidgetItem *item, QListWidgetItem *) {
+                    if (loading_values_ || !item) return;
+                    text_animator_item_id_ = item->data(Qt::UserRole).toString().toStdString();
+                    {
+                        const QSignalBlocker blocker(other);
+                        other->setCurrentRow(-1);
+                        other->clearSelection();
+                    }
+                    rebuild_text_animator_item_editor();
+                });
+        connect(list, &QListWidget::itemChanged, this,
+                [this](QListWidgetItem *item) {
+                    if (loading_values_) return;
+                    const std::string id = item->data(Qt::UserRole).toString().toStdString();
+                    const bool enabled = item->checkState() == Qt::Checked;
+                    QTimer::singleShot(0, this, [this, id, enabled]() {
+                        set_text_animator_item_enabled(id, enabled);
+                    });
+                });
+    };
+    bind_item_list(lst_text_animator_properties_, lst_text_animator_selectors_);
+    bind_item_list(lst_text_animator_selectors_, lst_text_animator_properties_);
 
-    connect(btn_text_animator_add_, &QPushButton::clicked, this, [this]() {
-        if (!layer_ || loading_values_) return;
-        TextAnimator animator;
-        const size_t ordinal = layer_->text_animators.animators.size();
-        animator.id = make_text_animator_id("animator", layer_->id, ordinal);
-        animator.name = QStringLiteral("Animator %1").arg(ordinal + 1).toStdString();
-        animator.granularity = TextAnimatorUnit::Grapheme;
-        animator.change_behaviour = TextChangeBehaviour::ReevaluateFullText;
-        layer_->text_animators.animators.push_back(std::move(animator));
-        refresh_text_animator_controls();
-        lst_text_animators_->setCurrentRow((int)ordinal);
-        emit property_changed(true);
-    });
-    connect(btn_text_animator_duplicate_, &QPushButton::clicked, this, [this]() {
+    connect(btn_text_animator_duplicate_, &QToolButton::clicked, this, [this]() {
         TextAnimator *source = selected_text_animator();
         if (!layer_ || !source || loading_values_) return;
         TextAnimator copy = *source;
@@ -365,7 +449,7 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
         lst_text_animators_->setCurrentRow((int)ordinal);
         emit property_changed(true);
     });
-    connect(btn_text_animator_delete_, &QPushButton::clicked, this, [this]() {
+    connect(btn_text_animator_delete_, &QToolButton::clicked, this, [this]() {
         if (!layer_ || loading_values_) return;
         const int row = lst_text_animators_ ? lst_text_animators_->currentRow() : -1;
         if (row < 0 || row >= (int)layer_->text_animators.animators.size()) return;
@@ -394,9 +478,9 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
         lst_text_animators_->setCurrentRow(target);
         emit property_changed(true);
     };
-    connect(btn_text_animator_up_, &QPushButton::clicked, this,
+    connect(btn_text_animator_up_, &QToolButton::clicked, this,
             [move_animator]() { move_animator(-1); });
-    connect(btn_text_animator_down_, &QPushButton::clicked, this,
+    connect(btn_text_animator_down_, &QToolButton::clicked, this,
             [move_animator]() { move_animator(1); });
 
     connect(edt_text_animator_name_, &QLineEdit::editingFinished, this, [this]() {
@@ -407,28 +491,6 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
         animator->name = next;
         notify_text_animator_changed(true);
     });
-    connect(chk_text_animator_enabled_, &QCheckBox::toggled, this, [this](bool enabled) {
-        TextAnimator *animator = selected_text_animator();
-        if (!animator || loading_values_) return;
-        animator->enabled = enabled;
-        if (animator->transition_managed && layer_) {
-            const std::string transition_id = animator->transition_id;
-            auto found = std::find_if(layer_->transitions.begin(),
-                                      layer_->transitions.end(),
-                [&](const LayerTransition &transition) {
-                    return transition.id == transition_id;
-                });
-            if (found != layer_->transitions.end())
-                found->enabled = enabled;
-        }
-        notify_text_animator_changed(true);
-    });
-    connect(chk_text_animator_expanded_, &QCheckBox::toggled, this, [this](bool expanded) {
-        TextAnimator *animator = selected_text_animator();
-        if (!animator || loading_values_) return;
-        animator->expanded = expanded;
-        notify_text_animator_changed(true);
-    });
     connect(chk_text_animator_transform_as_unit_, &QCheckBox::toggled,
             this, [this](bool enabled) {
                 TextAnimator *animator = selected_text_animator();
@@ -436,11 +498,11 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
                 animator->transform_as_unit = enabled;
                 notify_text_animator_changed(false);
             });
-    connect(cmb_text_animator_blend_, QOverload<int>::of(&QComboBox::currentIndexChanged),
-            this, [this](int) {
+    connect(seg_text_animator_blend_, &FxmSegmentedControl::selected,
+            this, [this](int index) {
                 TextAnimator *animator = selected_text_animator();
                 if (!animator || loading_values_) return;
-                animator->blend_mode = (TextAnimatorBlendMode)cmb_text_animator_blend_->currentData().toInt();
+                animator->blend_mode = (TextAnimatorBlendMode)index;
                 notify_text_animator_changed(false);
             });
     connect(cmb_text_animator_granularity_, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -458,26 +520,27 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
                 notify_text_animator_changed(false);
             });
 
-    connect(btn_text_animator_add_property_, &QPushButton::clicked, this, [this]() {
-        TextAnimator *animator = selected_text_animator();
-        if (!animator || loading_values_) return;
+    connect(btn_text_animator_add_property_, &QToolButton::clicked, this, [this]() {
+        if (!selected_text_animator() || loading_values_) return;
         QMenu menu(btn_text_animator_add_property_);
-        for (int value = (int)TextAnimatorPropertyType::Position;
-             value <= (int)TextAnimatorPropertyType::ScrambleAmount; ++value) {
-            QAction *action = menu.addAction(text_animator_property_label((TextAnimatorPropertyType)value));
-            action->setData(value);
+        for (const TextAnimatorPropertyGroup &group : text_animator_property_groups()) {
+            QMenu *sub = menu.addMenu(QString::fromLatin1(group.title));
+            for (TextAnimatorPropertyType type : group.types)
+                sub->addAction(text_animator_property_label(type))->setData((int)type);
         }
         QAction *selected = menu.exec(btn_text_animator_add_property_->mapToGlobal(
             QPoint(0, btn_text_animator_add_property_->height())));
-        if (!selected) return;
+        TextAnimator *animator = selected_text_animator();
+        if (!selected || !animator) return;
         const auto type = (TextAnimatorPropertyType)selected->data().toInt();
         animator->properties.push_back(make_default_text_animator_property(
             type, animator->id, animator->properties.size()));
+        text_animator_item_id_ = animator->properties.back().id;
+        sec_text_animator_properties_->setExpanded(true);
         notify_text_animator_changed(true);
     });
-    connect(btn_text_animator_add_selector_, &QPushButton::clicked, this, [this]() {
-        TextAnimator *animator = selected_text_animator();
-        if (!animator || loading_values_) return;
+    connect(btn_text_animator_add_selector_, &QToolButton::clicked, this, [this]() {
+        if (!selected_text_animator() || loading_values_) return;
         QMenu menu(btn_text_animator_add_selector_);
         for (int value = (int)TextSelectorType::Range;
              value <= (int)TextSelectorType::Staggered; ++value) {
@@ -486,53 +549,60 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
         }
         QAction *selected = menu.exec(btn_text_animator_add_selector_->mapToGlobal(
             QPoint(0, btn_text_animator_add_selector_->height())));
-        if (!selected) return;
+        TextAnimator *animator = selected_text_animator();
+        if (!selected || !animator) return;
         const auto type = (TextSelectorType)selected->data().toInt();
         animator->selectors.push_back(make_default_text_selector(
             type, animator->id, animator->selectors.size()));
+        text_animator_item_id_ = animator->selectors.back().id;
+        sec_text_animator_selectors_->setExpanded(true);
         notify_text_animator_changed(true);
     });
-    connect(btn_text_animator_delete_item_, &QPushButton::clicked, this, [this]() {
+    connect(btn_text_animator_delete_item_, &QToolButton::clicked, this, [this]() {
         TextAnimator *animator = selected_text_animator();
-        QTreeWidgetItem *item = tree_text_animator_items_ ? tree_text_animator_items_->currentItem() : nullptr;
-        if (!animator || !item || loading_values_) return;
-        const int kind = item->data(0, kTextAnimatorTreeKindRole).toInt();
-        const int index = item->data(0, kTextAnimatorTreeIndexRole).toInt();
-        if (kind == kTextAnimatorTreeKindProperty && index >= 0 && index < (int)animator->properties.size())
-            animator->properties.erase(animator->properties.begin() + index);
-        else if (kind == kTextAnimatorTreeKindSelector && index >= 0 && index < (int)animator->selectors.size())
-            animator->selectors.erase(animator->selectors.begin() + index);
+        if (!animator || loading_values_) return;
+        if (TextAnimatorProperty *property = selected_text_animator_property())
+            animator->properties.erase(animator->properties.begin() +
+                                       (property - animator->properties.data()));
+        else if (TextSelector *selector = selected_text_animator_selector())
+            animator->selectors.erase(animator->selectors.begin() +
+                                      (selector - animator->selectors.data()));
         else
             return;
+        text_animator_item_id_.clear();
         notify_text_animator_changed(true);
     });
     auto move_item = [this](int direction) {
         TextAnimator *animator = selected_text_animator();
-        QTreeWidgetItem *item = tree_text_animator_items_ ? tree_text_animator_items_->currentItem() : nullptr;
-        if (!animator || !item || loading_values_) return;
-        const int kind = item->data(0, kTextAnimatorTreeKindRole).toInt();
-        const int index = item->data(0, kTextAnimatorTreeIndexRole).toInt();
-        const int target = index + direction;
-        if (kind == kTextAnimatorTreeKindProperty) {
-            if (index < 0 || target < 0 || index >= (int)animator->properties.size() || target >= (int)animator->properties.size()) return;
-            std::swap(animator->properties[(size_t)index], animator->properties[(size_t)target]);
-        } else if (kind == kTextAnimatorTreeKindSelector) {
-            if (index < 0 || target < 0 || index >= (int)animator->selectors.size() || target >= (int)animator->selectors.size()) return;
-            std::swap(animator->selectors[(size_t)index], animator->selectors[(size_t)target]);
-        } else return;
-        notify_text_animator_changed(true);
+        if (!animator || loading_values_) return;
+        auto shift = [direction](auto &items, auto *item) {
+            const std::ptrdiff_t index = item - items.data();
+            const std::ptrdiff_t target = index + direction;
+            if (target < 0 || target >= (std::ptrdiff_t)items.size()) return false;
+            std::swap(items[(size_t)index], items[(size_t)target]);
+            return true;
+        };
+        bool moved = false;
+        if (TextAnimatorProperty *property = selected_text_animator_property())
+            moved = shift(animator->properties, property);
+        else if (TextSelector *selector = selected_text_animator_selector())
+            moved = shift(animator->selectors, selector);
+        if (moved)
+            notify_text_animator_changed(true);
     };
-    connect(btn_text_animator_item_up_, &QPushButton::clicked, this,
+    connect(btn_text_animator_item_up_, &QToolButton::clicked, this,
             [move_item]() { move_item(-1); });
-    connect(btn_text_animator_item_down_, &QPushButton::clicked, this,
+    connect(btn_text_animator_item_down_, &QToolButton::clicked, this,
             [move_item]() { move_item(1); });
 
     /* Built-ins are converted to concrete editable structures immediately.
      * The existing Effects & Presets browser keeps its names/categories and
      * reaches the same factory through apply_transition_preset_to_layer(). */
-    connect(btn_text_animator_apply_preset_, &QPushButton::clicked, this, [this]() {
+    connect(btn_text_animator_add_, &QPushButton::clicked, this, [this]() {
         if (!layer_ || loading_values_) return;
-        QMenu menu(btn_text_animator_apply_preset_);
+        QMenu menu(btn_text_animator_add_);
+        menu.addAction(QStringLiteral("Blank animator"))->setData(-2);
+        menu.addSeparator();
         struct Builtin { const char *id; const char *name; bool exit_animation; };
         const Builtin builtins[] = {
             {"text.fade", "Fade In", false}, {"text.slide-in", "Slide In", false},
@@ -544,19 +614,25 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
             {"text.wipe", "Character Disappear", true},
             {"text.blur-slide-in", "Blur Slide Out", true}
         };
-        for (int i = 0; i < (int)(sizeof(builtins) / sizeof(builtins[0])); ++i) {
-            QAction *action = menu.addAction(QString::fromUtf8(builtins[i].name));
-            action->setData(i);
-        }
+        QMenu *entrances = menu.addMenu(QStringLiteral("Entrance presets"));
+        QMenu *exits = menu.addMenu(QStringLiteral("Exit presets"));
+        for (int i = 0; i < (int)(sizeof(builtins) / sizeof(builtins[0])); ++i)
+            (builtins[i].exit_animation ? exits : entrances)
+                ->addAction(QString::fromUtf8(builtins[i].name))->setData(i);
         menu.addSeparator();
-        QAction *import_action = menu.addAction(QStringLiteral("Import Text Animator Preset…"));
-        import_action->setData(-1);
-        QAction *selected = menu.exec(btn_text_animator_apply_preset_->mapToGlobal(
-            QPoint(0, btn_text_animator_apply_preset_->height())));
-        if (!selected) return;
+        menu.addAction(QStringLiteral("Import preset file…"))->setData(-1);
+        QAction *selected = menu.exec(btn_text_animator_add_->mapToGlobal(
+            QPoint(0, btn_text_animator_add_->height())));
+        if (!selected || !layer_) return;
         const int selected_index = selected->data().toInt();
+        const size_t ordinal = layer_->text_animators.animators.size();
         TextAnimator animator;
-        if (selected_index < 0) {
+        if (selected_index == -2) {
+            animator.name = QStringLiteral("Animator %1").arg(ordinal + 1).toStdString();
+            animator.granularity = TextAnimatorUnit::Grapheme;
+            animator.change_behaviour = TextChangeBehaviour::ReevaluateFullText;
+            animator.id = make_text_animator_id("animator", layer_->id, ordinal);
+        } else if (selected_index == -1) {
             const QString path = QFileDialog::getOpenFileName(
                 this, QStringLiteral("Import Text Animator Preset"), QString(),
                 QStringLiteral("FXM Text Animator Preset (*.fxmtextanim *.json)"));
@@ -579,13 +655,14 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
                 preset.exit_animation, layer_duration);
             animator.name = preset.name;
         }
-        reseed_text_animator_ids(animator, layer_->id,
-                                 layer_->text_animators.animators.size());
+        if (selected_index != -2)
+            reseed_text_animator_ids(animator, layer_->id, ordinal);
         layer_->text_animators.animators.push_back(std::move(animator));
-        notify_text_animator_changed(true);
-        lst_text_animators_->setCurrentRow(lst_text_animators_->count() - 1);
+        refresh_text_animator_controls();
+        lst_text_animators_->setCurrentRow((int)ordinal);
+        emit property_changed(true);
     });
-    connect(btn_text_animator_save_preset_, &QPushButton::clicked, this, [this]() {
+    connect(btn_text_animator_save_preset_, &QToolButton::clicked, this, [this]() {
         TextAnimator *animator = selected_text_animator();
         if (!animator || loading_values_) return;
         QString suggested = QString::fromStdString(animator->name).trimmed();
@@ -598,6 +675,8 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
         if (path.isEmpty()) return;
         if (!path.endsWith(QStringLiteral(".fxmtextanim"), Qt::CaseInsensitive))
             path += QStringLiteral(".fxmtextanim");
+        animator = selected_text_animator();
+        if (!animator) return;
         TextAnimatorPresetMetadata metadata;
         metadata.name = animator->name;
         metadata.category = "Custom";
@@ -610,6 +689,45 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
                                  QString::fromStdString(error));
         }
     });
+}
+
+void PropertiesPanel::set_text_animator_enabled(const std::string &animator_id,
+                                                bool enabled)
+{
+    if (!layer_) return;
+    for (TextAnimator &animator : layer_->text_animators.animators) {
+        if (animator.id != animator_id || animator.enabled == enabled)
+            continue;
+        animator.enabled = enabled;
+        if (animator.transition_managed) {
+            for (LayerTransition &transition : layer_->transitions)
+                if (transition.id == animator.transition_id)
+                    transition.enabled = enabled;
+        }
+        notify_text_animator_changed(true);
+        return;
+    }
+}
+
+void PropertiesPanel::set_text_animator_item_enabled(const std::string &item_id,
+                                                     bool enabled)
+{
+    TextAnimator *animator = selected_text_animator();
+    if (!animator) return;
+    for (TextAnimatorProperty &property : animator->properties) {
+        if (property.id == item_id && property.enabled != enabled) {
+            property.enabled = enabled;
+            notify_text_animator_changed(true);
+            return;
+        }
+    }
+    for (TextSelector &selector : animator->selectors) {
+        if (selector.id == item_id && selector.enabled != enabled) {
+            selector.enabled = enabled;
+            notify_text_animator_changed(true);
+            return;
+        }
+    }
 }
 
 TextAnimator *PropertiesPanel::selected_text_animator()
@@ -625,25 +743,23 @@ TextAnimator *PropertiesPanel::selected_text_animator()
 TextAnimatorProperty *PropertiesPanel::selected_text_animator_property()
 {
     TextAnimator *animator = selected_text_animator();
-    QTreeWidgetItem *item = tree_text_animator_items_ ? tree_text_animator_items_->currentItem() : nullptr;
-    if (!animator || !item ||
-        item->data(0, kTextAnimatorTreeKindRole).toInt() != kTextAnimatorTreeKindProperty)
+    if (!animator)
         return nullptr;
-    const int index = item->data(0, kTextAnimatorTreeIndexRole).toInt();
-    return index >= 0 && index < (int)animator->properties.size()
-        ? &animator->properties[(size_t)index] : nullptr;
+    for (TextAnimatorProperty &property : animator->properties)
+        if (property.id == text_animator_item_id_)
+            return &property;
+    return nullptr;
 }
 
 TextSelector *PropertiesPanel::selected_text_animator_selector()
 {
     TextAnimator *animator = selected_text_animator();
-    QTreeWidgetItem *item = tree_text_animator_items_ ? tree_text_animator_items_->currentItem() : nullptr;
-    if (!animator || !item ||
-        item->data(0, kTextAnimatorTreeKindRole).toInt() != kTextAnimatorTreeKindSelector)
+    if (!animator)
         return nullptr;
-    const int index = item->data(0, kTextAnimatorTreeIndexRole).toInt();
-    return index >= 0 && index < (int)animator->selectors.size()
-        ? &animator->selectors[(size_t)index] : nullptr;
+    for (TextSelector &selector : animator->selectors)
+        if (selector.id == text_animator_item_id_)
+            return &selector;
+    return nullptr;
 }
 
 void PropertiesPanel::notify_text_animator_changed(bool rebuild)
@@ -659,23 +775,20 @@ void PropertiesPanel::notify_text_animator_changed(bool rebuild)
 
 void PropertiesPanel::refresh_text_animator_controls()
 {
-    if (!text_animators_box_ || !lst_text_animators_ || !tree_text_animator_items_)
+    if (!text_animators_box_ || !lst_text_animators_)
         return;
     const bool previous_loading = loading_values_;
     loading_values_ = true;
     const int requested_row = lst_text_animators_->currentRow();
-    QString selected_item_id;
-    if (QTreeWidgetItem *selected = tree_text_animator_items_->currentItem())
-        selected_item_id = selected->data(0, Qt::UserRole + 2).toString();
-
     {
-        QSignalBlocker blocker(lst_text_animators_);
+        const QSignalBlocker blocker(lst_text_animators_);
         lst_text_animators_->clear();
         if (layer_) {
             for (const TextAnimator &animator : layer_->text_animators.animators) {
                 auto *item = new QListWidgetItem(QString::fromStdString(animator.name),
                                                  lst_text_animators_);
-                item->setIcon(obs_icon(animator.enabled ? "layer-visible.svg" : "layer-hidden.svg"));
+                item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+                item->setCheckState(animator.enabled ? Qt::Checked : Qt::Unchecked);
                 item->setData(Qt::UserRole, QString::fromStdString(animator.id));
                 if (!animator.preset_id.empty())
                     item->setToolTip(QStringLiteral("Preset: %1").arg(
@@ -686,77 +799,70 @@ void PropertiesPanel::refresh_text_animator_controls()
             lst_text_animators_->setCurrentRow(std::clamp(requested_row, 0,
                                               lst_text_animators_->count() - 1));
     }
+    fxm_fit_list_height(lst_text_animators_, 1, 6);
+    loading_values_ = previous_loading;
+    load_text_animator_details();
+}
 
+/* Everything below the animator list, for the selected animator. */
+void PropertiesPanel::load_text_animator_details()
+{
+    if (!text_animator_detail_)
+        return;
+    const bool previous_loading = loading_values_;
+    loading_values_ = true;
     TextAnimator *animator = selected_text_animator();
-    const bool has_animator = animator != nullptr;
-    for (QWidget *widget : {static_cast<QWidget *>(edt_text_animator_name_),
-                            static_cast<QWidget *>(chk_text_animator_enabled_),
-                            static_cast<QWidget *>(chk_text_animator_expanded_),
-                            static_cast<QWidget *>(chk_text_animator_transform_as_unit_),
-                            static_cast<QWidget *>(cmb_text_animator_blend_),
-                            static_cast<QWidget *>(cmb_text_animator_granularity_),
-                            static_cast<QWidget *>(cmb_text_animator_change_behaviour_),
-                            static_cast<QWidget *>(btn_text_animator_duplicate_),
-                            static_cast<QWidget *>(btn_text_animator_delete_),
-                            static_cast<QWidget *>(btn_text_animator_add_property_),
-                            static_cast<QWidget *>(btn_text_animator_add_selector_)})
-        if (widget) widget->setEnabled(has_animator);
+    text_animator_detail_->setVisible(animator != nullptr);
+    lbl_text_animators_empty_->setVisible(animator == nullptr);
     if (animator) {
+        const int row = lst_text_animators_->currentRow();
+        btn_text_animator_up_->setEnabled(row > 0);
+        btn_text_animator_down_->setEnabled(row + 1 < lst_text_animators_->count());
         edt_text_animator_name_->setText(QString::fromStdString(animator->name));
-        chk_text_animator_enabled_->setChecked(animator->enabled);
-        chk_text_animator_expanded_->setChecked(animator->expanded);
-        chk_text_animator_transform_as_unit_->setChecked(
-            animator->transform_as_unit);
-        cmb_text_animator_blend_->setCurrentIndex(std::max(0,
-            cmb_text_animator_blend_->findData((int)animator->blend_mode)));
+        chk_text_animator_transform_as_unit_->setChecked(animator->transform_as_unit);
+        seg_text_animator_blend_->setCurrentIndex((int)animator->blend_mode);
         cmb_text_animator_granularity_->setCurrentIndex(std::max(0,
             cmb_text_animator_granularity_->findData((int)animator->granularity)));
         cmb_text_animator_change_behaviour_->setCurrentIndex(std::max(0,
             cmb_text_animator_change_behaviour_->findData((int)animator->change_behaviour)));
-    } else {
-        edt_text_animator_name_->clear();
-    }
 
-    {
-        QSignalBlocker blocker(tree_text_animator_items_);
-        tree_text_animator_items_->clear();
-        if (animator) {
-            auto *properties_root = new QTreeWidgetItem(tree_text_animator_items_,
-                                                        QStringList{QStringLiteral("Properties")});
-            auto *selectors_root = new QTreeWidgetItem(tree_text_animator_items_,
-                                                       QStringList{QStringLiteral("Selectors")});
-            for (size_t i = 0; i < animator->properties.size(); ++i) {
-                const TextAnimatorProperty &property = animator->properties[i];
-                auto *item = new QTreeWidgetItem(properties_root,
-                    QStringList{QString::fromStdString(property.name)});
-                item->setData(0, kTextAnimatorTreeKindRole, kTextAnimatorTreeKindProperty);
-                item->setData(0, kTextAnimatorTreeIndexRole, (int)i);
-                item->setData(0, Qt::UserRole + 2, QString::fromStdString(property.id));
-                item->setIcon(0, obs_icon(property.enabled ? "layer-visible.svg" : "layer-hidden.svg"));
-                if (QString::fromStdString(property.id) == selected_item_id)
-                    tree_text_animator_items_->setCurrentItem(item);
-            }
-            for (size_t i = 0; i < animator->selectors.size(); ++i) {
-                const TextSelector &selector = animator->selectors[i];
-                auto *item = new QTreeWidgetItem(selectors_root,
-                    QStringList{QString::fromStdString(selector.name)});
-                item->setData(0, kTextAnimatorTreeKindRole, kTextAnimatorTreeKindSelector);
-                item->setData(0, kTextAnimatorTreeIndexRole, (int)i);
-                item->setData(0, Qt::UserRole + 2, QString::fromStdString(selector.id));
-                item->setIcon(0, obs_icon(selector.enabled ? "layer-visible.svg" : "layer-hidden.svg"));
-                if (QString::fromStdString(selector.id) == selected_item_id)
-                    tree_text_animator_items_->setCurrentItem(item);
-            }
-            properties_root->setExpanded(animator->expanded);
-            selectors_root->setExpanded(animator->expanded);
-            if (!tree_text_animator_items_->currentItem()) {
-                if (properties_root->childCount() > 0)
-                    tree_text_animator_items_->setCurrentItem(properties_root->child(0));
-                else if (selectors_root->childCount() > 0)
-                    tree_text_animator_items_->setCurrentItem(selectors_root->child(0));
-            }
+        /* Keep the selected item while it exists, otherwise take the first. */
+        if (!selected_text_animator_property() && !selected_text_animator_selector()) {
+            if (!animator->properties.empty())
+                text_animator_item_id_ = animator->properties.front().id;
+            else if (!animator->selectors.empty())
+                text_animator_item_id_ = animator->selectors.front().id;
+            else
+                text_animator_item_id_.clear();
         }
     }
+
+    auto fill = [this](QListWidget *list, const auto *items) {
+        const QSignalBlocker blocker(list);
+        list->clear();
+        if (items) {
+            for (const auto &entry : *items) {
+                auto *item = new QListWidgetItem(QString::fromStdString(entry.name), list);
+                item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+                item->setCheckState(entry.enabled ? Qt::Checked : Qt::Unchecked);
+                item->setData(Qt::UserRole, QString::fromStdString(entry.id));
+                if (entry.id == text_animator_item_id_)
+                    list->setCurrentItem(item);
+            }
+        }
+        list->setVisible(list->count() > 0);
+        fxm_fit_list_height(list, 1, 6);
+    };
+    fill(lst_text_animator_properties_, animator ? &animator->properties : nullptr);
+    fill(lst_text_animator_selectors_, animator ? &animator->selectors : nullptr);
+    lbl_text_animator_properties_empty_->setVisible(animator && animator->properties.empty());
+    lbl_text_animator_selectors_empty_->setVisible(animator && animator->selectors.empty());
+    sec_text_animator_properties_->setTitle(animator && !animator->properties.empty()
+        ? QStringLiteral("Properties (%1)").arg(animator->properties.size())
+        : QStringLiteral("Properties"));
+    sec_text_animator_selectors_->setTitle(animator && !animator->selectors.empty()
+        ? QStringLiteral("Selectors (%1)").arg(animator->selectors.size())
+        : QStringLiteral("Selectors"));
     loading_values_ = previous_loading;
     rebuild_text_animator_item_editor();
 }
@@ -767,32 +873,58 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
         return;
     auto *host_layout = qobject_cast<QVBoxLayout *>(text_animator_item_editor_host_->layout());
     if (text_animator_item_editor_) {
+        /* The sender of the signal that asked for the rebuild may live here. */
         if (host_layout) host_layout->removeWidget(text_animator_item_editor_);
-        delete text_animator_item_editor_;
+        text_animator_item_editor_->hide();
+        text_animator_item_editor_->deleteLater();
         text_animator_item_editor_ = nullptr;
     }
     if (!host_layout)
         return;
-    text_animator_item_editor_ = new QWidget(text_animator_item_editor_host_);
-    auto *form = new QFormLayout(text_animator_item_editor_);
-    form->setContentsMargins(0, 6, 0, 0);
-    form->setHorizontalSpacing(6);
-    form->setVerticalSpacing(4);
-    host_layout->addWidget(text_animator_item_editor_);
 
     TextAnimator *animator = selected_text_animator();
     TextAnimatorProperty *property = selected_text_animator_property();
     TextSelector *selector = selected_text_animator_selector();
     const bool has_item = property || selector;
-    for (QWidget *widget : {static_cast<QWidget *>(btn_text_animator_delete_item_),
-                            static_cast<QWidget *>(btn_text_animator_item_up_),
-                            static_cast<QWidget *>(btn_text_animator_item_down_)})
-        if (widget) widget->setEnabled(has_item);
-    if (!animator || !has_item) {
-        form->addRow(new QLabel(QStringLiteral("Select a property or selector to edit."),
-                                text_animator_item_editor_));
+    sec_text_animator_item_->setVisible(has_item);
+    if (!animator || !has_item)
         return;
+    sec_text_animator_item_->setTitle(QString::fromStdString(property ? property->name
+                                                                      : selector->name));
+    const std::ptrdiff_t item_index = property ? property - animator->properties.data()
+                                               : selector - animator->selectors.data();
+    const std::ptrdiff_t item_count = property ? (std::ptrdiff_t)animator->properties.size()
+                                               : (std::ptrdiff_t)animator->selectors.size();
+    btn_text_animator_item_up_->setEnabled(item_index > 0);
+    btn_text_animator_item_down_->setEnabled(item_index + 1 < item_count);
+
+    text_animator_item_editor_ = new QWidget(text_animator_item_editor_host_);
+    auto *editor = new QVBoxLayout(text_animator_item_editor_);
+    editor->setContentsMargins(0, 0, 0, 0);
+    editor->setSpacing(6);
+    auto *main_host = new QWidget(text_animator_item_editor_);
+    QFormLayout *form = fxm_make_inspector_form(main_host);
+    editor->addWidget(main_host);
+    host_layout->addWidget(text_animator_item_editor_);
+
+    /* Rarely touched selector settings stay folded away. */
+    QFormLayout *advanced = nullptr;
+    QVBoxLayout *advanced_body = nullptr;
+    if (selector) {
+        auto *section = new FxmSubsection(QStringLiteral("Advanced"),
+                                          QStringLiteral("textanimator.advanced"),
+                                          text_animator_item_editor_, false);
+        auto *advanced_host = new QWidget(section);
+        advanced = fxm_make_inspector_form(advanced_host);
+        section->body()->addWidget(advanced_host);
+        advanced_body = section->body();
+        editor->addWidget(section);
     }
+    /* Applies the shared field metrics once the rows exist. */
+    struct StyleOnExit {
+        QWidget *root;
+        ~StyleOnExit() { fxm_apply_transform_panel_widget_style(root); }
+    } style_on_exit{text_animator_item_editor_};
 
     const std::string animator_id = animator->id;
     auto find_animator = [this, animator_id]() -> TextAnimator * {
@@ -812,11 +944,11 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
         spin->setDecimals(decimals);
         spin->setSingleStep(decimals == 0 ? 1.0 : 0.1);
         spin->setValue(value);
-        spin->setFixedHeight(20);
+        spin->setFixedHeight(24);
         return spin;
     };
-    auto add_animated_row = [this, form, find_animator, local_time, make_spin](
-        const QString &label, const std::string &item_id,
+    auto add_animated_row = [this, find_animator, local_time, make_spin](
+        QFormLayout *target_form, const QString &label, const std::string &item_id,
         bool selector_item, AnimatedProperty TextAnimatorProperty::*property_member,
         AnimatedProperty TextSelector::*selector_member,
         double minimum = -100000.0, double maximum = 100000.0,
@@ -916,33 +1048,27 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                         emit property_changed(true);
                     }
                 });
-        form->addRow(label, row);
+        auto *caption = new NumericDragLabel(
+            label, row, target_form->parentWidget(),
+            [this]() { numeric_label_dragging_ = true; },
+            [this]() {
+                numeric_label_dragging_ = false;
+                if (!loading_values_) emit property_changed(true);
+            });
+        caption->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        caption->setMinimumWidth(78);
+        target_form->addRow(caption, row);
     };
 
     if (property) {
         const std::string property_id = property->id;
-        auto *enabled = new FxmSwitch(QStringLiteral("Enabled"), text_animator_item_editor_);
-        enabled->setChecked(property->enabled);
-        form->addRow(QString::fromStdString(property->name), enabled);
-        connect(enabled, &QCheckBox::toggled, this,
-                [this, find_animator, property_id](bool checked) {
-                    if (loading_values_) return;
-                    if (TextAnimator *resolved = find_animator()) {
-                        auto found = std::find_if(resolved->properties.begin(), resolved->properties.end(),
-                            [&](const TextAnimatorProperty &candidate) { return candidate.id == property_id; });
-                        if (found != resolved->properties.end()) {
-                            found->enabled = checked;
-                            notify_text_animator_changed(true);
-                        }
-                    }
-                });
         AnimatedProperty TextAnimatorProperty::*members[] = {
             &TextAnimatorProperty::value, &TextAnimatorProperty::secondary,
             &TextAnimatorProperty::tertiary, &TextAnimatorProperty::quaternary};
         const int components = text_animator_property_component_count(property->type);
         for (int component = 0; component < components; ++component) {
             const bool color = text_animator_property_is_color(property->type);
-            add_animated_row(text_animator_component_label(property->type, component),
+            add_animated_row(form, text_animator_component_label(property->type, component),
                 property_id, false, members[component], nullptr,
                 color ? 0.0 : -100000.0, color ? 255.0 : 100000.0,
                 color ? 0 : 3);
@@ -973,17 +1099,6 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                     }
                 }
             });
-    auto *enabled = new FxmSwitch(QStringLiteral("Enabled"), text_animator_item_editor_);
-    enabled->setChecked(selector->enabled);
-    form->addRow(QStringLiteral("State"), enabled);
-    connect(enabled, &QCheckBox::toggled, this,
-            [this, resolve_selector](bool checked) {
-                if (loading_values_) return;
-                if (TextSelector *resolved = resolve_selector()) {
-                    resolved->enabled = checked;
-                    notify_text_animator_changed(true);
-                }
-            });
     auto *type_combo = new QComboBox(text_animator_item_editor_);
     for (int i = (int)TextSelectorType::Range; i <= (int)TextSelectorType::Staggered; ++i)
         type_combo->addItem(text_selector_type_label((TextSelectorType)i), i);
@@ -1001,7 +1116,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
     for (int i = (int)TextAnimatorUnit::Grapheme; i <= (int)TextAnimatorUnit::Sentence; ++i)
         based_on->addItem(text_animator_unit_label((TextAnimatorUnit)i), i);
     based_on->setCurrentIndex(based_on->findData((int)selector->based_on));
-    form->addRow(QStringLiteral("Based On"), based_on);
+    form->addRow(QStringLiteral("Based on"), based_on);
     connect(based_on, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this, based_on, resolve_selector](int) {
                 if (loading_values_) return;
@@ -1015,7 +1130,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
          i <= (int)TextSelectorCombinationMode::Multiply; ++i)
         combination->addItem(text_selector_combination_label((TextSelectorCombinationMode)i), i);
     combination->setCurrentIndex(combination->findData((int)selector->combination));
-    form->addRow(QStringLiteral("Combine"), combination);
+    advanced->addRow(QStringLiteral("Combine"), combination);
     connect(combination, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this, combination, resolve_selector](int) {
                 if (loading_values_) return;
@@ -1029,7 +1144,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
     direction->addItem(QStringLiteral("Reverse"), (int)TextSelectorDirection::Reverse);
     direction->addItem(QStringLiteral("Bidirectional"), (int)TextSelectorDirection::Bidirectional);
     direction->setCurrentIndex(direction->findData((int)selector->direction));
-    form->addRow(QStringLiteral("Direction"), direction);
+    advanced->addRow(QStringLiteral("Direction"), direction);
     connect(direction, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this, direction, resolve_selector](int) {
                 if (loading_values_) return;
@@ -1038,9 +1153,9 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                     emit property_changed(true);
                 }
             });
-    auto *invert = new FxmSwitch(QStringLiteral("Invert Selection"), text_animator_item_editor_);
+    auto *invert = new FxmSwitch(QStringLiteral("Invert selection"), text_animator_item_editor_);
     invert->setChecked(selector->invert);
-    form->addRow(QString(), invert);
+    advanced_body->addWidget(invert);
     connect(invert, &QCheckBox::toggled, this,
             [this, resolve_selector](bool checked) {
                 if (loading_values_) return;
@@ -1078,20 +1193,20 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                         emit property_changed(true);
                     }
                 });
-        add_animated_row(QStringLiteral("Start"), selector_id, true, nullptr, &TextSelector::start);
-        add_animated_row(QStringLiteral("End"), selector_id, true, nullptr, &TextSelector::end);
-        add_animated_row(QStringLiteral("Offset"), selector_id, true, nullptr, &TextSelector::offset);
-        add_animated_row(QStringLiteral("Amount"), selector_id, true, nullptr, &TextSelector::amount);
-        add_animated_row(QStringLiteral("Ease High"), selector_id, true, nullptr, &TextSelector::ease_high, -100.0, 100.0);
-        add_animated_row(QStringLiteral("Ease Low"), selector_id, true, nullptr, &TextSelector::ease_low, -100.0, 100.0);
-        add_animated_row(QStringLiteral("Smoothness"), selector_id, true, nullptr, &TextSelector::smoothness, 0.0, 100.0);
-        auto *randomize = new FxmSwitch(QStringLiteral("Randomize Order"), text_animator_item_editor_);
+        add_animated_row(form, QStringLiteral("Start"), selector_id, true, nullptr, &TextSelector::start);
+        add_animated_row(form, QStringLiteral("End"), selector_id, true, nullptr, &TextSelector::end);
+        add_animated_row(form, QStringLiteral("Offset"), selector_id, true, nullptr, &TextSelector::offset);
+        add_animated_row(form, QStringLiteral("Amount"), selector_id, true, nullptr, &TextSelector::amount);
+        add_animated_row(advanced, QStringLiteral("Ease high"), selector_id, true, nullptr, &TextSelector::ease_high, -100.0, 100.0);
+        add_animated_row(advanced, QStringLiteral("Ease low"), selector_id, true, nullptr, &TextSelector::ease_low, -100.0, 100.0);
+        add_animated_row(advanced, QStringLiteral("Smoothness"), selector_id, true, nullptr, &TextSelector::smoothness, 0.0, 100.0);
+        auto *randomize = new FxmSwitch(QStringLiteral("Randomize order"), text_animator_item_editor_);
         randomize->setChecked(selector->randomize_order);
         auto *seed = new QSpinBox(text_animator_item_editor_);
         seed->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
         seed->setValue(selector->random_seed);
-        form->addRow(QString(), randomize);
-        form->addRow(QStringLiteral("Random Seed"), seed);
+        advanced_body->addWidget(randomize);
+        advanced->addRow(QStringLiteral("Random seed"), seed);
         connect(randomize, &QCheckBox::toggled, this,
                 [this, resolve_selector](bool checked) {
                     if (TextSelector *resolved = resolve_selector()) {
@@ -1108,9 +1223,9 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                     }
                 });
     } else if (selector->type == TextSelectorType::Staggered) {
-        add_animated_row(QStringLiteral("Completion"), selector_id, true, nullptr,
+        add_animated_row(form, QStringLiteral("Completion"), selector_id, true, nullptr,
                          &TextSelector::completion, 0.0, 100.0);
-        add_animated_row(QStringLiteral("Stagger"), selector_id, true, nullptr,
+        add_animated_row(form, QStringLiteral("Stagger"), selector_id, true, nullptr,
                          &TextSelector::stagger_percent, 0.0, 95.0);
         auto *mode = new QComboBox(text_animator_item_editor_);
         mode->addItem(QStringLiteral("Entrance"), (int)TextStaggerMode::Entrance);
@@ -1133,7 +1248,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
         easing->addItem(QStringLiteral("Bezier"), (int)EasingType::Bezier);
         easing->addItem(QStringLiteral("Hold"), (int)EasingType::Hold);
         easing->setCurrentIndex(easing->findData((int)selector->unit_easing));
-        form->addRow(QStringLiteral("Unit Easing"), easing);
+        form->addRow(QStringLiteral("Unit easing"), easing);
         connect(easing, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                 [this, easing, resolve_selector](int) {
                     if (loading_values_) return;
@@ -1145,7 +1260,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
         auto *exclude_spaces = new FxmSwitch(QStringLiteral("Exclude whitespace"),
                                              text_animator_item_editor_);
         exclude_spaces->setChecked(selector->exclude_whitespace);
-        form->addRow(QString(), exclude_spaces);
+        advanced_body->addWidget(exclude_spaces);
         connect(exclude_spaces, &QCheckBox::toggled, this,
                 [this, resolve_selector](bool checked) {
                     if (loading_values_) return;
@@ -1154,15 +1269,15 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                         emit property_changed(true);
                     }
                 });
-        auto *randomize = new FxmSwitch(QStringLiteral("Randomize Order"),
+        auto *randomize = new FxmSwitch(QStringLiteral("Randomize order"),
                                         text_animator_item_editor_);
         randomize->setChecked(selector->randomize_order);
         auto *seed = new QSpinBox(text_animator_item_editor_);
         seed->setRange(std::numeric_limits<int>::min(),
                        std::numeric_limits<int>::max());
         seed->setValue(selector->random_seed);
-        form->addRow(QString(), randomize);
-        form->addRow(QStringLiteral("Random Seed"), seed);
+        advanced_body->addWidget(randomize);
+        advanced->addRow(QStringLiteral("Random seed"), seed);
         connect(randomize, &QCheckBox::toggled, this,
                 [this, resolve_selector](bool checked) {
                     if (loading_values_) return;
@@ -1194,14 +1309,14 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                         emit property_changed(true);
                     }
                 });
-        add_animated_row(QStringLiteral("Amplitude"), selector_id, true, nullptr, &TextSelector::amplitude);
-        add_animated_row(QStringLiteral("Frequency"), selector_id, true, nullptr, &TextSelector::frequency);
-        add_animated_row(QStringLiteral("Phase"), selector_id, true, nullptr, &TextSelector::phase);
-        add_animated_row(QStringLiteral("Speed"), selector_id, true, nullptr, &TextSelector::speed);
-        add_animated_row(QStringLiteral("Falloff"), selector_id, true, nullptr, &TextSelector::falloff, 0.0, 1000.0);
-        add_animated_row(QStringLiteral("Minimum"), selector_id, true, nullptr, &TextSelector::minimum);
-        add_animated_row(QStringLiteral("Maximum"), selector_id, true, nullptr, &TextSelector::maximum);
-        add_animated_row(QStringLiteral("Custom Index"), selector_id, true, nullptr, &TextSelector::custom_index);
+        add_animated_row(form, QStringLiteral("Amplitude"), selector_id, true, nullptr, &TextSelector::amplitude);
+        add_animated_row(form, QStringLiteral("Frequency"), selector_id, true, nullptr, &TextSelector::frequency);
+        add_animated_row(form, QStringLiteral("Phase"), selector_id, true, nullptr, &TextSelector::phase);
+        add_animated_row(form, QStringLiteral("Speed"), selector_id, true, nullptr, &TextSelector::speed);
+        add_animated_row(advanced, QStringLiteral("Falloff"), selector_id, true, nullptr, &TextSelector::falloff, 0.0, 1000.0);
+        add_animated_row(advanced, QStringLiteral("Minimum"), selector_id, true, nullptr, &TextSelector::minimum);
+        add_animated_row(advanced, QStringLiteral("Maximum"), selector_id, true, nullptr, &TextSelector::maximum);
+        add_animated_row(advanced, QStringLiteral("Custom index"), selector_id, true, nullptr, &TextSelector::custom_index);
     } else if (selector->type == TextSelectorType::TextBased) {
         auto *mode = new QComboBox(text_animator_item_editor_);
         const char *names[] = {"Character range", "Word range", "Line range", "Paragraph range", "Exact text", "Regular expression", "Whitespace", "Numbers", "Uppercase", "Lowercase", "Punctuation", "Rich-text style run", "External-data range", "Newly added text", "Changed text"};
@@ -1213,17 +1328,30 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
             selector->match_mode == TextMatchMode::RegularExpression
                 ? selector->regular_expression : selector->match_text),
             text_animator_item_editor_);
-        form->addRow(QStringLiteral("Text / Regex"), match);
+        const bool uses_pattern = selector->match_mode == TextMatchMode::ExactText ||
+            selector->match_mode == TextMatchMode::RegularExpression;
+        const bool uses_range = selector->match_mode <= TextMatchMode::ParagraphRange;
+        form->addRow(selector->match_mode == TextMatchMode::RegularExpression
+                         ? QStringLiteral("Pattern") : QStringLiteral("Text"), match);
         auto *start = new QSpinBox(text_animator_item_editor_);
         auto *end = new QSpinBox(text_animator_item_editor_);
         start->setRange(0, 1000000); end->setRange(0, 1000000);
         start->setValue((int)std::min<size_t>(selector->range_start, 1000000));
         end->setValue((int)std::min<size_t>(selector->range_end, 1000000));
-        form->addRow(QStringLiteral("Range Start"), start);
-        form->addRow(QStringLiteral("Range End"), end);
-        auto *case_sensitive = new FxmSwitch(QStringLiteral("Case Sensitive"), text_animator_item_editor_);
+        form->addRow(QStringLiteral("From"), start);
+        form->addRow(QStringLiteral("To (before)"), end);
+        auto *case_sensitive = new FxmSwitch(QStringLiteral("Case sensitive"), text_animator_item_editor_);
         case_sensitive->setChecked(selector->case_sensitive);
-        form->addRow(QString(), case_sensitive);
+        advanced_body->addWidget(case_sensitive);
+        auto show_row = [form](QWidget *field, bool visible) {
+            field->setVisible(visible);
+            if (QWidget *label = form->labelForField(field))
+                label->setVisible(visible);
+        };
+        show_row(match, uses_pattern);
+        show_row(start, uses_range);
+        show_row(end, uses_range);
+        case_sensitive->setEnabled(uses_pattern);
         connect(mode, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                 [this, mode, resolve_selector](int) {
                     if (loading_values_) return;
@@ -1266,23 +1394,23 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                     }
                 });
     } else if (selector->type == TextSelectorType::Wiggly) {
-        add_animated_row(QStringLiteral("Amount"), selector_id, true, nullptr, &TextSelector::wiggly_amount);
-        add_animated_row(QStringLiteral("Frequency"), selector_id, true, nullptr, &TextSelector::wiggly_frequency);
-        add_animated_row(QStringLiteral("Correlation"), selector_id, true, nullptr, &TextSelector::correlation, 0.0, 100.0);
-        add_animated_row(QStringLiteral("Temporal Phase"), selector_id, true, nullptr, &TextSelector::temporal_phase);
-        add_animated_row(QStringLiteral("Spatial Phase"), selector_id, true, nullptr, &TextSelector::spatial_phase);
-        add_animated_row(QStringLiteral("Minimum"), selector_id, true, nullptr, &TextSelector::minimum_influence);
-        add_animated_row(QStringLiteral("Maximum"), selector_id, true, nullptr, &TextSelector::maximum_influence);
+        add_animated_row(form, QStringLiteral("Amount"), selector_id, true, nullptr, &TextSelector::wiggly_amount);
+        add_animated_row(form, QStringLiteral("Frequency"), selector_id, true, nullptr, &TextSelector::wiggly_frequency);
+        add_animated_row(form, QStringLiteral("Correlation"), selector_id, true, nullptr, &TextSelector::correlation, 0.0, 100.0);
+        add_animated_row(advanced, QStringLiteral("Temporal phase"), selector_id, true, nullptr, &TextSelector::temporal_phase);
+        add_animated_row(advanced, QStringLiteral("Spatial phase"), selector_id, true, nullptr, &TextSelector::spatial_phase);
+        add_animated_row(advanced, QStringLiteral("Minimum"), selector_id, true, nullptr, &TextSelector::minimum_influence);
+        add_animated_row(advanced, QStringLiteral("Maximum"), selector_id, true, nullptr, &TextSelector::maximum_influence);
         auto *seed = new QSpinBox(text_animator_item_editor_);
         seed->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
         seed->setValue(selector->wiggly_seed);
-        auto *lock = new FxmSwitch(QStringLiteral("Lock Dimensions"), text_animator_item_editor_);
+        auto *lock = new FxmSwitch(QStringLiteral("Lock dimensions"), text_animator_item_editor_);
         lock->setChecked(selector->lock_dimensions);
-        auto *per_character = new FxmSwitch(QStringLiteral("Per-character Random Values"), text_animator_item_editor_);
+        auto *per_character = new FxmSwitch(QStringLiteral("Random per character"), text_animator_item_editor_);
         per_character->setChecked(selector->per_character_random);
-        form->addRow(QStringLiteral("Random Seed"), seed);
-        form->addRow(QString(), lock);
-        form->addRow(QString(), per_character);
+        advanced->addRow(QStringLiteral("Random seed"), seed);
+        advanced_body->addWidget(lock);
+        advanced_body->addWidget(per_character);
         connect(seed, QOverload<int>::of(&QSpinBox::valueChanged), this,
                 [this, resolve_selector](int value) {
                     if (loading_values_) return;
@@ -1305,5 +1433,9 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                         emit property_changed(true);
                     }
                 });
+    }
+    for (QComboBox *combo : text_animator_item_editor_->findChildren<QComboBox *>()) {
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        combo->setMinimumContentsLength(4);
     }
 }

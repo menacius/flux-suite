@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "suiteVersion": "2026 - v0.8.21-alpha",
+  "suiteVersion": "2026 - v0.8.30-alpha",
   "channel": "Alpha",
   "products": [
     {
@@ -36,14 +36,14 @@
       "name": "Flux Motion",
       "tagline": "Real-time graphics authoring",
       "description": "Design broadcast graphics, titles and motion scenes in one focused workspace.",
-      "version": "2026 - v0.8.21-alpha",
+      "version": "2026 - v0.8.30-alpha",
       "accent": "#ff416c",
       "glyph": "FM",
       "icon": ":/flux/icons/flux-motion.svg",
-      "package": "../Flux Motion/Flux_Motion_2026_-_v0.8.21-alpha_windows-x64.zip",
+      "package": "../Flux Motion/Flux_Motion_2026_-_v0.8.30-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "0a57568c103e4fe07860a29d9d947a34f7ea19b2005ad41c4dbc0092f1c3d2a1",
-      "size": 58660633,
+      "sha256": "bb635a891533963f756b600c15dc59db9294c0231631537424c579a7f69181dc",
+      "size": 58787143,
       "installFolder": "Flux Motion",
       "executable": "Flux Motion.exe",
       "linuxExecutable": "flux-motion",
@@ -51,14 +51,15 @@
       "kind": "application",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2026 - v0.8.20-alpha",
-        "version": "2026 - v0.8.21-alpha",
+        "fromVersion": "2026 - v0.8.21-alpha",
+        "version": "2026 - v0.8.30-alpha",
         "entries": [
-          "Updated Flux Motion to Development Version 430 with shared renderer and live graphics fixes.",
-          "Kept Program artwork on air during authoring edits until the next cue, including outgoing outros.",
-          "Preserved cue and playlist state across title-library reloads and retained unchanged scene-mask media references.",
-          "Fixed double-click word editing in Live Text Cue fields while retaining hotkey and read-only protections.",
-          "Improved scene-mask and GPU cache reuse, cached animation analysis and reduced hidden/silent source work."
+          "Added adjustable bevels and retained-mesh walls for extruded Shape, Text, Clock and Ticker layers.",
+          "Added HDR and LDR environment maps, smoother soft shadows and lower multi-light GPU memory use.",
+          "Added global title variables for Live Text Cues, variable-aware auto styles and formatting priorities.",
+          "Redesigned the Editor workspace, colour picker, gradient editor and dock controls.",
+          "Fixed Windows 11 playback timing, Greek All Caps, timeline multi-selection and cue outro rendering.",
+          "Reduced shader compilation stalls and repeated text-style parsing and snapshot serialization."
         ]
       }
     },
@@ -67,14 +68,14 @@
       "name": "Flux Motion Plugin for OBS",
       "tagline": "Native OBS graphics integration",
       "description": "Cue and render Flux Motion projects directly inside OBS Studio.",
-      "version": "2026 - v0.8.21-alpha",
+      "version": "2026 - v0.8.30-alpha",
       "accent": "#14c9b3",
       "glyph": "FX",
       "icon": ":/flux/icons/flux-motion-obs.svg",
-      "package": "../Flux Motion Plugin for OBS/Flux_Motion_Plugin_for_OBS_2026_-_v0.8.21-alpha_windows-x64.zip",
+      "package": "../Flux Motion Plugin for OBS/Flux_Motion_Plugin_for_OBS_2026_-_v0.8.30-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "ab56c48a47f3ef5ac4687d50af1422c8f65d0a26b015a24584e0053134461813",
-      "size": 20428778,
+      "sha256": "6ee98285a0713c58b84e490ed5a1b58759c5a2160c03a36a55e65ff601474679",
+      "size": 20561036,
       "installFolder": "flux-motion",
       "executable": "flux-motion.dll",
       "linuxExecutable": "bin/64bit/flux-motion.so",
@@ -82,19 +83,16 @@
       "kind": "obs-plugin",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2026 - v0.8.20-alpha",
-        "version": "2026 - v0.8.21-alpha",
+        "fromVersion": "2026 - v0.8.21-alpha",
+        "version": "2026 - v0.8.30-alpha",
         "entries": [
-          "Restored OBS Studio 33.0.1 loading and adopted its Windows plugin-manager folder layout.",
-          "Added source-local Cue/Uncue buttons for Advanced Scene Switcher and public OBS cue-control procedures.",
-          "Added opt-in per-source Uncue before scene transition with a persistent global master switch; both default to disabled.",
-          "Waited for outgoing outros before resuming the selected transition, including titles in shared or nested scenes, with timeout recovery.",
-          "Held Program artwork through edits and outgoing outros; added red/yellow Pending indicators scoped to the live cue row.",
-          "Preserved cue and playlist state on same-library reloads and fixed Live Text Cue double-click editing.",
-          "Added persistent collapse controls and reliable dock position, size, tab and split restoration.",
-          "Shared completed frames across Preview, Program and projectors while keeping duplicated sources independent.",
-          "Preserved scene-mask GPU caches during transforms; reduced hidden-source, audio and unnecessary compositing work.",
-          "Added off-air mask poster frames and synchronized shared-source Preview/Program playback."
+          "Added adjustable bevels and retained-mesh walls for extruded Shape, Text, Clock and Ticker layers.",
+          "Added HDR and LDR environment maps, smoother soft shadows and lower multi-light GPU memory use.",
+          "Added global title variables for Live Text Cues, variable-aware auto styles and formatting priorities.",
+          "Redesigned the Editor workspace, colour picker, gradient editor and dock controls.",
+          "Fixed Windows 11 playback timing, Greek All Caps, timeline multi-selection and cue outro rendering.",
+          "Reduced shader compilation stalls and repeated text-style parsing and snapshot serialization.",
+          "Flux Motion docks now follow the active OBS theme and restore the Titles / Live Text Cues divider."
         ]
       }
     }

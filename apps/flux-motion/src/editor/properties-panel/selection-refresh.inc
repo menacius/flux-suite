@@ -1,15 +1,10 @@
-                label->setVisible(show_exposed_options);
         }
         if (chk_exposed_single_value_) {
-            chk_exposed_single_value_->setVisible(show_exposed_options);
+            set_form_row_visible(chk_exposed_single_value_, show_exposed_options);
             chk_exposed_single_value_->setEnabled(show_exposed_options);
-            if (auto *label = live_form->labelForField(chk_exposed_single_value_))
-                label->setVisible(show_exposed_options);
         }
         if (cmb_video_playback_) {
-            cmb_video_playback_->setVisible(show_video_live_playback);
-            if (auto *label = live_form->labelForField(cmb_video_playback_))
-                label->setVisible(show_video_live_playback);
+            set_form_row_visible(cmb_video_playback_, show_video_live_playback);
         }
     
     if (chk_expose_fill_) {
@@ -31,9 +26,7 @@
         chk_exposed_stroke_single_value_->setChecked(layer_->exposed_stroke_single_value);
     }
     if (chk_ignore_persistence_) {
-            chk_ignore_persistence_->setVisible(show_ignore_persistence);
-            if (auto *label = live_form->labelForField(chk_ignore_persistence_))
-                label->setVisible(show_ignore_persistence);
+            set_form_row_visible(chk_ignore_persistence_, show_ignore_persistence);
         }
         if (live_edit_box_)
             live_edit_box_->setVisible(!is_fixed_canvas_layer &&
@@ -351,6 +344,8 @@
         set_form_row_visible(spn_light_cone_feather_, spot);
         set_form_row_visible(row_light_target_, targeted);
         const bool environment = light.type == TitleLightType::Environment;
+        preview_light_environment_->setImageFile(
+            QString::fromStdString(light.environment_path));
         edt_light_environment_path_->setText(
             QString::fromStdString(light.environment_path));
         edt_light_environment_path_->setToolTip(
@@ -429,10 +424,7 @@
         if (is_scene_mask_layer) {
             style_scene_mask_placeholder_button(btn_appearance_fill_color_);
         } else if (layer_->fill_type == 1) {
-            style_gradient_button(btn_appearance_fill_color_,
-                                  layer_->gradient_start_color,
-                                  layer_->gradient_end_color,
-                                  layer_->gradient_type);
+            style_gradient_button(btn_appearance_fill_color_, layer_fill_for_swatch(*layer_));
         } else {
             style_color_button(btn_appearance_fill_color_,
                                is_text_like ? eval_text_color(*layer_, lt) : eval_fill_color(*layer_, lt));
@@ -443,10 +435,7 @@
     if (btn_kf_appearance_fill_) btn_kf_appearance_fill_->setEnabled(supports_fill_appearance && fill_controls_enabled);
     if (btn_appearance_stroke_color_) {
         if (layer_->stroke_fill_type == 2)
-            style_gradient_button(btn_appearance_stroke_color_,
-                                  layer_->stroke_gradient_start_color,
-                                  layer_->stroke_gradient_end_color,
-                                  layer_->stroke_gradient_type);
+            style_gradient_button(btn_appearance_stroke_color_, layer_stroke_for_editor(*layer_).fill);
         else
             style_color_button(btn_appearance_stroke_color_,
                                eval_stroke_color(*layer_, lt));
@@ -457,6 +446,8 @@
     if (!is_scene_mask_layer)
         refresh_none_swatches();
     if (btn_appearance_stroke_label_) btn_appearance_stroke_label_->setVisible(supports_outline);
+    if (btn_appearance_stroke_options_)
+        btn_appearance_stroke_options_->setVisible(supports_outline);
     if (spn_appearance_stroke_width_) {
         spn_appearance_stroke_width_->setValue(layer_->stroke_width_prop.is_animated()
             ? layer_->stroke_width_prop.evaluate(lt) : layer_->stroke_width);
@@ -549,12 +540,8 @@
         layer_->type == LayerType::Video ? layer_->video_source : layer_->image_path);
     edit_image_path_->setText(visual_media_path);
     edit_image_path_->setReadOnly(layer_->type == LayerType::Video);
-    if (layer_->type == LayerType::Video) {
-        lbl_image_preview_->setPixmap(QPixmap());
-        lbl_image_preview_->setText(QFileInfo(visual_media_path).fileName());
-    } else {
-        set_image_preview_label(lbl_image_preview_, visual_media_path);
-    }
+    if (layer_->type == LayerType::Video || layer_->type == LayerType::Image)
+        refresh_media_preview(visual_media_path);
     if (btn_image_external_binding_)
         btn_image_external_binding_->setVisible(layer_->type == LayerType::Image);
     if (cmb_image_scale_filter_) {
@@ -828,6 +815,7 @@
     if (spn_char_tracking_) spn_char_tracking_->setValue(layer_->char_tracking_prop.is_animated() ? layer_->char_tracking_prop.evaluate(lt) : (double)layer_->char_tracking);
     if (spn_char_scale_x_) spn_char_scale_x_->setValue((layer_->char_scale_x_prop.is_animated() ? layer_->char_scale_x_prop.evaluate(lt) : (double)layer_->char_scale_x) * 100.0);
     if (spn_char_scale_y_) spn_char_scale_y_->setValue((layer_->char_scale_y_prop.is_animated() ? layer_->char_scale_y_prop.evaluate(lt) : (double)layer_->char_scale_y) * 100.0);
+    if (spn_word_spacing_) spn_word_spacing_->setValue(layer_->text_word_spacing);
     if (spn_baseline_shift_) spn_baseline_shift_->setValue(layer_->baseline_shift_prop.is_animated() ? layer_->baseline_shift_prop.evaluate(lt) : (double)layer_->baseline_shift);
     if (btn_all_caps_) btn_all_caps_->setChecked(layer_->text_style == 1);
     if (btn_small_caps_) btn_small_caps_->setChecked(layer_->text_style == 2);
@@ -883,6 +871,7 @@
             spn_kerning_value_->setEnabled(fmt.kerning_mode == 2);
         }
         if (spn_char_tracking_) spn_char_tracking_->setValue(fmt.tracking);
+        if (spn_word_spacing_) spn_word_spacing_->setValue(fmt.word_spacing);
         if (spn_char_scale_x_) spn_char_scale_x_->setValue(fmt.scale_x * 100.0);
         if (spn_char_scale_y_) spn_char_scale_y_->setValue(fmt.scale_y * 100.0);
         if (spn_baseline_shift_) spn_baseline_shift_->setValue(fmt.baseline_shift);
@@ -901,10 +890,7 @@
         style_color_button(btn_text_color_, fmt.fill.color);
         if (btn_appearance_fill_color_) {
             if (fmt.fill.type == 1) {
-                style_gradient_button(btn_appearance_fill_color_,
-                                      fmt.fill.gradient_start_color,
-                                      fmt.fill.gradient_end_color,
-                                      fmt.fill.gradient_type);
+                style_gradient_button(btn_appearance_fill_color_, fmt.fill);
             } else {
                 style_color_button(btn_appearance_fill_color_, fmt.fill.color);
             }
@@ -912,10 +898,7 @@
         }
         if (btn_appearance_stroke_color_) {
             if (fmt.stroke.fill.type == 1) {
-                style_gradient_button(btn_appearance_stroke_color_,
-                                      fmt.stroke.fill.gradient_start_color,
-                                      fmt.stroke.fill.gradient_end_color,
-                                      fmt.stroke.fill.gradient_type);
+                style_gradient_button(btn_appearance_stroke_color_, fmt.stroke.fill);
             } else {
                 style_color_button(btn_appearance_stroke_color_,
                                    fmt.stroke.fill.color);
@@ -987,6 +970,7 @@
         set_combo_mixed(cmb_kerning_mode_, summary.kerning_mixed & RichTextKerningModeMixed);
         set_spin_mixed(spn_kerning_value_, summary.kerning_mixed & RichTextKerningValueMixed);
         set_spin_mixed(spn_char_tracking_, summary.mixed & RichTextCharTracking);
+        set_spin_mixed(spn_word_spacing_, summary.mixed & RichTextCharWordSpacing);
         set_spin_mixed(spn_char_scale_x_, summary.mixed & RichTextCharScaleX);
         set_spin_mixed(spn_char_scale_y_, summary.mixed & RichTextCharScaleY);
         set_spin_mixed(spn_baseline_shift_, summary.mixed & RichTextCharBaselineShift);
@@ -1388,13 +1372,8 @@ int PropertiesPanel::paint_mode_of(bool stroke) const
 /* The usual "no paint" glyph: a red diagonal on white. */
 void PropertiesPanel::refresh_none_swatches()
 {
-    const QString style = QStringLiteral(
-        "QPushButton{border:1px solid palette(mid);border-radius:2px;"
-        "background:qlineargradient(x1:0,y1:1,x2:1,y2:0,stop:0 #ffffff,stop:0.44 #ffffff,"
-        "stop:0.45 #e03131,stop:0.55 #e03131,stop:0.56 #ffffff,stop:1 #ffffff);}"
-        "QPushButton:hover{border:1px solid palette(highlight);}");
     if (btn_appearance_fill_color_ && paint_mode_of(false) == 0)
-        btn_appearance_fill_color_->setStyleSheet(style);
+        fxm::ui::set_swatch_brush(btn_appearance_fill_color_, QBrush(QColor(0, 0, 0, 0)));
     if (btn_appearance_stroke_color_ && paint_mode_of(true) == 0)
-        btn_appearance_stroke_color_->setStyleSheet(style);
+        fxm::ui::set_swatch_brush(btn_appearance_stroke_color_, QBrush(QColor(0, 0, 0, 0)));
 }

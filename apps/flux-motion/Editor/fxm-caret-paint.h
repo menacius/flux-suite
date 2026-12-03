@@ -1,7 +1,9 @@
 #pragma once
 
+#include "title-assets.h"
+
 #include <QPainter>
-#include <QPolygonF>
+#include <QPixmapCache>
 #include <QToolButton>
 #include <algorithm>
 
@@ -15,24 +17,29 @@ inline void initialize_caret_button(QToolButton &button)
     button.setToolButtonStyle(Qt::ToolButtonIconOnly);
 }
 
+inline QPixmap caret_pixmap(bool open, const QColor &color, qreal ratio)
+{
+    const QString key = QStringLiteral("fxm-caret:%1:%2:%3")
+        .arg(open).arg(color.rgba()).arg(ratio);
+    QPixmap pixmap;
+    if (!QPixmapCache::find(key, &pixmap)) {
+        pixmap = fxm_icon(open ? "chevron-down.svg" : "chevron-right.svg", color)
+                     .pixmap(QSize(14, 14), ratio);
+        QPixmapCache::insert(key, pixmap);
+    }
+    return pixmap;
+}
+
 inline void draw_caret(QPainter &painter, const QRectF &rect, int state, const QColor &color)
 {
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(color);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
     const QPointF center = rect.center();
-    QPolygonF triangle;
-    if (state > 0) {
-        triangle << QPointF(center.x() - 4.0, center.y() - 2.0)
-                 << QPointF(center.x() + 4.0, center.y() - 2.0)
-                 << QPointF(center.x(), center.y() + 3.0);
-    } else {
-        triangle << QPointF(center.x() - 2.0, center.y() - 4.0)
-                 << QPointF(center.x() - 2.0, center.y() + 4.0)
-                 << QPointF(center.x() + 3.0, center.y());
-    }
-    painter.drawPolygon(triangle);
+    painter.drawPixmap(
+        QRectF(center.x() - 7.0, center.y() - 7.0, 14.0, 14.0).toAlignedRect(),
+        caret_pixmap(state > 0, color, painter.device()->devicePixelRatioF()));
+    painter.setPen(Qt::NoPen);
     if (state == 1) {
         QColor marker = color;
         marker.setAlpha(std::min(255, color.alpha() + 35));

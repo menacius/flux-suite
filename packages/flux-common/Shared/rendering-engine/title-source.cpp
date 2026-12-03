@@ -36,6 +36,7 @@
 #include "motion-blur-sampling.h"
 #include "title-gpu-text-renderer.h"
 #include "layer-transform-3d.h"
+#include "layout-engine.h"
 #include "extrusion-mesh.h"
 #include "environment-map.h"
 #include "chart-renderer.h"
