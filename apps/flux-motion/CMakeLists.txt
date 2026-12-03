@@ -1,5 +1,4 @@
 cmake_minimum_required(VERSION 3.16)
-project(flux-motion VERSION 0.8.30)
 
 # Resolve shared packages and host adapters from the monorepo. Cache entries
 # keep embedded/non-standard checkouts possible.
@@ -7,6 +6,16 @@ if(NOT DEFINED FLUX_REPOSITORY_ROOT)
   get_filename_component(FLUX_REPOSITORY_ROOT
       "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 endif()
+
+# VERSION.txt is the single source of the Editor's release and development
+# versions (the OBS plugin has its own in plugins/obs/flux-motion).
+include("${FLUX_REPOSITORY_ROOT}/cmake/FluxVersion.cmake")
+flux_read_version("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
+                  FLUX_MOTION_VERSION_LABEL)
+flux_extract_semver("${FLUX_MOTION_VERSION_LABEL}" OBS_FXM_VERSION)
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" FLUX_MOTION_NUMERIC_VERSION
+       "${OBS_FXM_VERSION}")
+project(flux-motion VERSION ${FLUX_MOTION_NUMERIC_VERSION})
 set(FLUX_SUITE_COMMON_DIR
     "${FLUX_REPOSITORY_ROOT}/packages/flux-common"
     CACHE PATH "Flux Suite shared sources and resources")
@@ -24,22 +33,15 @@ foreach(required_root IN ITEMS
   endif()
 endforeach()
 
-# Public development version shown in the About dialog and diagnostic logs.
-# Keep PROJECT_VERSION numeric for CMake/package compatibility and append the
-# prerelease channel separately.
-include("${FLUX_REPOSITORY_ROOT}/cmake/FluxVersion.cmake")
-flux_read_version("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
-                  FLUX_MOTION_VERSION_LABEL)
-flux_extract_semver("${FLUX_MOTION_VERSION_LABEL}" OBS_FXM_VERSION)
-flux_read_version("${OBS_FXM_OBS_PLUGIN_ROOT}/VERSION.txt"
-                  FLUX_MOTION_OBS_VERSION_LABEL)
-flux_extract_semver("${FLUX_MOTION_OBS_VERSION_LABEL}"
-                    OBS_FXM_PLUGIN_VERSION)
-
-# Manually assigned development delivery identifier. Update this once for each
-# package handed to the user. It is intentionally source-controlled and does
-# not change when the same checkout is rebuilt.
-set(OBS_FXM_DEVELOPMENT_VERSION "431")
+# Per-component version headers, included through src/core/build-info.h.
+set(FLUX_EDITOR_VERSION_INCLUDE_DIR "${CMAKE_BINARY_DIR}/generated/version-editor")
+set(FLUX_PLUGIN_VERSION_INCLUDE_DIR "${CMAKE_BINARY_DIR}/generated/version-obs-plugin")
+flux_generate_version_header("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/flux-version.h.in"
+    "${FLUX_EDITOR_VERSION_INCLUDE_DIR}")
+flux_generate_version_header("${OBS_FXM_OBS_PLUGIN_ROOT}/VERSION.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/flux-version.h.in"
+    "${FLUX_PLUGIN_VERSION_INCLUDE_DIR}")
 
 # ── C++ standard ────────────────────────────────────────────────────
 set(CMAKE_CXX_STANDARD 17)
@@ -468,6 +470,13 @@ set(OBS_FXM_CORE_ASSET_HEADERS
     Core/asset-runtime.h
     Core/linked-asset.h
 )
+set(OBS_FXM_CORE_LAYOUT_SOURCES
+    Core/layout-engine.cpp
+)
+set(OBS_FXM_CORE_LAYOUT_HEADERS
+    Core/layer-layout.h
+    Core/layout-engine.h
+)
 set(OBS_FXM_CORE_PLAYBACK_SOURCES
     Core/style-preset-runtime.cpp
     Core/title-video-runtime.cpp
@@ -490,6 +499,7 @@ set(OBS_FXM_OBS_PLUGIN_LEGACY_RENDERING_HEADERS
     src/rendering/title-gpu-text-renderer.h
 )
 set(OBS_FXM_CORE_SOURCES
+    src/core/builtin-templates.cpp
     src/core/chart-data.cpp
     src/core/title-data.cpp
     src/core/title-logger.cpp
@@ -638,6 +648,7 @@ set(OBS_FXM_EDITOR_MODULE_HEADERS
     Editor/external-data-settings-dialog.h
     Editor/external-data-binding-dialog.h
     Editor/external-data-table-mapping-dialog.h
+    Editor/fxm-inspector-widgets.h
     Editor/fxm-modern-controls.h
     Editor/hold-menu-tool-button.h
     Editor/long-press-tool-button.h
@@ -646,6 +657,7 @@ set(OBS_FXM_EDITOR_MODULE_HEADERS
     Editor/title-animation-edit-utils.h
     Editor/title-assets.h
     src/editor/properties-panel.h
+    src/editor/layout-properties-widget.h
     src/editor/title-editor-internal.h
     src/editor/title-properties-panel.h
     src/editor/tools-sidebar.h
@@ -660,11 +672,16 @@ set(OBS_FXM_EDITOR_MODULE_SOURCES
     Editor/external-data-settings-dialog.cpp
     Editor/external-data-binding-dialog.cpp
     Editor/external-data-table-mapping-dialog.cpp
+    Editor/fxm-inspector-widgets.cpp
     Editor/fxm-modern-controls.cpp
     Editor/hold-menu-tool-button.cpp
+    Editor/mogrt-export-dialog.cpp
+    Editor/mogrt-exporter.cpp
+    Editor/template-library-dialog.cpp
     Editor/timecode-spinbox.cpp
     Editor/title-assets.cpp
     src/editor/properties-panel.cpp
+    src/editor/layout-properties-widget.cpp
     src/editor/title-properties-panel.cpp
     src/editor/tools-sidebar.cpp
     src/editor/style-presets.cpp
@@ -681,6 +698,9 @@ set(OBS_FXM_OBS_DOCK_SOURCES
     Editor/external-data-table-mapping-dialog.cpp
     Editor/fxm-modern-controls.cpp
     Editor/hold-menu-tool-button.cpp
+    Editor/mogrt-export-dialog.cpp
+    Editor/mogrt-exporter.cpp
+    Editor/template-library-dialog.cpp
     Editor/timecode-spinbox.cpp
     Editor/title-assets.cpp
     src/editor/title-dock.cpp
@@ -747,6 +767,8 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/Core" PREFIX "Core"
           ${OBS_FXM_CORE_SERIALIZATION_HEADERS}
           ${OBS_FXM_CORE_ASSET_SOURCES}
           ${OBS_FXM_CORE_ASSET_HEADERS}
+          ${OBS_FXM_CORE_LAYOUT_SOURCES}
+          ${OBS_FXM_CORE_LAYOUT_HEADERS}
           ${OBS_FXM_CORE_PLAYBACK_SOURCES}
           ${OBS_FXM_CORE_PLAYBACK_HEADERS})
 source_group(TREE "${OBS_FXM_OBS_PLUGIN_DIR}" PREFIX "OBS Plugin"
@@ -817,6 +839,8 @@ add_library(flux-motion MODULE
     ${OBS_FXM_CORE_SERIALIZATION_HEADERS}
     ${OBS_FXM_CORE_ASSET_SOURCES}
     ${OBS_FXM_CORE_ASSET_HEADERS}
+    ${OBS_FXM_CORE_LAYOUT_SOURCES}
+    ${OBS_FXM_CORE_LAYOUT_HEADERS}
     ${OBS_FXM_CORE_PLAYBACK_SOURCES}
     ${OBS_FXM_CORE_PLAYBACK_HEADERS}
     ${OBS_FXM_OBS_PLUGIN_RENDERING_SOURCES}
@@ -913,15 +937,10 @@ if(PANGOCAIRO_CFLAGS_OTHER)
 endif()
 
 # ── Locale / data files ──────────────────────────────────────────────
+target_include_directories(flux-motion PRIVATE "${FLUX_EDITOR_VERSION_INCLUDE_DIR}")
 target_compile_definitions(flux-motion PRIVATE
     FXM_CANVAS_WITH_OBS=1
     PLUGIN_NAME="${OBS_TITLES_PLUGIN_NAME}"
-    PLUGIN_VERSION="${OBS_FXM_VERSION}"
-    FXM_VERSION_LABEL="${FLUX_MOTION_VERSION_LABEL}"
-    FXM_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
-    FXM_VERSION_MINOR=${PROJECT_VERSION_MINOR}
-    FXM_VERSION_PATCH=${PROJECT_VERSION_PATCH}
-    FXM_DEVELOPMENT_VERSION="${OBS_FXM_DEVELOPMENT_VERSION}"
 )
 if(OBS_FXM_LZ4_TARGET)
     target_compile_definitions(flux-motion PRIVATE OBS_FXM_HAVE_LZ4=1)
@@ -934,6 +953,7 @@ set(OBS_FXM_LIGHTWEIGHT_PLUGIN_SOURCES
     ${OBS_FXM_CORE_ANIMATION_SOURCES}
     ${OBS_FXM_CORE_SERIALIZATION_SOURCES}
     ${OBS_FXM_CORE_ASSET_SOURCES}
+    ${OBS_FXM_CORE_LAYOUT_SOURCES}
     ${OBS_FXM_CORE_PLAYBACK_SOURCES}
     ${OBS_FXM_OBS_PLUGIN_LEGACY_RENDERING_SOURCES}
     "${OBS_FXM_OBS_PLUGIN_DIR}/obs-render-backend.cpp"
@@ -989,13 +1009,11 @@ target_link_libraries(flux-motion-obs-plugin PRIVATE
     ${OBS_FXM_TEXT_RENDER_TARGETS}
     nlohmann_json::nlohmann_json
     ${OBS_FXM_LZ4_TARGET})
+target_include_directories(flux-motion-obs-plugin PRIVATE "${FLUX_PLUGIN_VERSION_INCLUDE_DIR}")
 target_compile_definitions(flux-motion-obs-plugin PRIVATE
     FXM_OBS_PLUGIN_WITH_DOCK=1
     FXM_CANVAS_WITH_OBS=1
-    PLUGIN_NAME="${OBS_TITLES_PLUGIN_NAME}"
-    PLUGIN_VERSION="${OBS_FXM_PLUGIN_VERSION}"
-    FXM_VERSION_LABEL="${FLUX_MOTION_OBS_VERSION_LABEL}"
-    FXM_DEVELOPMENT_VERSION="${OBS_FXM_DEVELOPMENT_VERSION}")
+    PLUGIN_NAME="${OBS_TITLES_PLUGIN_NAME}")
 if(OBS_FXM_LZ4_TARGET)
     target_compile_definitions(flux-motion-obs-plugin PRIVATE OBS_FXM_HAVE_LZ4=1)
 endif()
@@ -1038,6 +1056,7 @@ set(OBS_FXM_STANDALONE_EDITOR_SOURCES
     ${OBS_FXM_CORE_ANIMATION_SOURCES}
     ${OBS_FXM_CORE_SERIALIZATION_SOURCES}
     ${OBS_FXM_CORE_ASSET_SOURCES}
+    ${OBS_FXM_CORE_LAYOUT_SOURCES}
     ${OBS_FXM_CORE_PLAYBACK_SOURCES}
     ${OBS_FXM_CORE_SOURCES}
     ${OBS_FXM_LAYER_SOURCES}
@@ -1109,16 +1128,11 @@ target_link_libraries(flux-motion-editor PRIVATE
     ${OBS_FXM_TEXT_RENDER_TARGETS}
     nlohmann_json::nlohmann_json
     ${OBS_FXM_LZ4_TARGET})
+target_include_directories(flux-motion-editor PRIVATE "${FLUX_EDITOR_VERSION_INCLUDE_DIR}")
 target_compile_definitions(flux-motion-editor PRIVATE
     FXM_CANVAS_WITH_OBS=1
     FXM_HAVE_QT_MULTIMEDIA=1
     PLUGIN_NAME="${OBS_TITLES_PLUGIN_NAME}"
-    PLUGIN_VERSION="${OBS_FXM_VERSION}"
-    FXM_VERSION_LABEL="${FLUX_MOTION_VERSION_LABEL}"
-    FXM_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
-    FXM_VERSION_MINOR=${PROJECT_VERSION_MINOR}
-    FXM_VERSION_PATCH=${PROJECT_VERSION_PATCH}
-    FXM_DEVELOPMENT_VERSION="${OBS_FXM_DEVELOPMENT_VERSION}"
     FXM_STANDALONE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 if(MSVC)
     target_compile_options(flux-motion-editor PRIVATE /bigobj)
@@ -1194,13 +1208,11 @@ target_link_libraries(flux-motion-renderer PRIVATE
     ${OBS_FXM_TEXT_RENDER_TARGETS}
     nlohmann_json::nlohmann_json
     ${OBS_FXM_LZ4_TARGET})
+target_include_directories(flux-motion-renderer PRIVATE "${FLUX_EDITOR_VERSION_INCLUDE_DIR}")
 target_compile_definitions(flux-motion-renderer PRIVATE
     FXM_CANVAS_WITH_OBS=1
     FXM_HAVE_QT_MULTIMEDIA=1
     PLUGIN_NAME="${OBS_TITLES_PLUGIN_NAME}"
-    PLUGIN_VERSION="${OBS_FXM_VERSION}"
-    FXM_VERSION_LABEL="${FLUX_MOTION_VERSION_LABEL}"
-    FXM_DEVELOPMENT_VERSION="${OBS_FXM_DEVELOPMENT_VERSION}"
     FXM_STANDALONE_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 if(MSVC)
     # The renderer deliberately reuses the full editor implementation and
@@ -1359,6 +1371,9 @@ add_custom_command(TARGET flux-motion POST_BUILD
             "${CMAKE_CURRENT_SOURCE_DIR}/data/icons"
             "${OBS_TITLES_PACKAGE_DIR}/data/icons"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/mogrt"
+            "${OBS_TITLES_PACKAGE_DIR}/data/mogrt"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
             "${FLUX_SUITE_COMMON_DIR}/resources/fonts"
             "${OBS_TITLES_PACKAGE_DIR}/data/fonts"
     COMMAND "${CMAKE_COMMAND}" -E rm -rf
@@ -1433,7 +1448,7 @@ install(TARGETS flux-motion-obs-plugin
         LIBRARY DESTINATION ${OBS_TITLES_PLUGIN_BINARY_DESTINATION})
 install(TARGETS flux-motion-editor flux-motion-renderer
         RUNTIME DESTINATION flux-motion-editor/bin)
-install(DIRECTORY data/locale data/icons data/canned-templates
+install(DIRECTORY data/locale data/icons data/mogrt
                   data/effect-transitions
         DESTINATION flux-motion-editor/bin/data)
 install(DIRECTORY "${FLUX_SUITE_COMMON_DIR}/resources/fonts/"
@@ -1446,7 +1461,7 @@ install(DIRECTORY data/icons
         DESTINATION ${OBS_TITLES_PLUGIN_NAME}/data)
 install(DIRECTORY "${FLUX_SUITE_COMMON_DIR}/resources/fonts/"
         DESTINATION ${OBS_TITLES_PLUGIN_NAME}/data/fonts)
-install(DIRECTORY data/canned-templates
+install(DIRECTORY data/mogrt
         DESTINATION ${OBS_TITLES_PLUGIN_NAME}/data)
 install(DIRECTORY data/effect-transitions
         DESTINATION ${OBS_TITLES_PLUGIN_NAME}/data)
@@ -1720,6 +1735,19 @@ if(OBS_FXM_BUILD_TESTS)
   target_include_directories(text_layout_contract_test PRIVATE Core ${FLUX_SUITE_COMMON_DIR}/Shared src src/core src/layers src/effects src/timeline src/text)
   target_compile_definitions(text_layout_contract_test PRIVATE OBS_FXM_RICH_TEXT_STANDALONE_TEST)
   add_test(NAME text_layout_contract_test COMMAND text_layout_contract_test)
+
+  add_executable(text_layout_metrics_test
+      tests/text_layout_metrics_test.cpp
+      src/text/title-rich-text.cpp
+      src/text/title-text-layout.cpp
+      src/text/title-text-layout-qt.cpp)
+  target_include_directories(text_layout_metrics_test PRIVATE Core ${FLUX_SUITE_COMMON_DIR}/Shared src src/core src/layers src/effects src/timeline src/text)
+  target_compile_definitions(text_layout_metrics_test PRIVATE OBS_FXM_RICH_TEXT_STANDALONE_TEST)
+  target_compile_options(text_layout_metrics_test PRIVATE
+      $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+  target_link_libraries(text_layout_metrics_test PRIVATE
+      Qt${QT_VERSION_MAJOR}::Gui nlohmann_json::nlohmann_json)
+  add_test(NAME text_layout_metrics_test COMMAND text_layout_metrics_test)
 
   add_executable(text_pipeline_performance_contract_test
       tests/text_pipeline_performance_contract_test.cpp)
@@ -2059,6 +2087,14 @@ if(OBS_FXM_BUILD_TESTS)
   target_include_directories(ticker_runtime_contract_test PRIVATE
       Core src src/core src/layers src/effects src/timeline src/text src/transitions)
   add_test(NAME ticker_runtime_contract_test COMMAND ticker_runtime_contract_test)
+
+  add_executable(layout_engine_test
+      tests/layout_engine_test.cpp
+      Core/layout-engine.cpp
+      Core/animation.cpp)
+  target_include_directories(layout_engine_test PRIVATE
+      Core ${FLUX_SUITE_COMMON_DIR}/Shared src src/core src/layers src/effects src/timeline src/text src/transitions)
+  add_test(NAME layout_engine_test COMMAND layout_engine_test)
 
   add_executable(asset_runtime_contract_test
       tests/asset_runtime_contract_test.cpp

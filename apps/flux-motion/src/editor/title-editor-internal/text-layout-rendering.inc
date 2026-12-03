@@ -314,87 +314,22 @@ static QBrush scene_mask_hatch_brush()
     return QBrush(pattern);
 }
 
+/* This file is also built into targets without the Editor's tool palette, so
+ * it names the shared SVGs itself. */
 static QIcon shape_tool_icon(ShapeType shape_type)
 {
-    QPixmap pixmap(24, 24);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(QPen(QColor(220, 220, 220), shape_type == ShapeType::Line ? 2.4 : 1.8));
-    painter.setBrush(shape_type == ShapeType::Line ? Qt::NoBrush : QBrush(QColor(120, 120, 120, 60)));
-    painter.drawPath(tool_shape_path(shape_type, QRectF(5, 5, 14, 14)));
-    return QIcon(pixmap);
-}
-
-static QIcon cursor_tool_icon()
-{
-    QPixmap pixmap(24, 24);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    QPainterPath path;
-    path.moveTo(6, 4);
-    path.lineTo(6, 19);
-    path.lineTo(10, 15);
-    path.lineTo(13, 21);
-    path.lineTo(16, 19);
-    path.lineTo(13, 13);
-    path.lineTo(18, 13);
-    path.closeSubpath();
-    painter.setPen(QPen(QColor(230, 230, 230), 1.4));
-    painter.setBrush(QColor(65, 65, 65));
-    painter.drawPath(path);
-    return QIcon(pixmap);
-}
-
-static QIcon direct_selection_tool_icon()
-{
-    QPixmap pixmap(24, 24);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    QPainterPath path;
-    path.moveTo(6, 4);
-    path.lineTo(6, 19);
-    path.lineTo(10, 15);
-    path.lineTo(13, 21);
-    path.lineTo(16, 19);
-    path.lineTo(13, 13);
-    path.lineTo(18, 13);
-    path.closeSubpath();
-    painter.setPen(QPen(QColor(230, 230, 230), 1.4));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawPath(path);
-    painter.setBrush(QColor(230, 230, 230));
-    painter.drawRect(QRectF(3.5, 3.5, 4.0, 4.0));
-    return QIcon(pixmap);
-}
-
-static QIcon pen_tool_icon()
-{
-    return obs_icon("pen-nib.svg");
-}
-
-static QIcon gradient_tool_icon()
-{
-    QPixmap pixmap(24, 24);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    QRectF r(4, 5, 16, 14);
-    QLinearGradient g(r.topLeft(), r.topRight());
-    g.setColorAt(0.0, QColor(255, 80, 80));
-    g.setColorAt(0.5, QColor(255, 230, 80));
-    g.setColorAt(1.0, QColor(80, 160, 255));
-    painter.setBrush(g);
-    painter.setPen(QPen(QColor(230, 230, 230), 1.2));
-    painter.drawRoundedRect(r, 2, 2);
-    painter.setPen(QPen(QColor(230, 230, 230), 1.5));
-    painter.drawLine(QPointF(5, 20), QPointF(19, 20));
-    painter.setBrush(QColor(230, 230, 230));
-    painter.drawEllipse(QPointF(5, 20), 2.0, 2.0);
-    painter.drawEllipse(QPointF(19, 20), 2.0, 2.0);
-    return QIcon(pixmap);
+    switch (shape_type) {
+    case ShapeType::RoundedRectangle: return fxm_icon("shape-rounded-rectangle.svg");
+    case ShapeType::Ellipse: return fxm_icon("shape-ellipse.svg");
+    case ShapeType::Triangle: return fxm_icon("shape-triangle.svg");
+    case ShapeType::Star: return fxm_icon("shape-star.svg");
+    case ShapeType::Polygon: return fxm_icon("shape-polygon.svg");
+    case ShapeType::Diamond: return fxm_icon("shape-diamond.svg");
+    case ShapeType::Line: return fxm_icon("shape-line.svg");
+    case ShapeType::Path: return fxm_icon("shape-path.svg");
+    case ShapeType::Rectangle:
+    default: return fxm_icon("shape-rectangle.svg");
+    }
 }
 
 static QString text_tool_display_name(LayerType type)
@@ -402,36 +337,6 @@ static QString text_tool_display_name(LayerType type)
     if (type == LayerType::Clock) return fxm_tr("OBSTitles.Clock");
     if (type == LayerType::Ticker) return fxm_tr("OBSTitles.Ticker");
     return fxm_tr("OBSTitles.Text");
-}
-
-static QIcon text_tool_icon(LayerType type)
-{
-    QPixmap pixmap(24, 24);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(QPen(QColor(230, 230, 230), 1.7));
-    painter.setBrush(Qt::NoBrush);
-
-    if (type == LayerType::Clock) {
-        painter.drawEllipse(QRectF(5.0, 5.0, 14.0, 14.0));
-        painter.drawLine(QPointF(12.0, 12.0), QPointF(12.0, 7.5));
-        painter.drawLine(QPointF(12.0, 12.0), QPointF(15.8, 14.2));
-    } else if (type == LayerType::Ticker) {
-        painter.setPen(QPen(QColor(230, 230, 230), 1.6));
-        painter.drawText(QRectF(4.0, 2.0, 16.0, 12.0), Qt::AlignCenter, QStringLiteral("T"));
-        painter.drawLine(QPointF(4.0, 15.0), QPointF(20.0, 15.0));
-        painter.drawLine(QPointF(7.0, 19.0), QPointF(20.0, 19.0));
-        painter.drawLine(QPointF(4.0, 15.0), QPointF(7.0, 12.0));
-        painter.drawLine(QPointF(4.0, 15.0), QPointF(7.0, 18.0));
-    } else {
-        QFont font = painter.font();
-        font.setBold(true);
-        font.setPixelSize(18);
-        painter.setFont(font);
-        painter.drawText(QRectF(3.0, 2.0, 18.0, 20.0), Qt::AlignCenter, QStringLiteral("T"));
-    }
-    return QIcon(pixmap);
 }
 
 static std::string editor_text_std(const char *key)
@@ -534,6 +439,9 @@ static QFont font_for_layer(const Layer &layer, double t = 0.0)
     font.setItalic(layer.font_italic);
     font.setKerning(layer.font_kerning);
     font.setLetterSpacing(QFont::AbsoluteSpacing, eval_char_tracking(layer, t));
+    font.setWordSpacing(!layer.rich_text.empty()
+                            ? layer.rich_text.default_format.word_spacing
+                            : layer.text_word_spacing);
     font.setStretch(std::clamp((int)std::round(eval_char_scale_x(layer, t) * 100.0), 1, 4000));
     apply_text_style_to_font(font, layer);
     return font;
@@ -793,13 +701,13 @@ static QPainterPath text_overflow_path(const QFont &font, const QRectF &rect,
             lines.back().last_in_paragraph = true;
     }
     double total_height = 0.0;
-    const double leading = std::clamp((double)layer.text_leading, -200.0, 500.0);
+    const double leading = std::clamp((double)layer.text_leading, -1000.0, 1000.0);
     for (size_t i = 0; i < lines.size(); ++i) {
         if (lines[i].first_in_paragraph) total_height += space_before;
         total_height += lines[i].height;
         if (lines[i].last_in_paragraph)
             total_height += space_after;
-        else if (i + 1 < lines.size())
+        if (i + 1 < lines.size())
             total_height += leading;
     }
     double y = rect.top();
@@ -844,8 +752,7 @@ static QPainterPath text_overflow_path(const QFont &font, const QRectF &rect,
         y += line.height;
         if (line.last_in_paragraph)
             y += space_after;
-        else
-            y += leading;
+        y += leading;
         y += distributed_gap;
     }
     return path;

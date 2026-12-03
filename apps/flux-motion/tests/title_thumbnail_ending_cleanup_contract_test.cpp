@@ -34,6 +34,6 @@ int main()
     require(runtime, "title->current_cue_row = -1;");
     require(runtime, "title->cue_uncue_requested = false;");
     require(runtime, "TitleDataStore::instance().touch_runtime_change();");
-    require(cmake, "set(OBS_FXM_DEVELOPMENT_VERSION");
+    require(cmake, "flux_generate_version_header");
     std::cout << "title thumbnail ending cleanup contract: PASS\n";
 }

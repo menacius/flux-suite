@@ -16,6 +16,7 @@
 #include "fxm-modern-controls.h"
 
 #include "title-data.h"
+#include "layout-engine.h"
 #include "external-data.h"
 #include "title-assets.h"
 #include "timecode-spinbox.h"
@@ -145,6 +146,7 @@
 
 
 /* Ordered implementation modules. Keep this list in source order. */
+#include "fxm-paint-swatch.h"
 #include "title-editor-internal/widget-property-helpers.inc"
 #include "title-editor-internal/rich-text-color-utils.inc"
 #include "title-editor-internal/rich-text-model-adapters.inc"

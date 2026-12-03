@@ -14,6 +14,7 @@
 #include "title-rich-text.h"
 #include "text-animator.h"
 #include "layer-transition.h"
+#include "layer-layout.h"
 
 /* Development Version 300: lights are ordinary non-raster layers.
  * Their authored transform, parenting, ordering, visibility and timeline
@@ -419,6 +420,9 @@ struct Layer {
     /* Independent transform parenting. This never changes group membership,
      * layer ordering, or the Layers/Timeline hierarchy. */
     std::string transform_parent_id;
+    /* Development Version 435: responsive layout (stack/table containers,
+     * container item settings and pins). See layer-layout.h. */
+    LayerLayout layout;
 
     /* Development Version 216: a non-animated bind matrix between the
      * effective parent basis and the authored local transform. Reparenting
@@ -503,6 +507,7 @@ struct Layer {
     bool chart_data_labels_enabled = false;
     bool chart_legend_enabled = false;
     bool chart_fill_enabled = true;
+    bool chart_smooth_lines = false;     /* curved line and area charts */
     bool chart_outline_enabled = true;
     uint32_t chart_background_color = 0x00000000u;
     uint32_t chart_grid_color = 0x40FFFFFFu;
@@ -764,6 +769,7 @@ struct Layer {
     float       manual_kerning = 0.0f;
     float       text_leading  = 0.0f;
     float       char_tracking = 0.0f;
+    float       text_word_spacing = 0.0f;
     AnimatedProperty char_tracking_prop { "char_tracking", 0.0 };
     float       char_scale_x  = 1.0f;
     AnimatedProperty char_scale_x_prop { "char_scale_x", 1.0 };

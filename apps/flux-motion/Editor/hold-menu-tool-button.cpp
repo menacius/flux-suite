@@ -27,8 +27,14 @@ HoldMenuToolButton::HoldMenuToolButton(QWidget *parent)
 void HoldMenuToolButton::mousePressEvent(QMouseEvent *event)
 {
     menu_opened_by_hold_ = false;
-    if (event->button() == Qt::LeftButton && menu())
+    if (event->button() == Qt::LeftButton && menu()) {
+        /* Do not forward the press: QToolButton would start its own delayed
+         * popup and move the menu below the button after we have placed it. */
         hold_timer_.start();
+        setDown(true);
+        event->accept();
+        return;
+    }
     QToolButton::mousePressEvent(event);
 }
 
@@ -38,6 +44,15 @@ void HoldMenuToolButton::mouseReleaseEvent(QMouseEvent *event)
     if (menu_opened_by_hold_) {
         setDown(false);
         event->accept();
+        return;
+    }
+    if (event->button() == Qt::LeftButton && menu()) {
+        const bool clicked_inside = isDown() &&
+            rect().contains(event->position().toPoint());
+        setDown(false);
+        event->accept();
+        if (clicked_inside)
+            click();
         return;
     }
     QToolButton::mouseReleaseEvent(event);
@@ -111,5 +126,7 @@ void HoldMenuToolButton::popup_menu_beside_button()
     const int max_y = std::max(
         available.top(), available.bottom() - popup_size.height() + 1);
     const int y = std::clamp(global_top_left.y(), available.top(), max_y);
+    /* The menu takes the mouse, so the button never sees the release. */
+    setDown(false);
     popup->popup(QPoint(x, y));
 }

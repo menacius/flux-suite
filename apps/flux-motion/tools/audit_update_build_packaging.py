@@ -20,13 +20,12 @@ def require(condition: bool, message: str) -> None:
     print(f"PASS: {message}")
 
 
-project = re.search(r"project\s*\(\s*[^\s\)]+\s+VERSION\s+([0-9]+(?:\.[0-9]+)*)", CMAKE, re.I | re.S)
-prerelease = re.search(r'^\s*set\s*\(\s*OBS_FXM_PRERELEASE\s+"([^"]*)"\s*\)', CMAKE, re.I | re.M)
-dev = re.search(r'^\s*set\s*\(\s*OBS_FXM_DEVELOPMENT_VERSION\s+"([^"]*)"\s*\)', CMAKE, re.I | re.M)
-require(project is not None, "CMake project version is present")
-require(prerelease is not None, "CMake prerelease channel is present")
-require(dev is not None, "CMake development version is present")
-expected = f"Flux_Motion_v{project.group(1)}-{prerelease.group(1)}_development-version-{dev.group(1)}_windows-x64.zip"
+version_text = (ROOT / "VERSION.txt").read_text(encoding="utf-8")
+release = re.search(r"v\.?([0-9]+(?:\.[0-9]+)*-[A-Za-z0-9.-]+)", version_text.splitlines()[0])
+dev = re.search(r"^Development Version ([0-9]+)\s*$", version_text, re.M)
+require(release is not None, "VERSION.txt release label is present")
+require(dev is not None, "VERSION.txt development version is present")
+expected = f"Flux_Motion_v{release.group(1)}_development-version-{dev.group(1)}_windows-x64.zip"
 require(re.fullmatch(
     r"Flux_Motion_v[0-9]+(?:\.[0-9]+)*-[A-Za-z0-9.-]+_development-version-[0-9]{3}_windows-x64\.zip",
     expected) is not None, "expected current package filename is stable")

@@ -1,4 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Font Awesome Free 6 - diamond-outline composition; License: CC BY 4.0, https://fontawesome.com/license/free -->
-  <path fill="currentColor" d="M256 78.6L78.6 256 256 433.4 433.4 256 256 78.6zM227.7 11.7c15.6-15.6 41-15.6 56.6 0l216 216c15.6 15.6 15.6 41 0 56.6l-216 216c-15.6 15.6-41 15.6-56.6 0l-216-216c-15.6-15.6-15.6-41 0-56.6l216-216z"/>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class="icon icon-tabler icons-tabler-outline icon-tabler-square-rotated"
+>
+  <!-- Tabler Icons: square-rotated (MIT), via npm @tabler/icons 3.35.0 -->
+  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+  <path d="M13.446 2.6l7.955 7.954a2.045 2.045 0 0 1 0 2.892l-7.955 7.955a2.045 2.045 0 0 1 -2.892 0l-7.955 -7.955a2.045 2.045 0 0 1 0 -2.892l7.955 -7.955a2.045 2.045 0 0 1 2.892 0z" />
 </svg>

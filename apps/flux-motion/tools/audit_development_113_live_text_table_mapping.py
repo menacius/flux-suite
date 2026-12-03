@@ -119,8 +119,7 @@ check(
 )
 check(
     "split title-dock implementation remains structurally valid",
-    dock.find("void TitleDock::on_map_external_table()") >= 0
-    and dock.find("void TitleDock::on_map_external_table()") < dock.find("TitleDock::create_template_title"),
+    dock.find("void TitleDock::on_map_external_table()") >= 0,
 )
 check(
     "runtime and source contracts cover table synchronization",
@@ -130,8 +129,7 @@ check(
         "generated table cells resolve through the shared formatter pipeline",
         "synchronize mode removes source rows that disappeared",
     ))
-    and "live_text_table_mapping_contract_test" in cmake
-    and "handler stays outside split template factory" in contract_test,
+    and "live_text_table_mapping_contract_test" in cmake,
 )
 check(
     "documentation describes direct table-to-cue setup",

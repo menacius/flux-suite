@@ -776,11 +776,9 @@
                 if (layer_ && layer_->type == LayerType::Video) {
                     /* Video replacement must always pass through probe_media(),
                      * which atomically rebuilds every linked audio stream. */
-                    lbl_image_preview_->setPixmap(QPixmap());
-                    lbl_image_preview_->setText(QFileInfo(path).fileName());
                     return;
                 }
-                set_image_preview_label(lbl_image_preview_, path);
+                media_preview_->setImageFile(path);
                 if (can_edit()) {
                     layer_->image_path = path.toStdString();
                     fit_image_size_to_current_image();
@@ -841,8 +839,23 @@
                     return;
                 }
                 if (edit_image_path_) edit_image_path_->clear();
-                if (lbl_image_preview_) set_image_preview_label(lbl_image_preview_, QString());
+                if (media_preview_) media_preview_->setImageFile(QString());
                 emit property_changed(true);
+            });
+
+    connect(media_preview_, &FxmMediaPreview::clicked,
+            btn_pick_image_, &QPushButton::click);
+    connect(media_preview_, &FxmMediaPreview::fileDropped, this,
+            [this, can_edit](const QString &path) {
+                /* The path field's own change handling applies the image. */
+                if (can_edit() && layer_->type == LayerType::Image)
+                    edit_image_path_->setText(path);
+            });
+    connect(&fxm::video::FrameRuntime::instance(), &fxm::video::FrameRuntime::frameReady,
+            this, [this](const QString &layer_id) {
+                if (layer_ && layer_->type == LayerType::Video &&
+                    layer_id.toStdString() == media_poster_id_)
+                    refresh_media_preview(QString::fromStdString(layer_->video_source));
             });
 
     connect(btn_pick_image_, &QPushButton::clicked,

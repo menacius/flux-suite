@@ -84,6 +84,6 @@ int main(int argc, char **argv)
         std::cerr << "Parenting renderer still decomposes affine transforms and can lose shear\n";
         ok = false;
     }
-    ok &= require(cmake, "OBS_FXM_DEVELOPMENT_VERSION", "development version variable");
+    ok &= require(cmake, "flux_generate_version_header", "development version variable");
     return ok ? 0 : 1;
 }

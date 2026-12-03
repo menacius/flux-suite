@@ -245,8 +245,8 @@ bool obs_module_load(void)
         });
     FXM_LOG_INFO("ExternalData", QStringLiteral(
         "External data diagnostics attached; values are fingerprinted and credentials are redacted"));
-    blog(LOG_INFO, "[Flux Motion] Loading plugin %s", FXM_BUILD_DISPLAY);
-    FXM_LOG_INFO("Plugin", QStringLiteral("Loading plugin %1").arg(QStringLiteral(FXM_BUILD_DISPLAY)));
+    blog(LOG_INFO, "[Flux Motion] Loading plugin %s", FXM_TITLEBAR_DISPLAY);
+    FXM_LOG_INFO("Plugin", QStringLiteral("Loading plugin %1").arg(QStringLiteral(FXM_TITLEBAR_DISPLAY)));
     FxmEffectExtensionCatalog::instance().reload();
 
     /* OBS has not selected its scene collection yet. Loading here may scan an
@@ -372,7 +372,7 @@ static void on_frontend_event(obs_frontend_event event, void * /*priv*/)
             g_dock = nullptr;
         });
         g_dock->setObjectName("FluxMotionDock");
-        g_dock->setWindowTitle(fxm_tr("OBSTitles.DockName") + QStringLiteral(" — ") + QStringLiteral(FXM_BUILD_DISPLAY));
+        g_dock->setWindowTitle(fxm_tr("OBSTitles.DockName") + QStringLiteral(" — ") + QStringLiteral(FXM_TITLEBAR_DISPLAY));
 
         obs_frontend_add_custom_qdock("flux-motion-dock", g_dock);
         g_scene_mask_dock = new SceneMaskDock(main);

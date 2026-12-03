@@ -2998,6 +2998,7 @@ static json rich_char_format_to_json(const RichTextCharFormat &f)
             {"underline", f.underline}, {"strikethrough", f.strikethrough},
             {"kerning", f.kerning}, {"kerning_mode", f.kerning_mode},
             {"manual_kerning", f.manual_kerning}, {"tracking", f.tracking},
+            {"word_spacing", f.word_spacing},
             {"scale_x", f.scale_x}, {"scale_y", f.scale_y},
             {"baseline_shift", f.baseline_shift}, {"text_style", f.text_style},
             {"ligatures", f.ligatures}, {"stylistic_alternates", f.stylistic_alternates},
@@ -3021,6 +3022,7 @@ static RichTextCharFormat rich_char_format_from_json(const json &j, const RichTe
     f.kerning_mode = std::clamp(json_int(j, "kerning_mode", f.kerning_mode), 0, 2);
     f.manual_kerning = (float)std::clamp(finite_or(json_double(j, "manual_kerning", f.manual_kerning), f.manual_kerning), -1000.0, 1000.0);
     f.tracking = (float)std::clamp(finite_or(json_double(j, "tracking", f.tracking), f.tracking), -1000.0, 1000.0);
+    f.word_spacing = (float)std::clamp(finite_or(json_double(j, "word_spacing", f.word_spacing), f.word_spacing), -1000.0, 1000.0);
     f.scale_x = (float)std::clamp(finite_or(json_double(j, "scale_x", f.scale_x), f.scale_x), 0.01, 100.0);
     f.scale_y = (float)std::clamp(finite_or(json_double(j, "scale_y", f.scale_y), f.scale_y), 0.01, 100.0);
     f.baseline_shift = (float)std::clamp(finite_or(json_double(j, "baseline_shift", f.baseline_shift), f.baseline_shift), -1000.0, 1000.0);
@@ -3049,12 +3051,12 @@ static RichTextParagraphFormat rich_paragraph_format_from_json(const json &j, co
     if (!j.is_object()) return f;
     f.align_h = std::clamp(json_int(j, "align_h", f.align_h), 0, 6);
     f.align_v = std::clamp(json_int(j, "align_v", f.align_v), 0, 3);
-    f.indent_left = (float)std::clamp(finite_or(json_double(j, "indent_left", f.indent_left), f.indent_left), 0.0, 10000.0);
-    f.indent_right = (float)std::clamp(finite_or(json_double(j, "indent_right", f.indent_right), f.indent_right), 0.0, 10000.0);
+    f.indent_left = (float)std::clamp(finite_or(json_double(j, "indent_left", f.indent_left), f.indent_left), -10000.0, 10000.0);
+    f.indent_right = (float)std::clamp(finite_or(json_double(j, "indent_right", f.indent_right), f.indent_right), -10000.0, 10000.0);
     f.indent_first_line = (float)std::clamp(finite_or(json_double(j, "indent_first_line", f.indent_first_line), f.indent_first_line), -10000.0, 10000.0);
     f.line_spacing = (float)std::clamp(finite_or(json_double(j, "line_spacing", f.line_spacing), f.line_spacing), -1000.0, 1000.0);
-    f.space_before = (float)std::clamp(finite_or(json_double(j, "space_before", f.space_before), f.space_before), 0.0, 10000.0);
-    f.space_after = (float)std::clamp(finite_or(json_double(j, "space_after", f.space_after), f.space_after), 0.0, 10000.0);
+    f.space_before = (float)std::clamp(finite_or(json_double(j, "space_before", f.space_before), f.space_before), -10000.0, 10000.0);
+    f.space_after = (float)std::clamp(finite_or(json_double(j, "space_after", f.space_after), f.space_after), -10000.0, 10000.0);
     f.hyphenate = json_bool(j, "hyphenate", f.hyphenate);
     return f;
 }
@@ -3252,6 +3254,210 @@ static RichTextDocument rich_doc_from_json(const json &j, const Layer &layer)
 static json light_to_json(const TitleLight &light);
 static TitleLight light_from_json(const json &j, size_t index);
 
+/* ── Development Version 435: responsive layout ────────────────────── */
+
+static json layout_insets_to_json(const LayoutInsets &insets)
+{
+    return json::array({insets.left, insets.top, insets.right, insets.bottom});
+}
+
+static LayoutInsets layout_insets_from_json(const json &j, const char *key,
+                                            const LayoutInsets &fallback)
+{
+    const json *value = object_member(j, key);
+    if (!value || !value->is_array() || value->size() != 4)
+        return fallback;
+    double v[4];
+    for (size_t i = 0; i < 4; ++i) {
+        const json &item = (*value)[i];
+        if (!item.is_number())
+            return fallback;
+        v[i] = std::clamp(finite_or(item.get<double>(), 0.0),
+                          -(double)kMaxCanvasDimension, (double)kMaxCanvasDimension);
+    }
+    return {v[0], v[1], v[2], v[3]};
+}
+
+static json layout_tracks_to_json(const std::vector<LayoutTrack> &tracks)
+{
+    json out = json::array();
+    for (const LayoutTrack &track : tracks)
+        out.push_back({{"sizing", (int)track.sizing},
+                       {"size", track.size},
+                       {"min", track.min_size},
+                       {"max", track.max_size}});
+    return out;
+}
+
+static std::vector<LayoutTrack> layout_tracks_from_json(const json &j, const char *key)
+{
+    std::vector<LayoutTrack> tracks;
+    const json *value = object_member(j, key);
+    if (!value || !value->is_array())
+        return tracks;
+    constexpr size_t kMaxTracks = 256;
+    for (const json &item : *value) {
+        if (!item.is_object() || tracks.size() >= kMaxTracks)
+            continue;
+        LayoutTrack track;
+        track.sizing = (LayoutTrackSizing)std::clamp(json_int(item, "sizing", 0), 0, 2);
+        track.size = std::clamp(json_double(item, "size", 100.0), 0.0, (double)kMaxCanvasDimension);
+        track.min_size = std::clamp(json_double(item, "min", 0.0), 0.0, (double)kMaxCanvasDimension);
+        track.max_size = std::clamp(json_double(item, "max", 0.0), 0.0, (double)kMaxCanvasDimension);
+        tracks.push_back(track);
+    }
+    return tracks;
+}
+
+static bool layout_container_is_default(const LayoutContainer &c)
+{
+    const LayoutContainer d;
+    return c.mode == d.mode && c.direction == d.direction && c.gap == d.gap &&
+           c.justify == d.justify && c.align == d.align && c.padding == d.padding &&
+           c.width_sizing == d.width_sizing && c.height_sizing == d.height_sizing &&
+           c.min_width == d.min_width && c.min_height == d.min_height &&
+           c.columns.empty() && c.rows.empty() && c.column_gap == d.column_gap &&
+           c.row_gap == d.row_gap && c.cell_padding == d.cell_padding &&
+           c.cell_align_h == d.cell_align_h && c.cell_align_v == d.cell_align_v;
+}
+
+static bool layout_item_is_default(const LayoutItem &i)
+{
+    const LayoutItem d;
+    return i.role == d.role && i.width_sizing == d.width_sizing &&
+           i.height_sizing == d.height_sizing && i.align_h == d.align_h &&
+           i.align_v == d.align_v && i.margin == d.margin &&
+           i.collapse_when_empty == d.collapse_when_empty && i.row == d.row &&
+           i.column == d.column && i.row_span == d.row_span &&
+           i.column_span == d.column_span;
+}
+
+static bool layer_layout_is_default(const LayerLayout &l)
+{
+    return layout_container_is_default(l.container) && layout_item_is_default(l.item) &&
+           l.pins.empty() && !l.has_resolved_position;
+}
+
+static json layer_layout_to_json(const LayerLayout &l)
+{
+    json out = json::object();
+    if (!layout_container_is_default(l.container)) {
+        const LayoutContainer &c = l.container;
+        out["container"] = {
+            {"mode", (int)c.mode},
+            {"direction", (int)c.direction},
+            {"gap", c.gap},
+            {"justify", (int)c.justify},
+            {"align", (int)c.align},
+            {"padding", layout_insets_to_json(c.padding)},
+            {"width_sizing", (int)c.width_sizing},
+            {"height_sizing", (int)c.height_sizing},
+            {"min_width", c.min_width},
+            {"min_height", c.min_height},
+            {"columns", layout_tracks_to_json(c.columns)},
+            {"rows", layout_tracks_to_json(c.rows)},
+            {"column_gap", c.column_gap},
+            {"row_gap", c.row_gap},
+            {"cell_padding", layout_insets_to_json(c.cell_padding)},
+            {"cell_align_h", (int)c.cell_align_h},
+            {"cell_align_v", (int)c.cell_align_v},
+        };
+    }
+    if (!layout_item_is_default(l.item)) {
+        const LayoutItem &i = l.item;
+        out["item"] = {
+            {"role", (int)i.role},
+            {"width_sizing", (int)i.width_sizing},
+            {"height_sizing", (int)i.height_sizing},
+            {"align_h", (int)i.align_h},
+            {"align_v", (int)i.align_v},
+            {"margin", layout_insets_to_json(i.margin)},
+            {"collapse_when_empty", i.collapse_when_empty},
+            {"row", i.row},
+            {"column", i.column},
+            {"row_span", i.row_span},
+            {"column_span", i.column_span},
+        };
+    }
+    if (!l.pins.empty()) {
+        json pins = json::array();
+        for (const LayoutPin &pin : l.pins)
+            pins.push_back({{"enabled", pin.enabled},
+                            {"edge", (int)pin.edge},
+                            {"target_id", pin.target_id},
+                            {"target_edge", (int)pin.target_edge},
+                            {"offset", pin.offset}});
+        out["pins"] = std::move(pins);
+    }
+    if (l.has_resolved_position)
+        out["resolved"] = json::array({l.resolved_x, l.resolved_y});
+    return out;
+}
+
+static LayerLayout layer_layout_from_json(const json &j)
+{
+    LayerLayout l;
+    if (!j.is_object())
+        return l;
+    const double max_dim = (double)kMaxCanvasDimension;
+    if (const json *cj = object_member(j, "container"); cj && cj->is_object()) {
+        LayoutContainer &c = l.container;
+        const LayoutContainer d;
+        c.mode = (LayoutContainerMode)std::clamp(json_int(*cj, "mode", 0), 0, 2);
+        c.direction = (LayoutDirection)std::clamp(json_int(*cj, "direction", (int)d.direction), 0, 1);
+        c.gap = std::clamp(json_double(*cj, "gap", d.gap), -max_dim, max_dim);
+        c.justify = (LayoutJustify)std::clamp(json_int(*cj, "justify", 0), 0, 3);
+        c.align = (LayoutAlign)std::clamp(json_int(*cj, "align", 0), 0, 3);
+        c.padding = layout_insets_from_json(*cj, "padding", d.padding);
+        c.width_sizing = (LayoutContainerSizing)std::clamp(json_int(*cj, "width_sizing", 0), 0, 1);
+        c.height_sizing = (LayoutContainerSizing)std::clamp(json_int(*cj, "height_sizing", 0), 0, 1);
+        c.min_width = std::clamp(json_double(*cj, "min_width", 0.0), 0.0, max_dim);
+        c.min_height = std::clamp(json_double(*cj, "min_height", 0.0), 0.0, max_dim);
+        c.columns = layout_tracks_from_json(*cj, "columns");
+        c.rows = layout_tracks_from_json(*cj, "rows");
+        c.column_gap = std::clamp(json_double(*cj, "column_gap", 0.0), 0.0, max_dim);
+        c.row_gap = std::clamp(json_double(*cj, "row_gap", 0.0), 0.0, max_dim);
+        c.cell_padding = layout_insets_from_json(*cj, "cell_padding", d.cell_padding);
+        c.cell_align_h = (LayoutAlign)std::clamp(json_int(*cj, "cell_align_h", (int)d.cell_align_h), 0, 3);
+        c.cell_align_v = (LayoutAlign)std::clamp(json_int(*cj, "cell_align_v", (int)d.cell_align_v), 0, 3);
+    }
+    if (const json *ij = object_member(j, "item"); ij && ij->is_object()) {
+        LayoutItem &i = l.item;
+        i.role = (LayoutItemRole)std::clamp(json_int(*ij, "role", 0), 0, 3);
+        i.width_sizing = (LayoutItemSizing)std::clamp(json_int(*ij, "width_sizing", 0), 0, 2);
+        i.height_sizing = (LayoutItemSizing)std::clamp(json_int(*ij, "height_sizing", 0), 0, 2);
+        i.align_h = (LayoutItemAlign)std::clamp(json_int(*ij, "align_h", -1), -1, 3);
+        i.align_v = (LayoutItemAlign)std::clamp(json_int(*ij, "align_v", -1), -1, 3);
+        i.margin = layout_insets_from_json(*ij, "margin", LayoutInsets {});
+        i.collapse_when_empty = json_bool(*ij, "collapse_when_empty", true);
+        i.row = std::clamp(json_int(*ij, "row", 0), 0, 255);
+        i.column = std::clamp(json_int(*ij, "column", 0), 0, 255);
+        i.row_span = std::clamp(json_int(*ij, "row_span", 1), 1, 256);
+        i.column_span = std::clamp(json_int(*ij, "column_span", 1), 1, 256);
+    }
+    if (const json *pj = object_member(j, "pins"); pj && pj->is_array()) {
+        for (const json &item : *pj) {
+            if (!item.is_object() || l.pins.size() >= 12)
+                continue;
+            LayoutPin pin;
+            pin.enabled = json_bool(item, "enabled", true);
+            pin.edge = (LayoutEdge)std::clamp(json_int(item, "edge", 0), 0, 5);
+            pin.target_id = bounded_string(item, "target_id", "", kMaxNameLength);
+            pin.target_edge = (LayoutEdge)std::clamp(json_int(item, "target_edge", 0), 0, 5);
+            pin.offset = std::clamp(json_double(item, "offset", 0.0), -max_dim, max_dim);
+            l.pins.push_back(std::move(pin));
+        }
+    }
+    if (const json *rj = object_member(j, "resolved");
+        rj && rj->is_array() && rj->size() == 2 && (*rj)[0].is_number() &&
+        (*rj)[1].is_number()) {
+        l.has_resolved_position = true;
+        l.resolved_x = finite_or((*rj)[0].get<double>(), 0.0);
+        l.resolved_y = finite_or((*rj)[1].get<double>(), 0.0);
+    }
+    return l;
+}
+
 static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
                           bool require_embedded_assets = false, std::string *error = nullptr,
                           bool *asset_embed_failed = nullptr,
@@ -3282,6 +3488,10 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     }
     j["parent_id"] = l.parent_id;
     j["transform_parent_id"] = l.transform_parent_id;
+    if (layer_layout_is_default(l.layout))
+        j.erase("layout");
+    else
+        j["layout"] = layer_layout_to_json(l.layout);
     j["parent_bind_enabled"] = l.parent_bind_enabled;
     if (l.parent_bind_enabled) {
         json bind = json::array();
@@ -3450,6 +3660,7 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
             {"data_labels_enabled", l.chart_data_labels_enabled},
             {"legend_enabled", l.chart_legend_enabled},
             {"fill_enabled", l.chart_fill_enabled},
+            {"smooth_lines", l.chart_smooth_lines},
             {"outline_enabled", l.chart_outline_enabled},
             {"background_color", l.chart_background_color},
             {"grid_color", l.chart_grid_color},
@@ -3820,6 +4031,7 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["manual_kerning"] = l.manual_kerning;
     j["text_leading"]  = l.text_leading;
     j["char_tracking"] = l.char_tracking;
+    j["text_word_spacing"] = l.text_word_spacing;
     j["char_tracking_prop"] = aprop_to_json(l.char_tracking_prop);
     j["char_scale_x"]  = l.char_scale_x;
     j["char_scale_x_prop"] = aprop_to_json(l.char_scale_x_prop);
@@ -4065,7 +4277,7 @@ std::string layer_render_fingerprint(const Layer &layer)
     static constexpr const char *kCompositorOnlyKeys[] = {
         "id", "name", "visible", "locked", "properties_expanded",
         "group_collapsed", "custom_ui_color_enabled", "custom_ui_color",
-        "parent_id", "transform_parent_id", "parent_bind_enabled", "parent_bind_matrix", "mask_source_id", "mask_mode",
+        "parent_id", "transform_parent_id", "layout", "parent_bind_enabled", "parent_bind_matrix", "mask_source_id", "mask_mode",
         "matte_visibility_mode", "blend_mode",
         "use_as_scene_mask", "effect_stack_respects_masks",
         "in_time", "out_time", "position", "scale", "scale_lock",
@@ -4221,6 +4433,8 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     l->transition_input_required = json_bool(j, "transition_input_required", false);
     l->parent_id = bounded_string(j, "parent_id", "", kMaxNameLength);
     l->transform_parent_id = bounded_string(j, "transform_parent_id", "", kMaxNameLength);
+    if (const json *layout = object_member(j, "layout"))
+        l->layout = layer_layout_from_json(*layout);
     l->parent_bind_enabled = json_bool(j, "parent_bind_enabled", false);
     if (l->parent_bind_enabled && j.contains("parent_bind_matrix") &&
         j["parent_bind_matrix"].is_array() &&
@@ -4476,6 +4690,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
         l->chart_data_labels_enabled = json_bool(chart, "data_labels_enabled", false);
         l->chart_legend_enabled = json_bool(chart, "legend_enabled", false);
         l->chart_fill_enabled = json_bool(chart, "fill_enabled", true);
+        l->chart_smooth_lines = json_bool(chart, "smooth_lines", false);
         l->chart_outline_enabled = json_bool(chart, "outline_enabled", true);
         l->chart_background_color = json_color(chart, "background_color", 0x00000000u);
         l->chart_grid_color = json_color(chart, "grid_color", 0x40FFFFFFu);
@@ -5190,6 +5405,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     l->text_ligatures = json_bool(j, "text_ligatures", true);
     l->text_stylistic_alternates = json_bool(j, "text_stylistic_alternates", false);
     l->text_fractions = json_bool(j, "text_fractions", false);
+    l->text_word_spacing = (float)std::clamp(finite_or(json_double(j, "text_word_spacing", 0.0), 0.0), -1000.0, 1000.0);
     l->text_opentype_features = json_bool(j, "text_opentype_features", false);
     l->text_language = bounded_string(j, "text_language", "English", kMaxNameLength);
     l->text_overflow_mode = std::clamp(json_int(j, "text_overflow_mode", 0), 0, 2);

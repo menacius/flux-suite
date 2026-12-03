@@ -7,9 +7,12 @@
 #include "title-variables.h"
 #include "title-variables-settings.h"
 #include "fxm-modern-controls.h"
+#include "fxm-inspector-widgets.h"
+#include "fxm-chart-authoring.h"
 #include "title-logger.h"
 #include "title-serialization-schema.h"
 #include "title-video-runtime.h"
+#include "layout-properties-widget.h"
 
 #include <memory>
 #include <algorithm>

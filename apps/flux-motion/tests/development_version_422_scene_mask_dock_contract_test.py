@@ -36,8 +36,8 @@ def main() -> None:
     )
     manifest = json.loads(read(ROOT / "tests/test-suite-manifest.json"))
 
-    assert version == "2026 - v0.8.30-alpha"
-    assert plugin_version == "2026 - v0.8.30-alpha"
+    assert version == "2026 - v0.8.40-alpha"
+    assert plugin_version == "2026 - v0.8.40-alpha"
     pass
     assert f'set(OBS_FXM_DEVELOPMENT_VERSION "{manifest["development_version"]}")' in cmake
     assert manifest["development_version"] >= 422

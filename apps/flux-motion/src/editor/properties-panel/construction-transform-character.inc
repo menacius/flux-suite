@@ -1,10 +1,10 @@
     auto *image_form_widget = new QWidget(image_content);
     image_form_widget->setStyleSheet(QStringLiteral("background:transparent;"));
-    image_form_widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    image_form_widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     auto *image_form = new QFormLayout(image_form_widget);
     style_form(image_form);
     edit_image_path_ = new QLineEdit(image_form_widget);
-    edit_image_path_->setFixedHeight(20);
+    edit_image_path_->setFixedHeight(24);
     edit_image_path_->setStyleSheet(control_style);
     btn_image_external_binding_ = new QToolButton(image_form_widget);
     btn_image_external_binding_->setIcon(fxm_icon("link-data.svg"));
@@ -23,7 +23,7 @@
     image_path_layout->addWidget(edit_image_path_, 1);
     image_path_layout->addWidget(btn_image_external_binding_);
     btn_clear_image_ = new QToolButton(image_form_widget);
-    btn_clear_image_->setText(QStringLiteral("×"));
+    btn_clear_image_->setIcon(fxm_icon("x.svg"));
     btn_clear_image_->setFixedSize(24, 22);
     btn_clear_image_->setToolTip(QStringLiteral("Clear selected media"));
     btn_clear_image_->setStyleSheet(fxm_transform_panel_button_style(palette()));
@@ -33,7 +33,7 @@
     spn_layer_w_->setToolTip(fxm_tr("OBSTitles.ImageWidthTooltip"));
     spn_layer_h_->setToolTip(fxm_tr("OBSTitles.ImageHeightTooltip"));
     cmb_image_scale_filter_ = new QComboBox(image_form_widget);
-    cmb_image_scale_filter_->setFixedHeight(20);
+    cmb_image_scale_filter_->setFixedHeight(24);
     cmb_image_scale_filter_->setStyleSheet(control_style);
     cmb_image_scale_filter_->addItem(fxm_tr("OBSTitles.ScaleFilterDisable"), (int)ImageScaleFilter::Disable);
     cmb_image_scale_filter_->addItem(fxm_tr("OBSTitles.ScaleFilterBilinear"), (int)ImageScaleFilter::Bilinear);
@@ -41,7 +41,7 @@
     cmb_image_scale_filter_->addItem(fxm_tr("OBSTitles.ScaleFilterLanczos"), (int)ImageScaleFilter::Lanczos);
     cmb_image_scale_filter_->addItem(fxm_tr("OBSTitles.ScaleFilterArea"), (int)ImageScaleFilter::Area);
     cmb_image_box_mode_ = new QComboBox(image_form_widget);
-    cmb_image_box_mode_->setFixedHeight(20);
+    cmb_image_box_mode_->setFixedHeight(24);
     cmb_image_box_mode_->setStyleSheet(control_style);
     cmb_image_box_mode_->addItem(fxm_tr("OBSTitles.ImageBoxFitImageToBox"), (int)ImageBoxMode::FitImageToBox);
     cmb_image_box_mode_->addItem(fxm_tr("OBSTitles.ImageBoxFillHorizontal"), (int)ImageBoxMode::FillHorizontal);
@@ -96,12 +96,12 @@
                                                  });
         field_label->setFixedWidth(16);
         field_label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        field_label->setStyleSheet(QStringLiteral("color:%1;background:transparent;font-size:10px;").arg(subtle_text_name));
+        field_label->setStyleSheet(QStringLiteral("color:%1;background:transparent;font-size:11px;").arg(subtle_text_name));
         field_layout->addWidget(field_label);
         field_layout->addWidget(spin, 1);
         field->setMinimumWidth(0);
         field->setMaximumWidth(QWIDGETSIZE_MAX);
-        field->setFixedHeight(20);
+        field->setFixedHeight(24);
         field->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         return field;
     };
@@ -117,16 +117,19 @@
         make_keyframe_controls(btn_kf_image_box_size_, image_box_),
         0, 3, Qt::AlignRight | Qt::AlignVCenter);
     image_box_size_layout->addLayout(image_box_size_grid);
+    image_box_size_box_->setMinimumWidth(220);
     add_form_row(image_form, QStringLiteral("Box size"), image_box_size_box_);
 
-    image_content_layout->addWidget(image_form_widget, 1, Qt::AlignTop);
+    image_content_layout->addWidget(image_form_widget);
     image_layout->addWidget(image_content);
     FxmCollapsiblePanel *shape_panel = fxm_panel_for_content(rect_box_);
     const int image_index = shape_panel ? vl->indexOf(shape_panel) : -1;
     fxm_add_panel_section(vl, image_box_, fxm_tr("OBSTitles.Image"), nullptr, image_index);
 
-    vl->addStretch();
+    /* All spare height goes below the last section, never into a section. */
+    vl->addStretch(1);
     setWidget(inner);
+    build_inspector_header(vl);
     inner->setVisible(false);
 
     /* ── Connect signals → property_changed ── */
@@ -1149,6 +1152,14 @@
                 RichTextCharFormat fmt = current_text_char_format();
                 fmt.tracking = (float)v;
                 apply_text_char_format(fmt, RichTextCharTracking);
+                emit_change();
+            });
+    connect(spn_word_spacing_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [can_edit, emit_change, apply_text_char_format, current_text_char_format](double v) {
+                if (!can_edit()) return;
+                RichTextCharFormat fmt = current_text_char_format();
+                fmt.word_spacing = (float)v;
+                apply_text_char_format(fmt, RichTextCharWordSpacing);
                 emit_change();
             });
     connect(spn_char_scale_x_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),

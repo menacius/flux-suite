@@ -1,3 +1,30 @@
+# 2026 - v0.8.40-alpha — Development Version 454
+
+- Conical gradients on shapes, strokes and backgrounds now render as conical
+  instead of linear, matching text.
+
+# 2026 - v0.8.40-alpha — Development Version 453
+
+- Fixed gradients on text: intermediate colour stops are no longer dropped.
+- Animated text now draws Reflect and Repeat spread, Radial focal point,
+  Conical gradients and fades to transparency like static text.
+- Editing only the intermediate stops of a text gradient now refreshes cached
+  frames. Existing prerender caches are rebuilt once.
+
+# 2026 - v0.8.40-alpha — Development Version 452
+
+- Replaced the built-in templates with 31 new ones in five series, including
+  TV Panel layouts that use Scene Masks and an Events set.
+- Redesigned the Templates Library with search, series, favorites and previews.
+- Added a library of 89 gradients with categories in the Fill/Stroke popup.
+- Titles using the new responsive layout follow cue rows and external data in
+  the live source.
+- Added word spacing and variable insertion while editing Live Text Cue cells.
+- The dock uses the Tabler icon set, and its title and the log line show the
+  Development Version.
+- See the [complete changelog since v0.8.30](https://github.com/menacius/flux-suite/blob/v0.8.40-alpha/docs/releases/v0.8.40-alpha.md)
+  for the full list and compatibility notes.
+
 # 2026 - v0.8.21-alpha
 
 See the [complete changelog since v0.8.20](https://github.com/menacius/flux-suite/blob/v0.8.21-alpha/docs/releases/v0.8.21-alpha.md)

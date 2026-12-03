@@ -2,6 +2,7 @@
 #include "text/greek-caps.h"
 #include "fxm-canvas-background.h"
 #include "fxm-dock-bar.h"
+#include "fxm-thumbnail-size.h"
 #include "properties-panel.h"
 #include "title-localization.h"
 #include "title-assets.h"
@@ -493,19 +494,6 @@ QColor gradientStopColor(uint32_t argb, double stop_opacity, double overall_opac
     return color;
 }
 
-void drawCheckerboard(QPainter &painter, const QRect &rect)
-{
-    constexpr int cell = 6;
-    const QColor light(214, 214, 214);
-    const QColor dark(164, 164, 164);
-    for (int y = rect.top(); y <= rect.bottom(); y += cell) {
-        for (int x = rect.left(); x <= rect.right(); x += cell) {
-            const bool alternate = (((x - rect.left()) / cell) + ((y - rect.top()) / cell)) % 2;
-            painter.fillRect(QRect(x, y, cell, cell).intersected(rect), alternate ? dark : light);
-        }
-    }
-}
-
 static void setColorButtonValue(QPushButton *button, uint32_t argb)
 {
     if (!button) return;
@@ -862,6 +850,29 @@ private:
 };
 }
 
+namespace {
+
+#include "builtin-gradients.inc"
+
+constexpr auto kBuiltInIdPrefix = "builtin:";
+
+bool isCodeProvided(const StylePreset &preset)
+{
+    return preset.id.startsWith(QLatin1String(kBuiltInIdPrefix));
+}
+
+/* What belongs in files: everything except the presets the editor generates. */
+QList<StylePreset> authoredPresets(const QList<StylePreset> &presets)
+{
+    QList<StylePreset> out;
+    for (const auto &preset : presets)
+        if (!isCodeProvided(preset))
+            out.append(preset);
+    return out;
+}
+
+} // namespace
+
 StylePresetLibrary::StylePresetLibrary()
 {
     load();
@@ -916,7 +927,7 @@ bool StylePresetLibrary::save() const
     QSaveFile file(storagePath());
     if (!file.open(QIODevice::WriteOnly))
         return false;
-    const QByteArray data = QJsonDocument(presetFileRoot(presets_)).toJson(QJsonDocument::Indented);
+    const QByteArray data = QJsonDocument(presetFileRoot(authoredPresets(presets_))).toJson(QJsonDocument::Indented);
     if (file.write(data) != data.size()) {
         file.cancelWriting();
         return false;
@@ -955,7 +966,7 @@ bool StylePresetLibrary::importFromFile(const QString &path, QString *error)
         StylePreset preset;
         if (!presetFromJson(array.at(index), &preset, QStringLiteral("Imported"), false))
             continue;
-        if (preset.id.isEmpty() || used_ids.contains(preset.id))
+        if (preset.id.isEmpty() || isCodeProvided(preset) || used_ids.contains(preset.id))
             preset.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         used_ids.insert(preset.id);
         presets_.append(std::move(preset));
@@ -985,7 +996,7 @@ bool StylePresetLibrary::exportToFile(const QString &path, StylePresetKind kind,
         if (error) *error = file.errorString();
         return false;
     }
-    const QByteArray data = QJsonDocument(presetFileRoot(presets_, kind)).toJson(QJsonDocument::Indented);
+    const QByteArray data = QJsonDocument(presetFileRoot(authoredPresets(presets_), kind)).toJson(QJsonDocument::Indented);
     if (file.write(data) != data.size() || !file.commit()) {
         if (error) *error = file.errorString();
         return false;
@@ -1080,6 +1091,7 @@ StylePreset StylePresetLibrary::makeTextPreset(const Layer &layer, const QString
     o[QStringLiteral("kerningMode")] = source.kerning_mode;
     o[QStringLiteral("manualKerning")] = source.manual_kerning;
     o[QStringLiteral("tracking")] = source.char_tracking;
+    o[QStringLiteral("wordSpacing")] = source.text_word_spacing;
     o[QStringLiteral("scaleX")] = source.char_scale_x;
     o[QStringLiteral("scaleY")] = source.char_scale_y;
     o[QStringLiteral("baseline")] = source.baseline_shift;
@@ -1263,7 +1275,8 @@ bool StylePresetLibrary::gradientPresetToFill(const StylePreset &preset,
 
 bool StylePresetLibrary::isBuiltIn(const StylePreset &preset)
 {
-    return preset.category.compare(QStringLiteral("Built-in"), Qt::CaseInsensitive) == 0;
+    return isCodeProvided(preset) ||
+           preset.category.compare(QStringLiteral("Built-in"), Qt::CaseInsensitive) == 0;
 }
 
 QString StylePresetLibrary::gradientDescription(const StylePreset &preset)
@@ -1351,16 +1364,25 @@ uint32_t StylePresetLibrary::gradientPresetCharMask()
     return RichTextCharFillColor;
 }
 
-QPixmap StylePresetLibrary::thumbnail(const StylePreset &preset, const QSize &size)
+QPixmap StylePresetLibrary::thumbnail(const StylePreset &preset, const QSize &size,
+                                      qreal device_pixel_ratio)
 {
-    QPixmap pix(size);
+    QPixmap pix(size * device_pixel_ratio);
+    pix.setDevicePixelRatio(device_pixel_ratio);
     pix.fill(Qt::transparent);
     QPainter p(&pix);
     p.setRenderHint(QPainter::Antialiasing, true);
-    QRect r = pix.rect().adjusted(2, 2, -2, -2);
+    QRect r = QRect(QPoint(0, 0), size).adjusted(2, 2, -2, -2);
     p.setPen(QColor(60, 60, 60));
     if (preset.kind == StylePresetKind::Gradient) {
-        drawCheckerboard(p, r);
+        QPainterPath tile;
+        tile.addRoundedRect(r, fxm::ui::kThumbnailRadius, fxm::ui::kThumbnailRadius);
+        /* Transparent stops show the same backdrop as the other libraries. */
+        p.save();
+        p.setClipPath(tile);
+        fxm::ui::paint_canvas_background(
+            p, r, fxm::ui::saved_canvas_background(), 8);
+        p.restore();
         const int type = normalizedGradientType(preset.payload.value(QStringLiteral("gradientType")).toInt(0));
         const double opacity = std::clamp(preset.payload.value(QStringLiteral("opacity")).toDouble(1.0), 0.0, 1.0);
         const double angle = preset.payload.value(QStringLiteral("angle")).toDouble(0.0);
@@ -1416,13 +1438,13 @@ QPixmap StylePresetLibrary::thumbnail(const StylePreset &preset, const QSize &si
             gradient.setStops(gradient_stops);
             gradient_brush = QBrush(gradient);
         }
-        p.setBrush(gradient_brush);
-        p.drawRoundedRect(r, 3, 3);
+        p.fillPath(tile, gradient_brush);
     } else {
         Layer preview_layer;
         applyTextPreset(preset, preview_layer);
         QPainterPath background_clip;
-        background_clip.addRoundedRect(r, 5, 5);
+        background_clip.addRoundedRect(r, fxm::ui::kThumbnailRadius,
+                                       fxm::ui::kThumbnailRadius);
         p.save();
         p.setClipPath(background_clip);
         fxm::ui::paint_canvas_background(
@@ -1432,7 +1454,7 @@ QPixmap StylePresetLibrary::thumbnail(const StylePreset &preset, const QSize &si
         QFont font(QString::fromStdString(preview_layer.font_family));
         if (!preview_layer.font_style.empty())
             font.setStyleName(QString::fromStdString(preview_layer.font_style));
-        font.setPixelSize(24);
+        font.setPixelSize(std::max(10, std::min(size.width(), size.height()) * 2 / 5));
         font.setBold(preview_layer.font_bold);
         font.setItalic(preview_layer.font_italic);
         if (preview_layer.text_style == 2)
@@ -1507,11 +1529,15 @@ QPixmap StylePresetLibrary::thumbnail(const StylePreset &preset, const QSize &si
 
 void StylePresetLibrary::ensureDefaults()
 {
-    bool hasText = false, hasGradient = false;
-    for (const auto &p : presets_) {
+    /* Earlier versions stored two built-in gradients in the user's file. The
+     * library below replaces them. */
+    presets_.erase(std::remove_if(presets_.begin(), presets_.end(), [](const StylePreset &p) {
+        return isCodeProvided(p) ||
+               (p.kind == StylePresetKind::Gradient && isBuiltIn(p));
+    }), presets_.end());
+    bool hasText = false;
+    for (const auto &p : presets_)
         hasText |= p.kind == StylePresetKind::Text;
-        hasGradient |= p.kind == StylePresetKind::Gradient;
-    }
     if (!hasText) {
         Layer l;
         l.font_family = "Arial";
@@ -1524,16 +1550,9 @@ void StylePresetLibrary::ensureDefaults()
         l.text_color = 0xff00a1b9;
         presets_.append(makeTextPreset(l, QStringLiteral("Editorial Accent"), QStringLiteral("Built-in")));
     }
-    if (!hasGradient) {
-        Layer l;
-        l.fill_type = 1;
-        l.gradient_start_color = 0xff00a1b9;
-        l.gradient_end_color = 0xff0b2530;
-        presets_.append(makeGradientPreset(l, QStringLiteral("Cyan News Bar"), QStringLiteral("Built-in")));
-        l.gradient_start_color = 0xfff15b24;
-        l.gradient_end_color = 0xff1b1b1b;
-        presets_.append(makeGradientPreset(l, QStringLiteral("Orange Alert"), QStringLiteral("Built-in")));
-    }
+    /* After the user's own presets, so that those stay at the top. */
+    for (const BuiltInGradient &entry : kBuiltInGradients)
+        presets_.append(builtInGradientPreset(entry));
 }
 
 StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
@@ -1560,13 +1579,14 @@ StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
     list_->setViewMode(QListView::IconMode);
     list_->setResizeMode(QListView::Adjust);
     list_->setMovement(QListView::Static);
-    list_->setSpacing(kind_ == StylePresetKind::Gradient ? 4 : 2);
-    list_->setIconSize(kind_ == StylePresetKind::Gradient ? QSize(32, 32) : QSize(96, 48));
-    list_->setGridSize(kind_ == StylePresetKind::Gradient ? QSize(42, 42) : QSize(132, 92));
-    list_->setUniformItemSizes(true);
     list_->setSelectionMode(QAbstractItemView::SingleSelection);
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
     layout->addWidget(list_, 1);
+    const bool gradient_library = kind_ == StylePresetKind::Gradient;
+    thumbnail_size_ = fxm::ui::add_thumbnail_size_row(
+        layout, list_,
+        gradient_library ? QStringLiteral("gradients") : QStringLiteral("text_styles"),
+        [this](int) { refreshList(); });
 
     auto *bar = fxm::ui::make_dock_bar(this);
     add_button_ = fxm::ui::add_dock_bar_button(
@@ -1655,11 +1675,7 @@ StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
     StylePresetLibrary::subscribe(this, [this]() {
         reload();
     });
-    if (kind_ == StylePresetKind::Text) {
-        fxm::ui::subscribe_canvas_background(this, [this]() {
-            refreshList();
-        });
-    }
+    fxm::ui::subscribe_canvas_background(this, [this]() { refreshList(); });
 }
 
 void StylePresetPanel::setCreatePresetCallback(std::function<StylePreset(const QString &, const QString &)> callback)
@@ -1698,23 +1714,27 @@ void StylePresetPanel::refreshList()
     const QString current_id = list_->currentItem()
         ? list_->currentItem()->data(Qt::UserRole).toString() : QString();
     list_->clear();
+    const int extent = thumbnail_size_->value();
+    const QSize thumbnail_size(extent, extent);
+    const QSize cell = fxm::ui::apply_thumbnail_metrics(list_, extent);
     for (const auto &preset : library_.presets(kind_)) {
         if (!category.isEmpty() && preset.category != category) continue;
         if (!needle.isEmpty() && !preset.name.contains(needle, Qt::CaseInsensitive) && !preset.category.contains(needle, Qt::CaseInsensitive)) continue;
         const bool gradient = kind_ == StylePresetKind::Gradient;
-        const QSize thumbnail_size = gradient ? QSize(32, 32) : QSize(96, 48);
-        const QString label = gradient ? QString() : preset.name + QStringLiteral("\n") + preset.category;
+        const QString label = preset.name + QStringLiteral("\n") + preset.category;
         /* A selected item must keep its true colours; Qt would otherwise tint
          * the thumbnail with the selection colour. */
-        const QPixmap thumbnail = StylePresetLibrary::thumbnail(preset, thumbnail_size);
+        const QPixmap thumbnail = StylePresetLibrary::thumbnail(preset, thumbnail_size,
+                                                              devicePixelRatioF());
         QIcon icon(thumbnail);
         icon.addPixmap(thumbnail, QIcon::Selected);
         auto *item = new QListWidgetItem(icon, label, list_);
         item->setData(Qt::UserRole, preset.id);
-        item->setToolTip(gradient ? StylePresetLibrary::gradientDescription(preset)
-                                  : preset.name + QStringLiteral(" — ") + preset.category);
-        if (gradient)
-            item->setSizeHint(QSize(42, 42));
+        const QString caption = preset.name + QStringLiteral(" — ") + preset.category;
+        item->setToolTip(gradient
+            ? caption + QStringLiteral("\n") + StylePresetLibrary::gradientDescription(preset)
+            : caption);
+        item->setSizeHint(cell);
         if (preset.id == current_id)
             list_->setCurrentItem(item);
     }

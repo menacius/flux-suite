@@ -25,18 +25,14 @@ assets = read("Editor/title-assets.h")
 transition = read("src/transitions/transition-editor-dialog.cpp")
 gitignore = read(".gitignore")
 
+version_lines = read("VERSION.txt").splitlines()
 check(
-    "public and development versions are synchronized",
-    (project := re.search(r"project\(flux-motion VERSION ([0-9]+\.[0-9]+\.[0-9]+)\)", cmake)) is not None
-    and (prerelease := re.search(r'set\(OBS_FXM_PRERELEASE "([^"]*)"\)', cmake)) is not None
-    and (cmake_dev := re.search(r'set\(OBS_FXM_DEVELOPMENT_VERSION "([0-9]+)"\)', cmake)) is not None
-    and (header_dev := re.search(r'#define FXM_DEVELOPMENT_VERSION "([0-9]+)"', build_info)) is not None
-    and cmake_dev.group(1) == header_dev.group(1)
-    and int(cmake_dev.group(1)) >= 417
-    and (public_version := project.group(1) + (f"-{prerelease.group(1)}" if prerelease.group(1) else ""))
-    and f'#define PLUGIN_VERSION "{public_version}"' in build_info
-    and f'#define PLUGIN_VERSION "{public_version}"' in plugin_main
-    and f"v{public_version}" in readme
+    "VERSION.txt is the single version source",
+    (label := re.search(r"v\.?([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?)$", version_lines[0].strip())) is not None
+    and re.search(r"^Development Version [0-9]+[ 	]*$", read("VERSION.txt"), re.M) is not None
+    and '#include "flux-version.h"' in build_info
+    and "#define PLUGIN_VERSION" not in build_info + plugin_main
+    and f"v{label.group(1)}" in readme
     and "Development Version" in readme,
 )
 

@@ -20,7 +20,7 @@
         text, font, rect.width(),
         layer.ticker_style == 2 && layer.text_overflow_mode == 0);
     const int line_count = std::max(1, static_cast<int>(lines.size()));
-    const double line_h = std::max(1.0, metrics.lineSpacing() + std::clamp((double)layer.text_leading, -200.0, 500.0));
+    const double line_h = std::max(1.0, metrics.lineSpacing() + std::clamp((double)layer.text_leading, -1000.0, 1000.0));
     if (layer.ticker_style == 1) {
         const double hold = std::max(0.1, layer.ticker_line_hold);
         int idx = custom_playback ? std::min(line_count - 1, (int)std::floor(completion * line_count)) : (int)std::floor(now / hold) % line_count;
@@ -237,6 +237,34 @@ static double natural_text_height(const Layer &layer, double width,
     return layout && layout->valid
                ? std::ceil(std::max(1.0f, layout->natural_height))
                : 1.0;
+}
+
+/* Development Version 435: responsive layout uses the editor's own text
+ * metrics, so the authoring canvas and the OBS output measure identically. */
+static fxm::layout::Measurer editor_layout_measurer()
+{
+    fxm::layout::Measurer measurer;
+    measurer.measure_text = [](const Layer &layer, double max_width,
+                               double local_time, double &width,
+                               double &height) {
+        if (!is_text_box_auto_size_layer(layer))
+            return false;
+        const double natural = natural_text_width(layer, local_time);
+        width = max_width > 0.0 ? std::min(natural, max_width) : natural;
+        height = natural_text_height(layer, width, local_time);
+        return true;
+    };
+    measurer.is_text_empty = [](const Layer &layer) {
+        return display_text_for_style(layer).trimmed().isEmpty();
+    };
+    return measurer;
+}
+
+static bool apply_editor_title_layout(Title &title)
+{
+    if (!fxm::layout::title_uses_layout(title))
+        return false;
+    return fxm::layout::apply_title_layout(title, editor_layout_measurer());
 }
 
 static double eval_box_width(const Layer &layer, double t)

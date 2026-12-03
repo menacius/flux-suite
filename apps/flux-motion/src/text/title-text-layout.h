@@ -17,7 +17,7 @@
 constexpr uint32_t RichTextCharShapingMask =
     RichTextCharFontFamily | RichTextCharFontStyle | RichTextCharFontSize |
     RichTextCharBold | RichTextCharItalic | RichTextCharKerning |
-    RichTextCharTracking | RichTextCharScaleX | RichTextCharScaleY |
+    RichTextCharTracking | RichTextCharWordSpacing | RichTextCharScaleX | RichTextCharScaleY |
     RichTextCharBaselineShift | RichTextCharTextStyle |
     RichTextCharLigatures | RichTextCharStylisticAlternates |
     RichTextCharFractions | RichTextCharOpenTypeFeatures;
@@ -58,6 +58,7 @@ struct TextLayoutShapingStyle {
     int kerning_mode = 0;
     float manual_kerning = 0.0f;
     float tracking = 0.0f;
+    float word_spacing = 0.0f;
     float scale_x = 1.0f;
     float scale_y = 1.0f;
     float baseline_shift = 0.0f;

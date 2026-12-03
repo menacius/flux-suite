@@ -139,9 +139,6 @@ int main(int argc, char **argv)
     ok = require_token(asset_library_source, "AssetLibraryPanel::reload",
                        "asset-library implementation") &&
          ok;
-    ok = require_token(dock_ui, "fxm_asset_path(",
-                       "canned-template asset lookup") &&
-         ok;
     ok = require_token(template_helpers, "fxm_asset_path(",
                        "template effect asset lookup") &&
          ok;

@@ -1,11 +1,16 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg id="Layer_1" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <style>
-      .cls-1 {
-        fill: currentColor;
-      }
-    </style>
-  </defs>
-  <path class="cls-1" d="M47.15,24.18h-7.33v-7.33c0-4.59-3.72-8.32-8.32-8.32h-14.65c-4.59,0-8.32,3.72-8.32,8.32v14.65c0,4.59,3.72,8.32,8.32,8.32h7.33v7.33c0,4.59,3.72,8.32,8.32,8.32h14.65c4.59,0,8.32-3.72,8.32-8.32v-14.65c0-4.59-3.72-8.32-8.32-8.32Z"/>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class="icon icon-tabler icons-tabler-outline icon-tabler-layers-union"
+>
+  <!-- Tabler Icons: layers-union (MIT), via npm @tabler/icons 3.35.0 -->
+  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+  <path d="M16 16v2a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2h2v-2a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-2" />
 </svg>

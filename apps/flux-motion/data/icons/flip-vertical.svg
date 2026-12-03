@@ -1,1 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" aria-hidden="true" role="img" style="color: rgb(74, 85, 101);" width="64" height="64" viewBox="0 0 24 24"><path fill="currentColor" d="M20 18v-5h3v-2h-3V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v5H1v2h3v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2M6 6h12v5H6z"></path></svg>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class="icon icon-tabler icons-tabler-outline icon-tabler-flip-vertical"
+>
+  <!-- Tabler Icons: flip-vertical (MIT), via npm @tabler/icons 3.35.0 -->
+  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+  <path d="M12 3l0 18" />
+  <path d="M16 7l0 10l5 0l-5 -10" />
+  <path d="M8 7l0 10l-5 0l5 -10" />
+</svg>

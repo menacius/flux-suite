@@ -76,7 +76,7 @@ static QString fxm_effects_panel_style()
         "QListWidget{background:@base@;border:1px solid @mid@;color:@text@;alternate-background-color:@alternate@;}"
         "QListWidget::item{padding:4px;}"
         "QListWidget::item:selected{background:@highlight@;color:@highlightedText@;}"
-        "QToolButton{color:@buttonText@;background:@button@;border:1px solid @mid@;border-radius:2px;padding:1px 6px;font-size:10px;min-height:18px;max-height:20px;}"
+        "QToolButton{color:@buttonText@;background:@button@;border:1px solid @mid@;border-radius:2px;padding:1px 6px;font-size:11px;min-height:18px;max-height:20px;}"
         "QToolButton:hover{background:@hover@;border-color:@mid@;}"
         "QToolButton:pressed{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
         "QToolButton:checked{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
@@ -613,7 +613,10 @@ bool EffectsPanel::choose_effect(LayerEffect *effect, int replace_index)
     auto *footer = new QHBoxLayout();
     auto *favorite = new QToolButton(&dialog);
     favorite->setCheckable(true);
-    favorite->setText(QStringLiteral("★"));
+    favorite->setIcon(fxm_icon("star.svg"));
+    QObject::connect(favorite, &QToolButton::toggled, favorite, [favorite](bool on) {
+        favorite->setIcon(fxm_icon(on ? "star-filled.svg" : "star.svg"));
+    });
     favorite->setToolTip(tr("Add or remove the selected effect from Favorites"));
     footer->addWidget(favorite);
     auto *btn_rescan_plugins = new QPushButton(tr("Rescan plugins"), &dialog);
@@ -1715,7 +1718,7 @@ void EffectsPanel::load_settings()
             });
 
             auto *more = new QToolButton(panel);
-            more->setText(QStringLiteral("⋮"));
+            more->setIcon(fxm_icon("dots-vertical.svg"));
             more->setAutoRaise(true);
             more->setFixedSize(20, 20);
             panel->addHeaderWidget(more);
@@ -1833,8 +1836,8 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
     form->setContentsMargins(10, 0, 10, 10);
     form->setHorizontalSpacing(6);
     form->setVerticalSpacing(4);
-    auto spin = [box](double min, double max, double step) { auto *s = new QDoubleSpinBox(box); s->setRange(min, max); s->setSingleStep(step); s->setFixedHeight(20); s->setStyleSheet(fxm_theme_control_style()); return s; };
-    auto combo = [box]() { auto *c = new QComboBox(box); c->setFixedHeight(20); c->setStyleSheet(fxm_theme_control_style()); return c; };
+    auto spin = [box](double min, double max, double step) { auto *s = new QDoubleSpinBox(box); s->setRange(min, max); s->setSingleStep(step); s->setFixedHeight(24); s->setStyleSheet(fxm_theme_control_style()); return s; };
+    auto combo = [box]() { auto *c = new QComboBox(box); c->setFixedHeight(24); c->setStyleSheet(fxm_theme_control_style()); return c; };
     auto color_button = [this, box](uint32_t argb, auto setter) {
         auto *button = new QPushButton(box);
         set_color_button_argb(button, argb);
@@ -2027,7 +2030,7 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
                                                 emit property_changed(true);
                                            });
         label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        label->setStyleSheet(QStringLiteral("color:%1;background:transparent;font-size:10px;")
+        label->setStyleSheet(QStringLiteral("color:%1;background:transparent;font-size:11px;")
             .arg(qApp->palette().color(QPalette::WindowText).name(QColor::HexRgb)));
         form->addRow(label, field);
     };
@@ -2476,7 +2479,7 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             auto *elementAspect = spin(0.005, 20.0, 0.01);
             auto *elementRotation = spin(-1000000000.0, 1000000000.0, 1.0);
             auto *elementColor = new QPushButton(properties);
-            elementColor->setFixedHeight(20);
+            elementColor->setFixedHeight(24);
             auto element_keyframe_row = [this, elementsList, properties](
                     QWidget *field, const QString &property,
                     std::function<QJsonValue()> value) -> QWidget * {
@@ -4303,7 +4306,7 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
     }
 
     auto *more_button = new QToolButton(panel);
-    more_button->setText(QStringLiteral("⋮"));
+    more_button->setIcon(fxm_icon("dots-vertical.svg"));
     more_button->setAutoRaise(true);
     more_button->setFixedSize(20, 20);
     more_button->setToolTip(tr("Effect actions"));

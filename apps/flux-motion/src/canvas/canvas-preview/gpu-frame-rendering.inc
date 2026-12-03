@@ -847,6 +847,13 @@ void CanvasPreview::mouseReleaseEvent(QMouseEvent *ev)
         gpu_overlay_dirty_ = true;
         update(repaint_rect.isEmpty() ? rect() : repaint_rect);
 
+        if (active_tool_ == CanvasTool::Shape && box_layer_type_ != LayerType::Shape) {
+            emit box_layer_drawn(box_layer_type_, final_rect, start_canvas, has_drawn_size);
+            setCursor(Qt::CrossCursor);
+            ev->accept();
+            return;
+        }
+
         if (was_text_tool)
             emit text_drawing_started(final_text_type, start_canvas);
         else if (was_image_tool)

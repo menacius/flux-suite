@@ -1,14 +1,20 @@
 #include "tools-sidebar.h"
 
+#include "fxm-paint-swatch.h"
+
 #include "editor-tool-icons.h"
 #include "hold-menu-tool-button.h"
 #include "title-assets.h"
 #include "title-localization.h"
 
 #include <QAction>
+#include <QFrame>
+#include <QInputDialog>
 #include <QApplication>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
+#include <QScrollArea>
 #include <QPen>
 
 #include <algorithm>
@@ -26,17 +32,24 @@ using fxm::editor::tool_icons::text_tool_icon;
 
 ForegroundBackgroundSwatch::ForegroundBackgroundSwatch(QWidget *parent) : QWidget(parent)
 {
-    setFixedSize(42, 42);
+    setFixedSize(40, 66);
     setCursor(Qt::PointingHandCursor);
     setToolTip(fxm_tr("OBSTitles.ForegroundBackgroundTooltip"));
+
+    auto *swap = new QToolButton(this);
+    swap->setIcon(fxm_icon("swap.svg"));
+    swap->setIconSize(QSize(18, 18));
+    swap->setToolTip(fxm_tr("OBSTitles.SwapForegroundBackground"));
+    swap->setAccessibleName(swap->toolTip());
+    swap->setCursor(Qt::PointingHandCursor);
+    swap->setProperty("fxmSwatchSwap", true);
+    swap->setGeometry(0, 43, 40, 22);
+    connect(swap, &QToolButton::clicked, this,
+            &ForegroundBackgroundSwatch::swap_requested);
     foreground_fill_.type = 0;
     foreground_fill_.color = foreground_color_;
-    foreground_fill_.start = foreground_color_;
-    foreground_fill_.end = foreground_color_;
     background_fill_.type = 0;
     background_fill_.color = background_color_;
-    background_fill_.start = background_color_;
-    background_fill_.end = background_color_;
 }
 
 void ForegroundBackgroundSwatch::set_foreground_color(const QColor &color)
@@ -49,8 +62,6 @@ void ForegroundBackgroundSwatch::set_foreground_color(const QColor &color)
     foreground_color_ = color;
     foreground_fill_.type = 0;
     foreground_fill_.color = color;
-    foreground_fill_.start = color;
-    foreground_fill_.end = color;
     update();
 }
 
@@ -64,40 +75,30 @@ void ForegroundBackgroundSwatch::set_background_color(const QColor &color)
     background_color_ = color;
     background_fill_.type = 0;
     background_fill_.color = color;
-    background_fill_.start = color;
-    background_fill_.end = color;
     update();
 }
 
-void ForegroundBackgroundSwatch::set_foreground_gradient(const QColor &start, const QColor &end, int gradient_type)
+void ForegroundBackgroundSwatch::set_foreground_gradient(const QBrush &gradient)
 {
-    if (!start.isValid() || !end.isValid()) return;
-    if (!foreground_mixed_ && foreground_fill_.type == 1 &&
-        foreground_fill_.start == start && foreground_fill_.end == end &&
-        foreground_fill_.gradient_type == gradient_type)
+    if (!gradient.gradient() || gradient.gradient()->stops().isEmpty()) return;
+    if (!foreground_mixed_ && foreground_fill_.type == 1 && foreground_fill_.gradient == gradient)
         return;
     foreground_mixed_ = false;
-    foreground_color_ = start;
+    foreground_color_ = gradient.gradient()->stops().first().second;
     foreground_fill_.type = 1;
-    foreground_fill_.start = start;
-    foreground_fill_.end = end;
-    foreground_fill_.gradient_type = gradient_type;
+    foreground_fill_.gradient = gradient;
     update();
 }
 
-void ForegroundBackgroundSwatch::set_background_gradient(const QColor &start, const QColor &end, int gradient_type)
+void ForegroundBackgroundSwatch::set_background_gradient(const QBrush &gradient)
 {
-    if (!start.isValid() || !end.isValid()) return;
-    if (!background_mixed_ && background_fill_.type == 1 &&
-        background_fill_.start == start && background_fill_.end == end &&
-        background_fill_.gradient_type == gradient_type)
+    if (!gradient.gradient() || gradient.gradient()->stops().isEmpty()) return;
+    if (!background_mixed_ && background_fill_.type == 1 && background_fill_.gradient == gradient)
         return;
     background_mixed_ = false;
-    background_color_ = start;
+    background_color_ = gradient.gradient()->stops().first().second;
     background_fill_.type = 1;
-    background_fill_.start = start;
-    background_fill_.end = end;
-    background_fill_.gradient_type = gradient_type;
+    background_fill_.gradient = gradient;
     update();
 }
 
@@ -117,159 +118,90 @@ void ForegroundBackgroundSwatch::set_background_mixed(bool mixed)
 
 QRect ForegroundBackgroundSwatch::foreground_rect() const
 {
-    return QRect(4, 14, 24, 24);
+    return QRect(1, 1, 26, 26);
 }
 
 QRect ForegroundBackgroundSwatch::background_rect() const
 {
-    return QRect(14, 4, 24, 24);
-}
-
-QRect ForegroundBackgroundSwatch::swap_rect() const
-{
-    return QRect(width() - 17, 0, 17, 17);
+    return QRect(13, 13, 26, 26);
 }
 
 void ForegroundBackgroundSwatch::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
-    const QPalette pal = qApp->palette();
-    const QColor border = pal.color(QPalette::Mid);
-    const QColor text = pal.color(QPalette::WindowText);
 
     auto draw_swatch = [&](const QRect &r, const SwatchFill &fill, bool mixed) {
-        const QRect inner = r.adjusted(1, 1, -1, -1);
-        if (fill.type == 1) {
-            QBrush brush;
-            switch (fill.gradient_type) {
-            case 1: { // radial
-                QRadialGradient grad(inner.center(), std::max(inner.width(), inner.height()) / 2.0);
-                grad.setColorAt(0.0, fill.start);
-                grad.setColorAt(1.0, fill.end);
-                brush = QBrush(grad);
-                break;
-            }
-            case 2: { // conical
-                QConicalGradient grad(inner.center(), 0.0);
-                grad.setColorAt(0.0, fill.start);
-                grad.setColorAt(0.5, fill.end);
-                grad.setColorAt(1.0, fill.end);
-                brush = QBrush(grad);
-                break;
-            }
-            default: {
-                QLinearGradient grad(inner.topLeft(), inner.bottomRight());
-                grad.setColorAt(0.0, fill.start);
-                grad.setColorAt(1.0, fill.end);
-                brush = QBrush(grad);
-                break;
-            }
-            }
-            p.fillRect(inner, brush);
-        } else {
-            p.fillRect(inner, fill.color);
-        }
-        // Two-tone outline keeps white, black and transparent swatches legible
-        // on both light and dark OBS themes.
-        const QColor outer_border(24, 24, 24, 230);
-        const QColor inner_border(245, 245, 245, 230);
-        p.setPen(QPen(outer_border, 1));
-        p.drawRect(r.adjusted(0, 0, -1, -1));
-        p.setPen(QPen(inner_border, 1));
-        p.drawRect(r.adjusted(1, 1, -2, -2));
-        const QColor marker = (fill.type == 1) ? fill.end : fill.color;
-        if (marker.alpha() < 255) {
-            p.setPen(QPen(text, 1));
-            p.drawLine(r.topLeft() + QPoint(2, 2), r.bottomRight() - QPoint(2, 2));
-        }
+        const QRectF outer = QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5);
+        const QRectF inner = outer.adjusted(2.0, 2.0, -2.0, -2.0);
+        /* A ring in the panel color separates the two overlapping chips. */
+        p.setPen(QPen(QColor(235, 235, 240, 215), 1.0));
+        p.setBrush(qApp->palette().color(QPalette::Window));
+        p.drawRoundedRect(outer, 6.0, 6.0);
+
+        QPainterPath clip;
+        clip.addRoundedRect(inner, 4.0, 4.0);
+        p.save();
+        p.setClipPath(clip);
+        fxm::ui::paint_swatch_chip(p, inner, 4.0,
+                                   fill.type == 1 ? fill.gradient : QBrush(fill.color));
         if (mixed) {
             p.fillRect(inner, QColor(24, 24, 24, 215));
             QFont mixed_font = p.font();
-            mixed_font.setPixelSize(14);
+            mixed_font.setPixelSize(13);
             mixed_font.setBold(true);
             p.setFont(mixed_font);
             p.setPen(QColor(QStringLiteral("#f2c94c")));
             p.drawText(inner, Qt::AlignCenter, fxm_tr("OBSTitles.M"));
         }
+        p.restore();
     };
 
     draw_swatch(background_rect(), background_fill_, background_mixed_);
     draw_swatch(foreground_rect(), foreground_fill_, foreground_mixed_);
-
-    p.setPen(QPen(text, 1));
-    QFont f = p.font();
-    f.setPixelSize(11);
-    f.setBold(true);
-    p.setFont(f);
-    p.drawText(swap_rect(), Qt::AlignCenter, QStringLiteral("⇄"));
 }
 
 void ForegroundBackgroundSwatch::mousePressEvent(QMouseEvent *event)
 {
     const QPoint pos = event->pos();
-    if (swap_rect().contains(pos)) {
-        emit swap_requested();
-    } else if (foreground_rect().contains(pos)) {
+    if (foreground_rect().contains(pos))
         emit foreground_requested();
-    } else if (background_rect().contains(pos)) {
+    else if (background_rect().contains(pos))
         emit background_requested();
-    }
     QWidget::mousePressEvent(event);
 }
 
 ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
 {
-    constexpr int kSidebarIconSize = 22;
-    constexpr int kSidebarButtonSize = 36;
-    const QPalette pal = qApp->palette();
-    const QColor window = pal.color(QPalette::Window);
-    const QColor base = pal.color(QPalette::Base);
-    const QColor text = pal.color(QPalette::WindowText);
-    const QColor button = pal.color(QPalette::Button);
-    const QColor button_text = pal.color(QPalette::ButtonText);
-    const QColor border = pal.color(QPalette::Mid);
-    const QColor highlight = pal.color(QPalette::Highlight);
-    const QColor highlighted_text = pal.color(QPalette::HighlightedText);
-    const QColor hover = button.lightness() < 128 ? button.lighter(125) : button.darker(108);
-
+    constexpr int kSidebarIconSize = 20;
+    constexpr int kSidebarButtonSize = 32;
+    /* Chrome comes from the Editor theme, which keys off this name. */
     setObjectName(QStringLiteral("FluxMotionToolsSidebarPanel"));
-    setMinimumWidth(kSidebarButtonSize + 8);
+    setAttribute(Qt::WA_StyledBackground, true);
+    setMinimumWidth(kSidebarButtonSize + 15);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-    setStyleSheet(QStringLiteral(
-        "QWidget#FluxMotionToolsSidebarPanel{background:%1;color:%2;}"
-        "QToolButton{color:%3;background:%4;border:1px solid transparent;border-radius:3px;padding:0;"
-        "min-width:%5px;min-height:%5px;max-width:%5px;max-height:%5px;}"
-        "QToolButton:hover{background:%6;border-color:%7;}"
-        "QToolButton:checked{background:%8;color:%9;border-color:%8;}"
-        "QToolButton::menu-indicator{image:none;width:0px;}"
-        "QMenu{color:%10;background:%11;border:1px solid %7;}"
-        "QMenu::item{padding:5px 22px;}"
-        "QMenu::item:selected{background:%8;color:%9;}")
-        .arg(window.name(QColor::HexRgb),
-             text.name(QColor::HexRgb),
-             button_text.name(QColor::HexRgb),
-             button.name(QColor::HexRgb),
-             QString::number(kSidebarButtonSize),
-             hover.name(QColor::HexRgb),
-             border.name(QColor::HexRgb),
-             highlight.name(QColor::HexRgb),
-             highlighted_text.name(QColor::HexRgb),
-             pal.color(QPalette::Text).name(QColor::HexRgb),
-             base.name(QColor::HexRgb)));
 
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(4, 6, 4, 6);
+    layout->setContentsMargins(0, 6, 0, 6);
     layout->setSpacing(4);
     auto *tools_section = new QWidget(this);
     auto *tools_layout = new QVBoxLayout(tools_section);
     tools_layout->setContentsMargins(0, 0, 0, 0);
-    tools_layout->setSpacing(4);
+    tools_layout->setSpacing(1);
     auto *swatch_section = new QWidget(this);
     auto *swatch_layout = new QVBoxLayout(swatch_section);
     swatch_layout->setContentsMargins(0, 0, 0, 0);
     swatch_layout->setSpacing(0);
-    layout->addWidget(tools_section, 0, Qt::AlignHCenter);
+    /* Only the tools scroll on a short window; the swatches stay in reach. */
+    auto *tools_scroll = new QScrollArea(this);
+    tools_scroll->setFrameShape(QFrame::NoFrame);
+    tools_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    tools_scroll->setWidgetResizable(true);
+    tools_scroll->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    tools_scroll->setMinimumHeight(kSidebarButtonSize * 3);
+    tools_scroll->setWidget(tools_section);
+    layout->addWidget(tools_scroll, 1000);
+    layout->addSpacing(6);
     layout->addWidget(swatch_section, 0, Qt::AlignHCenter);
     layout->addStretch(1);
 
@@ -292,12 +224,22 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
         return button;
     };
 
+    const auto add_tool_separator = [tools_section, tools_layout]() {
+        auto *line = new QFrame(tools_section);
+        line->setObjectName(QStringLiteral("FluxMotionToolSeparator"));
+        line->setFixedSize(kSidebarButtonSize - 10, 1);
+        tools_layout->addSpacing(3);
+        tools_layout->addWidget(line, 0, Qt::AlignHCenter);
+        tools_layout->addSpacing(3);
+    };
+
     selection_button_ = make_tool_button(fxm_tr("OBSTitles.SelectionTool"), cursor_tool_icon(),
                                          fxm_tr("OBSTitles.SelectionToolTooltip") + QStringLiteral(" (V)"));
     direct_selection_button_ = make_tool_button(fxm_tr("OBSTitles.DirectSelectionTool"), direct_selection_tool_icon(),
                                                 fxm_tr("OBSTitles.DirectSelectionToolTooltip") + QStringLiteral(" (A)"));
     free_transform_button_ = make_tool_button(fxm_tr("OBSTitles.FreeTransformTool"), free_transform_tool_icon(),
                                               fxm_tr("OBSTitles.FreeTransformToolTooltip") + QStringLiteral(" (E)"));
+    add_tool_separator();
     shape_button_ = make_tool_button(fxm_tr("OBSTitles.ShapeTool"), shape_tool_icon(selected_shape_),
                                      fxm_tr("OBSTitles.ShapeToolTooltip") + QStringLiteral(" (M)"));
     pen_button_ = make_tool_button(fxm_tr("OBSTitles.PenTool"), pen_tool_icon(),
@@ -306,6 +248,59 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
                                     fxm_tr("OBSTitles.TextToolTooltip") + QStringLiteral(" (T)"));
     image_button_ = make_tool_button(fxm_tr("OBSTitles.ImageTool"), fxm_icon("image.svg"),
                                      fxm_tr("OBSTitles.ImageToolTooltip"));
+    chart_button_ = make_tool_button(fxm_tr("OBSTitles.Chart"), fxm_icon("chart-type-bar.svg"),
+                                     QString());
+    table_button_ = make_tool_button(QStringLiteral("Table"), fxm_icon("table.svg"), QString());
+    /* Insert buttons act at once; they are not canvas tools, so they never
+     * stay checked. */
+    add_tool_separator();
+    const auto make_insert_button = [&make_tool_button](const char *icon_name,
+                                                        const QString &name,
+                                                        const QString &tip) {
+        HoldMenuToolButton *button = make_tool_button(name, fxm_icon(icon_name), tip);
+        button->setCheckable(false);
+        return button;
+    };
+    auto *video_button = make_insert_button("layer-type-video.svg", fxm_tr("OBSTitles.Video"),
+        QStringLiteral("Add a video layer from a file."));
+    connect(video_button, &QToolButton::clicked, this,
+            [this]() { emit add_layer_requested(LayerType::Video); });
+    auto *audio_button = make_insert_button("layer-type-audio.svg", fxm_tr("OBSTitles.Audio"),
+        QStringLiteral("Add an audio layer from a file."));
+    connect(audio_button, &QToolButton::clicked, this,
+            [this]() { emit add_layer_requested(LayerType::Audio); });
+    canvas_layer_button_ = make_insert_button("layer-type-color-solid.svg",
+                                              fxm_tr("OBSTitles.ColorSolid"), QString());
+    canvas_layer_menu_ = new QMenu(canvas_layer_button_);
+    canvas_layer_button_->setMenu(canvas_layer_menu_);
+    connect(canvas_layer_button_, &QToolButton::clicked, this,
+            [this]() { emit add_layer_requested(selected_canvas_layer_type_); });
+    for (const LayerType type : {LayerType::ColorSolid, LayerType::Adjustment, LayerType::Empty}) {
+        const char *icon = type == LayerType::ColorSolid ? "layer-type-color-solid.svg" :
+                           type == LayerType::Adjustment ? "layer-type-adjustment.svg"
+                                                         : "layer-type-empty.svg";
+        const QString name = fxm_tr(type == LayerType::ColorSolid ? "OBSTitles.ColorSolid" :
+                                    type == LayerType::Adjustment ? "OBSTitles.AdjustmentLayer"
+                                                                  : "OBSTitles.Empty");
+        connect(canvas_layer_menu_->addAction(fxm_icon(icon), name), &QAction::triggered,
+                this, [this, type]() {
+                    set_selected_canvas_layer_type(type);
+                    emit add_layer_requested(type);
+                });
+    }
+    set_selected_canvas_layer_type(selected_canvas_layer_type_);
+    auto *light_button = make_insert_button("layer-type-light.svg", fxm_tr("OBSTitles.InsertLight"),
+                                            fxm_tr("OBSTitles.InsertLightTooltip"));
+    light_menu_ = new QMenu(light_button);
+    light_button->setMenu(light_menu_);
+    connect(light_button, &QToolButton::clicked, this,
+            [this]() { emit insert_light_requested(); });
+    auto *camera_button = make_insert_button("layer-type-camera.svg", fxm_tr("OBSTitles.InsertCamera"),
+                                             fxm_tr("OBSTitles.InsertCameraTooltip"));
+    connect(camera_button, &QToolButton::clicked, this,
+            [this]() { emit insert_camera_requested(); });
+
+    add_tool_separator();
     color_picker_button_ = make_tool_button(fxm_tr("OBSTitles.ColorPickerTool"), fxm_icon("eyedropper.svg"),
                                             fxm_tr("OBSTitles.ColorPickerToolTooltip") + QStringLiteral(" (I)"));
     gradient_button_ = make_tool_button(fxm_tr("OBSTitles.GradientTool"), gradient_tool_icon(),
@@ -330,6 +325,10 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
     color_picker_action->setCheckable(true);
     auto *gradient_action = new QAction(gradient_tool_icon(), fxm_tr("OBSTitles.GradientTool"), this);
     gradient_action->setCheckable(true);
+    auto *chart_action = new QAction(fxm_icon("chart-type-bar.svg"), fxm_tr("OBSTitles.Chart"), this);
+    chart_action->setCheckable(true);
+    auto *table_action = new QAction(fxm_icon("table.svg"), QStringLiteral("Table"), this);
+    table_action->setCheckable(true);
     tool_group_->addAction(selection_action);
     tool_group_->addAction(direct_selection_action);
     tool_group_->addAction(free_transform_action);
@@ -339,6 +338,8 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
     tool_group_->addAction(image_action);
     tool_group_->addAction(color_picker_action);
     tool_group_->addAction(gradient_action);
+    tool_group_->addAction(chart_action);
+    tool_group_->addAction(table_action);
     selection_button_->setDefaultAction(selection_action);
     direct_selection_button_->setDefaultAction(direct_selection_action);
     free_transform_button_->setDefaultAction(free_transform_action);
@@ -348,6 +349,21 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
     image_button_->setDefaultAction(image_action);
     color_picker_button_->setDefaultAction(color_picker_action);
     gradient_button_->setDefaultAction(gradient_action);
+    chart_button_->setDefaultAction(chart_action);
+    table_button_->setDefaultAction(table_action);
+    chart_menu_ = new QMenu(chart_button_);
+    chart_button_->setMenu(chart_menu_);
+    rebuild_chart_menu();
+    table_menu_ = new QMenu(table_button_);
+    table_button_->setMenu(table_menu_);
+    rebuild_table_menu();
+    set_selected_chart_type(selected_chart_type_);
+    set_selected_table_size(table_rows_, table_columns_);
+    chart_action->setChecked(false);
+    table_action->setChecked(false);
+    selection_action->setChecked(true);
+    connect(chart_action, &QAction::triggered, this, [this]() { emit chart_tool_requested(); });
+    connect(table_action, &QAction::triggered, this, [this]() { emit table_tool_requested(); });
 
     free_transform_menu_ = new QMenu(free_transform_button_);
     free_transform_button_->setMenu(free_transform_menu_);
@@ -399,6 +415,9 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
     connect(gradient_action, &QAction::triggered, this, [this]() {
         emit gradient_tool_requested();
     });
+
+    /* No taller than the tools themselves, so the swatches follow them. */
+    tools_scroll->setMaximumHeight(tools_layout->sizeHint().height());
 
     foreground_background_swatch_ = new ForegroundBackgroundSwatch(this);
     swatch_layout->addWidget(foreground_background_swatch_, 0, Qt::AlignHCenter);
@@ -490,6 +509,112 @@ void ToolsSidebar::rebuild_text_menu()
 
 
 
+void ToolsSidebar::set_selected_chart_type(ChartType type)
+{
+    selected_chart_type_ = type;
+    if (!chart_button_ || !chart_button_->defaultAction())
+        return;
+    const QIcon icon = fxm_icon(
+        type == ChartType::HorizontalBar ? "chart-type-hbar.svg" :
+        type == ChartType::Line ? "chart-type-line.svg" :
+        type == ChartType::Area ? "chart-type-area.svg" :
+        type == ChartType::Pie ? "chart-type-pie.svg" :
+        type == ChartType::Donut ? "chart-type-donut.svg" :
+        type == ChartType::Scatter ? "chart-type-scatter.svg" : "chart-type-bar.svg");
+    chart_button_->defaultAction()->setIcon(icon);
+    chart_button_->setIcon(icon);
+    chart_button_->setToolTip(QStringLiteral(
+        "Chart: drag on the canvas to draw it, or click for the default size. "
+        "Hold for other chart types."));
+}
+
+void ToolsSidebar::rebuild_chart_menu()
+{
+    const struct { ChartType type; const char *icon; QString name; } entries[] = {
+        {ChartType::Bar, "chart-type-bar.svg", fxm_tr("OBSTitles.ChartBar")},
+        {ChartType::HorizontalBar, "chart-type-hbar.svg", QStringLiteral("Horizontal bar")},
+        {ChartType::Line, "chart-type-line.svg", fxm_tr("OBSTitles.ChartLine")},
+        {ChartType::Area, "chart-type-area.svg", fxm_tr("OBSTitles.ChartArea")},
+        {ChartType::Pie, "chart-type-pie.svg", fxm_tr("OBSTitles.ChartPie")},
+        {ChartType::Donut, "chart-type-donut.svg", fxm_tr("OBSTitles.ChartDonut")},
+        {ChartType::Scatter, "chart-type-scatter.svg", fxm_tr("OBSTitles.ChartScatter")},
+    };
+    chart_menu_->clear();
+    for (const auto &entry : entries) {
+        const ChartType type = entry.type;
+        connect(chart_menu_->addAction(fxm_icon(entry.icon), entry.name),
+                &QAction::triggered, this, [this, type]() {
+                    set_selected_chart_type(type);
+                    activate_chart_tool();
+                });
+    }
+}
+
+void ToolsSidebar::set_selected_table_size(int rows, int columns)
+{
+    table_rows_ = std::clamp(rows, 1, 64);
+    table_columns_ = std::clamp(columns, 1, 16);
+    if (table_button_)
+        table_button_->setToolTip(QStringLiteral(
+            "Table %1 × %2: drag on the canvas to draw it, or click for the "
+            "automatic size. Hold for other sizes.").arg(table_rows_).arg(table_columns_));
+}
+
+void ToolsSidebar::rebuild_table_menu()
+{
+    table_menu_->clear();
+    const std::pair<int, int> presets[] = {{2, 2}, {3, 3}, {4, 3}, {6, 2}, {8, 4}};
+    for (const auto &preset : presets) {
+        const int rows = preset.first;
+        const int columns = preset.second;
+        connect(table_menu_->addAction(
+                    QStringLiteral("%1 rows × %2 columns").arg(rows).arg(columns)),
+                &QAction::triggered, this, [this, rows, columns]() {
+                    set_selected_table_size(rows, columns);
+                    activate_table_tool();
+                });
+    }
+    table_menu_->addSeparator();
+    connect(table_menu_->addAction(QStringLiteral("Custom…")), &QAction::triggered,
+            this, [this]() {
+                bool ok = false;
+                const int rows = QInputDialog::getInt(this, QStringLiteral("Table"),
+                    QStringLiteral("Rows"), table_rows_, 1, 64, 1, &ok);
+                if (!ok) return;
+                const int columns = QInputDialog::getInt(this, QStringLiteral("Table"),
+                    QStringLiteral("Columns"), table_columns_, 1, 16, 1, &ok);
+                if (!ok) return;
+                set_selected_table_size(rows, columns);
+                activate_table_tool();
+            });
+}
+
+void ToolsSidebar::set_selected_canvas_layer_type(LayerType type)
+{
+    selected_canvas_layer_type_ = type;
+    if (!canvas_layer_button_)
+        return;
+    const bool adjustment = type == LayerType::Adjustment;
+    const bool empty = type == LayerType::Empty;
+    canvas_layer_button_->setIcon(fxm_icon(adjustment ? "layer-type-adjustment.svg" :
+        empty ? "layer-type-empty.svg" : "layer-type-color-solid.svg"));
+    canvas_layer_button_->setToolTip(QStringLiteral("Add %1. Hold for Color Solid, Adjustment or Empty.")
+        .arg(fxm_tr(adjustment ? "OBSTitles.AdjustmentLayer" :
+                    empty ? "OBSTitles.Empty" : "OBSTitles.ColorSolid")));
+}
+
+void ToolsSidebar::activate_chart_tool()
+{
+    if (chart_button_ && chart_button_->defaultAction())
+        chart_button_->defaultAction()->trigger();
+}
+
+void ToolsSidebar::activate_table_tool()
+{
+    if (table_button_ && table_button_->defaultAction())
+        table_button_->defaultAction()->trigger();
+}
+
 void ToolsSidebar::activate_selection_tool()
 {
     if (selection_button_ && selection_button_->defaultAction())
@@ -559,14 +684,14 @@ void ToolsSidebar::set_background_color(const QColor &color)
 }
 
 
-void ToolsSidebar::set_foreground_gradient(const QColor &start, const QColor &end, int gradient_type)
+void ToolsSidebar::set_foreground_gradient(const QBrush &gradient)
 {
-    if (foreground_background_swatch_) foreground_background_swatch_->set_foreground_gradient(start, end, gradient_type);
+    if (foreground_background_swatch_) foreground_background_swatch_->set_foreground_gradient(gradient);
 }
 
-void ToolsSidebar::set_background_gradient(const QColor &start, const QColor &end, int gradient_type)
+void ToolsSidebar::set_background_gradient(const QBrush &gradient)
 {
-    if (foreground_background_swatch_) foreground_background_swatch_->set_background_gradient(start, end, gradient_type);
+    if (foreground_background_swatch_) foreground_background_swatch_->set_background_gradient(gradient);
 }
 
 void ToolsSidebar::set_foreground_mixed(bool mixed)

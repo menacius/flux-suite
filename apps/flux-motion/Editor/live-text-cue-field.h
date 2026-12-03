@@ -4,21 +4,40 @@
 
 #include <QAbstractItemView>
 #include <QApplication>
+#include <QCompleter>
+#include <QContextMenuEvent>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFocusEvent>
+#include <QFormLayout>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QMimeData>
 #include <QPointer>
+#include <QPushButton>
+#include <QScrollBar>
 #include <QSignalBlocker>
+#include <QStandardItemModel>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QTimer>
+#include <QVBoxLayout>
+#include <algorithm>
 #include <functional>
 
 /* A cue value has two views. While it is being edited the field holds the
  * authored text, {!NAME!} tokens included; otherwise it shows each token's
  * current value in italics. Always read and write the authored text through
- * raw_text()/set_raw_text(): toPlainText() is only what is on screen. */
+ * raw_text()/set_raw_text(): toPlainText() is only what is on screen.
+ *
+ * Variables can be inserted three ways while editing: typing "{!" opens an
+ * autocomplete list of the defined variables, and the context menu offers
+ * "Insert Variable" (pick an existing one) and "New Variable..." (define one,
+ * then insert it). All three insert the token at the text cursor. */
 class LiveTextCueField : public QPlainTextEdit {
 public:
     explicit LiveTextCueField(const QString &text, QWidget *parent = nullptr)
@@ -65,8 +84,70 @@ public:
             viewport()->setToolTip(text);
     }
 
+    /* Called after "New Variable..." changed the shared variable store, so the
+     * owner can persist it. The field itself is not rebuilt. */
+    std::function<void()> variables_changed;
+
+    /* Lets the owner append its own actions to the context menu. Do not give
+     * this widget Qt::CustomContextMenu instead: that bypasses the whole menu,
+     * variable actions included. The returned handler runs only when one of the
+     * appended actions is chosen, after the edit has been committed. */
+    using ContextActionHandler = std::function<void(QAction *)>;
+    std::function<ContextActionHandler(QMenu &)> extend_context_menu;
+
     std::function<void(const QString &)> editing_finished;
     std::function<void(bool)> focus_changed;
+
+    /* True for widgets of a menu, dialog or autocomplete list this field has
+     * open. Clicks there must not end the editing session. Walks parents across
+     * window boundaries (submenus and dialogs are separate windows). */
+    bool owns_transient_widget(const QWidget *widget) const
+    {
+        auto within = [widget](const QWidget *root) {
+            if (!root)
+                return false;
+            for (const QWidget *w = widget; w; w = w->parentWidget()) {
+                if (w == root)
+                    return true;
+            }
+            return false;
+        };
+        return within(transient_.data()) ||
+               (completion_visible() && within(completer_->popup()));
+    }
+
+    /* For an application-wide event filter: a mouse press delivered to anything
+     * outside the field being edited (and outside its menu, dialog or list) ends
+     * that edit session. */
+    static void release_focus_on_outside_press(QObject *watched)
+    {
+        LiveTextCueField *active = nullptr;
+        for (QWidget *focus = QApplication::focusWidget(); focus && !active;
+             focus = focus->parentWidget())
+            active = dynamic_cast<LiveTextCueField *>(focus);
+        if (!active)
+            return;
+        QWidget *pressed = qobject_cast<QWidget *>(watched);
+        if (!pressed)
+            return; // the window's copy of the press; the widget's one follows
+        const bool inside = pressed == active || active->isAncestorOf(pressed) ||
+            active->owns_transient_widget(pressed);
+        if (!inside)
+            active->clearFocus();
+    }
+
+    /* Re-resolves the at-rest view after the variable table changed. A field
+     * that is being edited keeps its authored text untouched. */
+    void refresh_variable_values()
+    {
+        if (!edit_focus_armed_)
+            set_raw_text(raw_text());
+    }
+
+    bool completion_visible() const
+    {
+        return completer_ && completer_->popup() && completer_->popup()->isVisible();
+    }
 
 protected:
     void mousePressEvent(QMouseEvent *event) override
@@ -75,6 +156,22 @@ protected:
         // Swap before the base class places the cursor in the text.
         show_authored_text();
         QPlainTextEdit::mousePressEvent(event);
+        /* Qt's text control ignores a right press, which would propagate it to
+         * the cell and table and read there as a click outside this field. */
+        if (event)
+            event->accept();
+        /* A right click places the cursor where a variable will be inserted,
+         * unless it lands inside an existing selection (which it then replaces). */
+        if (event && event->button() == Qt::RightButton && !isReadOnly()) {
+            const int position = cursorForPosition(event->pos()).position();
+            const QTextCursor current = textCursor();
+            if (!current.hasSelection() || position < current.selectionStart() ||
+                position > current.selectionEnd()) {
+                QTextCursor moved = textCursor();
+                moved.setPosition(position);
+                setTextCursor(moved);
+            }
+        }
     }
 
     void mouseDoubleClickEvent(QMouseEvent *event) override
@@ -113,8 +210,11 @@ protected:
                     guard->clearFocus();
             });
         }
-        if (focus_changed)
-            focus_changed(true);
+        if (!session_open_) {
+            session_open_ = true;
+            if (focus_changed)
+                focus_changed(true);
+        }
     }
 
     void keyPressEvent(QKeyEvent *event) override
@@ -123,6 +223,20 @@ protected:
             if (event)
                 event->ignore();
             return;
+        }
+        if (event && completion_visible()) {
+            switch (event->key()) {
+            case Qt::Key_Return:
+            case Qt::Key_Enter:
+            case Qt::Key_Tab:
+            case Qt::Key_Backtab:
+            case Qt::Key_Escape:
+                // Let the completer accept or dismiss the suggestion.
+                event->ignore();
+                return;
+            default:
+                break;
+            }
         }
         if (event && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
             !event->modifiers().testFlag(Qt::ShiftModifier)) {
@@ -137,10 +251,90 @@ protected:
 
         // A literal newline is intentionally available only through Shift+Enter.
         QPlainTextEdit::keyPressEvent(event);
+        update_completion();
+    }
+
+    void contextMenuEvent(QContextMenuEvent *event) override
+    {
+        if (!event)
+            return;
+        hide_completion();
+        const bool editable = !isReadOnly() && !showing_values_ && edit_focus_armed_;
+        QPointer<QMenu> menu(createStandardContextMenu());
+        if (!menu)
+            return;
+        menu->addSeparator();
+        QMenu *insert_menu = menu->addMenu(QStringLiteral("Insert Variable"));
+        const auto variables = fxm::variables::Store::instance().all();
+        if (variables.empty())
+            insert_menu->addAction(QStringLiteral("No variables defined"))->setEnabled(false);
+        for (const auto &variable : variables) {
+            QString label = variable_label(variable);
+            label.replace(QLatin1Char('&'), QStringLiteral("&&"));
+            QAction *action = insert_menu->addAction(label);
+            action->setData(QString::fromStdString(variable.name));
+            action->setToolTip(QString::fromStdString(variable.value));
+        }
+        insert_menu->setToolTipsVisible(true);
+        insert_menu->setEnabled(editable);
+        QAction *new_action = menu->addAction(QStringLiteral("New Variable..."));
+        new_action->setEnabled(editable);
+
+        ContextActionHandler owner_handler;
+        QList<QAction *> owner_actions;
+        if (extend_context_menu) {
+            menu->addSeparator();
+            const QList<QAction *> own = menu->actions();
+            owner_handler = extend_context_menu(*menu);
+            for (QAction *action : menu->actions()) {
+                if (!own.contains(action))
+                    owner_actions.append(action);
+            }
+        }
+
+        const QPointer<LiveTextCueField> guard(this);
+        const QPoint global = event->globalPos();
+        QAction *chosen = run_transient(menu.data(), [&]() { return menu->exec(global); });
+        if (guard && menu && chosen && owner_handler && owner_actions.contains(chosen)) {
+            /* The menu must survive the field: the owner may rebuild the table
+             * while committing or handling the action. */
+            menu->setParent(nullptr, menu->windowFlags());
+            const QPointer<QMenu> kept(menu);
+            const QPointer<QAction> action(chosen);
+            clearFocus(); // commits the cue before the owner acts on it
+            QTimer::singleShot(0, qApp, [owner_handler, kept, action]() {
+                if (action)
+                    owner_handler(action.data());
+                if (kept)
+                    kept->deleteLater();
+            });
+            return;
+        }
+        bool create = false;
+        QString name;
+        if (menu && chosen) {
+            create = chosen == new_action;
+            name = chosen->data().toString();
+        }
+        if (menu)
+            menu->deleteLater();
+        if (!guard || !editable)
+            return;
+        if (create)
+            create_variable_interactively();
+        else if (!name.isEmpty())
+            insert_variable_token(name);
     }
 
     void focusOutEvent(QFocusEvent *event) override
     {
+        /* Our own context menu, autocomplete list and New Variable dialog take
+         * focus temporarily; that is still the same editing session. */
+        if (suspend_focus_out_ || (event && event->reason() == Qt::PopupFocusReason)) {
+            QPlainTextEdit::focusOutEvent(event);
+            return;
+        }
+        hide_completion();
         const QString text = raw_text();
         edit_focus_armed_ = false;
         QPlainTextEdit::focusOutEvent(event);
@@ -148,7 +342,9 @@ protected:
             editing_finished(text);
         if (!showing_values_)
             show_variable_values();
-        if (focus_changed) {
+        const bool session_was_open = session_open_;
+        session_open_ = false;
+        if (session_was_open && focus_changed) {
             const auto callback = focus_changed;
             QTimer::singleShot(0, qApp, [callback]() { callback(false); });
         }
@@ -159,6 +355,260 @@ protected:
         // A drop must not edit the resolved view, which is never committed.
         return !showing_values_ && QPlainTextEdit::canInsertFromMimeData(source);
     }
+
+private:
+    static constexpr int kVariableNameRole = Qt::UserRole + 1;
+
+    static QString variable_token(const QString &name)
+    {
+        return QStringLiteral("{!") + name + QStringLiteral("!}");
+    }
+
+    static QString variable_label(const fxm::variables::Variable &variable)
+    {
+        QString value = QString::fromStdString(variable.value);
+        value.replace(QLatin1Char('\r'), QLatin1Char(' '));
+        value.replace(QLatin1Char('\n'), QLatin1Char(' '));
+        if (value.size() > 48)
+            value = value.left(47) + QChar(0x2026);
+        if (value.isEmpty())
+            value = QStringLiteral("(empty)");
+        return QString::fromStdString(variable.name) + QStringLiteral("  ") + QChar(0x2014) +
+               QStringLiteral("  ") + value;
+    }
+
+    /* Runs a modal menu/dialog without ending the edit session, then returns
+     * keyboard focus to the field. */
+    template <typename Fn>
+    auto run_transient(QWidget *window, Fn &&fn) -> decltype(fn())
+    {
+        const QPointer<LiveTextCueField> guard(this);
+        transient_ = window;
+        suspend_focus_out_ = true;
+        auto result = fn();
+        if (guard) {
+            transient_ = nullptr;
+            suspend_focus_out_ = false;
+            if (edit_focus_armed_ && !hasFocus())
+                setFocus(Qt::PopupFocusReason);
+        }
+        return result;
+    }
+
+    void insert_variable_token(const QString &name)
+    {
+        if (isReadOnly() || name.isEmpty())
+            return;
+        show_authored_text();
+        QTextCursor cursor = textCursor();
+        cursor.insertText(variable_token(name));
+        setTextCursor(cursor);
+    }
+
+    void create_variable_interactively()
+    {
+        QDialog dialog(this);
+        dialog.setWindowTitle(QStringLiteral("New Variable"));
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *form = new QFormLayout();
+        auto *name_edit = new QLineEdit(&dialog);
+        auto *value_edit = new QLineEdit(&dialog);
+        name_edit->setPlaceholderText(QStringLiteral("e.g. GUEST"));
+        // Selected text becomes the value; the token then replaces it.
+        QString selected = textCursor().selectedText();
+        selected.replace(QChar::ParagraphSeparator, QLatin1Char(' '));
+        value_edit->setText(selected);
+        form->addRow(QStringLiteral("Name"), name_edit);
+        form->addRow(QStringLiteral("Value"), value_edit);
+        layout->addLayout(form);
+        auto *status = new QLabel(&dialog);
+        status->setWordWrap(true);
+        layout->addWidget(status);
+        auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+        layout->addWidget(box);
+        QPushButton *ok = box->button(QDialogButtonBox::Ok);
+        connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+        auto validate = [name_edit, status, ok]() {
+            const std::string name = fxm::variables::trim(name_edit->text().toStdString());
+            if (name.empty()) {
+                status->setText(QString());
+                ok->setText(QStringLiteral("Add"));
+                ok->setEnabled(false);
+                return;
+            }
+            if (!fxm::variables::valid_name(name)) {
+                status->setText(QStringLiteral("A name cannot contain ! { } or line breaks."));
+                ok->setEnabled(false);
+                return;
+            }
+            const bool exists = fxm::variables::Store::instance().lookup(name, nullptr);
+            status->setText(exists
+                ? QStringLiteral("This variable already exists. Its value will be updated "
+                                 "for every cue that uses it.")
+                : QString());
+            ok->setText(exists ? QStringLiteral("Update") : QStringLiteral("Add"));
+            ok->setEnabled(true);
+        };
+        connect(name_edit, &QLineEdit::textChanged, &dialog, validate);
+        validate();
+        name_edit->setFocus();
+        dialog.resize(360, dialog.sizeHint().height());
+
+        const QPointer<LiveTextCueField> guard(this);
+        const int result = run_transient(&dialog, [&]() { return dialog.exec(); });
+        if (!guard || result != QDialog::Accepted)
+            return;
+        add_or_update_variable(name_edit->text(), value_edit->text());
+    }
+
+public:
+    /* Stores NAME=VALUE (updating the value when NAME already exists), inserts
+     * its token at the cursor and notifies variables_changed. Returns false for
+     * an invalid name. Public so tests can drive it without the modal dialog. */
+    bool add_or_update_variable(const QString &name_text, const QString &value_text)
+    {
+        const std::string name = fxm::variables::trim(name_text.toStdString());
+        if (!fxm::variables::valid_name(name) || isReadOnly())
+            return false;
+        auto variables = fxm::variables::Store::instance().all();
+        std::string stored_name = name;
+        bool found = false;
+        for (auto &variable : variables) {
+            if (fxm::variables::names_equal(variable.name, name)) {
+                variable.value = value_text.toStdString();
+                stored_name = variable.name;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            variables.push_back({name, value_text.toStdString()});
+        const bool changed = fxm::variables::Store::instance().set_all(variables);
+        insert_variable_token(QString::fromStdString(stored_name));
+        if (changed && variables_changed)
+            variables_changed();
+        return true;
+    }
+
+private:
+    void ensure_completer()
+    {
+        if (completer_)
+            return;
+        completion_model_ = new QStandardItemModel(this);
+        completer_ = new QCompleter(completion_model_, this);
+        completer_->setWidget(this);
+        completer_->setCompletionMode(QCompleter::PopupCompletion);
+        completer_->setCaseSensitivity(Qt::CaseInsensitive);
+        completer_->setFilterMode(Qt::MatchContains);
+        completer_->setCompletionRole(kVariableNameRole);
+        completer_->setMaxVisibleItems(10);
+        connect(completer_, qOverload<const QString &>(&QCompleter::activated), this,
+                [this](const QString &name) { insert_completion(name); });
+    }
+
+    void hide_completion()
+    {
+        completion_start_ = -1;
+        if (completion_visible())
+            completer_->popup()->hide();
+    }
+
+    /* Shows the variable list while the cursor follows an unfinished "{!..."
+     * token in the current line, filtered by what was typed after "{!". */
+    void update_completion()
+    {
+        if (showing_values_ || isReadOnly() || !edit_focus_armed_) {
+            hide_completion();
+            return;
+        }
+        const QTextCursor cursor = textCursor();
+        if (cursor.hasSelection()) {
+            hide_completion();
+            return;
+        }
+        const QString before = cursor.block().text().left(cursor.positionInBlock());
+        const int open = before.lastIndexOf(QStringLiteral("{!"));
+        if (open < 0) {
+            hide_completion();
+            return;
+        }
+        const QString typed = before.mid(open + 2);
+        if (typed.size() > 128 || typed.contains(QLatin1Char('!')) ||
+            typed.contains(QLatin1Char('{')) || typed.contains(QLatin1Char('}'))) {
+            hide_completion();
+            return;
+        }
+        const auto variables = fxm::variables::Store::instance().all();
+        if (variables.empty()) {
+            hide_completion();
+            return;
+        }
+        ensure_completer();
+        const uint64_t revision = fxm::variables::Store::instance().revision();
+        if (completion_revision_ != revision || completion_model_->rowCount() == 0) {
+            completion_model_->clear();
+            for (const auto &variable : variables) {
+                auto *item = new QStandardItem(variable_label(variable));
+                item->setData(QString::fromStdString(variable.name), kVariableNameRole);
+                item->setToolTip(QString::fromStdString(variable.value));
+                item->setEditable(false);
+                completion_model_->appendRow(item);
+            }
+            completion_revision_ = revision;
+        }
+        completion_start_ = cursor.block().position() + open;
+        completer_->setCompletionPrefix(typed.trimmed());
+        if (completer_->completionCount() == 0) {
+            hide_completion();
+            return;
+        }
+        QAbstractItemView *popup = completer_->popup();
+        popup->setCurrentIndex(completer_->completionModel()->index(0, 0));
+        QRect rect = cursorRect();
+        rect.translate(viewport()->pos());
+        const int width = popup->sizeHintForColumn(0) +
+                          popup->verticalScrollBar()->sizeHint().width() + 8;
+        rect.setWidth(std::clamp(width, 200, 460));
+        completer_->complete(rect);
+    }
+
+public:
+    /* Replaces the typed "{!prefix" (and the rest of the token when the cursor
+     * sits inside an existing one) with the complete {!NAME!} token. Public so
+     * tests can accept a suggestion without a native popup. */
+    void insert_completion(const QString &name)
+    {
+        if (completion_start_ < 0 || name.isEmpty() || isReadOnly() || showing_values_)
+            return;
+        QTextCursor cursor = textCursor();
+        const int end = cursor.position();
+        if (end < completion_start_) {
+            completion_start_ = -1;
+            return;
+        }
+        int extra = 0;
+        const QString after = cursor.block().text().mid(cursor.positionInBlock());
+        const int close = after.indexOf(QStringLiteral("!}"));
+        if (close >= 0) {
+            const QString middle = after.left(close);
+            if (!middle.contains(QLatin1Char('!')) && !middle.contains(QLatin1Char('{')) &&
+                !middle.contains(QLatin1Char('}')))
+                extra = close + 2;
+        }
+        cursor.setPosition(completion_start_);
+        cursor.setPosition(end + extra, QTextCursor::KeepAnchor);
+        cursor.insertText(variable_token(name));
+        setTextCursor(cursor);
+        if (completion_visible())
+            completer_->popup()->hide();
+        completion_start_ = -1;
+    }
+
+    /* The autocomplete list, for tests. */
+    QCompleter *variable_completer() const { return completer_; }
 
 private:
     void replace_document_text(const QString &text)
@@ -220,4 +670,11 @@ private:
     QString raw_text_;
     bool showing_values_ = false;
     bool edit_focus_armed_ = false;
+    bool suspend_focus_out_ = false;
+    bool session_open_ = false;
+    QPointer<QWidget> transient_;
+    QCompleter *completer_ = nullptr;
+    QStandardItemModel *completion_model_ = nullptr;
+    uint64_t completion_revision_ = ~uint64_t(0);
+    int completion_start_ = -1;
 };

@@ -559,16 +559,16 @@ void TitleDock::populate_exposed_text()
                     "QPlainTextEdit{border:2px solid #f0a000;}"
                     "QWidget[externalDataBound=\"true\"]{border:2px solid #f0a000;}"));
             }
-            widget->setContextMenuPolicy(Qt::CustomContextMenu);
-            connect(widget, &QWidget::customContextMenuRequested, this,
-                    [this, title, row, col, layer, authored_value, widget](const QPoint &point) {
+            QPointer<TitleDock> dock(this);
+            auto build_binding_menu =
+                [this, dock, title, row, col, layer](QMenu &menu)
+                    -> std::function<void(QAction *)> {
                 const std::string row_id = live_text_row_id(*title, row);
                 const LiveTextCueCellState state =
                     live_text_cue_cell_state(*title, row_id, layer->id);
                 const auto *current = live_text_external_binding_for_cell(
                     *title, row_id, layer->id);
 
-                QMenu menu(widget);
                 QAction *edit_action = nullptr;
                 QAction *remove_action = nullptr;
                 QAction *detach_action = nullptr;
@@ -589,8 +589,19 @@ void TitleDock::populate_exposed_text()
                             QStringLiteral("Restore table-managed value"));
                 }
 
-                QAction *chosen = menu.exec(widget->mapToGlobal(point));
-                if (!chosen) return;
+                return [this, dock, title, row, col, layer, edit_action,
+                        remove_action, detach_action, restore_action](QAction *chosen) {
+                if (!dock || !chosen || row < 0 ||
+                    row >= static_cast<int>(title->live_text_rows.size()) ||
+                    col < 0 || col >= static_cast<int>(title->live_text_rows[row].size()))
+                    return;
+                // Read now: an in-progress edit is committed before this runs.
+                const std::string authored_value = title->live_text_rows[row][col];
+                const std::string row_id = live_text_row_id(*title, row);
+                const LiveTextCueCellState state =
+                    live_text_cue_cell_state(*title, row_id, layer->id);
+                const auto *current = live_text_external_binding_for_cell(
+                    *title, row_id, layer->id);
                 if (chosen == detach_action) {
                     const std::string live_value = effective_live_text_cue_value(
                         *title, row, *layer, authored_value);
@@ -653,6 +664,21 @@ void TitleDock::populate_exposed_text()
                 TitleDataStore::instance().save();
                 TitleDataStore::instance().notify_change();
                 populate_exposed_text();
+                };
+            };
+            if (auto *edit = dynamic_cast<LiveTextCueField *>(widget)) {
+                /* The text field owns its context menu (variables); the binding
+                 * actions are appended to it. */
+                edit->extend_context_menu = build_binding_menu;
+                return;
+            }
+            widget->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(widget, &QWidget::customContextMenuRequested, this,
+                    [build_binding_menu, widget](const QPoint &point) {
+                QMenu menu(widget);
+                const auto handle = build_binding_menu(menu);
+                if (QAction *chosen = menu.exec(widget->mapToGlobal(point)))
+                    handle(chosen);
             });
         };
 
@@ -728,6 +754,9 @@ void TitleDock::populate_exposed_text()
                     edit->setStyleSheet(QStringLiteral("QPlainTextEdit{padding:3px;}"));
                     edit->editing_finished = [this, title, row, col](const QString &text) {
                         commit_live_text_cell_edit(title, row, col, text);
+                    };
+                    edit->variables_changed = [this]() {
+                        apply_title_variables_change(false);
                     };
                     if (live_text_cue_cell_state(
                             *title, live_text_row_id(*title, row), exposed[col]->id) !=
@@ -1495,6 +1524,11 @@ void TitleDock::on_edit_variables()
     if (!fxm::variables::Store::instance().set_all(variables))
         return;
 
+    apply_title_variables_change(true);
+}
+
+void TitleDock::apply_title_variables_change(bool rebuild_table)
+{
     save_title_variables();
     /* Cue rows that reference a variable change what they render. Rebuild the
      * cue cache for every title that has rows; the active cue is not re-cued,
@@ -1504,14 +1538,18 @@ void TitleDock::on_edit_variables()
             CacheManager::instance().refreshLiveCueStructureAsync(title);
     }
     TitleDataStore::instance().touch_runtime_change();
-    populate_exposed_text();
+    if (rebuild_table) {
+        populate_exposed_text();
+        return;
+    }
+    /* Called from inside a cue field that is still being edited ("New
+     * Variable..."): rebuilding the table would destroy that field. Only
+     * re-resolve the at-rest view of the other fields. */
+    if (text_table_) {
+        // LiveTextCueField has no Q_OBJECT, so filter plain-text edits by cast.
+        for (auto *edit : text_table_->findChildren<QPlainTextEdit *>()) {
+            if (auto *field = dynamic_cast<LiveTextCueField *>(edit))
+                field->refresh_variable_values();
+        }
+    }
 }
-
-
-std::shared_ptr<Title> TitleDock::create_template_title(const std::string &name,
-                                                         int template_id)
-{
-    auto title = TitleDataStore::instance().create_title(name);
-    title->layers.clear();
-    title->bg_color = 0x00000000;
-    title->duration = 7.0;

@@ -491,6 +491,10 @@ QString CacheManager::contentHash(const Title &title) const
         add(f.gradient_start_opacity); add(f.gradient_end_opacity); add(f.gradient_opacity);
         add(f.gradient_angle); add(f.gradient_center_x); add(f.gradient_center_y);
         add(f.gradient_scale); add(f.gradient_focal_x); add(f.gradient_focal_y);
+        add((quint64)f.gradient_stops.size());
+        for (const auto &stop : f.gradient_stops) {
+            add((quint32)stop.color); add(stop.position); add(stop.opacity);
+        }
     };
     auto add_stroke = [&](const RichTextStroke &stroke) {
         add(stroke.enabled); add(stroke.width); add(stroke.opacity);
@@ -500,7 +504,7 @@ QString CacheManager::contentHash(const Title &title) const
     auto add_char_format = [&](const RichTextCharFormat &f) {
         add(QString::fromStdString(f.font_family)); add(QString::fromStdString(f.font_style));
         add(f.font_size); add(f.bold); add(f.italic); add(f.underline); add(f.strikethrough);
-        add(f.kerning); add(f.kerning_mode); add(f.manual_kerning); add(f.tracking);
+        add(f.kerning); add(f.kerning_mode); add(f.manual_kerning); add(f.tracking); add(f.word_spacing);
         add(f.scale_x); add(f.scale_y); add(f.baseline_shift); add(caps_keyed_text_style(f.text_style));
         add(f.ligatures); add(f.stylistic_alternates); add(f.fractions); add(f.opentype_features);
         add(QString::fromStdString(f.language)); add_fill(f.fill); add_stroke(f.stroke);
@@ -523,6 +527,7 @@ QString CacheManager::contentHash(const Title &title) const
             add(f.kerning); add(f.kerning_mode); add(f.manual_kerning);
         }
         if (mask & RichTextCharTracking) add(f.tracking);
+        if (mask & RichTextCharWordSpacing) add(f.word_spacing);
         if (mask & RichTextCharScaleX) add(f.scale_x);
         if (mask & RichTextCharScaleY) add(f.scale_y);
         if (mask & RichTextCharBaselineShift) add(f.baseline_shift);
@@ -929,6 +934,7 @@ QString CacheManager::contentHash(const Title &title) const
             add(layer->chart_axes_enabled); add(layer->chart_axis_labels_enabled);
             add(layer->chart_data_labels_enabled); add(layer->chart_legend_enabled);
             add(layer->chart_fill_enabled); add(layer->chart_outline_enabled);
+            add(layer->chart_smooth_lines);
             add((quint32)layer->chart_background_color); add((quint32)layer->chart_grid_color);
             add((quint32)layer->chart_axis_color); add((quint32)layer->chart_label_color);
             add(QString::fromStdString(layer->chart_font_family));
@@ -962,6 +968,7 @@ QString CacheManager::contentHash(const Title &title) const
         add(caps_keyed_text_style(layer->text_style)); add(layer->text_underline); add(layer->text_strikethrough);
         add(layer->text_ligatures); add(layer->text_stylistic_alternates);
         add(layer->text_fractions); add(layer->text_opentype_features);
+        add(layer->text_word_spacing);
         add(QString::fromStdString(layer->text_language));
         add(layer->text_overflow_mode); add(layer->text_fit_min_scale);
         add(layer->text_box_width_to_text); add(layer->text_box_height_to_text);

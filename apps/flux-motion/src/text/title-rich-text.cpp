@@ -27,6 +27,7 @@ RichTextCharFormat rich_text_char_format_from_layer(const Layer &layer)
     f.kerning_mode = layer.kerning_mode;
     f.manual_kerning = layer.manual_kerning;
     f.tracking = layer.char_tracking;
+    f.word_spacing = layer.text_word_spacing;
     f.scale_x = layer.char_scale_x;
     f.scale_y = layer.char_scale_y;
     f.baseline_shift = layer.baseline_shift;
@@ -152,6 +153,7 @@ uint32_t rich_text_char_format_difference_mask(const RichTextCharFormat &a,
         (a.kerning != b.kerning || a.kerning_mode != b.kerning_mode ||
          a.manual_kerning != b.manual_kerning)) diff |= RichTextCharKerning;
     if ((mask & RichTextCharTracking) && a.tracking != b.tracking) diff |= RichTextCharTracking;
+    if ((mask & RichTextCharWordSpacing) && a.word_spacing != b.word_spacing) diff |= RichTextCharWordSpacing;
     if ((mask & RichTextCharScaleX) && a.scale_x != b.scale_x) diff |= RichTextCharScaleX;
     if ((mask & RichTextCharScaleY) && a.scale_y != b.scale_y) diff |= RichTextCharScaleY;
     if ((mask & RichTextCharBaselineShift) && a.baseline_shift != b.baseline_shift) diff |= RichTextCharBaselineShift;
@@ -184,6 +186,7 @@ void rich_text_merge_char_format(RichTextCharFormat &target,
         target.manual_kerning = source.manual_kerning;
     }
     if (mask & RichTextCharTracking) target.tracking = source.tracking;
+    if (mask & RichTextCharWordSpacing) target.word_spacing = source.word_spacing;
     if (mask & RichTextCharScaleX) target.scale_x = source.scale_x;
     if (mask & RichTextCharScaleY) target.scale_y = source.scale_y;
     if (mask & RichTextCharBaselineShift) target.baseline_shift = source.baseline_shift;
@@ -785,6 +788,7 @@ static void rich_text_document_sync_layer_mirrors_impl(
     layer.kerning_mode = f.kerning_mode;
     layer.manual_kerning = f.manual_kerning;
     layer.char_tracking = f.tracking;
+    layer.text_word_spacing = f.word_spacing;
     layer.char_scale_x = f.scale_x;
     layer.char_scale_y = f.scale_y;
     layer.baseline_shift = f.baseline_shift;
@@ -1956,7 +1960,7 @@ static std::string learned_style_fingerprint(const RichTextAutoStyleRule &rule)
     out << rule.cached_mask << '|' << rule.style_preset_id << '|'
         << f.font_family << '|' << f.font_style << '|' << f.font_size << '|'
         << f.bold << f.italic << f.underline << f.strikethrough << '|'
-        << f.tracking << '|' << f.scale_x << '|' << f.scale_y << '|'
+        << f.tracking << '|' << f.word_spacing << '|' << f.scale_x << '|' << f.scale_y << '|'
         << f.baseline_shift << '|' << f.fill.type << '|' << f.fill.color << '|'
         << f.stroke.enabled << '|' << f.stroke.width << '|' << f.stroke.opacity << '|'
         << f.stroke.fill.type << '|' << f.stroke.fill.color;

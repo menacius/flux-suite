@@ -58,6 +58,7 @@
 #include <string>
 #include <vector>
 #include <set>
+#include <unordered_map>
 
 /* Forward declarations for sub-widgets */
 class CanvasPreview;
@@ -242,6 +243,8 @@ private:
     void refresh_project_panel();
     void open_project_title(const std::string &title_id);
     void create_project_title();
+    void show_templates_library();
+    bool add_template_to_project(QWidget *window, const QString &path);
     void duplicate_project_titles(const std::vector<std::string> &title_ids);
     void rename_project_title(const std::string &title_id);
     void delete_project_titles(const std::vector<std::string> &title_ids);
@@ -297,6 +300,21 @@ private:
     void duplicate_selected_layers();
     void group_selected_layers();
     void ungroup_selected_layers();
+    /* Development Version 435: responsive layout (responsive-layout.inc). */
+    void insert_table_layer(int rows, int columns);
+    /* An invalid frame inserts a content-sized table at the canvas centre; an
+     * empty one centres it on the frame's position. */
+    void insert_table_in_frame(int rows, int columns, const QPointF &center,
+                               const QSizeF &size);
+    void create_box_layer_from_canvas(LayerType type, const QRectF &rect,
+                                      const QPointF &canvas_pt, bool has_size);
+    void create_layout_stack_from_selection(LayoutDirection direction);
+    void handle_layout_structure_action(const QString &action, const std::string &layer_id);
+    void reconcile_new_table_children(bool reset);
+    std::shared_ptr<Layer> make_table_text_cell(const Layer &table, const std::string &text,
+                                                int row, int column);
+    std::shared_ptr<Layer> make_table_shape(const Layer &table, const std::string &name,
+                                            uint32_t argb);
     void add_selected_layers_to_group(const std::string &group_id);
     void remove_selected_layers_from_group();
     void drop_layer_list_rows(const std::vector<std::string> &layer_ids,
@@ -372,7 +390,7 @@ private:
     void load_new_layer_defaults();
     void save_new_layer_defaults() const;
     void open_default_sidebar_color_popup(bool foreground);
-    enum class EditorTool { Selection, DirectSelection, FreeTransform, Shape, Pen, Text, Image, ColorPicker, Gradient };
+    enum class EditorTool { Selection, DirectSelection, FreeTransform, Shape, Pen, Text, Image, ColorPicker, Gradient, Table, Chart };
     void activate_editor_tool(EditorTool tool);
     void handle_gradient_editor_tool_request(bool active);
     void load_editor_layout();
@@ -616,4 +634,7 @@ private:
     std::vector<TitleCamera> layer_clipboard_cameras_;
     std::string layer_clipboard_source_title_id_;
     std::set<std::string> pending_text_layer_auto_names_;
+    /* Table id -> child ids seen at the last reconcile; new children are
+     * moved into the next free cell instead of stacking on one cell. */
+    std::unordered_map<std::string, std::set<std::string>> known_table_children_;
 };

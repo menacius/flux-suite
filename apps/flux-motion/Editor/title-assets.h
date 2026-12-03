@@ -212,7 +212,18 @@ static inline QIcon fxm_tinted_svg_icon(const QString &icon_path,
         renderer.render(&painter, QRectF(0, 0, size, size));
         painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
         painter.fillRect(pixmap.rect(), color);
+        painter.end();
         icon.addPixmap(pixmap);
+
+        /* The style's generated disabled rendering barely dims a light
+         * monochrome glyph, so every icon carries its own. */
+        QPixmap dimmed(size, size);
+        dimmed.fill(Qt::transparent);
+        QPainter dim_painter(&dimmed);
+        dim_painter.setOpacity(0.35);
+        dim_painter.drawPixmap(0, 0, pixmap);
+        dim_painter.end();
+        icon.addPixmap(dimmed, QIcon::Disabled);
     }
     return icon;
 }

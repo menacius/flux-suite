@@ -1,3 +1,4 @@
+#include "build-info.h"
 #include "title-variables-settings.h"
 #include "standalone-editor-host.h"
 #include "standalone-obs-graphics-runtime.h"

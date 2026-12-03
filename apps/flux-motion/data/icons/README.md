@@ -1,6 +1,10 @@
 # UI and branding icons
 
-Most monochrome UI SVGs in this directory use `currentColor` and are rendered through the plugin icon helper so they inherit the active OBS palette. The corresponding Font Awesome Free artwork is licensed under CC BY 4.0; see the project license notice for third-party terms.
+All monochrome UI SVGs in this directory come from one set, [Tabler Icons](https://tabler.io/icons) (24 px grid, 2 px stroke, MIT license, see `TABLER-LICENSE.txt`). Each file names its Tabler icon and where it was fetched from (opensvg.dev or the official `@tabler/icons` npm package) in a comment. File names are the application's own, so code refers to a role rather than to a glyph.
+
+The exception is the paragraph set Tabler has no glyphs for: `text-justify-*`, `align-justify*` and `text-verticalalign-*`. These are drawn for Flux Motion on the same grid and stroke as Tabler's `align-left`, and say so in their comment.
+
+To add or change an icon, take the SVG from the Tabler set (for example through https://opensvg.dev/) instead of drawing one. Keep `currentColor`: the icon helper replaces it with the active palette color and also derives the disabled rendering.
 
 Branding assets are intentionally not recolored:
 
