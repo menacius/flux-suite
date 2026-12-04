@@ -44,6 +44,6 @@ assert "std::atomic_bool cache_enabled_{true}" in cache
 
 # The standalone public version stays independent of the OBS plugin release.
 assert int(cmake.split('set(OBS_FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 422
-assert version == "2026 - v0.8.30-alpha"
+assert version == "2026 - v0.8.40-alpha"
 
 print("Welcome popup and first-install prerender default contract passed")

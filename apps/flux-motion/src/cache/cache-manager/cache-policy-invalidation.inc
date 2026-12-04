@@ -4,6 +4,10 @@
     add(title.default_light_enabled);
     add(quant(title.environment_exposure, 0.001));
     add(TitlePreferences::shadow_map_size_px());
+    add(TitlePreferences::depth_supersample_factor());
+    add(TitlePreferences::ambient_occlusion_enabled());
+    add(TitlePreferences::ambient_occlusion_intensity_percent());
+    add(TitlePreferences::ambient_occlusion_radius_px());
     for (const TitleLight &light : title.lights) {
         add(light.enabled); add((int)light.type); add((int)light.falloff);
         add_vec3(light.position, 0.25); add_vec3(light.target, 0.25);
@@ -85,14 +89,29 @@
         add(layer->geometry_bevel_front); add(layer->geometry_bevel_back);
         add(quant(layer->geometry_bevel_curvature, 0.01));
         add(quant(layer->geometry_bevel_width_percent, 0.01));
+        add(layer->geometry_bevel_chisel); add(layer->material_shade_type);
+        add(layer->geometry_bevel_enabled);
+        add(layer->geometry_bevel_custom);
+        add(layer->geometry_bevel_sample_straight);
+        add(layer->geometry_bevel_sample_even);
+        for (const BevelCurvePoint &point : layer->geometry_bevel_curve) {
+            add(quant(point.x, 0.0001)); add(quant(point.y, 0.0001)); add(point.smooth);
+        }
+        add(layer->geometry_extrusion_direction);
+        add(quant(layer->geometry_facet_angle, 0.01));
+        add(layer->material_self_shadow);
+        for (const std::string *map : {&layer->material_diffuse_map,
+                 &layer->material_specular_map,
+                 &layer->material_metallic_map, &layer->material_roughness_map,
+                 &layer->material_normal_map})
+            add(QString::fromStdString(*map));
+        add(quant(layer->material_normal_strength, 0.001));
         add(layer->material_accepts_lights);
         add(layer->material_casts_shadows);
         add(layer->material_accepts_shadows);
-        add(layer->material_appears_in_reflections);
         add_anim(layer->material_ambient, 0.001);
         add_anim(layer->material_diffuse, 0.001);
         add_anim(layer->material_specular, 0.001);
-        add_anim(layer->material_shininess, 0.05);
         add_anim(layer->material_metallic, 0.001);
         add_anim(layer->material_roughness, 0.001);
         add_anim(layer->material_reflection_intensity, 0.001);
@@ -253,7 +272,7 @@ bool CacheManager::titleHasTimelineChanges(const Title &title) const
         if (animated(layer->position) || animated(layer->scale) || animated(layer->rotation) ||
             animated(layer->opacity) || animated(layer->material_ambient) ||
             animated(layer->material_diffuse) || animated(layer->material_specular) ||
-            animated(layer->material_shininess) || animated(layer->material_metallic) ||
+            animated(layer->material_metallic) ||
             animated(layer->material_roughness) ||
             animated(layer->material_reflection_intensity) ||
             animated(layer->material_emissive_color_a) ||

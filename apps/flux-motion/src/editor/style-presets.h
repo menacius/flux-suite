@@ -16,6 +16,7 @@
 class QLineEdit;
 class QComboBox;
 class QListWidget;
+class QSlider;
 class QToolButton;
 
 namespace obsfxm {
@@ -81,7 +82,8 @@ public:
     static bool gradientPresetToCharFormat(const StylePreset &preset, RichTextCharFormat &format);
     static uint32_t textPresetCharMask();
     static uint32_t gradientPresetCharMask();
-    static QPixmap thumbnail(const StylePreset &preset, const QSize &size);
+    static QPixmap thumbnail(const StylePreset &preset, const QSize &size,
+                             qreal device_pixel_ratio = 1.0);
 
 private:
     QString storagePath() const;
@@ -119,6 +121,7 @@ private:
     QLineEdit *search_ = nullptr;
     QComboBox *category_filter_ = nullptr;
     QListWidget *list_ = nullptr;
+    QSlider *thumbnail_size_ = nullptr;
     QToolButton *add_button_ = nullptr;
     QToolButton *apply_button_ = nullptr;
     QToolButton *edit_button_ = nullptr;

@@ -581,7 +581,7 @@ static QBrush background_gradient_fill_brush(const Layer &layer, const QRectF &b
                                effect->effect_gradient_start_color, effect->effect_gradient_start_opacity,
                                std::clamp((double)effect->effect_gradient_end_pos, 0.0, 1.0),
                                effect->effect_gradient_end_color, effect->effect_gradient_end_opacity,
-                               {});
+                               effect->effect_gradient_stops);
 }
 
 static QBrush stroke_gradient_fill_brush(const Layer &layer, const QRectF &box, double layer_opacity = 1.0)
@@ -598,8 +598,44 @@ static QBrush stroke_gradient_fill_brush(const Layer &layer, const QRectF &box, 
                                layer.stroke_gradient_stops);
 }
 
+/* Cairo has no conical gradient, so the QPainter gradient used by text is
+ * rendered into a surface pattern covering the box and its surroundings. */
+static cairo_pattern_t *create_conical_gradient_pattern(const QBrush &brush, double x, double y,
+                                                        double w, double h, double outside)
+{
+    const double margin = std::ceil(64.0 + std::max(0.0, outside));
+    const QRectF area(x - margin, y - margin,
+                      std::max(1.0, w) + margin * 2.0, std::max(1.0, h) + margin * 2.0);
+    const double scale = std::min(1.0, 4096.0 / std::max(area.width(), area.height()));
+    const int width = std::max(1, static_cast<int>(std::ceil(area.width() * scale)));
+    const int height = std::max(1, static_cast<int>(std::ceil(area.height() * scale)));
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+    if (cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
+        cairo_surface_flush(surface);
+        QImage image(cairo_image_surface_get_data(surface), width, height,
+                     cairo_image_surface_get_stride(surface), QImage::Format_ARGB32_Premultiplied);
+        QPainter painter(&image);
+        painter.scale(scale, scale);
+        painter.translate(-area.left(), -area.top());
+        painter.fillRect(area, brush);
+        painter.end();
+        cairo_surface_mark_dirty(surface);
+    }
+    cairo_pattern_t *pattern = cairo_pattern_create_for_surface(surface);
+    cairo_surface_destroy(surface);
+    cairo_matrix_t matrix;
+    cairo_matrix_init_scale(&matrix, scale, scale);
+    cairo_matrix_translate(&matrix, -area.left(), -area.top());
+    cairo_pattern_set_matrix(pattern, &matrix);
+    cairo_pattern_set_extend(pattern, CAIRO_EXTEND_PAD);
+    return pattern;
+}
+
 static cairo_pattern_t *create_fill_gradient_pattern(const Layer &layer, double x, double y, double w, double h, double layer_alpha)
 {
+    if (normalized_gradient_type(layer.gradient_type) == 2)
+        return create_conical_gradient_pattern(
+            gradient_fill_brush(layer, QRectF(x, y, w, h), layer_alpha), x, y, w, h, 0.0);
     const double opacity = std::clamp((double)layer.gradient_opacity * layer_alpha, 0.0, 1.0);
     const double cx = x + (double)layer.gradient_center_x * w;
     const double cy = y + (double)layer.gradient_center_y * h;
@@ -634,6 +670,10 @@ static cairo_pattern_t *create_fill_gradient_pattern(const Layer &layer, double 
 
 static cairo_pattern_t *create_stroke_gradient_pattern(const Layer &layer, double x, double y, double w, double h, double layer_alpha)
 {
+    if (normalized_gradient_type(layer.stroke_gradient_type) == 2)
+        return create_conical_gradient_pattern(
+            stroke_gradient_fill_brush(layer, QRectF(x, y, w, h), layer_alpha), x, y, w, h,
+            layer.stroke_width * 2.0);
     const double opacity = std::clamp((double)layer.stroke_gradient_opacity * layer_alpha, 0.0, 1.0);
     const double cx = x + (double)layer.stroke_gradient_center_x * w;
     const double cy = y + (double)layer.stroke_gradient_center_y * h;
@@ -677,6 +717,20 @@ static cairo_pattern_t *create_background_gradient_pattern(const Layer &layer, d
 
 static cairo_pattern_t *create_background_gradient_pattern_for_effect(const LayerEffect &effect, double x, double y, double w, double h, double layer_alpha)
 {
+    if (normalized_gradient_type(effect.effect_gradient_type) == 2)
+        return create_conical_gradient_pattern(
+            make_gradient_brush(effect.effect_gradient_type, effect.effect_gradient_spread,
+                                QRectF(x, y, w, h),
+                                std::clamp((double)effect.effect_gradient_opacity * layer_alpha, 0.0, 1.0),
+                                effect.effect_gradient_center_x, effect.effect_gradient_center_y,
+                                effect.effect_gradient_focal_x, effect.effect_gradient_focal_y,
+                                effect.effect_gradient_scale, effect.effect_gradient_angle,
+                                std::clamp((double)effect.effect_gradient_start_pos, 0.0, 1.0),
+                                effect.effect_gradient_start_color, effect.effect_gradient_start_opacity,
+                                std::clamp((double)effect.effect_gradient_end_pos, 0.0, 1.0),
+                                effect.effect_gradient_end_color, effect.effect_gradient_end_opacity,
+                                effect.effect_gradient_stops),
+            x, y, w, h, effect.effect_stroke_width * 2.0);
     const double opacity = std::clamp((double)effect.effect_gradient_opacity * layer_alpha, 0.0, 1.0);
     const double cx = x + (double)effect.effect_gradient_center_x * w;
     const double cy = y + (double)effect.effect_gradient_center_y * h;
@@ -703,6 +757,8 @@ static cairo_pattern_t *create_background_gradient_pattern_for_effect(const Laye
     };
     add_stop(start_pos, effect.effect_gradient_start_color, effect.effect_gradient_start_opacity);
     add_stop(end_pos, effect.effect_gradient_end_color, effect.effect_gradient_end_opacity);
+    for (const auto &stop : effect.effect_gradient_stops)
+        add_stop(stop.position, stop.color, stop.opacity);
     cairo_pattern_set_extend(pattern, cairo_gradient_extend(effect.effect_gradient_spread, effect.effect_gradient_type));
     return pattern;
 }
@@ -1375,6 +1431,9 @@ static QFont font_for_layer(const Layer &layer, double t)
     font.setKerning(layer.kerning_mode != 2 && layer.font_kerning);
     const float effective_tracking = (float)eval_char_tracking(layer, t) + (layer.kerning_mode == 2 ? layer.manual_kerning : 0.0f);
     font.setLetterSpacing(QFont::AbsoluteSpacing, effective_tracking);
+    font.setWordSpacing(!layer.rich_text.empty()
+                            ? layer.rich_text.default_format.word_spacing
+                            : layer.text_word_spacing);
     font.setStretch(std::clamp((int)std::round(eval_char_scale_x(layer, t) * 100.0), 1, 4000));
     apply_text_style_to_font(font, layer);
     return font;

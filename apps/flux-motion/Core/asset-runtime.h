@@ -18,6 +18,9 @@ bool layer_has_raster_animation(const Layer &layer);
 bool title_has_timeline_animation(const Title &title);
 bool asset_layer_has_timeline_animation(const Title &title,
                                          const Layer &asset_layer);
+/* The asset repeats: its source loops, or an independent instance repeats. */
+bool layer_loops(const Layer &layer);
+bool layer_starts_on_show(const Layer &layer);
 bool layer_uses_independent_playback(const Layer &layer);
 /* True when at least one Asset Layer owns an animated, wall-clock-driven
  * instance.  Render/editor schedulers use this independently of the parent
@@ -34,6 +37,19 @@ double map_elapsed_to_local_time(const Layer &asset_layer,
  * monotonic clock that is completely detached from the parent playhead. */
 double resolve_local_time(const std::string &title_id, const Layer &asset_layer,
                           double synchronized_time);
+
+/* What one OBS source currently displays. */
+struct PresentationState {
+    std::string title_id;
+    bool shown = false;
+    bool on_air = false;
+};
+
+/* Records whether a source displays a title (title may be null when it does
+ * not). Start-on-show assets restart when the title appears and again when it
+ * goes on air, unless another source already displays it there. */
+void update_presentation(const Title *title, PresentationState &state,
+                         bool shown, bool on_air);
 
 void reset_layer(const std::string &title_id, const std::string &layer_id);
 void clear_title(const std::string &title_id);

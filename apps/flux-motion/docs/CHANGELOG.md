@@ -1,3 +1,138 @@
+# 2026 - v.0.8.45-alpha — Development Version 480
+
+- Added extrusion direction, a separate Bevel switch, five bevel profiles and
+  a custom curve editor with presets. Improved bevel geometry and mesh reuse.
+- Added material image maps, normal maps, Self Shadow, Shade Type and a
+  resizable material preview. Roughness now also controls highlight sharpness.
+- Added adjustable 3D antialiasing and optional Ambient Occlusion. Motion Blur
+  preserves 3D geometry, lighting, intersections and moving shadows.
+- Redesigned effect controls and shared colour/gradient popups; Background
+  Color supports up to eight gradient stops and shared presets.
+- Improved `.mogrt` export: animated size and colours, text transitions,
+  alignment and wrapping, Motion Blur, font matching and SVG conversion.
+- Added collection/global variable scopes, JSON import/export and an updated
+  Variables window. Looping assets can start automatically when shown.
+- Updated transport, layer and title-type icons; canvas handles take priority
+  over guides at the same point.
+- See the [complete changelog since v0.8.40](../../../docs/releases/v0.8.45-alpha.md)
+  for OBS-specific changes, compatibility notes and the comparison baseline.
+
+# 2026 - v0.8.40-alpha — Development Version 480
+
+- Bevelled and extruded solids use indexed meshes: about a third of the
+  vertices to upload and shade, and cheaper wall shading, with the same look.
+- Roughness now controls highlights as well as reflection blur. The separate
+  Shininess setting, which hid it, is gone; older titles are converted.
+- The "In Reflections" switch is gone: it only muted the layer's own
+  Reflection. Older titles that had it off load with Reflection at 0.
+- Material controls that have no effect, for example on layers that do not
+  accept lights, are disabled.
+- On the canvas, a manipulation point under a guide now takes the click; the
+  guide can still be dragged anywhere else along its length.
+
+# 2026 - v0.8.40-alpha — Development Version 479
+
+- Bevel has its own on/off switch; its settings show only while it is on.
+- The Faceted switch is replaced by Shade Type in Material Options: Smooth,
+  Auto Smooth or Flat.
+- Bevelled text renders much faster: lighter meshes, glyphs built on all
+  cores, and no rebuild when the same text is repainted.
+- Closed small gaps left in some bevel meshes.
+
+# 2026 - v0.8.40-alpha — Development Version 478
+
+- Fixed glyphs with enclosed counters, such as 0, 6, 8 and 9, getting a much
+  narrower bevel than the other characters.
+- The material preview is brighter.
+
+# 2026 - v0.8.40-alpha — Development Version 477
+
+- Extrusion Direction is now a row of buttons: Backward, Center, Forward.
+- Bevel profiles are chosen with icon buttons: Chamfer, Round, Cove, Chiseled
+  and Custom.
+- Custom bevels have a profile editor: add and drag points, make them sharp or
+  smooth, zoom, flip, pick a built-in profile or save your own presets, and
+  choose how Bevel Segments are spread along the profile.
+
+# 2026 - v0.8.40-alpha — Development Version 476
+
+- Bevels no longer produce spikes, torn faces or stray lines when they are
+  wider than the strokes they run along; thin parts end in a clean ridge.
+- Fixed the sides of extruded text and shapes looking semi-transparent.
+- The cube of the material preview is as large as the sphere.
+
+# 2026 - v0.8.40-alpha — Development Version 475
+
+- Extrusion has a Direction option: Front to Back (as before), From Center,
+  or Back to Front.
+- Material Options of a 3D layer show a material preview on a sphere, cube or
+  flat card, over the canvas background colours. Drag the grip below it to
+  change its height.
+
+# 2026 - v0.8.40-alpha — Development Version 467
+
+- Motion Graphics Template export: text is positioned with the renderer's own
+  layout, so every alignment, indent and line spacing matches the title.
+- Edited text keeps its horizontal and vertical alignment.
+- Text fitted to its box width is squeezed towards its aligned edge, and its
+  background keeps the box size.
+
+# 2026 - v0.8.40-alpha — Development Version 466
+
+- Motion Graphics Template export: animated size and colour keyframes of shapes
+  and text are carried over.
+- Text slide, scale and blur transitions are exported as motion instead of a
+  plain fade.
+- Layers with the Motion Blur effect get motion blur enabled in After Effects.
+
+# 2026 - v0.8.40-alpha — Development Version 465
+
+- Motion Graphics Template export: fixed After Effects closing without a result
+  when the template name contained spaces.
+- Fixed the export failing on fonts with symbols in their style names.
+- SVG images are exported as PNG, so they are no longer cropped.
+
+# 2026 - v0.8.40-alpha — Development Version 464
+
+- Redesigned effect settings to match Properties: one label column with drag
+  to adjust, units (%, px, °, dB, ms) in the fields, and the same swatches,
+  colour selector, sections, lists and buttons.
+- Any parameter resets by double-clicking its name, or from its context menu.
+- Opacity, Invert and mask options now close every effect under Compositing.
+- Background Color gradients use the editor's gradient system: stop ramp,
+  extra colour stops (up to 8) and the shared gradient presets.
+- Fixed clipped switches in effect headers and rows.
+- Effect settings no longer scroll sideways in a narrow dock.
+- Effect headers are quieter; technical badges moved into the tooltip.
+
+# 2026 - v0.8.40-alpha — Development Version 454
+
+- Conical gradients on shapes, strokes and backgrounds now render as conical
+  instead of linear, matching text.
+
+# 2026 - v0.8.40-alpha — Development Version 453
+
+- Fixed gradients on text: intermediate colour stops are no longer dropped.
+- Animated text now draws Reflect and Repeat spread, Radial focal point,
+  Conical gradients and fades to transparency like static text.
+- Editing only the intermediate stops of a text gradient now refreshes cached
+  frames. Existing prerender caches are rebuilt once.
+
+# 2026 - v0.8.40-alpha — Development Version 452
+
+- Replaced the built-in templates with 31 new ones in five series, including
+  TV Panel layouts with Scene Mask windows and an Events set, and redesigned
+  the Templates Library (now also in the standalone Editor).
+- Added Motion Graphics Template (`.mogrt`) export through After Effects.
+- Added a library of 89 gradients in 13 categories.
+- Added responsive layout: stacks, tables and pins.
+- Reorganized the properties panel with search and category tabs, rebuilt the
+  Text Animators editor and redrew native charts.
+- Added word spacing, variable insertion in Live Text Cue cells, new tool
+  palette buttons and a single Tabler icon set.
+- See the [complete changelog since v0.8.30](https://github.com/menacius/flux-suite/blob/v0.8.40-alpha/docs/releases/v0.8.40-alpha.md)
+  for the full list and compatibility notes.
+
 # 2026 - v0.8.30-alpha — Development Version 431
 
 - Added adjustable bevels and real retained-mesh walls for extruded Shape,

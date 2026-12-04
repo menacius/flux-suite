@@ -1,4 +1,5 @@
 #include "effect-extension-catalog.h"
+#include "build-info.h"
 #include "fxm-plugin-api.h"
 #include "effects/effect-runtime.h"
 #include "asset-path-provider.h"

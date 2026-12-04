@@ -491,6 +491,10 @@ QString CacheManager::contentHash(const Title &title) const
         add(f.gradient_start_opacity); add(f.gradient_end_opacity); add(f.gradient_opacity);
         add(f.gradient_angle); add(f.gradient_center_x); add(f.gradient_center_y);
         add(f.gradient_scale); add(f.gradient_focal_x); add(f.gradient_focal_y);
+        add((quint64)f.gradient_stops.size());
+        for (const auto &stop : f.gradient_stops) {
+            add((quint32)stop.color); add(stop.position); add(stop.opacity);
+        }
     };
     auto add_stroke = [&](const RichTextStroke &stroke) {
         add(stroke.enabled); add(stroke.width); add(stroke.opacity);
@@ -500,7 +504,7 @@ QString CacheManager::contentHash(const Title &title) const
     auto add_char_format = [&](const RichTextCharFormat &f) {
         add(QString::fromStdString(f.font_family)); add(QString::fromStdString(f.font_style));
         add(f.font_size); add(f.bold); add(f.italic); add(f.underline); add(f.strikethrough);
-        add(f.kerning); add(f.kerning_mode); add(f.manual_kerning); add(f.tracking);
+        add(f.kerning); add(f.kerning_mode); add(f.manual_kerning); add(f.tracking); add(f.word_spacing);
         add(f.scale_x); add(f.scale_y); add(f.baseline_shift); add(caps_keyed_text_style(f.text_style));
         add(f.ligatures); add(f.stylistic_alternates); add(f.fractions); add(f.opentype_features);
         add(QString::fromStdString(f.language)); add_fill(f.fill); add_stroke(f.stroke);
@@ -523,6 +527,7 @@ QString CacheManager::contentHash(const Title &title) const
             add(f.kerning); add(f.kerning_mode); add(f.manual_kerning);
         }
         if (mask & RichTextCharTracking) add(f.tracking);
+        if (mask & RichTextCharWordSpacing) add(f.word_spacing);
         if (mask & RichTextCharScaleX) add(f.scale_x);
         if (mask & RichTextCharScaleY) add(f.scale_y);
         if (mask & RichTextCharBaselineShift) add(f.baseline_shift);
@@ -630,6 +635,7 @@ QString CacheManager::contentHash(const Title &title) const
         add(e.effect_gradient_start_opacity); add(e.effect_gradient_end_opacity); add(e.effect_gradient_opacity);
         add(e.effect_gradient_angle); add(e.effect_gradient_center_x); add(e.effect_gradient_center_y);
         add(e.effect_gradient_scale); add(e.effect_gradient_focal_x); add(e.effect_gradient_focal_y);
+        add_gradient_stops(e.effect_gradient_stops);
         add_anim(e.enabled_prop); add_anim(e.brightness_prop); add_anim(e.contrast_prop);
         add_anim(e.saturation_prop); add_anim(e.opacity_prop); add_anim(e.size_prop);
         add_anim(e.distance_prop); add_anim(e.angle_prop); add_anim(e.spread_prop);
@@ -747,6 +753,10 @@ QString CacheManager::contentHash(const Title &title) const
     add(title.default_light_enabled);
     add(title.environment_exposure);
     add(TitlePreferences::shadow_map_size_px());
+    add(TitlePreferences::depth_supersample_factor());
+    add(TitlePreferences::ambient_occlusion_enabled());
+    add(TitlePreferences::ambient_occlusion_intensity_percent());
+    add(TitlePreferences::ambient_occlusion_radius_px());
     add((quint64)title.lights.size());
     for (const TitleLight &light : title.lights) {
         add(QString::fromStdString(light.id));
@@ -808,6 +818,7 @@ QString CacheManager::contentHash(const Title &title) const
         add(layer->asset_pause_duration);
         add(layer->asset_loop_count);
         add(layer->asset_loop);
+        add(layer->asset_start_on_show);
         add(QString::fromStdString(layer->mask_source_id));
         add((int)layer->mask_mode);
         add((int)layer->matte_visibility_mode);
@@ -832,12 +843,34 @@ QString CacheManager::contentHash(const Title &title) const
         add(layer->geometry_bevel_front); add(layer->geometry_bevel_back);
         add(layer->geometry_bevel_curvature);
         add(layer->geometry_bevel_width_percent);
+        add(layer->geometry_bevel_chisel); add(layer->material_shade_type);
+        add(layer->geometry_bevel_enabled);
+        add(layer->geometry_bevel_custom);
+        add(layer->geometry_bevel_sample_straight);
+        add(layer->geometry_bevel_sample_even);
+        for (const BevelCurvePoint &point : layer->geometry_bevel_curve) {
+            add(point.x); add(point.y); add(point.smooth);
+        }
+        add(layer->geometry_extrusion_direction);
+        add(layer->geometry_facet_angle);
+        add(layer->material_self_shadow);
+        add(layer->material_normal_strength);
+        for (const std::string *map : {&layer->material_diffuse_map,
+                 &layer->material_specular_map,
+                 &layer->material_metallic_map, &layer->material_roughness_map,
+                 &layer->material_normal_map}) {
+            add(QString::fromStdString(*map));
+            if (!map->empty()) {
+                const QFileInfo map_info(QString::fromStdString(*map));
+                add(map_info.exists()); add(map_info.size());
+                add(map_info.lastModified().toMSecsSinceEpoch());
+            }
+        }
         add(layer->material_accepts_lights);
         add(layer->material_casts_shadows);
         add(layer->material_accepts_shadows);
-        add(layer->material_appears_in_reflections);
         add_anim(layer->material_ambient); add_anim(layer->material_diffuse);
-        add_anim(layer->material_specular); add_anim(layer->material_shininess);
+        add_anim(layer->material_specular);
         add_anim(layer->material_metallic); add_anim(layer->material_roughness);
         add_anim(layer->material_reflection_intensity);
         add_anim(layer->material_emissive_color_a);
@@ -929,6 +962,7 @@ QString CacheManager::contentHash(const Title &title) const
             add(layer->chart_axes_enabled); add(layer->chart_axis_labels_enabled);
             add(layer->chart_data_labels_enabled); add(layer->chart_legend_enabled);
             add(layer->chart_fill_enabled); add(layer->chart_outline_enabled);
+            add(layer->chart_smooth_lines);
             add((quint32)layer->chart_background_color); add((quint32)layer->chart_grid_color);
             add((quint32)layer->chart_axis_color); add((quint32)layer->chart_label_color);
             add(QString::fromStdString(layer->chart_font_family));
@@ -962,6 +996,7 @@ QString CacheManager::contentHash(const Title &title) const
         add(caps_keyed_text_style(layer->text_style)); add(layer->text_underline); add(layer->text_strikethrough);
         add(layer->text_ligatures); add(layer->text_stylistic_alternates);
         add(layer->text_fractions); add(layer->text_opentype_features);
+        add(layer->text_word_spacing);
         add(QString::fromStdString(layer->text_language));
         add(layer->text_overflow_mode); add(layer->text_fit_min_scale);
         add(layer->text_box_width_to_text); add(layer->text_box_height_to_text);
@@ -1177,6 +1212,10 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
     add(title.default_light_enabled);
     add(title.environment_exposure);
     add(TitlePreferences::shadow_map_size_px());
+    add(TitlePreferences::depth_supersample_factor());
+    add(TitlePreferences::ambient_occlusion_enabled());
+    add(TitlePreferences::ambient_occlusion_intensity_percent());
+    add(TitlePreferences::ambient_occlusion_radius_px());
     for (const TitleLight &light : title.lights) {
         add(light.enabled); add((int)light.type); add((int)light.falloff);
         add_vec3(light.position); add_vec3(light.target);
@@ -1244,13 +1283,36 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add(layer->geometry_bevel_front); add(layer->geometry_bevel_back);
         add(layer->geometry_bevel_curvature);
         add(layer->geometry_bevel_width_percent);
+        add(layer->geometry_bevel_chisel); add(layer->material_shade_type);
+        add(layer->geometry_bevel_enabled);
+        add(layer->geometry_bevel_custom);
+        add(layer->geometry_bevel_sample_straight);
+        add(layer->geometry_bevel_sample_even);
+        for (const BevelCurvePoint &point : layer->geometry_bevel_curve) {
+            add(point.x); add(point.y); add(point.smooth);
+        }
+        add(layer->geometry_extrusion_direction);
+        add(layer->geometry_facet_angle);
+        add(layer->material_self_shadow);
+        add(layer->material_normal_strength);
+        for (const std::string *map : {&layer->material_diffuse_map,
+                 &layer->material_specular_map,
+                 &layer->material_metallic_map, &layer->material_roughness_map,
+                 &layer->material_normal_map}) {
+            add(QString::fromStdString(*map));
+            if (!map->empty()) {
+                const QFileInfo map_info(QString::fromStdString(*map));
+                add(map_info.exists()); add(map_info.size());
+                add(map_info.lastModified().toMSecsSinceEpoch());
+            }
+        }
         add(layer->transform_quad_tl_x); add(layer->transform_quad_tl_y);
         add(layer->transform_quad_tr_x); add(layer->transform_quad_tr_y);
         add(layer->transform_quad_br_x); add(layer->transform_quad_br_y);
         add(layer->transform_quad_bl_x); add(layer->transform_quad_bl_y);
         add_anim(layer->opacity);
         add_anim(layer->material_ambient); add_anim(layer->material_diffuse);
-        add_anim(layer->material_specular); add_anim(layer->material_shininess);
+        add_anim(layer->material_specular);
         add_anim(layer->material_metallic); add_anim(layer->material_roughness);
         add_anim(layer->material_reflection_intensity);
         add_anim(layer->material_emissive_color_a);

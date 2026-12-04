@@ -17,6 +17,8 @@
 #include "layer-transform-3d.h"
 #include "title-snapshot.h"
 #include "build-info.h"
+#include "mogrt-export-dialog.h"
+#include "template-library-dialog.h"
 #include "style-presets.h"
 #include "transition-editor-dialog.h"
 #include "transition-preset-catalog.h"
@@ -108,3 +110,4 @@
 #include "title-editor/signal-handlers.inc"
 #include "title-editor/editor-events.inc"
 #include "title-editor/import-documents.inc"
+#include "title-editor/responsive-layout.inc"

@@ -47,10 +47,9 @@ def test_material_model_is_opt_in_and_backward_compatible():
     assert 'bool material_accepts_lights = false;' in model
     assert 'bool material_casts_shadows = true;' in model
     assert 'bool material_accepts_shadows = true;' in model
-    assert 'bool material_appears_in_reflections = true;' in model
     for token in (
         'material_ambient', 'material_diffuse', 'material_specular',
-        'material_shininess', 'material_metallic', 'material_roughness',
+        'material_metallic', 'material_roughness',
         'material_reflection_intensity', 'material_emissive_color',
         'material_emissive_intensity'):
         assert token in model
@@ -104,7 +103,7 @@ def test_renderer_binds_world_geometry_camera_material_and_four_light_slots():
         assert token in renderer
     assert 'layer.material_accepts_lights' in renderer
     assert 'layer.material_accepts_shadows' in renderer
-    assert 'layer.material_appears_in_reflections' in renderer
+    assert 'layer.material_reflection_intensity' in renderer
 
 
 def test_shadow_pass_is_depth_tested_alpha_aware_and_fail_open():

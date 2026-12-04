@@ -314,8 +314,24 @@
         auto refresh_gradient_preset_swatches = std::make_shared<std::function<void()>>();
         *refresh_gradient_preset_swatches = [=, &popup, &apply_gradient_preset]() {
             gradient_preset_library->load();
+            QString wanted = QSettings(QStringLiteral("FluxMotion"), QStringLiteral("Color"))
+                .value(QStringLiteral("gradientPresetCategory")).toString();
+            {
+                const QSignalBlocker blocker(preset_category);
+                preset_category->clear();
+                preset_category->addItem(fxm_tr("OBSTitles.AllCategories"), QString());
+                for (const QString &category :
+                     gradient_preset_library->categories(obsfxm::StylePresetKind::Gradient))
+                    preset_category->addItem(category, category);
+                const int found = preset_category->findData(wanted);
+                preset_category->setCurrentIndex(std::max(0, found));
+                if (found < 0)
+                    wanted.clear();
+            }
             preset_strip->clearSwatches();
             for (const auto &preset : gradient_preset_library->presets(obsfxm::StylePresetKind::Gradient)) {
+                if (!wanted.isEmpty() && preset.category != wanted)
+                    continue;
                 auto *button = new QToolButton(preset_strip);
                 button->setObjectName(QStringLiteral("FluxMotionGradientPresetSwatch"));
                 button->setFixedSize(28, 28);
@@ -345,6 +361,12 @@
             }
         };
 
+        connect(preset_category, QOverload<int>::of(&QComboBox::activated), &popup,
+                [preset_category, refresh_gradient_preset_swatches](int) {
+            QSettings(QStringLiteral("FluxMotion"), QStringLiteral("Color")).setValue(
+                QStringLiteral("gradientPresetCategory"), preset_category->currentData().toString());
+            (*refresh_gradient_preset_swatches)();
+        });
         obsfxm::StylePresetLibrary::subscribe(&popup, [refresh_gradient_preset_swatches]() {
             if (*refresh_gradient_preset_swatches)
                 (*refresh_gradient_preset_swatches)();
@@ -371,6 +393,10 @@
                     ? fill.gradient_stops
                     : (stroke ? layer_->stroke_gradient_stops
                               : layer_->gradient_stops);
+            /* Show the category the new gradient lands in. */
+            QSettings(QStringLiteral("FluxMotion"), QStringLiteral("Color")).setValue(
+                QStringLiteral("gradientPresetCategory"),
+                category.isEmpty() ? QStringLiteral("User") : category);
             gradient_preset_library->upsert(obsfxm::StylePresetLibrary::makeGradientPreset(
                 fill, extra_stops, name,
                 category.isEmpty() ? QStringLiteral("User") : category));
@@ -585,7 +611,7 @@
             });
     connect(btn_appearance_stroke_color_, &QPushButton::clicked,
             this, [open_color_selector]() { open_color_selector(true); });
-    connect(stroke_options_trigger, &QPushButton::clicked,
+    connect(stroke_options_trigger, &QToolButton::clicked,
             this, [this, can_edit, emit_change, local_time, text_edit_active,
                    apply_text_char_format, current_text_char_format,
                    control_style, checkbox_style, themed_dialog_style]() {
@@ -601,42 +627,42 @@
                 QDialog popup(this, Qt::Popup | Qt::FramelessWindowHint);
                 popup.setModal(true);
                 popup.setStyleSheet(themed_dialog_style);
+                popup.setFixedWidth(320);
                 auto *root = new QVBoxLayout(&popup);
-                root->setContentsMargins(8, 8, 8, 8);
-                root->setSpacing(6);
+                root->setContentsMargins(10, 8, 10, 10);
+                root->setSpacing(8);
 
-                auto *weight_row = new QWidget(&popup);
-                auto *weight_layout = new QHBoxLayout(weight_row);
-                weight_layout->setContentsMargins(0, 0, 0, 0);
-                weight_layout->setSpacing(6);
-                auto *weight_label = new QLabel(fxm_tr("OBSTitles.WeightColon"), weight_row);
-                auto *weight = new QDoubleSpinBox(weight_row);
-                weight->setRange(0.0, 200.0);
-                weight->setDecimals(0);
-                weight->setSingleStep(1.0);
+                auto *title = new QLabel(QStringLiteral("Stroke options"), &popup);
+                title->setStyleSheet(QStringLiteral("font-weight:600;"));
+                root->addWidget(title);
+
+                auto *form_host = new QWidget(&popup);
+                auto *form = fxm_make_inspector_form(form_host);
+                root->addWidget(form_host);
+
+                auto make_spin = [&](double lo, double hi, int decimals, double step) {
+                    auto *spin = new QDoubleSpinBox(form_host);
+                    spin->setRange(lo, hi);
+                    spin->setDecimals(decimals);
+                    spin->setSingleStep(step);
+                    spin->setFixedHeight(24);
+                    spin->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
+                    spin->setStyleSheet(control_style);
+                    return spin;
+                };
+
+                auto *weight = make_spin(0.0, 200.0, 0, 1.0);
                 weight->setSuffix(QStringLiteral(" px"));
-                weight->setFixedWidth(82);
-                weight->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
-                weight->setStyleSheet(control_style);
                 weight->setValue(displayed_stroke.width);
-                weight_layout->addWidget(weight_label);
-                weight_layout->addWidget(weight);
-                weight_layout->addStretch();
-                root->addWidget(weight_row);
+                fxm_add_inspector_row(form, QStringLiteral("Weight"), weight);
 
-                auto *offset_row = new QWidget(&popup);
+                auto *offset_row = new QWidget(form_host);
                 auto *offset_layout = new QHBoxLayout(offset_row);
                 offset_layout->setContentsMargins(0, 0, 0, 0);
                 offset_layout->setSpacing(6);
-                auto *offset_label = new QLabel(fxm_tr("OBSTitles.StrokeOffsetColon"), offset_row);
-                auto *offset = new QDoubleSpinBox(offset_row);
-                offset->setRange(-16384.0, 16384.0);
-                offset->setDecimals(2);
-                offset->setSingleStep(0.1);
+                auto *offset = make_spin(-16384.0, 16384.0, 2, 0.1);
+                offset->setParent(offset_row);
                 offset->setSuffix(QStringLiteral(" px"));
-                offset->setFixedWidth(96);
-                offset->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
-                offset->setStyleSheet(control_style);
                 offset->setValue(layer_->stroke_offset_prop.is_animated()
                     ? layer_->stroke_offset_prop.evaluate(local_time())
                     : (double)layer_->stroke_offset);
@@ -659,125 +685,59 @@
                         if (layer_)
                             emit keyframe_navigation_requested(layer_->in_time + time);
                     });
-                offset_layout->addWidget(offset_label);
-                offset_layout->addWidget(offset);
-                offset_layout->addStretch();
+                offset_layout->addWidget(offset, 1);
                 offset_layout->addWidget(offset_navigation);
-                root->addWidget(offset_row);
+                fxm_add_inspector_row(form, QStringLiteral("Offset"), offset_row);
 
-                auto make_button = [](const QString &text, const QString &tip, QWidget *parent) {
-                    auto *button = new QToolButton(parent);
-                    button->setText(text);
-                    button->setToolTip(tip);
-                    button->setCheckable(true);
-                    button->setFixedSize(28, 22);
-                    return button;
-                };
-                auto add_button_group_row = [&](const QString &label_text, const QList<QToolButton *> &buttons,
-                                                QWidget *extra = nullptr) {
-                    auto *row = new QWidget(&popup);
-                    auto *layout = new QHBoxLayout(row);
-                    layout->setContentsMargins(0, 0, 0, 0);
-                    layout->setSpacing(4);
-                    auto *label = new QLabel(label_text, row);
-                    label->setFixedWidth(46);
-                    layout->addWidget(label);
-                    for (auto *button : buttons)
-                        layout->addWidget(button);
-                    if (extra) {
-                        layout->addSpacing(8);
-                        layout->addWidget(extra);
-                    }
-                    layout->addStretch();
-                    root->addWidget(row);
+                struct Choice { const char *text; const char *icon; QString tooltip; };
+                auto add_choice_row = [&](const QString &label,
+                                          std::initializer_list<Choice> choices, int current) {
+                    auto *control = new FxmSegmentedControl(form_host);
+                    for (const Choice &choice : choices)
+                        control->addOption(QString::fromLatin1(choice.text), choice.icon,
+                                           choice.tooltip);
+                    control->setCurrentIndex(current);
+                    fxm_add_inspector_row(form, label, control);
+                    return control;
                 };
 
-                auto *cap_butt = make_button(fxm_tr("OBSTitles.Butt"), fxm_tr("OBSTitles.CapStyleUnsupported"), &popup);
-                auto *cap_round = make_button(fxm_tr("OBSTitles.Rnd"), fxm_tr("OBSTitles.CapStyleUnsupported"), &popup);
-                auto *cap_square = make_button(fxm_tr("OBSTitles.Sqr"), fxm_tr("OBSTitles.CapStyleUnsupported"), &popup);
-                for (auto *button : {cap_butt, cap_round, cap_square})
-                    button->setEnabled(false);
-                add_button_group_row(fxm_tr("OBSTitles.CapColon"), {cap_butt, cap_round, cap_square});
+                auto *cap_control = add_choice_row(QStringLiteral("Cap"), {
+                    {"Butt", "stroke-cap-butt.svg", fxm_tr("OBSTitles.CapStyleUnsupported")},
+                    {"Round", "stroke-cap-round.svg", fxm_tr("OBSTitles.CapStyleUnsupported")},
+                    {"Square", "stroke-cap-square.svg", fxm_tr("OBSTitles.CapStyleUnsupported")}}, 0);
+                cap_control->setEnabled(false);
 
-                auto *corner_group = new QButtonGroup(&popup);
-                corner_group->setExclusive(true);
-                auto *corner_miter = make_button(fxm_tr("OBSTitles.M"), fxm_tr("OBSTitles.Miter"), &popup);
-                auto *corner_round = make_button(fxm_tr("OBSTitles.R"), fxm_tr("OBSTitles.Round"), &popup);
-                auto *corner_bevel = make_button(fxm_tr("OBSTitles.B"), fxm_tr("OBSTitles.Bevel"), &popup);
-                corner_group->addButton(corner_miter, 0);
-                corner_group->addButton(corner_round, 1);
-                corner_group->addButton(corner_bevel, 2);
-                if (auto *button = corner_group->button(std::clamp(displayed_stroke.join_style, 0, 2)))
-                    button->setChecked(true);
-                auto *limit = new QSpinBox(&popup);
-                limit->setRange(1, 100);
-                limit->setValue(10);
-                limit->setFixedWidth(52);
+                auto *join_control = add_choice_row(QStringLiteral("Join"), {
+                    {"Miter", "stroke-join-miter.svg", fxm_tr("OBSTitles.Miter")},
+                    {"Round", "stroke-join-round.svg", fxm_tr("OBSTitles.Round")},
+                    {"Bevel", "stroke-join-bevel.svg", fxm_tr("OBSTitles.Bevel")}},
+                    std::clamp(displayed_stroke.join_style, 0, 2));
+
+                auto *order_control = add_choice_row(QStringLiteral("Order"), {
+                    {"Behind", "stroke-order-back.svg", fxm_tr("OBSTitles.StrokeBehindFillTooltip")},
+                    {"In front", "stroke-order-front.svg", fxm_tr("OBSTitles.StrokeInFrontFillTooltip")}},
+                    displayed_stroke.on_front ? 1 : 0);
+
+                auto *alignment_control = add_choice_row(QStringLiteral("Align"), {
+                    {"Outer", "stroke-align-outer.svg", fxm_tr("OBSTitles.OuterStrokeTooltip")},
+                    {"Center", "stroke-align-center.svg", fxm_tr("OBSTitles.MidStrokeTooltip")},
+                    {"Inner", "stroke-align-inner.svg", fxm_tr("OBSTitles.InnerStrokeTooltip")}},
+                    std::clamp(displayed_stroke.alignment, 0, 2));
+
+                auto *limit = make_spin(1.0, 100.0, 0, 1.0);
+                limit->setValue(10.0);
                 limit->setEnabled(false);
-                limit->setStyleSheet(control_style);
-                auto *limit_wrap = new QWidget(&popup);
-                auto *limit_layout = new QHBoxLayout(limit_wrap);
-                limit_layout->setContentsMargins(0, 0, 0, 0);
-                limit_layout->setSpacing(4);
-                limit_layout->addWidget(new QLabel(fxm_tr("OBSTitles.LimitColon"), limit_wrap));
-                limit_layout->addWidget(limit);
-                add_button_group_row(fxm_tr("OBSTitles.CornerColon"), {corner_miter, corner_round, corner_bevel}, limit_wrap);
+                fxm_add_inspector_row(form, QStringLiteral("Miter limit"), limit);
 
-                auto *order_group = new QButtonGroup(&popup);
-                order_group->setExclusive(true);
-                auto *order_back = make_button(fxm_tr("OBSTitles.Back"), fxm_tr("OBSTitles.StrokeBehindFillTooltip"), &popup);
-                auto *order_front = make_button(fxm_tr("OBSTitles.Front"), fxm_tr("OBSTitles.StrokeInFrontFillTooltip"), &popup);
-                order_group->addButton(order_back, 0);
-                order_group->addButton(order_front, 1);
-                if (auto *button = order_group->button(displayed_stroke.on_front ? 1 : 0))
-                    button->setChecked(true);
-                add_button_group_row(fxm_tr("OBSTitles.StrokeOrderColon"), {order_back, order_front});
-
-                auto *alignment_group = new QButtonGroup(&popup);
-                alignment_group->setExclusive(true);
-                auto *alignment_outer = make_button(fxm_tr("OBSTitles.Outer"), fxm_tr("OBSTitles.OuterStrokeTooltip"), &popup);
-                auto *alignment_mid = make_button(fxm_tr("OBSTitles.Mid"), fxm_tr("OBSTitles.MidStrokeTooltip"), &popup);
-                auto *alignment_inner = make_button(fxm_tr("OBSTitles.Inner"), fxm_tr("OBSTitles.InnerStrokeTooltip"), &popup);
-                for (auto *button : {alignment_outer, alignment_mid, alignment_inner})
-                    button->setFixedWidth(42);
-                alignment_group->addButton(alignment_outer, 0);
-                alignment_group->addButton(alignment_mid, 1);
-                alignment_group->addButton(alignment_inner, 2);
-                if (auto *button = alignment_group->button(std::clamp(displayed_stroke.alignment, 0, 2)))
-                    button->setChecked(true);
-                add_button_group_row(fxm_tr("OBSTitles.StrokeAlignmentColon"),
-                                     {alignment_outer, alignment_mid, alignment_inner});
-
-                auto *dash_row = new QWidget(&popup);
-                auto *dash_layout = new QHBoxLayout(dash_row);
-                dash_layout->setContentsMargins(0, 0, 0, 0);
-                dash_layout->setSpacing(4);
-                auto *dashed = new FxmSwitch(fxm_tr("OBSTitles.DashedLine"), dash_row);
+                auto *dashed = new FxmSwitch(fxm_tr("OBSTitles.DashedLine"), form_host);
                 dashed->setEnabled(false);
                 dashed->setStyleSheet(checkbox_style);
                 dashed->setToolTip(fxm_tr("OBSTitles.DashedStrokesUnsupported"));
-                dash_layout->addWidget(dashed);
-                dash_layout->addStretch();
-                root->addWidget(dash_row);
+                fxm_add_inspector_row(form, QString(), dashed);
 
-                auto *dash_values = new QWidget(&popup);
-                auto *dash_values_layout = new QHBoxLayout(dash_values);
-                dash_values_layout->setContentsMargins(0, 0, 0, 0);
-                dash_values_layout->setSpacing(4);
-                for (const QString &label : {fxm_tr("OBSTitles.Dash"), fxm_tr("OBSTitles.Gap"),
-                                             fxm_tr("OBSTitles.Dash"), fxm_tr("OBSTitles.Gap"),
-                                             fxm_tr("OBSTitles.Dash"), fxm_tr("OBSTitles.Gap")}) {
-                    auto *field = new QSpinBox(dash_values);
-                    field->setRange(0, 999);
-                    field->setValue(label == fxm_tr("OBSTitles.Dash") ? 12 : 0);
-                    if (label == fxm_tr("OBSTitles.Dash"))
-                        field->setSuffix(QStringLiteral(" pt"));
-                    field->setFixedWidth(48);
-                    field->setEnabled(false);
-                    field->setStyleSheet(control_style);
-                    dash_values_layout->addWidget(field);
-                }
-                root->addWidget(dash_values);
+                root->addWidget(fxm_make_inspector_hint(
+                    QStringLiteral("Cap style, miter limit and dashed lines are not supported yet."),
+                    &popup));
 
                 connect(offset, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
                         &popup, [this, local_time, emit_change](double v) {
@@ -841,12 +801,11 @@
                             }
                             emit_change();
                         });
-                connect(corner_group, QOverload<QAbstractButton *>::of(&QButtonGroup::buttonClicked),
-                        &popup, [this, corner_group, inline_stroke,
+                connect(join_control, &FxmSegmentedControl::selected,
+                        &popup, [this, inline_stroke,
                                  apply_text_char_format, current_text_char_format,
-                                 emit_change](QAbstractButton *button) {
+                                 emit_change](int join_style) {
                             if (!layer_ || loading_values_) return;
-                            const int join_style = corner_group->id(button);
                             if (inline_stroke) {
                                 RichTextCharFormat fmt = current_text_char_format();
                                 fmt.stroke.join_style = join_style;
@@ -861,12 +820,12 @@
                             }
                             emit_change();
                         });
-                connect(order_group, QOverload<QAbstractButton *>::of(&QButtonGroup::buttonClicked),
-                        &popup, [this, order_group, inline_stroke,
+                connect(order_control, &FxmSegmentedControl::selected,
+                        &popup, [this, inline_stroke,
                                  apply_text_char_format, current_text_char_format,
-                                 emit_change](QAbstractButton *button) {
+                                 emit_change](int order_index) {
                             if (!layer_ || loading_values_) return;
-                            const bool on_front = order_group->id(button) == 1;
+                            const bool on_front = order_index == 1;
                             if (inline_stroke) {
                                 RichTextCharFormat fmt = current_text_char_format();
                                 fmt.stroke.on_front = on_front;
@@ -881,12 +840,12 @@
                             }
                             emit_change();
                         });
-                connect(alignment_group, QOverload<QAbstractButton *>::of(&QButtonGroup::buttonClicked),
-                        &popup, [this, alignment_group, inline_stroke,
+                connect(alignment_control, &FxmSegmentedControl::selected,
+                        &popup, [this, inline_stroke,
                                  apply_text_char_format, current_text_char_format,
-                                 emit_change](QAbstractButton *button) {
+                                 emit_change](int alignment_index) {
                             if (!layer_ || loading_values_) return;
-                            const int alignment = std::clamp(alignment_group->id(button), 0, 2);
+                            const int alignment = std::clamp(alignment_index, 0, 2);
                             if (inline_stroke) {
                                 RichTextCharFormat fmt = current_text_char_format();
                                 fmt.stroke.alignment = alignment;

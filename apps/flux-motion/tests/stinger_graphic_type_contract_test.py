@@ -50,7 +50,7 @@ for token in (
 ):
     assert token in panel_h, token
 for token in (
-    'add_playback_button(4, "stinger.svg"',
+    'add_playback_button(4, "title-type-stinger.svg"',
     'TitleGraphicType::Stinger',
     'StingerRenderMode::ProceduralLive',
     'StingerRenderMode::PrerenderedProxy',
@@ -69,13 +69,15 @@ for token in (
 
 for token in (
     'OBSTitles.GraphicTypeStinger', 'TitleGraphicType::Stinger',
-    'stinger_transition_point = 1.0',
 ):
     assert token in actions, token
-assert 'icon_name = "stinger.svg"' in dock_icons
-assert 'obs_icon("stinger.svg"' in library
+# New blank titles start as Graphics; Stinger is selected in Graphic Properties.
+assert 'title->graphic_type = TitleGraphicType::Graphic;' in actions
+assert 'stinger_transition_point = 2.5' in model_h
+assert 'title_type_icon_name(title_display_graphic_type(title))' in dock_icons
+assert 'obs_icon("title-type-stinger.svg"' in library
 assert 'TitleGraphicType::Stinger' in library
-assert (root / 'data/icons/stinger.svg').is_file()
+assert (root / 'data/icons/title-type-stinger.svg').is_file()
 
 for token in (
     'OBS_SOURCE_TYPE_TRANSITION',
@@ -89,9 +91,11 @@ for token in (
 ):
     assert token in transition, token
 assert 'stinger_transition_register();' in plugin
-assert '../../plugins/obs/flux-motion/src/stinger-transition.cpp' in cmake
-assert '../../plugins/obs/flux-motion/src/stinger-transition.h' in cmake
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert '${OBS_FXM_OBS_PLUGIN_DIR}/stinger-transition.cpp' in cmake
+assert '${OBS_FXM_OBS_PLUGIN_DIR}/stinger-transition.h' in cmake
+assert int(re.search(r'^Development Version (\d+)$', read('VERSION.txt'),
+                     re.MULTILINE).group(1)) >= 243
+assert 'flux_generate_version_header(' in cmake
 
 for key in (
     'OBSTitles.GraphicTypeStinger=',

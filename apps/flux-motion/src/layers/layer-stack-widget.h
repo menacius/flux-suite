@@ -61,6 +61,11 @@ public:
     QScrollBar *vertical_scroll_bar() const;
     std::vector<std::string> selected_ids() const;
 
+public:
+    /* Shared by the Add Layer menu and the Editor's tool palette. */
+    void populate_table_menu(QMenu *menu);
+    void populate_light_menu(QMenu *menu);
+
 signals:
     void layer_selected(const std::string &layer_id);
     void layers_selected(const std::vector<std::string> &layer_ids);
@@ -78,6 +83,9 @@ signals:
     void group_layers_requested();
     void ungroup_layers_requested();
     void add_to_group_requested(const std::string &group_id);
+    /* Development Version 435: responsive layout commands. */
+    void insert_table_requested(int rows, int columns);
+    void layout_stack_requested(int direction);
     void remove_from_group_requested();
     void layer_rows_dropped(const std::vector<std::string> &layer_ids,
                             const std::string &target_layer_id,

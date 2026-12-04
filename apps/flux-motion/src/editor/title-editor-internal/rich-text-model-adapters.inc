@@ -26,6 +26,7 @@ static bool rich_text_char_formats_equal(const RichTextCharFormat &a, const Rich
            a.kerning == b.kerning && a.kerning_mode == b.kerning_mode &&
            std::abs(a.manual_kerning - b.manual_kerning) < 0.0001f &&
            std::abs(a.tracking - b.tracking) < 0.0001f &&
+           std::abs(a.word_spacing - b.word_spacing) < 0.0001f &&
            std::abs(a.scale_x - b.scale_x) < 0.0001f &&
            std::abs(a.scale_y - b.scale_y) < 0.0001f &&
            std::abs(a.baseline_shift - b.baseline_shift) < 0.0001f &&
@@ -348,6 +349,7 @@ static bool format_value_differs(const RichTextCharFormat &a, const RichTextChar
         return a.kerning != b.kerning || a.kerning_mode != b.kerning_mode ||
                std::abs(a.manual_kerning - b.manual_kerning) >= 0.0001f;
     case RichTextCharTracking: return a.tracking != b.tracking;
+    case RichTextCharWordSpacing: return a.word_spacing != b.word_spacing;
     case RichTextCharScaleX: return a.scale_x != b.scale_x;
     case RichTextCharScaleY: return a.scale_y != b.scale_y;
     case RichTextCharBaselineShift: return a.baseline_shift != b.baseline_shift;
@@ -441,7 +443,8 @@ static RichTextCharFormatSummary summarize_rich_text_char_format(
     summary.valid = true;
     constexpr uint32_t bits[] = {RichTextCharFontFamily, RichTextCharFontStyle, RichTextCharFontSize,
         RichTextCharBold, RichTextCharItalic, RichTextCharUnderline, RichTextCharStrikethrough,
-        RichTextCharKerning, RichTextCharTracking, RichTextCharScaleX, RichTextCharScaleY,
+        RichTextCharKerning, RichTextCharTracking, RichTextCharWordSpacing,
+        RichTextCharScaleX, RichTextCharScaleY,
         RichTextCharBaselineShift, RichTextCharFillColor, RichTextCharTextStyle, RichTextCharLigatures,
         RichTextCharStylisticAlternates, RichTextCharFractions, RichTextCharOpenTypeFeatures,
         RichTextCharLanguage, RichTextCharStroke};
@@ -782,49 +785,6 @@ static QImage editor_load_layer_image(const QString &path, const QSize &fallback
     QImageReader reader(path);
     reader.setAutoTransform(true);
     return reader.read();
-}
-
-static QPixmap editor_image_preview_pixmap(const QString &path, const QSize &size)
-{
-    const QSize target = size.isValid() && !size.isEmpty() ? size : QSize(104, 104);
-    QPixmap pixmap(target);
-    pixmap.fill(Qt::transparent);
-
-    QPainter painter(&pixmap);
-    const QPalette pal = qApp ? qApp->palette() : QPalette();
-    const bool dark = pal.color(QPalette::Window).lightness() < 128;
-    const QColor checker_a = dark ? QColor(62, 62, 62) : QColor(224, 224, 224);
-    const QColor checker_b = dark ? QColor(42, 42, 42) : QColor(188, 188, 188);
-    constexpr int checker = 8;
-    for (int y = 0; y < target.height(); y += checker) {
-        for (int x = 0; x < target.width(); x += checker) {
-            painter.fillRect(QRect(x, y, checker, checker),
-                             (((x / checker) + (y / checker)) & 1) ? checker_b : checker_a);
-        }
-    }
-
-    const QString trimmed_path = path.trimmed();
-    if (!trimmed_path.isEmpty()) {
-        const QSize image_target(std::max(1, target.width() - 8), std::max(1, target.height() - 8));
-        QImage image = editor_load_layer_image(trimmed_path, image_target);
-        if (!image.isNull()) {
-            image = image.scaled(image_target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            const QPoint top_left((target.width() - image.width()) / 2,
-                                  (target.height() - image.height()) / 2);
-            painter.drawImage(top_left, image);
-        }
-    }
-
-    painter.setPen(pal.color(QPalette::Mid));
-    painter.drawRect(QRect(QPoint(0, 0), target).adjusted(0, 0, -1, -1));
-    return pixmap;
-}
-
-static void set_image_preview_label(QLabel *label, const QString &path)
-{
-    if (!label) return;
-    const QSize size = label->size().isValid() && !label->size().isEmpty() ? label->size() : QSize(104, 104);
-    label->setPixmap(editor_image_preview_pixmap(path, size));
 }
 
 static const QColor C_TEXT     { 0xcccccc };

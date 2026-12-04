@@ -44,22 +44,26 @@ QToolButton *make_button(QWidget *parent, const QString &tooltip,
 
 QString type_label(const Title &title)
 {
-    switch (title.graphic_type) {
+    switch (title_display_graphic_type(title)) {
     case TitleGraphicType::Graphic: return QStringLiteral("Graphic");
     case TitleGraphicType::Mask: return QStringLiteral("Mask");
     case TitleGraphicType::Stinger: return QStringLiteral("Stinger");
-    default: return QStringLiteral("Title");
+    default: return QStringLiteral("Text");
     }
 }
 
-const char *type_icon(const Title &title)
+void apply_title_type(QListWidgetItem *item, const Title &title)
 {
-    switch (title.graphic_type) {
-    case TitleGraphicType::Graphic: return "graphic.svg";
-    case TitleGraphicType::Mask: return "mask.svg";
-    case TitleGraphicType::Stinger: return "stinger.svg";
-    default: return "text.svg";
-    }
+    const char *icon_name = title_type_icon_name(title_display_graphic_type(title));
+    const QString tooltip = QStringLiteral("%1 · %2×%3 · %4 s")
+        .arg(type_label(title)).arg(title.width).arg(title.height)
+        .arg(title.duration, 0, 'f', 2);
+    if (item->toolTip() != tooltip)
+        item->setToolTip(tooltip);
+    if (item->data(Qt::UserRole + 2).toString() == QLatin1String(icon_name))
+        return;
+    item->setData(Qt::UserRole + 2, QString::fromUtf8(icon_name));
+    item->setIcon(fxm_icon(icon_name));
 }
 
 } // namespace
@@ -192,12 +196,7 @@ void ProjectPanel::setTitles(
         auto *item = new QListWidgetItem(name, list_);
         item->setData(Qt::UserRole, QString::fromStdString(title->id));
         item->setData(Qt::UserRole + 1, name);
-        item->setData(Qt::UserRole + 2,
-                      QString::fromUtf8(type_icon(*title)));
-        item->setIcon(fxm_icon(type_icon(*title)));
-        item->setToolTip(QStringLiteral("%1 · %2×%3 · %4 s")
-            .arg(type_label(*title)).arg(title->width).arg(title->height)
-            .arg(title->duration, 0, 'f', 2));
+        apply_title_type(item, *title);
         if (title->id == active_title_id)
             list_->setCurrentItem(item);
     }
@@ -206,6 +205,18 @@ void ProjectPanel::setTitles(
     empty_->setVisible(list_->count() == 0);
     list_->setVisible(list_->count() != 0);
     updateActions();
+}
+
+void ProjectPanel::updateTitleType(const Title &title)
+{
+    const QString id = QString::fromStdString(title.id);
+    for (int row = 0; row < list_->count(); ++row) {
+        QListWidgetItem *item = list_->item(row);
+        if (item && item->data(Qt::UserRole).toString() == id) {
+            apply_title_type(item, title);
+            return;
+        }
+    }
 }
 
 void ProjectPanel::changeEvent(QEvent *event)

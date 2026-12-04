@@ -47,6 +47,8 @@
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <QString>
+#include <QUuid>
+#include <util/bmem.h>
 #if FXM_OBS_PLUGIN_WITH_DOCK
 #include <QByteArray>
 #include <QMainWindow>
@@ -65,6 +67,7 @@ OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE(PLUGIN_NAME, "en-US")
 
 /* ── forward declarations ───────────────────────────────────────── */
+static void on_collection_save(obs_data_t *save_data, bool saving, void *priv);
 static void on_frontend_event(obs_frontend_event event, void *priv);
 
 /* ── module globals ─────────────────────────────────────────────── */
@@ -245,8 +248,8 @@ bool obs_module_load(void)
         });
     FXM_LOG_INFO("ExternalData", QStringLiteral(
         "External data diagnostics attached; values are fingerprinted and credentials are redacted"));
-    blog(LOG_INFO, "[Flux Motion] Loading plugin %s", FXM_BUILD_DISPLAY);
-    FXM_LOG_INFO("Plugin", QStringLiteral("Loading plugin %1").arg(QStringLiteral(FXM_BUILD_DISPLAY)));
+    blog(LOG_INFO, "[Flux Motion] Loading plugin %s", FXM_TITLEBAR_DISPLAY);
+    FXM_LOG_INFO("Plugin", QStringLiteral("Loading plugin %1").arg(QStringLiteral(FXM_TITLEBAR_DISPLAY)));
     FxmEffectExtensionCatalog::instance().reload();
 
     /* OBS has not selected its scene collection yet. Loading here may scan an
@@ -265,6 +268,7 @@ bool obs_module_load(void)
     obs_frontend_add_tools_menu_item("Flux Motion Preferences", open_preferences_from_tools_menu, nullptr);
 #endif
     obs_frontend_add_event_callback(on_frontend_event, nullptr);
+    obs_frontend_add_save_callback(on_collection_save, nullptr);
 
     blog(LOG_INFO, "[Flux Motion] Plugin loaded.");
     FXM_LOG_INFO("Plugin", QStringLiteral("Plugin loaded"));
@@ -286,8 +290,10 @@ void obs_module_unload(void)
      * that callback, so module unload must not call remove_event_callback() or
      * remove_dock() against a frontend that is being dismantled.  Manual plugin
      * unload while OBS is still running keeps the normal frontend cleanup. */
-    if (!g_frontend_exiting)
+    if (!g_frontend_exiting) {
         obs_frontend_remove_event_callback(on_frontend_event, nullptr);
+        obs_frontend_remove_save_callback(on_collection_save, nullptr);
+    }
 #if FXM_OBS_PLUGIN_WITH_DOCK
     delete g_settings_buttons_layout.data();
     destroy_dock_ui(!g_frontend_exiting);
@@ -323,6 +329,60 @@ void obs_module_unload(void)
     TitleLogger::endSession();
 }
 
+/* ── scene collection identity ──────────────────────────────────── */
+/* The Flux files belonging to a collection are recorded inside its OBS JSON,
+ * which OBS copies when it renames or duplicates the collection. */
+static constexpr const char *kCollectionStoreKey = "flux-motion-store";
+static std::string g_loaded_store_name;
+static std::string g_loaded_store_stamp;
+static std::string g_adopted_store_name;
+
+static void on_collection_save(obs_data_t *save_data, bool saving, void *)
+{
+    if (saving) {
+        char *name = obs_frontend_get_current_scene_collection();
+        if (!name)
+            return;
+        obs_data_t *store = obs_data_create();
+        obs_data_set_string(store, "collection", name);
+        obs_data_set_string(store, "stamp",
+                            QUuid::createUuid().toString().toUtf8().constData());
+        obs_data_set_obj(save_data, kCollectionStoreKey, store);
+        obs_data_release(store);
+        bfree(name);
+        return;
+    }
+    obs_data_t *store = save_data
+        ? obs_data_get_obj(save_data, kCollectionStoreKey) : nullptr;
+    g_loaded_store_name = store ? obs_data_get_string(store, "collection") : "";
+    g_loaded_store_stamp = store ? obs_data_get_string(store, "stamp") : "";
+    obs_data_release(store);
+}
+
+/* Runs before the title store loads. */
+static void adopt_copied_collection_store()
+{
+    g_adopted_store_name.clear();
+    if (TitleDataStore::adopt_collection_store(g_loaded_store_name,
+                                               g_loaded_store_stamp)) {
+        g_adopted_store_name = g_loaded_store_name;
+        /* Record the new owner in the collection as soon as OBS is idle. */
+        QTimer::singleShot(0, QCoreApplication::instance(), []() { obs_frontend_save(); });
+    }
+    g_loaded_store_name.clear();
+    g_loaded_store_stamp.clear();
+}
+
+static bool scene_collection_exists(const std::string &wanted)
+{
+    char **names = obs_frontend_get_scene_collections();
+    bool found = false;
+    for (char **name = names; name && *name; ++name)
+        found = found || wanted == *name;
+    bfree(names);
+    return found;
+}
+
 /* ── frontend event handler ─────────────────────────────────────── */
 static void refresh_transition_cue_gate_sources()
 {
@@ -356,6 +416,7 @@ static void on_frontend_event(obs_frontend_event event, void * /*priv*/)
         });
         FXM_LOG_INFO("Plugin", QStringLiteral("Frontend finished loading"));
         refresh_transition_cue_gate_sources();
+        adopt_copied_collection_store();
         TitleDataStore::instance().load();
 
 #if FXM_OBS_PLUGIN_WITH_DOCK
@@ -372,7 +433,7 @@ static void on_frontend_event(obs_frontend_event event, void * /*priv*/)
             g_dock = nullptr;
         });
         g_dock->setObjectName("FluxMotionDock");
-        g_dock->setWindowTitle(fxm_tr("OBSTitles.DockName") + QStringLiteral(" — ") + QStringLiteral(FXM_BUILD_DISPLAY));
+        g_dock->setWindowTitle(fxm_tr("OBSTitles.DockName") + QStringLiteral(" — ") + QStringLiteral(FXM_TITLEBAR_DISPLAY));
 
         obs_frontend_add_custom_qdock("flux-motion-dock", g_dock);
         g_scene_mask_dock = new SceneMaskDock(main);
@@ -418,6 +479,7 @@ static void on_frontend_event(obs_frontend_event event, void * /*priv*/)
     if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED && g_frontend_ready) {
         refresh_transition_cue_gate_sources();
         FXM_LOG_INFO("Plugin", QStringLiteral("Scene collection changed"));
+        adopt_copied_collection_store();
         TitleDataStore::instance().load();
         title_source_end_scene_collection_transition();
         title_hotkeys_register();
@@ -425,6 +487,13 @@ static void on_frontend_event(obs_frontend_event event, void * /*priv*/)
         if (g_dock)
             g_dock->update_scene_collection_title();
 #endif
+    }
+
+    /* Sent after the renamed collection has loaded under its new name. */
+    if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_RENAMED && g_frontend_ready) {
+        if (!g_adopted_store_name.empty() && !scene_collection_exists(g_adopted_store_name))
+            TitleDataStore::retire_collection_store(g_adopted_store_name);
+        g_adopted_store_name.clear();
     }
 
     if (event == OBS_FRONTEND_EVENT_EXIT) {

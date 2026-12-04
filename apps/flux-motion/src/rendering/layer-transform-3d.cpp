@@ -479,8 +479,12 @@ bool simple_planar_3d_candidate(const Title &title, const Layer &layer,
     const double resolved_time = resolved_layer_time(title, layer, title_time);
     const LayerTransitionVisualState transition = evaluate_layer_general_transitions(
         layer.transitions, layer.in_time, layer.out_time, resolved_time);
-    const bool post_transform_effect = effect_stack_has_active_space(
-        layer, t, LayerEffectSpace::PostTransform);
+    /* Motion Blur is temporal: the depth compositor integrates it by drawing
+     * the scene at several shutter times, so it keeps the plane (and its
+     * extrusion) on the native depth path. */
+    const bool post_transform_effect =
+        effect_stack_has_active_non_motion_blur_space(
+            layer, t, LayerEffectSpace::PostTransform);
     const bool screen_space_effect = effect_stack_has_active_space(
         layer, t, LayerEffectSpace::ScreenSpace);
     const bool effects_after_projected_mask =
@@ -488,7 +492,8 @@ bool simple_planar_3d_candidate(const Title &title, const Layer &layer,
         layer.mask_mode != MaskMode::None &&
         std::any_of(layer.effects.begin(), layer.effects.end(),
             [&](const LayerEffect &effect) {
-                return evaluated_effect_enabled_3d(effect, t);
+                return effect.type != LayerEffectType::MotionBlur &&
+                       evaluated_effect_enabled_3d(effect, t);
             });
     return !post_transform_effect && !screen_space_effect &&
            !effects_after_projected_mask &&
@@ -672,6 +677,13 @@ bool layer_has_extrusion(const Title &title, const Layer &layer,
     }
     return layer.geometry_extrusion_depth.evaluate(
                local_time(title, layer, title_time)) > 0.001;
+}
+
+double layer_extrusion_front_z(const Layer &layer, double depth)
+{
+    if (layer.geometry_extrusion_direction == 1)
+        return -depth * 0.5;
+    return layer.geometry_extrusion_direction == 2 ? -depth : 0.0;
 }
 
 bool layer_passes_backface_culling(const Title &title, const Layer &layer,

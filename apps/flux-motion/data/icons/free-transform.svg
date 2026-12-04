@@ -1,3 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-  <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"  d="M7 5h10M19 7v10M17 19H7M5 17V7"/><rect x="2.75" y="2.75" width="4.5" height="4.5" rx="1" fill="currentColor" /><rect x="2.75" y="16.75" width="4.5" height="4.5" rx="1" fill="currentColor" /><rect x="16.75" y="2.75" width="4.5" height="4.5" rx="1" fill="currentColor" /><rect x="16.75" y="16.75" width="4.5" height="4.5" rx="1" fill="currentColor" />
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class="icon icon-tabler icons-tabler-outline icon-tabler-transform"
+>
+  <!-- Tabler Icons: transform (MIT), via npm @tabler/icons 3.35.0 -->
+  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+  <path d="M3 6a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
+  <path d="M21 11v-3a2 2 0 0 0 -2 -2h-6l3 3m0 -6l-3 3" />
+  <path d="M3 13v3a2 2 0 0 0 2 2h6l-3 -3m0 6l3 -3" />
+  <path d="M15 18a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
 </svg>

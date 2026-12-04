@@ -20,12 +20,11 @@ editor_drop = read("src/editor/title-editor/layout-template-tools.inc")
 locale = read("data/locale/en-US.ini")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 
-cmake_version = int(re.search(
-    r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1))
-build_version = int(re.search(
-    r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1))
-assert cmake_version >= 370
-assert build_version >= 370
+development_version = int(re.search(
+    r'^Development Version (\d+)$', read("VERSION.txt"), re.MULTILINE).group(1))
+assert development_version >= 370
+assert 'flux_generate_version_header(' in cmake
+assert '#include "flux-version.h"' in build
 assert manifest["development_version"] >= 370
 assert (
     "tests/development_version_370_layer_drop_color_rows_contract_test.py"
@@ -142,11 +141,10 @@ assert stack.count("new CompactLayerComboBox(row_widget)") == 3
 assert "new CompactLayerLineEdit(" in stack
 assert stack.count("enforce_layer_row_compact_field(") >= 8
 
-# Keep the requested compact square 2D/3D toggle. Its active state is the
-# deliberate exception to row transparency and follows the OBS highlight.
+# Keep the compact square 2D/3D toggle, with distinct icons for its states.
 assert "dimension_toggle->setFixedSize(24, 24);" in stack
 assert "add_fixed_control_column(dimension_toggle, kLayerDimensionWidth, true);" in stack
-assert 'QToolButton[threeD=\\"true\\"]{color:%4;background:%3;border-color:%3;}' in stack
+assert '"layer-dimension-3d.svg" : "layer-dimension-2d.svg"' in stack
 assert "dimension_toggle->setFixedSize(kLayerDimensionWidth, 20);" not in stack
 
 print("Development Version 370 layer drop/color rows contract: PASS")

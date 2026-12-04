@@ -203,6 +203,7 @@ static QFont font_from_rich_format(const RichTextCharFormat &format,
                           (format.tracking +
                            (format.kerning_mode == 2 ? format.manual_kerning : 0.0f)) *
                               device_scale);
+    font.setWordSpacing(format.word_spacing * device_scale);
     /* Character H/V Scale is never encoded in QFont. QFont::setStretch()
      * changes font matching on DirectWrite and can select discrete condensed/
      * expanded faces around backend-specific thresholds. It also makes the
@@ -251,6 +252,7 @@ static QTextCharFormat qtext_format(const RichTextCharFormat &format,
         (format.tracking +
          (format.kerning_mode == 2 ? format.manual_kerning : 0.0f)) *
         device_scale);
+    result.setFontWordSpacing(format.word_spacing * device_scale);
     if (format.text_style == 3)
         result.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
     else if (format.text_style == 4)
@@ -273,6 +275,7 @@ shaping_style(const RichTextCharFormat &format)
     style.kerning_mode = format.kerning_mode;
     style.manual_kerning = format.manual_kerning;
     style.tracking = format.tracking;
+    style.word_spacing = format.word_spacing;
     style.scale_x = format.scale_x;
     style.scale_y = format.scale_y;
     style.baseline_shift = format.baseline_shift;
@@ -656,9 +659,12 @@ static void align_scaled_line(TextLayoutData &data, TextLayoutLine &line,
  * V Scale is applied around each glyph baseline, so a run above 100% can extend
  * above and below QTextLine's natural metrics. Rebase that envelope to the
  * requested line top and use the resulting height for following lines and
- * vertical alignment. This is run-safe for mixed H/V scales. */
+ * vertical alignment. This is run-safe for mixed H/V scales. Baseline shift is
+ * excluded from the envelope: it offsets glyphs from their line and must not
+ * move the line itself or the ones below it. */
 static void normalize_line_vertical_scale(TextLayoutData &data,
-                                          TextLayoutLine &line)
+                                          TextLayoutLine &line,
+                                          float device_scale)
 {
     if (line.glyph_count == 0)
         return;
@@ -672,9 +678,13 @@ static void normalize_line_vertical_scale(TextLayoutData &data,
         const TextLayoutGlyph &glyph = data.glyphs[index];
         if (glyph.ink_width <= 0.0f || glyph.ink_height <= 0.0f)
             continue;
-        visual_top = std::min(visual_top, glyph.ink_y);
+        const float unshifted_y = glyph.ink_y +
+            (glyph.run_index < data.runs.size()
+                 ? data.runs[glyph.run_index].shaping_style.baseline_shift * device_scale
+                 : 0.0f);
+        visual_top = std::min(visual_top, unshifted_y);
         visual_bottom = std::max(visual_bottom,
-                                 glyph.ink_y + glyph.ink_height);
+                                 unshifted_y + glyph.ink_height);
     }
 
     const float content_shift = std::max(0.0f, line.y - visual_top);
@@ -711,9 +721,18 @@ static void normalize_line_vertical_scale(TextLayoutData &data,
     const uint32_t run_end = std::min<uint32_t>(
         line.run_begin + line.run_count,
         static_cast<uint32_t>(data.runs.size()));
+    float clip_top = line.y;
+    float clip_bottom = line.y + line.height;
+    for (uint32_t index = line.glyph_begin; index < glyph_end; ++index) {
+        const TextLayoutGlyph &glyph = data.glyphs[index];
+        if (glyph.ink_width <= 0.0f || glyph.ink_height <= 0.0f)
+            continue;
+        clip_top = std::min(clip_top, glyph.ink_y);
+        clip_bottom = std::max(clip_bottom, glyph.ink_y + glyph.ink_height);
+    }
     for (uint32_t index = line.run_begin; index < run_end; ++index) {
-        data.runs[index].clip_y = line.y;
-        data.runs[index].clip_height = line.height;
+        data.runs[index].clip_y = clip_top;
+        data.runs[index].clip_height = clip_bottom - clip_top;
     }
 }
 
@@ -958,8 +977,11 @@ ImmutableTextLayout build_text_layout(const TextLayoutRequest &source_request)
         const ParagraphSpan paragraph = paragraphs[paragraph_index];
         const RichTextParagraphFormat paragraph_format =
             rich_text_paragraph_format_at(request.document, paragraph.start);
-        cursor_y += std::max(0.0f, paragraph_format.space_before) *
-                    request.device_scale;
+        /* Leading is the extra distance between any two consecutive lines,
+         * whether the break is a wrap or a new paragraph. */
+        if (paragraph_index > 0)
+            cursor_y += paragraph_format.line_spacing * request.device_scale;
+        cursor_y += paragraph_format.space_before * request.device_scale;
 
         const QString paragraph_text = QString::fromUtf8(
             data->text.data() + paragraph.start,
@@ -970,8 +992,7 @@ ImmutableTextLayout build_text_layout(const TextLayoutRequest &source_request)
                               paragraph_index, cursor_y,
                               request.device_scale);
             cursor_y += data->lines.back().height;
-            cursor_y += std::max(0.0f, paragraph_format.space_after) *
-                        request.device_scale;
+            cursor_y += paragraph_format.space_after * request.device_scale;
             continue;
         }
 
@@ -1028,10 +1049,12 @@ ImmutableTextLayout build_text_layout(const TextLayoutRequest &source_request)
         option.setAlignment(Qt::AlignLeft);
         layout.setTextOption(option);
 
+        /* Negative indents and spacing are authored values: they pull text
+         * outside the box edge or paragraphs closer together. */
         const float left_indent =
-            std::max(0.0f, paragraph_format.indent_left) * request.device_scale;
+            paragraph_format.indent_left * request.device_scale;
         const float right_indent =
-            std::max(0.0f, paragraph_format.indent_right) * request.device_scale;
+            paragraph_format.indent_right * request.device_scale;
         const float first_indent = paragraph_format.indent_first_line *
                                    request.device_scale;
         const float available_base = request.max_width > 0.0f
@@ -1366,7 +1389,7 @@ ImmutableTextLayout build_text_layout(const TextLayoutRequest &source_request)
                                              paragraph_positions, qline);
             apply_line_horizontal_character_scale(
                 *data, line, request.document);
-            normalize_line_vertical_scale(*data, line);
+            normalize_line_vertical_scale(*data, line, request.device_scale);
             const bool last_in_paragraph =
                 qline.textStart() + qline.textLength() >=
                 static_cast<int>(paragraph_text.size());
@@ -1388,11 +1411,14 @@ ImmutableTextLayout build_text_layout(const TextLayoutRequest &source_request)
                 cursor_y += paragraph_format.line_spacing * request.device_scale;
         }
         layout.endLayout();
-        cursor_y += std::max(0.0f, paragraph_format.space_after) *
-                    request.device_scale;
+        cursor_y += paragraph_format.space_after * request.device_scale;
     }
 
     data->natural_width = std::max(0.0f, natural_width);
+    /* Negative trailing spacing must not cut the last line off. */
+    if (!data->lines.empty())
+        cursor_y = std::max(cursor_y,
+                            data->lines.back().y + data->lines.back().height);
     data->natural_height = std::max(0.0f, cursor_y);
     data->horizontal_fit = 1.0f;
 

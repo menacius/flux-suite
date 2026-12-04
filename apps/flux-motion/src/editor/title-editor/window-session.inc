@@ -740,8 +740,10 @@ QRectF editor_title_animation_bounds(const std::shared_ptr<Title> &title)
      * timelines deterministically, then keep the resulting union fixed on the
      * Asset Layer instance. */
     for (const auto &layer : title->layers) {
-        if (layer && layer->type == LayerType::Asset)
+        if (layer && layer->type == LayerType::Asset) {
             layer->asset_playback_mode = 0;
+            layer->asset_start_on_show = false;
+        }
     }
 
     double duration = std::max(0.0, title->duration);

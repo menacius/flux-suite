@@ -15,7 +15,7 @@ locale = read("data/locale/en-US.ini")
 cmake = read("CMakeLists.txt")
 build_info = read("src/core/build-info.h")
 
-assert 'add_playback_button(4, "stinger.svg"' in panel_cpp
+assert 'add_playback_button(4, "title-type-stinger.svg"' in panel_cpp
 assert 'selection == 4' in panel_cpp
 assert 'title_->graphic_type = TitleGraphicType::Stinger' in panel_cpp
 assert '? 4' in panel_cpp
@@ -49,6 +49,8 @@ for obsolete in (
 ):
     assert obsolete not in locale, obsolete
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
+assert int(re.search(r'^Development Version (\d+)$', read("VERSION.txt"),
+                     re.MULTILINE).group(1)) >= 243
+assert 'flux_generate_version_header(' in cmake
+assert '#include "flux-version.h"' in build_info
 print("Stinger playback-mode UI contract passed")

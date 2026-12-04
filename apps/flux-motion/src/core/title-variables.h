@@ -8,9 +8,11 @@
 #include <utility>
 #include <vector>
 
-/* Global title variables.
+/* Title variables.
  *
- * A variable is a named text value shared by every title. Live text cues (and
+ * A variable is a named text value shared by every title. It belongs either to
+ * the current OBS scene collection or, as a global variable, to all of them; a
+ * collection variable overrides a global one with the same name. Live text cues (and
  * any other cue string) reference it with the token {!NAME!}; several tokens
  * and ordinary text may be mixed in one cue, e.g. "{!NAME1!} & {!NAME2!}".
  * Tokens are expanded once, at cue-apply time, so the rendered text - and the
@@ -23,9 +25,12 @@
  * rich-text library) can use it without extra build wiring. */
 namespace fxm::variables {
 
+enum class Scope { Collection, Global };
+
 struct Variable {
     std::string name;
     std::string value;
+    Scope scope = Scope::Collection;
 };
 
 /* Byte range [start, end) that one expanded {!NAME!} token occupies in the
@@ -79,26 +84,72 @@ public:
         return store;
     }
 
+    /* Every stored variable, collection ones first, including global ones that
+     * a collection variable currently overrides. */
     std::vector<Variable> all() const
     {
         std::lock_guard<std::mutex> lock(mutex_);
         return variables_;
     }
 
-    /* Replaces the table. Names are trimmed; invalid, empty and duplicate
-     * names (first wins) are dropped. Returns true when the content changed. */
+    /* The variables tokens actually resolve to: one entry per name. */
+    std::vector<Variable> effective() const
+    {
+        std::vector<Variable> result;
+        for (Variable &variable : all()) {
+            bool shadowed = false;
+            for (const Variable &existing : result)
+                shadowed = shadowed || names_equal(existing.name, variable.name);
+            if (!shadowed)
+                result.push_back(std::move(variable));
+        }
+        return result;
+    }
+
+    std::vector<Variable> table(Scope scope) const
+    {
+        std::vector<Variable> result;
+        for (Variable &variable : all()) {
+            if (variable.scope == scope)
+                result.push_back(std::move(variable));
+        }
+        return result;
+    }
+
+    /* Replaces one scope and keeps the other. */
+    bool set_table(Scope scope, std::vector<Variable> incoming)
+    {
+        for (Variable &variable : incoming)
+            variable.scope = scope;
+        for (Variable &variable : all()) {
+            if (variable.scope != scope)
+                incoming.push_back(std::move(variable));
+        }
+        return set_all(incoming);
+    }
+
+    /* Replaces both scopes. Names are trimmed; invalid, empty and duplicate
+     * names within a scope (first wins) are dropped. Returns true when the
+     * content changed. */
     bool set_all(const std::vector<Variable> &incoming)
     {
         std::vector<Variable> normalized;
-        for (const Variable &variable : incoming) {
-            Variable item{trim(variable.name), variable.value};
-            if (!valid_name(item.name))
-                continue;
-            bool duplicate = false;
-            for (const Variable &existing : normalized)
-                duplicate = duplicate || names_equal(existing.name, item.name);
-            if (!duplicate)
-                normalized.push_back(std::move(item));
+        /* Collection variables are stored first, so the first match of a name
+         * is always the one that overrides. */
+        for (const Scope scope : {Scope::Collection, Scope::Global}) {
+            for (const Variable &variable : incoming) {
+                if (variable.scope != scope)
+                    continue;
+                Variable item{trim(variable.name), variable.value, scope};
+                if (!valid_name(item.name))
+                    continue;
+                bool duplicate = false;
+                for (const Variable &existing : normalized)
+                    duplicate = duplicate || (existing.scope == scope &&
+                                              names_equal(existing.name, item.name));
+                if (!duplicate)
+                    normalized.push_back(std::move(item));
+            }
         }
         std::lock_guard<std::mutex> lock(mutex_);
         const bool changed = !same(variables_, normalized);
@@ -172,7 +223,8 @@ private:
         if (a.size() != b.size())
             return false;
         for (size_t i = 0; i < a.size(); ++i) {
-            if (a[i].name != b[i].name || a[i].value != b[i].value)
+            if (a[i].name != b[i].name || a[i].value != b[i].value ||
+                a[i].scope != b[i].scope)
                 return false;
         }
         return true;

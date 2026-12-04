@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 512">
-  <!-- Font Awesome Free 6 - previous-keyframe; License: CC BY 4.0, https://fontawesome.com/license/free -->
-  <path fill="currentColor" d="M587.5 71.4c9.5-7.9 22.8-9.7 34.1-4.4S640 83.6 640 96v320c0 12.4-7.2 23.7-18.4 29s-24.5 3.6-34.1-4.4l-192-160c-7.3-6.1-11.5-15.1-11.5-24.6s4.2-18.5 11.5-24.6l192-160zM352 80v352c0 17.7-14.3 32-32 32s-32-14.3-32-32V80c0-17.7 14.3-32 32-32s32 14.3 32 32zM80 192l80 64-80 64-80-64 80-64z"/>
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Flux Motion timeline: previous-keyframe (supplied artwork) -->
+<svg id="Layer_1" xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 64 64">
+  <path fill="currentColor" d="M28.7,26.4c-.6.4-1.1.9-1.5,1.5-1.1,1.9-.5,4.4,1.5,5.5l24,13.9c.6.4,1.3.5,2,.5,2.2,0,4-1.8,4-4V16c0-.7-.2-1.4-.5-2-1.1-1.9-3.6-2.6-5.5-1.5l-24,13.9Z"/>
+  <rect fill="currentColor" x="6.8" y="22.1" width="15.5" height="15.5" rx="4.2" ry="4.2" transform="translate(45.9 40.7) rotate(135)"/>
 </svg>

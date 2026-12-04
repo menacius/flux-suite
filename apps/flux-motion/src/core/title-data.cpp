@@ -3,6 +3,8 @@
  */
 
 #include "title-data.h"
+#include "title-variables-settings.h"
+#include "collection-store-transfer.h"
 #include "title-snapshot.h"
 #include "title-serialization-schema.h"
 #include "extensions/effect-extension-catalog.h"
@@ -2184,6 +2186,51 @@ std::string TitleDataStore::data_path()
     return dir + "/" + safe_scene_collection_file_stem(collection_name) + ".json";
 }
 
+static std::string collection_file_path(const char *directory, const std::string &name,
+                                        const char *suffix)
+{
+    return title_data_dir() + "/" + directory + "/" +
+           safe_scene_collection_file_stem(name) + suffix;
+}
+
+bool TitleDataStore::adopt_collection_store(const std::string &source_name,
+                                            const std::string &stamp)
+{
+    const std::string name = current_scene_collection_name();
+    if (source_name.empty() || source_name == name)
+        return false;
+    std::vector<fxm::collection_store::FilePair> pairs;
+    for (const char *directory : {"scene-collection-titles", "scene-collection-variables"})
+        pairs.push_back(
+            {QString::fromStdString(collection_file_path(directory, source_name, ".json")),
+             QString::fromStdString(collection_file_path(directory, name, ".json"))});
+    QString error;
+    const bool adopted = fxm::collection_store::adopt(
+        pairs,
+        QString::fromStdString(
+            collection_file_path("scene-collection-titles", name, ".adopted")),
+        QString::fromStdString(stamp), &error);
+    if (!error.isEmpty())
+        FXM_LOG_ERROR("TitleStore", QStringLiteral(
+            "Could not carry titles over from another scene collection: %1").arg(error));
+    else if (adopted)
+        FXM_LOG_INFO("TitleStore", QStringLiteral(
+            "Carried titles and variables from scene collection %1 to %2")
+                .arg(QString::fromStdString(source_name), QString::fromStdString(name)));
+    return adopted;
+}
+
+void TitleDataStore::retire_collection_store(const std::string &name)
+{
+    if (name.empty() || name == current_scene_collection_name())
+        return;
+    fxm::collection_store::retire(
+        {QString::fromStdString(
+             collection_file_path("scene-collection-titles", name, ".json")),
+         QString::fromStdString(
+             collection_file_path("scene-collection-variables", name, ".json"))});
+}
+
 /* ---- JSON serialisation helpers (flat, no macros) ---- */
 static json keyframe_to_json(const Keyframe &k)
 {
@@ -2998,6 +3045,7 @@ static json rich_char_format_to_json(const RichTextCharFormat &f)
             {"underline", f.underline}, {"strikethrough", f.strikethrough},
             {"kerning", f.kerning}, {"kerning_mode", f.kerning_mode},
             {"manual_kerning", f.manual_kerning}, {"tracking", f.tracking},
+            {"word_spacing", f.word_spacing},
             {"scale_x", f.scale_x}, {"scale_y", f.scale_y},
             {"baseline_shift", f.baseline_shift}, {"text_style", f.text_style},
             {"ligatures", f.ligatures}, {"stylistic_alternates", f.stylistic_alternates},
@@ -3021,6 +3069,7 @@ static RichTextCharFormat rich_char_format_from_json(const json &j, const RichTe
     f.kerning_mode = std::clamp(json_int(j, "kerning_mode", f.kerning_mode), 0, 2);
     f.manual_kerning = (float)std::clamp(finite_or(json_double(j, "manual_kerning", f.manual_kerning), f.manual_kerning), -1000.0, 1000.0);
     f.tracking = (float)std::clamp(finite_or(json_double(j, "tracking", f.tracking), f.tracking), -1000.0, 1000.0);
+    f.word_spacing = (float)std::clamp(finite_or(json_double(j, "word_spacing", f.word_spacing), f.word_spacing), -1000.0, 1000.0);
     f.scale_x = (float)std::clamp(finite_or(json_double(j, "scale_x", f.scale_x), f.scale_x), 0.01, 100.0);
     f.scale_y = (float)std::clamp(finite_or(json_double(j, "scale_y", f.scale_y), f.scale_y), 0.01, 100.0);
     f.baseline_shift = (float)std::clamp(finite_or(json_double(j, "baseline_shift", f.baseline_shift), f.baseline_shift), -1000.0, 1000.0);
@@ -3049,12 +3098,12 @@ static RichTextParagraphFormat rich_paragraph_format_from_json(const json &j, co
     if (!j.is_object()) return f;
     f.align_h = std::clamp(json_int(j, "align_h", f.align_h), 0, 6);
     f.align_v = std::clamp(json_int(j, "align_v", f.align_v), 0, 3);
-    f.indent_left = (float)std::clamp(finite_or(json_double(j, "indent_left", f.indent_left), f.indent_left), 0.0, 10000.0);
-    f.indent_right = (float)std::clamp(finite_or(json_double(j, "indent_right", f.indent_right), f.indent_right), 0.0, 10000.0);
+    f.indent_left = (float)std::clamp(finite_or(json_double(j, "indent_left", f.indent_left), f.indent_left), -10000.0, 10000.0);
+    f.indent_right = (float)std::clamp(finite_or(json_double(j, "indent_right", f.indent_right), f.indent_right), -10000.0, 10000.0);
     f.indent_first_line = (float)std::clamp(finite_or(json_double(j, "indent_first_line", f.indent_first_line), f.indent_first_line), -10000.0, 10000.0);
     f.line_spacing = (float)std::clamp(finite_or(json_double(j, "line_spacing", f.line_spacing), f.line_spacing), -1000.0, 1000.0);
-    f.space_before = (float)std::clamp(finite_or(json_double(j, "space_before", f.space_before), f.space_before), 0.0, 10000.0);
-    f.space_after = (float)std::clamp(finite_or(json_double(j, "space_after", f.space_after), f.space_after), 0.0, 10000.0);
+    f.space_before = (float)std::clamp(finite_or(json_double(j, "space_before", f.space_before), f.space_before), -10000.0, 10000.0);
+    f.space_after = (float)std::clamp(finite_or(json_double(j, "space_after", f.space_after), f.space_after), -10000.0, 10000.0);
     f.hyphenate = json_bool(j, "hyphenate", f.hyphenate);
     return f;
 }
@@ -3252,6 +3301,210 @@ static RichTextDocument rich_doc_from_json(const json &j, const Layer &layer)
 static json light_to_json(const TitleLight &light);
 static TitleLight light_from_json(const json &j, size_t index);
 
+/* ── Development Version 435: responsive layout ────────────────────── */
+
+static json layout_insets_to_json(const LayoutInsets &insets)
+{
+    return json::array({insets.left, insets.top, insets.right, insets.bottom});
+}
+
+static LayoutInsets layout_insets_from_json(const json &j, const char *key,
+                                            const LayoutInsets &fallback)
+{
+    const json *value = object_member(j, key);
+    if (!value || !value->is_array() || value->size() != 4)
+        return fallback;
+    double v[4];
+    for (size_t i = 0; i < 4; ++i) {
+        const json &item = (*value)[i];
+        if (!item.is_number())
+            return fallback;
+        v[i] = std::clamp(finite_or(item.get<double>(), 0.0),
+                          -(double)kMaxCanvasDimension, (double)kMaxCanvasDimension);
+    }
+    return {v[0], v[1], v[2], v[3]};
+}
+
+static json layout_tracks_to_json(const std::vector<LayoutTrack> &tracks)
+{
+    json out = json::array();
+    for (const LayoutTrack &track : tracks)
+        out.push_back({{"sizing", (int)track.sizing},
+                       {"size", track.size},
+                       {"min", track.min_size},
+                       {"max", track.max_size}});
+    return out;
+}
+
+static std::vector<LayoutTrack> layout_tracks_from_json(const json &j, const char *key)
+{
+    std::vector<LayoutTrack> tracks;
+    const json *value = object_member(j, key);
+    if (!value || !value->is_array())
+        return tracks;
+    constexpr size_t kMaxTracks = 256;
+    for (const json &item : *value) {
+        if (!item.is_object() || tracks.size() >= kMaxTracks)
+            continue;
+        LayoutTrack track;
+        track.sizing = (LayoutTrackSizing)std::clamp(json_int(item, "sizing", 0), 0, 2);
+        track.size = std::clamp(json_double(item, "size", 100.0), 0.0, (double)kMaxCanvasDimension);
+        track.min_size = std::clamp(json_double(item, "min", 0.0), 0.0, (double)kMaxCanvasDimension);
+        track.max_size = std::clamp(json_double(item, "max", 0.0), 0.0, (double)kMaxCanvasDimension);
+        tracks.push_back(track);
+    }
+    return tracks;
+}
+
+static bool layout_container_is_default(const LayoutContainer &c)
+{
+    const LayoutContainer d;
+    return c.mode == d.mode && c.direction == d.direction && c.gap == d.gap &&
+           c.justify == d.justify && c.align == d.align && c.padding == d.padding &&
+           c.width_sizing == d.width_sizing && c.height_sizing == d.height_sizing &&
+           c.min_width == d.min_width && c.min_height == d.min_height &&
+           c.columns.empty() && c.rows.empty() && c.column_gap == d.column_gap &&
+           c.row_gap == d.row_gap && c.cell_padding == d.cell_padding &&
+           c.cell_align_h == d.cell_align_h && c.cell_align_v == d.cell_align_v;
+}
+
+static bool layout_item_is_default(const LayoutItem &i)
+{
+    const LayoutItem d;
+    return i.role == d.role && i.width_sizing == d.width_sizing &&
+           i.height_sizing == d.height_sizing && i.align_h == d.align_h &&
+           i.align_v == d.align_v && i.margin == d.margin &&
+           i.collapse_when_empty == d.collapse_when_empty && i.row == d.row &&
+           i.column == d.column && i.row_span == d.row_span &&
+           i.column_span == d.column_span;
+}
+
+static bool layer_layout_is_default(const LayerLayout &l)
+{
+    return layout_container_is_default(l.container) && layout_item_is_default(l.item) &&
+           l.pins.empty() && !l.has_resolved_position;
+}
+
+static json layer_layout_to_json(const LayerLayout &l)
+{
+    json out = json::object();
+    if (!layout_container_is_default(l.container)) {
+        const LayoutContainer &c = l.container;
+        out["container"] = {
+            {"mode", (int)c.mode},
+            {"direction", (int)c.direction},
+            {"gap", c.gap},
+            {"justify", (int)c.justify},
+            {"align", (int)c.align},
+            {"padding", layout_insets_to_json(c.padding)},
+            {"width_sizing", (int)c.width_sizing},
+            {"height_sizing", (int)c.height_sizing},
+            {"min_width", c.min_width},
+            {"min_height", c.min_height},
+            {"columns", layout_tracks_to_json(c.columns)},
+            {"rows", layout_tracks_to_json(c.rows)},
+            {"column_gap", c.column_gap},
+            {"row_gap", c.row_gap},
+            {"cell_padding", layout_insets_to_json(c.cell_padding)},
+            {"cell_align_h", (int)c.cell_align_h},
+            {"cell_align_v", (int)c.cell_align_v},
+        };
+    }
+    if (!layout_item_is_default(l.item)) {
+        const LayoutItem &i = l.item;
+        out["item"] = {
+            {"role", (int)i.role},
+            {"width_sizing", (int)i.width_sizing},
+            {"height_sizing", (int)i.height_sizing},
+            {"align_h", (int)i.align_h},
+            {"align_v", (int)i.align_v},
+            {"margin", layout_insets_to_json(i.margin)},
+            {"collapse_when_empty", i.collapse_when_empty},
+            {"row", i.row},
+            {"column", i.column},
+            {"row_span", i.row_span},
+            {"column_span", i.column_span},
+        };
+    }
+    if (!l.pins.empty()) {
+        json pins = json::array();
+        for (const LayoutPin &pin : l.pins)
+            pins.push_back({{"enabled", pin.enabled},
+                            {"edge", (int)pin.edge},
+                            {"target_id", pin.target_id},
+                            {"target_edge", (int)pin.target_edge},
+                            {"offset", pin.offset}});
+        out["pins"] = std::move(pins);
+    }
+    if (l.has_resolved_position)
+        out["resolved"] = json::array({l.resolved_x, l.resolved_y});
+    return out;
+}
+
+static LayerLayout layer_layout_from_json(const json &j)
+{
+    LayerLayout l;
+    if (!j.is_object())
+        return l;
+    const double max_dim = (double)kMaxCanvasDimension;
+    if (const json *cj = object_member(j, "container"); cj && cj->is_object()) {
+        LayoutContainer &c = l.container;
+        const LayoutContainer d;
+        c.mode = (LayoutContainerMode)std::clamp(json_int(*cj, "mode", 0), 0, 2);
+        c.direction = (LayoutDirection)std::clamp(json_int(*cj, "direction", (int)d.direction), 0, 1);
+        c.gap = std::clamp(json_double(*cj, "gap", d.gap), -max_dim, max_dim);
+        c.justify = (LayoutJustify)std::clamp(json_int(*cj, "justify", 0), 0, 3);
+        c.align = (LayoutAlign)std::clamp(json_int(*cj, "align", 0), 0, 3);
+        c.padding = layout_insets_from_json(*cj, "padding", d.padding);
+        c.width_sizing = (LayoutContainerSizing)std::clamp(json_int(*cj, "width_sizing", 0), 0, 1);
+        c.height_sizing = (LayoutContainerSizing)std::clamp(json_int(*cj, "height_sizing", 0), 0, 1);
+        c.min_width = std::clamp(json_double(*cj, "min_width", 0.0), 0.0, max_dim);
+        c.min_height = std::clamp(json_double(*cj, "min_height", 0.0), 0.0, max_dim);
+        c.columns = layout_tracks_from_json(*cj, "columns");
+        c.rows = layout_tracks_from_json(*cj, "rows");
+        c.column_gap = std::clamp(json_double(*cj, "column_gap", 0.0), 0.0, max_dim);
+        c.row_gap = std::clamp(json_double(*cj, "row_gap", 0.0), 0.0, max_dim);
+        c.cell_padding = layout_insets_from_json(*cj, "cell_padding", d.cell_padding);
+        c.cell_align_h = (LayoutAlign)std::clamp(json_int(*cj, "cell_align_h", (int)d.cell_align_h), 0, 3);
+        c.cell_align_v = (LayoutAlign)std::clamp(json_int(*cj, "cell_align_v", (int)d.cell_align_v), 0, 3);
+    }
+    if (const json *ij = object_member(j, "item"); ij && ij->is_object()) {
+        LayoutItem &i = l.item;
+        i.role = (LayoutItemRole)std::clamp(json_int(*ij, "role", 0), 0, 3);
+        i.width_sizing = (LayoutItemSizing)std::clamp(json_int(*ij, "width_sizing", 0), 0, 2);
+        i.height_sizing = (LayoutItemSizing)std::clamp(json_int(*ij, "height_sizing", 0), 0, 2);
+        i.align_h = (LayoutItemAlign)std::clamp(json_int(*ij, "align_h", -1), -1, 3);
+        i.align_v = (LayoutItemAlign)std::clamp(json_int(*ij, "align_v", -1), -1, 3);
+        i.margin = layout_insets_from_json(*ij, "margin", LayoutInsets {});
+        i.collapse_when_empty = json_bool(*ij, "collapse_when_empty", true);
+        i.row = std::clamp(json_int(*ij, "row", 0), 0, 255);
+        i.column = std::clamp(json_int(*ij, "column", 0), 0, 255);
+        i.row_span = std::clamp(json_int(*ij, "row_span", 1), 1, 256);
+        i.column_span = std::clamp(json_int(*ij, "column_span", 1), 1, 256);
+    }
+    if (const json *pj = object_member(j, "pins"); pj && pj->is_array()) {
+        for (const json &item : *pj) {
+            if (!item.is_object() || l.pins.size() >= 12)
+                continue;
+            LayoutPin pin;
+            pin.enabled = json_bool(item, "enabled", true);
+            pin.edge = (LayoutEdge)std::clamp(json_int(item, "edge", 0), 0, 5);
+            pin.target_id = bounded_string(item, "target_id", "", kMaxNameLength);
+            pin.target_edge = (LayoutEdge)std::clamp(json_int(item, "target_edge", 0), 0, 5);
+            pin.offset = std::clamp(json_double(item, "offset", 0.0), -max_dim, max_dim);
+            l.pins.push_back(std::move(pin));
+        }
+    }
+    if (const json *rj = object_member(j, "resolved");
+        rj && rj->is_array() && rj->size() == 2 && (*rj)[0].is_number() &&
+        (*rj)[1].is_number()) {
+        l.has_resolved_position = true;
+        l.resolved_x = finite_or((*rj)[0].get<double>(), 0.0);
+        l.resolved_y = finite_or((*rj)[1].get<double>(), 0.0);
+    }
+    return l;
+}
+
 static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
                           bool require_embedded_assets = false, std::string *error = nullptr,
                           bool *asset_embed_failed = nullptr,
@@ -3282,6 +3535,10 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     }
     j["parent_id"] = l.parent_id;
     j["transform_parent_id"] = l.transform_parent_id;
+    if (layer_layout_is_default(l.layout))
+        j.erase("layout");
+    else
+        j["layout"] = layer_layout_to_json(l.layout);
     j["parent_bind_enabled"] = l.parent_bind_enabled;
     if (l.parent_bind_enabled) {
         json bind = json::array();
@@ -3307,6 +3564,7 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["asset_pause_duration"] = l.asset_pause_duration;
     j["asset_loop_count"] = l.asset_loop_count;
     j["asset_loop"] = l.asset_loop;
+    j["asset_start_on_show"] = l.asset_start_on_show;
     j["asset_isolated_3d_space"] = l.asset_isolated_3d_space;
     j["asset_space_width"] = l.asset_space_width;
     j["asset_space_height"] = l.asset_space_height;
@@ -3450,6 +3708,7 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
             {"data_labels_enabled", l.chart_data_labels_enabled},
             {"legend_enabled", l.chart_legend_enabled},
             {"fill_enabled", l.chart_fill_enabled},
+            {"smooth_lines", l.chart_smooth_lines},
             {"outline_enabled", l.chart_outline_enabled},
             {"background_color", l.chart_background_color},
             {"grid_color", l.chart_grid_color},
@@ -3621,6 +3880,7 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
                            {"effect_gradient_scale", effect.effect_gradient_scale},
                            {"effect_gradient_focal_x", effect.effect_gradient_focal_x},
                            {"effect_gradient_focal_y", effect.effect_gradient_focal_y},
+                           {"effect_gradient_stops", gradient_stops_to_json(effect.effect_gradient_stops)},
                            {"enabled_prop", aprop_to_json(effect.enabled_prop)},
                            {"brightness_prop", aprop_to_json(effect.brightness_prop)},
                            {"contrast_prop", aprop_to_json(effect.contrast_prop)},
@@ -3771,11 +4031,9 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["material_accepts_lights"] = l.material_accepts_lights;
     j["material_casts_shadows"] = l.material_casts_shadows;
     j["material_accepts_shadows"] = l.material_accepts_shadows;
-    j["material_appears_in_reflections"] = l.material_appears_in_reflections;
     j["material_ambient"] = aprop_to_json(l.material_ambient);
     j["material_diffuse"] = aprop_to_json(l.material_diffuse);
     j["material_specular"] = aprop_to_json(l.material_specular);
-    j["material_shininess"] = aprop_to_json(l.material_shininess);
     j["material_metallic"] = aprop_to_json(l.material_metallic);
     j["material_roughness"] = aprop_to_json(l.material_roughness);
     j["material_reflection_intensity"] = aprop_to_json(l.material_reflection_intensity);
@@ -3785,8 +4043,17 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["material_emissive_color_g"] = aprop_to_json(l.material_emissive_color_g);
     j["material_emissive_color_b"] = aprop_to_json(l.material_emissive_color_b);
     j["material_emissive_intensity"] = aprop_to_json(l.material_emissive_intensity);
+    j["material_self_shadow"] = l.material_self_shadow;
+    j["material_diffuse_map"] = l.material_diffuse_map;
+    j["material_specular_map"] = l.material_specular_map;
+    j["material_metallic_map"] = l.material_metallic_map;
+    j["material_roughness_map"] = l.material_roughness_map;
+    j["material_normal_map"] = l.material_normal_map;
+    j["material_normal_strength"] = l.material_normal_strength;
     j["geometry_extrusion_enabled"] = l.geometry_extrusion_enabled;
     j["geometry_extrusion_depth"] = aprop_to_json(l.geometry_extrusion_depth);
+    j["geometry_extrusion_direction"] = l.geometry_extrusion_direction;
+    j["geometry_bevel_enabled"] = l.geometry_bevel_enabled;
     j["geometry_bevel_depth"] = aprop_to_json(l.geometry_bevel_depth);
     j["geometry_bevel_segments"] = l.geometry_bevel_segments;
     j["geometry_extrusion_segments"] = l.geometry_extrusion_segments;
@@ -3794,6 +4061,18 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["geometry_bevel_back"] = l.geometry_bevel_back;
     j["geometry_bevel_curvature"] = l.geometry_bevel_curvature;
     j["geometry_bevel_width_percent"] = l.geometry_bevel_width_percent;
+    j["geometry_bevel_chisel"] = l.geometry_bevel_chisel;
+    j["geometry_bevel_custom"] = l.geometry_bevel_custom;
+    {
+        json curve = json::array();
+        for (const BevelCurvePoint &point : l.geometry_bevel_curve)
+            curve.push_back(json::array({point.x, point.y, point.smooth}));
+        j["geometry_bevel_curve"] = curve;
+    }
+    j["geometry_bevel_sample_straight"] = l.geometry_bevel_sample_straight;
+    j["geometry_bevel_sample_even"] = l.geometry_bevel_sample_even;
+    j["material_shade_type"] = l.material_shade_type;
+    j["geometry_facet_angle"] = l.geometry_facet_angle;
     if (l.type == LayerType::Light) j["light"] = light_to_json(l.light);
 
     j["text_content"]  = l.text_content;
@@ -3820,6 +4099,7 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["manual_kerning"] = l.manual_kerning;
     j["text_leading"]  = l.text_leading;
     j["char_tracking"] = l.char_tracking;
+    j["text_word_spacing"] = l.text_word_spacing;
     j["char_tracking_prop"] = aprop_to_json(l.char_tracking_prop);
     j["char_scale_x"]  = l.char_scale_x;
     j["char_scale_x_prop"] = aprop_to_json(l.char_scale_x_prop);
@@ -4065,7 +4345,7 @@ std::string layer_render_fingerprint(const Layer &layer)
     static constexpr const char *kCompositorOnlyKeys[] = {
         "id", "name", "visible", "locked", "properties_expanded",
         "group_collapsed", "custom_ui_color_enabled", "custom_ui_color",
-        "parent_id", "transform_parent_id", "parent_bind_enabled", "parent_bind_matrix", "mask_source_id", "mask_mode",
+        "parent_id", "transform_parent_id", "layout", "parent_bind_enabled", "parent_bind_matrix", "mask_source_id", "mask_mode",
         "matte_visibility_mode", "blend_mode",
         "use_as_scene_mask", "effect_stack_respects_masks",
         "in_time", "out_time", "position", "scale", "scale_lock",
@@ -4204,6 +4484,11 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     {
         json layer_passthrough = j;
         layer_passthrough.erase("embedded_image");
+        /* Migrated on load; keeping them would migrate again on every load. */
+        for (const char *retired : {"material_shininess", "material_shininess_map",
+                                    "material_appears_in_reflections",
+                                    "geometry_faceted"})
+            layer_passthrough.erase(retired);
         l->serialization_passthrough_json = layer_passthrough.dump();
     }
     l->id       = bounded_string(j, "id", "", kMaxNameLength);
@@ -4221,6 +4506,8 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     l->transition_input_required = json_bool(j, "transition_input_required", false);
     l->parent_id = bounded_string(j, "parent_id", "", kMaxNameLength);
     l->transform_parent_id = bounded_string(j, "transform_parent_id", "", kMaxNameLength);
+    if (const json *layout = object_member(j, "layout"))
+        l->layout = layer_layout_from_json(*layout);
     l->parent_bind_enabled = json_bool(j, "parent_bind_enabled", false);
     if (l->parent_bind_enabled && j.contains("parent_bind_matrix") &&
         j["parent_bind_matrix"].is_array() &&
@@ -4262,6 +4549,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     l->asset_pause_duration = std::clamp(finite_or(json_double(j, "asset_pause_duration", 1.0), 1.0), 0.0, kMaxDuration);
     l->asset_loop_count = std::clamp(json_int(j, "asset_loop_count", 1), 1, 1000000);
     l->asset_loop = json_bool(j, "asset_loop", false);
+    l->asset_start_on_show = json_bool(j, "asset_start_on_show", true);
     l->asset_isolated_3d_space = json_bool(j, "asset_isolated_3d_space", false);
     l->asset_space_width = std::clamp(json_int(j, "asset_space_width", 0), 0, 1000000);
     l->asset_space_height = std::clamp(json_int(j, "asset_space_height", 0), 0, 1000000);
@@ -4476,6 +4764,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
         l->chart_data_labels_enabled = json_bool(chart, "data_labels_enabled", false);
         l->chart_legend_enabled = json_bool(chart, "legend_enabled", false);
         l->chart_fill_enabled = json_bool(chart, "fill_enabled", true);
+        l->chart_smooth_lines = json_bool(chart, "smooth_lines", false);
         l->chart_outline_enabled = json_bool(chart, "outline_enabled", true);
         l->chart_background_color = json_color(chart, "background_color", 0x00000000u);
         l->chart_grid_color = json_color(chart, "grid_color", 0x40FFFFFFu);
@@ -4795,6 +5084,8 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
             effect.effect_gradient_scale = (float)std::clamp(finite_or(json_double(effect_json, "effect_gradient_scale", effect.effect_gradient_scale), effect.effect_gradient_scale), 0.01, 100.0);
             effect.effect_gradient_focal_x = (float)std::clamp(finite_or(json_double(effect_json, "effect_gradient_focal_x", effect.effect_gradient_focal_x), effect.effect_gradient_focal_x), -100.0, 100.0);
             effect.effect_gradient_focal_y = (float)std::clamp(finite_or(json_double(effect_json, "effect_gradient_focal_y", effect.effect_gradient_focal_y), effect.effect_gradient_focal_y), -100.0, 100.0);
+            if (effect_json.contains("effect_gradient_stops"))
+                effect.effect_gradient_stops = gradient_stops_from_json(effect_json["effect_gradient_stops"]);
             effect.enabled_prop.static_value = effect.enabled ? 1.0 : 0.0;
             effect.opacity_prop.static_value = effect.effect_opacity;
             effect.size_prop.static_value = effect.effect_size;
@@ -5078,8 +5369,6 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     l->material_accepts_lights = json_bool(j, "material_accepts_lights", false);
     l->material_casts_shadows = json_bool(j, "material_casts_shadows", true);
     l->material_accepts_shadows = json_bool(j, "material_accepts_shadows", true);
-    l->material_appears_in_reflections = json_bool(
-        j, "material_appears_in_reflections", true);
     auto read_material_property = [&](const char *key, AnimatedProperty &property,
                                       double minimum, double maximum) {
         if (j.contains(key))
@@ -5093,11 +5382,34 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     read_material_property("material_ambient", l->material_ambient, 0.0, 4.0);
     read_material_property("material_diffuse", l->material_diffuse, 0.0, 4.0);
     read_material_property("material_specular", l->material_specular, 0.0, 4.0);
-    read_material_property("material_shininess", l->material_shininess, 1.0, 512.0);
     read_material_property("material_metallic", l->material_metallic, 0.0, 1.0);
     read_material_property("material_roughness", l->material_roughness, 0.02, 1.0);
     read_material_property("material_reflection_intensity",
                            l->material_reflection_intensity, 0.0, 4.0);
+    /* Older titles had a switch that only muted the layer's own reflections. */
+    if (!json_bool(j, "material_appears_in_reflections", true)) {
+        l->material_reflection_intensity.static_value = 0.0;
+        l->material_reflection_intensity.keyframes.clear();
+    }
+    /* Older titles had a Shininess exponent that capped the highlight of the
+     * roughness. An authored one becomes the roughness with that highlight. */
+    if (j.contains("material_shininess") && !l->material_roughness.is_animated()) {
+        AnimatedProperty shininess { "material_shininess", 32.0 };
+        read_material_property("material_shininess", shininess, 1.0, 512.0);
+        if (shininess.is_animated() || std::abs(shininess.static_value - 32.0) > 0.01) {
+            const double rough = l->material_roughness.static_value;
+            const double ceiling = 256.0 - 254.0 * rough * rough;
+            auto convert = [ceiling](double power) {
+                return fxm::material::roughness_for_highlight_power(
+                    std::min(power, ceiling));
+            };
+            shininess.name = l->material_roughness.name;
+            shininess.static_value = convert(shininess.static_value);
+            for (Keyframe &keyframe : shininess.keyframes)
+                keyframe.value = convert(keyframe.value);
+            l->material_roughness = std::move(shininess);
+        }
+    }
     l->material_emissive_color = json_color(
         j, "material_emissive_color", static_cast<uint32_t>(0xFFFFFFFF));
     l->material_emissive_color_a.static_value = (l->material_emissive_color >> 24) & 0xFF;
@@ -5111,11 +5423,26 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     mirror_material_emissive_color(*l, 0.0);
     read_material_property("material_emissive_intensity",
                            l->material_emissive_intensity, 0.0, 16.0);
+    l->material_self_shadow = json_bool(j, "material_self_shadow", true);
+    l->material_diffuse_map = bounded_string(
+        j, "material_diffuse_map", "", kMaxPathLength);
+    l->material_specular_map = bounded_string(
+        j, "material_specular_map", "", kMaxPathLength);
+    l->material_metallic_map = bounded_string(
+        j, "material_metallic_map", "", kMaxPathLength);
+    l->material_roughness_map = bounded_string(
+        j, "material_roughness_map", "", kMaxPathLength);
+    l->material_normal_map = bounded_string(
+        j, "material_normal_map", "", kMaxPathLength);
+    l->material_normal_strength = std::clamp(
+        finite_or(json_double(j, "material_normal_strength", 1.0), 1.0),
+        0.0, 4.0);
     l->geometry_extrusion_enabled = json_bool(j, "geometry_extrusion_enabled", false);
     if (j.contains("geometry_extrusion_depth")) l->geometry_extrusion_depth = aprop_from_json(j["geometry_extrusion_depth"], "geometry_extrusion_depth");
     if (j.contains("geometry_bevel_depth")) l->geometry_bevel_depth = aprop_from_json(j["geometry_bevel_depth"], "geometry_bevel_depth");
     l->geometry_extrusion_depth.static_value = std::clamp(l->geometry_extrusion_depth.static_value, 0.0, 100000.0);
     l->geometry_bevel_depth.static_value = std::clamp(l->geometry_bevel_depth.static_value, 0.0, 100000.0);
+    l->geometry_extrusion_direction = std::clamp(json_int(j, "geometry_extrusion_direction", 0), 0, 2);
     l->geometry_bevel_segments = std::clamp(json_int(j, "geometry_bevel_segments", 6), 1, 16);
     l->geometry_extrusion_segments = std::clamp(json_int(j, "geometry_extrusion_segments", 12), 1, 64);
     l->geometry_bevel_front = json_bool(j, "geometry_bevel_front", true);
@@ -5126,6 +5453,35 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     l->geometry_bevel_width_percent = std::clamp(
         finite_or(json_double(j, "geometry_bevel_width_percent", 100.0), 100.0),
         10.0, 400.0);
+    l->geometry_bevel_chisel = json_bool(j, "geometry_bevel_chisel", false);
+    l->geometry_bevel_custom = json_bool(j, "geometry_bevel_custom", false);
+    l->geometry_bevel_curve.clear();
+    if (j.contains("geometry_bevel_curve") && j["geometry_bevel_curve"].is_array()) {
+        for (const json &entry : j["geometry_bevel_curve"]) {
+            if (!entry.is_array() || entry.size() < 3 || !entry[0].is_number() ||
+                !entry[1].is_number() || !entry[2].is_boolean() ||
+                l->geometry_bevel_curve.size() >= fxm::bevel_curve::kMaximumPoints)
+                continue;
+            l->geometry_bevel_curve.push_back(
+                {entry[0].get<double>(), entry[1].get<double>(), entry[2].get<bool>()});
+        }
+        if (!l->geometry_bevel_curve.empty())
+            l->geometry_bevel_curve =
+                fxm::bevel_curve::sanitized(std::move(l->geometry_bevel_curve));
+    }
+    l->geometry_bevel_sample_straight = json_bool(j, "geometry_bevel_sample_straight", false);
+    l->geometry_bevel_sample_even = json_bool(j, "geometry_bevel_sample_even", false);
+    /* Older titles had a Faceted switch and bevels without an on/off switch. */
+    l->material_shade_type = std::clamp(
+        json_int(j, "material_shade_type",
+                 json_bool(j, "geometry_faceted", false) ? 2 : 1), 0, 2);
+    l->geometry_bevel_enabled = json_bool(
+        j, "geometry_bevel_enabled",
+        l->geometry_bevel_depth.static_value > 0.001 ||
+            l->geometry_bevel_depth.is_animated());
+    l->geometry_facet_angle = std::clamp(
+        finite_or(json_double(j, "geometry_facet_angle", 30.0), 30.0),
+        5.0, 90.0);
     /* Development Version 330 keeps legacy geometry values for the future
      * retained-mesh migration, but loading them must not mutate the layer into
      * 3D or re-enter the retired alpha-slice hardware-depth path. */
@@ -5190,6 +5546,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     l->text_ligatures = json_bool(j, "text_ligatures", true);
     l->text_stylistic_alternates = json_bool(j, "text_stylistic_alternates", false);
     l->text_fractions = json_bool(j, "text_fractions", false);
+    l->text_word_spacing = (float)std::clamp(finite_or(json_double(j, "text_word_spacing", 0.0), 0.0), -1000.0, 1000.0);
     l->text_opentype_features = json_bool(j, "text_opentype_features", false);
     l->text_language = bounded_string(j, "text_language", "English", kMaxNameLength);
     l->text_overflow_mode = std::clamp(json_int(j, "text_overflow_mode", 0), 0, 2);
@@ -7735,6 +8092,9 @@ static bool packed_resource_path_key(const std::string &key)
     return key == "image_path" || key == "video_source" ||
            key == "video_source_absolute" || key == "video_source_relative" ||
            key == "audio_source" || key == "environment_path" ||
+           key == "material_diffuse_map" || key == "material_specular_map" ||
+           key == "material_metallic_map" ||
+           key == "material_roughness_map" || key == "material_normal_map" ||
            key == "packed_font_files";
 }
 
@@ -7951,6 +8311,15 @@ bool TitleDataStore::export_packed_title(
             if (!pack_path(layer->light.environment_path, QStringLiteral("image"),
                            QStringLiteral("images"), image_index))
                 return false;
+            for (std::string *map : {&layer->material_diffuse_map,
+                                     &layer->material_specular_map,
+                                     &layer->material_metallic_map,
+                                     &layer->material_roughness_map,
+                                     &layer->material_normal_map}) {
+                if (!pack_path(*map, QStringLiteral("image"),
+                               QStringLiteral("images"), image_index))
+                    return false;
+            }
             for (LayerTransition &transition : layer->transitions) {
                 if (!pack_path(transition.image_path, QStringLiteral("image"),
                                QStringLiteral("images"), image_index))
@@ -8193,6 +8562,12 @@ std::shared_ptr<Title> TitleDataStore::import_title(const std::string &path, std
 void TitleDataStore::load()
 {
     const std::string path = data_path();
+    /* Variables follow the scene collection, so they are switched together with
+     * (and before) its titles. */
+    fxm::variables::load(QString::fromStdString(
+        title_data_dir() + "/scene-collection-variables/" +
+        safe_scene_collection_file_stem(current_scene_collection_name()) +
+        ".json"));
     json root;
     std::string error;
     if (!read_json_file(path, root, &error)) {

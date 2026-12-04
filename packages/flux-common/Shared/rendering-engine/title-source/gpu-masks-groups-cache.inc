@@ -57,6 +57,16 @@
      * blend modes intentionally remain texture-based. */
     gs_texrender_t *depth_target = nullptr;
     bool depth_target_unavailable = false;
+    /* 3D antialiasing. depth_target is supersampled; depth_resolve_target is
+     * the canvas-sized result handed back to the compositor, and
+     * depth_snapshot_target keeps the supersampled color while a read-only
+     * draw rebuilds depth. */
+    gs_texrender_t *depth_resolve_target = nullptr;
+    gs_texrender_t *depth_snapshot_target = nullptr;
+    /* Floating-point shutter exposure of a depth run with Motion Blur, and the
+     * shutter poses its shadow casters take while a sample is rendered. */
+    gs_texrender_t *depth_motion_target = nullptr;
+    std::unordered_map<const Layer *, double> shadow_pose_times;
     /* Development Version 375: one portable shadow texture per GPU light
      * slot. Spot/Parallel lights use a conventional 2D map; Point lights use
      * a six-face 3x2 atlas in the same texture, avoiding cube-sampler and
@@ -229,12 +239,34 @@
         gs_texture_t *radiance = nullptr;
         gs_texture_t *irradiance = nullptr;
         float max_lod = 0.0f;
+        /* CPU copy of the irradiance for material atlases. */
+        std::vector<uint16_t> irradiance_texels;
+        int irradiance_width = 0;
+        int irradiance_height = 0;
     } environment_map;
+    /* Material image maps of one combination of files. */
+    struct MaterialAtlasGpu {
+        std::string state;
+        gs_texture_t *texture = nullptr;
+        float tile_size = 0.0f;
+        float max_lod = 0.0f;
+        std::array<bool, 5> present {};
+        qint64 checked_ms = 0;
+    };
+    std::unordered_map<std::string, MaterialAtlasGpu> material_atlases;
+    /* Set while layers are redrawn as view depth: enabled, orthographic,
+     * near, far. */
+    std::array<float, 4> depth_output {0.0f, 0.0f, 0.0f, 1.0f};
+    gs_effect_t *occlusion_effect = nullptr;
+    gs_texrender_t *occlusion_depth_target = nullptr;
+    gs_texrender_t *occlusion_target = nullptr;
+    gs_texrender_t *occlusion_blur_target = nullptr;
+    gs_texrender_t *depth_downsample_target = nullptr;
     gs_effect_t *shadowed_extrusion_effect = nullptr;
     /* Walls of individual glyph outlines, reused while a Ticker moves or a
      * Clock changes some of its digits. */
     std::unordered_map<std::string,
-        std::vector<fxm::extrusion::SideVertex>> glyph_wall_cache;
+        fxm::extrusion::IndexedMesh> glyph_wall_cache;
     gs_effect_t *shadow_effect = nullptr;
     gs_effect_t *motion_composite_effect = nullptr;
     gs_effect_t *adjustment_mix_effect = nullptr;
@@ -316,6 +348,9 @@
      * because a required replacement raster was not ready. This is separate
      * from draw success: callers may keep the old texture visible while the
      * editor immediately schedules a full compatibility rebuild. */
+    /* Bumped when a shader finishes compiling. Retained matte textures drawn
+     * before that can be empty and must not outlive it. */
+    uint64_t shader_generation = 0;
     bool last_draw_deferred = false;
 };
 
@@ -505,6 +540,7 @@ static void shader_compile_worker_loop(TitleGpuRenderSession *session)
         {
             std::lock_guard<std::mutex> lock(session->mutex);
             if (!session->destroying.load(std::memory_order_acquire)) {
+                ++session->shader_generation;
                 session->frame_dirty = true;
                 session->last_draw_deferred = false;
                 if (ok) {
@@ -1164,9 +1200,7 @@ static MotionBaseRaster render_gpu_layer_base_raster(const Title &title,
         (base_layer.type == LayerType::Text ||
          base_layer.type == LayerType::Clock ||
          base_layer.type == LayerType::Ticker)) {
-        static std::atomic<uint64_t> revisions {0};
         solid_text = std::make_shared<SolidTextOutline>();
-        solid_text->revision = ++revisions;
     }
     SolidTextOutline *const previous_outline = t_solid_text_outline;
     t_solid_text_outline = solid_text.get();
@@ -1178,8 +1212,10 @@ static MotionBaseRaster render_gpu_layer_base_raster(const Title &title,
         throw;
     }
     t_solid_text_outline = previous_outline;
-    if (solid_text && !solid_text->glyphs.empty())
+    if (solid_text && !solid_text->glyphs.empty()) {
+        solid_text->content = solid_text_content(*solid_text);
         result.solid_text = std::move(solid_text);
+    }
     layer_cr.reset();
     cairo_surface_flush(surface.get());
     surface.reset();
@@ -1599,7 +1635,7 @@ static bool ensure_gpu_session_objects(TitleGpuRenderSession *session,
              * point target avoids both sRGB transfer functions and packed
              * UNORM quantisation corrupting radial Point-light distances. */
             session->shadow_targets[index] = gs_texrender_create(
-                GS_R32F, GS_Z24_S8);
+                GS_RG32F, GS_Z24_S8);
             if (!session->shadow_targets[index]) {
                 session->shadow_targets[index] = gs_texrender_create(
                     GS_RGBA16F, GS_Z24_S8);
@@ -1612,7 +1648,7 @@ static bool ensure_gpu_session_objects(TitleGpuRenderSession *session,
                 !session->shadow_failure_logged[index]) {
                 session->shadow_failure_logged[index] = true;
                 FXM_LOG_WARNING("Shadows", QStringLiteral(
-                    "stage=target-create slot=%1 result=failed formats=R32F,RGBA16F")
+                    "stage=target-create slot=%1 result=failed formats=RG32F,RGBA16F")
                     .arg(static_cast<qulonglong>(index)));
             }
         }

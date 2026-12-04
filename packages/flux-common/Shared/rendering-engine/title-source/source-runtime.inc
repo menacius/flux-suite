@@ -409,6 +409,7 @@ struct TitleSourceData {
      * state instead of treating that transient miss as a real empty binding. */
     bool        initial_title_state_pending = false;
     bool        activation_cue_pending = false;
+    fxm::asset_runtime::PresentationState asset_presentation;
     bool        force_cue_state_sync = false; /* title switch/startup may race an already-issued cue */
     bool        first_frame_pending = true;   /* source is not clean until video_render draws once */
     uint32_t    consecutive_draw_failures = 0;
@@ -1389,7 +1390,6 @@ static bool layer_has_animation(const Layer &layer)
            layer.material_ambient.is_animated() ||
            layer.material_diffuse.is_animated() ||
            layer.material_specular.is_animated() ||
-           layer.material_shininess.is_animated() ||
            layer.material_metallic.is_animated() ||
            layer.material_roughness.is_animated() ||
            layer.material_reflection_intensity.is_animated() ||
@@ -1489,7 +1489,6 @@ static bool layer_animation_keyframe_bounds(const Layer &layer, double &first_ti
     has_bounds |= include_property_bounds(layer, layer.material_ambient, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_diffuse, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_specular, first_time, last_time);
-    has_bounds |= include_property_bounds(layer, layer.material_shininess, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_metallic, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_roughness, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_reflection_intensity, first_time, last_time);
@@ -1981,10 +1980,16 @@ static void apply_live_cue_layer_value(
     replace_layer_text_preserving_rich_rules(layer, value, &title, cue_row);
 }
 
+static void resolve_runtime_title_layout(Title &title);
+
 static void apply_live_text_row(const std::shared_ptr<Title> &title, int row)
 {
     if (!title || row < 0 || row >= (int)title->live_text_rows.size())
         return;
+    struct LayoutAfterCue {
+        Title &title;
+        ~LayoutAfterCue() { resolve_runtime_title_layout(title); }
+    } layout_after_cue {*title};
 
     auto exposed = exposed_text_layers(title);
     for (int col = 0; col < (int)exposed.size(); ++col) {
@@ -2116,6 +2121,36 @@ static double natural_text_height(const Layer &layer, double width,
     return layout && layout->valid
                ? std::ceil(std::max(1.0f, layout->natural_height))
                : 1.0;
+}
+
+/* Development Version 435: cue rows and external data replace text inside
+ * the OBS source without an editor. Re-resolve responsive layout with the
+ * renderer's own text metrics so backgrounds, stacks and tables follow the
+ * live content exactly as they do while authoring. */
+static fxm::layout::Measurer source_layout_measurer()
+{
+    fxm::layout::Measurer measurer;
+    measurer.measure_text = [](const Layer &layer, double max_width,
+                               double local_time, double &width,
+                               double &height) {
+        if (!is_text_box_auto_size_layer(layer))
+            return false;
+        const double natural = natural_text_width(layer, local_time);
+        width = max_width > 0.0 ? std::min(natural, max_width) : natural;
+        height = natural_text_height(layer, width, local_time);
+        return true;
+    };
+    measurer.is_text_empty = [](const Layer &layer) {
+        return display_text_for_style(layer).trimmed().isEmpty();
+    };
+    return measurer;
+}
+
+static void resolve_runtime_title_layout(Title &title)
+{
+    if (!fxm::layout::title_uses_layout(title))
+        return;
+    fxm::layout::apply_title_layout(title, source_layout_measurer());
 }
 
 static double eval_box_width(const Layer &layer, double t)

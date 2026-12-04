@@ -1,3 +1,153 @@
+# 2026 - v.0.8.45-alpha — Development Version 480
+
+- Added extrusion direction, a separate Bevel switch, custom bevel profiles,
+  material image/normal maps, Self Shadow and Shade Type to the shared renderer.
+- Added adjustable 3D antialiasing and optional Ambient Occlusion. Motion Blur
+  preserves extrusion, bevels, lighting, intersections and moving shadows.
+- Fixed track mattes remaining empty on stationary, uncued graphics.
+- Looping assets can start when shown and restart on Program activation
+  without a cue; disable Start loop when shown for the previous behaviour.
+- Variables now have scene-collection and global scopes, with search,
+  duplicate, scope changes, token copying and JSON import/export.
+- Renaming or duplicating an OBS scene collection carries its titles,
+  graphics and collection variables with it.
+- Updated shared authoring controls, gradient effects and title-type icons.
+- See the [complete changelog since v0.8.40](../../../docs/releases/v0.8.45-alpha.md)
+  for compatibility notes and the comparison baseline.
+
+# 2026 - v0.8.40-alpha — Development Version 480
+
+- Bevelled and extruded solids use indexed meshes: about a third of the
+  vertices to upload and shade, and cheaper wall shading, with the same look.
+- Roughness now controls highlights as well as reflection blur. The separate
+  Shininess setting, which hid it, is gone; older titles are converted.
+- The "In Reflections" switch is gone: it only muted the layer's own
+  Reflection. Older titles that had it off load with Reflection at 0.
+- Material controls that have no effect, for example on layers that do not
+  accept lights, are disabled.
+- On the canvas, a manipulation point under a guide now takes the click; the
+  guide can still be dragged anywhere else along its length.
+
+# 2026 - v0.8.40-alpha — Development Version 479
+
+- Bevel has its own on/off switch; its settings show only while it is on.
+- The Faceted switch is replaced by Shade Type in Material Options: Smooth,
+  Auto Smooth or Flat.
+- Bevelled text renders much faster: lighter meshes, glyphs built on all
+  cores, and no rebuild when the same text is repainted.
+- Closed small gaps left in some bevel meshes.
+
+# 2026 - v0.8.40-alpha — Development Version 478
+
+- Fixed glyphs with enclosed counters, such as 0, 6, 8 and 9, getting a much
+  narrower bevel than the other characters.
+- The material preview is brighter.
+
+# 2026 - v0.8.40-alpha — Development Version 477
+
+- Extrusion Direction is now a row of buttons: Backward, Center, Forward.
+- Bevel profiles are chosen with icon buttons: Chamfer, Round, Cove, Chiseled
+  and Custom.
+- Custom bevels have a profile editor: add and drag points, make them sharp or
+  smooth, zoom, flip, pick a built-in profile or save your own presets, and
+  choose how Bevel Segments are spread along the profile.
+
+# 2026 - v0.8.40-alpha — Development Version 476
+
+- Bevels no longer produce spikes, torn faces or stray lines when they are
+  wider than the strokes they run along; thin parts end in a clean ridge.
+- Fixed the sides of extruded text and shapes looking semi-transparent.
+- The cube of the material preview is as large as the sphere.
+
+# 2026 - v0.8.40-alpha — Development Version 475
+
+- Extrusion has a Direction option: Front to Back (as before), From Center,
+  or Back to Front.
+- Material Options of a 3D layer show a material preview on a sphere, cube or
+  flat card, over the canvas background colours. Drag the grip below it to
+  change its height.
+
+# 2026 - v0.8.40-alpha — Development Version 462
+
+- Fixed track mattes staying empty on a graphic that does not move, such as an
+  uncued title: a layer or Asset masked by a shape could remain invisible until
+  it was cued.
+
+# 2026 - v0.8.40-alpha — Development Version 461
+
+- Renaming or duplicating a scene collection in OBS now carries its titles,
+  graphics and collection variables with it.
+- Looping assets start playing when the graphic appears, and restart when it
+  goes to Program, without needing a cue. Turn off Start loop when shown on
+  an Asset Layer to keep the previous behaviour.
+
+# 2026 - v0.8.40-alpha — Development Version 460
+
+- Variables now belong to the current scene collection. Any variable can be
+  made global to share it between scene collections; a collection variable
+  overrides a global one with the same name. Existing variables stay global.
+- Redesigned the Variables window: scope filters, search, duplicate, change
+  scope, copy token and inline validation.
+- Variables can be exported to and imported from JSON files.
+- New Variable... in a Live Text Cue asks for the scope.
+
+# 2026 - v0.8.40-alpha — Development Version 459
+
+- Added Faceted (flat) shading with a Facet Angle to 3D Geometry, and a
+  Chiseled bevel profile whose flat slopes meet in a ridge.
+- Added Self Shadow to Material Options.
+- Diffuse, Specular, Shininess, Metallic and Roughness accept image maps, and
+  Material Options gained a Normal Map with a strength control (OpenGL, +Y up).
+- Added Ambient Occlusion (intensity and radius) to Preferences, off by default.
+- Added 3D Antialiasing quality to Preferences: Off, 2x2 (default), 3x3, 4x4.
+- Fixed diffuse lighting: surfaces now shade by their angle to the light
+  instead of switching between fully lit and unlit. Existing lit 3D titles
+  look different, darker where light arrives at a slant.
+- Existing prerender caches are rebuilt once.
+
+# 2026 - v0.8.40-alpha — Development Version 456
+
+- Fixed Motion Blur on 3D layers: they stay in the depth pass, so extrusion,
+  bevels, intersections, lighting and antialiasing are kept while blurring.
+  Shadows cast by a moving solid blur with it.
+- Fixed layer styles changing size in the motion trail of OBS output when the
+  layer's artwork animates during the shutter.
+- Motion Blur now also applies to Clock layers. Existing prerender caches are
+  rebuilt once.
+
+# 2026 - v0.8.40-alpha — Development Version 455
+
+- Added antialiasing to 3D layers: the depth pass renders at 2x2 supersampling,
+  smoothing plane edges, extrusion walls, bevels and intersections in the live
+  source and the Editor. Existing prerender caches are rebuilt once.
+
+# 2026 - v0.8.40-alpha — Development Version 454
+
+- Conical gradients on shapes, strokes and backgrounds now render as conical
+  instead of linear, matching text.
+
+# 2026 - v0.8.40-alpha — Development Version 453
+
+- Fixed gradients on text: intermediate colour stops are no longer dropped.
+- Animated text now draws Reflect and Repeat spread, Radial focal point,
+  Conical gradients and fades to transparency like static text.
+- Editing only the intermediate stops of a text gradient now refreshes cached
+  frames. Existing prerender caches are rebuilt once.
+
+# 2026 - v0.8.40-alpha — Development Version 452
+
+- Replaced the built-in templates with 31 new ones in five series, including
+  TV Panel layouts that use Scene Masks and an Events set.
+- Redesigned the Templates Library with search, series, favorites and previews.
+- Added a library of 89 gradients with categories in the Fill/Stroke popup.
+- Titles using the new responsive layout follow cue rows and external data in
+  the live source.
+- Added word spacing and variable insertion while editing Live Text Cue cells.
+- The dock uses the Tabler icon set, and its title and the log line show the
+  Development Version.
+- See the [complete changelog since v0.8.30](https://github.com/menacius/flux-suite/blob/v0.8.40-alpha/docs/releases/v0.8.40-alpha.md)
+  for the full list and compatibility notes.
+
 # 2026 - v0.8.21-alpha
 
 See the [complete changelog since v0.8.20](https://github.com/menacius/flux-suite/blob/v0.8.21-alpha/docs/releases/v0.8.21-alpha.md)

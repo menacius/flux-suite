@@ -861,7 +861,8 @@ void CanvasPreview::mousePressEvent(QMouseEvent *ev)
             return;
         }
         bool x_axis = true;
-        const int guide_index = guide_hit_test(ev->pos(), x_axis);
+        const int guide_index = manipulation_point_at(ev->pos())
+            ? -1 : guide_hit_test(ev->pos(), x_axis);
         if (guide_index >= 0) {
             dragging_new_guide_ = false;
             dragging_guide_x_axis_ = x_axis;

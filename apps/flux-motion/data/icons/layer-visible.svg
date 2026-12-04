@@ -1,4 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512">
-  <!-- Font Awesome Free 6 - layer-visible; License: CC BY 4.0, https://fontawesome.com/license/free -->
-  <path fill="currentColor"  d="M572.5 241.4C518.9 135.5 410.6 64 288 64S57.1 135.5 3.5 241.4c-4.7 9.2-4.7 20 0 29.2C57.1 376.5 165.4 448 288 448s230.9-71.5 284.5-177.4c4.7-9.2 4.7-20 0-29.2zM288 352a96 96 0 1 1 0-192 96 96 0 1 1 0 192z"/>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class="icon icon-tabler icons-tabler-outline icon-tabler-eye"
+>
+  <!-- Tabler Icons: eye (MIT), via npm @tabler/icons 3.35.0 -->
+  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+  <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+  <path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6" />
 </svg>

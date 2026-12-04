@@ -261,6 +261,7 @@ void CanvasPreview::set_shape_tool_active(ShapeType shape_type)
         shape_type = ShapeType::Rectangle;
     active_tool_ = CanvasTool::Shape;
     active_shape_type_ = shape_type;
+    box_layer_type_ = LayerType::Shape;
     drawing_shape_ = false;
     color_picker_tooltip_visible_ = false;
     clear_path_point_selection();
@@ -268,6 +269,12 @@ void CanvasPreview::set_shape_tool_active(ShapeType shape_type)
     invalidate_canvas_overlay_caches();
     setCursor(Qt::CrossCursor);
     update();
+}
+
+void CanvasPreview::set_box_tool_active(LayerType type)
+{
+    set_shape_tool_active(ShapeType::Rectangle);
+    box_layer_type_ = type;
 }
 
 void CanvasPreview::set_pen_tool_active()
@@ -370,7 +377,7 @@ void CanvasPreview::fit_canvas(bool up_to_100)
     fit_zoom_up_to_100_ = up_to_100;
     pan_offset_ = QPointF(0, 0);
     invalidate_canvas_overlay_caches();
-    double scale = fit_scale();
+    double scale = fit_scale() * std::max<qreal>(1.0, devicePixelRatioF());
     if (up_to_100) scale = std::min(scale, 1.0);
     /* A fitted canvas must never round above the available viewport. Even a
      * one-percent overshoot can put an edge underneath the rulers. */
@@ -504,7 +511,11 @@ double CanvasPreview::fit_scale() const
 
 double CanvasPreview::view_scale() const
 {
-    return std::max(0.05, (double)zoom_percent_ / 100.0);
+    /* Zoom is absolute: at 100% one canvas pixel covers one physical display
+     * pixel, whatever the OS scaling is. Qt paints in logical units, so the
+     * device pixel ratio is divided back out here. */
+    return std::max(0.05, (double)zoom_percent_ / 100.0) /
+           std::max<qreal>(1.0, devicePixelRatioF());
 }
 
 QPointF CanvasPreview::centered_view_origin() const
@@ -961,6 +972,17 @@ QPointF CanvasPreview::constrain_path_direction(const QPointF &anchor, const QPo
 
 bool CanvasPreview::event(QEvent *ev)
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    /* view_scale() follows the display's pixel ratio, so moving to a screen
+     * with different scaling (or changing it) must re-fit and repaint. */
+    if (ev && ev->type() == QEvent::DevicePixelRatioChange) {
+        invalidate_canvas_overlay_caches();
+        gpu_underlay_key_.clear();
+        if (fit_zoom_active_) fit_canvas(fit_zoom_up_to_100_);
+        position_text_editor();
+        update();
+    }
+#endif
     if (read_only_ && ev) {
         switch (ev->type()) {
         case QEvent::MouseButtonPress:

@@ -15,6 +15,8 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QBoxLayout>
+#include <QButtonGroup>
+#include <QShortcut>
 #include <QDoubleSpinBox>
 #include <QDrag>
 #include <QDragEnterEvent>
@@ -191,14 +193,14 @@ constexpr int kSwitchTrackWidth = 28;
 constexpr int kSwitchTrackHeight = 14;
 constexpr int kSwitchKnobDiameter = 10;
 constexpr int kSwitchSpacing = 7;
-constexpr int kPanelHeaderHeight = 28;
-constexpr int kPanelHandleWidth = 23;
-constexpr int kPanelCaretWidth = 24;
+constexpr int kPanelHeaderHeight = 30;
+constexpr int kPanelHandleWidth = 20;
+constexpr int kPanelCaretWidth = 22;
 /* Match the 3D Camera form's compact content inset. */
-constexpr int kPanelContentLeft = 5;
+constexpr int kPanelContentLeft = 8;
 constexpr int kPanelContentTop = 4;
-constexpr int kPanelContentRight = 5;
-constexpr int kPanelContentBottom = 5;
+constexpr int kPanelContentRight = 8;
+constexpr int kPanelContentBottom = 8;
 constexpr char kPanelMimeType[] = "application/x-fxm-collapsible-panel";
 constexpr double kPi = 3.14159265358979323846;
 constexpr int kKeyframeButtonExtent = 18;
@@ -320,15 +322,10 @@ protected:
             ? QPalette::Active : QPalette::Disabled;
         QColor color = combo_->palette().color(group, QPalette::Text);
         QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(color);
-        const QPointF center = rect().center();
-        QPolygonF caret;
-        caret << QPointF(center.x() - 3.5, center.y() - 2.0)
-              << QPointF(center.x() + 3.5, center.y() - 2.0)
-              << QPointF(center.x(), center.y() + 2.5);
-        painter.drawPolygon(caret);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        const QPoint center = rect().center();
+        painter.drawPixmap(QRect(center.x() - 6, center.y() - 6, 13, 13),
+                           fxm::ui::caret_pixmap(true, color, devicePixelRatioF()));
     }
 
 private:
@@ -537,7 +534,8 @@ private:
             : QStringLiteral("FxmPreviousPropertyKeyframeButton"));
         button->setAutoRaise(true);
         button->setFixedSize(kKeyframeCaretWidth, kKeyframeCaretHeight);
-        button->setArrowType(next ? Qt::RightArrow : Qt::LeftArrow);
+        button->setIcon(fxm_icon(next ? "chevron-right.svg" : "chevron-left.svg"));
+        button->setIconSize(QSize(kKeyframeCaretWidth, kKeyframeCaretWidth));
         button->setStyleSheet(QStringLiteral(
             "QToolButton{background:transparent;border:none;padding:0;}"
             "QToolButton:hover{background:palette(button);border:none;}"
@@ -718,7 +716,8 @@ void FxmSwitch::paintEvent(QPaintEvent *event)
             text_color.setAlpha(225);
         painter.setPen(text_color);
         painter.drawText(text_rect, (rtl ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter,
-                         text());
+                         painter.fontMetrics().elidedText(text(), Qt::ElideRight,
+                                                          text_rect.width() + 1));
     }
 
     const Qt::CheckState state = checkState();
@@ -991,7 +990,7 @@ public:
                     QVariant::fromValue<qulonglong>(reinterpret_cast<quintptr>(owner_)));
 
         auto *layout = new QHBoxLayout(this);
-        layout->setContentsMargins(kPanelHandleWidth + 5, 3, kPanelCaretWidth + 3, 3);
+        layout->setContentsMargins(kPanelCaretWidth + 4, 3, kPanelHandleWidth + 2, 3);
         layout->setSpacing(4);
         owner_->header_leading_ = new QHBoxLayout();
         owner_->header_leading_->setContentsMargins(0, 0, 0, 0);
@@ -1004,8 +1003,8 @@ public:
         layout->addLayout(owner_->header_actions_);
     }
 
-    QRect handleRect() const { return QRect(2, 2, kPanelHandleWidth - 3, height() - 4); }
-    QRect caretRect() const { return QRect(width() - kPanelCaretWidth, 0, kPanelCaretWidth, height()); }
+    QRect handleRect() const { return QRect(width() - kPanelHandleWidth, 2, kPanelHandleWidth - 2, height() - 4); }
+    QRect caretRect() const { return QRect(3, 0, kPanelCaretWidth, height()); }
 
 protected:
     void paintEvent(QPaintEvent *event) override
@@ -1014,45 +1013,56 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
         const QPalette pal = palette();
+        const bool hovered = underMouse() || drag_armed_;
 
-        QColor header = blended(pal.color(QPalette::Window), pal.color(QPalette::Button), 2, 1);
-        if (underMouse())
-            header = header.lightness() < 128 ? header.lighter(106) : header.darker(102);
-        painter.fillRect(rect(), header);
+        if (hovered) {
+            QColor wash = pal.color(QPalette::WindowText);
+            wash.setAlpha(12);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(wash);
+            painter.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 5.0, 5.0);
+        }
+        if (owner_->isBodyShown()) {
+            QColor separator = pal.color(QPalette::Mid);
+            separator.setAlpha(120);
+            painter.fillRect(QRect(8, height() - 1, width() - 16, 1), separator);
+        }
 
-        QColor border = pal.color(QPalette::Mid);
-        border.setAlpha(155);
-        painter.fillRect(QRect(0, height() - 1, width(), 1), border);
-
-        QColor handle_color = pal.color(QPalette::WindowText);
-        handle_color.setAlpha(handle_hovered_ || drag_armed_ ? 185 : 92);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(handle_color);
-        for (int row = 0; row < 3; ++row) {
-            for (int column = 0; column < 2; ++column)
-                painter.drawEllipse(QPointF(8.0 + column * 5.0, 9.0 + row * 5.0), 1.25, 1.25);
+        /* The drag handle only appears on hover to keep headers quiet. */
+        if (hovered) {
+            QColor handle_color = pal.color(QPalette::WindowText);
+            handle_color.setAlpha(handle_hovered_ || drag_armed_ ? 190 : 85);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(handle_color);
+            const QRect handle = handleRect();
+            for (int row = 0; row < 3; ++row) {
+                for (int column = 0; column < 2; ++column)
+                    painter.drawEllipse(QPointF(handle.center().x() - 2.0 + column * 4.5,
+                                                handle.center().y() - 4.0 + row * 4.5),
+                                        1.15, 1.15);
+            }
         }
 
         const int action_left = owner_->header_actions_ && owner_->header_actions_->count() > 0
                                     ? owner_->header_actions_->geometry().left() - 6
-                                    : width() - kPanelCaretWidth - 4;
+                                    : width() - kPanelHandleWidth - 4;
         const int title_left = owner_->header_leading_ && owner_->header_leading_->count() > 0
                                    ? owner_->header_leading_->geometry().right() + 6
-                                   : kPanelHandleWidth + 4;
+                                   : kPanelCaretWidth + 6;
         QRect title_rect(title_left, 0, std::max(0, action_left - title_left), height());
         QFont title_font = font();
-        title_font.setBold(true);
+        title_font.setWeight(QFont::DemiBold);
         painter.setFont(title_font);
         QColor title_color = pal.color(QPalette::WindowText);
-        title_color.setAlpha(225);
+        title_color.setAlpha(owner_->isBodyShown() ? 245 : 190);
         painter.setPen(title_color);
         painter.drawText(title_rect, Qt::AlignLeft | Qt::AlignVCenter,
                          QFontMetrics(title_font).elidedText(owner_->title_, Qt::ElideRight,
                                                              title_rect.width()));
 
         QColor caret_color = pal.color(QPalette::WindowText);
-        caret_color.setAlpha(175);
-        draw_caret(painter, caretRect(), owner_->expanded_ ? 2 : 0, caret_color);
+        caret_color.setAlpha(150);
+        draw_caret(painter, caretRect(), owner_->isBodyShown() ? 2 : 0, caret_color);
     }
 
     void mousePressEvent(QMouseEvent *event) override
@@ -1285,8 +1295,8 @@ void FxmCollapsiblePanel::toggleExpanded()
 void FxmCollapsiblePanel::applyExpandedState()
 {
     if (body_)
-        body_->setVisible(expanded_);
-    if (expanded_) {
+        body_->setVisible(isBodyShown());
+    if (isBodyShown()) {
         setMinimumHeight(0);
         setMaximumHeight(QWIDGETSIZE_MAX);
     } else {
@@ -1382,13 +1392,38 @@ void FxmCollapsiblePanel::paintEvent(QPaintEvent *event)
     const QPalette pal = palette();
 
     QColor body = pal.color(QPalette::Window);
-    body = body.lightness() < 128 ? body.lighter(108) : body.darker(104);
+    body = body.lightness() < 128 ? body.lighter(111) : body.darker(103);
     QColor border = pal.color(QPalette::Mid);
-    border.setAlpha(165);
+    border.setAlpha(110);
 
     painter.setPen(QPen(border, 1.0));
     painter.setBrush(body);
-    painter.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 4.0, 4.0);
+    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 7.0, 7.0);
+}
+
+void FxmCollapsiblePanel::setVisible(bool visible)
+{
+    requested_visible_ = visible;
+    QWidget::setVisible(visible && !filtered_out_);
+}
+
+bool FxmCollapsiblePanel::isAvailable() const
+{
+    return requested_visible_ && !(content_ && content_->isHidden());
+}
+
+void FxmCollapsiblePanel::setFilteredOut(bool filtered)
+{
+    filtered_out_ = filtered;
+    QWidget::setVisible(isAvailable() && !filtered_out_);
+}
+
+void FxmCollapsiblePanel::setSearchReveal(bool reveal)
+{
+    if (search_reveal_ == reveal)
+        return;
+    search_reveal_ = reveal;
+    applyExpandedState();
 }
 
 void FxmCollapsiblePanel::dragEnterEvent(QDragEnterEvent *event)
@@ -1476,8 +1511,9 @@ QString fxm_transform_panel_control_style(const QPalette &palette)
                                                         : button_bg.darker(108);
     return QStringLiteral(
         "QDoubleSpinBox,QSpinBox,QComboBox,QLineEdit,QTextEdit{color:%1;background:%2;"
-        "border:1px solid %3;border-radius:3px;padding:1px 3px;font-size:10px;"
-        "min-height:18px;max-height:20px;selection-background-color:%4;}"
+        "border:1px solid %3;border-radius:5px;padding:0px 4px;font-size:11px;"
+        "min-height:20px;max-height:24px;selection-background-color:%4;}"
+        "QDoubleSpinBox:hover,QSpinBox:hover,QComboBox:hover,QLineEdit:hover,QTextEdit:hover{border-color:%6;}"
         "QDoubleSpinBox:focus,QSpinBox:focus,QComboBox:focus,QLineEdit:focus,QTextEdit:focus{border-color:%4;}"
         "QDoubleSpinBox::up-button,QDoubleSpinBox::down-button,"
         "QSpinBox::up-button,QSpinBox::down-button{width:12px;background:transparent;border:none;}"
@@ -1506,7 +1542,7 @@ QString fxm_transform_panel_button_style(const QPalette &palette)
                                                         : button_bg.darker(108);
     return QStringLiteral(
         "QPushButton,QToolButton{color:%1;background:%2;border:1px solid %3;"
-        "border-radius:3px;font-size:10px;padding:1px 2px;min-height:18px;max-height:20px;}"
+        "border-radius:5px;font-size:11px;padding:1px 4px;min-height:20px;max-height:24px;}"
         "QPushButton:hover,QToolButton:hover{background:%4;border-color:%3;}"
         "QPushButton:focus,QToolButton:focus{border-color:%5;}"
         "QPushButton:pressed,QToolButton:pressed,QToolButton:checked{background:%5;color:%6;border-color:%5;}"
@@ -1543,8 +1579,15 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
             return;
         if (qobject_cast<FxmAngleControl *>(widget))
             return;
+        /* A switch sizes itself around its track; the compact button metrics
+         * would squeeze it and clip the track. */
+        if (auto *toggle = qobject_cast<FxmSwitch *>(widget)) {
+            if (toggle->text().isEmpty())
+                toggle->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+            return;
+        }
         if (auto *spin = qobject_cast<QAbstractSpinBox *>(widget)) {
-            spin->setFixedHeight(20);
+            spin->setFixedHeight(24);
             spin->setMinimumWidth(0);
             spin->setMaximumWidth(QWIDGETSIZE_MAX);
             spin->setSizePolicy(responsive_fields ? QSizePolicy::Ignored
@@ -1554,7 +1597,7 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
             return;
         }
         if (auto *combo = qobject_cast<QComboBox *>(widget)) {
-            combo->setFixedHeight(20);
+            combo->setFixedHeight(24);
             combo->setMinimumWidth(0);
             combo->setMaximumWidth(QWIDGETSIZE_MAX);
             combo->setSizePolicy(responsive_fields ? QSizePolicy::Ignored
@@ -1584,7 +1627,7 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
             return;
         }
         if (auto *line = qobject_cast<QLineEdit *>(widget)) {
-            line->setFixedHeight(20);
+            line->setFixedHeight(24);
             line->setMinimumWidth(0);
             line->setMaximumWidth(QWIDGETSIZE_MAX);
             line->setSizePolicy(responsive_fields ? QSizePolicy::Ignored
@@ -1622,10 +1665,10 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
             const bool has_text = !button->text().trimmed().isEmpty();
             const bool compact_square = !has_text || qobject_cast<QToolButton *>(button);
             if (compact_square) {
-                button->setFixedSize(20, 20);
+                button->setFixedSize(24, 24);
                 button->setIconSize(QSize(14, 14));
             } else {
-                button->setFixedHeight(20);
+                button->setFixedHeight(24);
             }
             const bool preserve_custom_fill = button->property("argb").isValid() ||
                                               button->property("buttonFillKind").isValid();
@@ -1635,7 +1678,7 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
         }
         if (auto *slider = qobject_cast<QSlider *>(widget)) {
             if (slider->orientation() == Qt::Horizontal)
-                slider->setFixedHeight(20);
+                slider->setFixedHeight(24);
         }
     };
 
@@ -1648,9 +1691,9 @@ void fxm_apply_transform_panel_widget_style(QWidget *root)
      * Properties section. */
     const auto forms = root->findChildren<QFormLayout *>();
     for (QFormLayout *form : forms) {
-        form->setContentsMargins(5, 4, 5, 5);
-        form->setHorizontalSpacing(4);
-        form->setVerticalSpacing(2);
+        form->setContentsMargins(4, 4, 4, 4);
+        form->setHorizontalSpacing(8);
+        form->setVerticalSpacing(5);
         form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
         form->setFormAlignment(Qt::AlignTop);
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
@@ -1768,6 +1811,441 @@ FxmCollapsiblePanel *fxm_add_panel_section(QVBoxLayout *layout, QWidget *section
     if (panel->property("fxmPersistOrder").toBool())
         restore_panel_order(layout, normalized_panel_key(persistence_group));
     return panel;
+}
+
+namespace {
+struct InspectorCategory {
+    const char *id;
+    const char *label;
+    const char *icon;
+    QRgb tint;
+};
+constexpr InspectorCategory kInspectorCategories[] = {
+    {"", "All properties", "inspector-all.svg", 0xffc9c9cf},
+    {"transform", "Transform & Layout", "free-transform.svg", 0xfff0a04b},
+    {"media", "Media", "image.svg", 0xff57c7d4},
+    {"text", "Text", "text.svg", 0xff7fb4ff},
+    {"chart", "Chart", "layer-type-chart.svg", 0xffc79bff},
+    {"shape", "Shape", "shape.svg", 0xff6fd39a},
+    {"appearance", "Appearance", "inspector-appearance.svg", 0xfff27c8a},
+    {"light", "Light", "layer-type-light.svg", 0xffffd75e},
+    {"3d", "3D Material & Geometry", "inspector-3d.svg", 0xff8fa2ff},
+    {"live", "Live", "lightning.svg", 0xffff9f5a},
+};
+
+constexpr int kTabExtent = 30;
+constexpr int kTabMinimumExtent = 20;
+constexpr int kTabBarThickness = 36;
+
+class InspectorTabButton final : public QToolButton {
+public:
+    InspectorTabButton(const InspectorCategory &category, QWidget *parent)
+        : QToolButton(parent)
+    {
+        const QString label = QString::fromLatin1(category.label);
+        setObjectName(QStringLiteral("FxmInspectorTab"));
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setToolTip(label);
+        setAccessibleName(label);
+        setAttribute(Qt::WA_Hover);
+        QColor tint = QColor::fromRgba(category.tint);
+        /* Light themes need darker tints to keep contrast. */
+        if (palette().color(QPalette::Window).lightness() >= 128)
+            tint = tint.darker(170);
+        setIcon(fxm_icon(category.icon, tint));
+    }
+
+    void setEdge(FxmInspectorTabsPosition position)
+    {
+        position_ = position;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QPalette pal = palette();
+        const QRectF body = QRectF(rect()).adjusted(1, 1, -1, -1);
+        if (isChecked() || underMouse() || hasFocus()) {
+            QColor fill = isChecked() ? pal.color(QPalette::Highlight)
+                                      : pal.color(QPalette::WindowText);
+            fill.setAlpha(isChecked() ? 70 : 26);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(fill);
+            painter.drawRoundedRect(body, 5, 5);
+        }
+        if (isChecked()) {
+            /* Accent bar on the side that faces the properties. */
+            QRectF bar(body.left() + 5, body.bottom() - 2, body.width() - 10, 2);
+            if (position_ == FxmInspectorTabsPosition::Bottom)
+                bar.moveTop(body.top());
+            else if (position_ == FxmInspectorTabsPosition::TopLeft)
+                bar = QRectF(body.right() - 2, body.top() + 5, 2, body.height() - 10);
+            else if (position_ == FxmInspectorTabsPosition::TopRight)
+                bar = QRectF(body.left(), body.top() + 5, 2, body.height() - 10);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(pal.color(QPalette::Highlight));
+            painter.drawRoundedRect(bar, 1, 1);
+        }
+        const int side = std::clamp(std::min(width(), height()) - 12, 12, 17);
+        QRect target(0, 0, side, side);
+        target.moveCenter(rect().center());
+        painter.setOpacity(isChecked() || underMouse() ? 1.0 : 0.72);
+        icon().paint(&painter, target);
+    }
+
+private:
+    FxmInspectorTabsPosition position_ = FxmInspectorTabsPosition::Top;
+};
+} // namespace
+
+/* Icon-only category tabs, horizontal or vertical. */
+class FxmInspectorTabBar final : public QWidget {
+public:
+    explicit FxmInspectorTabBar(QWidget *parent)
+        : QWidget(parent), group_(new QButtonGroup(this))
+    {
+        setObjectName(QStringLiteral("FxmInspectorTabBar"));
+        int id = 0;
+        for (const InspectorCategory &category : kInspectorCategories) {
+            auto *button = new InspectorTabButton(category, this);
+            button->setChecked(id == 0);
+            group_->addButton(button, id++);
+        }
+    }
+
+    QButtonGroup *group() const { return group_; }
+    FxmInspectorTabsPosition position() const { return position_; }
+    bool vertical() const
+    {
+        return position_ == FxmInspectorTabsPosition::TopLeft ||
+               position_ == FxmInspectorTabsPosition::TopRight;
+    }
+
+    void setPosition(FxmInspectorTabsPosition position)
+    {
+        position_ = position;
+        for (QAbstractButton *button : group_->buttons())
+            static_cast<InspectorTabButton *>(button)->setEdge(position);
+        arrange();
+        update();
+    }
+
+    /* Tabs shrink evenly when the bar is shorter than their natural size. */
+    void arrange()
+    {
+        std::vector<QAbstractButton *> visible;
+        for (int id = 0; id < group_->buttons().size(); ++id)
+            if (QAbstractButton *button = group_->button(id); button && !button->isHidden())
+                visible.push_back(button);
+        if (visible.empty())
+            return;
+        const int length = (vertical() ? height() : width()) - 8;
+        const int extent = std::clamp(length / static_cast<int>(visible.size()),
+                                      kTabMinimumExtent, kTabExtent);
+        const int cross = (kTabBarThickness - kTabExtent) / 2;
+        int along = 4;
+        for (QAbstractButton *button : visible) {
+            button->setGeometry(vertical() ? QRect(cross, along, kTabExtent, extent)
+                                           : QRect(along, cross, extent, kTabExtent));
+            along += extent + (extent == kTabExtent ? 2 : 0);
+        }
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        arrange();
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        const QColor window = palette().color(QPalette::Window);
+        painter.fillRect(rect(), window.lightness() < 128 ? window.darker(125)
+                                                          : window.darker(106));
+        QRect edge(0, height() - 1, width(), 1);
+        if (position_ == FxmInspectorTabsPosition::Bottom)
+            edge = QRect(0, 0, width(), 1);
+        else if (position_ == FxmInspectorTabsPosition::TopLeft)
+            edge = QRect(width() - 1, 0, 1, height());
+        else if (position_ == FxmInspectorTabsPosition::TopRight)
+            edge = QRect(0, 0, 1, height());
+        painter.fillRect(edge, palette().color(QPalette::Mid));
+    }
+
+private:
+    QButtonGroup *group_ = nullptr;
+    FxmInspectorTabsPosition position_ = FxmInspectorTabsPosition::Top;
+};
+
+namespace {
+bool inspector_panel_matches(const FxmCollapsiblePanel *panel, const QString &needle)
+{
+    if (panel->title().contains(needle, Qt::CaseInsensitive))
+        return true;
+    QWidget *content = panel->contentWidget();
+    if (!content)
+        return false;
+    const auto labels = content->findChildren<QLabel *>();
+    for (const QLabel *label : labels)
+        if (!label->isHidden() && label->text().contains(needle, Qt::CaseInsensitive))
+            return true;
+    const auto buttons = content->findChildren<QAbstractButton *>();
+    for (const QAbstractButton *button : buttons)
+        if (!button->isHidden() && button->text().contains(needle, Qt::CaseInsensitive))
+            return true;
+    return false;
+}
+} // namespace
+
+namespace {
+constexpr const char *kTabsPositionKey = "inspector/tabsPosition";
+}
+
+FxmInspectorTabsPosition fxm_inspector_tabs_position()
+{
+    const QSettings settings(QStringLiteral("FluxMotion"), QStringLiteral("EditorPanels"));
+    const int stored = settings.value(QLatin1String(kTabsPositionKey),
+                                      static_cast<int>(FxmInspectorTabsPosition::TopLeft)).toInt();
+    return static_cast<FxmInspectorTabsPosition>(
+        std::clamp(stored, 0, static_cast<int>(FxmInspectorTabsPosition::Bottom)));
+}
+
+void fxm_set_inspector_tabs_position(FxmInspectorTabsPosition position)
+{
+    QSettings settings(QStringLiteral("FluxMotion"), QStringLiteral("EditorPanels"));
+    settings.setValue(QLatin1String(kTabsPositionKey), static_cast<int>(position));
+    const auto widgets = QApplication::allWidgets();
+    for (QWidget *widget : widgets)
+        if (auto *header = qobject_cast<FxmInspectorHeader *>(widget))
+            header->setTabsPosition(position);
+}
+
+FxmInspectorHeader::FxmInspectorHeader(QVBoxLayout *sections, QWidget *parent)
+    : QWidget(parent), sections_(sections)
+{
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(6, 6, 6, 6);
+    root->setSpacing(4);
+
+    auto *search_row = new QHBoxLayout();
+    search_row->setContentsMargins(0, 0, 0, 0);
+    search_row->setSpacing(4);
+    search_ = new QLineEdit(this);
+    search_->setPlaceholderText(QStringLiteral("Search properties..."));
+    search_->setClearButtonEnabled(true);
+    search_->setFixedHeight(26);
+    search_->setMinimumWidth(0);
+    search_row->addWidget(search_, 1);
+    btn_toggle_all_ = new QToolButton(this);
+    btn_toggle_all_->setFixedSize(26, 26);
+    btn_toggle_all_->setIcon(fxm_icon("toggle-all.svg"));
+    btn_toggle_all_->setToolTip(QStringLiteral("Collapse or expand all sections"));
+    search_row->addWidget(btn_toggle_all_);
+    root->addLayout(search_row);
+
+    empty_ = new QLabel(QStringLiteral("No matching properties."), this);
+    empty_->setObjectName(QStringLiteral("FxmInspectorEmpty"));
+    empty_->hide();
+    root->addWidget(empty_);
+
+    tabs_ = new FxmInspectorTabBar(parent);
+    tabs_->setPosition(fxm_inspector_tabs_position());
+
+    const QPalette pal = palette();
+    setStyleSheet(QStringLiteral(
+        "QLineEdit{background:%1;color:%2;border:1px solid %3;border-radius:6px;padding:2px 8px;font-size:11px;}"
+        "QLineEdit:focus{border-color:%4;}"
+        "QToolButton{background:transparent;color:%2;border:1px solid %3;border-radius:6px;font-size:13px;padding:0;}"
+        "QToolButton:hover{background:%5;}"
+        "QLabel#FxmInspectorEmpty{color:%6;font-size:11px;background:transparent;}")
+        .arg(pal.color(QPalette::Base).name(), pal.color(QPalette::WindowText).name(),
+             pal.color(QPalette::Mid).name(), pal.color(QPalette::Highlight).name(),
+             pal.color(QPalette::Button).name(),
+             pal.color(QPalette::PlaceholderText).name()));
+
+    connect(search_, &QLineEdit::textChanged, this, [this]() { refresh(); });
+    auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), search_);
+    escape->setContext(Qt::WidgetShortcut);
+    connect(escape, &QShortcut::activated, search_, &QLineEdit::clear);
+    connect(tabs_->group(), &QButtonGroup::idClicked, this, [this](int chosen) {
+        category_ = chosen;
+        search_->clear();
+        refresh();
+    });
+    connect(btn_toggle_all_, &QToolButton::clicked, this, [this]() { toggle_all(); });
+}
+
+QMargins FxmInspectorHeader::reservedMargins() const
+{
+    if (!shown_)
+        return {};
+    QMargins margins(0, sizeHint().height(), 0, 0);
+    switch (tabs_->position()) {
+    case FxmInspectorTabsPosition::Top:
+        margins.setTop(margins.top() + kTabBarThickness);
+        break;
+    case FxmInspectorTabsPosition::TopLeft:
+        margins.setLeft(kTabBarThickness);
+        break;
+    case FxmInspectorTabsPosition::TopRight:
+        margins.setRight(kTabBarThickness);
+        break;
+    case FxmInspectorTabsPosition::Bottom:
+        margins.setBottom(kTabBarThickness);
+        break;
+    }
+    return margins;
+}
+
+void FxmInspectorHeader::place(const QRect &outer, const QRect &viewport)
+{
+    if (!shown_)
+        return;
+    const int header_height = sizeHint().height();
+    setGeometry(outer.x(), outer.y(), outer.width(), header_height);
+    switch (tabs_->position()) {
+    case FxmInspectorTabsPosition::Top:
+        tabs_->setGeometry(outer.x(), outer.y() + header_height, outer.width(),
+                           kTabBarThickness);
+        break;
+    case FxmInspectorTabsPosition::TopLeft:
+        tabs_->setGeometry(viewport.x() - kTabBarThickness, viewport.y(),
+                           kTabBarThickness, viewport.height());
+        break;
+    case FxmInspectorTabsPosition::TopRight:
+        tabs_->setGeometry(viewport.x() + viewport.width(), viewport.y(),
+                           kTabBarThickness, viewport.height());
+        break;
+    case FxmInspectorTabsPosition::Bottom:
+        tabs_->setGeometry(outer.x(), viewport.y() + viewport.height(), outer.width(),
+                           kTabBarThickness);
+        break;
+    }
+    raise();
+    tabs_->raise();
+}
+
+void FxmInspectorHeader::setShown(bool shown)
+{
+    shown_ = shown;
+    setVisible(shown);
+    tabs_->setVisible(shown);
+}
+
+void FxmInspectorHeader::setTabsPosition(FxmInspectorTabsPosition position)
+{
+    tabs_->setPosition(position);
+    emit geometryInvalidated();
+}
+
+std::vector<FxmCollapsiblePanel *> FxmInspectorHeader::panels() const
+{
+    std::vector<FxmCollapsiblePanel *> found;
+    if (!sections_)
+        return found;
+    for (int index = 0; index < sections_->count(); ++index)
+        if (auto *panel = qobject_cast<FxmCollapsiblePanel *>(sections_->itemAt(index)->widget()))
+            found.push_back(panel);
+    return found;
+}
+
+void FxmInspectorHeader::refresh()
+{
+    const auto all = panels();
+    const auto category_of = [](const FxmCollapsiblePanel *panel) {
+        return panel->contentWidget()
+                   ? panel->contentWidget()->property("fxmPanelCategory").toString()
+                   : QString();
+    };
+
+    /* Only offer categories that exist for the current selection. */
+    int active = category_;
+    int id = 0;
+    for (const InspectorCategory &category : kInspectorCategories) {
+        const QString key = QString::fromLatin1(category.id);
+        const bool present = key.isEmpty() ||
+            std::any_of(all.begin(), all.end(), [&](const FxmCollapsiblePanel *panel) {
+                return panel->isAvailable() && category_of(panel) == key;
+            });
+        if (QAbstractButton *tab = tabs_->group()->button(id)) {
+            tab->setVisible(present);
+            if (!present && active == id)
+                active = 0;
+        }
+        ++id;
+    }
+    if (QAbstractButton *tab = tabs_->group()->button(active))
+        tab->setChecked(true);
+    tabs_->arrange();
+
+    const QString needle = search_->text().trimmed();
+    const QString wanted = QString::fromLatin1(kInspectorCategories[active].id);
+    int shown = 0;
+    for (FxmCollapsiblePanel *panel : all) {
+        bool match = true;
+        if (!needle.isEmpty())
+            match = inspector_panel_matches(panel, needle);
+        else if (!wanted.isEmpty())
+            match = category_of(panel) == wanted;
+        panel->setSearchReveal(match && (!needle.isEmpty() || !wanted.isEmpty()));
+        panel->setFilteredOut(!match);
+        if (match && panel->isAvailable())
+            ++shown;
+    }
+    const bool nothing = !needle.isEmpty() && shown == 0;
+    if (empty_->isHidden() == nothing) {
+        empty_->setVisible(nothing);
+        updateGeometry();
+        emit geometryInvalidated();
+    }
+}
+
+void FxmInspectorHeader::toggle_all()
+{
+    const auto all = panels();
+    const bool any_open = std::any_of(all.begin(), all.end(), [](const FxmCollapsiblePanel *panel) {
+        return panel->isAvailable() && panel->isExpanded();
+    });
+    for (FxmCollapsiblePanel *panel : all)
+        if (panel->isAvailable())
+            panel->setExpanded(!any_open);
+}
+
+void FxmInspectorHeader::paintEvent(QPaintEvent *event)
+{
+    Q_UNUSED(event);
+    QPainter painter(this);
+    painter.fillRect(rect(), palette().color(QPalette::Window));
+    painter.fillRect(QRect(0, height() - 1, width(), 1), palette().color(QPalette::Mid));
+}
+
+void fxm_apply_default_panel_order(QVBoxLayout *layout,
+                                   const std::vector<QWidget *> &contents)
+{
+    if (!layout)
+        return;
+    int destination = 0;
+    QString group;
+    for (QWidget *content : contents) {
+        FxmCollapsiblePanel *panel = fxm_panel_for_content(content);
+        const int index = panel ? layout->indexOf(panel) : -1;
+        if (index < 0)
+            continue;
+        if (index != destination) {
+            layout->removeWidget(panel);
+            layout->insertWidget(destination, panel);
+        }
+        if (group.isEmpty())
+            group = panel->persistenceGroup();
+        ++destination;
+    }
+    restore_panel_order(layout, group);
 }
 
 FxmCollapsiblePanel *fxm_panel_for_content(QWidget *section)

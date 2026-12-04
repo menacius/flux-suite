@@ -78,7 +78,6 @@
     connect_material_keyframe(btn_kf_material_ambient_, &Layer::material_ambient, spn_material_ambient_);
     connect_material_keyframe(btn_kf_material_diffuse_, &Layer::material_diffuse, spn_material_diffuse_);
     connect_material_keyframe(btn_kf_material_specular_, &Layer::material_specular, spn_material_specular_);
-    connect_material_keyframe(btn_kf_material_shininess_, &Layer::material_shininess, spn_material_shininess_);
     connect_material_keyframe(btn_kf_material_metallic_, &Layer::material_metallic, spn_material_metallic_);
     connect_material_keyframe(btn_kf_material_roughness_, &Layer::material_roughness, spn_material_roughness_);
     connect_material_keyframe(btn_kf_material_reflection_, &Layer::material_reflection_intensity, spn_material_reflection_);
@@ -306,9 +305,12 @@
         cmb_auto_rule_variable_->clear();
         cmb_auto_rule_variable_->addItem(QStringLiteral("Any variable (by position)"), QString());
         bool found = rule.variable_name.empty();
-        for (const auto &variable : fxm::variables::Store::instance().all()) {
+        for (const auto &variable : fxm::variables::Store::instance().effective()) {
             const QString name = QString::fromStdString(variable.name);
-            cmb_auto_rule_variable_->addItem(name, name);
+            cmb_auto_rule_variable_->addItem(
+                variable.scope == fxm::variables::Scope::Global
+                    ? QStringLiteral("%1  (global)").arg(name) : name,
+                name);
             found = found || variable.name == rule.variable_name;
         }
         if (!found) {
@@ -388,11 +390,12 @@
                     : QStringLiteral("%1 → %2").arg(
                         auto_style_marker_label(rule.start_condition, rule.start_offset, rule.start_custom_chars),
                         auto_style_marker_label(rule.end_condition, rule.end_offset ? rule.end_offset : rule.length, rule.end_custom_chars));
-                auto *item = new QListWidgetItem(QStringLiteral("%1. %2%3")
-                                                 .arg(i++).arg(display_name)
-                                                 .arg(rule.enabled ? QString() : QStringLiteral("  [off]")), list);
-                if (list == lst_auto_rules_dialog_)
-                    item->setText(item->text() + QStringLiteral("\n     ") + preset_name);
+                auto *item = new QListWidgetItem(QStringLiteral("%1. %2\n%3")
+                                                 .arg(i++).arg(display_name, preset_name), list);
+                item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+                item->setCheckState(rule.enabled ? Qt::Checked : Qt::Unchecked);
+                if (!rule.enabled)
+                    item->setForeground(list->palette().color(QPalette::PlaceholderText));
                 item->setData(Qt::UserRole, i - 2);
                 item->setToolTip(QStringLiteral("Rule ID: %1\nPreset: %2\nPattern: %3\n%4")
                                  .arg(rule_id, preset_name, details,
@@ -402,6 +405,11 @@
         };
         populate(lst_auto_style_rules_);
         populate(lst_auto_rules_dialog_);
+        const bool has_rules = !layer_->rich_text.auto_style_rules.empty();
+        lst_auto_style_rules_->setVisible(has_rules);
+        auto_rules_panel_actions_->setVisible(has_rules);
+        lbl_auto_rules_panel_empty_->setVisible(!has_rules);
+        fxm_fit_list_height(lst_auto_style_rules_, 1, 5);
     };
     auto selected_auto_rule_row = [this]() {
         const int row = lst_auto_style_rules_ ? lst_auto_style_rules_->currentRow() : -1;
@@ -471,6 +479,15 @@
         btn_auto_rule_up_->setEnabled(row > 0);
         btn_auto_rule_down_->setEnabled(row >= 0 && row + 1 < count);
         btn_auto_rules_clear_dialog_->setEnabled(count > 0);
+        /* The panel's buttons forward to the dialog's, so they share state. */
+        btn_auto_panel_add_->setEnabled(btn_auto_rule_add_->isEnabled());
+        btn_auto_panel_duplicate_->setEnabled(btn_auto_rule_duplicate_->isEnabled());
+        btn_auto_panel_delete_->setEnabled(row >= 0);
+        btn_auto_panel_up_->setEnabled(row > 0);
+        btn_auto_panel_down_->setEnabled(row >= 0 && row + 1 < count);
+        act_auto_rules_save_->setEnabled(layer_ != nullptr);
+        act_auto_rules_save_as_->setEnabled(layer_ != nullptr);
+        act_auto_rules_clear_->setEnabled(count > 0);
         update_auto_rules_preview();
     };
     auto format_to_json = [](const RichTextCharFormat &f) {
@@ -513,7 +530,8 @@
         return QJsonObject{{"font_family", QString::fromStdString(f.font_family)}, {"font_style", QString::fromStdString(f.font_style)},
                            {"font_size", f.font_size}, {"bold", f.bold}, {"italic", f.italic}, {"underline", f.underline},
                            {"strikethrough", f.strikethrough}, {"kerning", f.kerning}, {"kerning_mode", f.kerning_mode},
-                           {"manual_kerning", f.manual_kerning}, {"tracking", f.tracking}, {"scale_x", f.scale_x},
+                           {"manual_kerning", f.manual_kerning}, {"tracking", f.tracking}, {"word_spacing", f.word_spacing},
+                           {"scale_x", f.scale_x},
                            {"scale_y", f.scale_y}, {"baseline_shift", f.baseline_shift}, {"text_style", f.text_style},
                            {"ligatures", f.ligatures}, {"stylistic_alternates", f.stylistic_alternates},
                            {"fractions", f.fractions}, {"opentype_features", f.opentype_features},
@@ -556,6 +574,7 @@
         f.italic = o.value("italic").toBool(f.italic); f.underline = o.value("underline").toBool(f.underline);
         f.strikethrough = o.value("strikethrough").toBool(f.strikethrough); f.kerning = o.value("kerning").toBool(f.kerning);
         f.kerning_mode = o.value("kerning_mode").toInt(f.kerning_mode); f.manual_kerning = (float)o.value("manual_kerning").toDouble(f.manual_kerning);
+        f.word_spacing = (float)o.value("word_spacing").toDouble(f.word_spacing);
         f.tracking = (float)o.value("tracking").toDouble(f.tracking); f.scale_x = (float)o.value("scale_x").toDouble(f.scale_x);
         f.scale_y = (float)o.value("scale_y").toDouble(f.scale_y); f.baseline_shift = (float)o.value("baseline_shift").toDouble(f.baseline_shift);
         f.text_style = o.value("text_style").toInt(f.text_style); f.ligatures = o.value("ligatures").toBool(f.ligatures);
@@ -665,9 +684,9 @@
         }
         auto_style_rules_file_path_ = path; update_rule_set_status(); return true;
     };
-    connect(btn_auto_rules_save_as_, &QPushButton::clicked, this, [save_rule_set]() mutable { save_rule_set(QString()); });
-    connect(btn_auto_rules_save_, &QPushButton::clicked, this, [this, save_rule_set]() mutable { save_rule_set(auto_style_rules_file_path_); });
-    connect(btn_auto_rules_load_, &QPushButton::clicked, this, [this, rule_from_json, invalidate_auto_text_styling, update_rule_set_status]() {
+    connect(act_auto_rules_save_as_, &QAction::triggered, this, [save_rule_set]() mutable { save_rule_set(QString()); });
+    connect(act_auto_rules_save_, &QAction::triggered, this, [this, save_rule_set]() mutable { save_rule_set(auto_style_rules_file_path_); });
+    connect(act_auto_rules_load_, &QAction::triggered, this, [this, rule_from_json, invalidate_auto_text_styling, update_rule_set_status]() {
         if (!layer_) return;
         const QString path = QFileDialog::getOpenFileName(this, "Load Auto Styling Rule Set", QString(),
             "GSP Auto Styling Rule Set (*.gsp-auto-style.json *.json);;All Files (*)");
@@ -948,7 +967,7 @@
         refresh_auto_style_editor_();
         emit property_changed();
     };
-    connect(btn_auto_rules_clear_, &QPushButton::clicked, this, clear_all_auto_rules);
+    connect(act_auto_rules_clear_, &QAction::triggered, this, clear_all_auto_rules);
     connect(btn_auto_rules_clear_dialog_, &QPushButton::clicked, this, clear_all_auto_rules);
 
     auto move_auto_rule = [this, selected_auto_rule_row, invalidate_auto_text_styling,
@@ -994,6 +1013,40 @@
             [this, open_rule_editor](QListWidgetItem *item) mutable {
                 open_rule_editor(lst_auto_style_rules_ ? lst_auto_style_rules_->row(item) : -1);
             });
+    auto forward_click = [this](QToolButton *from, QPushButton *to) {
+        connect(from, &QToolButton::clicked, this, [to]() { to->click(); });
+    };
+    forward_click(btn_auto_panel_duplicate_, btn_auto_rule_duplicate_);
+    forward_click(btn_auto_panel_delete_, btn_auto_rule_delete_);
+    forward_click(btn_auto_panel_up_, btn_auto_rule_up_);
+    forward_click(btn_auto_panel_down_, btn_auto_rule_down_);
+    connect(btn_auto_panel_add_, &QToolButton::clicked, this, [this, open_rule_editor]() mutable {
+        if (!layer_ || !btn_auto_rule_add_->isEnabled()) return;
+        btn_auto_rule_add_->click();
+        open_rule_editor(-1);
+    });
+    /* Check boxes switch rules on and off. Rebuilding a list from inside its
+     * own signal is unsafe, so the change is applied on the next turn. */
+    for (QListWidget *list : {lst_auto_style_rules_, lst_auto_rules_dialog_}) {
+        connect(list, &QListWidget::itemChanged, this,
+                [this, list, invalidate_auto_text_styling](QListWidgetItem *item) {
+            if (loading_values_ || loading_auto_rule_ || !layer_) return;
+            const int row = list->row(item);
+            const bool enabled = item->checkState() == Qt::Checked;
+            const std::string layer_id = layer_->id;
+            QTimer::singleShot(0, this, [this, row, enabled, layer_id, invalidate_auto_text_styling]() {
+                if (!layer_ || layer_->id != layer_id || row < 0 ||
+                    row >= static_cast<int>(layer_->rich_text.auto_style_rules.size()))
+                    return;
+                auto &rule = layer_->rich_text.auto_style_rules[static_cast<size_t>(row)];
+                if (rule.enabled == enabled) return;
+                rule.enabled = enabled;
+                invalidate_auto_text_styling();
+                refresh_auto_style_editor_();
+                emit property_changed();
+            });
+        });
+    }
     connect(lst_auto_rules_dialog_, &QListWidget::currentRowChanged, this, [this](int row) {
         if (lst_auto_style_rules_ && lst_auto_style_rules_->currentRow() != row)
             lst_auto_style_rules_->setCurrentRow(row);
@@ -1350,7 +1403,7 @@
     property_label_font.setPixelSize(10);
     property_label_font.setBold(false);
     const QString property_label_style = QStringLiteral(
-        "QLabel{color:%1;font-size:10px;font-weight:normal;"
+        "QLabel{color:%1;font-size:11px;font-weight:normal;"
         "background:transparent;padding:0;}").arg(subtle_text_name);
     for (QLabel *label : inner->findChildren<QLabel *>()) {
         label->setFont(property_label_font);
@@ -1363,7 +1416,7 @@
     for (FxmSwitch *toggle : inner->findChildren<FxmSwitch *>()) {
         toggle->setFont(property_label_font);
         toggle->setStyleSheet(QStringLiteral(
-            "QCheckBox{color:%1;font-size:10px;font-weight:normal;"
+            "QCheckBox{color:%1;font-size:11px;font-weight:normal;"
             "background:transparent;padding:0;}").arg(subtle_text_name));
         QPalette toggle_palette = toggle->palette();
         toggle_palette.setColor(QPalette::WindowText, subtle_text);
@@ -1423,6 +1476,8 @@ void PropertiesPanel::update_asset_playback_controls_visibility()
     set_field_visible(spn_asset_loop_count_, independent &&
                       layer_->asset_source_playback_mode == 1);
     set_field_visible(chk_asset_loop_, independent);
+    set_field_visible(chk_asset_start_on_show_,
+                      is_asset && fxm::asset_runtime::layer_loops(*layer_));
 }
 
 void PropertiesPanel::set_layer(std::shared_ptr<Layer> layer, double t)
@@ -1563,22 +1618,6 @@ void PropertiesPanel::update_playhead(double t)
         set_double(spn_light_shadow_bias_,
                    light.shadow_bias.evaluate(playhead_));
     }
-    auto set_gradient_button = [](QPushButton *button, uint32_t start_argb,
-                                  uint32_t end_argb, int gradient_type) {
-        if (!button)
-            return;
-        if (button->property("buttonFillKind").toString() == QStringLiteral("gradient") &&
-            button->property("gradientStartArgb").isValid() &&
-            button->property("gradientStartArgb").toUInt() == start_argb &&
-            button->property("gradientEndArgb").toUInt() == end_argb &&
-            button->property("gradientType").toInt() == gradient_type)
-            return;
-        style_gradient_button(button, start_argb, end_argb, gradient_type);
-        button->setProperty("buttonFillKind", QStringLiteral("gradient"));
-        button->setProperty("gradientStartArgb", start_argb);
-        button->setProperty("gradientEndArgb", end_argb);
-        button->setProperty("gradientType", gradient_type);
-    };
     auto set_kf_icon = [](QPushButton *button, bool active, bool has_keyframes) {
         if (!button)
             return;
@@ -1711,10 +1750,8 @@ void PropertiesPanel::update_playhead(double t)
     set_color_button(btn_fill_color_, eval_fill_color(*layer_, lt));
     if (btn_appearance_fill_color_) {
         if (layer_->fill_type == 1)
-            set_gradient_button(btn_appearance_fill_color_,
-                                layer_->gradient_start_color,
-                                layer_->gradient_end_color,
-                                layer_->gradient_type);
+            style_gradient_button(btn_appearance_fill_color_,
+                                  layer_fill_for_swatch(*layer_));
         else
             set_color_button(btn_appearance_fill_color_,
                              is_text_like ? eval_text_color(*layer_, lt) : eval_fill_color(*layer_, lt));
@@ -1774,7 +1811,6 @@ void PropertiesPanel::update_playhead(double t)
     set_prop_kf_icon(btn_kf_material_ambient_, layer_->material_ambient);
     set_prop_kf_icon(btn_kf_material_diffuse_, layer_->material_diffuse);
     set_prop_kf_icon(btn_kf_material_specular_, layer_->material_specular);
-    set_prop_kf_icon(btn_kf_material_shininess_, layer_->material_shininess);
     set_prop_kf_icon(btn_kf_material_metallic_, layer_->material_metallic);
     set_prop_kf_icon(btn_kf_material_roughness_, layer_->material_roughness);
     set_prop_kf_icon(btn_kf_material_reflection_, layer_->material_reflection_intensity);
@@ -1835,9 +1871,148 @@ void PropertiesPanel::update_ticker_runtime_button()
         : fxm_tr("OBSTitles.TickerPauseTooltip"));
 }
 
+void PropertiesPanel::refresh_layout_driven_values()
+{
+    if (!layer_ || loading_values_)
+        return;
+    load_values();
+}
+
+void PropertiesPanel::refresh_bevel_profile_controls()
+{
+    if (!layer_ || !grp_geometry_bevel_profile_)
+        return;
+    const bool chisel = layer_->geometry_bevel_chisel;
+    const bool custom = layer_->geometry_bevel_custom && !chisel;
+    const double curvature = layer_->geometry_bevel_curvature;
+    const int id = chisel ? 3 : custom ? 4
+        : curvature > 0.5 ? 1 : curvature < -0.5 ? 2 : 0;
+    if (QAbstractButton *button = grp_geometry_bevel_profile_->button(id))
+        button->setChecked(true);
+    if (spn_geometry_bevel_segments_)
+        spn_geometry_bevel_segments_->setEnabled(!chisel);
+    const bool bevel = layer_->geometry_bevel_enabled;
+    if (geometry_form_) {
+        for (QWidget *row : {geometry_bevel_depth_row_,
+                             static_cast<QWidget *>(spn_geometry_bevel_width_),
+                             geometry_bevel_profile_row_,
+                             static_cast<QWidget *>(spn_geometry_bevel_segments_),
+                             static_cast<QWidget *>(chk_geometry_bevel_front_),
+                             static_cast<QWidget *>(chk_geometry_bevel_back_)})
+            geometry_form_->setRowVisible(row, bevel);
+        geometry_form_->setRowVisible(spn_geometry_bevel_curvature_,
+                                      bevel && !chisel && !custom);
+        geometry_form_->setRowVisible(bevel_curve_editor_, bevel && custom);
+    }
+    if (material_form_) {
+        const bool solid = layer_->geometry_extrusion_enabled;
+        material_form_->setRowVisible(seg_material_shade_, solid);
+        material_form_->setRowVisible(spn_geometry_facet_angle_,
+                                      solid && layer_->material_shade_type == 2);
+    }
+    if (custom)
+        bevel_curve_editor_->set_profile(layer_->geometry_bevel_curve,
+                                         layer_->geometry_bevel_sample_straight,
+                                         layer_->geometry_bevel_sample_even);
+}
+
+void PropertiesPanel::refresh_material_controls()
+{
+    if (!material_form_ || !layer_)
+        return;
+    const bool lit = layer_->material_accepts_lights;
+    auto enable = [lit](QWidget *widget) {
+        if (widget)
+            widget->setEnabled(lit);
+    };
+    /* Surface response only exists on layers that accept lights. */
+    for (QDoubleSpinBox *spin : {spn_material_ambient_, spn_material_diffuse_,
+                                 spn_material_specular_, spn_material_metallic_,
+                                 spn_material_roughness_, spn_material_reflection_,
+                                 spn_material_normal_strength_}) {
+        QWidget *row = spin ? spin->parentWidget() : nullptr;
+        if (!row)
+            continue;
+        row->setEnabled(lit);
+        enable(material_form_->labelForField(row));
+    }
+    enable(btn_material_emissive_color_);
+    enable(spn_material_emissive_intensity_);
+    enable(btn_kf_material_emissive_color_);
+    enable(btn_kf_material_emissive_intensity_);
+    enable(chk_material_accepts_shadows_);
+    if (chk_material_self_shadow_)
+        chk_material_self_shadow_->setEnabled(lit &&
+            layer_->material_accepts_shadows && layer_->material_casts_shadows);
+}
+
+void PropertiesPanel::refresh_material_preview()
+{
+    if (!material_preview_ || !layer_)
+        return;
+    refresh_material_controls();
+    const Layer &layer = *layer_;
+    const double t = std::max(0.0, playhead_ - layer.in_time);
+    fxm::ui::MaterialPreviewState state;
+    const bool is_text = layer.type == LayerType::Text ||
+                         layer.type == LayerType::Clock ||
+                         layer.type == LayerType::Ticker;
+    if (layer_type_is_image_like(layer.type) && !layer.image_path.empty()) {
+        state.albedo_path = QString::fromStdString(layer.image_path);
+    } else {
+        QImage albedo(128, 128, QImage::Format_ARGB32_Premultiplied);
+        albedo.fill(Qt::transparent);
+        QPainter painter(&albedo);
+        const QRectF box(0.0, 0.0, albedo.width(), albedo.height());
+        if (is_text)
+            painter.fillRect(box, QColor::fromRgba(eval_text_color(layer, t)));
+        else if (layer.type == LayerType::Shape ||
+                 layer.type == LayerType::SolidRect)
+            painter.fillRect(box, layer.fill_type == 1
+                ? gradient_fill_brush(layer, box)
+                : QBrush(QColor::fromRgba(eval_fill_color(layer, t))));
+        else
+            painter.fillRect(box, QColor(0xcc, 0xcc, 0xcc));
+        painter.end();
+        state.albedo = albedo;
+    }
+    state.lit = layer.material_accepts_lights;
+    state.casts_shadows = layer.material_casts_shadows;
+    state.ambient = layer.material_ambient.evaluate(t);
+    state.diffuse = layer.material_diffuse.evaluate(t);
+    state.specular = layer.material_specular.evaluate(t);
+    state.metallic = layer.material_metallic.evaluate(t);
+    state.roughness = layer.material_roughness.evaluate(t);
+    state.reflection = layer.material_reflection_intensity.evaluate(t);
+    state.emissive =
+        QColor::fromRgba(evaluated_material_emissive_color(layer, t));
+    state.emissive_intensity = layer.material_emissive_intensity.evaluate(t);
+    const std::array<const std::string *, 5> maps {
+        &layer.material_diffuse_map, &layer.material_specular_map,
+        &layer.material_metallic_map, &layer.material_roughness_map,
+        &layer.material_normal_map};
+    for (std::size_t i = 0; i < maps.size(); ++i)
+        state.maps[i] = QString::fromUtf8(maps[i]->c_str());
+    state.normal_strength = layer.material_normal_strength;
+    material_preview_->set_state(state);
+}
+
 void PropertiesPanel::load_values()
 {
+    /* Section visibility changes below; re-apply search/category on exit. */
+    struct InspectorRefresh {
+        PropertiesPanel *panel;
+        ~InspectorRefresh() { panel->update_inspector_header(); }
+    } inspector_refresh {this};
     loading_values_ = true;
+    if (layout_props_) {
+        const bool layout_visible = layer_ && layer_->type != LayerType::Audio &&
+                                    layer_->type != LayerType::Light;
+        layout_props_->setVisible(layout_visible);
+        if (auto *panel = fxm_panel_for_content(layout_props_))
+            panel->setVisible(layout_visible);
+        layout_props_->set_context(title_, layer_);
+    }
     if (!layer_) {
         if (transform_box_) transform_box_->setVisible(false);
         if (video_box_) video_box_->setVisible(false);
@@ -1863,7 +2038,6 @@ void PropertiesPanel::load_values()
         if (btn_transform_defaults_) btn_transform_defaults_->setEnabled(false);
         if (btn_anchor_grid_) { btn_anchor_grid_->setProperty("active_index", 4); btn_anchor_grid_->update(); }
         text_box_->setVisible(false);
-        if (type_options_box_) type_options_box_->setVisible(false);
         if (paragraph_box_) paragraph_box_->setVisible(false);
         if (dynamic_text_box_) dynamic_text_box_->setVisible(false);
         if (auto_style_box_) auto_style_box_->setVisible(false);
@@ -1915,7 +2089,7 @@ void PropertiesPanel::load_values()
             btn_image_external_binding_->setChecked(false);
             btn_image_external_binding_->setToolTip(QStringLiteral("Bind image path to external data"));
         }
-        set_image_preview_label(lbl_image_preview_, QString());
+        media_preview_->setImageFile(QString());
         if (cmb_image_scale_filter_) {
             QSignalBlocker block(cmb_image_scale_filter_);
             cmb_image_scale_filter_->setCurrentIndex(1);
@@ -1946,6 +2120,7 @@ void PropertiesPanel::load_values()
             btn_appearance_stroke_color_->setVisible(false);
         }
         if (btn_appearance_stroke_label_) btn_appearance_stroke_label_->setVisible(false);
+        if (btn_appearance_stroke_options_) btn_appearance_stroke_options_->setVisible(false);
         if (spn_appearance_stroke_width_) {
             spn_appearance_stroke_width_->setValue(0.0);
             spn_appearance_stroke_width_->setVisible(false);
@@ -1981,6 +2156,7 @@ void PropertiesPanel::load_values()
         if (chk_font_kerning_) chk_font_kerning_->setChecked(true);
         if (spn_text_leading_) spn_text_leading_->setValue(0.0);
         if (spn_char_tracking_) spn_char_tracking_->setValue(0.0);
+        if (spn_word_spacing_) spn_word_spacing_->setValue(0.0);
         if (cmb_kerning_mode_) cmb_kerning_mode_->setCurrentIndex(0);
         if (spn_kerning_value_) spn_kerning_value_->setValue(0.0);
         if (spn_scale_x_) spn_scale_x_->setValue(100.0);
@@ -2155,7 +2331,11 @@ void PropertiesPanel::load_values()
             section->setVisible(visible);
             if (auto *panel = fxm_panel_for_content(section)) panel->setVisible(visible);
         };
-        set_chart_field_visible(chart_box_, cmb_chart_orientation_, bar_chart);
+        seg_chart_type_->setCurrentIndex(cmb_chart_type_->currentIndex());
+        seg_chart_orientation_->setCurrentIndex(cmb_chart_orientation_->currentIndex());
+        set_chart_field_visible(chart_box_, seg_chart_orientation_, bar_chart);
+        chk_chart_smooth_->setVisible(line_chart);
+        chk_chart_smooth_->setChecked(layer_->chart_smooth_lines);
         set_chart_section_visible(chart_axes_box_, !pie_chart);
         set_chart_field_visible(chart_appearance_box_, row_chart_bar_width_, bar_chart);
         set_chart_field_visible(chart_appearance_box_, row_chart_bar_spacing_, bar_chart);
@@ -2250,7 +2430,7 @@ void PropertiesPanel::load_values()
             tbl_chart_series_->setItem(row, 2, new QTableWidgetItem(
                 QString::fromStdString(series.value_field)));
             auto *series_color = new QPushButton(tbl_chart_series_);
-            series_color->setFixedHeight(20);
+            series_color->setFixedHeight(24);
             fxm_apply_editor_field_style(series_color);
             style_color_button(series_color, series.color);
             series_color->setToolTip(fxm_tr("OBSTitles.ChartSeriesColorTooltip"));
@@ -2284,6 +2464,12 @@ void PropertiesPanel::load_values()
                 series.line_thickness < 0.0 ? QStringLiteral("Auto")
                                             : QString::number(series.line_thickness)));
         }
+        /* Only the columns this chart actually uses. */
+        tbl_chart_values_->setColumnHidden(2, layer_->chart_series.size() <= 1);
+        tbl_chart_values_->setColumnHidden(4, layer_->chart_type != ChartType::Scatter);
+        tbl_chart_values_->setColumnHidden(6, std::none_of(
+            layer_->chart_values.begin(), layer_->chart_values.end(),
+            [](const ChartValue &value) { return !value.metadata.empty(); }));
         tbl_chart_values_->setRowCount(static_cast<int>(layer_->chart_values.size()));
         for (int row = 0; row < static_cast<int>(layer_->chart_values.size()); ++row) {
             const ChartValue &value = layer_->chart_values[static_cast<size_t>(row)];
@@ -2336,7 +2522,7 @@ void PropertiesPanel::load_values()
                 ? value.color
                 : (value_series ? value_series->color : 0xFF4C8DFFu);
             auto *value_color = new QPushButton(tbl_chart_values_);
-            value_color->setFixedHeight(20);
+            value_color->setFixedHeight(24);
             fxm_apply_editor_field_style(value_color);
             style_color_button(value_color, displayed_color);
             value_color->setToolTip(value.color_override
@@ -2389,8 +2575,7 @@ void PropertiesPanel::load_values()
         const int fill_style_index = cmb_chart_fill_style_->findData(layer_->fill_type);
         cmb_chart_fill_style_->setCurrentIndex(fill_style_index >= 0 ? fill_style_index : 0);
         btn_chart_gradient_->setEnabled(layer_->fill_type == 1);
-        style_gradient_button(btn_chart_gradient_, layer_->gradient_start_color,
-                              layer_->gradient_end_color, layer_->gradient_type);
+        style_gradient_button(btn_chart_gradient_, layer_fill_for_swatch(*layer_));
         btn_chart_gradient_->setText(QString());
         chk_chart_axis_labels_->setEnabled(layer_->chart_axes_enabled);
         btn_chart_axis_color_->setEnabled(layer_->chart_axes_enabled);
@@ -2613,6 +2798,8 @@ void PropertiesPanel::load_values()
         if (spn_asset_pause_duration_) spn_asset_pause_duration_->setValue(layer_->asset_pause_duration);
         if (spn_asset_loop_count_) spn_asset_loop_count_->setValue(std::max(1, layer_->asset_loop_count));
         if (chk_asset_loop_) chk_asset_loop_->setChecked(layer_->asset_loop);
+        if (chk_asset_start_on_show_)
+            chk_asset_start_on_show_->setChecked(layer_->asset_start_on_show);
         update_asset_playback_controls_visibility();
     }
     if (appearance_box_) appearance_box_->setVisible(
@@ -2621,7 +2808,6 @@ void PropertiesPanel::load_values()
         panel->setVisible(!is_adjustment && !is_audio && !is_empty && !is_light);
     if (btn_transform_defaults_) btn_transform_defaults_->setEnabled(!is_fixed_canvas_layer);
     text_box_->setVisible(is_text_like);
-    if (type_options_box_) type_options_box_->setVisible(is_text_like);
     if (paragraph_box_) paragraph_box_->setVisible(is_text_like);
     if (dynamic_text_box_) dynamic_text_box_->setVisible(is_text_like);
     if (auto_style_box_) auto_style_box_->setVisible(is_text_like);
@@ -2633,28 +2819,17 @@ void PropertiesPanel::load_values()
     text_box_->setTitle(is_text ? QStringLiteral("Character") : QString());
     if (row_text_color_) row_text_color_->setVisible(false);
     if (btn_kf_text_color_) btn_kf_text_color_->setVisible(false);
-    if (auto *char_grid = qobject_cast<QGridLayout *>(text_box_->layout())) {
-        const bool show_text_editor = !is_text;
-        if (auto *label_item = char_grid->itemAtPosition(0, 0)) {
-            if (auto *label = qobject_cast<QLabel *>(label_item->widget())) {
-                label->setText(is_clock ? fxm_tr("OBSTitles.DateTimeFormatLabel")
-                                        : fxm_tr("OBSTitles.TextLabel"));
-                label->setVisible(show_text_editor);
-            }
-        }
-        if (txt_content_) txt_content_->setVisible(show_text_editor);
-        if (btn_text_external_binding_) btn_text_external_binding_->setVisible(show_text_editor);
-        if (auto *label_item = char_grid->itemAtPosition(7, 0)) {
-            if (auto *label = label_item->widget())
-                label->setVisible(false);
-        }
-        if (auto *label_item = char_grid->itemAtPosition(8, 0)) {
-            if (auto *label = label_item->widget())
-                label->setVisible(is_clock);
-        }
-        if (cmb_clock_preset_)
-            cmb_clock_preset_->setVisible(is_clock);
-    }
+    if (auto *row = text_box_->findChild<QWidget *>(QStringLiteral("FxmCharacterTextRow")))
+        row->setVisible(!is_text);
+    if (auto *label = text_box_->findChild<QLabel *>(QStringLiteral("FxmCharacterTextRowLabel")))
+        label->setText(is_clock ? fxm_tr("OBSTitles.DateTimeFormatLabel")
+                                : fxm_tr("OBSTitles.TextLabel"));
+    if (txt_content_) txt_content_->setVisible(!is_text);
+    if (btn_text_external_binding_) btn_text_external_binding_->setVisible(!is_text);
+    if (auto *row = text_box_->findChild<QWidget *>(QStringLiteral("FxmCharacterPresetRow")))
+        row->setVisible(is_clock);
+    if (cmb_clock_preset_)
+        cmb_clock_preset_->setVisible(is_clock);
     txt_content_->setPlaceholderText(is_clock ? "H:i:s" : fxm_tr("OBSTitles.EnterTextPlaceholder"));
     if (refresh_auto_style_editor_) refresh_auto_style_editor_();
     if (spn_text_fit_min_scale_) spn_text_fit_min_scale_->setVisible(is_text_like && layer_->text_overflow_mode == 2 && !is_ticker);
@@ -2701,16 +2876,11 @@ void PropertiesPanel::load_values()
         const bool show_exposed_options = show_expose_to_dock && layer_->expose_text;
         const bool show_ignore_persistence = !is_empty;
         if (chk_scene_mask_) {
-            chk_scene_mask_->setVisible(show_scene_mask);
-            if (auto *label = live_form->labelForField(chk_scene_mask_))
-                label->setVisible(show_scene_mask);
+            set_form_row_visible(chk_scene_mask_, show_scene_mask);
         }
         if (chk_expose_text_) {
-            chk_expose_text_->setVisible(show_expose_to_dock);
-            if (auto *label = live_form->labelForField(chk_expose_text_))
-                label->setVisible(show_expose_to_dock);
+            set_form_row_visible(chk_expose_text_, show_expose_to_dock);
         }
         if (chk_exposed_hide_if_empty_) {
-            chk_exposed_hide_if_empty_->setVisible(show_exposed_options);
+            set_form_row_visible(chk_exposed_hide_if_empty_, show_exposed_options);
             chk_exposed_hide_if_empty_->setEnabled(show_exposed_options);
-            if (auto *label = live_form->labelForField(chk_exposed_hide_if_empty_))

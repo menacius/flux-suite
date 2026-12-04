@@ -191,6 +191,8 @@ public:
     void set_pen_tool_active();
     void set_text_tool_active(LayerType type);
     void set_image_tool_active();
+    /* A drawn box that becomes a table (LayerType::Group) or a chart. */
+    void set_box_tool_active(LayerType type);
     void set_color_picker_tool_active();
     void set_gradient_tool_active();
     void set_gradient_editor_active(bool active);
@@ -230,6 +232,9 @@ signals:
     void shape_drawing_started(ShapeType shape_type, const QPointF &canvas_pt);
     void text_drawing_started(LayerType type, const QPointF &canvas_pt);
     void image_drawing_started(const QPointF &canvas_pt);
+    /* `rect` is meaningful only when `has_size`; a plain click gives a point. */
+    void box_layer_drawn(LayerType type, const QRectF &rect, const QPointF &canvas_pt,
+                         bool has_size);
     void shape_drawing_changed(const QRectF &canvas_rect);
     void shape_drawing_finished(bool keep_layer);
     void pen_path_finished(const std::vector<BezierPathPoint> &canvas_points, bool closed);
@@ -578,6 +583,9 @@ private:
     QRectF ruler_corner_rect() const;
     bool ruler_hit_test(const QPointF &view_pt, bool &vertical_guide) const;
     int guide_hit_test(const QPointF &view_pt, bool &x_axis, bool include_locked = false) const;
+    /* True when a handle or point of the selection lies under the pointer. It
+     * takes the press and the cursor over a guide at the same place. */
+    bool manipulation_point_at(const QPointF &view_pt) const;
     double snap_guide_value_to_objects(bool x_axis, double raw_value);
     void draw_rulers(QPainter &p, const QRectF &canvas_rect, double scale, const QPointF &origin);
     void draw_user_guides(QPainter &p, const QRectF &canvas_rect);
@@ -779,6 +787,8 @@ private:
     int checkerboard_tile_pattern_ = -1;
     CanvasTool active_tool_ = CanvasTool::Selection;
     ShapeType active_shape_type_ = ShapeType::Rectangle;
+    /* Anything but Shape: the shape tool is drawing that layer type's frame. */
+    LayerType box_layer_type_ = LayerType::Shape;
     int free_transform_mode_ = 0; // 0=free transform, 1=perspective, 2=free distort
     LayerType active_text_layer_type_ = LayerType::Text;
     std::vector<BezierPathPoint> pen_path_points_; /* canvas-space while drawing */

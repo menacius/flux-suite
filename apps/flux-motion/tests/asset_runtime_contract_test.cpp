@@ -1,3 +1,5 @@
+#include <chrono>
+#include <thread>
 #include "asset-runtime.h"
 #include "linked-asset.h"
 #include "title-data.h"
@@ -15,6 +17,13 @@ bool near(double actual, double expected, const char *label)
     std::cerr << label << ": expected " << expected << ", got " << actual << "\n";
     return false;
 }
+}
+
+static bool require_true(bool condition, const char *label)
+{
+    if (!condition)
+        std::cerr << label << '\n';
+    return condition;
 }
 
 int main()
@@ -62,6 +71,65 @@ int main()
     asset.asset_loop = true;
     ok &= near(fxm::asset_runtime::map_elapsed_to_local_time(asset, 12.5), 2.5,
                "whole animation loop");
+
+    Layer looped;
+    looped.id = "looped";
+    looped.type = LayerType::Asset;
+    looped.asset_animated = true;
+    looped.asset_duration = 10.0;
+    looped.asset_source_playback_mode = 1;
+    looped.asset_source_loop_start = 2.0;
+    looped.asset_source_loop_end = 4.0;
+    ok &= require_true(fxm::asset_runtime::layer_uses_independent_playback(looped),
+                       "a looping asset starts on show by default");
+    ok &= near(fxm::asset_runtime::map_elapsed_to_local_time(looped, 1.0), 1.0,
+               "start-on-show intro");
+    ok &= near(fxm::asset_runtime::map_elapsed_to_local_time(looped, 25.0), 3.0,
+               "start-on-show keeps looping");
+    looped.asset_source_loop_type = 1;
+    ok &= near(fxm::asset_runtime::map_elapsed_to_local_time(looped, 4.5), 3.5,
+               "start-on-show ping-pong back");
+    ok &= near(fxm::asset_runtime::map_elapsed_to_local_time(looped, 6.5), 2.5,
+               "start-on-show ping-pong forward");
+    ok &= near(fxm::asset_runtime::resolve_local_time("t", looped, 7.0), 0.0,
+               "start-on-show ignores the title playhead");
+    looped.asset_start_on_show = false;
+    ok &= require_true(!fxm::asset_runtime::layer_uses_independent_playback(looped),
+                       "switched off, a synchronized asset follows the title");
+    ok &= near(fxm::asset_runtime::resolve_local_time("t", looped, 7.0), 7.0,
+               "synchronized time");
+
+    {
+        Title shown_title;
+        shown_title.id = "shown";
+        auto instance = std::make_shared<Layer>(looped);
+        instance->asset_start_on_show = true;
+        instance->asset_source_loop_type = 0;
+        shown_title.layers = {instance};
+        const auto sample = [&]() {
+            return fxm::asset_runtime::resolve_local_time(shown_title.id, *instance, 0.0);
+        };
+        const auto wait = []() {
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        };
+        fxm::asset_runtime::PresentationState preview;
+        fxm::asset_runtime::PresentationState second;
+        fxm::asset_runtime::update_presentation(&shown_title, preview, true, false);
+        sample();
+        wait();
+        fxm::asset_runtime::update_presentation(&shown_title, second, true, false);
+        ok &= require_true(sample() > 0.1, "a second viewer does not restart it");
+        fxm::asset_runtime::update_presentation(&shown_title, preview, true, true);
+        ok &= require_true(sample() < 0.1, "going on air restarts it");
+        wait();
+        fxm::asset_runtime::update_presentation(&shown_title, preview, true, true);
+        ok &= require_true(sample() > 0.1, "staying on air keeps it running");
+        fxm::asset_runtime::update_presentation(nullptr, preview, false, false);
+        fxm::asset_runtime::update_presentation(nullptr, second, false, false);
+        fxm::asset_runtime::update_presentation(&shown_title, preview, true, false);
+        ok &= require_true(sample() < 0.1, "appearing again restarts it");
+        fxm::asset_runtime::update_presentation(nullptr, preview, false, false);
+    }
 
     Title static_title;
     static_title.duration = 5.0;

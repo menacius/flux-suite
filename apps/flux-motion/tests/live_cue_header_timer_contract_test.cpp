@@ -76,7 +76,7 @@ int main(int argc, char **argv)
     require(locale, "OBSTitles.LiveCueElapsedTooltip=");
     require(locale, "OBSTitles.LiveCueOutroRemainingTooltip=");
     require(locale, "OBSTitles.LiveCuePlayOnceRemainingTooltip=");
-    require(cmake, "set(OBS_FXM_DEVELOPMENT_VERSION \"");
+    require(cmake, "flux_generate_version_header");
 
     std::cout << "live cue header timer contract: PASS\n";
     return 0;

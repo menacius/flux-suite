@@ -183,6 +183,8 @@ bool apply_text_preset_payload(const QJsonObject &payload,
             .toDouble(format.manual_kerning));
     format.tracking = float(payload.value(QStringLiteral("tracking"))
                                 .toDouble(format.tracking));
+    format.word_spacing = float(payload.value(QStringLiteral("wordSpacing"))
+                                    .toDouble(format.word_spacing));
     format.scale_x = float(std::clamp(
         payload.value(QStringLiteral("scaleX")).toDouble(format.scale_x),
         0.01, 100.0));
@@ -226,7 +228,8 @@ uint32_t text_preset_char_mask()
     return RichTextCharFontFamily | RichTextCharFontStyle |
            RichTextCharFontSize | RichTextCharBold | RichTextCharItalic |
            RichTextCharUnderline | RichTextCharStrikethrough |
-           RichTextCharKerning | RichTextCharTracking | RichTextCharScaleX |
+           RichTextCharKerning | RichTextCharTracking | RichTextCharWordSpacing |
+           RichTextCharScaleX |
            RichTextCharScaleY | RichTextCharBaselineShift |
            RichTextCharFillColor | RichTextCharTextStyle |
            RichTextCharLigatures | RichTextCharStylisticAlternates |

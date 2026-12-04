@@ -10,8 +10,8 @@
             "QToolButton#FxmSegment:hover{background:@hover@;}"
             "QToolButton#FxmSegment:checked{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
             "QToolButton#FxmSegment:disabled{color:@subtle@;}"
-            "QLabel{color:@text@;font-size:10px;background:transparent;}"
-            "QPushButton{color:@buttonText@;background:@button@;border:1px solid @border@;border-radius:2px;padding:3px 8px;font-size:10px;}"
+            "QLabel{color:@text@;font-size:11px;background:transparent;}"
+            "QPushButton{color:@buttonText@;background:@button@;border:1px solid @border@;border-radius:2px;padding:3px 8px;font-size:11px;}"
             "QPushButton:hover{background:@hover@;}"
             "QSlider::groove:horizontal{height:12px;border:1px solid @border@;border-radius:2px;background:@section@;}"
             "QSlider::handle:horizontal{width:10px;margin:-3px 0;border:1px solid @border@;border-radius:2px;background:@text@;}"
@@ -59,7 +59,7 @@
         popup_header->addWidget(target_switch);
         popup_header->addStretch();
         auto *close_popup = new QToolButton(header);
-        close_popup->setText(QStringLiteral("×"));
+        close_popup->setIcon(fxm_icon("x.svg"));
         close_popup->setToolTip(fxm_tr("OBSTitles.Close"));
         close_popup->setAutoRaise(true);
         close_popup->setCursor(Qt::ArrowCursor);
@@ -98,10 +98,7 @@
                 if (inline_stroke) {
                     const RichTextStroke &rich_stroke = current_text_char_format().stroke;
                     if (rich_stroke.fill.type == 1)
-                        style_gradient_button(btn_appearance_stroke_color_,
-                                              rich_stroke.fill.gradient_start_color,
-                                              rich_stroke.fill.gradient_end_color,
-                                              rich_stroke.fill.gradient_type);
+                        style_gradient_button(btn_appearance_stroke_color_, rich_stroke.fill);
                     else
                         style_color_button(btn_appearance_stroke_color_, rich_stroke.fill.color);
                     btn_appearance_stroke_color_->setText(QString());
@@ -110,10 +107,7 @@
                     return;
                 }
                 if (layer_->stroke_fill_type == 2)
-                    style_gradient_button(btn_appearance_stroke_color_,
-                                          layer_->stroke_gradient_start_color,
-                                          layer_->stroke_gradient_end_color,
-                                          layer_->stroke_gradient_type);
+                    style_gradient_button(btn_appearance_stroke_color_, layer_stroke_for_editor(*layer_).fill);
                 else {
                     const double t = std::clamp(
                         playhead_ - layer_->in_time, 0.0,
@@ -133,10 +127,7 @@
                 if (text_fill) {
                     const RichTextCharFormat fmt = current_text_char_format();
                     if (fmt.fill.type == 1)
-                        style_gradient_button(btn_appearance_fill_color_,
-                                              fmt.fill.gradient_start_color,
-                                              fmt.fill.gradient_end_color,
-                                              fmt.fill.gradient_type);
+                        style_gradient_button(btn_appearance_fill_color_, fmt.fill);
                     else
                         style_color_button(btn_appearance_fill_color_, fmt.fill.color);
                     btn_appearance_fill_color_->setText(QString());
@@ -146,10 +137,7 @@
                 const double t = std::clamp(playhead_ - layer_->in_time, 0.0,
                                             std::max(0.0, layer_->out_time - layer_->in_time));
                 if (layer_->fill_type == 1)
-                    style_gradient_button(btn_appearance_fill_color_,
-                                          layer_->gradient_start_color,
-                                          layer_->gradient_end_color,
-                                          layer_->gradient_type);
+                    style_gradient_button(btn_appearance_fill_color_, layer_fill_for_swatch(*layer_));
                 else
                     style_color_button(btn_appearance_fill_color_,
                                        text_fill ? eval_text_color(*layer_, t) : eval_fill_color(*layer_, t));
@@ -373,7 +361,8 @@
         auto *library_row = new QHBoxLayout;
         library_row->setSpacing(4);
         auto *swatches_combo = new QComboBox(solid_page);
-        auto *add_to_library_button = new QPushButton(QStringLiteral("+"), solid_page);
+        auto *add_to_library_button = new QPushButton(solid_page);
+        add_to_library_button->setIcon(fxm_icon("add.svg"));
         add_to_library_button->setFixedSize(28, 24);
         add_to_library_button->setToolTip(fxm_tr("OBSTitles.AddToLibrary"));
         library_row->addWidget(swatches_combo, 1);
@@ -426,7 +415,7 @@
 
         auto *preset_box = new QGroupBox(fxm_tr("OBSTitles.Presets"), gradient_tab);
         preset_box->setStyleSheet(QStringLiteral("QGroupBox{color:%1;background:%2;border:1px solid %3;"
-                                "border-radius:2px;margin-top:15px;padding-top:8px;font-size:10px;}"
+                                "border-radius:2px;margin-top:15px;padding-top:8px;font-size:11px;}"
                                 "QGroupBox::title{subcontrol-origin:margin;left:6px;padding:0 3px;background:%2;}")
                                 .arg(panel_text_name, section_bg_name, border_name));
         auto *preset_layout = new QVBoxLayout(preset_box);
@@ -441,18 +430,32 @@
                                            fxm_tr("OBSTitles.Pastels"), fxm_tr("OBSTitles.Neutrals")};
         for (int i = 0; i < preset_groups.size(); ++i) {
             auto *label = new QLabel(QStringLiteral("▸  📁  %1").arg(preset_groups[i]), preset_folders);
-            label->setStyleSheet(QStringLiteral("QLabel{color:%1;background:transparent;font-size:10px;}").arg(panel_text_name));
+            label->setStyleSheet(QStringLiteral("QLabel{color:%1;background:transparent;font-size:11px;}").arg(panel_text_name));
             preset_folders_layout->addWidget(label, i / 2, i % 2);
         }
         // Keep presets compact: only the quick preset strip is shown.
         preset_folders->hide();
+        auto *preset_category = new QComboBox(preset_box);
+        preset_category->setAccessibleName(fxm_tr("OBSTitles.StylePresetCategory"));
+        preset_layout->addWidget(preset_category);
+        /* The library is long: show a few rows and scroll the rest. */
+        auto *preset_scroll = new QScrollArea(preset_box);
+        preset_scroll->setWidgetResizable(true);
+        preset_scroll->setFrameShape(QFrame::NoFrame);
+        preset_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        preset_scroll->setFixedHeight(3 * 28 + 2 * 4);
+        preset_scroll->setStyleSheet(QStringLiteral("QScrollArea{background:transparent;}"));
+        preset_scroll->viewport()->setAutoFillBackground(false);
         auto *preset_strip = new ResponsiveSwatchGrid(preset_box, 28, 4);
-        preset_layout->addWidget(preset_strip);
+        preset_scroll->setWidget(preset_strip);
+        preset_strip->setAutoFillBackground(false);
+        preset_layout->addWidget(preset_scroll);
         auto *preset_actions = new QWidget(preset_box);
         auto *preset_actions_layout = new QHBoxLayout(preset_actions);
         preset_actions_layout->setContentsMargins(0, 0, 0, 0);
         preset_actions_layout->setSpacing(4);
-        auto *new_preset = new QPushButton(QStringLiteral("+"), preset_actions);
+        auto *new_preset = new QPushButton(preset_actions);
+        new_preset->setIcon(fxm_icon("add.svg"));
         new_preset->setFixedSize(28, 24);
         new_preset->setToolTip(fxm_tr("OBSTitles.SaveGradientPreset"));
         preset_actions_layout->addWidget(new_preset);
@@ -471,6 +474,7 @@
         type->addItem(fxm_tr("OBSTitles.RadialGradient"), 1);
         type->addItem(fxm_tr("OBSTitles.ConicalGradient"), 2);
         type->setStyleSheet(control_style);
+        preset_category->setStyleSheet(control_style);
         auto *repeat_mode = new QComboBox(gradient_form);
         repeat_mode->addItem(fxm_tr("OBSTitles.No"), 0);
         repeat_mode->addItem(fxm_tr("OBSTitles.Repeat"), 2);
@@ -613,7 +617,9 @@
             opacity_spin->setRange(0.0, 100.0);
             opacity_spin->setDecimals(0);
             opacity_spin->setFixedWidth(58);
-            auto *delete_button = new QPushButton(QStringLiteral("×"), row);
+            auto *delete_button = new QPushButton(row);
+            delete_button->setIcon(fxm_icon("x.svg"));
+            delete_button->setStyleSheet(QStringLiteral("padding:0;"));
             delete_button->setFixedSize(22, 22);
             delete_button->setEnabled(false);
             delete_button->setToolTip(fxm_tr("OBSTitles.StopDeleteLockedTooltip"));

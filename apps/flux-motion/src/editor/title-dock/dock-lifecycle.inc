@@ -303,23 +303,8 @@ bool TitleDock::eventFilter(QObject *watched, QEvent *event)
     if (!event)
         return QObject::eventFilter(watched, event);
 
-    if (event->type() == QEvent::MouseButtonPress) {
-        LiveTextCueField *active_field = nullptr;
-        for (QWidget *focus = QApplication::focusWidget(); focus;
-             focus = focus->parentWidget()) {
-            active_field = dynamic_cast<LiveTextCueField *>(focus);
-            if (active_field)
-                break;
-        }
-        if (active_field) {
-            QWidget *pressed_widget = qobject_cast<QWidget *>(watched);
-            const bool pressed_inside_field = pressed_widget &&
-                (pressed_widget == active_field ||
-                 active_field->isAncestorOf(pressed_widget));
-            if (!pressed_inside_field)
-                active_field->clearFocus();
-        }
-    }
+    if (event->type() == QEvent::MouseButtonPress)
+        LiveTextCueField::release_focus_on_outside_press(watched);
 
     QWidget *watched_widget = qobject_cast<QWidget *>(watched);
     const bool detached_live_text_event = live_text_columns_dialog_ && watched_widget &&
@@ -994,7 +979,7 @@ void TitleDock::build_ui()
     container_->setObjectName(QStringLiteral("fxmTitleDockBody"));
     fxm::ui::apply_obs_dock_body_style(container_);
 
-    auto *build_label = new QLabel(QStringLiteral(FXM_BUILD_DISPLAY), container_);
+    auto *build_label = new QLabel(QStringLiteral(FXM_TITLEBAR_DISPLAY), container_);
     build_label->setObjectName(QStringLiteral("fxmCurrentBuildLabel"));
     build_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     const int build_label_spacing = obs_layout_spacing(container_);
@@ -1105,6 +1090,7 @@ void TitleDock::build_ui()
         menu.addAction(obs_icon("duplicate.svg"), fxm_tr("OBSTitles.Duplicate"), this, &TitleDock::on_duplicate);
         menu.addAction(obs_icon("rename.svg"), fxm_tr("OBSTitles.EditDetails"), this, &TitleDock::on_rename);
         menu.addAction(obs_icon("export.svg"), fxm_tr("OBSTitles.Export"), this, &TitleDock::on_export);
+        menu.addAction(obs_icon("export.svg"), fxm_tr("OBSTitles.ExportMogrt"), this, &TitleDock::on_export_mogrt);
         menu.addSeparator();
         menu.addAction(obs_icon("delete.svg"), fxm_tr("OBSTitles.Delete"), this, &TitleDock::on_delete);
         menu.exec(list_->viewport()->mapToGlobal(pos));

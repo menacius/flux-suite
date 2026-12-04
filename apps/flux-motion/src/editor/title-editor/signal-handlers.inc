@@ -840,6 +840,36 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
         "Resolution used for 3D shadow maps. Higher values improve shadow detail but use more GPU memory and time. The selected value is saved permanently for future sessions."));
     cache_form->addRow(QStringLiteral("Shadowmap Size"), shadow_map_size);
 
+    auto *antialiasing_3d = new QComboBox(advanced_page);
+    antialiasing_3d->addItem(QStringLiteral("Off"), 1);
+    antialiasing_3d->addItem(QStringLiteral("2x2 Supersampling (default)"), 2);
+    antialiasing_3d->addItem(QStringLiteral("3x3 Supersampling"), 3);
+    antialiasing_3d->addItem(QStringLiteral("4x4 Supersampling"), 4);
+    antialiasing_3d->setCurrentIndex(std::max(0, antialiasing_3d->findData(
+        TitlePreferences::depth_supersample_factor())));
+    antialiasing_3d->setToolTip(QStringLiteral(
+        "Antialiasing of 3D layers. 3x3 and 4x4 draw 9 and 16 samples per pixel "
+        "and need far more GPU time and memory than 2x2."));
+    cache_form->addRow(QStringLiteral("3D Antialiasing"), antialiasing_3d);
+
+    auto *occlusion_enabled = new FxmSwitch(QStringLiteral("Ambient Occlusion"), advanced_page);
+    occlusion_enabled->setChecked(TitlePreferences::ambient_occlusion_enabled());
+    occlusion_enabled->setToolTip(QStringLiteral(
+        "Darkens creases and the contact areas between 3D layers."));
+    cache_form->addRow(QString(), occlusion_enabled);
+    auto *occlusion_intensity = new QSpinBox(advanced_page);
+    occlusion_intensity->setRange(0, 200);
+    occlusion_intensity->setSuffix(QStringLiteral(" %"));
+    occlusion_intensity->setValue(TitlePreferences::ambient_occlusion_intensity_percent());
+    cache_form->addRow(QStringLiteral("Occlusion Intensity"), occlusion_intensity);
+    auto *occlusion_radius = new QSpinBox(advanced_page);
+    occlusion_radius->setRange(4, 400);
+    occlusion_radius->setSuffix(QStringLiteral(" px"));
+    occlusion_radius->setValue(TitlePreferences::ambient_occlusion_radius_px());
+    occlusion_radius->setToolTip(QStringLiteral(
+        "Distance within which surfaces occlude each other."));
+    cache_form->addRow(QStringLiteral("Occlusion Radius"), occlusion_radius);
+
     auto *disk_path_row = new QWidget(advanced_page);
     auto *disk_path_layout = new QHBoxLayout(disk_path_row);
     disk_path_layout->setContentsMargins(0, 0, 0, 0);
@@ -1084,6 +1114,37 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
                             open_editor->canvas_->refresh_preview();
                     }
                 }
+            });
+    auto refresh_previews = []() {
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *open_editor = qobject_cast<TitleEditor *>(widget)) {
+                if (open_editor->canvas_)
+                    open_editor->canvas_->refresh_preview();
+            }
+        }
+    };
+    connect(antialiasing_3d, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            dialog, [antialiasing_3d, refresh_previews]() {
+                const int factor = antialiasing_3d->currentData().toInt();
+                TitlePreferences::set_depth_supersample_factor(factor);
+                FXM_LOG_INFO("Preferences", QStringLiteral("Set 3D supersampling=%1").arg(factor));
+                refresh_previews();
+            });
+    connect(occlusion_enabled, &QCheckBox::toggled, dialog,
+            [refresh_previews](bool enabled) {
+                TitlePreferences::set_ambient_occlusion_enabled(enabled);
+                FXM_LOG_INFO("Preferences", QStringLiteral("Set ambient occlusion=%1").arg(enabled ? 1 : 0));
+                refresh_previews();
+            });
+    connect(occlusion_intensity, QOverload<int>::of(&QSpinBox::valueChanged),
+            dialog, [refresh_previews](int value) {
+                TitlePreferences::set_ambient_occlusion_intensity_percent(value);
+                refresh_previews();
+            });
+    connect(occlusion_radius, QOverload<int>::of(&QSpinBox::valueChanged),
+            dialog, [refresh_previews](int value) {
+                TitlePreferences::set_ambient_occlusion_radius_px(value);
+                refresh_previews();
             });
     connect(disk_path, &QLineEdit::editingFinished, dialog, [disk_path]() {
         CacheManager::instance().setDiskCacheLocation(disk_path->text());

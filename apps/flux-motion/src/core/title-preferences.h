@@ -53,6 +53,16 @@ int cache_ram_limit_mb();
 void set_cache_ram_limit_mb(int megabytes);
 int shadow_map_size_px();
 void set_shadow_map_size_px(int pixels);
+/* 3D antialiasing: supersampling factor per axis, 1 (off) to 4. */
+int depth_supersample_factor();
+void set_depth_supersample_factor(int factor);
+/* Screen-space ambient occlusion of 3D layers. */
+bool ambient_occlusion_enabled();
+void set_ambient_occlusion_enabled(bool enabled);
+int ambient_occlusion_intensity_percent(); /* 0..200 */
+void set_ambient_occlusion_intensity_percent(int percent);
+int ambient_occlusion_radius_px(); /* 4..400 scene pixels */
+void set_ambient_occlusion_radius_px(int pixels);
 QString cache_disk_location();
 void set_cache_disk_location(const QString &path);
 bool clear_cache_on_exit();

@@ -252,13 +252,13 @@ static QPainterPath text_overflow_path(const QFont &font, const QRectF &rect,
             lines.back().last_in_paragraph = true;
     }
     double total_height = 0.0;
-    const double leading = std::clamp((double)layer.text_leading, -200.0, 500.0);
+    const double leading = std::clamp((double)layer.text_leading, -1000.0, 1000.0);
     for (size_t i = 0; i < lines.size(); ++i) {
         if (lines[i].first_in_paragraph) total_height += space_before;
         total_height += lines[i].height;
         if (lines[i].last_in_paragraph)
             total_height += space_after;
-        else if (i + 1 < lines.size())
+        if (i + 1 < lines.size())
             total_height += leading;
     }
     double y = rect.top();
@@ -303,8 +303,7 @@ static QPainterPath text_overflow_path(const QFont &font, const QRectF &rect,
         y += line.height;
         if (line.last_in_paragraph)
             y += space_after;
-        else
-            y += leading;
+        y += leading;
         y += distributed_gap;
     }
     return path;
@@ -391,7 +390,7 @@ static QPainterPath ticker_text_path(const QFont &font, const QRectF &rect,
         text, font, rect.width(),
         layer.ticker_style == 2 && layer.text_overflow_mode == 0);
     const int line_count = std::max(1, static_cast<int>(lines.size()));
-    const double line_h = std::max(1.0, metrics.lineSpacing() + std::clamp((double)layer.text_leading, -200.0, 500.0));
+    const double line_h = std::max(1.0, metrics.lineSpacing() + std::clamp((double)layer.text_leading, -1000.0, 1000.0));
     if (layer.ticker_style == 1) {
         const double hold = std::max(0.1, layer.ticker_line_hold);
         int idx = custom_playback ? std::min(line_count - 1, (int)std::floor(completion * line_count)) : (int)std::floor(now / hold) % line_count;
@@ -586,6 +585,7 @@ static void apply_rich_text_extended_font_properties(QFont &font, const RichText
     font.setKerning(format.kerning_mode != 2 && format.kerning);
     font.setLetterSpacing(QFont::AbsoluteSpacing,
                           format.tracking + (format.kerning_mode == 2 ? format.manual_kerning : 0.0f));
+    font.setWordSpacing(format.word_spacing);
     /* QTextDocument is only a compatibility raster. Encode V Scale in the
      * font size, but never encode H/V into QFont::stretch: DirectWrite may
      * switch between discrete width faces at a matching threshold (the
@@ -631,6 +631,7 @@ static void apply_rich_text_extended_char_format(QTextCharFormat &out, const Ric
     out.setFontKerning(format.kerning_mode != 2 && format.kerning);
     out.setFontLetterSpacingType(QFont::AbsoluteSpacing);
     out.setFontLetterSpacing(format.tracking + (format.kerning_mode == 2 ? format.manual_kerning : 0.0f));
+    out.setFontWordSpacing(format.word_spacing);
 }
 
 static void apply_rich_text_baseline_delta(QTextCharFormat &out,
@@ -664,7 +665,7 @@ static QBrush rich_text_fill_brush(const RichTextFill &fill, const QRectF &box)
                                fill.gradient_start_color, fill.gradient_start_opacity,
                                std::clamp((double)fill.gradient_end_pos, 0.0, 1.0),
                                fill.gradient_end_color, fill.gradient_end_opacity,
-                               {});
+                               fill.gradient_stops);
 }
 
 
@@ -745,11 +746,11 @@ static QTextBlockFormat text_block_format_from_rich_format(
 {
     QTextBlockFormat out;
     out.setAlignment(rich_text_qt_alignment_source(format.align_h));
-    out.setLeftMargin(std::max(0.0f, format.indent_left));
-    out.setRightMargin(std::max(0.0f, format.indent_right));
+    out.setLeftMargin(format.indent_left);
+    out.setRightMargin(format.indent_right);
     out.setTextIndent(format.indent_first_line);
-    out.setTopMargin(std::max(0.0f, format.space_before));
-    out.setBottomMargin(std::max(0.0f, format.space_after));
+    out.setTopMargin(format.space_before);
+    out.setBottomMargin(format.space_after);
     if (std::abs(format.line_spacing) >= 0.0001f)
         out.setLineHeight(format.line_spacing, QTextBlockFormat::LineDistanceHeight);
     else

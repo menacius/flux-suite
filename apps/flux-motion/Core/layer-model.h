@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "bevel-curve.h"
 #include "serialization-passthrough.h"
 #include "external-data-types.h"
 #include "layer-effects.h"
@@ -14,6 +15,7 @@
 #include "title-rich-text.h"
 #include "text-animator.h"
 #include "layer-transition.h"
+#include "layer-layout.h"
 
 /* Development Version 300: lights are ordinary non-raster layers.
  * Their authored transform, parenting, ordering, visibility and timeline
@@ -389,6 +391,19 @@ struct ChartValue {
 /* ══════════════════════════════════════════════════════════════════
  *  Layer
  * ══════════════════════════════════════════════════════════════════ */
+namespace fxm::material {
+/* Specular exponent of a roughness. One control drives both the highlights of
+ * lights and the blur of reflections; 0.5 gives an exponent of 32. */
+inline double highlight_power(double roughness)
+{
+    return std::pow(2.0, 9.0 - 8.0 * std::clamp(roughness, 0.02, 1.0));
+}
+inline double roughness_for_highlight_power(double power)
+{
+    return std::clamp((9.0 - std::log2(std::max(power, 1.0))) / 8.0, 0.02, 1.0);
+}
+} // namespace fxm::material
+
 struct Layer {
     /* Opaque source JSON used to preserve fields introduced by newer builds. */
     OpaqueSerializationPassthrough serialization_passthrough_json;
@@ -419,6 +434,9 @@ struct Layer {
     /* Independent transform parenting. This never changes group membership,
      * layer ordering, or the Layers/Timeline hierarchy. */
     std::string transform_parent_id;
+    /* Development Version 435: responsive layout (stack/table containers,
+     * container item settings and pins). See layer-layout.h. */
+    LayerLayout layout;
 
     /* Development Version 216: a non-animated bind matrix between the
      * effective parent basis and the authored local transform. Reparenting
@@ -456,6 +474,9 @@ struct Layer {
     double      asset_pause_duration = 1.0;
     int         asset_loop_count = 1;
     bool        asset_loop = false; /* repeat the complete independent pass */
+    /* A looping asset starts from its beginning, on its own clock, whenever
+     * the graphic appears. Off: only asset_playback_mode applies. */
+    bool        asset_start_on_show = true;
     /* Development Version 340: a 3D asset is a precomposition boundary.
      * Descendants are projected with the camera/canvas snapshot authored in
      * the source asset, then the resulting plane is placed by this Asset
@@ -503,6 +524,7 @@ struct Layer {
     bool chart_data_labels_enabled = false;
     bool chart_legend_enabled = false;
     bool chart_fill_enabled = true;
+    bool chart_smooth_lines = false;     /* curved line and area charts */
     bool chart_outline_enabled = true;
     uint32_t chart_background_color = 0x00000000u;
     uint32_t chart_grid_color = 0x40FFFFFFu;
@@ -677,11 +699,9 @@ struct Layer {
     bool material_accepts_lights = false;
     bool material_casts_shadows = true;
     bool material_accepts_shadows = true;
-    bool material_appears_in_reflections = true;
     AnimatedProperty material_ambient { "material_ambient", 0.15 };
     AnimatedProperty material_diffuse { "material_diffuse", 1.0 };
     AnimatedProperty material_specular { "material_specular", 0.25 };
-    AnimatedProperty material_shininess { "material_shininess", 32.0 };
     AnimatedProperty material_metallic { "material_metallic", 0.0 };
     AnimatedProperty material_roughness { "material_roughness", 0.5 };
     AnimatedProperty material_reflection_intensity { "material_reflection_intensity", 0.0 };
@@ -693,6 +713,17 @@ struct Layer {
     AnimatedProperty material_emissive_color_g { "material_emissive_color_g", 255.0 };
     AnimatedProperty material_emissive_color_b { "material_emissive_color_b", 255.0 };
     AnimatedProperty material_emissive_intensity { "material_emissive_intensity", 0.0 };
+    /* Off: the layer's own geometry does not shadow it. Other layers still do. */
+    bool material_self_shadow = true;
+    /* Optional image maps, spread over the layer box. Each multiplies its
+     * property: Diffuse and Specular by colour, the others by brightness. */
+    std::string material_diffuse_map;
+    std::string material_specular_map;
+    std::string material_metallic_map;
+    std::string material_roughness_map;
+    /* Tangent-space normal map, +Y up (OpenGL convention). */
+    std::string material_normal_map;
+    double material_normal_strength = 1.0;
 
     /* Development Version 330: the Development 300-306 alpha-slice
      * extrusion/bevel experiment is retired from production rendering. Keep
@@ -702,6 +733,11 @@ struct Layer {
      * or compatibility-raster path. */
     bool geometry_extrusion_enabled = false;
     AnimatedProperty geometry_extrusion_depth { "geometry_extrusion_depth", 0.0 };
+    /* Where the solid sits relative to the layer plane: 0 the front face stays
+     * on the plane and the solid grows backwards, 1 it grows equally both ways,
+     * 2 the back face stays on the plane and the solid grows forwards. */
+    int geometry_extrusion_direction = 0;
+    bool geometry_bevel_enabled = false;
     AnimatedProperty geometry_bevel_depth { "geometry_bevel_depth", 0.0 };
     int geometry_bevel_segments = 6;
     int geometry_extrusion_segments = 12;
@@ -715,6 +751,18 @@ struct Layer {
      * +100 (circular round-over). */
     double geometry_bevel_curvature = 100.0;
     double geometry_bevel_width_percent = 100.0;
+    /* Slopes that meet in a ridge instead of the curved profile. */
+    bool geometry_bevel_chisel = false;
+    /* Hand-drawn profile (see bevel-curve.h), used instead of the curvature.
+     * An empty list is the straight default. */
+    bool geometry_bevel_custom = false;
+    std::vector<BevelCurvePoint> geometry_bevel_curve;
+    bool geometry_bevel_sample_straight = false;
+    bool geometry_bevel_sample_even = false;
+    /* Shading of a solid: 0 smooth across every edge, 1 smooth except at sharp
+     * turns, 2 flat facets. */
+    int material_shade_type = 1;
+    double geometry_facet_angle = 30.0; /* degrees of curve per facet */
 
     /* Illustrator-style Free Transform quad offsets, normalized to the local
      * layer box. Zero values preserve the ordinary affine transform. The four
@@ -764,6 +812,7 @@ struct Layer {
     float       manual_kerning = 0.0f;
     float       text_leading  = 0.0f;
     float       char_tracking = 0.0f;
+    float       text_word_spacing = 0.0f;
     AnimatedProperty char_tracking_prop { "char_tracking", 0.0 };
     float       char_scale_x  = 1.0f;
     AnimatedProperty char_scale_x_prop { "char_scale_x", 1.0 };

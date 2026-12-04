@@ -15,6 +15,7 @@
 #include <QStyleOptionToolButton>
 #include <QStringList>
 #include <QWidgetAction>
+#include <QInputDialog>
 
 
 namespace {
@@ -421,26 +422,14 @@ static void refresh_layer_dimension_toggle(
 {
     if (!button)
         return;
+    /* The 2D/3D artwork carries its own frame (outline for 2D, solid for 3D),
+     * so the button adds none; the glyph colour follows the row like the other
+     * switches. */
     const QColor foreground =
         fxm_background_aware_foreground(background, theme_palette);
-    const QColor muted =
-        fxm_background_aware_muted_foreground(background, theme_palette);
-    const QColor outline = fxm_mix_colors(foreground, background, 0.38);
-    const QColor highlight = theme_palette.color(QPalette::Highlight);
-    const QColor highlight_foreground =
-        fxm_background_aware_foreground(highlight, theme_palette);
-
     button->setStyleSheet(QStringLiteral(
-        "QToolButton{color:%1;background:transparent;border:1px solid %2;border-radius:3px;"
-        "font-size:10px;font-weight:700;padding:0;}"
-        "QToolButton:hover:enabled{background:transparent;border-color:%3;}"
-        "QToolButton[threeD=\"true\"]{color:%4;background:%3;border-color:%3;}"
-        "QToolButton:disabled{color:%5;background:transparent;border-color:%2;}")
-        .arg(foreground.name(QColor::HexRgb),
-             outline.name(QColor::HexRgb),
-             highlight.name(QColor::HexRgb),
-             highlight_foreground.name(QColor::HexRgb),
-             muted.name(QColor::HexRgb)));
+        "QToolButton{color:%1;background:transparent;border:none;padding:0;}")
+        .arg(foreground.name(QColor::HexRgb)));
 }
 
 static void refresh_layer_row_contrast_widgets(
@@ -1186,6 +1175,12 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
                       fxm_tr("OBSTitles.Audio"), &LayerStack::on_add_audio);
     add_themed_action(add_menu, "layer-type-empty.svg",
                       fxm_tr("OBSTitles.Empty"), &LayerStack::on_add_empty);
+    {
+        /* A table is a Group in Table layout mode: its cells hold ordinary
+         * layers and resize with their content. */
+        QMenu *table_menu = add_menu->addMenu(QStringLiteral("Table"));
+        populate_table_menu(table_menu);
+    }
     add_menu->addSeparator();
     add_themed_action(add_menu, "layer-type-adjustment.svg",
                       fxm_tr("OBSTitles.AdjustmentLayer"),
@@ -1199,21 +1194,7 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
     auto *light_menu = add_menu->addMenu(obs_icon("layer-type-light.svg"),
                                           QStringLiteral("Light"));
     assign_themed_action_icon(light_menu->menuAction(), "layer-type-light.svg");
-    add_themed_action(light_menu, "layer-type-light.svg",
-                      QStringLiteral("Ambient Light"),
-                      &LayerStack::on_add_ambient_light);
-    add_themed_action(light_menu, "layer-type-light.svg",
-                      QStringLiteral("Point Light"),
-                      &LayerStack::on_add_point_light);
-    add_themed_action(light_menu, "layer-type-light.svg",
-                      QStringLiteral("Spot Light"),
-                      &LayerStack::on_add_spot_light);
-    add_themed_action(light_menu, "layer-type-light.svg",
-                      QStringLiteral("Parallel Light"),
-                      &LayerStack::on_add_parallel_light);
-    add_themed_action(light_menu, "layer-type-light.svg",
-                      QStringLiteral("Environment Light"),
-                      &LayerStack::on_add_environment_light);
+    populate_light_menu(light_menu);
     connect(add_menu, &QMenu::aboutToShow, add_menu,
             [add_menu]() { refresh_themed_menu_icons(add_menu); });
     btn_add_->setMenu(add_menu);
@@ -1778,10 +1759,8 @@ void LayerStack::populate()
             camera_icon->setFixedSize(34, 20);
             camera_icon->setAlignment(Qt::AlignCenter);
             if (timeline_row.is_camera_switch) {
-                camera_icon->setText(QStringLiteral("⇄"));
-                camera_icon->setStyleSheet(
-                    QStringLiteral("color:%1;font-weight:700;")
-                        .arg(highlight.name(QColor::HexRgb)));
+                camera_icon->setPixmap(
+                    fxm_icon("swap.svg", highlight).pixmap(QSize(16, 16)));
             } else {
                 const auto role = is_light
                     ? TitlePreferences::TimelineColorRole::LightLayer
@@ -2501,6 +2480,7 @@ void LayerStack::populate()
             l->dimension_mode == LayerDimensionMode::ThreeD);
         dimension_toggle->setEnabled(supports_3d && !l->locked);
         dimension_toggle->setFixedSize(24, 24);
+        dimension_toggle->setIconSize(QSize(kLayerRowIconExtent, kLayerRowIconExtent));
         dimension_toggle->setAutoRaise(false);
         dimension_toggle->setCursor(supports_3d ? Qt::PointingHandCursor : Qt::ArrowCursor);
         dimension_toggle->setToolTip(supports_3d
@@ -2512,6 +2492,8 @@ void LayerStack::populate()
             dimension_toggle->setAccessibleName(effective_3d
                 ? QStringLiteral("3D Layer") : QStringLiteral("2D Layer"));
             dimension_toggle->setProperty("threeD", effective_3d);
+            set_layer_row_button_icon(dimension_toggle, effective_3d
+                ? "layer-dimension-3d.svg" : "layer-dimension-2d.svg");
             dimension_toggle->style()->unpolish(dimension_toggle);
             dimension_toggle->style()->polish(dimension_toggle);
         };
@@ -3199,6 +3181,18 @@ void LayerStack::show_layer_context_menu(const QPoint &pos)
     QAction *remove_from_group = menu.addAction(fxm_tr("OBSTitles.RemoveFromGroup"));
     remove_from_group->setEnabled(std::any_of(selection.begin(), selection.end(), parent_is_group));
 
+    QMenu *auto_layout = menu.addMenu(QStringLiteral("Auto layout"));
+    style_menu(auto_layout);
+    const bool can_stack = structural_selection_count >= 2 ||
+        (selection.size() == 1 && selected_layer_is_group(selection.front()));
+    QAction *stack_vertical = auto_layout->addAction(QStringLiteral("Stack vertically"));
+    QAction *stack_horizontal = auto_layout->addAction(QStringLiteral("Stack horizontally"));
+    stack_vertical->setEnabled(can_stack);
+    stack_horizontal->setEnabled(can_stack);
+    auto_layout->setToolTip(QStringLiteral(
+        "Group the selection into a stack that resizes with its content. A "
+        "shape behind the others becomes the stack background."));
+
     menu.addSeparator();
     QAction *clone = menu.addAction(fxm_tr("OBSTitles.CloneLayer"));
     clone->setEnabled(has_copyable_layer);
@@ -3211,7 +3205,9 @@ void LayerStack::show_layer_context_menu(const QPoint &pos)
     del->setEnabled(has_deletable_layer);
 
     QAction *chosen = menu.exec(list_->viewport()->mapToGlobal(pos));
-    if (chosen == group_layers) emit group_layers_requested();
+    if (chosen == stack_vertical) emit layout_stack_requested(static_cast<int>(LayoutDirection::Vertical));
+    else if (chosen == stack_horizontal) emit layout_stack_requested(static_cast<int>(LayoutDirection::Horizontal));
+    else if (chosen == group_layers) emit group_layers_requested();
     else if (chosen == ungroup_layers) emit ungroup_layers_requested();
     else if (chosen == remove_from_group) emit remove_from_group_requested();
     else if (chosen && group_targets.find(chosen) != group_targets.end())
@@ -3232,3 +3228,52 @@ void LayerStack::on_item_changed(QListWidgetItem *item)
 /* ══════════════════════════════════════════════════════════════════
  *  TimelineWidget
  * ══════════════════════════════════════════════════════════════════ */
+
+void LayerStack::populate_table_menu(QMenu *menu)
+{
+    if (!menu)
+        return;
+    menu->setToolTip(QStringLiteral(
+        "Insert a responsive table. Cells hold any layers and columns/rows "
+        "resize with their content."));
+    const std::pair<int, int> presets[] = {{2, 2}, {3, 3}, {4, 3}, {6, 2}, {8, 4}};
+    for (const auto &preset : presets) {
+        const int rows = preset.first;
+        const int columns = preset.second;
+        QAction *action = menu->addAction(
+            QStringLiteral("%1 rows × %2 columns").arg(rows).arg(columns));
+        connect(action, &QAction::triggered, this, [this, rows, columns]() {
+            emit insert_table_requested(rows, columns);
+        });
+    }
+    menu->addSeparator();
+    QAction *custom = menu->addAction(QStringLiteral("Custom…"));
+    connect(custom, &QAction::triggered, this, [this]() {
+        bool ok = false;
+        const int rows = QInputDialog::getInt(this, QStringLiteral("Insert Table"),
+                                              QStringLiteral("Rows"), 3, 1, 64, 1, &ok);
+        if (!ok) return;
+        const int columns = QInputDialog::getInt(this, QStringLiteral("Insert Table"),
+                                                 QStringLiteral("Columns"), 3, 1, 16, 1, &ok);
+        if (ok)
+            emit insert_table_requested(rows, columns);
+    });
+}
+
+void LayerStack::populate_light_menu(QMenu *menu)
+{
+    if (!menu)
+        return;
+    const std::pair<const char *, void (LayerStack::*)()> lights[] = {
+        {"Ambient Light", &LayerStack::on_add_ambient_light},
+        {"Point Light", &LayerStack::on_add_point_light},
+        {"Spot Light", &LayerStack::on_add_spot_light},
+        {"Parallel Light", &LayerStack::on_add_parallel_light},
+        {"Environment Light", &LayerStack::on_add_environment_light},
+    };
+    for (const auto &[label, slot] : lights) {
+        QAction *action = menu->addAction(obs_icon("layer-type-light.svg"),
+                                          QString::fromLatin1(label), this, slot);
+        assign_themed_action_icon(action, "layer-type-light.svg");
+    }
+}

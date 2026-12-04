@@ -739,6 +739,45 @@ void TitleEditor::create_project_title()
     refresh_project_panel();
 }
 
+void TitleEditor::show_templates_library()
+{
+    fxm::templates_ui::LibraryHost host;
+    host.use_label = fxm_tr("OBSTitles.TemplateAddToProject");
+    host.use = [this](QWidget *window, const QString &path) {
+        return add_template_to_project(window, path);
+    };
+    fxm::templates_ui::show_template_library(
+        this, editor_template_library_root_path(), std::move(host));
+}
+
+bool TitleEditor::add_template_to_project(QWidget *window, const QString &path)
+{
+    if (dirty_ && !persist_title_changes(true, false))
+        return false;
+    std::string error;
+    auto imported = TitleDataStore::instance().import_title(
+        path.toStdString(), &error, nullptr);
+    if (!imported) {
+        QMessageBox::warning(window, fxm_tr("OBSTitles.ImportFailed"),
+            error.empty() ? fxm_tr("OBSTitles.ImportFailed")
+                          : QString::fromStdString(error));
+        return false;
+    }
+    for (const auto &layer : imported->layers)
+        if (layer && layer->type == LayerType::Group)
+            layer->group_collapsed = true;
+    TitleDataStore::instance().notify_change();
+    project_title_ids_.push_back(imported->id);
+    current_project_.active_title_id = imported->id;
+    project_dirty_ = true;
+    open_title(imported->id);
+    set_dirty(true);
+    refresh_project_panel();
+    show_editor_activity(fxm_tr("OBSTitles.ImportedStatusFormat")
+        .arg(QString::fromStdString(imported->name)));
+    return true;
+}
+
 void TitleEditor::duplicate_project_titles(
     const std::vector<std::string> &title_ids)
 {
@@ -1446,6 +1485,10 @@ void TitleEditor::open_title(const std::string &tid)
         }
     }
     fxm::set_document_frame_rate(title_->frame_rate);
+    /* Resolve responsive layout against this machine's fonts before the
+     * first paint, so stacks/tables/pins match the measured content. */
+    reconcile_new_table_children(true);
+    apply_editor_title_layout(*title_);
     reset_playback_timer_cadence();
     ensure_editor_audio_preview();
     external_data_visual_hash_ =

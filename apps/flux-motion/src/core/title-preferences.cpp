@@ -32,6 +32,10 @@ constexpr const char *kPreviewAudioDeviceKey = "previewAudioDevice";
 constexpr const char *kCacheEnabledKey = "cacheEnabled";
 constexpr const char *kCacheRamLimitMbKey = "cacheRamLimitMb";
 constexpr const char *kShadowMapSizePxKey = "shadowMapSizePx";
+constexpr const char *kDepthSupersampleKey = "depthSupersampleFactor";
+constexpr const char *kAmbientOcclusionKey = "ambientOcclusionEnabled";
+constexpr const char *kAmbientOcclusionIntensityKey = "ambientOcclusionIntensity";
+constexpr const char *kAmbientOcclusionRadiusKey = "ambientOcclusionRadiusPx";
 constexpr const char *kCacheDiskLocationKey = "cacheDiskLocation";
 constexpr const char *kClearCacheOnExitKey = "clearCacheOnExit";
 constexpr const char *kLoggingEnabledKey = "enabled";
@@ -255,6 +259,65 @@ void set_shadow_map_size_px(int pixels)
     settings.endGroup();
     settings.sync();
     notify_changed(nullptr);
+}
+
+static int rendering_value(const char *key, int fallback)
+{
+    QSettings settings(QString::fromUtf8(kSettingsOrg), QString::fromUtf8(kSettingsApp));
+    settings.beginGroup(QString::fromUtf8(kSettingsGroup));
+    const int value = settings.value(QString::fromUtf8(key), fallback).toInt();
+    settings.endGroup();
+    return value;
+}
+
+static void set_rendering_value(const char *key, int value)
+{
+    QSettings settings(QString::fromUtf8(kSettingsOrg), QString::fromUtf8(kSettingsApp));
+    settings.beginGroup(QString::fromUtf8(kSettingsGroup));
+    settings.setValue(QString::fromUtf8(key), value);
+    settings.endGroup();
+    settings.sync();
+    notify_changed(nullptr);
+}
+
+int depth_supersample_factor()
+{
+    return std::clamp(rendering_value(kDepthSupersampleKey, 2), 1, 4);
+}
+
+void set_depth_supersample_factor(int factor)
+{
+    set_rendering_value(kDepthSupersampleKey, std::clamp(factor, 1, 4));
+}
+
+bool ambient_occlusion_enabled()
+{
+    return rendering_value(kAmbientOcclusionKey, 0) != 0;
+}
+
+void set_ambient_occlusion_enabled(bool enabled)
+{
+    set_rendering_value(kAmbientOcclusionKey, enabled ? 1 : 0);
+}
+
+int ambient_occlusion_intensity_percent()
+{
+    return std::clamp(rendering_value(kAmbientOcclusionIntensityKey, 100), 0, 200);
+}
+
+void set_ambient_occlusion_intensity_percent(int percent)
+{
+    set_rendering_value(kAmbientOcclusionIntensityKey, std::clamp(percent, 0, 200));
+}
+
+int ambient_occlusion_radius_px()
+{
+    return std::clamp(rendering_value(kAmbientOcclusionRadiusKey, 60), 4, 400);
+}
+
+void set_ambient_occlusion_radius_px(int pixels)
+{
+    set_rendering_value(kAmbientOcclusionRadiusKey, std::clamp(pixels, 4, 400));
 }
 
 QString cache_disk_location()
