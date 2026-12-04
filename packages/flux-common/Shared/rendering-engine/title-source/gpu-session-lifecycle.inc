@@ -38,6 +38,7 @@ static std::string gpu_mask_texture_key(
     std::ostringstream key;
     key << "phase13-mask-v1|title=" << session->title.id
         << "|model=" << session->model_revision
+        << "|shaders=" << session->shader_generation
         << "|layer=" << layer.id
         << "|raster=" << raster_id
         << "|raster-key=" << raster.key
@@ -332,6 +333,7 @@ static gs_texture_t *render_gpu_mask_graph_texture(
         std::ostringstream key;
         key << "group-matte-v3|title=" << title.id
             << "|model=" << session->model_revision
+            << "|shaders=" << session->shader_generation
             << "|layer=" << layer.id
             << "|time=" << std::fixed << std::setprecision(9) << resolved_time
             << "|scope=" << compositor_group_id
@@ -1781,6 +1783,110 @@ static bool gpu_layer_requires_self_depth_geometry(
     return false;
 }
 
+/* 3D antialiasing is ordered-grid supersampling of the depth pass: libobs has
+ * no multisampled render targets. At exactly 2x one bilinear tap per canvas
+ * pixel lands between four samples, so the resolve is a single textured quad;
+ * 3x and 4x first resolve with a box filter. The factor is a preference and
+ * drops while the surface would exceed the texture limit. */
+static uint32_t gpu_depth_supersample_factor(uint32_t width, uint32_t height)
+{
+    constexpr uint32_t kMaxTextureExtent = 16384;
+    uint32_t factor = static_cast<uint32_t>(
+        std::clamp(TitlePreferences::depth_supersample_factor(), 1, 4));
+    while (factor > 1 && std::max(width, height) > kMaxTextureExtent / factor)
+        --factor;
+    return factor;
+}
+
+static bool render_gpu_shadow_maps(TitleGpuRenderSession *session,
+                                   const Title &title, double title_time);
+
+/* Screen travel of the far face of an extruded solid, which can move well
+ * beyond the front plane that the common shutter probe measures. */
+static double gpu_extrusion_shutter_travel_pixels(
+    const TitleGpuRenderSession *session, const Title &title,
+    const Layer &layer, double start, double end)
+{
+    if (!fxm::transform3d::layer_has_extrusion(title, layer, start) &&
+        !fxm::transform3d::layer_has_extrusion(title, layer, end))
+        return 0.0;
+    double travel = 0.0;
+    std::array<QPointF, 4> previous;
+    std::array<bool, 4> have {};
+    for (int step = 0; step <= 4; ++step) {
+        const double time = start + (end - start) * step / 4.0;
+        const double local = std::max(
+            0.0, gpu_layer_render_time(title, layer, time) - layer.in_time);
+        const QRectF box = layer_local_effect_bounds(layer, local);
+        const double authored_depth =
+            layer.geometry_extrusion_depth.evaluate(local);
+        /* Probe the face farthest from the layer plane. */
+        const double front_z = fxm::transform3d::layer_extrusion_front_z(
+            layer, authored_depth);
+        const float depth = static_cast<float>(
+            layer.geometry_extrusion_direction == 2
+                ? front_z : front_z + authored_depth);
+        const std::array<QPointF, 4> corners = {
+            box.topLeft(), box.topRight(),
+            box.bottomRight(), box.bottomLeft()};
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            QVector4D clip;
+            if (!fxm::transform3d::layer_local_clip_point(
+                    title, layer, time,
+                    QVector3D(static_cast<float>(corners[i].x()),
+                              static_cast<float>(corners[i].y()), depth),
+                    clip, gpu_hardware_depth_camera_id(title, layer, time)) ||
+                clip.w() <= 0.0001f) {
+                have[i] = false;
+                continue;
+            }
+            const QPointF screen(
+                clip.x() / clip.w() * 0.5 * session->width,
+                clip.y() / clip.w() * 0.5 * session->height);
+            if (have[i])
+                travel += std::hypot(screen.x() - previous[i].x(),
+                                     screen.y() - previous[i].y());
+            previous[i] = screen;
+            have[i] = true;
+        }
+    }
+    /* Path length summed over four corners. */
+    return travel / 4.0;
+}
+
+/* Exposure samples for one layer of a depth run. Every sample redraws the
+ * whole run, so the budget is tighter than for a single resident texture. */
+static int gpu_depth_motion_sample_count(
+    const TitleGpuRenderSession *session, const GpuLayerMotionPlan &plan,
+    double travel)
+{
+    const uint64_t pixels = static_cast<uint64_t>(
+        std::max(1u, session->width)) * static_cast<uint64_t>(
+        std::max(1u, session->height));
+    int cap = !title_gpu_render_session_is_realtime_output(session) ? 48
+        : pixels >= 7000000ull ? 8 : pixels >= 3000000ull ? 12 : 20;
+    if (plan.temporal_base_raster)
+        cap = std::min(cap, std::min(8, gpu_motion_blur_realtime_sample_cap(
+                                            session, true, true)));
+    if (session->editor_draft)
+        cap = std::min(cap, 6);
+    return motion_blur_quality_sample_count(
+        plan.motion.effect_samples, travel, 0.5, std::max(2, cap));
+}
+
+static bool gpu_extrusion_changes_during_shutter(
+    const Layer &layer, double start, double end)
+{
+    if (!layer.geometry_extrusion_enabled)
+        return false;
+    const double a = std::max(0.0, start - layer.in_time);
+    const double b = std::max(0.0, end - layer.in_time);
+    return animated_property_changes_during_interval(
+               layer.geometry_extrusion_depth, a, b) ||
+           animated_property_changes_during_interval(
+               layer.geometry_bevel_depth, a, b);
+}
+
 static gs_texture_t *render_gpu_hardware_depth_run(
     TitleGpuRenderSession *session, const Title &title,
     const std::vector<const Layer *> &layers, double title_time,
@@ -1829,20 +1935,10 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         return authored_index(left) < authored_index(right);
     });
 
-    auto snapshot_texture = [&](gs_texture_t *texture) -> gs_texrender_t * {
-        if (!texture)
-            return nullptr;
-        gs_texrender_t *snapshot = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
-        if (!snapshot ||
-            !copy_full_canvas_gpu_texture(session, texture, snapshot)) {
-            if (snapshot)
-                gs_texrender_destroy(snapshot);
-            return nullptr;
-        }
-        return snapshot;
-    };
-
-    auto draw_background = [&](gs_texture_t *texture) -> bool {
+    /* Draws a texture over the whole canvas-unit projection, whatever the
+     * pixel size of the texture and of the active target. */
+    auto draw_background = [&](gs_texture_t *texture,
+                               bool blend = false) -> bool {
         gs_eparam_t *image = fxm_effect_param(session->blit_effect,
                                                          "image");
         if (!image || !texture)
@@ -1850,7 +1946,9 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         gs_effect_set_texture(image, texture);
         gs_enable_color(true, true, true, true);
         gs_enable_depth_test(false);
-        gs_enable_blending(false);
+        gs_enable_blending(blend);
+        if (blend)
+            gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
         gs_matrix_push();
         gs_matrix_identity();
         while (gs_effect_loop(session->blit_effect, "Draw"))
@@ -1866,6 +1964,10 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         QRectF projected_bounds;
         double opacity = 0.0;
         bool visible = true;
+        bool matte_hidden = false;
+        /* Shutter time and source raster this surface is drawn with. */
+        double time = 0.0;
+        TitleGpuRenderSession::LayerRaster *raster = nullptr;
     };
     struct ScopedOwnedDepthTextures {
         std::vector<gs_texture_t *> textures;
@@ -1880,22 +1982,19 @@ static gs_texture_t *render_gpu_hardware_depth_run(
     std::unordered_map<const Layer *, PreparedDepthSurface> prepared_surfaces;
     std::unordered_set<std::string> depth_mask_visiting;
 
-    /* Resolve all effect and matte graph textures before depth_target begins.
-     * OBS texrenders cannot be nested portably, and both the effect stack and
-     * matte graph use their own offscreen targets. */
-    for (const Layer *layer : layers) {
-        if (!layer)
-            continue;
-        auto *entry_ptr = gpu_session_layer_raster(session, *layer);
-        if (!entry_ptr || !entry_ptr->texture)
-            return nullptr;
-        auto &entry = *entry_ptr;
-        PreparedDepthSurface prepared;
-        prepared.texture = entry.texture;
-        const double resolved_time = gpu_layer_render_time(
-            title, *layer, title_time);
+    /* Resolves one layer's artwork at one time. Effects run offscreen, so this
+     * must not be called while depth_target is active. */
+    auto prepare_surface = [&](const Layer &layer,
+                               TitleGpuRenderSession::LayerRaster &entry,
+                               double time, bool apply_effects,
+                               ScopedOwnedDepthTextures &owned,
+                               PreparedDepthSurface &prepared) -> bool {
+        prepared.time = time;
+        prepared.raster = &entry;
+        prepared.visible = true;
+        const double resolved_time = gpu_layer_render_time(title, layer, time);
         prepared.opacity = std::clamp(
-            gpu_layer_local_opacity(*layer, resolved_time), 0.0, 1.0);
+            gpu_layer_local_opacity(layer, resolved_time), 0.0, 1.0);
 
         /* The raster already includes the conservative padding required by
          * layer-space shadow/glow/blur/outline passes. Project that complete
@@ -1905,44 +2004,63 @@ static gs_texture_t *render_gpu_hardware_depth_run(
          * screen coordinates near the camera plane. Free-transform grids are
          * conservatively retained because their warped perimeter is not a
          * simple rectangle. */
-        const double local_time = std::max(0.0, resolved_time - layer->in_time);
-        const double box_sx = std::max(0.0001, eval_box_width(*layer, local_time)) /
+        const double local_time = std::max(0.0, resolved_time - layer.in_time);
+        const double box_sx = std::max(0.0001, eval_box_width(layer, local_time)) /
             std::max(0.0001, entry.base_box_width);
-        const double box_sy = std::max(0.0001, eval_box_height(*layer, local_time)) /
+        const double box_sy = std::max(0.0001, eval_box_height(layer, local_time)) /
             std::max(0.0001, entry.base_box_height);
         const QRectF padded_local_surface(
             entry.origin.x() * box_sx, entry.origin.y() * box_sy,
             entry.logical_width * box_sx, entry.logical_height * box_sy);
         /* The walls of a solid can be on screen while its front plane is not. */
-        if (!layer_has_free_transform_quad(*layer, local_time) &&
-            !fxm::transform3d::layer_has_extrusion(title, *layer, title_time) &&
+        if (!layer_has_free_transform_quad(layer, local_time) &&
+            !fxm::transform3d::layer_has_extrusion(title, layer, time) &&
             !fxm::transform3d::projected_local_bounds(
-                title, *layer, title_time, padded_local_surface,
+                title, layer, time, padded_local_surface,
                 prepared.projected_bounds, nullptr,
-                gpu_hardware_depth_camera_id(title, *layer, title_time))) {
+                gpu_hardware_depth_camera_id(title, layer, time))) {
             prepared.visible = false;
         }
 
-        if (prepared.visible && !layer->effects.empty()) {
-            gs_texture_t *effected = apply_gpu_layer_effect_stack(
-                session, *layer, resolved_time, entry.texture, entry.width,
-                entry.height, &entry, false, nullptr, false,
-                static_cast<int>(LayerEffectSpace::LayerSpace));
-            if (!effected)
-                return nullptr;
-            const gs_texture_t *cached_effect = entry.effect_cache
-                ? gs_texrender_get_texture(entry.effect_cache) : nullptr;
-            if (effected != entry.texture && effected != cached_effect) {
-                gs_texture_t *snapshot = gs_texture_create(
-                    entry.width, entry.height, GS_BGRA, 1, nullptr, 0);
-                if (!snapshot)
-                    return nullptr;
-                gs_copy_texture(snapshot, effected);
-                owned_depth_textures.textures.push_back(snapshot);
-                effected = snapshot;
+        if (apply_effects) {
+            prepared.texture = entry.texture;
+            if (prepared.visible && !layer.effects.empty()) {
+                gs_texture_t *effected = apply_gpu_layer_effect_stack(
+                    session, layer, resolved_time, entry.texture, entry.width,
+                    entry.height, &entry, false, nullptr, false,
+                    static_cast<int>(LayerEffectSpace::LayerSpace));
+                if (!effected)
+                    return false;
+                const gs_texture_t *cached_effect = entry.effect_cache
+                    ? gs_texrender_get_texture(entry.effect_cache) : nullptr;
+                if (effected != entry.texture && effected != cached_effect) {
+                    gs_texture_t *snapshot = gs_texture_create(
+                        entry.width, entry.height, GS_BGRA, 1, nullptr, 0);
+                    if (!snapshot)
+                        return false;
+                    gs_copy_texture(snapshot, effected);
+                    owned.textures.push_back(snapshot);
+                    effected = snapshot;
+                }
+                prepared.texture = effected;
             }
-            prepared.texture = effected;
         }
+        return true;
+    };
+
+    /* Resolve all effect and matte graph textures before depth_target begins.
+     * OBS texrenders cannot be nested portably, and both the effect stack and
+     * matte graph use their own offscreen targets. */
+    for (const Layer *layer : layers) {
+        if (!layer)
+            continue;
+        auto *entry_ptr = gpu_session_layer_raster(session, *layer);
+        if (!entry_ptr || !entry_ptr->texture)
+            return nullptr;
+        PreparedDepthSurface prepared;
+        if (!prepare_surface(*layer, *entry_ptr, title_time, true,
+                             owned_depth_textures, prepared))
+            return nullptr;
 
         if (layer->mask_mode != MaskMode::None &&
             !layer->mask_source_id.empty()) {
@@ -1962,24 +2080,25 @@ static gs_texture_t *render_gpu_hardware_depth_run(
                     return nullptr;
                 prepared.projected_mask_mode = layer->mask_mode;
             } else if (!mask_mode_is_inverted(layer->mask_mode)) {
-                prepared.visible = false;
+                prepared.matte_hidden = true;
             }
         }
         prepared_surfaces.emplace(layer, prepared);
     }
 
     auto draw_depth_layer = [&](const Layer &layer, bool write_color,
-                                bool *drew_layer = nullptr) -> bool {
+                                bool *drew_layer = nullptr,
+                                bool blend = true) -> bool {
         if (drew_layer)
             *drew_layer = false;
-        auto *entry_ptr = gpu_session_layer_raster(session, layer);
         auto prepared_it = prepared_surfaces.find(&layer);
-        if (!entry_ptr ||
-            prepared_it == prepared_surfaces.end())
+        if (prepared_it == prepared_surfaces.end() ||
+            !prepared_it->second.raster)
             return false;
-        auto &entry = *entry_ptr;
         const PreparedDepthSurface &prepared = prepared_it->second;
-        if (!prepared.visible || prepared.opacity <= 0.000001)
+        auto &entry = *prepared.raster;
+        if (!prepared.visible || prepared.matte_hidden ||
+            prepared.opacity <= 0.000001)
             return true;
 
         /* libobs does not expose a portable depth-write mask. A read-only draw
@@ -1988,15 +2107,15 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         gs_enable_depth_test(true);
         gs_depth_function(layer.depth_test ? GS_LEQUAL : GS_ALWAYS);
         gs_enable_color(write_color, write_color, write_color, write_color);
-        gs_enable_blending(write_color);
-        if (write_color)
+        gs_enable_blending(write_color && blend);
+        if (write_color && blend)
             gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
         const bool drawn = draw_gpu_layer_texture(
             session, &entry, title, layer, prepared.texture,
             entry.origin, entry.width, entry.height,
             entry.logical_width, entry.logical_height,
             entry.image_clip_rect, entry.base_box_width,
-            entry.base_box_height, title_time,
+            entry.base_box_height, prepared.time,
             static_cast<float>(prepared.opacity), true,
             prepared.projected_mask, prepared.projected_mask_mode);
         if (drew_layer)
@@ -2004,7 +2123,32 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         return drawn;
     };
 
+    uint32_t supersample =
+        gpu_depth_supersample_factor(session->width, session->height);
     bool target_active = false;
+    /* Copies the supersampled color 1:1; it must not pass through a
+     * canvas-sized surface or the earlier layers would lose their samples. */
+    auto snapshot_depth_color = [&]() -> gs_texture_t * {
+        gs_texture_t *color = gs_texrender_get_texture(session->depth_target);
+        if (!session->depth_snapshot_target)
+            session->depth_snapshot_target =
+                gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+        if (!color || !session->depth_snapshot_target)
+            return nullptr;
+        gs_texrender_reset(session->depth_snapshot_target);
+        if (!gs_texrender_begin(session->depth_snapshot_target,
+                                session->width * supersample,
+                                session->height * supersample))
+            return nullptr;
+        gs_ortho(0.0f, static_cast<float>(session->width),
+                 0.0f, static_cast<float>(session->height), -100.0f, 100.0f);
+        const bool copied = draw_background(color);
+        gs_enable_blending(true);
+        gs_texrender_end(session->depth_snapshot_target);
+        return copied
+            ? gs_texrender_get_texture(session->depth_snapshot_target)
+            : nullptr;
+    };
     auto end_target = [&]() {
         if (!target_active)
             return;
@@ -2019,9 +2163,22 @@ static gs_texture_t *render_gpu_hardware_depth_run(
 
     auto begin_target = [&](gs_texture_t *pass_background) -> bool {
         gs_texrender_reset(session->depth_target);
-        if (!gs_texrender_begin(session->depth_target, session->width,
-                                session->height))
-            return false;
+        if (!gs_texrender_begin(session->depth_target,
+                                session->width * supersample,
+                                session->height * supersample)) {
+            /* Not enough video memory for the larger surface: step down,
+             * ending without antialiasing. */
+            bool begun = false;
+            while (!begun && supersample > 1) {
+                --supersample;
+                gs_texrender_reset(session->depth_target);
+                begun = gs_texrender_begin(session->depth_target,
+                                           session->width * supersample,
+                                           session->height * supersample);
+            }
+            if (!begun)
+                return false;
+        }
         target_active = true;
 
         struct vec4 clear;
@@ -2036,28 +2193,12 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH | GS_CLEAR_STENCIL,
                  &clear, 1.0f, 0);
         gs_set_cull_mode(GS_NEITHER);
-        if (!draw_background(pass_background)) {
+        if (pass_background && !draw_background(pass_background)) {
             end_target();
             return false;
         }
         return true;
     };
-
-    /* Consecutive camera runs can use depth_target's previous color as input.
-     * Snapshot before resetting so the render target never samples itself. */
-    gs_texrender_t *background_snapshot = nullptr;
-    if (background == gs_texrender_get_texture(session->depth_target)) {
-        background_snapshot = snapshot_texture(background);
-        if (!background_snapshot)
-            return nullptr;
-        background = gs_texrender_get_texture(background_snapshot);
-    }
-
-    bool success = begin_target(background);
-    if (background_snapshot)
-        gs_texrender_destroy(background_snapshot);
-    if (!success)
-        return nullptr;
 
     std::vector<const Layer *> persistent_writers;
     persistent_writers.reserve(layers.size());
@@ -2085,11 +2226,10 @@ static gs_texture_t *render_gpu_hardware_depth_run(
          * temporary Z write. Rebuild only persistent writers, including any
          * explicitly depth-writing transparent planes already rendered. */
         end_target();
-        gs_texture_t *current = gs_texrender_get_texture(session->depth_target);
-        gs_texrender_t *color_snapshot = snapshot_texture(current);
+        gs_texture_t *color_snapshot = snapshot_depth_color();
         if (!color_snapshot)
             return false;
-        bool rebuilt = begin_target(gs_texrender_get_texture(color_snapshot));
+        bool rebuilt = begin_target(color_snapshot);
         if (rebuilt) {
             for (const Layer *persistent : persistent_writers) {
                 if (!persistent || !draw_depth_layer(*persistent, false)) {
@@ -2098,27 +2238,330 @@ static gs_texture_t *render_gpu_hardware_depth_run(
                 }
             }
         }
-        gs_texrender_destroy(color_snapshot);
         return rebuilt;
     };
 
-    for (const Layer *layer : opaque_layers) {
-        if (!draw_layer_with_depth_semantics(layer)) {
-            success = false;
-            break;
-        }
-    }
-    if (success) {
-        for (const Layer *layer : transparent_layers) {
-            if (!draw_layer_with_depth_semantics(layer)) {
-                success = false;
+    /* One complete depth-correct image of the run. The 3D layers accumulate
+     * premultiplied over transparency and are composited onto the canvas-sized
+     * background after the resolve, so pixels they do not touch keep the
+     * background bit for bit. */
+    /* Ambient occlusion of the pose about to be drawn: the layers once more
+     * as view depth at canvas size, then filtered. Null while it is off or
+     * not ready. */
+    auto build_occlusion = [&]() -> gs_texture_t * {
+        if (!TitlePreferences::ambient_occlusion_enabled() ||
+            TitlePreferences::ambient_occlusion_intensity_percent() <= 0 ||
+            layers.empty() || !layers.front())
+            return nullptr;
+        fxm::transform3d::CameraRenderState camera;
+        const double camera_time =
+            gpu_layer_transform_time(title, *layers.front(), title_time);
+        if (!fxm::transform3d::camera_render_state(
+                title, camera_time, camera,
+                fxm::transform3d::resolved_layer_camera_id(
+                    title, *layers.front(), camera_time)))
+            return nullptr;
+        if (!session->occlusion_depth_target)
+            session->occlusion_depth_target =
+                gs_texrender_create(GS_R32F, GS_Z24_S8);
+        if (!session->occlusion_depth_target)
+            return nullptr;
+        gs_texrender_reset(session->occlusion_depth_target);
+        if (!gs_texrender_begin(session->occlusion_depth_target,
+                                session->width, session->height))
+            return nullptr;
+        struct vec4 clear;
+        vec4_zero(&clear);
+        gs_enable_color(true, true, true, true);
+        gs_set_cull_mode(GS_NEITHER);
+        gs_ortho(0.0f, static_cast<float>(session->width),
+                 0.0f, static_cast<float>(session->height), -100.0f, 100.0f);
+        gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH | GS_CLEAR_STENCIL,
+                 &clear, 1.0f, 0);
+        session->depth_output = {1.0f,
+            camera.projection == CameraProjection::Orthographic ? 1.0f : 0.0f,
+            camera.near_clip, camera.far_clip};
+        bool drawn = true;
+        for (const std::vector<const Layer *> *list :
+             {&opaque_layers, &transparent_layers}) {
+            for (const Layer *layer : *list) {
+                if (!layer || !fxm::transform3d::hardware_depth_writer(
+                                  title, *layer, title_time))
+                    continue;
+                if (!(drawn = draw_depth_layer(*layer, true, nullptr, false)))
+                    break;
+            }
+            if (!drawn)
                 break;
+        }
+        session->depth_output = {0.0f, 0.0f, 0.0f, 1.0f};
+        gs_enable_depth_test(false);
+        gs_depth_function(GS_LEQUAL);
+        gs_enable_blending(true);
+        gs_texrender_end(session->occlusion_depth_target);
+        return drawn ? filter_gpu_ambient_occlusion(session, camera) : nullptr;
+    };
+
+    /* The image of the last pass: the supersampled target, or its box
+     * resolve when one bilinear tap cannot cover the samples. */
+    gs_texture_t *pass_color = nullptr;
+    auto resolve_pass = [&]() -> bool {
+        pass_color = gs_texrender_get_texture(session->depth_target);
+        if (supersample <= 2)
+            return pass_color != nullptr;
+        if (!session->depth_downsample_target)
+            session->depth_downsample_target =
+                gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+        gs_eparam_t *image = fxm_effect_param(session->blit_effect, "image");
+        gs_eparam_t *texel = fxm_effect_param(session->blit_effect,
+                                              "sourceTexel");
+        if (!pass_color || !session->depth_downsample_target || !image ||
+            !texel)
+            return false;
+        gs_texrender_reset(session->depth_downsample_target);
+        if (!gs_texrender_begin(session->depth_downsample_target,
+                                session->width, session->height))
+            return false;
+        gs_ortho(0.0f, static_cast<float>(session->width),
+                 0.0f, static_cast<float>(session->height), -100.0f, 100.0f);
+        gs_enable_color(true, true, true, true);
+        gs_enable_depth_test(false);
+        gs_enable_blending(false);
+        gs_set_cull_mode(GS_NEITHER);
+        struct vec2 value;
+        vec2_set(&value,
+            1.0f / static_cast<float>(session->width * supersample),
+            1.0f / static_cast<float>(session->height * supersample));
+        gs_effect_set_texture(image, pass_color);
+        gs_effect_set_vec2(texel, &value);
+        gs_matrix_push();
+        gs_matrix_identity();
+        while (gs_effect_loop(session->blit_effect,
+                              supersample == 3 ? "Box3" : "Box4"))
+            gs_draw_sprite(pass_color, 0, session->width, session->height);
+        gs_matrix_pop();
+        gs_enable_blending(true);
+        gs_texrender_end(session->depth_downsample_target);
+        pass_color = gs_texrender_get_texture(session->depth_downsample_target);
+        return pass_color != nullptr;
+    };
+
+    auto render_pass = [&]() -> bool {
+        gs_texture_t *occlusion = build_occlusion();
+        persistent_writers.clear();
+        if (!begin_target(nullptr))
+            return false;
+        bool ok = true;
+        for (const Layer *layer : opaque_layers) {
+            if (!(ok = draw_layer_with_depth_semantics(layer)))
+                break;
+        }
+        if (ok) {
+            for (const Layer *layer : transparent_layers) {
+                if (!(ok = draw_layer_with_depth_semantics(layer)))
+                    break;
             }
         }
+        gs_eparam_t *image = ok && occlusion
+            ? fxm_effect_param(session->blit_effect, "image") : nullptr;
+        if (image) {
+            /* Darken the colour, keep the coverage. */
+            gs_enable_depth_test(false);
+            gs_set_cull_mode(GS_NEITHER);
+            gs_enable_color(true, true, true, true);
+            gs_enable_blending(true);
+            gs_blend_function_separate(GS_BLEND_ZERO, GS_BLEND_SRCCOLOR,
+                                       GS_BLEND_ZERO, GS_BLEND_ONE);
+            gs_effect_set_texture(image, occlusion);
+            gs_matrix_push();
+            gs_matrix_identity();
+            while (gs_effect_loop(session->blit_effect, "Draw"))
+                gs_draw_sprite(occlusion, 0, session->width, session->height);
+            gs_matrix_pop();
+            gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+        }
+        end_target();
+        return ok && resolve_pass();
+    };
+
+    /* Motion Blur: integrate the shutter by repeating the whole depth pass
+     * with each blurred layer posed at its own shutter time. Occlusion,
+     * intersections, extrusion, lighting, cast shadows and layer styles are
+     * then evaluated per sample exactly as on a static frame. */
+    struct DepthMotion {
+        const Layer *layer = nullptr;
+        GpuLayerMotionPlan plan;
+        PreparedDepthSurface current;
+        TitleGpuRenderSession::LayerRaster temporal;
+    };
+    std::vector<std::unique_ptr<DepthMotion>> motions;
+    int sample_count = 0;
+    float shutter_mix = 0.0f;
+    bool moving_casters = false;
+    const bool has_shadow_maps = std::any_of(
+        session->shadow_map_valid.begin(), session->shadow_map_valid.end(),
+        [](bool valid) { return valid; });
+    for (const Layer *layer : layers) {
+        if (!layer)
+            continue;
+        GpuLayerMotionPlan plan = plan_gpu_layer_motion(
+            title, *layer, title_time, true);
+        if (!plan.active)
+            continue;
+        const double travel = std::max(
+            plan.travel, gpu_extrusion_shutter_travel_pixels(
+                             session, title, *layer, plan.start, plan.end));
+        if (travel < 0.01 && !plan.temporal_source_change &&
+            !gpu_extrusion_changes_during_shutter(*layer, plan.start,
+                                                  plan.end))
+            continue;
+        auto motion = std::make_unique<DepthMotion>();
+        motion->layer = layer;
+        motion->current = prepared_surfaces[layer];
+        sample_count = std::max(
+            sample_count,
+            gpu_depth_motion_sample_count(session, plan, travel));
+        shutter_mix = std::max(shutter_mix, std::clamp(
+            static_cast<float>(plan.motion.effect_opacity), 0.0f, 1.0f));
+        moving_casters = moving_casters ||
+            (has_shadow_maps && layer->material_casts_shadows);
+        motion->plan = std::move(plan);
+        motions.push_back(std::move(motion));
+    }
+    /* Rebuilding the shadow maps per sample is the expensive part of a lit
+     * moving solid; keep live output within budget. */
+    if (moving_casters && title_gpu_render_session_is_realtime_output(session))
+        sample_count = std::min(sample_count, 12);
+
+    gs_texture_t *exposure = nullptr;
+    if (motions.empty()) {
+        if (!render_pass())
+            return nullptr;
+        exposure = pass_color;
+    } else {
+        struct ScopedDepthMotion {
+            TitleGpuRenderSession *session;
+            const Title &title;
+            double title_time;
+            std::vector<std::unique_ptr<DepthMotion>> &motions;
+            bool shadows_moved;
+            ~ScopedDepthMotion()
+            {
+                for (auto &motion : motions)
+                    release_gpu_temporal_raster(session, motion->temporal);
+                session->shadow_pose_times.clear();
+                /* Later passes of this frame expect the displayed pose. */
+                if (shadows_moved)
+                    (void)render_gpu_shadow_maps(session, title, title_time);
+            }
+        } scoped_motion {session, title, title_time, motions, false};
+
+        /* Dozens of weighted samples must add back to the exact static value;
+         * half floats lose enough per addition to band smooth lighting. */
+        if (!session->depth_motion_target)
+            session->depth_motion_target =
+                gs_texrender_create(GS_RGBA32F, GS_ZS_NONE);
+        if (!session->depth_motion_target)
+            session->depth_motion_target =
+                fxm_create_motion_blur_accumulation_target();
+        struct vec4 clear;
+        vec4_zero(&clear);
+        if (!begin_gpu_target(session->depth_motion_target, session->width,
+                              session->height, clear))
+            return nullptr;
+        gs_texrender_end(session->depth_motion_target);
+
+        auto accumulate_pass = [&](float weight) -> bool {
+            return render_pass() && append_gpu_temporal_sample(
+                session, pass_color, weight, session->depth_motion_target);
+        };
+
+        /* A partial Motion Blur mix keeps that share of the exposure on the
+         * displayed frame. */
+        if (shutter_mix < 0.9999f && !accumulate_pass(1.0f - shutter_mix))
+            return nullptr;
+        for (int i = 0; i < sample_count; ++i) {
+            ScopedOwnedDepthTextures sample_textures;
+            const double f = (static_cast<double>(i) + 0.5) /
+                             static_cast<double>(sample_count);
+            session->shadow_pose_times.clear();
+            for (auto &motion : motions) {
+                const Layer &layer = *motion->layer;
+                const GpuLayerMotionPlan &plan = motion->plan;
+                PreparedDepthSurface &prepared = prepared_surfaces[&layer];
+                prepared = motion->current;
+                /* A layer with a weaker mix than the strongest one spends the
+                 * remaining samples on the displayed frame. */
+                const double share = std::clamp(
+                    static_cast<double>(plan.motion.effect_opacity) /
+                        static_cast<double>(shutter_mix), 0.0, 1.0);
+                if (std::floor((i + 1) * share) <= std::floor(i * share))
+                    continue;
+                const double time = plan.start + (plan.end - plan.start) * f;
+                session->shadow_pose_times[&layer] = time;
+                const bool shown =
+                    gpu_layer_chain_visible(title, layer, time) &&
+                    fxm::transform3d::layer_passes_backface_culling(
+                        title, layer, time);
+                TitleGpuRenderSession::LayerRaster *raster =
+                    motion->current.raster;
+                bool empty = false;
+                if (shown && plan.temporal_base_raster) {
+                    std::string error;
+                    const GpuTemporalRaster built = build_gpu_temporal_raster(
+                        session, title, plan.temporal_layer, time,
+                        plan.active_general_blur, motion->temporal, error);
+                    /* On failure the layer stays on its current raster. */
+                    if (built == GpuTemporalRaster::Ready)
+                        raster = &motion->temporal;
+                    empty = built == GpuTemporalRaster::Empty;
+                }
+                if (!shown || empty) {
+                    prepared.visible = false;
+                    continue;
+                }
+                if (!prepare_surface(layer, *raster, time,
+                                     plan.temporal_source_change,
+                                     sample_textures, prepared))
+                    return nullptr;
+            }
+            if (moving_casters) {
+                (void)render_gpu_shadow_maps(session, title, title_time);
+                scoped_motion.shadows_moved = true;
+            }
+            if (!accumulate_pass(shutter_mix /
+                                 static_cast<float>(sample_count)))
+                return nullptr;
+        }
+        exposure = gs_texrender_get_texture(session->depth_motion_target);
     }
 
-    end_target();
-    return success ? gs_texrender_get_texture(session->depth_target) : nullptr;
+    /* Resolve and composite. A following camera run passes the previous
+     * result back in as its background; a reset keeps the pixels of an
+     * unchanged-size texrender, so it is blended onto in place instead of
+     * being sampled while it is the render target. */
+    if (!session->depth_resolve_target)
+        session->depth_resolve_target =
+            gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+    if (!session->depth_resolve_target)
+        return nullptr;
+    const bool background_in_place = background ==
+        gs_texrender_get_texture(session->depth_resolve_target);
+    gs_texrender_reset(session->depth_resolve_target);
+    if (!gs_texrender_begin(session->depth_resolve_target, session->width,
+                            session->height))
+        return nullptr;
+    gs_enable_color(true, true, true, true);
+    gs_set_cull_mode(GS_NEITHER);
+    gs_ortho(0.0f, static_cast<float>(session->width),
+             0.0f, static_cast<float>(session->height), -100.0f, 100.0f);
+    const bool resolved =
+        (background_in_place || draw_background(background)) &&
+        draw_background(exposure, true);
+    gs_enable_blending(true);
+    gs_texrender_end(session->depth_resolve_target);
+    return resolved
+        ? gs_texrender_get_texture(session->depth_resolve_target) : nullptr;
 }
 
 static float point_triangle_distance_squared(const QVector3D &point,
@@ -2319,8 +2762,9 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         bool subdivide_close_point_projection = false;
         /* Set for the walls of a solid; origin and axes are then the layer
          * basis and the mesh is in layer units. */
-        gs_vertbuffer_t *walls = nullptr;
+        GpuExtrusionBuffers walls;
         QVector3D axis_w;
+        float id = 0.0f;
     };
     const bool point_shadow = shadow_light.type == TitleLightType::Point;
     std::vector<ShadowCaster> casters;
@@ -2330,6 +2774,9 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
     std::vector<std::array<QVector3D, 4>> scene_world_quads;
     for (const auto &layer_ptr : title.layers) {
         const Layer *layer = layer_ptr.get();
+        const auto pose = session->shadow_pose_times.find(layer);
+        const double caster_time = pose != session->shadow_pose_times.end()
+            ? pose->second : title_time;
         if (!layer ||
             !fxm::transform3d::layer_supports_3d(*layer) ||
             layer->dimension_mode != LayerDimensionMode::ThreeD ||
@@ -2338,9 +2785,9 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
             layer->type == LayerType::Light ||
             layer->type == LayerType::Empty ||
             layer_type_is_container(layer->type) ||
-            !gpu_layer_chain_visible(title, *layer, title_time) ||
+            !gpu_layer_chain_visible(title, *layer, caster_time) ||
             !fxm::transform3d::layer_passes_backface_culling(
-                title, *layer, title_time))
+                title, *layer, caster_time))
             continue;
         auto *entry_ptr = gpu_session_layer_raster(session, *layer);
         if (!entry_ptr || !entry_ptr->texture)
@@ -2352,7 +2799,7 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
             continue;
         auto &entry = *entry_ptr;
         const double resolved_time = gpu_layer_render_time(
-            title, *layer, title_time);
+            title, *layer, caster_time);
         const double local_time = std::max(0.0, resolved_time - layer->in_time);
         const double opacity = std::clamp(
             gpu_layer_local_opacity(*layer, resolved_time), 0.0, 1.0);
@@ -2370,25 +2817,29 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         const float y1 = y0 + static_cast<float>(sy * entry.logical_height);
         const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(
             title, *layer,
-            gpu_layer_transform_time(title, *layer, title_time));
-        const QVector3D p00 = world.map(QVector3D(x0, y0, 0.0f));
-        const QVector3D p10 = world.map(QVector3D(x1, y0, 0.0f));
-        const QVector3D p01 = world.map(QVector3D(x0, y1, 0.0f));
-        const QVector3D p11 = world.map(QVector3D(x1, y1, 0.0f));
-        scene_world_quads.push_back({p00, p10, p11, p01});
+            gpu_layer_transform_time(title, *layer, caster_time));
         /* An extruded layer casts with its whole volume: front face, back face
          * and walls. */
-        QVector3D back_offset;
         double solid_depth = 0.0;
         const double transform_time =
-            gpu_layer_transform_time(title, *layer, title_time);
+            gpu_layer_transform_time(title, *layer, caster_time);
         if (!layer_has_free_transform_quad(*layer, local_time) &&
             fxm::transform3d::layer_has_extrusion(
                 title, *layer, transform_time) &&
-            (layer->type == LayerType::Shape || entry.solid_text)) {
+            (layer->type == LayerType::Shape || entry.solid_text))
             solid_depth = layer->geometry_extrusion_depth.evaluate(local_time);
-            back_offset = world.mapVector(QVector3D(
-                0.0f, 0.0f, static_cast<float>(solid_depth)));
+        const float front_z = solid_depth > 0.0
+            ? static_cast<float>(fxm::transform3d::layer_extrusion_front_z(
+                  *layer, solid_depth))
+            : 0.0f;
+        const QVector3D p00 = world.map(QVector3D(x0, y0, front_z));
+        const QVector3D p10 = world.map(QVector3D(x1, y0, front_z));
+        const QVector3D p01 = world.map(QVector3D(x0, y1, front_z));
+        const QVector3D p11 = world.map(QVector3D(x1, y1, front_z));
+        scene_world_quads.push_back({p00, p10, p11, p01});
+        const QVector3D back_offset = world.mapVector(QVector3D(
+            0.0f, 0.0f, static_cast<float>(solid_depth)));
+        if (solid_depth > 0.0) {
             const std::array<QVector3D, 4> back {
                 p00 + back_offset, p10 + back_offset,
                 p11 + back_offset, p01 + back_offset};
@@ -2436,6 +2887,7 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
             casters.push_back({layer, &entry, p00, caster_axis_u, caster_axis_v,
                                opacity, text_like_caster,
                                subdivide_close_point_projection});
+            casters.back().id = gpu_shadow_caster_id(title, *layer);
             if (solid_depth > 0.0) {
                 ShadowCaster back_face = casters.back();
                 back_face.origin += back_offset;
@@ -2453,6 +2905,7 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
                     walls.axis_w = world.mapVector(QVector3D(0.0f, 0.0f, 1.0f));
                     walls.opacity = opacity;
                     walls.walls = entry.extrusion_mesh;
+                    walls.id = gpu_shadow_caster_id(title, *layer);
                     casters.push_back(walls);
                 }
             }
@@ -2659,6 +3112,8 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         session->shadow_effect, "meshShadow");
     gs_eparam_t *opacity_param = fxm_effect_param(
         session->shadow_effect, "opacity");
+    gs_eparam_t *caster_id_param = fxm_effect_param(
+        session->shadow_effect, "casterId");
     gs_eparam_t *alpha_cutoff = fxm_effect_param(
         session->shadow_effect, "alphaCutoff");
     gs_eparam_t *conservative_alpha = fxm_effect_param(
@@ -2697,7 +3152,7 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         !shadow_up_param || !shadow_forward_param ||
         !shadow_projection_center_param || !shadow_projection_span_param ||
         !shadow_near_param || !shadow_far_param || !plane_axis_w ||
-        !mesh_shadow_param) {
+        !mesh_shadow_param || !caster_id_param) {
         log_shadow_failure(QStringLiteral("shadow-effect-parameters"));
         return false;
     }
@@ -2721,7 +3176,7 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
                         session->shadow_map_width[shadow_slot],
                         session->shadow_map_height[shadow_slot])) {
                     FXM_LOG_WARNING("Shadows", QStringLiteral(
-                        "stage=target-begin slot=%1 primary=R32F fallback=RGBA16F result=success")
+                        "stage=target-begin slot=%1 primary=RG32F fallback=RGBA16F result=success")
                         .arg(static_cast<qulonglong>(shadow_slot)));
                     return true;
                 }
@@ -2811,6 +3266,7 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
             gs_effect_set_int(mesh_shadow_param, caster.walls ? 1 : 0);
             gs_effect_set_float(opacity_param,
                                 static_cast<float>(caster.opacity));
+            gs_effect_set_float(caster_id_param, caster.id);
             gs_effect_set_int(conservative_alpha,
                               caster.conservative_alpha ? 1 : 0);
             struct vec2 texel_size;
@@ -2820,9 +3276,7 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
             gs_effect_set_vec2(source_texel_size, &texel_size);
             while (gs_effect_loop(session->shadow_effect, "Draw")) {
                 if (caster.walls) {
-                    gs_load_vertexbuffer(caster.walls);
-                    gs_draw(GS_TRIS, 0, 0);
-                    gs_load_vertexbuffer(nullptr);
+                    caster.walls.draw();
                 } else if (caster.subdivide_close_point_projection &&
                     session->close_point_text_shadow_grid) {
                     gs_load_vertexbuffer(

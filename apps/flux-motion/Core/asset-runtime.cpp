@@ -27,6 +27,12 @@ struct RuntimeState {
 std::mutex g_mutex;
 std::unordered_map<std::string, RuntimeState> g_states;
 
+struct Viewers {
+    int shown = 0;
+    int on_air = 0;
+};
+std::unordered_map<std::string, Viewers> g_viewers;
+
 static void hash_combine(std::uint64_t &seed, std::uint64_t value)
 {
     seed ^= value + 0x9e3779b97f4a7c15ULL + (seed << 6U) + (seed >> 2U);
@@ -54,6 +60,7 @@ static std::uint64_t configuration_signature(const Layer &layer)
     hash_combine(result, double_bits(layer.asset_pause_duration));
     hash_combine(result, static_cast<std::uint64_t>(layer.asset_loop_count));
     hash_combine(result, static_cast<std::uint64_t>(layer.asset_loop));
+    hash_combine(result, static_cast<std::uint64_t>(layer.asset_start_on_show));
     hash_combine(result, static_cast<std::uint64_t>(layer.asset_animated));
     return result;
 }
@@ -244,8 +251,32 @@ static double map_loop_mode(const Layer &layer, double elapsed)
     return map_restart_loop_mode(layer, elapsed, loop_start, loop_end);
 }
 
+/* A synchronized instance that starts on show: the intro once, then the
+ * source loop range for as long as it is displayed. */
+static double map_endless_loop(const Layer &layer, double elapsed)
+{
+    const double duration = std::max(0.1, layer.asset_duration);
+    double start = std::clamp(layer.asset_source_loop_start, 0.0, duration);
+    double end = std::clamp(layer.asset_source_loop_end, start, duration);
+    if (end - start <= kEpsilon) {
+        start = 0.0;
+        end = duration;
+    }
+    const double time = std::max(0.0, elapsed);
+    if (time < end)
+        return time;
+    const double length = end - start;
+    if (layer.asset_source_loop_type == 1) {
+        const double phase = positive_mod(time - end, length * 2.0);
+        return phase < length ? end - phase : start + (phase - length);
+    }
+    return start + positive_mod(time - end, length);
+}
+
 static double map_independent_elapsed(const Layer &layer, double elapsed)
 {
+    if (layer.asset_playback_mode != 1)
+        return map_endless_loop(layer, elapsed);
     const double shifted = elapsed + layer.asset_playback_offset;
     switch (std::clamp(layer.asset_source_playback_mode, 0, 2)) {
     case 1:
@@ -315,7 +346,6 @@ bool layer_has_timeline_animation(const Layer &layer)
            layer.material_ambient.is_animated() ||
            layer.material_diffuse.is_animated() ||
            layer.material_specular.is_animated() ||
-           layer.material_shininess.is_animated() ||
            layer.material_metallic.is_animated() ||
            layer.material_roughness.is_animated() ||
            layer.material_reflection_intensity.is_animated() ||
@@ -516,10 +546,22 @@ bool asset_layer_has_timeline_animation(const Title &title,
         });
 }
 
+bool layer_loops(const Layer &layer)
+{
+    return layer.type == LayerType::Asset && layer.asset_animated &&
+           (layer.asset_source_playback_mode == 1 ||
+            (layer.asset_playback_mode == 1 && layer.asset_loop));
+}
+
+bool layer_starts_on_show(const Layer &layer)
+{
+    return layer.asset_start_on_show && layer_loops(layer);
+}
+
 bool layer_uses_independent_playback(const Layer &layer)
 {
     return layer.type == LayerType::Asset && layer.asset_animated &&
-           layer.asset_playback_mode == 1;
+           (layer.asset_playback_mode == 1 || layer_starts_on_show(layer));
 }
 
 bool title_has_independent_playback(const Title &title)
@@ -544,11 +586,53 @@ double resolve_local_time(const std::string &title_id, const Layer &asset_layer,
     if (!asset_layer.asset_animated)
         return std::clamp(synchronized_time, 0.0, duration);
 
-    if (asset_layer.asset_playback_mode != 1)
+    if (!layer_uses_independent_playback(asset_layer))
         return std::clamp(synchronized_time, 0.0, duration);
 
     return map_elapsed_to_local_time(asset_layer,
                                      independent_elapsed(title_id, asset_layer));
+}
+
+void update_presentation(const Title *title, PresentationState &state,
+                         bool shown, bool on_air)
+{
+    const std::string title_id = title ? title->id : std::string();
+    on_air = title && on_air;
+    shown = title && (shown || on_air);
+
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const auto release = [&state](bool shown_ends, bool air_ends) {
+        const auto found = g_viewers.find(state.title_id);
+        if (found == g_viewers.end())
+            return;
+        if (shown_ends)
+            --found->second.shown;
+        if (air_ends)
+            --found->second.on_air;
+        if (found->second.shown <= 0 && found->second.on_air <= 0)
+            g_viewers.erase(found);
+    };
+    if (state.title_id != title_id) {
+        release(state.shown, state.on_air);
+        state = {title_id, false, false};
+    }
+    if (shown == state.shown && on_air == state.on_air)
+        return;
+
+    bool restart = false;
+    release(state.shown && !shown, state.on_air && !on_air);
+    if (shown && !state.shown)
+        restart = g_viewers[title_id].shown++ == 0;
+    if (on_air && !state.on_air)
+        restart = (g_viewers[title_id].on_air++ == 0) || restart;
+    state.shown = shown;
+    state.on_air = on_air;
+    if (!restart || !title)
+        return;
+    for (const auto &layer : title->layers) {
+        if (layer && layer_starts_on_show(*layer))
+            g_states.erase(title_id + "\n" + layer->id);
+    }
 }
 
 void reset_layer(const std::string &title_id, const std::string &layer_id)

@@ -1,10 +1,10 @@
     auto *image_form_widget = new QWidget(image_content);
     image_form_widget->setStyleSheet(QStringLiteral("background:transparent;"));
-    image_form_widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    image_form_widget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     auto *image_form = new QFormLayout(image_form_widget);
     style_form(image_form);
     edit_image_path_ = new QLineEdit(image_form_widget);
-    edit_image_path_->setFixedHeight(20);
+    edit_image_path_->setFixedHeight(24);
     edit_image_path_->setStyleSheet(control_style);
     btn_image_external_binding_ = new QToolButton(image_form_widget);
     btn_image_external_binding_->setIcon(fxm_icon("link-data.svg"));
@@ -23,7 +23,7 @@
     image_path_layout->addWidget(edit_image_path_, 1);
     image_path_layout->addWidget(btn_image_external_binding_);
     btn_clear_image_ = new QToolButton(image_form_widget);
-    btn_clear_image_->setText(QStringLiteral("×"));
+    btn_clear_image_->setIcon(fxm_icon("x.svg"));
     btn_clear_image_->setFixedSize(24, 22);
     btn_clear_image_->setToolTip(QStringLiteral("Clear selected media"));
     btn_clear_image_->setStyleSheet(fxm_transform_panel_button_style(palette()));
@@ -33,7 +33,7 @@
     spn_layer_w_->setToolTip(fxm_tr("OBSTitles.ImageWidthTooltip"));
     spn_layer_h_->setToolTip(fxm_tr("OBSTitles.ImageHeightTooltip"));
     cmb_image_scale_filter_ = new QComboBox(image_form_widget);
-    cmb_image_scale_filter_->setFixedHeight(20);
+    cmb_image_scale_filter_->setFixedHeight(24);
     cmb_image_scale_filter_->setStyleSheet(control_style);
     cmb_image_scale_filter_->addItem(fxm_tr("OBSTitles.ScaleFilterDisable"), (int)ImageScaleFilter::Disable);
     cmb_image_scale_filter_->addItem(fxm_tr("OBSTitles.ScaleFilterBilinear"), (int)ImageScaleFilter::Bilinear);
@@ -41,7 +41,7 @@
     cmb_image_scale_filter_->addItem(fxm_tr("OBSTitles.ScaleFilterLanczos"), (int)ImageScaleFilter::Lanczos);
     cmb_image_scale_filter_->addItem(fxm_tr("OBSTitles.ScaleFilterArea"), (int)ImageScaleFilter::Area);
     cmb_image_box_mode_ = new QComboBox(image_form_widget);
-    cmb_image_box_mode_->setFixedHeight(20);
+    cmb_image_box_mode_->setFixedHeight(24);
     cmb_image_box_mode_->setStyleSheet(control_style);
     cmb_image_box_mode_->addItem(fxm_tr("OBSTitles.ImageBoxFitImageToBox"), (int)ImageBoxMode::FitImageToBox);
     cmb_image_box_mode_->addItem(fxm_tr("OBSTitles.ImageBoxFillHorizontal"), (int)ImageBoxMode::FillHorizontal);
@@ -96,12 +96,12 @@
                                                  });
         field_label->setFixedWidth(16);
         field_label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        field_label->setStyleSheet(QStringLiteral("color:%1;background:transparent;font-size:10px;").arg(subtle_text_name));
+        field_label->setStyleSheet(QStringLiteral("color:%1;background:transparent;font-size:11px;").arg(subtle_text_name));
         field_layout->addWidget(field_label);
         field_layout->addWidget(spin, 1);
         field->setMinimumWidth(0);
         field->setMaximumWidth(QWIDGETSIZE_MAX);
-        field->setFixedHeight(20);
+        field->setFixedHeight(24);
         field->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         return field;
     };
@@ -117,16 +117,19 @@
         make_keyframe_controls(btn_kf_image_box_size_, image_box_),
         0, 3, Qt::AlignRight | Qt::AlignVCenter);
     image_box_size_layout->addLayout(image_box_size_grid);
+    image_box_size_box_->setMinimumWidth(220);
     add_form_row(image_form, QStringLiteral("Box size"), image_box_size_box_);
 
-    image_content_layout->addWidget(image_form_widget, 1, Qt::AlignTop);
+    image_content_layout->addWidget(image_form_widget);
     image_layout->addWidget(image_content);
     FxmCollapsiblePanel *shape_panel = fxm_panel_for_content(rect_box_);
     const int image_index = shape_panel ? vl->indexOf(shape_panel) : -1;
     fxm_add_panel_section(vl, image_box_, fxm_tr("OBSTitles.Image"), nullptr, image_index);
 
-    vl->addStretch();
+    /* All spare height goes below the last section, never into a section. */
+    vl->addStretch(1);
     setWidget(inner);
+    build_inspector_header(vl);
     inner->setVisible(false);
 
     /* ── Connect signals → property_changed ── */
@@ -495,7 +498,6 @@
     install_prop_delete_all(btn_kf_material_ambient_, &Layer::material_ambient);
     install_prop_delete_all(btn_kf_material_diffuse_, &Layer::material_diffuse);
     install_prop_delete_all(btn_kf_material_specular_, &Layer::material_specular);
-    install_prop_delete_all(btn_kf_material_shininess_, &Layer::material_shininess);
     install_prop_delete_all(btn_kf_material_metallic_, &Layer::material_metallic);
     install_prop_delete_all(btn_kf_material_roughness_, &Layer::material_roughness);
     install_prop_delete_all(btn_kf_material_reflection_, &Layer::material_reflection_intensity);
@@ -727,10 +729,94 @@
                 layer_->material_accepts_shadows = value;
                 emit_change();
             });
-    connect(chk_material_reflections_, &QCheckBox::toggled, this,
+    connect(chk_material_self_shadow_, &QCheckBox::toggled, this,
             [this, can_edit, emit_change](bool value) {
                 if (!can_edit()) return;
-                layer_->material_appears_in_reflections = value;
+                layer_->material_self_shadow = value;
+                emit_change();
+            });
+    connect(spn_material_normal_strength_,
+            QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+            [this, can_edit, emit_change](double value) {
+                if (!can_edit()) return;
+                layer_->material_normal_strength = value / 100.0;
+                emit_change();
+            });
+    {
+        struct MapSlot {
+            std::string Layer::*path;
+            AnimatedProperty Layer::*amount;
+            const char *name;
+        };
+        const std::array<MapSlot, 5> slots_ {{
+            {&Layer::material_diffuse_map, &Layer::material_diffuse, "Diffuse"},
+            {&Layer::material_specular_map, &Layer::material_specular, "Specular"},
+            {&Layer::material_metallic_map, &Layer::material_metallic, "Metallic"},
+            {&Layer::material_roughness_map, &Layer::material_roughness, "Roughness"},
+            {&Layer::material_normal_map, nullptr, "Normal"}}};
+        for (std::size_t i = 0; i < slots_.size(); ++i) {
+            const MapSlot slot = slots_[i];
+            QToolButton *button = btn_material_maps_[i];
+            if (!button)
+                continue;
+            connect(button, &QToolButton::clicked, this,
+                    [this, slot, button, can_edit, local_time, emit_change]() {
+                if (!can_edit()) { load_values(); return; }
+                const QString current = QString::fromStdString((*layer_).*slot.path);
+                if (!current.isEmpty()) {
+                    QMenu menu(this);
+                    QAction *choose = menu.addAction(QStringLiteral("Choose another map…"));
+                    QAction *remove = menu.addAction(QStringLiteral("Remove map"));
+                    QAction *picked = menu.exec(button->mapToGlobal(
+                        QPoint(0, button->height())));
+                    if (picked == remove && can_edit()) {
+                        ((*layer_).*slot.path).clear();
+                        load_values();
+                        emit_change();
+                        return;
+                    }
+                    if (picked != choose) { load_values(); return; }
+                }
+                const QString path = QFileDialog::getOpenFileName(
+                    this, QStringLiteral("Choose %1 map").arg(QString::fromLatin1(slot.name)),
+                    current.isEmpty() ? QString() : QFileInfo(current).absolutePath(),
+                    QStringLiteral("Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;All files (*)"));
+                if (path.isEmpty() || !can_edit()) { load_values(); return; }
+                (*layer_).*slot.path = path.toUtf8().toStdString();
+                /* A map multiplies its property: a property at zero would
+                 * hide the new map completely. */
+                const double t = local_time();
+                if (slot.amount && ((*layer_).*slot.amount).evaluate(t) <= 0.0)
+                    set_animated_value((*layer_).*slot.amount, t, 1.0);
+                /* Maps are only visible on layers that accept lights. */
+                layer_->material_accepts_lights = true;
+                load_values();
+                emit_change();
+            });
+        }
+    }
+    connect(seg_material_shade_, &FxmSegmentedControl::selected, this,
+            [this, can_edit, emit_change](int index) {
+                if (!can_edit()) return;
+                layer_->material_shade_type = index;
+                refresh_bevel_profile_controls();
+                emit_change();
+            });
+    connect(chk_geometry_bevel_, &QCheckBox::toggled, this,
+            [this, can_edit, local_time, emit_change](bool value) {
+                if (!can_edit()) return;
+                layer_->geometry_bevel_enabled = value;
+                const double t = local_time();
+                if (value && layer_->geometry_bevel_depth.evaluate(t) <= 0.001)
+                    set_animated_value(layer_->geometry_bevel_depth, t, 10.0);
+                load_values();
+                emit_change();
+            });
+    connect(spn_geometry_facet_angle_,
+            QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+            [this, can_edit, emit_change](double value) {
+                if (!can_edit()) return;
+                layer_->geometry_facet_angle = value;
                 emit_change();
             });
     auto connect_material_property = [this, can_edit, local_time, emit_change](
@@ -746,7 +832,6 @@
     connect_material_property(spn_material_ambient_, &Layer::material_ambient);
     connect_material_property(spn_material_diffuse_, &Layer::material_diffuse);
     connect_material_property(spn_material_specular_, &Layer::material_specular);
-    connect_material_property(spn_material_shininess_, &Layer::material_shininess);
     connect_material_property(spn_material_metallic_, &Layer::material_metallic);
     connect_material_property(spn_material_roughness_, &Layer::material_roughness);
     connect_material_property(spn_material_reflection_,
@@ -819,6 +904,12 @@
     connect_geometry_property(spn_geometry_extrusion_depth_,
                               &Layer::geometry_extrusion_depth,
                               "extrusion-depth");
+    connect(seg_geometry_extrusion_direction_, &FxmSegmentedControl::selected,
+            this, [this, can_edit, emit_change](int index) {
+                if (!can_edit()) return;
+                layer_->geometry_extrusion_direction = index;
+                emit_change();
+            });
     connect_geometry_property(spn_geometry_bevel_depth_,
                               &Layer::geometry_bevel_depth,
                               "bevel-depth");
@@ -842,26 +933,40 @@
             [this, can_edit, emit_change](double value) {
                 if (!can_edit()) return;
                 layer_->geometry_bevel_curvature = value;
-                /* Keep the preset selector honest about the current shape. */
-                int preset = cmb_geometry_bevel_profile_->count() - 1;
-                for (int i = 0; i < cmb_geometry_bevel_profile_->count() - 1; ++i) {
-                    if (std::abs(cmb_geometry_bevel_profile_->itemData(i).toDouble() - value) < 0.5)
-                        preset = i;
-                }
-                const QSignalBlocker block(cmb_geometry_bevel_profile_);
-                cmb_geometry_bevel_profile_->setCurrentIndex(preset);
+                refresh_bevel_profile_controls();
                 emit_change();
             });
-    connect(cmb_geometry_bevel_profile_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this, can_edit, emit_change](int index) {
-                if (!can_edit() || index < 0) return;
-                const double curvature = cmb_geometry_bevel_profile_->itemData(index).toDouble();
-                if (curvature > 100.0) return; /* Custom keeps the current curve. */
-                layer_->geometry_bevel_curvature = curvature;
-                const QSignalBlocker block(spn_geometry_bevel_curvature_);
-                spn_geometry_bevel_curvature_->setValue(curvature);
+    connect(grp_geometry_bevel_profile_, &QButtonGroup::idClicked, this,
+            [this, can_edit, local_time, emit_change](int id) {
+                if (!can_edit()) return;
+                const bool chisel = id == 3;
+                const bool custom = id == 4;
+                layer_->geometry_bevel_chisel = chisel;
+                layer_->geometry_bevel_custom = custom;
+                if (id < 3)
+                    layer_->geometry_bevel_curvature =
+                        id == 0 ? 0.0 : id == 1 ? 100.0 : -100.0;
+                if (custom && layer_->geometry_bevel_curve.empty())
+                    layer_->geometry_bevel_curve = fxm::bevel_curve::straight();
+                const double t = local_time();
+                if ((chisel || custom) &&
+                    layer_->geometry_bevel_depth.evaluate(t) <= 0.001)
+                    set_animated_value(layer_->geometry_bevel_depth, t, 20.0);
+                load_values();
                 emit_change();
             });
+    bevel_curve_editor_->on_changed = [this, can_edit, emit_change]() {
+        if (!can_edit()) return;
+        layer_->geometry_bevel_curve = bevel_curve_editor_->points();
+        layer_->geometry_bevel_sample_straight = bevel_curve_editor_->sample_straight();
+        layer_->geometry_bevel_sample_even = bevel_curve_editor_->sample_even();
+        emit_change();
+    };
+    bevel_curve_editor_->on_drag = [this](bool active) {
+        if (loading_values_) return;
+        numeric_label_dragging_ = active;
+        emit property_changed(true);
+    };
     connect(btn_material_emissive_color_, &QPushButton::clicked, this,
             [this, can_edit, local_time, emit_change]() {
                 if (!can_edit()) return;
@@ -966,11 +1071,16 @@
                 layer_->material_accepts_lights = false;
                 layer_->material_casts_shadows = true;
                 layer_->material_accepts_shadows = true;
-                layer_->material_appears_in_reflections = true;
+                layer_->material_self_shadow = true;
+                layer_->material_diffuse_map.clear();
+                layer_->material_specular_map.clear();
+                layer_->material_metallic_map.clear();
+                layer_->material_roughness_map.clear();
+                layer_->material_normal_map.clear();
+                layer_->material_normal_strength = 1.0;
                 set_animated_value(layer_->material_ambient, t, 0.15);
                 set_animated_value(layer_->material_diffuse, t, 1.0);
                 set_animated_value(layer_->material_specular, t, 0.25);
-                set_animated_value(layer_->material_shininess, t, 32.0);
                 set_animated_value(layer_->material_metallic, t, 0.0);
                 set_animated_value(layer_->material_roughness, t, 0.5);
                 set_animated_value(layer_->material_reflection_intensity, t, 0.0);
@@ -1070,8 +1180,55 @@
                     std::abs(v - eval_box_height(*layer_, local_time())) > 0.01;
                 emit_change();
             });
+    /* A clock's box is not sized from its text, so a wider or taller face
+     * would be cut off. Grow it (never shrink) to hold the current format with
+     * every digit at the widest advance, as the digits keep changing. */
+    auto fit_clock_box = [this, local_time]() {
+        if (!layer_ || layer_->type != LayerType::Clock ||
+            layer_->text_overflow_mode != 0 || layer_->size.is_animated())
+            return;
+        const double t = local_time();
+        const QFontMetricsF metrics(font_for_layer(*layer_, t));
+        qreal widest = 0.0;
+        for (char digit = '0'; digit <= '9'; ++digit)
+            widest = std::max(widest, metrics.horizontalAdvance(QLatin1Char(digit)));
+        double slack = 0.0;
+        const QString shown = display_text_for_style(*layer_);
+        for (const QChar ch : shown) {
+            if (ch.isDigit())
+                slack += std::max<qreal>(0.0, widest - metrics.horizontalAdvance(ch));
+        }
+        const double width = std::ceil(natural_text_width(*layer_, t) + slack);
+        if (width > layer_->rect_width) {
+            layer_->rect_width = static_cast<float>(width);
+            set_animated_x(layer_->size, t, width);
+        }
+        const double height = std::ceil(natural_text_height(*layer_, 0.0, t));
+        if (height > layer_->rect_height) {
+            layer_->rect_height = static_cast<float>(height);
+            set_animated_y(layer_->size, t, height);
+        }
+        if (!layer_->max_text_box_width_overridden)
+            layer_->max_text_box_width =
+                std::max(layer_->max_text_box_width, layer_->rect_width);
+        if (!layer_->max_text_box_height_overridden)
+            layer_->max_text_box_height =
+                std::max(layer_->max_text_box_height, layer_->rect_height);
+        const auto show = [](QDoubleSpinBox *spin, double value) {
+            if (!spin)
+                return;
+            const QSignalBlocker blocker(spin);
+            spin->setValue(value);
+        };
+        show(spn_layer_w_, layer_->rect_width);
+        show(spn_layer_h_, layer_->rect_height);
+        show(spn_transform_size_w_, layer_->rect_width);
+        show(spn_transform_size_h_, layer_->rect_height);
+        show(spn_max_text_box_width_, layer_->max_text_box_width);
+        show(spn_max_text_box_height_, layer_->max_text_box_height);
+    };
     connect(cmb_font_, &QComboBox::currentTextChanged,
-            this, [this, can_edit, emit_change, apply_text_char_format, current_text_char_format](const QString &s){
+            this, [this, can_edit, emit_change, apply_text_char_format, current_text_char_format, fit_clock_box](const QString &s){
                 if (!can_edit()) return;
                 RichTextCharFormat fmt = current_text_char_format();
                 populate_font_style_combo(cmb_font_style_, s, QString::fromStdString(fmt.font_style));
@@ -1082,10 +1239,11 @@
                 fmt.italic = fdb.italic(s, cmb_font_style_->currentText());
                 apply_text_char_format(fmt, RichTextCharFontFamily | RichTextCharFontStyle |
                                        RichTextCharBold | RichTextCharItalic);
+                fit_clock_box();
                 emit_change();
             });
     connect(cmb_font_style_, &QComboBox::currentTextChanged,
-            this, [this, can_edit, emit_change, apply_text_char_format, current_text_char_format](const QString &s){
+            this, [this, can_edit, emit_change, apply_text_char_format, current_text_char_format, fit_clock_box](const QString &s){
                 if (!can_edit()) return;
                 RichTextCharFormat fmt = current_text_char_format();
                 fmt.font_style = s.toStdString();
@@ -1094,16 +1252,18 @@
                 fmt.bold = fdb.bold(family, s);
                 fmt.italic = fdb.italic(family, s);
                 apply_text_char_format(fmt, RichTextCharFontStyle | RichTextCharBold | RichTextCharItalic);
+                fit_clock_box();
                 emit_change();
             });
     connect(spn_size_, QOverload<int>::of(&QSpinBox::valueChanged),
-            this, [this, can_edit, text_edit_active, local_time, emit_change, apply_text_char_format, current_text_char_format](int v){
+            this, [this, can_edit, text_edit_active, local_time, emit_change, apply_text_char_format, current_text_char_format, fit_clock_box](int v){
                 if (!can_edit()) return;
                 if (!text_edit_active())
                     set_animated_value(layer_->font_size_prop, local_time(), v);
                 RichTextCharFormat fmt = current_text_char_format();
                 fmt.font_size = v;
                 apply_text_char_format(fmt, RichTextCharFontSize);
+                fit_clock_box();
                 emit_change();
             });
     connect(chk_bold_, &QToolButton::toggled,
@@ -1149,6 +1309,14 @@
                 RichTextCharFormat fmt = current_text_char_format();
                 fmt.tracking = (float)v;
                 apply_text_char_format(fmt, RichTextCharTracking);
+                emit_change();
+            });
+    connect(spn_word_spacing_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [can_edit, emit_change, apply_text_char_format, current_text_char_format](double v) {
+                if (!can_edit()) return;
+                RichTextCharFormat fmt = current_text_char_format();
+                fmt.word_spacing = (float)v;
+                apply_text_char_format(fmt, RichTextCharWordSpacing);
                 emit_change();
             });
     connect(spn_char_scale_x_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),

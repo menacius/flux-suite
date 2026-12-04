@@ -225,6 +225,8 @@
             this, &TitleEditor::create_text_layer_from_canvas);
     connect(canvas_, &CanvasPreview::image_drawing_started,
             this, &TitleEditor::create_image_layer_from_canvas);
+    connect(canvas_, &CanvasPreview::box_layer_drawn,
+            this, &TitleEditor::create_box_layer_from_canvas);
     connect(canvas_, &CanvasPreview::external_image_layer_requested,
             this, &TitleEditor::create_image_layer_from_external_source);
     connect(canvas_, &CanvasPreview::external_file_import_requested,
@@ -284,6 +286,14 @@
             current_editor_tool_ = EditorTool::ColorPicker;
             reopen_color_tab_after_canvas_pick_ = false;
             if (canvas_) canvas_->set_color_picker_tool_active();
+        });
+        connect(tools_sidebar_, &ToolsSidebar::table_tool_requested, this, [this]() {
+            current_editor_tool_ = EditorTool::Table;
+            if (canvas_) canvas_->set_box_tool_active(LayerType::Group);
+        });
+        connect(tools_sidebar_, &ToolsSidebar::chart_tool_requested, this, [this]() {
+            current_editor_tool_ = EditorTool::Chart;
+            if (canvas_) canvas_->set_box_tool_active(LayerType::Chart);
         });
         connect(tools_sidebar_, &ToolsSidebar::gradient_tool_requested, this, [this]() {
             current_editor_tool_ = EditorTool::Gradient;
@@ -808,7 +818,7 @@ void TitleEditor::update_alignment_toolbar()
 void TitleEditor::build_toolbar()
 {
     constexpr int kEditorToolbarIconSize = 18;
-    constexpr int kEditorToolbarButtonExtent = 30;
+    constexpr int kEditorToolbarButtonExtent = 28;
     toolbar_ = new QToolBar(this);
     toolbar_->setMovable(false);
     toolbar_->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -832,15 +842,14 @@ void TitleEditor::build_toolbar()
     connect(act_go_end_, &QAction::triggered, this, &TitleEditor::go_to_end);
     connect(act_next_kf_, &QAction::triggered, this, &TitleEditor::next_keyframe);
 
-    toolbar_->addSeparator();
     auto *align_target = new QToolButton(toolbar_);
-    align_target->setIcon(obs_icon("alignment-target.svg"));
+    align_target->setIcon(obs_icon("align-to-artboard.svg"));
     align_target->setIconSize(toolbar_->iconSize());
     align_target->setToolButtonStyle(Qt::ToolButtonIconOnly);
     align_target->setToolTip(fxm_tr("OBSTitles.AlignmentTarget"));
     align_target->setAccessibleName(fxm_tr("OBSTitles.AlignmentTarget"));
     align_target->setPopupMode(QToolButton::InstantPopup);
-    align_target->setFixedSize(kEditorToolbarButtonExtent, kEditorToolbarButtonExtent);
+    align_target->setProperty("fxmMenuButton", true);
     auto *align_menu = new QMenu(align_target);
     QAction *target_selection_bounds = align_menu->addAction(fxm_tr("OBSTitles.AlignToSelectionBounds"));
     QAction *target_selection_anchors = align_menu->addAction(fxm_tr("OBSTitles.AlignToSelectionAnchors"));
@@ -877,6 +886,13 @@ void TitleEditor::build_toolbar()
         else if (target == 2)
             tooltip = fxm_tr("OBSTitles.AlignToActionSafeGuides");
         align_target->setToolTip(tooltip);
+        /* The button shows which target is in effect. */
+        align_target->setIcon(obs_icon(
+            target == 0 ? "align-to-selection-bounds.svg"
+            : target == 4 ? "align-to-selection-anchors.svg"
+            : target == 1 ? "align-to-title-safe.svg"
+            : target == 2 ? "align-to-action-safe.svg"
+                          : "align-to-artboard.svg"));
         update_alignment_toolbar();
     };
     connect(target_selection_bounds, &QAction::triggered, this, [update_alignment_target]() { update_alignment_target(0); });
@@ -904,11 +920,11 @@ void TitleEditor::build_toolbar()
     add_align_action("align-bottom.svg", fxm_tr("OBSTitles.AlignBottom"), -1, 2);
 
     auto *distribute_mode = new QToolButton(toolbar_);
-    distribute_mode->setIcon(obs_icon("distribute-mode.svg"));
+    distribute_mode->setIcon(obs_icon("distribute-to-bounds.svg"));
     distribute_mode->setIconSize(toolbar_->iconSize());
     distribute_mode->setToolButtonStyle(Qt::ToolButtonIconOnly);
     distribute_mode->setPopupMode(QToolButton::InstantPopup);
-    distribute_mode->setFixedSize(kEditorToolbarButtonExtent, kEditorToolbarButtonExtent);
+    distribute_mode->setProperty("fxmMenuButton", true);
 
     auto *distribute_menu = new QMenu(distribute_mode);
     auto *distribute_group = new QActionGroup(distribute_menu);
@@ -927,11 +943,13 @@ void TitleEditor::build_toolbar()
     distribute_mode->setAccessibleName(fxm_tr("OBSTitles.DistributeMode"));
     connect(distribute_bounds, &QAction::triggered, this, [this, distribute_mode]() {
         distribute_to_anchors_ = false;
+        distribute_mode->setIcon(obs_icon("distribute-to-bounds.svg"));
         distribute_mode->setToolTip(fxm_tr("OBSTitles.DistributeToBounds"));
         update_alignment_toolbar();
     });
     connect(distribute_anchors, &QAction::triggered, this, [this, distribute_mode]() {
         distribute_to_anchors_ = true;
+        distribute_mode->setIcon(obs_icon("distribute-to-anchors.svg"));
         distribute_mode->setToolTip(fxm_tr("OBSTitles.DistributeToAnchors"));
         update_alignment_toolbar();
     });
@@ -971,7 +989,10 @@ void TitleEditor::build_toolbar()
     rotation_degrees->setSuffix(QStringLiteral("°"));
     rotation_degrees->setToolTip(fxm_tr("OBSTitles.RotateDegreesTooltip"));
     rotation_degrees->setAccessibleName(fxm_tr("OBSTitles.RotateDegrees"));
-    rotation_degrees->setFixedWidth(78);
+    rotation_degrees->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    rotation_degrees->setAlignment(Qt::AlignCenter);
+    rotation_degrees->setFixedWidth(64);
+    rotation_degrees->setFocusPolicy(Qt::ClickFocus);
     toolbar_->addWidget(rotation_degrees);
     auto add_rotate_action = [this, rotation_degrees](const char *icon_name, const QString &text, double direction) {
         QAction *action = toolbar_->addAction(obs_icon(icon_name), text);
@@ -1052,7 +1073,7 @@ void TitleEditor::build_toolbar()
                 on_playhead_changed(layer->in_time + local_time);
         });
     transform_toolbar_reset_ = new QToolButton(transform_toolbar_widget_);
-    transform_toolbar_reset_->setIcon(obs_icon("undo.svg"));
+    transform_toolbar_reset_->setIcon(obs_icon("reset.svg"));
     transform_toolbar_reset_->setAutoRaise(true);
     transform_toolbar_reset_->setToolTip(QStringLiteral("Reset Free Transform"));
     transform_toolbar_layout->addWidget(transform_toolbar_mode_);
@@ -1067,7 +1088,6 @@ void TitleEditor::build_toolbar()
     anchor_toolbar_layout->setSpacing(2);
     auto *anchor_toolbar_label = new QLabel(fxm_tr("OBSTitles.Anchor"),
                                             anchor_toolbar_widget_);
-    anchor_toolbar_label->setStyleSheet(QStringLiteral("font-size:10px;"));
     auto *anchor_grid = new AnchorGridButton(anchor_toolbar_widget_);
     anchor_grid->setFixedSize(kEditorToolbarButtonExtent,
                               kEditorToolbarButtonExtent);

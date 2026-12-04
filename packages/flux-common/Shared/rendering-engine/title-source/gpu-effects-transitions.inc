@@ -23,6 +23,8 @@ static void source_hide(void *priv)
     if (!data)
         return;
     data->shown_on_display.store(false, std::memory_order_release);
+    fxm::asset_runtime::update_presentation(nullptr, data->asset_presentation,
+                                            false, false);
     if (data->audio_runtime) data->audio_runtime->stop(true);
     clear_live_cue_runtime_for_source(data, data->title_id);
     data->cue_timer_row = -1;
@@ -102,6 +104,8 @@ static void source_video_tick(void *priv, float seconds)
         return;
 
     if (data->title_id.empty()) {
+        fxm::asset_runtime::update_presentation(nullptr, data->asset_presentation,
+                                                false, false);
         sync_source_audio_active(data, nullptr, "empty-title-binding");
         return;
     }
@@ -119,6 +123,8 @@ static void source_video_tick(void *priv, float seconds)
     SourceProgramRuntimeCommit program_commit{
         data, authored_title, title, authored_title ? authored_title->cue_revision : 0};
     if (!title) {
+        fxm::asset_runtime::update_presentation(nullptr, data->asset_presentation,
+                                                false, false);
         sync_source_audio_active(data, nullptr, "title-missing");
         clear_live_cue_runtime_for_source(data, data->title_id);
         data->cue_timer_row = -1;
@@ -698,6 +704,14 @@ static void source_video_tick(void *priv, float seconds)
 
     sync_scene_mask_scenes_for_cue(data, title);
 
+    /* Looping assets start when the graphic actually appears: the source is
+     * displayed and its output is not blanked by the cue state. */
+    const bool presented = data->output_visible.load(std::memory_order_acquire);
+    fxm::asset_runtime::update_presentation(
+        title.get(), data->asset_presentation,
+        presented && data->shown_on_display.load(std::memory_order_acquire),
+        presented && obs_source_active(data->source));
+
     if (!data->output_visible.load(std::memory_order_acquire)) {
         data->dirty = false;
         return;
@@ -947,7 +961,24 @@ static void apply_layer_world_transform_gs(const Title &title, const Layer &laye
  *  output share this exact session implementation.
  * ══════════════════════════════════════════════════════════════════ */
 
-static void release_gpu_extrusion_mesh(gs_vertbuffer_t *&mesh,
+/* GPU buffers of the indexed wall and bevel mesh of a solid. */
+struct GpuExtrusionBuffers {
+    gs_vertbuffer_t *vertices = nullptr;
+    gs_indexbuffer_t *indices = nullptr;
+
+    explicit operator bool() const { return vertices && indices; }
+    /* Draws with the active effect pass. */
+    void draw() const
+    {
+        gs_load_vertexbuffer(vertices);
+        gs_load_indexbuffer(indices);
+        gs_draw(GS_TRIS, 0, 0);
+        gs_load_indexbuffer(nullptr);
+        gs_load_vertexbuffer(nullptr);
+    }
+};
+
+static void release_gpu_extrusion_mesh(GpuExtrusionBuffers &mesh,
                                        std::string &key);
 
 static constexpr const char *kGpuFrameBlitEffect = R"(
@@ -968,6 +999,27 @@ float4 PSBlit(VertDataOut v) : TARGET
 {
     return image.Sample(textureSampler, v.uv);
 }
+/* Exact box resolves of a supersampled surface. At 4x, four bilinear taps one
+ * source texel off the centre average the sixteen samples. */
+uniform float2 sourceTexel;
+float4 PSBox3(VertDataOut v) : TARGET
+{
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+            sum += image.Sample(pointSampler,
+                v.uv + float2(float(x), float(y)) * sourceTexel);
+    return sum / 9.0;
+}
+float4 PSBox4(VertDataOut v) : TARGET
+{
+    return 0.25 * (image.Sample(textureSampler, v.uv + float2(-1.0, -1.0) * sourceTexel) +
+        image.Sample(textureSampler, v.uv + float2(1.0, -1.0) * sourceTexel) +
+        image.Sample(textureSampler, v.uv + float2(-1.0, 1.0) * sourceTexel) +
+        image.Sample(textureSampler, v.uv + float2(1.0, 1.0) * sourceTexel));
+}
+technique Box3 { pass { vertex_shader = VSDefault(v); pixel_shader = PSBox3(v); } }
+technique Box4 { pass { vertex_shader = VSDefault(v); pixel_shader = PSBox4(v); } }
 technique Draw
 {
     pass
@@ -1304,9 +1356,22 @@ float4 layer_color(VertDataOut v)
         (weight * transition_alpha(v.uv) * clipAlpha * projected_mask_alpha(v));
 }
 float4 PSLayer(VertDataOut v) : TARGET { return layer_color(v); }
+/* x: write view depth instead of colour; y: orthographic; z, w: near, far. */
+uniform float4 depthOutput;
+float4 view_depth(float4 clipPos)
+{
+    float distanceValue = depthOutput.y > 0.5
+        ? lerp(depthOutput.z, depthOutput.w, saturate(clipPos.z / clipPos.w))
+        : abs(clipPos.w);
+    return float4(distanceValue, 0.0, 0.0, 1.0);
+}
 float4 PSDepthLayer(VertDataOut v) : TARGET
 {
     float4 color = layer_color(v);
+    if (depthOutput.x > 0.5) {
+        clip(color.a - 0.5);
+        return view_depth(v.clipPos);
+    }
     clip(color.a - 0.0039215686);
     return color;
 }
@@ -1354,14 +1419,24 @@ uniform float3 planeAxisU;
 uniform float3 planeAxisV;
 uniform float3 worldNormal;
 uniform float3 cameraWorldPosition;
-uniform float4 materialPrimary;       /* ambient, diffuse, specular, shininess */
+uniform float4 materialPrimary;       /* ambient, diffuse, specular, unused */
 uniform float4 materialPbr;           /* metallic, roughness, reflection, emissive intensity */
 uniform float4 materialEmissive;      /* straight RGBA; alpha scales emission */
 uniform float environmentExposure;
 /* Image-based lighting from an Environment light's equirectangular map. The
  * mapping must match fxm::environment (environment-map.h). */
 uniform texture2d environmentRadiance;
-uniform texture2d environmentIrradiance;
+/* Without material maps this is the irradiance map itself. With maps it is an
+ * atlas of 4x2 square tiles: diffuse, specular, normal, surface (unused,
+ * roughness, metallic) and the irradiance as RGBM. One texture keeps the
+ * effect within the texture units libobs tracks. */
+uniform texture2d materialAtlas;
+uniform float4 materialAtlasInfo;    /* tile size, max LOD, atlas active */
+uniform float4 materialMapFlags;     /* diffuse, specular, roughness, metallic */
+uniform float4 materialMapFlags2;    /* normal, unused, normal strength */
+uniform float4 materialMapTransform; /* raster UV to layer box: offset, scale */
+uniform float selfShadowId;          /* caster ignored by this receiver */
+uniform float4 depthOutput;          /* write view depth; ortho; near; far */
 uniform int environmentMapEnabled;
 uniform float4 environmentMapParams;  /* rotation (turns), max LOD */
 uniform float3 environmentMapTint;    /* colour * intensity * exposure */
@@ -1684,7 +1759,7 @@ void accumulate_light(float4 positionType, float4 directionIntensity,
                       float sourceSize, int falloffMode, float lightVisibility,
                       float3 worldPosition, float3 normal, float3 viewDirection,
                       float3 baseColor, float metallic, float roughness,
-                      float diffuseAmount, float specularAmount, float shininess,
+                      float diffuseAmount, float specularAmount,
                       inout float3 diffuseLight, inout float3 specularLight,
                       inout float3 ambientLight, inout float3 environmentLight)
 {
@@ -1726,9 +1801,12 @@ void accumulate_light(float4 positionType, float4 directionIntensity,
         ? clamp(max(sourceSize, 0.0) / 1000.0, 0.0, 1.0)
         : clamp(max(sourceSize, 0.0) / distanceValue, 0.0, 1.0);
     float rawNDotL = dot(normal, lightDirection);
-    float nDotL = sourceAngular > 0.000001
-        ? smoothstep(-sourceAngular, sourceAngular, rawNDotL)
-        : max(rawNDotL, 0.0);
+    /* Lambert response, rounded only inside the emitter's angular extent. */
+    float nDotL = max(rawNDotL, 0.0);
+    if (sourceAngular > 0.000001 && abs(rawNDotL) < sourceAngular) {
+        float wrapped = rawNDotL + sourceAngular;
+        nDotL = wrapped * wrapped / (4.0 * sourceAngular);
+    }
     if (nDotL <= 0.000001 || attenuation <= 0.000001)
         return;
 
@@ -1736,11 +1814,9 @@ void accumulate_light(float4 positionType, float4 directionIntensity,
         clamp(lightVisibility, 0.0, 1.0);
     diffuseLight += radiance * nDotL * diffuseAmount;
     float3 halfVector = normalize(lightDirection + viewDirection);
-    float authoredPower = max(shininess, 1.0);
     float effectiveRoughness = clamp(roughness + sourceAngular, 0.02, 1.0);
-    float roughPower = lerp(256.0, 2.0,
-                            effectiveRoughness * effectiveRoughness);
-    float specularPower = max(1.0, min(authoredPower, roughPower));
+    /* Matches fxm::material::highlight_power(). */
+    float specularPower = exp2(9.0 - 8.0 * effectiveRoughness);
     float specularLobe = pow(max(dot(normal, halfVector), 0.0), specularPower);
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), baseColor, metallic);
     float fresnel = pow(1.0 - max(dot(viewDirection, halfVector), 0.0), 5.0);
@@ -1748,15 +1824,24 @@ void accumulate_light(float4 positionType, float4 directionIntensity,
     specularLight += radiance * specularLobe * specularAmount * fresnelColor;
 }
 )"
-R"(float sample_shadow_depth(int shadowIndex, float2 uv)
+R"(float2 sample_shadow_texel(int shadowIndex, float2 uv)
 {
     if (shadowIndex == 0)
-        return shadowMap0.SampleLevel(pointSampler, uv, 0.0).r;
+        return shadowMap0.SampleLevel(pointSampler, uv, 0.0).rg;
     if (shadowIndex == 1)
-        return shadowMap1.SampleLevel(pointSampler, uv, 0.0).r;
+        return shadowMap1.SampleLevel(pointSampler, uv, 0.0).rg;
     if (shadowIndex == 2)
-        return shadowMap2.SampleLevel(pointSampler, uv, 0.0).r;
-    return shadowMap3.SampleLevel(pointSampler, uv, 0.0).r;
+        return shadowMap2.SampleLevel(pointSampler, uv, 0.0).rg;
+    return shadowMap3.SampleLevel(pointSampler, uv, 0.0).rg;
+}
+/* The map keeps the nearest caster and its id. A layer without Self Shadow
+ * treats texels it wrote itself as empty. */
+float sample_shadow_depth(int shadowIndex, float2 uv)
+{
+    float2 texel = sample_shadow_texel(shadowIndex, uv);
+    if (selfShadowId > 0.5 && abs(texel.y - selfShadowId) < 0.5)
+        return 1.0;
+    return texel.x;
 }
 float sample_planar_shadow_depth(int shadowIndex, float2 uv)
 {
@@ -2357,11 +2442,43 @@ float light_slot_shadow_visibility(int lightSlot, float3 worldPosition,
         slotShadowTexelSize,
         surfaceNormal);
 }
+/* Mip level of the material atlas for a surface with these map coordinates.
+ * Derivatives must be taken outside flow control. */
+float material_lod(float2 mapUv)
+{
+    float2 dx = ddx(mapUv) * materialAtlasInfo.x;
+    float2 dy = ddy(mapUv) * materialAtlasInfo.x;
+    return 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 0.00000001));
+}
+/* Maps cover the layer box once and repeat outside it. */
+float4 sample_material_tile(int tile, float2 mapUv, float lod)
+{
+    float level = clamp(lod, 0.0, materialAtlasInfo.y);
+    float edge = 0.5 * exp2(ceil(level)) / max(materialAtlasInfo.x, 1.0);
+    float2 wrapped = mapUv - floor(mapUv);
+    if (mapUv.x >= -0.001 && mapUv.x <= 1.001) wrapped.x = mapUv.x;
+    if (mapUv.y >= -0.001 && mapUv.y <= 1.001) wrapped.y = mapUv.y;
+    wrapped = clamp(wrapped, edge, max(edge, 1.0 - edge));
+    float row = floor(float(tile) * 0.25);
+    float2 cell = float2(float(tile) - row * 4.0, row);
+    return materialAtlas.SampleLevel(textureSampler,
+        (cell + wrapped) * float2(0.25, 0.5), level);
+}
+float3 sample_irradiance(float3 direction)
+{
+    float2 uv = environment_uv(direction);
+    if (materialAtlasInfo.z < 0.5)
+        return materialAtlas.SampleLevel(environmentSampler, uv, 0.0).rgb;
+    float4 stored = sample_material_tile(4, uv, 0.0);
+    return stored.rgb * stored.a * 16.0;
+}
 /* shadowPosition and shadowNormal describe the receiver used for shadow
- * lookups; they differ from the shaded point only on extrusion walls. */
+ * lookups; they differ from the shaded point only on extrusion walls.
+ * tangentU and tangentV point along increasing map u and v. */
 float4 light_surface(float4 premultipliedColor, float3 worldPosition,
                      float3 surfaceNormal, float3 shadowPosition,
-                     float3 shadowNormal)
+                     float3 shadowNormal, float2 mapUv, float mapLod,
+                     float3 tangentU, float3 tangentV)
 {
     if (lightingEnabled == 0 || premultipliedColor.a <= 0.000001)
         return premultipliedColor;
@@ -2378,11 +2495,38 @@ float4 light_surface(float4 premultipliedColor, float3 worldPosition,
     float ambientAmount = max(materialPrimary.x, 0.0);
     float diffuseAmount = max(materialPrimary.y, 0.0);
     float specularAmount = max(materialPrimary.z, 0.0);
-    float shininess = max(materialPrimary.w, 1.0);
     float metallic = clamp(materialPbr.x, 0.0, 1.0);
     float roughness = clamp(materialPbr.y, 0.02, 1.0);
     float reflectionAmount = max(materialPbr.z, 0.0);
     float emissiveAmount = max(materialPbr.w, 0.0);
+    float3 specularTint = float3(1.0, 1.0, 1.0);
+    if (materialMapFlags.x > 0.5)
+        baseColor *= sample_material_tile(0, mapUv, mapLod).rgb;
+    if (materialMapFlags.y > 0.5)
+        specularTint = sample_material_tile(1, mapUv, mapLod).rgb;
+    if (materialMapFlags.z > 0.5 || materialMapFlags.w > 0.5) {
+        float3 surface = sample_material_tile(3, mapUv, mapLod).rgb;
+        if (materialMapFlags.z > 0.5)
+            roughness = clamp(roughness * surface.g, 0.02, 1.0);
+        if (materialMapFlags.w > 0.5)
+            metallic *= surface.b;
+    }
+    if (materialMapFlags2.x > 0.5) {
+        float3 bump = sample_material_tile(2, mapUv, mapLod).xyz * 2.0 - 1.0;
+        bump.xy *= materialMapFlags2.z;
+        float3 axisU = tangentU - normal * dot(tangentU, normal);
+        if (dot(axisU, axisU) > 0.000000000001) {
+            axisU = normalize(axisU);
+            float3 axisV = tangentV - normal * dot(tangentV, normal);
+            axisV -= axisU * dot(axisV, axisU);
+            if (dot(axisV, axisV) > 0.000000000001) {
+                axisV = normalize(axisV);
+                /* +Y of the map is up, against increasing v. */
+                normal = normalize(axisU * bump.x - axisV * bump.y +
+                                   normal * max(bump.z, 0.05));
+            }
+        }
+    }
     float3 diffuseLight = float3(0.0, 0.0, 0.0);
     float3 specularLight = float3(0.0, 0.0, 0.0);
     float3 ambientLight = float3(0.0, 0.0, 0.0);
@@ -2404,25 +2548,25 @@ float4 light_surface(float4 premultipliedColor, float3 worldPosition,
         lightColorEnabled0, lightParams0, lightSourceSize0, lightFalloff0,
         shadowVisibility.x, worldPosition, normal,
         viewDirection, baseColor, metallic, roughness, diffuseAmount,
-        specularAmount, shininess, diffuseLight, specularLight, ambientLight,
+        specularAmount, diffuseLight, specularLight, ambientLight,
         environmentLight);
     accumulate_light(lightPositionType1, lightDirectionIntensity1,
         lightColorEnabled1, lightParams1, lightSourceSize1, lightFalloff1,
         shadowVisibility.y, worldPosition, normal,
         viewDirection, baseColor, metallic, roughness, diffuseAmount,
-        specularAmount, shininess, diffuseLight, specularLight, ambientLight,
+        specularAmount, diffuseLight, specularLight, ambientLight,
         environmentLight);
     accumulate_light(lightPositionType2, lightDirectionIntensity2,
         lightColorEnabled2, lightParams2, lightSourceSize2, lightFalloff2,
         shadowVisibility.z, worldPosition, normal,
         viewDirection, baseColor, metallic, roughness, diffuseAmount,
-        specularAmount, shininess, diffuseLight, specularLight, ambientLight,
+        specularAmount, diffuseLight, specularLight, ambientLight,
         environmentLight);
     accumulate_light(lightPositionType3, lightDirectionIntensity3,
         lightColorEnabled3, lightParams3, lightSourceSize3, lightFalloff3,
         shadowVisibility.w, worldPosition, normal,
         viewDirection, baseColor, metallic, roughness, diffuseAmount,
-        specularAmount, shininess, diffuseLight, specularLight, ambientLight,
+        specularAmount, diffuseLight, specularLight, ambientLight,
         environmentLight);
 
     float nDotV = max(dot(normal, viewDirection), 0.0);
@@ -2435,9 +2579,7 @@ float4 light_surface(float4 premultipliedColor, float3 worldPosition,
         /* Diffuse comes from the convolved irradiance map, glossy reflection
          * from a mip chosen by roughness. Both honour the Ambient and
          * Reflection material amounts like the uniform environment does. */
-        float3 irradiance = environmentIrradiance.SampleLevel(
-            environmentSampler, environment_uv(normal), 0.0).rgb *
-            environmentMapTint;
+        float3 irradiance = sample_irradiance(normal) * environmentMapTint;
         float3 reflected = reflect(-viewDirection, normal);
         float3 glossy = environmentRadiance.SampleLevel(
             environmentSampler, environment_uv(reflected),
@@ -2450,30 +2592,43 @@ float4 light_surface(float4 premultipliedColor, float3 worldPosition,
         float3 f0 = lerp(float3(0.16, 0.16, 0.16), baseColor, metallic);
         float3 fresnelReflectance = f0 + (1.0 - f0) * fresnelView;
         environmentContribution += irradiance * baseColor * diffuseAmount *
-            (1.0 - metallic) + glossy * (reflectionAmount + specularAmount) *
+            (1.0 - metallic) + glossy *
+            (reflectionAmount + specularAmount * specularTint) *
             fresnelReflectance;
     }
     float3 litColor = baseColor * (ambientLight * ambientAmount +
-        diffuseLight * (1.0 - metallic)) + specularLight +
+        diffuseLight * (1.0 - metallic)) + specularLight * specularTint +
         environmentContribution + materialEmissive.rgb * emissiveAmount * materialEmissive.a;
     return float4(max(litColor, float3(0.0, 0.0, 0.0)) * alpha, alpha);
 }
 float4 apply_material_lighting(float4 premultipliedColor, float2 uv)
 {
     float3 facePosition = planeOrigin + planeAxisU * uv.x + planeAxisV * uv.y;
+    float2 mapUv = materialMapTransform.xy + uv * materialMapTransform.zw;
     return light_surface(premultipliedColor, facePosition, worldNormal,
-        facePosition, worldNormal);
+        facePosition, worldNormal, mapUv, material_lod(mapUv), planeAxisU,
+        planeAxisV);
 }
-float4 layer_color(VertDataOut v)
+float4 surface_color(VertDataOut v)
 {
     float clipAlpha = 1.0;
     if (imageClipEnabled != 0) {
         float2 logicalPoint = v.uv * imageLogicalSize;
         clipAlpha = rounded_box_alpha(logicalPoint, imageClipRect, imageCornerRadii);
     }
-    float4 color = sample_scaled_image(v.uv) *
+    return sample_scaled_image(v.uv) *
         (weight * transition_alpha(v.uv) * clipAlpha * projected_mask_alpha(v));
-    return apply_material_lighting(color, v.uv);
+}
+float4 layer_color(VertDataOut v)
+{
+    return apply_material_lighting(surface_color(v), v.uv);
+}
+float4 view_depth(float4 clipPos)
+{
+    float distanceValue = depthOutput.y > 0.5
+        ? lerp(depthOutput.z, depthOutput.w, saturate(clipPos.z / clipPos.w))
+        : abs(clipPos.w);
+    return float4(distanceValue, 0.0, 0.0, 1.0);
 }
 float4 PSLayer(VertDataOut v) : TARGET
 {
@@ -2481,6 +2636,11 @@ float4 PSLayer(VertDataOut v) : TARGET
 }
 float4 PSDepthLayer(VertDataOut v) : TARGET
 {
+    if (depthOutput.x > 0.5) {
+        float4 surface = surface_color(v);
+        clip(surface.a - 0.5);
+        return view_depth(v.clipPos);
+    }
     float4 color = layer_color(v);
     if (color.a < 0.0039215686)
         discard;
@@ -2527,8 +2687,11 @@ uniform float3 meshAxisZ;
 uniform float3 meshNormalX;
 uniform float3 meshNormalY;
 uniform float3 meshNormalZ;
+uniform float2 materialBoxSize;
+/* Size of the face raster in layer units. */
+uniform float2 meshRasterSize;
 struct MeshDataIn { float4 pos : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; };
-struct MeshDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; float4 clipPos : TEXCOORD1; float3 worldPosition : TEXCOORD2; float3 surfaceNormal : TEXCOORD3; };
+struct MeshDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; float4 clipPos : TEXCOORD1; float3 worldPosition : TEXCOORD2; float3 surfaceNormal : TEXCOORD3; float2 mapUv : TEXCOORD4; float2 inwardUv : TEXCOORD5; };
 MeshDataOut VSMesh(MeshDataIn v)
 {
     MeshDataOut o;
@@ -2539,6 +2702,16 @@ MeshDataOut VSMesh(MeshDataIn v)
         meshAxisY * v.pos.y + meshAxisZ * v.pos.z;
     o.surfaceNormal = meshNormalX * v.normal.x + meshNormalY * v.normal.y +
         meshNormalZ * v.normal.z;
+    /* Walls unfold the maps outwards from the face, so they do not smear
+     * along the extrusion axis. */
+    float2 outward = v.normal.xy / max(length(v.normal.xy), 0.000001);
+    o.mapUv = materialMapTransform.xy + v.uv * materialMapTransform.zw +
+        outward * (v.pos.z * saturate(1.0 - abs(v.normal.z) * 2.0)) /
+        max(materialBoxSize, float2(0.0001, 0.0001));
+    /* Raster step of one layer unit from the outline into the face. */
+    o.inwardUv = length(v.normal.xy) > 0.001
+        ? -outward / max(meshRasterSize, float2(0.0001, 0.0001))
+        : float2(0.0, 0.0);
     return o;
 }
 float4 PSMesh(MeshDataOut v) : TARGET
@@ -2547,8 +2720,37 @@ float4 PSMesh(MeshDataOut v) : TARGET
     flat.pos = v.pos;
     flat.uv = v.uv;
     flat.clipPos = v.clipPos;
-    float4 color = image.Sample(textureSampler, v.uv) *
+    float mapLod = material_lod(v.mapUv);
+    float3 worldDx = ddx(v.worldPosition);
+    float3 worldDy = ddy(v.worldPosition);
+    float2 mapDx = ddx(v.mapUv);
+    float2 mapDy = ddy(v.mapUv);
+    /* The colour is picked up next to the outline, where antialiasing or a
+     * soft stroke can leave the face partly transparent. A solid must not
+     * inherit that, so the most opaque texel a little further inwards wins.
+     * Authored translucency is the same at every depth and is kept. */
+    float4 texel = image.Sample(textureSampler, v.uv);
+    /* Nothing further inwards can win over an opaque texel. */
+    if (texel.a < 0.98) {
+        float4 nearTexel = image.SampleLevel(textureSampler,
+            v.uv + v.inwardUv * 1.5, 0.0);
+        float4 midTexel = image.SampleLevel(textureSampler,
+            v.uv + v.inwardUv * 3.5, 0.0);
+        float4 farTexel = image.SampleLevel(textureSampler,
+            v.uv + v.inwardUv * 6.0, 0.0);
+        if (nearTexel.a > texel.a + 0.02)
+            texel = nearTexel;
+        if (midTexel.a > texel.a + 0.02)
+            texel = midTexel;
+        if (farTexel.a > texel.a + 0.02)
+            texel = farTexel;
+    }
+    float4 color = texel *
         (weight * transition_alpha(v.uv) * projected_mask_alpha(flat));
+    if (depthOutput.x > 0.5) {
+        clip(color.a - 0.5);
+        return view_depth(v.clipPos);
+    }
     if (color.a < 0.0039215686)
         discard;
     float3 normal = normalize(v.surfaceNormal);
@@ -2561,8 +2763,13 @@ float4 PSMesh(MeshDataOut v) : TARGET
             ? normalize(geometric) : normal;
         if (dot(plane, normal) < 0.0)
             plane = -plane;
+        float handedness = mapDx.x * mapDy.y - mapDy.x * mapDx.y < 0.0
+            ? -1.0 : 1.0;
+        float3 tangentU = (worldDx * mapDy.y - worldDy * mapDx.y) * handedness;
+        float3 tangentV = (worldDy * mapDx.x - worldDx * mapDy.x) * handedness;
         return light_surface(color, v.worldPosition, normal,
-            v.worldPosition + plane * 3.0, plane);
+            v.worldPosition + plane * 3.0, plane, v.mapUv, mapLod, tangentU,
+            tangentV);
     }
     /* Unlit layers still need the walls to read as depth. */
     float facing = abs(dot(normal,
@@ -2614,6 +2821,7 @@ uniform float3 planeAxisV;
 uniform float3 planeAxisW;
 uniform int meshShadow;
 uniform float opacity;
+uniform float casterId;
 uniform float alphaCutoff;
 uniform int conservativeAlpha;
 uniform float2 sourceTexelSize;
@@ -2724,7 +2932,7 @@ float4 PSShadow(VertDataOut v) : TARGET
         ? length(v.worldPosition - pointLightPosition) /
             max(pointShadowFar, 0.0001)
         : v.lightClip.z;
-    return float4(clamp(depth, 0.0, 1.0), 0.0, 0.0, 1.0);
+    return float4(clamp(depth, 0.0, 1.0), casterId, 0.0, 1.0);
 }
 technique Draw { pass { vertex_shader = VSShadow(v); pixel_shader = PSShadow(v); } }
 )";
@@ -3169,7 +3377,7 @@ struct TitleGpuRenderSession {
          * evaluated transform actually changes. */
         gs_vertbuffer_t *transform_grid = nullptr;
         std::string transform_grid_key;
-        gs_vertbuffer_t *extrusion_mesh = nullptr;
+        GpuExtrusionBuffers extrusion_mesh;
         std::string extrusion_mesh_key;
         std::shared_ptr<const SolidTextOutline> solid_text;
         uint32_t width = 0;

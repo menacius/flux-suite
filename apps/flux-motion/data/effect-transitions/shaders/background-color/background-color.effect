@@ -24,6 +24,17 @@ uniform float gradientAngle;
 uniform float2 gradientCenter;
 uniform float2 gradientFocal;
 uniform float gradientScale;
+uniform int gradientStopCount;
+uniform float4 gradientStopColor0;
+uniform float4 gradientStopColor1;
+uniform float4 gradientStopColor2;
+uniform float4 gradientStopColor3;
+uniform float4 gradientStopColor4;
+uniform float4 gradientStopColor5;
+uniform float4 gradientStopColor6;
+uniform float4 gradientStopColor7;
+uniform float4 gradientStopPosA;
+uniform float4 gradientStopPosB;
 uniform float4 strokeColor;
 uniform float strokeWidth;
 uniform float strokeOpacity;
@@ -121,6 +132,57 @@ float gradient_coordinate(float2 local)
     return dot(local - gradientCenter, direction) / scale + 0.5;
 }
 
+float4 gradient_stop_color(float p)
+{
+    if (gradientStartPos == p)
+        return float4(gradientStartColor.rgb, gradientStartColor.a * gradientStartOpacity);
+    if (gradientStopCount > 0 && gradientStopPosA.x == p) return gradientStopColor0;
+    if (gradientStopCount > 1 && gradientStopPosA.y == p) return gradientStopColor1;
+    if (gradientStopCount > 2 && gradientStopPosA.z == p) return gradientStopColor2;
+    if (gradientStopCount > 3 && gradientStopPosA.w == p) return gradientStopColor3;
+    if (gradientStopCount > 4 && gradientStopPosB.x == p) return gradientStopColor4;
+    if (gradientStopCount > 5 && gradientStopPosB.y == p) return gradientStopColor5;
+    if (gradientStopCount > 6 && gradientStopPosB.z == p) return gradientStopColor6;
+    if (gradientStopCount > 7 && gradientStopPosB.w == p) return gradientStopColor7;
+    return float4(gradientEndColor.rgb, gradientEndColor.a * gradientEndOpacity);
+}
+
+/* Ramp with stops between start and end; positions are absolute, as in the
+ * editor and the raster renderer. */
+float4 multi_stop_gradient(float u)
+{
+    float low = -1.0;
+    if (gradientStartPos <= u && gradientStartPos > low) low = gradientStartPos;
+    if (gradientEndPos <= u && gradientEndPos > low) low = gradientEndPos;
+    if (gradientStopCount > 0 && gradientStopPosA.x <= u && gradientStopPosA.x > low) low = gradientStopPosA.x;
+    if (gradientStopCount > 1 && gradientStopPosA.y <= u && gradientStopPosA.y > low) low = gradientStopPosA.y;
+    if (gradientStopCount > 2 && gradientStopPosA.z <= u && gradientStopPosA.z > low) low = gradientStopPosA.z;
+    if (gradientStopCount > 3 && gradientStopPosA.w <= u && gradientStopPosA.w > low) low = gradientStopPosA.w;
+    if (gradientStopCount > 4 && gradientStopPosB.x <= u && gradientStopPosB.x > low) low = gradientStopPosB.x;
+    if (gradientStopCount > 5 && gradientStopPosB.y <= u && gradientStopPosB.y > low) low = gradientStopPosB.y;
+    if (gradientStopCount > 6 && gradientStopPosB.z <= u && gradientStopPosB.z > low) low = gradientStopPosB.z;
+    if (gradientStopCount > 7 && gradientStopPosB.w <= u && gradientStopPosB.w > low) low = gradientStopPosB.w;
+    float high = 2.0;
+    if (gradientStartPos >= u && gradientStartPos < high) high = gradientStartPos;
+    if (gradientEndPos >= u && gradientEndPos < high) high = gradientEndPos;
+    if (gradientStopCount > 0 && gradientStopPosA.x >= u && gradientStopPosA.x < high) high = gradientStopPosA.x;
+    if (gradientStopCount > 1 && gradientStopPosA.y >= u && gradientStopPosA.y < high) high = gradientStopPosA.y;
+    if (gradientStopCount > 2 && gradientStopPosA.z >= u && gradientStopPosA.z < high) high = gradientStopPosA.z;
+    if (gradientStopCount > 3 && gradientStopPosA.w >= u && gradientStopPosA.w < high) high = gradientStopPosA.w;
+    if (gradientStopCount > 4 && gradientStopPosB.x >= u && gradientStopPosB.x < high) high = gradientStopPosB.x;
+    if (gradientStopCount > 5 && gradientStopPosB.y >= u && gradientStopPosB.y < high) high = gradientStopPosB.y;
+    if (gradientStopCount > 6 && gradientStopPosB.z >= u && gradientStopPosB.z < high) high = gradientStopPosB.z;
+    if (gradientStopCount > 7 && gradientStopPosB.w >= u && gradientStopPosB.w < high) high = gradientStopPosB.w;
+    if (low < 0.0)
+        return gradient_stop_color(high);
+    if (high > 1.0)
+        return gradient_stop_color(low);
+    if (high - low < 0.00001)
+        return gradient_stop_color(high);
+    return lerp(gradient_stop_color(low), gradient_stop_color(high),
+                (u - low) / (high - low));
+}
+
 float4 background_fill(float2 p, float2 rect_min, float2 rect_size,
                        float coverage)
 {
@@ -129,6 +191,9 @@ float4 background_fill(float2 p, float2 rect_min, float2 rect_size,
 
     float2 local = (p - rect_min) / max(rect_size, float2(1.0, 1.0));
     float coordinate = gradient_coordinate(local);
+    if (gradientStopCount > 0)
+        return premultiply(multi_stop_gradient(spread_gradient(coordinate)),
+                           opacity * gradientOpacity * coverage);
     float range = max(abs(gradientEndPos - gradientStartPos), 0.0001);
     float t = (coordinate - gradientStartPos) / range;
     if (gradientEndPos < gradientStartPos)

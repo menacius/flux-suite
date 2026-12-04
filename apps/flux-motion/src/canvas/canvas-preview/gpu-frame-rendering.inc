@@ -295,7 +295,8 @@ void CanvasPreview::mouseMoveEvent(QMouseEvent *ev)
         return;
 
     bool hover_x_axis = true;
-    if (guide_hit_test(ev->pos(), hover_x_axis) >= 0) {
+    if (!manipulation_point_at(ev->pos()) &&
+        guide_hit_test(ev->pos(), hover_x_axis) >= 0) {
         setCursor(hover_x_axis ? Qt::SplitHCursor : Qt::SplitVCursor);
         return;
     }
@@ -846,6 +847,13 @@ void CanvasPreview::mouseReleaseEvent(QMouseEvent *ev)
         clear_snap_feedback();
         gpu_overlay_dirty_ = true;
         update(repaint_rect.isEmpty() ? rect() : repaint_rect);
+
+        if (active_tool_ == CanvasTool::Shape && box_layer_type_ != LayerType::Shape) {
+            emit box_layer_drawn(box_layer_type_, final_rect, start_canvas, has_drawn_size);
+            setCursor(Qt::CrossCursor);
+            ev->accept();
+            return;
+        }
 
         if (was_text_tool)
             emit text_drawing_started(final_text_type, start_canvas);

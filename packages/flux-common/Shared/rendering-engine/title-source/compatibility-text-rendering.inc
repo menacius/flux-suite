@@ -148,8 +148,34 @@ struct SolidTextGlyph {
 struct SolidTextOutline {
     std::vector<SolidTextGlyph> glyphs;
     QRectF clip;
-    uint64_t revision = 0;
+    /* Hash of the outline: repainting the same text keeps its wall mesh. */
+    uint64_t content = 0;
 };
+
+static uint64_t solid_text_content(const SolidTextOutline &outline)
+{
+    uint64_t hash = 14695981039346656037ull;
+    auto add = [&hash](double value) {
+        /* Thousandths of a unit, so float noise does not count as a change. */
+        hash ^= static_cast<uint64_t>(std::llround(value * 1000.0));
+        hash *= 1099511628211ull;
+    };
+    add(outline.clip.x());
+    add(outline.clip.y());
+    add(outline.clip.width());
+    add(outline.clip.height());
+    for (const SolidTextGlyph &glyph : outline.glyphs) {
+        add(glyph.stroke_pen);
+        add(glyph.path.elementCount());
+        for (int i = 0; i < glyph.path.elementCount(); ++i) {
+            const QPainterPath::Element element = glyph.path.elementAt(i);
+            add(static_cast<int>(element.type));
+            add(element.x);
+            add(element.y);
+        }
+    }
+    return hash;
+}
 
 /* Set only while render_gpu_layer_base_raster() paints an extruded layer. */
 static thread_local SolidTextOutline *t_solid_text_outline = nullptr;

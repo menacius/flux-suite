@@ -115,6 +115,9 @@ std::vector<std::shared_ptr<Layer>> TitleEditor::clone_layers_for_insert(const s
                    (!title_ || !title_->find_layer(clone->transform_parent_id))) {
             clone->transform_parent_id.clear();
         }
+        remap_layout_pin_targets(clone->layout, cloned_ids_by_original,
+            [this](const std::string &id) { return title_ && title_->find_layer(id); });
+        clone->layout.has_resolved_position = false;
 
         auto mask_clone = cloned_ids_by_original.find(clone->mask_source_id);
         if (mask_clone != cloned_ids_by_original.end()) {
@@ -1130,6 +1133,8 @@ void TitleEditor::restore_undo_snapshot(int index)
     text_property_transaction_active_ = false;
     text_property_transaction_layer_id_.clear();
     restore_title_authoring_snapshot(*title_, *snapshot);
+    reconcile_new_table_children(true);
+    if (project_panel_) project_panel_->updateTitleType(*title_);
     undo_index_ = index;
     if (!sel_layer_id_.empty() && !title_->find_layer(sel_layer_id_))
         sel_layer_id_.clear();
@@ -1679,6 +1684,8 @@ void TitleEditor::insert_asset_layer(const std::string &asset_id,
         const auto transform_it = id_map.find(source->transform_parent_id);
         clone->transform_parent_id = transform_it != id_map.end()
             ? transform_it->second : std::string();
+        remap_layout_pin_targets(clone->layout, id_map,
+            [](const std::string &) { return false; });
         const auto mask_it = id_map.find(source->mask_source_id);
         if (mask_it != id_map.end()) {
             clone->mask_source_id = mask_it->second;
@@ -1807,6 +1814,10 @@ void TitleEditor::open_asset_overrides_dialog(
     auto *loop = new FxmSwitch(fxm_tr("OBSTitles.AssetLoop"), &dialog);
     loop->setChecked(asset_layer->asset_loop);
     form->addRow(QString(), loop);
+    auto *start_on_show = new FxmSwitch(fxm_tr("OBSTitles.AssetStartOnShow"), &dialog);
+    start_on_show->setChecked(asset_layer->asset_start_on_show);
+    start_on_show->setToolTip(fxm_tr("OBSTitles.AssetStartOnShowTooltip"));
+    form->addRow(QString(), start_on_show);
     layout->addLayout(form);
 
     auto set_form_field_visible = [form](QWidget *field, bool visible) {
@@ -1825,11 +1836,17 @@ void TitleEditor::open_asset_overrides_dialog(
         set_form_field_visible(loop_count,
             independent && asset_layer->asset_source_playback_mode == 1);
         set_form_field_visible(loop, independent);
+        set_form_field_visible(start_on_show, has_animation &&
+            (asset_layer->asset_source_playback_mode == 1 ||
+             (independent && loop->isChecked())));
     };
     connect(playback, QOverload<int>::of(&QComboBox::currentIndexChanged),
             &dialog, [refresh_playback_controls](int) {
                 refresh_playback_controls();
             });
+    connect(loop, &QCheckBox::toggled, &dialog, [refresh_playback_controls](bool) {
+        refresh_playback_controls();
+    });
     refresh_playback_controls();
 
     auto *overrides_label = new QLabel(fxm_tr("OBSTitles.AssetExposedOverrides"), &dialog);
@@ -1863,7 +1880,7 @@ void TitleEditor::open_asset_overrides_dialog(
             row_layout->setContentsMargins(0, 0, 0, 0);
             auto *edit = new QLineEdit(QString::fromStdString(child->image_path), row);
             auto *browse = new QToolButton(row);
-            browse->setText(QStringLiteral("…"));
+            browse->setIcon(fxm_icon("folder-open.svg"));
             connect(browse, &QToolButton::clicked, &dialog, [edit, &dialog]() {
                 const QString path = QFileDialog::getOpenFileName(
                     &dialog, fxm_tr("OBSTitles.SelectImage"), edit->text(),
@@ -1904,6 +1921,7 @@ void TitleEditor::open_asset_overrides_dialog(
     asset_layer->asset_pause_duration = pause_duration->value();
     asset_layer->asset_loop_count = loop_count->value();
     asset_layer->asset_loop = loop->isChecked();
+    asset_layer->asset_start_on_show = start_on_show->isChecked();
     fxm::asset_runtime::reset_layer(title_->id, asset_layer->id);
     for (const auto &apply : apply_overrides)
         apply();

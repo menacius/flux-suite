@@ -559,16 +559,16 @@ void TitleDock::populate_exposed_text()
                     "QPlainTextEdit{border:2px solid #f0a000;}"
                     "QWidget[externalDataBound=\"true\"]{border:2px solid #f0a000;}"));
             }
-            widget->setContextMenuPolicy(Qt::CustomContextMenu);
-            connect(widget, &QWidget::customContextMenuRequested, this,
-                    [this, title, row, col, layer, authored_value, widget](const QPoint &point) {
+            QPointer<TitleDock> dock(this);
+            auto build_binding_menu =
+                [this, dock, title, row, col, layer](QMenu &menu)
+                    -> std::function<void(QAction *)> {
                 const std::string row_id = live_text_row_id(*title, row);
                 const LiveTextCueCellState state =
                     live_text_cue_cell_state(*title, row_id, layer->id);
                 const auto *current = live_text_external_binding_for_cell(
                     *title, row_id, layer->id);
 
-                QMenu menu(widget);
                 QAction *edit_action = nullptr;
                 QAction *remove_action = nullptr;
                 QAction *detach_action = nullptr;
@@ -589,8 +589,19 @@ void TitleDock::populate_exposed_text()
                             QStringLiteral("Restore table-managed value"));
                 }
 
-                QAction *chosen = menu.exec(widget->mapToGlobal(point));
-                if (!chosen) return;
+                return [this, dock, title, row, col, layer, edit_action,
+                        remove_action, detach_action, restore_action](QAction *chosen) {
+                if (!dock || !chosen || row < 0 ||
+                    row >= static_cast<int>(title->live_text_rows.size()) ||
+                    col < 0 || col >= static_cast<int>(title->live_text_rows[row].size()))
+                    return;
+                // Read now: an in-progress edit is committed before this runs.
+                const std::string authored_value = title->live_text_rows[row][col];
+                const std::string row_id = live_text_row_id(*title, row);
+                const LiveTextCueCellState state =
+                    live_text_cue_cell_state(*title, row_id, layer->id);
+                const auto *current = live_text_external_binding_for_cell(
+                    *title, row_id, layer->id);
                 if (chosen == detach_action) {
                     const std::string live_value = effective_live_text_cue_value(
                         *title, row, *layer, authored_value);
@@ -653,6 +664,21 @@ void TitleDock::populate_exposed_text()
                 TitleDataStore::instance().save();
                 TitleDataStore::instance().notify_change();
                 populate_exposed_text();
+                };
+            };
+            if (auto *edit = dynamic_cast<LiveTextCueField *>(widget)) {
+                /* The text field owns its context menu (variables); the binding
+                 * actions are appended to it. */
+                edit->extend_context_menu = build_binding_menu;
+                return;
+            }
+            widget->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(widget, &QWidget::customContextMenuRequested, this,
+                    [build_binding_menu, widget](const QPoint &point) {
+                QMenu menu(widget);
+                const auto handle = build_binding_menu(menu);
+                if (QAction *chosen = menu.exec(widget->mapToGlobal(point)))
+                    handle(chosen);
             });
         };
 
@@ -728,6 +754,9 @@ void TitleDock::populate_exposed_text()
                     edit->setStyleSheet(QStringLiteral("QPlainTextEdit{padding:3px;}"));
                     edit->editing_finished = [this, title, row, col](const QString &text) {
                         commit_live_text_cell_edit(title, row, col, text);
+                    };
+                    edit->variables_changed = [this]() {
+                        apply_title_variables_change(false);
                     };
                     if (live_text_cue_cell_state(
                             *title, live_text_row_id(*title, row), exposed[col]->id) !=
@@ -1375,126 +1404,51 @@ void TitleDock::on_map_external_table()
 
 
 /* ══════════════════════════════════════════════════════════════════
- *  Title variables ({!NAME!}) - shared table, persisted across sessions
+ *  Title variables ({!NAME!}) - per scene collection and global
  * ══════════════════════════════════════════════════════════════════ */
-static constexpr const char *kTitleVariablesKey = "titleVariables";
-
 void TitleDock::load_title_variables()
 {
-    QSettings settings(QStringLiteral("FluxMotion"), QStringLiteral("Dock"));
-    settings.beginGroup(QString::fromUtf8(kDockSettingsGroup));
-    const QByteArray json = settings.value(QString::fromUtf8(kTitleVariablesKey)).toString().toUtf8();
-    settings.endGroup();
-    if (json.isEmpty())
-        return;
-    QJsonParseError error;
-    const QJsonDocument document = QJsonDocument::fromJson(json, &error);
-    if (error.error != QJsonParseError::NoError || !document.isArray())
-        return;
-    std::vector<fxm::variables::Variable> variables;
-    for (const QJsonValue &entry : document.array()) {
-        const QJsonObject object = entry.toObject();
-        variables.push_back({object.value(QStringLiteral("name")).toString().toStdString(),
-                             object.value(QStringLiteral("value")).toString().toStdString()});
-    }
-    fxm::variables::Store::instance().set_all(variables);
+    fxm::variables::load_from_settings();
 }
 
 void TitleDock::save_title_variables() const
 {
-    QJsonArray array;
-    for (const auto &variable : fxm::variables::Store::instance().all()) {
-        QJsonObject object;
-        object.insert(QStringLiteral("name"), QString::fromStdString(variable.name));
-        object.insert(QStringLiteral("value"), QString::fromStdString(variable.value));
-        array.append(object);
-    }
-    QSettings settings(QStringLiteral("FluxMotion"), QStringLiteral("Dock"));
-    settings.beginGroup(QString::fromUtf8(kDockSettingsGroup));
-    settings.setValue(QString::fromUtf8(kTitleVariablesKey),
-                      QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact)));
-    settings.endGroup();
+    QString error;
+    if (fxm::variables::save(&error))
+        return;
+    FXM_LOG_WARNING("TitleStore", QStringLiteral("Could not save variables: %1").arg(error));
+    if (status_lbl_)
+        status_lbl_->setText(QStringLiteral("Could not save variables: %1").arg(error));
 }
 
 void TitleDock::on_edit_variables()
 {
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("Variables"));
-    dialog.resize(520, 360);
-    auto *layout = new QVBoxLayout(&dialog);
+    const QString collection_file = fxm::variables::collection_file();
+    QString collection_name;
+    if (const auto *provider = fxm::host_context_provider())
+        collection_name = QString::fromStdString(provider->project_scope_name());
 
-    auto *hint = new QLabel(
-        QStringLiteral("Use a variable in any Live Text Cue as {!NAME!}. You can mix several "
-                       "variables and plain text, e.g. {!NAME1!} & {!NAME2!}. The same variable "
-                       "can also be selected as the matching rule of an Auto Text Style rule."),
-        &dialog);
-    hint->setWordWrap(true);
-    layout->addWidget(hint);
-
-    auto *table = new QTableWidget(0, 2, &dialog);
-    table->setHorizontalHeaderLabels({QStringLiteral("Name"), QStringLiteral("Value")});
-    table->horizontalHeader()->setStretchLastSection(true);
-    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
-    table->setColumnWidth(0, 160);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    layout->addWidget(table, 1);
-
-    auto add_row = [table](const QString &name, const QString &value) {
-        const int row = table->rowCount();
-        table->insertRow(row);
-        table->setItem(row, 0, new QTableWidgetItem(name));
-        table->setItem(row, 1, new QTableWidgetItem(value));
-        return row;
-    };
-    for (const auto &variable : fxm::variables::Store::instance().all())
-        add_row(QString::fromStdString(variable.name), QString::fromStdString(variable.value));
-
-    auto *buttons_row = new QHBoxLayout();
-    auto *add_button = new QPushButton(QStringLiteral("Add"), &dialog);
-    auto *remove_button = new QPushButton(QStringLiteral("Remove"), &dialog);
-    buttons_row->addWidget(add_button);
-    buttons_row->addWidget(remove_button);
-    buttons_row->addStretch(1);
-    layout->addLayout(buttons_row);
-    connect(add_button, &QPushButton::clicked, &dialog, [table, add_row]() {
-        const int row = add_row(QString(), QString());
-        table->setCurrentCell(row, 0);
-        table->editItem(table->item(row, 0));
-    });
-    connect(remove_button, &QPushButton::clicked, &dialog, [table]() {
-        const int row = table->currentRow();
-        if (row >= 0)
-            table->removeRow(row);
-    });
-
-    auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    layout->addWidget(box);
-    connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-
+    VariablesDialog dialog(fxm::variables::Store::instance().all(), collection_name,
+                           [](const char *file_name) { return obs_icon(file_name); }, this);
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    std::vector<fxm::variables::Variable> variables;
-    QStringList rejected;
-    for (int row = 0; row < table->rowCount(); ++row) {
-        const QString name = table->item(row, 0) ? table->item(row, 0)->text().trimmed() : QString();
-        const QString value = table->item(row, 1) ? table->item(row, 1)->text() : QString();
-        if (name.isEmpty() && value.isEmpty())
-            continue;
-        if (!fxm::variables::valid_name(name.toStdString()))
-            rejected << name;
-        variables.push_back({name.toStdString(), value.toStdString()});
-    }
-    if (!rejected.isEmpty()) {
+    /* A remote control tool can switch collections behind a modal dialog. */
+    if (collection_file != fxm::variables::collection_file()) {
         QMessageBox::warning(
             this, QStringLiteral("Variables"),
-            QStringLiteral("These names were skipped because they are empty or contain ! { } or "
-                           "line breaks: %1").arg(rejected.join(QStringLiteral(", "))));
+            QStringLiteral("The scene collection changed while the window was open, so "
+                           "nothing was saved."));
+        return;
     }
-    if (!fxm::variables::Store::instance().set_all(variables))
+    if (!fxm::variables::Store::instance().set_all(dialog.variables()))
         return;
 
+    apply_title_variables_change(true);
+}
+
+void TitleDock::apply_title_variables_change(bool rebuild_table)
+{
     save_title_variables();
     /* Cue rows that reference a variable change what they render. Rebuild the
      * cue cache for every title that has rows; the active cue is not re-cued,
@@ -1504,14 +1458,18 @@ void TitleDock::on_edit_variables()
             CacheManager::instance().refreshLiveCueStructureAsync(title);
     }
     TitleDataStore::instance().touch_runtime_change();
-    populate_exposed_text();
+    if (rebuild_table) {
+        populate_exposed_text();
+        return;
+    }
+    /* Called from inside a cue field that is still being edited ("New
+     * Variable..."): rebuilding the table would destroy that field. Only
+     * re-resolve the at-rest view of the other fields. */
+    if (text_table_) {
+        // LiveTextCueField has no Q_OBJECT, so filter plain-text edits by cast.
+        for (auto *edit : text_table_->findChildren<QPlainTextEdit *>()) {
+            if (auto *field = dynamic_cast<LiveTextCueField *>(edit))
+                field->refresh_variable_values();
+        }
+    }
 }
-
-
-std::shared_ptr<Title> TitleDock::create_template_title(const std::string &name,
-                                                         int template_id)
-{
-    auto title = TitleDataStore::instance().create_title(name);
-    title->layers.clear();
-    title->bg_color = 0x00000000;
-    title->duration = 7.0;

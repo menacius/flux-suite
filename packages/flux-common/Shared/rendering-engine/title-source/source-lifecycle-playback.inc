@@ -508,6 +508,9 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
     destroy_target(session->frame_a);
     destroy_target(session->frame_b);
     destroy_target(session->depth_target);
+    destroy_target(session->depth_resolve_target);
+    destroy_target(session->depth_snapshot_target);
+    destroy_target(session->depth_motion_target);
     for (gs_texrender_t *&shadow_target : session->shadow_targets)
         destroy_target(shadow_target);
     if (session->close_point_text_shadow_grid)
@@ -577,6 +580,16 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
     if (session->environment_map.irradiance)
         gs_texture_destroy(session->environment_map.irradiance);
     session->environment_map = {};
+    release_gpu_material_atlases(session);
+    if (session->occlusion_effect)
+        gs_effect_destroy(session->occlusion_effect);
+    for (gs_texrender_t *target : {session->occlusion_depth_target,
+                                   session->occlusion_target,
+                                   session->occlusion_blur_target,
+                                   session->depth_downsample_target}) {
+        if (target)
+            gs_texrender_destroy(target);
+    }
     if (session->shadowed_extrusion_effect)
         gs_effect_destroy(session->shadowed_extrusion_effect);
     if (session->extrusion_effect)

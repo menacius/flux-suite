@@ -138,14 +138,15 @@ VertDataOut VSDefault(VertDataIn v)
     return o;
 }
 
+/* Spread modes follow the layer model: 1 = reflect, 2 = repeat. */
 float spreadValue(float value, int mode)
 {
-    if (mode == 1)
-        return value - floor(value);
-    if (mode == 2) {
-        float repeated = value - floor(value * 0.5) * 2.0;
-        return repeated <= 1.0 ? repeated : 2.0 - repeated;
+    if (mode == 1) {
+        float mirrored = value - floor(value * 0.5) * 2.0;
+        return mirrored <= 1.0 ? mirrored : 2.0 - mirrored;
     }
+    if (mode == 2)
+        return value - floor(value);
     return clamp(value, 0.0, 1.0);
 }
 
@@ -161,13 +162,24 @@ float gradientPosition(float2 samplePoint, int type, int spreadMode,
     float angle = angleDegrees * 0.017453292519943295;
     float value = 0.0;
     if (type == 1) {
-        float radius = max(size.x, size.y) * 0.5 * safeScale;
-        float focalDistance = length(center - focal);
-        float effectiveRadius = max(1.0, radius - min(focalDistance, radius * 0.95));
-        value = length(samplePoint - focal) / effectiveRadius;
+        /* Two-circle radial gradient from the focal point to the outer
+         * circle, the same geometry as QRadialGradient and cairo. */
+        float radius = max(1.0, max(size.x, size.y) * 0.5 * safeScale);
+        float2 axis = center - focal;
+        float axisLength = length(axis);
+        if (axisLength > radius * 0.99) {
+            axis *= radius * 0.99 / axisLength;
+            focal = center - axis;
+        }
+        float2 delta = samplePoint - focal;
+        float a = radius * radius - dot(axis, axis);
+        float b = dot(delta, axis);
+        value = (sqrt(max(0.0, b * b + a * dot(delta, delta))) - b) / a;
     } else if (type == 2) {
+        /* QConicalGradient(center, -angle): wraps once around, no spread. */
         float a = atan2(samplePoint.y - center.y, samplePoint.x - center.x);
-        value = (-a - angle) / 6.283185307179586 + 0.5;
+        float turns = (angle - a) / 6.283185307179586;
+        return turns - floor(turns);
     } else {
         float lengthValue = max(1.0, length(size) * 0.5 * safeScale);
         float2 direction = float2(cos(angle), sin(angle));
@@ -1033,11 +1045,20 @@ static std::array<uint8_t, kGradientLutWidth * 4> gradient_lut_pixels(
         const auto mix = [mix_value](float a, float b) {
             return a + (b - a) * mix_value;
         };
+        /* Interpolate colour premultiplied, as QPainter and cairo do, so a
+         * fade to a transparent stop does not pick up that stop's hue. The
+         * table itself stays straight alpha. */
+        const float alpha = mix(left.alpha, right.alpha);
+        const auto color = [&](float a, float b) {
+            return alpha > 0.000001f
+                ? mix(a * left.alpha, b * right.alpha) / alpha
+                : mix(a, b);
+        };
         const size_t offset = static_cast<size_t>(x) * 4;
-        pixels[offset + 0] = channel(mix(left.blue, right.blue));
-        pixels[offset + 1] = channel(mix(left.green, right.green));
-        pixels[offset + 2] = channel(mix(left.red, right.red));
-        pixels[offset + 3] = channel(mix(left.alpha, right.alpha));
+        pixels[offset + 0] = channel(color(left.blue, right.blue));
+        pixels[offset + 1] = channel(color(left.green, right.green));
+        pixels[offset + 2] = channel(color(left.red, right.red));
+        pixels[offset + 3] = channel(alpha);
     }
     return pixels;
 }

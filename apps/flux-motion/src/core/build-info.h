@@ -1,18 +1,9 @@
 #pragma once
 
-#ifndef PLUGIN_VERSION
-#define PLUGIN_VERSION "0.8.30-alpha"
-#endif
+/* Version values come from the VERSION.txt of the component being built (the
+ * Editor or the OBS plugin) through the generated flux-version.h. */
+#include "flux-version.h"
 
-#ifndef FXM_VERSION_LABEL
-#define FXM_VERSION_LABEL "2026 - v0.8.30-alpha"
-#endif
-
-// Manually assigned delivery identifier. Increment this once per delivered
-// package, never per local compile.
-#ifndef FXM_DEVELOPMENT_VERSION
-#define FXM_DEVELOPMENT_VERSION "431"
-#endif
 #define FXM_DEVELOPMENT_DISPLAY "Development Version " FXM_DEVELOPMENT_VERSION
 #define FXM_BUILD_DISPLAY FXM_VERSION_LABEL
 #define FXM_FULL_VERSION_DISPLAY FXM_VERSION_LABEL

@@ -29,7 +29,8 @@ enum RichTextCharFormatMask : uint32_t {
     RichTextCharOpenTypeFeatures = 1u << 17,
     RichTextCharLanguage = 1u << 18,
     RichTextCharStroke = 1u << 19,
-    RichTextCharAll = (1u << 20) - 1u,
+    RichTextCharWordSpacing = 1u << 20,
+    RichTextCharAll = (1u << 21) - 1u,
 };
 
 enum RichTextParagraphFormatMask : uint32_t {
@@ -101,6 +102,7 @@ struct RichTextCharFormat {
     int kerning_mode = 0;
     float manual_kerning = 0.0f;
     float tracking = 0.0f;
+    float word_spacing = 0.0f; /* Extra width of inter-word spaces, px. */
     float scale_x = 1.0f;
     float scale_y = 1.0f;
     float baseline_shift = 0.0f;

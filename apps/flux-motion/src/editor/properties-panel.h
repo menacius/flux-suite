@@ -1,6 +1,8 @@
 #pragma once
 
 #include "title-data.h"
+#include "fxm-material-preview.h"
+#include "fxm-bevel-curve-editor.h"
 #include "title-rich-text.h"
 
 #include <QWidget>
@@ -56,6 +58,14 @@ class QTextEdit;
 class TimecodeSpinBox;
 
 class AutoStylePreviewWidget;
+class LayoutPropertiesWidget;
+class FxmInspectorHeader;
+class FxmMediaPreview;
+
+class QAction;
+class FxmSegmentedControl;
+namespace fxm::ui { class PaintSwatchButton; }
+class FxmSubsection;
 
 class PropertiesPanel : public QScrollArea {
     Q_OBJECT
@@ -70,6 +80,9 @@ public:
     void set_title(std::shared_ptr<Title> t);
     void set_active_text_edit_layer(const std::string &layer_id);
     void set_text_style_editor_mode(bool enabled);
+    /* Development Version 435: the layout solver changed sizes/positions of
+     * the current layer; reload the affected inspector values. */
+    void refresh_layout_driven_values();
 
 public slots:
     void apply_anchor_preset(int index);
@@ -99,6 +112,12 @@ signals:
     void color_library_add_requested(const QColor &color);
     void asset_overrides_requested(const std::string &layer_id);
     void keyframe_navigation_requested(double timeline_time);
+    void layout_structure_action_requested(const QString &action,
+                                           const std::string &layer_id);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     void build_text_section(QWidget *w, QFormLayout *fl);
@@ -106,6 +125,9 @@ private:
     void build_transform_section(QWidget *w, QFormLayout *fl);
     void build_text_animator_section(QWidget *parent, QVBoxLayout *panel_layout);
     void refresh_text_animator_controls();
+    void load_text_animator_details();
+    void set_text_animator_enabled(const std::string &animator_id, bool enabled);
+    void set_text_animator_item_enabled(const std::string &item_id, bool enabled);
     void rebuild_text_animator_item_editor();
     TextAnimator *selected_text_animator();
     TextAnimatorProperty *selected_text_animator_property();
@@ -203,34 +225,40 @@ private:
     TimecodeSpinBox *spn_asset_pause_duration_ = nullptr;
     QSpinBox        *spn_asset_loop_count_ = nullptr;
     QCheckBox       *chk_asset_loop_ = nullptr;
+    QCheckBox       *chk_asset_start_on_show_ = nullptr;
     QPushButton     *btn_asset_overrides_ = nullptr;
 
     QGroupBox       *text_box_     = nullptr;
     QGroupBox       *text_animators_box_ = nullptr;
     QListWidget     *lst_text_animators_ = nullptr;
-    QTreeWidget     *tree_text_animator_items_ = nullptr;
+    QWidget         *text_animator_detail_ = nullptr;
+    QLabel          *lbl_text_animators_empty_ = nullptr;
+    FxmSubsection   *sec_text_animator_properties_ = nullptr;
+    FxmSubsection   *sec_text_animator_selectors_ = nullptr;
+    FxmSubsection   *sec_text_animator_item_ = nullptr;
+    QListWidget     *lst_text_animator_properties_ = nullptr;
+    QListWidget     *lst_text_animator_selectors_ = nullptr;
+    QLabel          *lbl_text_animator_properties_empty_ = nullptr;
+    QLabel          *lbl_text_animator_selectors_empty_ = nullptr;
+    std::string      text_animator_item_id_;
     QLineEdit       *edt_text_animator_name_ = nullptr;
-    QCheckBox       *chk_text_animator_enabled_ = nullptr;
-    QCheckBox       *chk_text_animator_expanded_ = nullptr;
     QCheckBox       *chk_text_animator_transform_as_unit_ = nullptr;
-    QComboBox       *cmb_text_animator_blend_ = nullptr;
+    FxmSegmentedControl *seg_text_animator_blend_ = nullptr;
     QComboBox       *cmb_text_animator_granularity_ = nullptr;
     QComboBox       *cmb_text_animator_change_behaviour_ = nullptr;
     QPushButton     *btn_text_animator_add_ = nullptr;
-    QPushButton     *btn_text_animator_duplicate_ = nullptr;
-    QPushButton     *btn_text_animator_delete_ = nullptr;
-    QPushButton     *btn_text_animator_up_ = nullptr;
-    QPushButton     *btn_text_animator_down_ = nullptr;
-    QPushButton     *btn_text_animator_add_property_ = nullptr;
-    QPushButton     *btn_text_animator_add_selector_ = nullptr;
-    QPushButton     *btn_text_animator_delete_item_ = nullptr;
-    QPushButton     *btn_text_animator_item_up_ = nullptr;
-    QPushButton     *btn_text_animator_item_down_ = nullptr;
-    QPushButton     *btn_text_animator_apply_preset_ = nullptr;
-    QPushButton     *btn_text_animator_save_preset_ = nullptr;
+    QToolButton     *btn_text_animator_duplicate_ = nullptr;
+    QToolButton     *btn_text_animator_delete_ = nullptr;
+    QToolButton     *btn_text_animator_up_ = nullptr;
+    QToolButton     *btn_text_animator_down_ = nullptr;
+    QToolButton     *btn_text_animator_add_property_ = nullptr;
+    QToolButton     *btn_text_animator_add_selector_ = nullptr;
+    QToolButton     *btn_text_animator_delete_item_ = nullptr;
+    QToolButton     *btn_text_animator_item_up_ = nullptr;
+    QToolButton     *btn_text_animator_item_down_ = nullptr;
+    QToolButton     *btn_text_animator_save_preset_ = nullptr;
     QWidget         *text_animator_item_editor_host_ = nullptr;
     QWidget         *text_animator_item_editor_ = nullptr;
-    QGroupBox       *type_options_box_ = nullptr;
     QGroupBox       *chart_box_ = nullptr;
     QGroupBox       *chart_data_box_ = nullptr;
     QGroupBox       *chart_axes_box_ = nullptr;
@@ -239,6 +267,11 @@ private:
     QGroupBox       *chart_animation_box_ = nullptr;
     QComboBox       *cmb_chart_type_ = nullptr;
     QComboBox       *cmb_chart_orientation_ = nullptr;
+    /* The visible pickers; the combos above stay the value they drive. */
+    FxmSegmentedControl *seg_chart_type_ = nullptr;
+    FxmSegmentedControl *seg_chart_orientation_ = nullptr;
+    QCheckBox       *chk_chart_smooth_ = nullptr;
+    QToolButton     *btn_chart_edit_data_ = nullptr;
     QComboBox       *cmb_chart_data_mode_ = nullptr;
     QComboBox       *cmb_chart_source_ = nullptr;
     QToolButton     *btn_chart_data_settings_ = nullptr;
@@ -281,7 +314,7 @@ private:
     QPushButton     *btn_chart_axis_color_ = nullptr;
     QPushButton     *btn_chart_label_color_ = nullptr;
     QComboBox       *cmb_chart_fill_style_ = nullptr;
-    QPushButton     *btn_chart_gradient_ = nullptr;
+    fxm::ui::PaintSwatchButton *btn_chart_gradient_ = nullptr;
     QSpinBox        *spn_chart_precision_ = nullptr;
     QDoubleSpinBox  *spn_chart_transition_ = nullptr;
     QDoubleSpinBox  *spn_chart_animation_ = nullptr;
@@ -326,6 +359,7 @@ private:
     QDoubleSpinBox  *spn_kerning_value_ = nullptr;
     QDoubleSpinBox  *spn_text_leading_ = nullptr;
     QDoubleSpinBox  *spn_char_tracking_ = nullptr;
+    QDoubleSpinBox  *spn_word_spacing_ = nullptr;
     QDoubleSpinBox  *spn_char_scale_x_ = nullptr;
     QDoubleSpinBox  *spn_char_scale_y_ = nullptr;
     QDoubleSpinBox  *spn_baseline_shift_ = nullptr;
@@ -384,7 +418,14 @@ private:
     QTextEdit       *txt_auto_rules_demo_ = nullptr;
     QLabel          *lbl_auto_rules_demo_status_ = nullptr;
     QPushButton     *btn_auto_rules_edit_ = nullptr;
-    QPushButton     *btn_auto_rules_clear_ = nullptr;
+    QAction         *act_auto_rules_clear_ = nullptr;
+    QToolButton     *btn_auto_panel_add_ = nullptr;
+    QToolButton     *btn_auto_panel_duplicate_ = nullptr;
+    QToolButton     *btn_auto_panel_delete_ = nullptr;
+    QToolButton     *btn_auto_panel_up_ = nullptr;
+    QToolButton     *btn_auto_panel_down_ = nullptr;
+    QWidget         *auto_rules_panel_actions_ = nullptr;
+    QLabel          *lbl_auto_rules_panel_empty_ = nullptr;
     QComboBox       *cmb_auto_rule_style_ = nullptr;
     QLineEdit       *edt_auto_rule_name_ = nullptr;
     QCheckBox       *chk_auto_rule_enabled_ = nullptr;
@@ -424,9 +465,9 @@ private:
     QCheckBox       *chk_auto_rule_include_start_marker_ = nullptr;
     QCheckBox       *chk_auto_rule_include_end_marker_ = nullptr;
     QPushButton     *btn_auto_learn_formatting_ = nullptr;
-    QPushButton     *btn_auto_rules_load_ = nullptr;
-    QPushButton     *btn_auto_rules_save_ = nullptr;
-    QPushButton     *btn_auto_rules_save_as_ = nullptr;
+    QAction         *act_auto_rules_load_ = nullptr;
+    QAction         *act_auto_rules_save_ = nullptr;
+    QAction         *act_auto_rules_save_as_ = nullptr;
     QLabel          *lbl_auto_rules_status_ = nullptr;
     QGroupBox       *auto_rule_editor_box_ = nullptr;
     QWidget         *auto_rule_advanced_widget_ = nullptr;
@@ -522,7 +563,10 @@ private:
     QDoubleSpinBox  *spn_background_gradient_focal_y_ = nullptr;
 
     /* Image controls */
-    QLabel          *lbl_image_preview_ = nullptr;
+    FxmMediaPreview *media_preview_ = nullptr;
+    FxmMediaPreview *preview_light_environment_ = nullptr;
+    std::string      media_poster_id_;
+    void refresh_media_preview(const QString &path);
     QLineEdit       *edit_image_path_ = nullptr;
     QToolButton     *btn_image_external_binding_ = nullptr;
     QPushButton     *btn_pick_image_ = nullptr;
@@ -599,11 +643,13 @@ private:
     QCheckBox       *chk_material_accepts_lights_ = nullptr;
     QCheckBox       *chk_material_casts_shadows_ = nullptr;
     QCheckBox       *chk_material_accepts_shadows_ = nullptr;
-    QCheckBox       *chk_material_reflections_ = nullptr;
+    QCheckBox       *chk_material_self_shadow_ = nullptr;
+    /* Diffuse, Specular, Shininess, Metallic, Roughness, Normal. */
+    std::array<QToolButton *, 5> btn_material_maps_ {};
+    QDoubleSpinBox  *spn_material_normal_strength_ = nullptr;
     QDoubleSpinBox  *spn_material_ambient_ = nullptr;
     QDoubleSpinBox  *spn_material_diffuse_ = nullptr;
     QDoubleSpinBox  *spn_material_specular_ = nullptr;
-    QDoubleSpinBox  *spn_material_shininess_ = nullptr;
     QDoubleSpinBox  *spn_material_metallic_ = nullptr;
     QDoubleSpinBox  *spn_material_roughness_ = nullptr;
     QDoubleSpinBox  *spn_material_reflection_ = nullptr;
@@ -612,7 +658,6 @@ private:
     QPushButton     *btn_kf_material_ambient_ = nullptr;
     QPushButton     *btn_kf_material_diffuse_ = nullptr;
     QPushButton     *btn_kf_material_specular_ = nullptr;
-    QPushButton     *btn_kf_material_shininess_ = nullptr;
     QPushButton     *btn_kf_material_metallic_ = nullptr;
     QPushButton     *btn_kf_material_roughness_ = nullptr;
     QPushButton     *btn_kf_material_reflection_ = nullptr;
@@ -622,17 +667,38 @@ private:
     QWidget         *appearance_emissive_intensity_label_ = nullptr;
     QCheckBox       *chk_geometry_extrusion_ = nullptr;
     QDoubleSpinBox  *spn_geometry_extrusion_depth_ = nullptr;
+    fxm::ui::MaterialPreview *material_preview_ = nullptr;
+    void refresh_material_preview();
+    /* Disables the material controls that have no effect right now. */
+    void refresh_material_controls();
+    FxmSegmentedControl *seg_geometry_extrusion_direction_ = nullptr;
     QDoubleSpinBox  *spn_geometry_bevel_depth_ = nullptr;
     QSpinBox        *spn_geometry_bevel_segments_ = nullptr;
     QSpinBox        *spn_geometry_extrusion_segments_ = nullptr;
     QCheckBox       *chk_geometry_bevel_front_ = nullptr;
     QCheckBox       *chk_geometry_bevel_back_ = nullptr;
-    QComboBox       *cmb_geometry_bevel_profile_ = nullptr;
+    QButtonGroup    *grp_geometry_bevel_profile_ = nullptr;
+    fxm::ui::BevelCurveEditor *bevel_curve_editor_ = nullptr;
+    QFormLayout     *geometry_form_ = nullptr;
+    /* Checks the profile button and shows the controls of the layer's bevel. */
+    void refresh_bevel_profile_controls();
     QDoubleSpinBox  *spn_geometry_bevel_curvature_ = nullptr;
     QDoubleSpinBox  *spn_geometry_bevel_width_ = nullptr;
+    QCheckBox       *chk_geometry_bevel_ = nullptr;
+    QWidget         *geometry_bevel_depth_row_ = nullptr;
+    QWidget         *geometry_bevel_profile_row_ = nullptr;
+    FxmSegmentedControl *seg_material_shade_ = nullptr;
+    QFormLayout     *material_form_ = nullptr;
+    QDoubleSpinBox  *spn_geometry_facet_angle_ = nullptr;
     QPushButton     *btn_kf_geometry_extrusion_depth_ = nullptr;
     QPushButton     *btn_kf_geometry_bevel_depth_ = nullptr;
     QWidget         *transform_box_ = nullptr;
+    LayoutPropertiesWidget *layout_props_ = nullptr;
+    /* Sticky search/category toolbar above the inspector sections. */
+    FxmInspectorHeader *inspector_header_ = nullptr;
+    void build_inspector_header(QVBoxLayout *sections);
+    void update_inspector_header();
+    void place_inspector_header();
     QGridLayout      *transform_grid_ = nullptr;
     QWidget         *transform_scale_label_ = nullptr;
     QWidget         *transform_scale_field_x_ = nullptr;
@@ -656,10 +722,11 @@ private:
     QWidget         *shape_size_field_w_ = nullptr;
     QWidget         *shape_size_field_h_ = nullptr;
     QWidget         *appearance_box_ = nullptr;
-    QPushButton     *btn_appearance_fill_color_ = nullptr;
-    QPushButton     *btn_appearance_stroke_color_ = nullptr;
+    fxm::ui::PaintSwatchButton *btn_appearance_fill_color_ = nullptr;
+    fxm::ui::PaintSwatchButton *btn_appearance_stroke_color_ = nullptr;
     QLabel          *btn_appearance_stroke_label_ = nullptr;
     QDoubleSpinBox  *spn_appearance_stroke_width_ = nullptr;
+    QToolButton     *btn_appearance_stroke_options_ = nullptr;
     QDoubleSpinBox  *spn_appearance_opacity_ = nullptr;
     QPushButton     *btn_kf_appearance_fill_ = nullptr;
     QPushButton     *btn_kf_appearance_stroke_ = nullptr;

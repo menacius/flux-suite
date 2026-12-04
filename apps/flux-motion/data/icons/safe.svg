@@ -1,4 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Font Awesome Free 6 - safe; License: CC BY 4.0, https://fontawesome.com/license/free -->
-  <path fill="currentColor" d="M64 64h384v384H64V64zm48 48v288h288V112H112zm48 64h192v160H160V176z"/>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class="icon icon-tabler icons-tabler-outline icon-tabler-viewfinder"
+>
+  <!-- Tabler Icons: viewfinder (MIT), via npm @tabler/icons 3.35.0 -->
+  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+  <path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" />
+  <path d="M12 3l0 4" />
+  <path d="M12 21l0 -3" />
+  <path d="M3 12l4 0" />
+  <path d="M21 12l-3 0" />
+  <path d="M12 12l0 .01" />
 </svg>

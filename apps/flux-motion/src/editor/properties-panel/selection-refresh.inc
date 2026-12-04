@@ -1,15 +1,10 @@
-                label->setVisible(show_exposed_options);
         }
         if (chk_exposed_single_value_) {
-            chk_exposed_single_value_->setVisible(show_exposed_options);
+            set_form_row_visible(chk_exposed_single_value_, show_exposed_options);
             chk_exposed_single_value_->setEnabled(show_exposed_options);
-            if (auto *label = live_form->labelForField(chk_exposed_single_value_))
-                label->setVisible(show_exposed_options);
         }
         if (cmb_video_playback_) {
-            cmb_video_playback_->setVisible(show_video_live_playback);
-            if (auto *label = live_form->labelForField(cmb_video_playback_))
-                label->setVisible(show_video_live_playback);
+            set_form_row_visible(cmb_video_playback_, show_video_live_playback);
         }
     
     if (chk_expose_fill_) {
@@ -31,9 +26,7 @@
         chk_exposed_stroke_single_value_->setChecked(layer_->exposed_stroke_single_value);
     }
     if (chk_ignore_persistence_) {
-            chk_ignore_persistence_->setVisible(show_ignore_persistence);
-            if (auto *label = live_form->labelForField(chk_ignore_persistence_))
-                label->setVisible(show_ignore_persistence);
+            set_form_row_visible(chk_ignore_persistence_, show_ignore_persistence);
         }
         if (live_edit_box_)
             live_edit_box_->setVisible(!is_fixed_canvas_layer &&
@@ -271,16 +264,34 @@
         chk_material_casts_shadows_->setChecked(layer_->material_casts_shadows);
     if (chk_material_accepts_shadows_)
         chk_material_accepts_shadows_->setChecked(layer_->material_accepts_shadows);
-    if (chk_material_reflections_)
-        chk_material_reflections_->setChecked(layer_->material_appears_in_reflections);
+    if (chk_material_self_shadow_)
+        chk_material_self_shadow_->setChecked(layer_->material_self_shadow);
+    if (spn_material_normal_strength_)
+        spn_material_normal_strength_->setValue(layer_->material_normal_strength * 100.0);
+    {
+        const std::array<std::pair<const char *, const std::string *>, 5> maps {{
+            {"Diffuse", &layer_->material_diffuse_map},
+            {"Specular", &layer_->material_specular_map},
+            {"Metallic", &layer_->material_metallic_map},
+            {"Roughness", &layer_->material_roughness_map},
+            {"Normal", &layer_->material_normal_map}}};
+        for (std::size_t i = 0; i < maps.size(); ++i) {
+            QToolButton *button = btn_material_maps_[i];
+            if (!button)
+                continue;
+            const QString path = QString::fromStdString(*maps[i].second);
+            button->setChecked(!path.isEmpty());
+            button->setToolTip(path.isEmpty()
+                ? QStringLiteral("Add %1 map").arg(QString::fromLatin1(maps[i].first))
+                : QStringLiteral("%1 map: %2").arg(QString::fromLatin1(maps[i].first), path));
+        }
+    }
     if (spn_material_ambient_)
         spn_material_ambient_->setValue(layer_->material_ambient.evaluate(lt));
     if (spn_material_diffuse_)
         spn_material_diffuse_->setValue(layer_->material_diffuse.evaluate(lt));
     if (spn_material_specular_)
         spn_material_specular_->setValue(layer_->material_specular.evaluate(lt));
-    if (spn_material_shininess_)
-        spn_material_shininess_->setValue(layer_->material_shininess.evaluate(lt));
     if (spn_material_metallic_)
         spn_material_metallic_->setValue(layer_->material_metallic.evaluate(lt));
     if (spn_material_roughness_)
@@ -299,6 +310,8 @@
         if (auto *panel = fxm_panel_for_content(material_options_box_))
             panel->setVisible(material_supported);
     }
+    if (material_supported)
+        refresh_material_preview();
     if (layer_->type == LayerType::Light && light_options_box_) {
         TitleLight &light = layer_->light;
         chk_light_enabled_->setChecked(light.enabled);
@@ -351,6 +364,8 @@
         set_form_row_visible(spn_light_cone_feather_, spot);
         set_form_row_visible(row_light_target_, targeted);
         const bool environment = light.type == TitleLightType::Environment;
+        preview_light_environment_->setImageFile(
+            QString::fromStdString(light.environment_path));
         edt_light_environment_path_->setText(
             QString::fromStdString(light.environment_path));
         edt_light_environment_path_->setToolTip(
@@ -403,6 +418,9 @@
     }
     if (chk_geometry_extrusion_) chk_geometry_extrusion_->setChecked(layer_->geometry_extrusion_enabled);
     if (spn_geometry_extrusion_depth_) spn_geometry_extrusion_depth_->setValue(layer_->geometry_extrusion_depth.evaluate(lt));
+    if (seg_geometry_extrusion_direction_)
+        seg_geometry_extrusion_direction_->setCurrentIndex(
+            layer_->geometry_extrusion_direction);
     if (spn_geometry_bevel_depth_) spn_geometry_bevel_depth_->setValue(layer_->geometry_bevel_depth.evaluate(lt));
     if (spn_geometry_bevel_segments_) spn_geometry_bevel_segments_->setValue(layer_->geometry_bevel_segments);
     if (spn_geometry_extrusion_segments_) spn_geometry_extrusion_segments_->setValue(layer_->geometry_extrusion_segments);
@@ -410,16 +428,12 @@
     if (chk_geometry_bevel_back_) chk_geometry_bevel_back_->setChecked(layer_->geometry_bevel_back);
     if (spn_geometry_bevel_width_) spn_geometry_bevel_width_->setValue(layer_->geometry_bevel_width_percent);
     if (spn_geometry_bevel_curvature_) spn_geometry_bevel_curvature_->setValue(layer_->geometry_bevel_curvature);
-    if (cmb_geometry_bevel_profile_) {
-        int preset = cmb_geometry_bevel_profile_->count() - 1; /* Custom */
-        for (int i = 0; i < cmb_geometry_bevel_profile_->count() - 1; ++i) {
-            if (std::abs(cmb_geometry_bevel_profile_->itemData(i).toDouble() -
-                         layer_->geometry_bevel_curvature) < 0.5)
-                preset = i;
-        }
-        const QSignalBlocker block(cmb_geometry_bevel_profile_);
-        cmb_geometry_bevel_profile_->setCurrentIndex(preset);
-    }
+    if (chk_geometry_bevel_) chk_geometry_bevel_->setChecked(layer_->geometry_bevel_enabled);
+    if (seg_material_shade_)
+        seg_material_shade_->setCurrentIndex(std::clamp(layer_->material_shade_type, 0, 2));
+    if (spn_geometry_facet_angle_)
+        spn_geometry_facet_angle_->setValue(layer_->geometry_facet_angle);
+    refresh_bevel_profile_controls();
     spn_opacity_->setValue(layer_->opacity.is_animated()
                            ? layer_->opacity.evaluate(lt)
                            : layer_->opacity.static_value);
@@ -429,10 +443,7 @@
         if (is_scene_mask_layer) {
             style_scene_mask_placeholder_button(btn_appearance_fill_color_);
         } else if (layer_->fill_type == 1) {
-            style_gradient_button(btn_appearance_fill_color_,
-                                  layer_->gradient_start_color,
-                                  layer_->gradient_end_color,
-                                  layer_->gradient_type);
+            style_gradient_button(btn_appearance_fill_color_, layer_fill_for_swatch(*layer_));
         } else {
             style_color_button(btn_appearance_fill_color_,
                                is_text_like ? eval_text_color(*layer_, lt) : eval_fill_color(*layer_, lt));
@@ -443,10 +454,7 @@
     if (btn_kf_appearance_fill_) btn_kf_appearance_fill_->setEnabled(supports_fill_appearance && fill_controls_enabled);
     if (btn_appearance_stroke_color_) {
         if (layer_->stroke_fill_type == 2)
-            style_gradient_button(btn_appearance_stroke_color_,
-                                  layer_->stroke_gradient_start_color,
-                                  layer_->stroke_gradient_end_color,
-                                  layer_->stroke_gradient_type);
+            style_gradient_button(btn_appearance_stroke_color_, layer_stroke_for_editor(*layer_).fill);
         else
             style_color_button(btn_appearance_stroke_color_,
                                eval_stroke_color(*layer_, lt));
@@ -457,6 +465,8 @@
     if (!is_scene_mask_layer)
         refresh_none_swatches();
     if (btn_appearance_stroke_label_) btn_appearance_stroke_label_->setVisible(supports_outline);
+    if (btn_appearance_stroke_options_)
+        btn_appearance_stroke_options_->setVisible(supports_outline);
     if (spn_appearance_stroke_width_) {
         spn_appearance_stroke_width_->setValue(layer_->stroke_width_prop.is_animated()
             ? layer_->stroke_width_prop.evaluate(lt) : layer_->stroke_width);
@@ -549,12 +559,8 @@
         layer_->type == LayerType::Video ? layer_->video_source : layer_->image_path);
     edit_image_path_->setText(visual_media_path);
     edit_image_path_->setReadOnly(layer_->type == LayerType::Video);
-    if (layer_->type == LayerType::Video) {
-        lbl_image_preview_->setPixmap(QPixmap());
-        lbl_image_preview_->setText(QFileInfo(visual_media_path).fileName());
-    } else {
-        set_image_preview_label(lbl_image_preview_, visual_media_path);
-    }
+    if (layer_->type == LayerType::Video || layer_->type == LayerType::Image)
+        refresh_media_preview(visual_media_path);
     if (btn_image_external_binding_)
         btn_image_external_binding_->setVisible(layer_->type == LayerType::Image);
     if (cmb_image_scale_filter_) {
@@ -702,7 +708,6 @@
     set_prop_kf_icon(btn_kf_material_ambient_, layer_->material_ambient);
     set_prop_kf_icon(btn_kf_material_diffuse_, layer_->material_diffuse);
     set_prop_kf_icon(btn_kf_material_specular_, layer_->material_specular);
-    set_prop_kf_icon(btn_kf_material_shininess_, layer_->material_shininess);
     set_prop_kf_icon(btn_kf_material_metallic_, layer_->material_metallic);
     set_prop_kf_icon(btn_kf_material_roughness_, layer_->material_roughness);
     set_prop_kf_icon(btn_kf_material_reflection_, layer_->material_reflection_intensity);
@@ -828,6 +833,7 @@
     if (spn_char_tracking_) spn_char_tracking_->setValue(layer_->char_tracking_prop.is_animated() ? layer_->char_tracking_prop.evaluate(lt) : (double)layer_->char_tracking);
     if (spn_char_scale_x_) spn_char_scale_x_->setValue((layer_->char_scale_x_prop.is_animated() ? layer_->char_scale_x_prop.evaluate(lt) : (double)layer_->char_scale_x) * 100.0);
     if (spn_char_scale_y_) spn_char_scale_y_->setValue((layer_->char_scale_y_prop.is_animated() ? layer_->char_scale_y_prop.evaluate(lt) : (double)layer_->char_scale_y) * 100.0);
+    if (spn_word_spacing_) spn_word_spacing_->setValue(layer_->text_word_spacing);
     if (spn_baseline_shift_) spn_baseline_shift_->setValue(layer_->baseline_shift_prop.is_animated() ? layer_->baseline_shift_prop.evaluate(lt) : (double)layer_->baseline_shift);
     if (btn_all_caps_) btn_all_caps_->setChecked(layer_->text_style == 1);
     if (btn_small_caps_) btn_small_caps_->setChecked(layer_->text_style == 2);
@@ -883,6 +889,7 @@
             spn_kerning_value_->setEnabled(fmt.kerning_mode == 2);
         }
         if (spn_char_tracking_) spn_char_tracking_->setValue(fmt.tracking);
+        if (spn_word_spacing_) spn_word_spacing_->setValue(fmt.word_spacing);
         if (spn_char_scale_x_) spn_char_scale_x_->setValue(fmt.scale_x * 100.0);
         if (spn_char_scale_y_) spn_char_scale_y_->setValue(fmt.scale_y * 100.0);
         if (spn_baseline_shift_) spn_baseline_shift_->setValue(fmt.baseline_shift);
@@ -901,10 +908,7 @@
         style_color_button(btn_text_color_, fmt.fill.color);
         if (btn_appearance_fill_color_) {
             if (fmt.fill.type == 1) {
-                style_gradient_button(btn_appearance_fill_color_,
-                                      fmt.fill.gradient_start_color,
-                                      fmt.fill.gradient_end_color,
-                                      fmt.fill.gradient_type);
+                style_gradient_button(btn_appearance_fill_color_, fmt.fill);
             } else {
                 style_color_button(btn_appearance_fill_color_, fmt.fill.color);
             }
@@ -912,10 +916,7 @@
         }
         if (btn_appearance_stroke_color_) {
             if (fmt.stroke.fill.type == 1) {
-                style_gradient_button(btn_appearance_stroke_color_,
-                                      fmt.stroke.fill.gradient_start_color,
-                                      fmt.stroke.fill.gradient_end_color,
-                                      fmt.stroke.fill.gradient_type);
+                style_gradient_button(btn_appearance_stroke_color_, fmt.stroke.fill);
             } else {
                 style_color_button(btn_appearance_stroke_color_,
                                    fmt.stroke.fill.color);
@@ -987,6 +988,7 @@
         set_combo_mixed(cmb_kerning_mode_, summary.kerning_mixed & RichTextKerningModeMixed);
         set_spin_mixed(spn_kerning_value_, summary.kerning_mixed & RichTextKerningValueMixed);
         set_spin_mixed(spn_char_tracking_, summary.mixed & RichTextCharTracking);
+        set_spin_mixed(spn_word_spacing_, summary.mixed & RichTextCharWordSpacing);
         set_spin_mixed(spn_char_scale_x_, summary.mixed & RichTextCharScaleX);
         set_spin_mixed(spn_char_scale_y_, summary.mixed & RichTextCharScaleY);
         set_spin_mixed(spn_baseline_shift_, summary.mixed & RichTextCharBaselineShift);
@@ -1388,13 +1390,8 @@ int PropertiesPanel::paint_mode_of(bool stroke) const
 /* The usual "no paint" glyph: a red diagonal on white. */
 void PropertiesPanel::refresh_none_swatches()
 {
-    const QString style = QStringLiteral(
-        "QPushButton{border:1px solid palette(mid);border-radius:2px;"
-        "background:qlineargradient(x1:0,y1:1,x2:1,y2:0,stop:0 #ffffff,stop:0.44 #ffffff,"
-        "stop:0.45 #e03131,stop:0.55 #e03131,stop:0.56 #ffffff,stop:1 #ffffff);}"
-        "QPushButton:hover{border:1px solid palette(highlight);}");
     if (btn_appearance_fill_color_ && paint_mode_of(false) == 0)
-        btn_appearance_fill_color_->setStyleSheet(style);
+        fxm::ui::set_swatch_brush(btn_appearance_fill_color_, QBrush(QColor(0, 0, 0, 0)));
     if (btn_appearance_stroke_color_ && paint_mode_of(true) == 0)
-        btn_appearance_stroke_color_->setStyleSheet(style);
+        fxm::ui::set_swatch_brush(btn_appearance_stroke_color_, QBrush(QColor(0, 0, 0, 0)));
 }

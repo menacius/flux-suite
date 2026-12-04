@@ -4,6 +4,10 @@
 #include "effect-preset-catalog.h"
 #include "effect-animation-utils.h"
 #include "effect-runtime.h"
+#include "effect-param-controls.h"
+#include "fxm-color-popup.h"
+#include "fxm-gradient-popup.h"
+#include "fxm-inspector-widgets.h"
 #include "extensions/effect-extension-catalog.h"
 
 #include <QHash>
@@ -31,6 +35,7 @@
 #include <QSettings>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QPainter>
 #include <QRegularExpression>
@@ -59,49 +64,12 @@ static QString fxm_effects_panel_style()
     const QPalette pal = qApp->palette();
     const QColor window = pal.color(QPalette::Window);
     const QColor window_text = pal.color(QPalette::WindowText);
-    const QColor base = pal.color(QPalette::Base);
-    const QColor text = pal.color(QPalette::Text);
-    const QColor button = pal.color(QPalette::Button);
-    const QColor button_text = pal.color(QPalette::ButtonText);
-    const QColor mid = pal.color(QPalette::Mid);
-    const QColor highlight = pal.color(QPalette::Highlight);
-    const QColor highlighted_text = pal.color(QPalette::HighlightedText);
-    const QColor alternate = pal.color(QPalette::AlternateBase);
-    const QColor hover = button.lightness() < 128 ? button.lighter(122) : button.darker(108);
-    const QColor disabled = window_text.lightness() < 128 ? window_text.lighter(160) : window_text.darker(160);
-
     QString css = QStringLiteral(
         "QWidget#FluxMotionEffectsPanel{background:@window@;color:@windowText@;}"
-        "QLabel{color:@windowText@;background:transparent;}"
-        "QListWidget{background:@base@;border:1px solid @mid@;color:@text@;alternate-background-color:@alternate@;}"
-        "QListWidget::item{padding:4px;}"
-        "QListWidget::item:selected{background:@highlight@;color:@highlightedText@;}"
-        "QToolButton{color:@buttonText@;background:@button@;border:1px solid @mid@;border-radius:2px;padding:1px 6px;font-size:10px;min-height:18px;max-height:20px;}"
-        "QToolButton:hover{background:@hover@;border-color:@mid@;}"
-        "QToolButton:pressed{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
-        "QToolButton:checked{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
-        /* The footer keeps the flat look shared by every dock button bar. */
-        "QToolBar#FluxMotionDockToolbar QToolButton{background:transparent;border:1px solid transparent;border-radius:4px;padding:3px;max-height:26px;}"
-        "QToolBar#FluxMotionDockToolbar QToolButton:hover{background:@hover@;border-color:@mid@;}"
-        "QToolBar#FluxMotionDockToolbar QToolButton:checked{background:@highlight@;border-color:@highlight@;}"
         "QScrollArea{background:@window@;border:none;}"
-        "QWidget#FluxMotionEffectsSettingsContainer{background:@window@;}"
-        "QMenu{color:@windowText@;background:@window@;border:1px solid @mid@;}"
-        "QMenu::item{padding:5px 22px;}"
-        "QMenu::item:selected{background:@highlight@;color:@highlightedText@;}"
-        "QMenu::item:disabled{color:@disabled@;}");
+        "QWidget#FluxMotionEffectsSettingsContainer{background:@window@;}");
     css.replace(QStringLiteral("@window@"), window.name(QColor::HexRgb));
     css.replace(QStringLiteral("@windowText@"), window_text.name(QColor::HexRgb));
-    css.replace(QStringLiteral("@base@"), base.name(QColor::HexRgb));
-    css.replace(QStringLiteral("@text@"), text.name(QColor::HexRgb));
-    css.replace(QStringLiteral("@button@"), button.name(QColor::HexRgb));
-    css.replace(QStringLiteral("@buttonText@"), button_text.name(QColor::HexRgb));
-    css.replace(QStringLiteral("@mid@"), mid.name(QColor::HexRgb));
-    css.replace(QStringLiteral("@highlight@"), highlight.name(QColor::HexRgb));
-    css.replace(QStringLiteral("@highlightedText@"), highlighted_text.name(QColor::HexRgb));
-    css.replace(QStringLiteral("@alternate@"), alternate.name(QColor::HexRgb));
-    css.replace(QStringLiteral("@hover@"), hover.name(QColor::HexRgb));
-    css.replace(QStringLiteral("@disabled@"), disabled.name(QColor::HexRgb));
     return css;
 }
 
@@ -120,12 +88,38 @@ static void set_color_button_argb(QPushButton *button, uint32_t argb)
 {
     if (!button) return;
     button->setProperty("argb", argb);
-    QColor c = color_from_argb(argb);
-    button->setText(c.name(QColor::HexArgb).toUpper());
-    const QColor border = qApp->palette().color(QPalette::Mid);
-    const QColor text = c.lightness() < 128 ? QColor(Qt::white) : QColor(Qt::black);
-    button->setStyleSheet(QStringLiteral("QPushButton{color:%1;background:%2;border:1px solid %3;border-radius:3px;padding:3px 8px;}")
-                          .arg(text.name(QColor::HexRgb), c.name(QColor::HexRgb), border.name(QColor::HexRgb)));
+    const QColor color = color_from_argb(argb);
+    button->setText(QString());
+    fxm::ui::set_swatch_brush(button, QBrush(color));
+    const QString hex = QStringLiteral("#") + fxm::ui::color_picker_hex(color);
+    button->setToolTip(fxm_color_swatch_tooltip(hex, color, hex));
+}
+
+static void set_effect_row_visible(QWidget *field, bool visible)
+{
+    QWidget *host = field ? field->parentWidget() : nullptr;
+    if (auto *form = host ? qobject_cast<QFormLayout *>(host->layout()) : nullptr)
+        form->setRowVisible(field, visible);
+}
+
+static QString effect_label_style()
+{
+    const QColor text = qApp->palette().color(QPalette::WindowText);
+    const QColor subtle = text.lightness() < 128 ? text.lighter(135) : text.darker(135);
+    return QStringLiteral("color:%1;font-size:11px;background:transparent;")
+        .arg(subtle.name(QColor::HexRgb));
+}
+
+static QPushButton *make_effect_swatch(QWidget *parent)
+{
+    auto *button = new fxm::ui::PaintSwatchButton(parent);
+    button->setProperty("fxmPreserveButtonMetrics", true);
+    button->setFixedHeight(24);
+    button->setMinimumWidth(48);
+    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setAccessibleName(fxm_tr("OBSTitles.ChooseColor"));
+    return button;
 }
 
 static uint32_t panel_eval_effect_color(const LayerEffect &effect, double t)
@@ -179,6 +173,102 @@ static void set_gradient_end_color_channels_at(LayerEffect &effect, double time,
 static double panel_eval_effect_property(const AnimatedProperty &prop, double fallback, double t)
 {
     return prop.is_animated() ? prop.evaluate(t) : fallback;
+}
+
+static RichTextFill panel_gradient_fill(const LayerEffect &effect, double t)
+{
+    RichTextFill fill;
+    fill.type = 1;
+    fill.gradient_type = effect.effect_gradient_type;
+    fill.gradient_spread = effect.effect_gradient_spread;
+    fill.gradient_start_color = panel_eval_gradient_start_color(effect, t);
+    fill.gradient_end_color = panel_eval_gradient_end_color(effect, t);
+    fill.gradient_start_pos = panel_eval_effect_property(effect.gradient_start_pos_prop, effect.effect_gradient_start_pos, t);
+    fill.gradient_end_pos = panel_eval_effect_property(effect.gradient_end_pos_prop, effect.effect_gradient_end_pos, t);
+    fill.gradient_start_opacity = panel_eval_effect_property(effect.gradient_start_opacity_prop, effect.effect_gradient_start_opacity, t);
+    fill.gradient_end_opacity = panel_eval_effect_property(effect.gradient_end_opacity_prop, effect.effect_gradient_end_opacity, t);
+    fill.gradient_opacity = panel_eval_effect_property(effect.gradient_opacity_prop, effect.effect_gradient_opacity, t);
+    fill.gradient_angle = panel_eval_effect_property(effect.gradient_angle_prop, effect.effect_gradient_angle, t);
+    fill.gradient_center_x = panel_eval_effect_property(effect.gradient_center_x_prop, effect.effect_gradient_center_x, t);
+    fill.gradient_center_y = panel_eval_effect_property(effect.gradient_center_y_prop, effect.effect_gradient_center_y, t);
+    fill.gradient_scale = panel_eval_effect_property(effect.gradient_scale_prop, effect.effect_gradient_scale, t);
+    fill.gradient_focal_x = panel_eval_effect_property(effect.gradient_focal_x_prop, effect.effect_gradient_focal_x, t);
+    fill.gradient_focal_y = panel_eval_effect_property(effect.gradient_focal_y_prop, effect.effect_gradient_focal_y, t);
+    fill.gradient_stops = effect.effect_gradient_stops;
+    return fill;
+}
+
+/* Writes only what the gradient editor changed, so untouched animated
+ * parameters do not gain keyframes. */
+static void apply_gradient_edit(LayerEffect &effect, double time,
+                                const RichTextFill &previous, const RichTextFill &next)
+{
+    effect.effect_gradient_type = next.gradient_type;
+    effect.effect_gradient_spread = next.gradient_spread;
+    effect.effect_gradient_stops = next.gradient_stops;
+    auto differs = [](float a, float b) { return std::abs(a - b) > 0.0001f; };
+    auto scalar = [&](float RichTextFill::*source, float LayerEffect::*field,
+                      AnimatedProperty LayerEffect::*property, bool force = false) {
+        if (!force && !differs(previous.*source, next.*source))
+            return;
+        effect.*field = next.*source;
+        set_animated_value(effect.*property, time, next.*source);
+    };
+    const bool start_color = previous.gradient_start_color != next.gradient_start_color;
+    if (start_color) {
+        effect.effect_gradient_start_color = next.gradient_start_color;
+        set_gradient_start_color_channels_at(effect, time, next.gradient_start_color);
+    }
+    const bool end_color = previous.gradient_end_color != next.gradient_end_color;
+    if (end_color) {
+        effect.effect_gradient_end_color = next.gradient_end_color;
+        set_gradient_end_color_channels_at(effect, time, next.gradient_end_color);
+    }
+    /* The editor folds colour alpha into stop opacity: write the pair. */
+    scalar(&RichTextFill::gradient_start_opacity, &LayerEffect::effect_gradient_start_opacity,
+           &LayerEffect::gradient_start_opacity_prop, start_color);
+    scalar(&RichTextFill::gradient_end_opacity, &LayerEffect::effect_gradient_end_opacity,
+           &LayerEffect::gradient_end_opacity_prop, end_color);
+    scalar(&RichTextFill::gradient_start_pos, &LayerEffect::effect_gradient_start_pos,
+           &LayerEffect::gradient_start_pos_prop);
+    scalar(&RichTextFill::gradient_end_pos, &LayerEffect::effect_gradient_end_pos,
+           &LayerEffect::gradient_end_pos_prop);
+    scalar(&RichTextFill::gradient_opacity, &LayerEffect::effect_gradient_opacity,
+           &LayerEffect::gradient_opacity_prop);
+    scalar(&RichTextFill::gradient_angle, &LayerEffect::effect_gradient_angle,
+           &LayerEffect::gradient_angle_prop);
+    scalar(&RichTextFill::gradient_center_x, &LayerEffect::effect_gradient_center_x,
+           &LayerEffect::gradient_center_x_prop);
+    scalar(&RichTextFill::gradient_center_y, &LayerEffect::effect_gradient_center_y,
+           &LayerEffect::gradient_center_y_prop);
+    scalar(&RichTextFill::gradient_scale, &LayerEffect::effect_gradient_scale,
+           &LayerEffect::gradient_scale_prop);
+    scalar(&RichTextFill::gradient_focal_x, &LayerEffect::effect_gradient_focal_x,
+           &LayerEffect::gradient_focal_x_prop);
+    scalar(&RichTextFill::gradient_focal_y, &LayerEffect::effect_gradient_focal_y,
+           &LayerEffect::gradient_focal_y_prop);
+}
+
+static void reset_effect_gradient(LayerEffect &effect, const LayerEffect &defaults)
+{
+#define FXM_COPY(member) effect.member = defaults.member;
+    FXM_COPY(effect_gradient_type) FXM_COPY(effect_gradient_spread) FXM_COPY(effect_gradient_stops)
+    FXM_COPY(effect_gradient_start_color) FXM_COPY(effect_gradient_end_color)
+    FXM_COPY(effect_gradient_start_pos) FXM_COPY(effect_gradient_end_pos)
+    FXM_COPY(effect_gradient_start_opacity) FXM_COPY(effect_gradient_end_opacity)
+    FXM_COPY(effect_gradient_opacity) FXM_COPY(effect_gradient_angle)
+    FXM_COPY(effect_gradient_center_x) FXM_COPY(effect_gradient_center_y)
+    FXM_COPY(effect_gradient_scale) FXM_COPY(effect_gradient_focal_x) FXM_COPY(effect_gradient_focal_y)
+    FXM_COPY(gradient_start_pos_prop) FXM_COPY(gradient_end_pos_prop)
+    FXM_COPY(gradient_start_opacity_prop) FXM_COPY(gradient_end_opacity_prop)
+    FXM_COPY(gradient_opacity_prop) FXM_COPY(gradient_angle_prop)
+    FXM_COPY(gradient_center_x_prop) FXM_COPY(gradient_center_y_prop)
+    FXM_COPY(gradient_scale_prop) FXM_COPY(gradient_focal_x_prop) FXM_COPY(gradient_focal_y_prop)
+    FXM_COPY(gradient_start_color_a) FXM_COPY(gradient_start_color_r)
+    FXM_COPY(gradient_start_color_g) FXM_COPY(gradient_start_color_b)
+    FXM_COPY(gradient_end_color_a) FXM_COPY(gradient_end_color_r)
+    FXM_COPY(gradient_end_color_g) FXM_COPY(gradient_end_color_b)
+#undef FXM_COPY
 }
 
 static void set_effect_color_channels_at(LayerEffect &effect, double time, uint32_t argb)
@@ -613,7 +703,10 @@ bool EffectsPanel::choose_effect(LayerEffect *effect, int replace_index)
     auto *footer = new QHBoxLayout();
     auto *favorite = new QToolButton(&dialog);
     favorite->setCheckable(true);
-    favorite->setText(QStringLiteral("★"));
+    favorite->setIcon(fxm_icon("star.svg"));
+    QObject::connect(favorite, &QToolButton::toggled, favorite, [favorite](bool on) {
+        favorite->setIcon(fxm_icon(on ? "star-filled.svg" : "star.svg"));
+    });
     favorite->setToolTip(tr("Add or remove the selected effect from Favorites"));
     footer->addWidget(favorite);
     auto *btn_rescan_plugins = new QPushButton(tr("Rescan plugins"), &dialog);
@@ -987,6 +1080,7 @@ void EffectsPanel::begin_shutdown()
     last_published_canvas_handles_ = QJsonArray();
     numeric_bindings_.clear();
     color_bindings_.clear();
+    refresh_bindings_.clear();
     bool_bindings_.clear();
     combo_bindings_.clear();
     keyframe_bindings_.clear();
@@ -1422,6 +1516,11 @@ void EffectsPanel::update_bound_controls()
         if (binding.button->property("argb").toUInt() != argb)
             set_color_button_argb(binding.button, argb);
     }
+    for (const auto &binding : refresh_bindings_) {
+        const LayerEffect *effect = effect_for(binding.effect_index);
+        if (effect && binding.widget && binding.refresh)
+            binding.refresh(*effect, lt);
+    }
     for (const auto &binding : bool_bindings_) {
         const LayerEffect *effect = effect_for(binding.effect_index);
         if (!effect || !binding.checkbox || !binding.value)
@@ -1518,6 +1617,7 @@ void EffectsPanel::apply_effect_panel_order()
     };
     remap_binding(numeric_bindings_);
     remap_binding(color_bindings_);
+    remap_binding(refresh_bindings_);
     remap_binding(bool_bindings_);
     remap_binding(combo_bindings_);
     remap_binding(keyframe_bindings_);
@@ -1621,6 +1721,7 @@ void EffectsPanel::build_settings()
 {
     numeric_bindings_.clear();
     color_bindings_.clear();
+    refresh_bindings_.clear();
     bool_bindings_.clear();
     combo_bindings_.clear();
     keyframe_bindings_.clear();
@@ -1650,18 +1751,32 @@ void EffectsPanel::load_settings()
             const QString title = audio_name(layer_->audio_effects[static_cast<size_t>(i)].type);
             auto *box = new QGroupBox(title, settings_container_);
             auto *form = new QFormLayout(box);
-            auto add_spin = [this, form, box, i](const QString &label_text, double value,
-                                                 double minimum, double maximum,
+            auto add_spin = [this, form, box, i](const QString &label_text, const QString &unit,
+                                                 double value, double factory, double minimum, double maximum,
                                                  std::function<void(AudioEffect &, double)> setter) {
-                auto *spin = new QDoubleSpinBox(box);
+                auto *spin = new fxm::effects::ui::ParamSpinBox(box);
                 spin->setRange(minimum, maximum);
                 spin->setDecimals(2);
+                spin->setSuffix(unit);
                 spin->setValue(value);
-                auto *label = new NumericDragLabel(label_text, spin, box,
-                    [this]() { numeric_label_dragging_ = true; },
-                    [this]() { numeric_label_dragging_ = false; emit audio_property_changed(true); });
+                auto drag_started = [this]() { numeric_label_dragging_ = true; };
+                auto drag_finished = [this]() {
+                    numeric_label_dragging_ = false;
+                    emit audio_property_changed(true);
+                };
+                QWidget *field = spin;
+                auto *label = new NumericDragLabel(label_text, field, box,
+                                                   drag_started, drag_finished);
                 label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-                form->addRow(label, spin);
+                label->setFixedWidth(fxm::effects::ui::kLabelWidth);
+                label->setWordWrap(true);
+                label->setMinimumHeight(24);
+                label->setStyleSheet(effect_label_style());
+                label->setToolTip(tr("Drag to adjust · Double-click to reset"));
+                label->installEventFilter(new fxm::effects::ui::DoubleClickFilter(
+                    [this, spin, factory]() { spin->setValue(factory); emit audio_property_changed(true); },
+                    label));
+                form->addRow(label, field);
                 connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
                         [this, i, setter](double v) {
                     if (!layer_ || loading_values_ ||
@@ -1673,26 +1788,27 @@ void EffectsPanel::load_settings()
                         [this]() { emit audio_property_changed(true); });
             };
             AudioEffect &fx = layer_->audio_effects[static_cast<size_t>(i)];
+            const AudioEffect factory;
             if (fx.type == AudioEffectType::Gain)
-                add_spin(QStringLiteral("Gain (dB)"), fx.gain_db, -60, 24,
+                add_spin(QStringLiteral("Gain"), QStringLiteral(" dB"), fx.gain_db, factory.gain_db, -60, 24,
                          [](AudioEffect &e,double v){e.gain_db=float(v);});
             else if (fx.type == AudioEffectType::Fade) {
-                add_spin(QStringLiteral("Fade in (s)"), fx.fade_in, 0, 60,
+                add_spin(QStringLiteral("Fade in"), QStringLiteral(" s"), fx.fade_in, factory.fade_in, 0, 60,
                          [](AudioEffect &e,double v){e.fade_in=v;});
-                add_spin(QStringLiteral("Fade out (s)"), fx.fade_out, 0, 60,
+                add_spin(QStringLiteral("Fade out"), QStringLiteral(" s"), fx.fade_out, factory.fade_out, 0, 60,
                          [](AudioEffect &e,double v){e.fade_out=v;});
             } else if (fx.type == AudioEffectType::HighPass ||
                        fx.type == AudioEffectType::LowPass) {
-                add_spin(QStringLiteral("Frequency (Hz)"), fx.frequency_hz, 20, 20000,
+                add_spin(QStringLiteral("Frequency"), QStringLiteral(" Hz"), fx.frequency_hz, factory.frequency_hz, 20, 20000,
                          [](AudioEffect &e,double v){e.frequency_hz=float(v);});
             } else {
-                add_spin(QStringLiteral("Threshold (dB)"), fx.threshold_db, -60, 0,
+                add_spin(QStringLiteral("Threshold"), QStringLiteral(" dB"), fx.threshold_db, factory.threshold_db, -60, 0,
                          [](AudioEffect &e,double v){e.threshold_db=float(v);});
-                add_spin(QStringLiteral("Ratio"), fx.ratio, 1, 20,
+                add_spin(QStringLiteral("Ratio"), QStringLiteral(":1"), fx.ratio, factory.ratio, 1, 20,
                          [](AudioEffect &e,double v){e.ratio=float(v);});
-                add_spin(QStringLiteral("Attack (ms)"), fx.attack_ms, 0.1, 200,
+                add_spin(QStringLiteral("Attack"), QStringLiteral(" ms"), fx.attack_ms, factory.attack_ms, 0.1, 200,
                          [](AudioEffect &e,double v){e.attack_ms=float(v);});
-                add_spin(QStringLiteral("Release (ms)"), fx.release_ms, 1, 2000,
+                add_spin(QStringLiteral("Release"), QStringLiteral(" ms"), fx.release_ms, factory.release_ms, 1, 2000,
                          [](AudioEffect &e,double v){e.release_ms=float(v);});
             }
 
@@ -1715,7 +1831,7 @@ void EffectsPanel::load_settings()
             });
 
             auto *more = new QToolButton(panel);
-            more->setText(QStringLiteral("⋮"));
+            more->setIcon(fxm_icon("dots-vertical.svg"));
             more->setAutoRaise(true);
             more->setFixedSize(20, 20);
             panel->addHeaderWidget(more);
@@ -1772,10 +1888,10 @@ void EffectsPanel::load_settings()
     }
 
     if (!layer_ || layer_->effects.empty()) {
-        auto *label = new QLabel(layer_ ? fxm_tr("OBSTitles.AddEffectSettingsHint")
-                                        : fxm_tr("OBSTitles.SelectLayerEditEffectsHint"),
-                                 settings_container_);
-        label->setWordWrap(true);
+        QLabel *label = fxm_make_inspector_hint(
+            layer_ ? fxm_tr("OBSTitles.AddEffectSettingsHint")
+                   : fxm_tr("OBSTitles.SelectLayerEditEffectsHint"),
+            settings_container_);
         settings_layout_->addWidget(label);
         settings_layout_->addStretch(1);
         return;
@@ -1833,21 +1949,51 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
     form->setContentsMargins(10, 0, 10, 10);
     form->setHorizontalSpacing(6);
     form->setVerticalSpacing(4);
-    auto spin = [box](double min, double max, double step) { auto *s = new QDoubleSpinBox(box); s->setRange(min, max); s->setSingleStep(step); s->setFixedHeight(20); s->setStyleSheet(fxm_theme_control_style()); return s; };
-    auto combo = [box]() { auto *c = new QComboBox(box); c->setFixedHeight(20); c->setStyleSheet(fxm_theme_control_style()); return c; };
-    auto color_button = [this, box](uint32_t argb, auto setter) {
-        auto *button = new QPushButton(box);
+    auto spin = [box](double min, double max, double step) { QDoubleSpinBox *s = new fxm::effects::ui::ParamSpinBox(box); s->setRange(min, max); s->setSingleStep(step); s->setFixedHeight(24); s->setStyleSheet(fxm_theme_control_style()); return s; };
+    auto combo = [box]() { auto *c = new QComboBox(box); c->setFixedHeight(24); c->setStyleSheet(fxm_theme_control_style()); return c; };
+    /* Edits are live while the selector is open and become one undo step. */
+    auto edit_swatch = [this, box](QPushButton *button, const QString &title,
+                                   std::function<void(uint32_t)> apply) {
+        const int index = effect_index_for_object(box);
+        if (!layer_ || layer_->locked || index < 0)
+            return;
+        set_active_effect_index(index);
+        const std::shared_ptr<Layer> layer = layer_;
+        const LayerEffect before = layer->effects[static_cast<size_t>(index)];
+        const uint32_t original = color_button_argb(button);
+        const QPointer<QPushButton> swatch(button);
+        bool changed = false;
+        numeric_label_dragging_ = true;
+        const bool accepted = fxm_edit_color_popup(button, title, color_from_argb(original),
+            [this, swatch, apply, &changed](const QColor &picked) {
+                const uint32_t argb = argb_from_color(picked);
+                changed = true;
+                if (swatch)
+                    set_color_button_argb(swatch, argb);
+                apply(argb);
+                emit_effect_changed();
+            });
+        numeric_label_dragging_ = false;
+        if (!changed || layer_ != layer || index >= static_cast<int>(layer->effects.size()))
+            return;
+        if (!accepted) {
+            layer->effects[static_cast<size_t>(index)] = before;
+            if (swatch)
+                set_color_button_argb(swatch, original);
+        }
+        emit property_changed(true);
+        update_bound_controls();
+    };
+    auto color_button = [this, box, edit_swatch](uint32_t argb, auto setter) {
+        QPushButton *button = make_effect_swatch(box);
         set_color_button_argb(button, argb);
-        connect(button, &QPushButton::clicked, this, [this, button, setter]() {
-            QColor picked = fxm_pick_color(color_from_argb(color_button_argb(button)), this, fxm_tr("OBSTitles.ChooseColor"));
-            if (!picked.isValid()) return;
-            uint32_t argb = argb_from_color(picked);
-            set_color_button_argb(button, argb);
-            setter(argb);
-            emit_effect_changed();
+        connect(button, &QPushButton::clicked, this, [button, setter, edit_swatch]() {
+            edit_swatch(button, fxm_tr("OBSTitles.ChooseColor"),
+                        [setter](uint32_t argb) { setter(argb); });
         });
         return button;
     };
+    const size_t refresh_start = refresh_bindings_.size();
     auto bind_numeric = [this](QDoubleSpinBox *spin,
                                std::function<double(const LayerEffect &, double)> value) {
         if (spin && value)
@@ -1859,12 +2005,44 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             color_bindings_.push_back({button, std::move(value)});
     };
 
-    auto wrap_scalar_keyframe = [this, box, lt](QWidget *field,
+    /* Reset actions are collected per field and attached by add_effect_row, so
+     * the label, the control and the slider all offer the same reset. */
+    auto resets = std::make_shared<QHash<QWidget *, std::function<void()>>>();
+    auto reset_on_this_effect = [this, box](std::function<bool(LayerEffect &)> apply)
+            -> std::function<void()> {
+        return [this, box, apply]() {
+            const int index = effect_index_for_object(box);
+            if (!layer_ || layer_->locked || index < 0)
+                return;
+            set_active_effect_index(index);
+            if (!apply(layer_->effects[static_cast<size_t>(index)]))
+                return;
+            emit_effect_changed();
+            update_bound_controls();
+        };
+    };
+
+    auto wrap_scalar_keyframe = [this, box, lt, resets, reset_on_this_effect](QWidget *field,
             AnimatedProperty LayerEffect::*property,
             std::function<double()> current_value = {}) -> QWidget * {
         if (!field || !property)
             return field;
+        const LayerEffectType effect_type = selected_effect()->type;
+        auto *value_spin = qobject_cast<QDoubleSpinBox *>(field);
+        if (!value_spin)
+            value_spin = field->findChild<QDoubleSpinBox *>();
+        fxm::effects::ui::apply_parameter_unit(effect_type, property, value_spin);
         auto *row = new QWidget(box);
+        if (property == &LayerEffect::opacity_prop &&
+            effect_type != LayerEffectType::Blur &&
+            effect_type != LayerEffectType::MotionBlur &&
+            effect_type != LayerEffectType::BackgroundColor) {
+            row->setProperty("fxmCompositingRow", true);
+            row->setObjectName(QStringLiteral("FluxMotionEffectOpacity"));
+        }
+        resets->insert(row, reset_on_this_effect([property](LayerEffect &effect) {
+            return reset_effect_scalar_parameter(effect, property);
+        }));
         auto *layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(4);
@@ -1912,23 +2090,10 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             emit_effect_changed();
             update_bound_controls();
         });
-        field->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(field, &QWidget::customContextMenuRequested, this,
-                [this, property, field](const QPoint &position) {
-            QMenu menu(field);
-            QAction *reset = menu.addAction(tr("Reset Parameter"));
-            if (menu.exec(field->mapToGlobal(position)) != reset)
-                return;
-            LayerEffect *effect = selected_effect();
-            if (!effect || !reset_effect_scalar_parameter(*effect, property))
-                return;
-            emit_effect_changed();
-            update_bound_controls();
-        });
         return row;
     };
 
-    auto wrap_color_keyframe = [this, box, lt](QPushButton *field,
+    auto wrap_color_keyframe = [this, box, lt, resets, reset_on_this_effect](QPushButton *field,
             AnimatedProperty LayerEffect::*a,
             AnimatedProperty LayerEffect::*r,
             AnimatedProperty LayerEffect::*g,
@@ -1936,6 +2101,9 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
         if (!field || !a || !r || !g || !b)
             return field;
         auto *row = new QWidget(box);
+        resets->insert(row, reset_on_this_effect([a](LayerEffect &effect) {
+            return reset_effect_color_parameter(effect, a);
+        }));
         auto *layout = new QHBoxLayout(row);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(4);
@@ -1995,41 +2163,91 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             emit_effect_changed();
             update_bound_controls();
         });
-        field->setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(field, &QWidget::customContextMenuRequested, this,
-                [this, a, field](const QPoint &position) {
-            QMenu menu(field);
-            QAction *reset = menu.addAction(tr("Reset Parameter"));
-            if (menu.exec(field->mapToGlobal(position)) != reset)
-                return;
-            LayerEffect *effect = selected_effect();
-            if (!effect || !reset_effect_color_parameter(*effect, a))
-                return;
-            emit_effect_changed();
-            update_bound_controls();
-        });
         return row;
     };
 
-    auto add_effect_row = [this, box, form](const QString &label_text, QWidget *field) {
-        if (label_text.isEmpty()) {
-            form->addRow(label_text, field);
+    /* Rows go into the form of the section opened last. */
+    auto current_form = std::make_shared<QFormLayout *>(form);
+    auto add_effect_row = [this, box, current_form, resets](const QString &label_text, QWidget *field) {
+        namespace ui = fxm::effects::ui;
+        QFormLayout *form = *current_form;
+        QString text = ui::clean_label(label_text);
+        auto *toggle = qobject_cast<FxmSwitch *>(field);
+        if (toggle && text.isEmpty()) {
+            /* Switches read like every other row: name left, control right. */
+            text = ui::clean_label(toggle->text());
+            if (toggle->text() == fxm_tr("OBSTitles.Invert"))
+                toggle->setProperty("fxmCompositingRow", true);
+            toggle->setText(QString());
+            toggle->setAccessibleName(text);
+        }
+        if (text.isEmpty()) {
+            form->addRow(field);
             return;
         }
-        auto *label = new NumericDragLabel(label_text, field, box,
-                                           [this]() {
-                                                if (loading_values_) return;
-                                                numeric_label_dragging_ = true;
-                                            },
-                                           [this]() {
-                                                if (loading_values_) return;
-                                                numeric_label_dragging_ = false;
-                                                emit property_changed(true);
-                                           });
+        auto drag_started = [this]() {
+            if (!loading_values_)
+                numeric_label_dragging_ = true;
+        };
+        auto drag_finished = [this]() {
+            if (loading_values_)
+                return;
+            numeric_label_dragging_ = false;
+            emit property_changed(true);
+        };
+        const std::function<void()> reset = resets->value(field);
+        QList<QDoubleSpinBox *> spins = field->findChildren<QDoubleSpinBox *>();
+        if (auto *own = qobject_cast<QDoubleSpinBox *>(field))
+            spins = {own};
+        for (QDoubleSpinBox *spin : spins)
+            ui::apply_fraction_unit(spin);
+        auto *label = new NumericDragLabel(text, field, box, drag_started, drag_finished);
         label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        label->setStyleSheet(QStringLiteral("color:%1;background:transparent;font-size:10px;")
-            .arg(qApp->palette().color(QPalette::WindowText).name(QColor::HexRgb)));
+        label->setFixedWidth(ui::kLabelWidth);
+        label->setWordWrap(true);
+        label->setMinimumHeight(24);
+        label->setStyleSheet(effect_label_style());
+        if (reset) {
+            const bool draggable = field->findChild<QAbstractSpinBox *>() != nullptr;
+            label->setToolTip(draggable ? tr("Drag to adjust · Double-click to reset")
+                                        : tr("Double-click to reset"));
+            label->installEventFilter(new ui::DoubleClickFilter(reset, label));
+            QList<QWidget *> targets = field->findChildren<QWidget *>();
+            targets.prepend(label);
+            for (QWidget *target : targets) {
+                if (target->objectName() == QStringLiteral("FluxMotionEffectKeyframeButton"))
+                    continue;
+                target->setContextMenuPolicy(Qt::CustomContextMenu);
+                connect(target, &QWidget::customContextMenuRequested, this,
+                        [target, reset](const QPoint &position) {
+                    QMenu menu(target);
+                    QAction *action = menu.addAction(fxm_icon("reset.svg"), tr("Reset Parameter"));
+                    if (menu.exec(target->mapToGlobal(position)) == action)
+                        reset();
+                });
+            }
+        }
         form->addRow(label, field);
+    };
+
+    auto add_section = [box, form, current_form](const QString &text,
+                                                 bool expanded = true) -> QWidget * {
+        const QString title = fxm::effects::ui::clean_label(text);
+        auto *section = new FxmSubsection(
+            title, QStringLiteral("effects/%1/%2").arg(box->objectName(), title), box,
+            expanded);
+        auto *host = new QWidget(section);
+        host->setProperty("fxmEffectSectionBody", true);
+        QFormLayout *section_form = fxm_make_inspector_form(host);
+        section->body()->addWidget(host);
+        /* The card header already separates a section that opens the effect. */
+        if (form->rowCount() == 0) {
+            if (auto *divider = section->findChild<QFrame *>(QString(), Qt::FindDirectChildrenOnly))
+                divider->hide();
+        }
+        form->addRow(section);
+        *current_form = section_form;
+        return section;
     };
 
     const FxmEffectExtensionDefinition *extension_definition = nullptr;
@@ -2115,6 +2333,17 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
                     layout->addWidget(make_keyframe_controls(keyframeButton, row));
                     valueWidget = row;
                 }
+                const QJsonValue factory = meta.value(QStringLiteral("default"));
+                if (!factory.isUndefined())
+                    resets->insert(valueWidget, reset_on_this_effect([key, factory](LayerEffect &target) {
+                        fxm::effects::animation::write_track_keys(target, key, {});
+                        fxm::effects::animation::set_state_path_value(target, key, factory);
+                        return true;
+                    }));
+                if (key == QStringLiteral("opacity")) {
+                    valueWidget->setProperty("fxmCompositingRow", true);
+                    valueWidget->setObjectName(QStringLiteral("FluxMotionEffectOpacity"));
+                }
                 add_effect_row(label, valueWidget);
                 connect(field, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
                         [this, key, type](double value) {
@@ -2141,9 +2370,11 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             } else if (type == QStringLiteral("point")) {
                 const QJsonArray current = state.value(key).toArray();
                 auto *row = new QWidget(box);
-                auto *layout = new QHBoxLayout(row);
+                auto *layout = new QGridLayout(row);
                 layout->setContentsMargins(0, 0, 0, 0);
-                layout->setSpacing(4);
+                layout->setHorizontalSpacing(4);
+                layout->setVerticalSpacing(4);
+                layout->setColumnStretch(1, 1);
                 auto *x = spin(meta.value(QStringLiteral("minX")).toDouble(0.0),
                                meta.value(QStringLiteral("maxX")).toDouble(1.0),
                                meta.value(QStringLiteral("step")).toDouble(0.01));
@@ -2180,10 +2411,10 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
                 yLabel->setAlignment(Qt::AlignCenter);
                 xLabel->setMinimumWidth(12);
                 yLabel->setMinimumWidth(12);
-                layout->addWidget(xLabel);
-                layout->addWidget(x, 1);
-                layout->addWidget(yLabel);
-                layout->addWidget(y, 1);
+                layout->addWidget(xLabel, 0, 0);
+                layout->addWidget(x, 0, 1);
+                layout->addWidget(yLabel, 1, 0);
+                layout->addWidget(y, 1, 1);
                 QPushButton *keyframeButton = nullptr;
                 if (meta.value(QStringLiteral("animatable")).toBool(false)) {
                     keyframeButton = make_effect_keyframe_button(row);
@@ -2202,7 +2433,8 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
                         [key](const LayerEffect &active) {
                             return extension_track_keyframe_times(active, key);
                         }});
-                    layout->addWidget(make_keyframe_controls(keyframeButton, row));
+                    layout->addWidget(make_keyframe_controls(keyframeButton, row),
+                                      0, 2, 2, 1, Qt::AlignVCenter);
                 }
                 add_effect_row(label, row);
                 auto writePoint = [this, key, x, y]() {
@@ -2278,6 +2510,13 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
                     });
                     valueWidget = row;
                 }
+                const QJsonValue factory = meta.value(QStringLiteral("default"));
+                if (!factory.isUndefined())
+                    resets->insert(valueWidget, reset_on_this_effect([key, factory](LayerEffect &target) {
+                        fxm::effects::animation::write_track_keys(target, key, {});
+                        fxm::effects::animation::set_state_path_value(target, key, factory);
+                        return true;
+                    }));
                 add_effect_row(label, valueWidget);
             } else if (type == QStringLiteral("bool")) {
                 const QJsonValue fallback = state.value(key).isUndefined()
@@ -2433,24 +2672,24 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             studioLayout->setContentsMargins(0, 0, 0, 0);
             studioLayout->setSpacing(6);
 
-            auto *hint = new QLabel(tr("Build the flare from optical elements. Select an element to edit it; drag the main Light Position above to animate the complete flare."), studio);
-            hint->setWordWrap(true);
+            QLabel *hint = fxm_make_inspector_hint(tr("Build the flare from optical elements. Select an element to edit it; drag the main Light Position above to animate the complete flare."), studio);
             studioLayout->addWidget(hint);
 
             auto *elementsList = new QListWidget(studio);
             elementsList->setMinimumHeight(145);
             elementsList->setSelectionMode(QAbstractItemView::SingleSelection);
+            fxm_style_inspector_list(elementsList);
             studioLayout->addWidget(elementsList);
 
             auto *toolbar = new QWidget(studio);
             auto *toolbarLayout = new QHBoxLayout(toolbar);
             toolbarLayout->setContentsMargins(0, 0, 0, 0);
             toolbarLayout->setSpacing(4);
-            auto *addElement = new QPushButton(tr("Add"), toolbar);
-            auto *duplicateElement = new QPushButton(tr("Duplicate"), toolbar);
-            auto *removeElement = new QPushButton(tr("Remove"), toolbar);
-            auto *moveUp = new QPushButton(QStringLiteral("↑"), toolbar);
-            auto *moveDown = new QPushButton(QStringLiteral("↓"), toolbar);
+            QToolButton *addElement = fxm_make_tool_button("add.svg", QString(), tr("Add element"), toolbar);
+            QToolButton *duplicateElement = fxm_make_tool_button("duplicate.svg", QString(), tr("Duplicate element"), toolbar);
+            QToolButton *removeElement = fxm_make_tool_button("delete.svg", QString(), tr("Remove element"), toolbar);
+            QToolButton *moveUp = fxm_make_tool_button("move-up.svg", QString(), tr("Move element up"), toolbar);
+            QToolButton *moveDown = fxm_make_tool_button("move-down.svg", QString(), tr("Move element down"), toolbar);
             toolbarLayout->addWidget(addElement);
             toolbarLayout->addWidget(duplicateElement);
             toolbarLayout->addWidget(removeElement);
@@ -2459,10 +2698,12 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             toolbarLayout->addWidget(moveDown);
             studioLayout->addWidget(toolbar);
 
-            auto *properties = new QGroupBox(tr("Selected element"), studio);
-            auto *propertiesForm = new QFormLayout(properties);
-            propertiesForm->setContentsMargins(8, 8, 8, 8);
-            propertiesForm->setSpacing(5);
+            auto *properties = new FxmSubsection(tr("Selected element"),
+                QStringLiteral("effects/flare-element"), studio);
+            auto *propertiesHost = new QWidget(properties);
+            propertiesHost->setProperty("fxmEffectSectionBody", true);
+            QFormLayout *propertiesForm = fxm_make_inspector_form(propertiesHost);
+            properties->body()->addWidget(propertiesHost);
             auto *elementType = combo();
             elementType->addItem(tr("Glow / Disc"), 0);
             elementType->addItem(tr("Ring"), 1);
@@ -2475,8 +2716,7 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             auto *elementSoftness = spin(0.0, 2.0, 0.01);
             auto *elementAspect = spin(0.005, 20.0, 0.01);
             auto *elementRotation = spin(-1000000000.0, 1000000000.0, 1.0);
-            auto *elementColor = new QPushButton(properties);
-            elementColor->setFixedHeight(20);
+            QPushButton *elementColor = make_effect_swatch(properties);
             auto element_keyframe_row = [this, elementsList, properties](
                     QWidget *field, const QString &property,
                     std::function<QJsonValue()> value) -> QWidget * {
@@ -2567,19 +2807,33 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
                               value.size() > 3 ? value.at(3).toDouble(1.0) : 1.0);
                 return argb_from_color(color);
             });
-            propertiesForm->addRow(tr("Type"), elementType);
-            propertiesForm->addRow(tr("Axis Position"), element_keyframe_row(elementPosition, QStringLiteral("position"), [elementPosition]() { return QJsonValue(elementPosition->value()); }));
-            propertiesForm->addRow(tr("Size"), element_keyframe_row(elementSize, QStringLiteral("size"), [elementSize]() { return QJsonValue(elementSize->value()); }));
-            propertiesForm->addRow(tr("Brightness"), element_keyframe_row(elementOpacity, QStringLiteral("opacity"), [elementOpacity]() { return QJsonValue(elementOpacity->value()); }));
-            propertiesForm->addRow(tr("Softness"), element_keyframe_row(elementSoftness, QStringLiteral("softness"), [elementSoftness]() { return QJsonValue(elementSoftness->value()); }));
-            propertiesForm->addRow(tr("Aspect"), element_keyframe_row(elementAspect, QStringLiteral("aspect"), [elementAspect]() { return QJsonValue(elementAspect->value()); }));
-            propertiesForm->addRow(tr("Rotation"), element_keyframe_row(elementRotation, QStringLiteral("rotation"), [elementRotation]() { return QJsonValue(elementRotation->value()); }));
-            propertiesForm->addRow(tr("Color"), element_keyframe_row(elementColor, QStringLiteral("color"), [elementColor]() {
+            auto add_element_row = [this, propertiesForm, properties](const QString &text, QWidget *field) {
+                auto *label = new NumericDragLabel(text, field, properties,
+                    [this]() { numeric_label_dragging_ = true; },
+                    [this]() { numeric_label_dragging_ = false; emit property_changed(true); });
+                label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                label->setFixedWidth(fxm::effects::ui::kLabelWidth);
+                label->setMinimumHeight(24);
+                label->setStyleSheet(effect_label_style());
+                propertiesForm->addRow(label, field);
+            };
+            auto add_element_number = [add_element_row, element_keyframe_row](
+                    const QString &text, QDoubleSpinBox *field, const QString &property) {
+                add_element_row(text, element_keyframe_row(field, property,
+                    [field]() { return QJsonValue(field->value()); }));
+            };
+            fxm::effects::ui::set_degrees(elementRotation);
+            add_element_row(tr("Type"), elementType);
+            add_element_number(tr("Axis Position"), elementPosition, QStringLiteral("position"));
+            add_element_number(tr("Size"), elementSize, QStringLiteral("size"));
+            add_element_number(tr("Brightness"), elementOpacity, QStringLiteral("opacity"));
+            add_element_number(tr("Softness"), elementSoftness, QStringLiteral("softness"));
+            add_element_number(tr("Aspect"), elementAspect, QStringLiteral("aspect"));
+            add_element_number(tr("Rotation"), elementRotation, QStringLiteral("rotation"));
+            add_element_row(tr("Color"), element_keyframe_row(elementColor, QStringLiteral("color"), [elementColor]() {
                 const QColor color = color_from_argb(color_button_argb(elementColor));
                 return QJsonValue(QJsonArray{color.redF(), color.greenF(), color.blueF(), color.alphaF()});
             }));
-            fxm_add_panel_section(studioLayout, properties);
-            add_effect_row(tr("Flare Designer"), studio);
 
             auto readState = [this]() {
                 if (!selected_effect()) return QJsonObject{};
@@ -2652,14 +2906,13 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             connect(elementAspect, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [=](double v) { if (!loading_values_) updateElement(QStringLiteral("aspect"), v); });
             connect(elementRotation, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [=](double v) { if (!loading_values_) updateElement(QStringLiteral("rotation"), v); });
             connect(elementColor, &QPushButton::clicked, this, [=]() {
-                const QColor current = color_from_argb(color_button_argb(elementColor));
-                const QColor picked = fxm_pick_color(current, this, tr("Element color"));
-                if (!picked.isValid()) return;
-                set_color_button_argb(elementColor, argb_from_color(picked));
-                QJsonArray encoded; encoded.append(picked.redF()); encoded.append(picked.greenF()); encoded.append(picked.blueF()); encoded.append(picked.alphaF());
-                updateElement(QStringLiteral("color"), encoded);
+                edit_swatch(elementColor, tr("Element color"), [updateElement](uint32_t argb) {
+                    const QColor picked = color_from_argb(argb);
+                    updateElement(QStringLiteral("color"),
+                        QJsonArray{picked.redF(), picked.greenF(), picked.blueF(), picked.alphaF()});
+                });
             });
-            connect(addElement, &QPushButton::clicked, this, [=]() {
+            connect(addElement, &QToolButton::clicked, this, [=]() {
                 QJsonObject object = readState();
                 QJsonArray elements = object.value(QStringLiteral("elements")).toArray();
                 if (elements.size() >= 16) return;
@@ -2667,12 +2920,12 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
                 element.insert(QStringLiteral("color"), QJsonArray{1.0, 0.8, 0.55, 1.0});
                 elements.append(element); object.insert(QStringLiteral("elements"), elements); writeState(object); rebuildList(elements.size() - 1);
             });
-            connect(duplicateElement, &QPushButton::clicked, this, [=]() {
+            connect(duplicateElement, &QToolButton::clicked, this, [=]() {
                 QJsonObject object = readState(); QJsonArray elements = object.value(QStringLiteral("elements")).toArray(); const int row = elementsList->currentRow();
                 if (row < 0 || row >= elements.size() || elements.size() >= 16) return;
                 elements.insert(row + 1, elements.at(row)); object.insert(QStringLiteral("elements"), elements); writeState(object); rebuildList(row + 1);
             });
-            connect(removeElement, &QPushButton::clicked, this, [=]() {
+            connect(removeElement, &QToolButton::clicked, this, [=]() {
                 QJsonObject object = readState(); QJsonArray elements = object.value(QStringLiteral("elements")).toArray(); const int row = elementsList->currentRow();
                 if (row < 0 || row >= elements.size()) return;
                 elements.removeAt(row);
@@ -2685,8 +2938,8 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
                 QJsonObject object = readState(); QJsonArray elements = object.value(QStringLiteral("elements")).toArray(); const int row = elementsList->currentRow(); const int target = row + delta;
                 if (row < 0 || target < 0 || target >= elements.size()) return; const QJsonValue value = elements.at(row); elements.removeAt(row); elements.insert(target, value); object.insert(QStringLiteral("elements"), elements); writeState(object); rebuildList(target);
             };
-            connect(moveUp, &QPushButton::clicked, this, [=]() { moveElement(-1); });
-            connect(moveDown, &QPushButton::clicked, this, [=]() { moveElement(1); });
+            connect(moveUp, &QToolButton::clicked, this, [=]() { moveElement(-1); });
+            connect(moveDown, &QToolButton::clicked, this, [=]() { moveElement(1); });
             rebuildList(0);
             loadElement(elementsList->currentRow());
         }
@@ -2753,13 +3006,6 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
         });
     } else if (selected_effect()->type == LayerEffectType::BackgroundColor) {
         LayerEffect *effect = selected_effect();
-        auto section_label = [box](const QString &text) {
-            auto *label = new QLabel(text, box);
-            QFont f = label->font();
-            f.setBold(true);
-            label->setFont(f);
-            return label;
-        };
         auto *fill = combo();
         fill->addItem(fxm_tr("OBSTitles.Solid"), 0);
         fill->addItem(fxm_tr("OBSTitles.Gradient"), 1);
@@ -2793,30 +3039,6 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
         auto *corner_tr = spin(0.0, 1000.0, 1.0); corner_tr->setValue(effect->corner_radius_tr_prop.is_animated() ? effect->corner_radius_tr_prop.evaluate(lt) : effect->effect_corner_radius_tr);
         auto *corner_br = spin(0.0, 1000.0, 1.0); corner_br->setValue(effect->corner_radius_br_prop.is_animated() ? effect->corner_radius_br_prop.evaluate(lt) : effect->effect_corner_radius_br);
         auto *corner_bl = spin(0.0, 1000.0, 1.0); corner_bl->setValue(effect->corner_radius_bl_prop.is_animated() ? effect->corner_radius_bl_prop.evaluate(lt) : effect->effect_corner_radius_bl);
-        auto *corner_row = new QWidget(box);
-        auto *corner_grid = new QGridLayout(corner_row);
-        corner_grid->setContentsMargins(0, 0, 0, 0);
-        corner_grid->setHorizontalSpacing(6);
-        corner_grid->setVerticalSpacing(4);
-        corner_grid->addWidget(new QLabel(fxm_tr("OBSTitles.TL"), corner_row), 0, 0);
-        corner_grid->addWidget(wrap_scalar_keyframe(corner_tl, &LayerEffect::corner_radius_tl_prop), 0, 1);
-        corner_grid->addWidget(new QLabel(fxm_tr("OBSTitles.TR"), corner_row), 0, 2);
-        corner_grid->addWidget(wrap_scalar_keyframe(corner_tr, &LayerEffect::corner_radius_tr_prop), 0, 3);
-        corner_grid->addWidget(new QLabel(fxm_tr("OBSTitles.BL"), corner_row), 1, 0);
-        corner_grid->addWidget(wrap_scalar_keyframe(corner_bl, &LayerEffect::corner_radius_bl_prop), 1, 1);
-        corner_grid->addWidget(new QLabel(fxm_tr("OBSTitles.BR"), corner_row), 1, 2);
-        corner_grid->addWidget(wrap_scalar_keyframe(corner_br, &LayerEffect::corner_radius_br_prop), 1, 3);
-
-        auto *grad_type = combo();
-        grad_type->addItem(fxm_tr("OBSTitles.LinearGradient"), 0);
-        grad_type->addItem(fxm_tr("OBSTitles.RadialGradient"), 1);
-        grad_type->addItem(fxm_tr("OBSTitles.ConicalGradient"), 2);
-        grad_type->setCurrentIndex(std::max(0, grad_type->findData(effect->effect_gradient_type)));
-        auto *grad_spread = combo();
-        grad_spread->addItem(fxm_tr("OBSTitles.No"), 0);
-        grad_spread->addItem(fxm_tr("OBSTitles.Repeat"), 2);
-        grad_spread->addItem(fxm_tr("OBSTitles.Reflect"), 1);
-        grad_spread->setCurrentIndex(std::max(0, grad_spread->findData(effect->effect_gradient_spread)));
         auto *grad_start = color_button(panel_eval_gradient_start_color(*effect, lt), [this, lt](uint32_t argb){ if (selected_effect()) { selected_effect()->effect_gradient_start_color = argb; set_gradient_start_color_channels_at(*selected_effect(), current_local_time(), argb); } });
         auto *grad_end = color_button(panel_eval_gradient_end_color(*effect, lt), [this, lt](uint32_t argb){ if (selected_effect()) { selected_effect()->effect_gradient_end_color = argb; set_gradient_end_color_channels_at(*selected_effect(), current_local_time(), argb); } });
         auto *grad_start_pos = spin(0.0, 1.0, 0.01); grad_start_pos->setDecimals(3); grad_start_pos->setValue(panel_eval_effect_property(effect->gradient_start_pos_prop, effect->effect_gradient_start_pos, lt));
@@ -2910,39 +3132,124 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             return panel_eval_effect_property(effect.gradient_focal_y_prop, effect.effect_gradient_focal_y, t);
         });
 
-        form->addRow(section_label(fxm_tr("OBSTitles.Appearance")));
+        add_section(fxm_tr("OBSTitles.Appearance"));
         add_effect_row(fxm_tr("OBSTitles.Fill"), fill);
-        add_effect_row(fxm_tr("OBSTitles.FillColor"), wrap_color_keyframe(fill_color, &LayerEffect::color_a, &LayerEffect::color_r, &LayerEffect::color_g, &LayerEffect::color_b));
+        QWidget *fill_color_row = wrap_color_keyframe(fill_color, &LayerEffect::color_a, &LayerEffect::color_r, &LayerEffect::color_g, &LayerEffect::color_b);
+        add_effect_row(fxm_tr("OBSTitles.FillColor"), fill_color_row);
+        add_effect_row(fxm_tr("OBSTitles.OpacityLabel"), wrap_scalar_keyframe(opacity, &LayerEffect::opacity_prop));
+        add_section(fxm_tr("OBSTitles.Stroke"));
         add_effect_row(fxm_tr("OBSTitles.StrokeColor"), wrap_color_keyframe(stroke_color, &LayerEffect::stroke_color_a, &LayerEffect::stroke_color_r, &LayerEffect::stroke_color_g, &LayerEffect::stroke_color_b));
         add_effect_row(fxm_tr("OBSTitles.StrokeWidth"), wrap_scalar_keyframe(stroke_width, &LayerEffect::stroke_width_prop));
         add_effect_row(fxm_tr("OBSTitles.StrokeOpacity"), wrap_scalar_keyframe(stroke_opacity, &LayerEffect::stroke_opacity_prop));
-        add_effect_row(fxm_tr("OBSTitles.OpacityLabel"), wrap_scalar_keyframe(opacity, &LayerEffect::opacity_prop));
-        add_effect_row(fxm_tr("OBSTitles.GradientTypeLabel"), grad_type);
-        add_effect_row(fxm_tr("OBSTitles.SpreadLabel"), grad_spread);
-        add_effect_row(fxm_tr("OBSTitles.StartColorLabel"), wrap_color_keyframe(grad_start, &LayerEffect::gradient_start_color_a, &LayerEffect::gradient_start_color_r, &LayerEffect::gradient_start_color_g, &LayerEffect::gradient_start_color_b));
-        add_effect_row(fxm_tr("OBSTitles.EndColorLabel"), wrap_color_keyframe(grad_end, &LayerEffect::gradient_end_color_a, &LayerEffect::gradient_end_color_r, &LayerEffect::gradient_end_color_g, &LayerEffect::gradient_end_color_b));
-        add_effect_row(fxm_tr("OBSTitles.StartStopLabel"), wrap_scalar_keyframe(grad_start_pos, &LayerEffect::gradient_start_pos_prop));
-        add_effect_row(fxm_tr("OBSTitles.EndStopLabel"), wrap_scalar_keyframe(grad_end_pos, &LayerEffect::gradient_end_pos_prop));
-        add_effect_row(fxm_tr("OBSTitles.StartOpacityLabel"), wrap_scalar_keyframe(grad_start_opacity, &LayerEffect::gradient_start_opacity_prop));
-        add_effect_row(fxm_tr("OBSTitles.EndOpacityLabel"), wrap_scalar_keyframe(grad_end_opacity, &LayerEffect::gradient_end_opacity_prop));
-        add_effect_row(fxm_tr("OBSTitles.GradientOpacityLabel"), wrap_scalar_keyframe(grad_opacity, &LayerEffect::gradient_opacity_prop));
-        add_effect_row(fxm_tr("OBSTitles.AngleLabel"), wrap_scalar_keyframe(grad_angle, &LayerEffect::gradient_angle_prop));
-        add_effect_row(fxm_tr("OBSTitles.CenterXLabel"), wrap_scalar_keyframe(grad_center_x, &LayerEffect::gradient_center_x_prop));
-        add_effect_row(fxm_tr("OBSTitles.CenterYLabel"), wrap_scalar_keyframe(grad_center_y, &LayerEffect::gradient_center_y_prop));
-        add_effect_row(fxm_tr("OBSTitles.ScaleLabel"), wrap_scalar_keyframe(grad_scale, &LayerEffect::gradient_scale_prop));
-        add_effect_row(fxm_tr("OBSTitles.FocalXLabel"), wrap_scalar_keyframe(grad_focal_x, &LayerEffect::gradient_focal_x_prop));
-        add_effect_row(fxm_tr("OBSTitles.FocalYLabel"), wrap_scalar_keyframe(grad_focal_y, &LayerEffect::gradient_focal_y_prop));
-        form->addRow(section_label(fxm_tr("OBSTitles.Padding")));
+        auto *gradient_swatch = make_effect_swatch(box);
+        gradient_swatch->setAccessibleName(fxm_tr("OBSTitles.Gradient"));
+        QWidget *gradient_header = add_section(fxm_tr("OBSTitles.Gradient"));
+        resets->insert(gradient_swatch, reset_on_this_effect([](LayerEffect &target) {
+            reset_effect_gradient(target, fxm::effects::make_default_layer_effect(target.type));
+            return true;
+        }));
+        add_effect_row(fxm_tr("OBSTitles.Gradient"), gradient_swatch);
+        QWidget *grad_opacity_row = wrap_scalar_keyframe(grad_opacity, &LayerEffect::gradient_opacity_prop);
+        add_effect_row(fxm_tr("OBSTitles.GradientOpacityLabel"), grad_opacity_row);
+        QWidget *grad_angle_row = wrap_scalar_keyframe(grad_angle, &LayerEffect::gradient_angle_prop);
+        add_effect_row(fxm_tr("OBSTitles.AngleLabel"), grad_angle_row);
+        QWidget *grad_center_x_row = wrap_scalar_keyframe(grad_center_x, &LayerEffect::gradient_center_x_prop);
+        add_effect_row(fxm_tr("OBSTitles.CenterXLabel"), grad_center_x_row);
+        QWidget *grad_center_y_row = wrap_scalar_keyframe(grad_center_y, &LayerEffect::gradient_center_y_prop);
+        add_effect_row(fxm_tr("OBSTitles.CenterYLabel"), grad_center_y_row);
+        QWidget *grad_scale_row = wrap_scalar_keyframe(grad_scale, &LayerEffect::gradient_scale_prop);
+        add_effect_row(fxm_tr("OBSTitles.ScaleLabel"), grad_scale_row);
+        QWidget *grad_focal_x_row = wrap_scalar_keyframe(grad_focal_x, &LayerEffect::gradient_focal_x_prop);
+        add_effect_row(fxm_tr("OBSTitles.FocalXLabel"), grad_focal_x_row);
+        QWidget *grad_focal_y_row = wrap_scalar_keyframe(grad_focal_y, &LayerEffect::gradient_focal_y_prop);
+        add_effect_row(fxm_tr("OBSTitles.FocalYLabel"), grad_focal_y_row);
+        /* The two end stops stay available as keyframable rows. */
+        QWidget *endpoints_header = add_section(tr("Gradient Endpoints"), false);
+        QWidget *grad_start_row = wrap_color_keyframe(grad_start, &LayerEffect::gradient_start_color_a, &LayerEffect::gradient_start_color_r, &LayerEffect::gradient_start_color_g, &LayerEffect::gradient_start_color_b);
+        add_effect_row(fxm_tr("OBSTitles.StartColorLabel"), grad_start_row);
+        QWidget *grad_end_row = wrap_color_keyframe(grad_end, &LayerEffect::gradient_end_color_a, &LayerEffect::gradient_end_color_r, &LayerEffect::gradient_end_color_g, &LayerEffect::gradient_end_color_b);
+        add_effect_row(fxm_tr("OBSTitles.EndColorLabel"), grad_end_row);
+        QWidget *grad_start_pos_row = wrap_scalar_keyframe(grad_start_pos, &LayerEffect::gradient_start_pos_prop);
+        add_effect_row(fxm_tr("OBSTitles.StartStopLabel"), grad_start_pos_row);
+        QWidget *grad_end_pos_row = wrap_scalar_keyframe(grad_end_pos, &LayerEffect::gradient_end_pos_prop);
+        add_effect_row(fxm_tr("OBSTitles.EndStopLabel"), grad_end_pos_row);
+        QWidget *grad_start_opacity_row = wrap_scalar_keyframe(grad_start_opacity, &LayerEffect::gradient_start_opacity_prop);
+        add_effect_row(fxm_tr("OBSTitles.StartOpacityLabel"), grad_start_opacity_row);
+        QWidget *grad_end_opacity_row = wrap_scalar_keyframe(grad_end_opacity, &LayerEffect::gradient_end_opacity_prop);
+        add_effect_row(fxm_tr("OBSTitles.EndOpacityLabel"), grad_end_opacity_row);
+        /* Only the settings of the chosen fill are on screen. */
+        auto show_fill_rows = [fill, fill_color_row, gradient_header, endpoints_header]() {
+            const bool gradient = fill->currentData().toInt() == 1;
+            set_effect_row_visible(fill_color_row, !gradient);
+            gradient_header->setVisible(gradient);
+            endpoints_header->setVisible(gradient);
+        };
+        show_fill_rows();
+        connect(fill, QOverload<int>::of(&QComboBox::currentIndexChanged), box,
+                [show_fill_rows](int) { show_fill_rows(); });
+        auto refresh_gradient = [gradient_swatch, grad_focal_x_row, grad_focal_y_row](
+                                    const LayerEffect &source, double t) {
+            RichTextFill shown = panel_gradient_fill(source, t);
+            const bool radial = shown.gradient_type == 1;
+            const QString type_name = shown.gradient_type == 2 ? fxm_tr("OBSTitles.ConicalGradient")
+                : radial ? fxm_tr("OBSTitles.RadialGradient") : fxm_tr("OBSTitles.LinearGradient");
+            gradient_swatch->setToolTip(type_name);
+            fxm::ui::set_swatch_brush(gradient_swatch, fxm::ui::swatch_gradient_brush(shown));
+            set_effect_row_visible(grad_focal_x_row, radial);
+            set_effect_row_visible(grad_focal_y_row, radial);
+        };
+        refresh_gradient(*effect, lt);
+        refresh_bindings_.push_back({gradient_swatch, refresh_gradient});
+        /* Edits are live while the editor is open and become one undo step. */
+        connect(gradient_swatch, &QPushButton::clicked, this, [this, box, gradient_swatch]() {
+            const int index = effect_index_for_object(box);
+            if (!layer_ || layer_->locked || index < 0)
+                return;
+            set_active_effect_index(index);
+            const std::shared_ptr<Layer> layer = layer_;
+            const LayerEffect before = layer->effects[static_cast<size_t>(index)];
+            RichTextFill previous = panel_gradient_fill(before, current_local_time());
+            auto fold_alpha = [](uint32_t &argb, float &opacity) {
+                opacity *= static_cast<float>((argb >> 24) & 0xFF) / 255.0f;
+                argb |= 0xFF000000u;
+            };
+            const RichTextFill initial = previous;
+            fold_alpha(previous.gradient_start_color, previous.gradient_start_opacity);
+            fold_alpha(previous.gradient_end_color, previous.gradient_end_opacity);
+            bool changed = false;
+            numeric_label_dragging_ = true;
+            const bool accepted = fxm_edit_gradient_popup(
+                gradient_swatch, fxm_tr("OBSTitles.Gradient"), initial,
+                [this, layer, index, &previous, &changed](const RichTextFill &next) {
+                    if (layer_ != layer || index >= static_cast<int>(layer->effects.size()))
+                        return;
+                    changed = true;
+                    apply_gradient_edit(layer->effects[static_cast<size_t>(index)],
+                                        current_local_time(), previous, next);
+                    previous = next;
+                    emit_effect_changed();
+                    update_bound_controls();
+                });
+            numeric_label_dragging_ = false;
+            if (!changed || layer_ != layer || index >= static_cast<int>(layer->effects.size()))
+                return;
+            if (!accepted)
+                layer->effects[static_cast<size_t>(index)] = before;
+            emit property_changed(true);
+            update_bound_controls();
+        });
+        add_section(fxm_tr("OBSTitles.Padding"));
         add_effect_row(fxm_tr("OBSTitles.LeftPadding"), wrap_scalar_keyframe(pad_left, &LayerEffect::padding_left_prop));
         add_effect_row(fxm_tr("OBSTitles.RightPadding"), wrap_scalar_keyframe(pad_right, &LayerEffect::padding_right_prop));
         add_effect_row(fxm_tr("OBSTitles.TopPadding"), wrap_scalar_keyframe(pad_top, &LayerEffect::padding_top_prop));
         add_effect_row(fxm_tr("OBSTitles.BottomPadding"), wrap_scalar_keyframe(pad_bottom, &LayerEffect::padding_bottom_prop));
-        form->addRow(section_label(fxm_tr("OBSTitles.Corners")));
-        add_effect_row(fxm_tr("OBSTitles.CornerInitials"), corner_row);
+        add_section(fxm_tr("OBSTitles.Corners"));
+        add_effect_row(tr("Top Left"), wrap_scalar_keyframe(corner_tl, &LayerEffect::corner_radius_tl_prop));
+        add_effect_row(tr("Top Right"), wrap_scalar_keyframe(corner_tr, &LayerEffect::corner_radius_tr_prop));
+        add_effect_row(tr("Bottom Right"), wrap_scalar_keyframe(corner_br, &LayerEffect::corner_radius_br_prop));
+        add_effect_row(tr("Bottom Left"), wrap_scalar_keyframe(corner_bl, &LayerEffect::corner_radius_bl_prop));
 
         connect(fill, QOverload<int>::of(&QComboBox::activated), this, [this, fill](int){ if (selected_effect()) { selected_effect()->effect_fill_type = fill->currentData().toInt(); emit_effect_changed(); }});
-        connect(grad_type, QOverload<int>::of(&QComboBox::activated), this, [this, grad_type](int){ if (selected_effect()) { selected_effect()->effect_gradient_type = grad_type->currentData().toInt(); emit_effect_changed(); }});
-        connect(grad_spread, QOverload<int>::of(&QComboBox::activated), this, [this, grad_spread](int){ if (selected_effect()) { selected_effect()->effect_gradient_spread = grad_spread->currentData().toInt(); emit_effect_changed(); }});
         connect(grad_start_pos, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_gradient_start_pos = (float)v; set_animated_value(selected_effect()->gradient_start_pos_prop, current_local_time(), v); emit_effect_changed(); }});
         connect(grad_end_pos, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_gradient_end_pos = (float)v; set_animated_value(selected_effect()->gradient_end_pos_prop, current_local_time(), v); emit_effect_changed(); }});
         connect(grad_start_opacity, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_gradient_start_opacity = (float)v; set_animated_value(selected_effect()->gradient_start_opacity_prop, current_local_time(), v); emit_effect_changed(); }});
@@ -3015,12 +3322,11 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
         bind_numeric(spread, [](const LayerEffect &effect, double t) {
             return panel_eval_effect_property(effect.spread_prop, effect.effect_spread, t);
         });
-        auto *angle_field = fxm_make_angle_field(angle, box);
         add_effect_row(fxm_tr("OBSTitles.PresetLabel"), preset);
         add_effect_row(fxm_tr("OBSTitles.ColorLabel"), wrap_color_keyframe(color, &LayerEffect::color_a, &LayerEffect::color_r, &LayerEffect::color_g, &LayerEffect::color_b));
         add_effect_row(fxm_tr("OBSTitles.OpacityLabel"), wrap_scalar_keyframe(opacity, &LayerEffect::opacity_prop));
         add_effect_row(fxm_tr("OBSTitles.DistanceLabel"), wrap_scalar_keyframe(dist, &LayerEffect::distance_prop));
-        add_effect_row(fxm_tr("OBSTitles.AngleLabel"), wrap_scalar_keyframe(angle_field, &LayerEffect::angle_prop, [angle]() { return angle->value(); }));
+        add_effect_row(fxm_tr("OBSTitles.AngleLabel"), wrap_scalar_keyframe(angle, &LayerEffect::angle_prop));
         add_effect_row(fxm_tr("OBSTitles.BlurLabel"), wrap_scalar_keyframe(blur, &LayerEffect::size_prop));
         add_effect_row(fxm_tr("OBSTitles.SpreadLabel"), wrap_scalar_keyframe(spread, &LayerEffect::spread_prop));
         connect(opacity, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, lt](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_opacity = (float)v; set_animated_value(selected_effect()->opacity_prop, current_local_time(), v); emit_effect_changed(); }});
@@ -4132,11 +4438,10 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
         bind_numeric(size, [](const LayerEffect &effect, double t) {
             return panel_eval_effect_property(effect.size_prop, effect.effect_size, t);
         });
-        auto *angle_field = fxm_make_angle_field(angle, box);
         add_effect_row(fxm_tr("OBSTitles.ColorLabel"), wrap_color_keyframe(color, &LayerEffect::color_a, &LayerEffect::color_r, &LayerEffect::color_g, &LayerEffect::color_b));
         add_effect_row(fxm_tr("OBSTitles.OpacityLabel"), wrap_scalar_keyframe(opacity, &LayerEffect::opacity_prop));
         add_effect_row(fxm_tr("OBSTitles.DistanceLabel"), wrap_scalar_keyframe(dist, &LayerEffect::distance_prop));
-        add_effect_row(fxm_tr("OBSTitles.AngleLabel"), wrap_scalar_keyframe(angle_field, &LayerEffect::angle_prop, [angle]() { return angle->value(); }));
+        add_effect_row(fxm_tr("OBSTitles.AngleLabel"), wrap_scalar_keyframe(angle, &LayerEffect::angle_prop));
         add_effect_row(fxm_tr("OBSTitles.SizeRadiusLabel"), wrap_scalar_keyframe(size, &LayerEffect::size_prop));
         connect(opacity, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, lt](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_opacity = (float)v; set_animated_value(selected_effect()->opacity_prop, current_local_time(), v); emit_effect_changed(); }});
         connect(dist, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, lt](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_distance = (float)v; set_animated_value(selected_effect()->distance_prop, current_local_time(), v); emit_effect_changed(); }});
@@ -4168,13 +4473,12 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
         bind_numeric(blur, [](const LayerEffect &effect, double t) {
             return panel_eval_effect_property(effect.size_prop, effect.effect_size, t);
         });
-        auto *angle_field = fxm_make_angle_field(angle, box);
-        add_effect_row(fxm_tr("OBSTitles.LongShadowColor"), wrap_color_keyframe(color, &LayerEffect::color_a, &LayerEffect::color_r, &LayerEffect::color_g, &LayerEffect::color_b));
-        add_effect_row(fxm_tr("OBSTitles.LongShadowOpacity"), wrap_scalar_keyframe(opacity, &LayerEffect::opacity_prop));
-        add_effect_row(fxm_tr("OBSTitles.LongShadowLength"), wrap_scalar_keyframe(length, &LayerEffect::distance_prop));
-        add_effect_row(fxm_tr("OBSTitles.LongShadowAngle"), wrap_scalar_keyframe(angle_field, &LayerEffect::angle_prop, [angle]() { return angle->value(); }));
-        add_effect_row(fxm_tr("OBSTitles.LongShadowFalloff"), wrap_scalar_keyframe(falloff, &LayerEffect::falloff_prop));
-        add_effect_row(fxm_tr("OBSTitles.LongShadowBlur"), wrap_scalar_keyframe(blur, &LayerEffect::size_prop));
+        add_effect_row(fxm_tr("OBSTitles.ColorLabel"), wrap_color_keyframe(color, &LayerEffect::color_a, &LayerEffect::color_r, &LayerEffect::color_g, &LayerEffect::color_b));
+        add_effect_row(fxm_tr("OBSTitles.OpacityLabel"), wrap_scalar_keyframe(opacity, &LayerEffect::opacity_prop));
+        add_effect_row(tr("Length"), wrap_scalar_keyframe(length, &LayerEffect::distance_prop));
+        add_effect_row(fxm_tr("OBSTitles.AngleLabel"), wrap_scalar_keyframe(angle, &LayerEffect::angle_prop));
+        add_effect_row(fxm_tr("OBSTitles.FalloffLabel"), wrap_scalar_keyframe(falloff, &LayerEffect::falloff_prop));
+        add_effect_row(fxm_tr("OBSTitles.BlurLabel"), wrap_scalar_keyframe(blur, &LayerEffect::size_prop));
         connect(opacity, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, lt](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_opacity = (float)v; set_animated_value(selected_effect()->opacity_prop, current_local_time(), v); emit_effect_changed(); }});
         connect(length, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, lt](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_distance = (float)v; set_animated_value(selected_effect()->distance_prop, current_local_time(), v); emit_effect_changed(); }});
         connect(angle, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, lt](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_angle = (float)v; set_animated_value(selected_effect()->angle_prop, current_local_time(), v); emit_effect_changed(); }});
@@ -4191,10 +4495,14 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             outside->setChecked(effect->effect_outside_hard_alpha);
             outside_invert->setChecked(effect->effect_outside_hard_alpha_invert);
             outside_invert->setEnabled(effect->effect_outside_hard_alpha);
+            outside_invert->setObjectName(QStringLiteral("FluxMotionEffectOutsideInvert"));
+            outside->setProperty("fxmCompositingRow", true);
+            outside_invert->setProperty("fxmCompositingRow", true);
             add_effect_row(QString(), outside);
             add_effect_row(QString(), outside_invert);
             connect(outside, &QCheckBox::toggled, this, [this, outside_invert](bool value) {
                 outside_invert->setEnabled(value);
+                set_effect_row_visible(outside_invert, value);
                 if (!loading_values_ && selected_effect()) {
                     selected_effect()->effect_outside_hard_alpha = value;
                     emit_effect_changed();
@@ -4221,10 +4529,14 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             behind->setChecked(effect->affect_layers_behind);
             behind_invert->setChecked(effect->affect_layers_behind_invert);
             behind_invert->setEnabled(effect->affect_layers_behind);
+            behind_invert->setObjectName(QStringLiteral("FluxMotionEffectBehindInvert"));
+            behind->setProperty("fxmCompositingRow", true);
+            behind_invert->setProperty("fxmCompositingRow", true);
             add_effect_row(QString(), behind);
             add_effect_row(QString(), behind_invert);
             connect(behind, &QCheckBox::toggled, this, [this, behind_invert](bool value) {
                 behind_invert->setEnabled(value);
+                set_effect_row_visible(behind_invert, value);
                 if (!loading_values_ && selected_effect()) {
                     selected_effect()->affect_layers_behind = value;
                     emit_effect_changed();
@@ -4238,10 +4550,51 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             });
         }
     }
+    /* Opacity, inversion and mask behaviour close every effect in one place. */
+    {
+        std::vector<std::pair<QWidget *, QWidget *>> compositing;
+        for (int row = 0; row < form->rowCount();) {
+            QLayoutItem *field_item = form->itemAt(row, QFormLayout::FieldRole);
+            QWidget *field = field_item ? field_item->widget() : nullptr;
+            if (!field || !field->property("fxmCompositingRow").toBool()) {
+                ++row;
+                continue;
+            }
+            const QFormLayout::TakeRowResult taken = form->takeRow(row);
+            QWidget *label = taken.labelItem ? taken.labelItem->widget() : nullptr;
+            delete taken.labelItem;
+            delete taken.fieldItem;
+            if (field->objectName() == QStringLiteral("FluxMotionEffectOpacity"))
+                compositing.insert(compositing.begin(), {label, field});
+            else
+                compositing.push_back({label, field});
+        }
+        if (!compositing.empty()) {
+            *current_form = form;
+            if (form->rowCount() > 0)
+                add_section(tr("Compositing"));
+            for (const auto &[label, field] : compositing)
+                (*current_form)->addRow(label, field);
+        }
+        if (const LayerEffect *effect = selected_effect()) {
+            for (QWidget *toggle : box->findChildren<QWidget *>()) {
+                const QString role = toggle->objectName();
+                if (role == QStringLiteral("FluxMotionEffectOutsideInvert"))
+                    set_effect_row_visible(toggle, effect->effect_outside_hard_alpha);
+                else if (role == QStringLiteral("FluxMotionEffectBehindInvert"))
+                    set_effect_row_visible(toggle, effect->affect_layers_behind);
+            }
+        }
+    }
     FxmCollapsiblePanel *panel = fxm_add_panel_section(settings_layout_, box);
     if (!panel)
         return;
     panel->setProperty("fxmEffectIndex", effect_index);
+    /* Section forms share the panel's label and control edges. */
+    for (QWidget *host : box->findChildren<QWidget *>()) {
+        if (host->property("fxmEffectSectionBody").toBool() && host->layout())
+            host->layout()->setContentsMargins(0, 0, 0, 0);
+    }
     panel->setOrderPersistenceEnabled(false);
     effect_panels_.push_back(panel);
 
@@ -4289,21 +4642,25 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             if (!descriptor->cacheable_when_static)
                 badges << QStringLiteral("CACHE");
         }
+        QStringList details;
         for (const QString &badge : badges) {
+            if (badge != QStringLiteral("PLUGIN")) {
+                details << (badge == QStringLiteral("CACHE")
+                    ? tr("Cache-breaking effect")
+                    : badge == QStringLiteral("SCREEN") ? tr("Screen-space effect") : badge);
+                continue;
+            }
             auto *label = new QLabel(badge, panel);
             label->setStyleSheet(QStringLiteral(
                 "QLabel{font-size:8px;font-weight:600;padding:1px 3px;"
                 "border:1px solid palette(mid);border-radius:2px;}"));
-            label->setToolTip(badge == QStringLiteral("CACHE")
-                ? tr("Cache-breaking effect")
-                : badge == QStringLiteral("SCREEN")
-                    ? tr("Screen-space effect") : badge);
             panel->addHeaderWidget(label);
         }
+        panel->setToolTip(details.join(QStringLiteral(" · ")));
     }
 
     auto *more_button = new QToolButton(panel);
-    more_button->setText(QStringLiteral("⋮"));
+    more_button->setIcon(fxm_icon("dots-vertical.svg"));
     more_button->setAutoRaise(true);
     more_button->setFixedSize(20, 20);
     more_button->setToolTip(tr("Effect actions"));
@@ -4322,7 +4679,7 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
         paste->setEnabled(QApplication::clipboard()->mimeData()->hasFormat(
             QString::fromUtf8(kEffectStackMimeType)));
         QAction *replace = menu.addAction(tr("Replace effect…"));
-        QAction *reset = menu.addAction(fxm_icon("reset.svg"), tr("Defaults"));
+        QAction *reset = menu.addAction(fxm_icon("reset.svg"), tr("Reset effect"));
         menu.addSeparator();
         QAction *duplicate = menu.addAction(obs_icon("duplicate.svg"),
                                              fxm_tr("OBSTitles.DuplicateEffect"));
@@ -4376,6 +4733,8 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
 
     for (size_t index = numeric_start; index < numeric_bindings_.size(); ++index)
         numeric_bindings_[index].effect_index = effect_index;
+    for (size_t index = refresh_start; index < refresh_bindings_.size(); ++index)
+        refresh_bindings_[index].effect_index = effect_index;
     for (size_t index = color_start; index < color_bindings_.size(); ++index)
         color_bindings_[index].effect_index = effect_index;
     for (size_t index = bool_start; index < bool_bindings_.size(); ++index)

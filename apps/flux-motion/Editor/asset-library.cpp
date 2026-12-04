@@ -1,5 +1,7 @@
 #include "asset-library.h"
+#include "fxm-canvas-background.h"
 #include "fxm-dock-bar.h"
+#include "fxm-thumbnail-size.h"
 #include "title-assets.h"
 #include "title-localization.h"
 
@@ -17,6 +19,8 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QPainter>
+#include <QPainterPath>
+#include <QSlider>
 #include <QPixmap>
 #include <QTimer>
 #include <QToolButton>
@@ -39,7 +43,7 @@ protected:
         auto *mime = new QMimeData();
         mime->setData(QString::fromUtf8(kAssetLayerMimeType),
                       items.front()->data(Qt::UserRole).toString().toUtf8());
-        mime->setText(items.front()->text());
+        mime->setText(items.front()->text().section(QLatin1Char('\n'), 0, 0));
         return mime;
     }
 
@@ -54,21 +58,34 @@ protected:
     }
 };
 
-QPixmap assetThumbnail(const Title &title, const QSize &size)
+/* Always a square tile: artwork of any aspect ratio is fitted inside it. */
+QPixmap assetThumbnail(const Title &title, int extent, qreal device_pixel_ratio)
 {
-    QPixmap pixmap(size);
+    const QSize size(extent, extent);
+    QPixmap pixmap(size * device_pixel_ratio);
+    pixmap.setDevicePixelRatio(device_pixel_ratio);
     pixmap.fill(Qt::transparent);
+    QPainterPath tile;
+    const QRect bounds(QPoint(0, 0), size);
+    constexpr int inset = fxm::ui::kThumbnailInset;
+    tile.addRoundedRect(QRectF(bounds).adjusted(inset, inset, -inset, -inset),
+                        fxm::ui::kThumbnailRadius, fxm::ui::kThumbnailRadius);
     if (!title.preview_screenshot_png_base64.empty()) {
         QPixmap decoded;
         const QByteArray bytes = QByteArray::fromBase64(
             QByteArray::fromStdString(title.preview_screenshot_png_base64));
         if (decoded.loadFromData(bytes, "PNG")) {
             QPainter p(&pixmap);
+            p.setRenderHint(QPainter::Antialiasing, true);
             p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            const QPixmap scaled = decoded.scaled(size, Qt::KeepAspectRatio,
-                                                   Qt::SmoothTransformation);
-            p.drawPixmap((size.width() - scaled.width()) / 2,
-                         (size.height() - scaled.height()) / 2, scaled);
+            p.setClipPath(tile);
+            fxm::ui::paint_canvas_background(
+                p, bounds, fxm::ui::saved_canvas_background(), 8);
+            const QSizeF fitted = QSizeF(decoded.size()).scaled(QSizeF(size),
+                                                                Qt::KeepAspectRatio);
+            p.drawPixmap(QRectF(QPointF((extent - fitted.width()) / 2.0,
+                                        (extent - fitted.height()) / 2.0), fitted),
+                         decoded, QRectF(decoded.rect()));
             return pixmap;
         }
     }
@@ -77,10 +94,9 @@ QPixmap assetThumbnail(const Title &title, const QSize &size)
     p.setRenderHint(QPainter::Antialiasing, true);
     const QColor bg = QApplication::palette().color(QPalette::Base);
     const QColor fg = QApplication::palette().color(QPalette::Text);
-    p.fillRect(pixmap.rect(), bg);
+    p.fillPath(tile, bg);
     p.setPen(fg);
-    p.drawRoundedRect(pixmap.rect().adjusted(1, 1, -2, -2), 5, 5);
-    p.drawText(pixmap.rect().adjusted(6, 4, -6, -4),
+    p.drawText(bounds.adjusted(6, 4, -6, -4),
                Qt::AlignCenter | Qt::TextWordWrap,
                QString::fromStdString(title.name));
     return pixmap;
@@ -111,8 +127,6 @@ AssetLibraryPanel::AssetLibraryPanel(bool animated_assets, QWidget *parent,
 
     list_ = new AssetListWidget(this);
     list_->setViewMode(QListView::IconMode);
-    list_->setIconSize(QSize(128, 72));
-    list_->setGridSize(QSize(154, 112));
     list_->setResizeMode(QListView::Adjust);
     list_->setMovement(QListView::Static);
     list_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -121,6 +135,8 @@ AssetLibraryPanel::AssetLibraryPanel(bool animated_assets, QWidget *parent,
     list_->setDefaultDropAction(Qt::CopyAction);
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
     root->addWidget(list_, 1);
+    thumbnail_size_ = fxm::ui::add_thumbnail_size_row(
+        root, list_, QStringLiteral("assets"), [this](int) { refreshList(); });
 
     auto *bar = fxm::ui::make_dock_bar(this);
     auto *edit_button = fxm::ui::add_dock_bar_button(
@@ -167,6 +183,7 @@ AssetLibraryPanel::AssetLibraryPanel(bool animated_assets, QWidget *parent,
     change_callback_id_ = TitleDataStore::instance().on_change([this]() {
         QTimer::singleShot(0, this, [this]() { reload(); });
     });
+    fxm::ui::subscribe_canvas_background(this, [this]() { refreshList(); });
     reload();
 }
 
@@ -225,6 +242,8 @@ void AssetLibraryPanel::refreshList()
     const QString query = search_->text().trimmed();
     const QString category = category_filter_->currentData().toString();
     list_->clear();
+    const int extent = thumbnail_size_->value();
+    const QSize cell = fxm::ui::apply_thumbnail_metrics(list_, extent);
 
     for (const auto &title : TitleDataStore::instance().title_snapshots()) {
         if (!title || !title->is_asset ||
@@ -243,16 +262,21 @@ void AssetLibraryPanel::refreshList()
         if (!category.isEmpty() && title_category.compare(category, Qt::CaseInsensitive) != 0)
             continue;
 
-        auto *item = new QListWidgetItem(QIcon(assetThumbnail(*title, QSize(128, 72))), name);
+        const QPixmap thumbnail = assetThumbnail(*title, extent, devicePixelRatioF());
+        QIcon icon(thumbnail);
+        icon.addPixmap(thumbnail, QIcon::Selected);
+        auto *item = new QListWidgetItem(
+            icon, title_category.isEmpty()
+                      ? name : name + QLatin1Char('\n') + title_category);
+        item->setSizeHint(cell);
         item->setData(Qt::UserRole, QString::fromStdString(title->id));
-        item->setToolTip(QStringLiteral("%1%2\n%3 · %4 s")
+        item->setToolTip(name + QLatin1Char('\n') + QStringLiteral("%1%2\n%3 · %4 s")
             .arg(title_category,
                  title_tags.isEmpty()
                     ? QString() : QStringLiteral(" · %1").arg(title_tags.join(QStringLiteral(", "))),
                  animated_assets_ ? fxm_tr("OBSTitles.AnimatedAsset")
                                   : fxm_tr("OBSTitles.Asset"))
             .arg(title->duration, 0, 'f', 2));
-        item->setTextAlignment(Qt::AlignHCenter | Qt::AlignTop);
         list_->addItem(item);
         if (item->data(Qt::UserRole).toString() == previous)
             list_->setCurrentItem(item);

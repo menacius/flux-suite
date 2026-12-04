@@ -372,6 +372,38 @@ struct TitleProject {
     std::vector<std::shared_ptr<Title>> titles;
 };
 
+/* The type shown for a title follows its current content, because graphic_type
+ * only records the authored Stinger choice reliably. Precedence: Stinger, then
+ * scene mask (Mask), then editable text (Title, shown with the Text icon),
+ * otherwise Graphic. */
+inline TitleGraphicType title_display_graphic_type(const Title &title)
+{
+    if (title.graphic_type == TitleGraphicType::Stinger)
+        return TitleGraphicType::Stinger;
+    bool has_editable_text = false;
+    for (const auto &layer : title.layers) {
+        if (!layer)
+            continue;
+        if (layer->use_as_scene_mask && layer_type_can_be_scene_mask(layer->type))
+            return TitleGraphicType::Mask;
+        has_editable_text = has_editable_text ||
+            (layer->expose_text && (layer->type == LayerType::Text ||
+                                    layer->type == LayerType::Ticker));
+    }
+    return has_editable_text ? TitleGraphicType::Title : TitleGraphicType::Graphic;
+}
+
+inline const char *title_type_icon_name(TitleGraphicType type)
+{
+    switch (type) {
+    case TitleGraphicType::Graphic: return "title-type-graphic.svg";
+    case TitleGraphicType::Mask: return "title-type-mask.svg";
+    case TitleGraphicType::Stinger: return "title-type-stinger.svg";
+    case TitleGraphicType::Title: break;
+    }
+    return "title-type-text.svg";
+}
+
 struct ProjectLoadProgress {
     std::string step;
     std::string file;
@@ -570,6 +602,11 @@ public:
 
     /* Persistence */
     static std::string data_path();
+    /* Call before load() when the current scene collection turns out to be a
+     * renamed or duplicated copy of source_name. */
+    static bool adopt_collection_store(const std::string &source_name,
+                                       const std::string &stamp);
+    static void retire_collection_store(const std::string &name);
     void load();
     void save() const;
     void save_async() const;

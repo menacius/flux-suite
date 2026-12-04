@@ -21,6 +21,7 @@ struct Datum {
     bool fill_enabled = true;
     bool outline_enabled = true;
     double line_thickness = -1.0;
+    bool color_override = false; /* the value carries its own colour */
 };
 
 struct DataSet {

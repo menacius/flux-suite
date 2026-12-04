@@ -280,6 +280,7 @@ DataSet map_layer_data(const Layer &layer)
             datum.metadata = value.metadata;
             datum.color = value.color_override ? value.color : series_it->color;
             datum.fill_color = value.color_override ? value.color : series_it->fill_color;
+            datum.color_override = value.color_override;
             datum.fill_enabled = series_it->fill_enabled;
             datum.outline_enabled = series_it->outline_enabled;
             datum.line_thickness = series_it->line_thickness;
@@ -365,6 +366,7 @@ DataSet map_layer_data(const Layer &layer)
                 if (valid_color) {
                     datum.color = parsed;
                     datum.fill_color = parsed;
+                    datum.color_override = true;
                 }
             }
             const std::string secondary_field = series.secondary_value_field.empty()

@@ -710,7 +710,27 @@ std::shared_ptr<Layer> TitleEditor::create_basic_layer(LayerType type, const QSt
         series.id = "value";
         series.name = editor_text_std("OBSTitles.ChartValueSeries");
         series.value_field = "value";
+        series.color = 0xFF6366F1u;
+        series.fill_color = 0xFF6366F1u;
+        series.outline_enabled = true;
         l->chart_series.push_back(std::move(series));
+        /* A new chart starts as a finished dark card. */
+        l->chart_background_enabled = true;
+        l->chart_background_color = 0xF0111827u;
+        l->chart_grid_color = 0x24FFFFFFu;
+        l->chart_axis_color = 0x66FFFFFFu;
+        l->chart_label_color = 0xFFE5E7EBu;
+        l->chart_axes_enabled = false;
+        l->chart_data_labels_enabled = true;
+        l->chart_smooth_lines = true;
+        l->chart_corner_radius.static_value = 10.0;
+        l->chart_line_thickness.static_value = 4.0;
+        l->chart_bar_width.static_value = 0.58;
+        l->chart_padding.static_value = 28.0;
+        l->chart_margin_left.static_value = 56.0;
+        l->chart_margin_top.static_value = 24.0;
+        l->chart_margin_right.static_value = 12.0;
+        l->chart_margin_bottom.static_value = 42.0;
         const std::array<double, 3> sample_values{42.0, 31.0, 18.0};
         const std::array<const char *, 3> sample_categories{"Athens", "Thessaloniki", "Patras"};
         for (std::size_t index = 0; index < sample_values.size(); ++index) {
@@ -1082,6 +1102,12 @@ void TitleEditor::build_file_menu(QMenuBar *menu_bar)
     register_file_command(file_menu_, FileCommand::Import,
                           fxm_tr("OBSTitles.ImportEllipsis"),
                           obs_icon("import.svg"));
+    if (execution_context_.supports_new_open) {
+        file_menu_->addAction(obs_icon("add.svg"),
+                              fxm_tr("OBSTitles.TemplatesLibraryEllipsis"),
+                              QKeySequence(QStringLiteral("Ctrl+Shift+N")),
+                              this, [this]() { show_templates_library(); });
+    }
     file_menu_->addSeparator();
 
     register_file_command(file_menu_, FileCommand::Save,
@@ -1103,6 +1129,10 @@ void TitleEditor::build_file_menu(QMenuBar *menu_bar)
     act_export_media_ = register_file_command(
         file_menu_, FileCommand::ExportMedia,
         fxm_tr("OBSTitles.ExportAsMedia"), obs_icon("export.svg"));
+    file_menu_->addAction(obs_icon("export.svg"), fxm_tr("OBSTitles.ExportMogrt"),
+                          this, [this]() {
+        if (title_) fxm::mogrt::run_export_dialog(this, *title_);
+    });
     register_file_command(file_menu_, FileCommand::ProjectSettings,
                           fxm_tr("OBSTitles.ProjectSettingsEllipsis"),
                           obs_icon("settings.svg"));
@@ -1337,6 +1367,25 @@ void TitleEditor::build_ui()
     connect(preferences_action, &QAction::triggered, this, &TitleEditor::show_preferences);
 
     auto *view_menu = menu_bar->addMenu(fxm_tr("OBSTitles.View"));
+    auto *tabs_menu = view_menu->addMenu(fxm_tr("OBSTitles.PropertiesTabsPosition"));
+    auto *tabs_group = new QActionGroup(tabs_menu);
+    const std::pair<const char *, FxmInspectorTabsPosition> tab_positions[] = {
+        {"OBSTitles.PropertiesTabsTop", FxmInspectorTabsPosition::Top},
+        {"OBSTitles.PropertiesTabsTopLeft", FxmInspectorTabsPosition::TopLeft},
+        {"OBSTitles.PropertiesTabsTopRight", FxmInspectorTabsPosition::TopRight},
+        {"OBSTitles.PropertiesTabsBottom", FxmInspectorTabsPosition::Bottom},
+    };
+    for (const auto &[key, position] : tab_positions) {
+        QAction *action = tabs_menu->addAction(fxm_tr(key));
+        action->setCheckable(true);
+        action->setChecked(fxm_inspector_tabs_position() == position);
+        tabs_group->addAction(action);
+        connect(action, &QAction::triggered, this, [position = position]() {
+            fxm_set_inspector_tabs_position(position);
+        });
+    }
+    view_menu->addSeparator();
+
     act_rulers_visible_ = view_menu->addAction(fxm_tr("OBSTitles.Rulers"));
     act_rulers_visible_->setCheckable(true);
     register_editor_shortcut(act_rulers_visible_,

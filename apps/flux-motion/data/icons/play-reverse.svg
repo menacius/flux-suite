@@ -1,3 +1,3 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512">
-  <path fill="currentColor" d="M311 39c14.8-9.1 33.4-9.4 48.5-.9S384 62.6 384 80v352c0 17.4-9.4 33.4-24.5 41.9s-33.7 8.1-48.5-.9L23 297C8.7 288.3 0 272.8 0 256s8.7-32.2 23-41L311 39z"/>
-</svg>
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Flux Motion timeline: play-reverse (supplied play artwork, mirrored) -->
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" aria-hidden="true" role="img" width="64" height="64" viewBox="0 0 512 512"><g transform="matrix(-1 0 0 1 512 0)"><path fill="currentColor" d="M133 440a35.37 35.37 0 0 1-17.5-4.67c-12-6.8-19.46-20-19.46-34.33V111c0-14.37 7.46-27.53 19.46-34.33a35.13 35.13 0 0 1 35.77.45l247.85 148.36a36 36 0 0 1 0 61l-247.89 148.4A35.5 35.5 0 0 1 133 440"></path></g></svg>

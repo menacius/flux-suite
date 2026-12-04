@@ -6,6 +6,7 @@
 
 #include "../../Core/serialization-passthrough.h"
 #include "animation.h"
+#include "../text/title-rich-text.h"
 
 /* ══════════════════════════════════════════════════════════════════
  *  Stackable layer effects
@@ -237,6 +238,8 @@ struct LayerEffect {
     float effect_gradient_scale = 1.0f;
     float effect_gradient_focal_x = 0.5f;
     float effect_gradient_focal_y = 0.5f;
+    /* Stops between the animatable start and end stops. */
+    std::vector<GradientStop> effect_gradient_stops;
 
     AnimatedProperty enabled_prop { "effect_enabled", 1.0 };
     AnimatedProperty brightness_prop { "effect_brightness", 0.0 };

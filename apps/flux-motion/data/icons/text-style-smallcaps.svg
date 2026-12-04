@@ -1,14 +1,19 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg id="Layer_1" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 206 206">
-  <defs>
-    <style>
-      .cls-1 {
-        stroke: currentColor;
-        stroke-miterlimit: 10;
-        stroke-width: 4px;
-      }
-    </style>
-  </defs>
-  <path d="M113.67,73.32h-33.58v85.65h-29.17v-85.65H17.33v-26.29h96.34v26.29Z"/>
-  <path class="cls-1" d="M186.87,94.62h-24.49v62.47h-21.28v-62.47h-24.49v-19.17h70.26v19.17Z"/>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class="icon icon-tabler icons-tabler-outline icon-tabler-letter-case"
+>
+  <!-- Tabler Icons: letter-case (MIT), via npm @tabler/icons 3.35.0 -->
+  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+  <path d="M17.5 15.5m-3.5 0a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0" />
+  <path d="M3 19v-10.5a3.5 3.5 0 0 1 7 0v10.5" />
+  <path d="M3 13h7" />
+  <path d="M21 12v7" />
 </svg>

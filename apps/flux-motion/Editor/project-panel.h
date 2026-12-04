@@ -30,6 +30,8 @@ public:
     void setTitles(const std::vector<std::shared_ptr<Title>> &titles,
                    const std::string &active_title_id);
     void setActiveTitle(const std::string &title_id);
+    /* Cheap per-edit refresh of one row's type icon and tooltip. */
+    void updateTitleType(const Title &title);
 
     void setOpenHandler(IdHandler handler) { open_handler_ = std::move(handler); }
     void setCreateHandler(VoidHandler handler) { create_handler_ = std::move(handler); }

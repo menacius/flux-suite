@@ -23,11 +23,6 @@ constexpr const char *kLiveTextLinesPerRowKey = "liveTextLinesPerRow";
 constexpr const char *kSelectRowBeforeCueKey = "selectRowBeforeCue";
 constexpr const char *kShowCuePreviewKey = "showCuePreview";
 constexpr const char *kLegacyShowPreviewBeforeCueKey = "showPreviewBeforeCue";
-constexpr const char *kTemplateLibrarySettingsGroup = "TemplateLibrary";
-constexpr const char *kTemplateLibraryByCollectionKey = "viewByCollection";
-constexpr const char *kTemplateLibraryIconViewKey = "iconView";
-constexpr const char *kTemplateLibraryGeometryKey = "geometry";
-constexpr const char *kTemplateLibrarySplitterKey = "splitterState";
 constexpr int kMinLiveTextLinesPerRow = 1;
 constexpr int kMaxLiveTextLinesPerRow = 8;
 constexpr int kTitleListIconExtent = 16;
@@ -670,53 +665,14 @@ static QColor live_cue_select_cell_color(bool current, bool queued, bool ending 
     return QColor();
 }
 
-static const char *obs_native_action_resource(const char *file_name)
-{
-    struct NativeIcon {
-        const char *file_name;
-        const char *resource;
-    };
-    static constexpr NativeIcon native_icons[] = {
-        {"add.svg", ":/res/images/plus.svg"},
-        {"delete.svg", ":/res/images/trash.svg"},
-        {"move-up.svg", ":/res/images/up.svg"},
-        {"move-down.svg", ":/res/images/down.svg"},
-        {"settings.svg", ":/res/images/settings/general.svg"},
-        {"save.svg", ":/res/images/save.svg"},
-        {"refresh.svg", ":/res/images/refresh.svg"},
-        {"play.svg", ":/res/images/media/media_play.svg"},
-        {"pause.svg", ":/res/images/media/media_pause.svg"},
-    };
-
-    for (const NativeIcon &native : native_icons) {
-        if (std::strcmp(file_name, native.file_name) == 0)
-            return native.resource;
-    }
-    return nullptr;
-}
-
+/* The dock draws the same icon set as the Editor, not the host's artwork. */
 static QIcon obs_icon(const char *file_name)
 {
-    /* Menus cannot receive OBS' semantic widget classes, so tint the same
-     * host resource geometry with the active palette. Non-action names keep
-     * the Flux Motion artwork. Graphic-type badges bypass this helper
-     * explicitly and always use fxm_icon(). */
-    if (const char *resource = obs_native_action_resource(file_name)) {
-        const QIcon icon = fxm_tinted_svg_icon(
-            QString::fromLatin1(resource), fxm_icon_color());
-        if (!icon.isNull())
-            return icon;
-    }
     return fxm_icon(file_name);
 }
 
 static QIcon obs_action_icon(const char *file_name)
 {
-    if (const char *resource = obs_native_action_resource(file_name)) {
-        const QIcon icon(QString::fromLatin1(resource));
-        if (!icon.isNull())
-            return icon;
-    }
     return fxm_icon(file_name);
 }
 
@@ -828,30 +784,6 @@ static int obs_dock_toolbar_extent(QWidget *widget)
                     obs_toolbar_icon_extent(widget) + 2 * (item_margin + frame_width));
 }
 
-static const char *obs_icon_style_class(const char *file_name)
-{
-    struct IconClass {
-        const char *file_name;
-        const char *style_class;
-    };
-    static constexpr IconClass icon_classes[] = {
-        {"add.svg", "icon-plus"},
-        {"delete.svg", "icon-trash"},
-        {"move-up.svg", "icon-up"},
-        {"move-down.svg", "icon-down"},
-        {"settings.svg", "icon-gear"},
-        {"save.svg", "icon-save"},
-        {"refresh.svg", "icon-refresh"},
-        {"play.svg", "icon-media-play"},
-        {"pause.svg", "icon-media-pause"},
-    };
-    for (const IconClass &entry : icon_classes) {
-        if (std::strcmp(file_name, entry.file_name) == 0)
-            return entry.style_class;
-    }
-    return nullptr;
-}
-
 static void apply_obs_icon_style_class(QWidget *widget, const char *file_name)
 {
     if (!widget)
@@ -862,11 +794,6 @@ static void apply_obs_icon_style_class(QWidget *widget, const char *file_name)
                               .split(QLatin1Char(' '), Qt::SkipEmptyParts);
     if (!classes.contains(QStringLiteral("btn-tool")))
         classes.push_back(QStringLiteral("btn-tool"));
-    if (const char *style_class = obs_icon_style_class(file_name)) {
-        const QString semantic_class = QString::fromLatin1(style_class);
-        if (!classes.contains(semantic_class))
-            classes.push_back(semantic_class);
-    }
     widget->setProperty("class", classes.join(QLatin1Char(' ')));
 }
 

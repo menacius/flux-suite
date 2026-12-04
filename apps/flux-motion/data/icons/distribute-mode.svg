@@ -1,9 +1,2 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-  <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="3.5" y="5" width="4" height="14" rx="0.8"/>
-    <rect x="10" y="8" width="4" height="8" rx="0.8"/>
-    <rect x="16.5" y="4" width="4" height="16" rx="0.8"/>
-    <path d="M8.6 12h.8M14.6 12h.8"/>
-  </g>
-  <path d="M18 20.5h3.5V17z" fill="currentColor"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+  <!-- Tabler Icons: adjustments-horizontal (MIT), via opensvg.dev --><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M4 6h8m4 0h4M6 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0m-2 0h2m4 0h10m-5 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M4 18h11m4 0h1"/></svg>

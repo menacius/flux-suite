@@ -582,6 +582,36 @@ bool CanvasPreview::ruler_hit_test(const QPointF &view_pt, bool &vertical_guide)
     return false;
 }
 
+bool CanvasPreview::manipulation_point_at(const QPointF &view_pt) const
+{
+    if (!title_ || active_tool_ == CanvasTool::Pen ||
+        active_tool_ == CanvasTool::ColorPicker)
+        return false;
+    const auto primary = selected_layer();
+    if (!primary)
+        return false;
+    if (active_tool_ == CanvasTool::Selection && selected_layer_ids_.size() == 1 &&
+        !primary->locked &&
+        (hit_test_position_keyframe_vertices(*primary, view_pt) >= 0 ||
+         hit_test_position_tangent_handles(*primary, view_pt, nullptr) != DragMode::None))
+        return true;
+    if (active_tool_ == CanvasTool::Selection ||
+        active_tool_ == CanvasTool::DirectSelection ||
+        active_tool_ == CanvasTool::Shape) {
+        int corner = -1;
+        if (hit_test_selected_corner_layer(view_pt, corner) && corner >= 0)
+            return true;
+    }
+    if (active_tool_ == CanvasTool::DirectSelection)
+        return hit_test_direct_path(*primary, view_pt).mode != DragMode::None;
+    if (active_tool_ != CanvasTool::Selection && !active_draw_tool_can_manipulate_selected())
+        return false;
+    /* Body moves and the rotation zone are areas, not points. */
+    const DragMode mode = hit_test_selected(view_pt);
+    return mode != DragMode::None && mode != DragMode::Move &&
+           mode != DragMode::Rotate;
+}
+
 int CanvasPreview::guide_hit_test(const QPointF &view_pt, bool &x_axis, bool include_locked) const
 {
     if (!guides_visible_ || (!include_locked && guides_locked_) || !title_) return -1;

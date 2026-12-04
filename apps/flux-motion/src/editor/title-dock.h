@@ -76,6 +76,7 @@ private slots:
     void on_rename();
     void on_delete();
     void on_export();
+    void on_export_mogrt();
     void on_import();
     void on_edit();
     void on_add_to_scene();
@@ -93,6 +94,7 @@ private slots:
     void on_edit_variables();
     void load_title_variables();
     void save_title_variables() const;
+    void apply_title_variables_change(bool rebuild_table);
     void on_toggle_external_data_source();
     void on_show_external_data_settings();
     void on_refresh_external_data();
@@ -151,9 +153,7 @@ private:
     void apply_live_text_row_selection(const std::vector<int> &rows, bool checked);
     std::string selected_id() const;
     std::vector<std::string> selected_title_ids() const;
-    std::shared_ptr<Title> create_template_title(const std::string &name, int template_id);
     void select_title(const std::string &id);
-    void create_title_from_template(const std::string &name, int template_id);
     void import_title_paths(const QStringList &paths);
     std::vector<int> selected_live_text_rows() const;
     void commit_live_text_cell_edit(const std::shared_ptr<Title> &title, int row, int col, const QString &text);

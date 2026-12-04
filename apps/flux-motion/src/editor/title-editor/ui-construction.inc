@@ -72,6 +72,12 @@ void TitleEditor::activate_editor_tool(EditorTool tool)
         case EditorTool::Gradient:
             tools_sidebar_->activate_gradient_tool();
             return;
+        case EditorTool::Table:
+            tools_sidebar_->activate_table_tool();
+            return;
+        case EditorTool::Chart:
+            tools_sidebar_->activate_chart_tool();
+            return;
         }
     }
 
@@ -104,6 +110,12 @@ void TitleEditor::activate_editor_tool(EditorTool tool)
         break;
     case EditorTool::Gradient:
         canvas_->set_gradient_tool_active();
+        break;
+    case EditorTool::Table:
+        canvas_->set_box_tool_active(LayerType::Group);
+        break;
+    case EditorTool::Chart:
+        canvas_->set_box_tool_active(LayerType::Chart);
         break;
     }
 }
@@ -160,6 +172,7 @@ QWidget *TitleEditor::create_styles_panel()
                         inline_style.kerning_mode = summary.format.kerning_mode;
                         inline_style.manual_kerning = summary.format.manual_kerning;
                         inline_style.char_tracking = summary.format.tracking;
+                        inline_style.text_word_spacing = summary.format.word_spacing;
                         inline_style.char_scale_x = summary.format.scale_x;
                         inline_style.char_scale_y = summary.format.scale_y;
                         inline_style.baseline_shift = summary.format.baseline_shift;

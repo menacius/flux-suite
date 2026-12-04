@@ -9,6 +9,7 @@
 class QLineEdit;
 class QComboBox;
 class QListWidget;
+class QSlider;
 class QToolButton;
 
 namespace obsfxm {
@@ -40,6 +41,7 @@ private:
     QLineEdit *search_ = nullptr;
     QComboBox *category_filter_ = nullptr;
     QListWidget *list_ = nullptr;
+    QSlider *thumbnail_size_ = nullptr;
     QToolButton *insert_button_ = nullptr;
     QToolButton *delete_button_ = nullptr;
     std::function<void(const std::string &)> insert_callback_;

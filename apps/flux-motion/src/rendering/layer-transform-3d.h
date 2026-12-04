@@ -60,6 +60,9 @@ bool title_camera_has_animation(const Title &title);
  * enabled and a positive depth. */
 bool layer_has_extrusion(const Title &title, const Layer &layer,
                          double title_time);
+/* Layer-local Z of the front face of a solid of this depth, as set by its
+ * extrusion direction. The back face lies depth further along +Z. */
+double layer_extrusion_front_z(const Layer &layer, double depth);
 bool layer_passes_backface_culling(const Title &title, const Layer &layer,
                                    double title_time);
 /* Broader planar-surface compatibility shared by hardware and ordered

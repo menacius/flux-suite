@@ -259,7 +259,6 @@ void PropertiesPanel::apply_text_style_editor_mode_visibility()
     set_section_visible(background_gradient_box_, false);
 
     set_section_visible(text_box_, true);
-    set_section_visible(type_options_box_, true);
     set_section_visible(paragraph_box_, true);
     set_section_visible(appearance_box_, true);
 
@@ -288,13 +287,9 @@ void PropertiesPanel::apply_text_style_editor_mode_visibility()
     /* Preview text belongs to the dialog header. Font, type, paragraph,
      * fill/stroke and every NumericDragLabel remain the shared widgets. */
     if (text_box_) {
-        if (auto *grid = qobject_cast<QGridLayout *>(text_box_->layout())) {
-            for (int column = 0; column < grid->columnCount(); ++column) {
-                if (auto *item = grid->itemAtPosition(0, column))
-                    if (auto *widget = item->widget())
-                        widget->setVisible(false);
-            }
-        }
+        if (auto *row = text_box_->findChild<QWidget *>(
+                QStringLiteral("FxmCharacterTextRow")))
+            row->setVisible(false);
     }
 
     for (QWidget *button : {static_cast<QWidget *>(btn_kf_font_size_),
@@ -309,6 +304,104 @@ void PropertiesPanel::apply_text_style_editor_mode_visibility()
         if (button)
             button->setVisible(false);
     }
+}
+
+void PropertiesPanel::build_inspector_header(QVBoxLayout *sections)
+{
+    const auto categorize = [](const char *category, std::initializer_list<QWidget *> contents) {
+        for (QWidget *content : contents)
+            if (content)
+                content->setProperty("fxmPanelCategory", QString::fromLatin1(category));
+    };
+    categorize("transform", {transform_box_, layout_props_});
+    categorize("media", {image_box_, video_box_, audio_box_, asset_box_});
+    categorize("text", {text_box_, paragraph_box_, dynamic_text_box_,
+                        auto_style_box_, text_animators_box_, bullets_box_});
+    categorize("chart", {chart_box_, chart_data_box_, chart_axes_box_, chart_labels_box_,
+                         chart_appearance_box_, chart_animation_box_});
+    categorize("shape", {rect_box_});
+    categorize("appearance", {appearance_box_, gradient_box_, outline_box_, shadow_box_,
+                              background_gradient_box_});
+    categorize("light", {light_options_box_});
+    categorize("3d", {material_options_box_, geometry_options_box_});
+    categorize("live", {live_edit_box_});
+
+    /* What is edited most sits on top; 3D surface settings go last. */
+    fxm_apply_default_panel_order(sections, {
+        transform_box_, light_options_box_, text_box_, paragraph_box_,
+        dynamic_text_box_, chart_box_, chart_data_box_, chart_axes_box_, chart_labels_box_,
+        chart_appearance_box_, chart_animation_box_, asset_box_, image_box_, video_box_,
+        audio_box_, rect_box_, appearance_box_, gradient_box_, layout_props_,
+        auto_style_box_, text_animators_box_, live_edit_box_,
+        material_options_box_, geometry_options_box_});
+
+    /* The three-axis grid is narrow: give the whole field to the value. The
+     * axis labels already drag to adjust, and wheel/arrow keys still step. */
+    if (transform_box_)
+        for (QAbstractSpinBox *spin : transform_box_->findChildren<QAbstractSpinBox *>())
+        {
+            spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+            spin->setStyleSheet(spin->styleSheet() +
+                                QStringLiteral("QDoubleSpinBox,QSpinBox{padding:0 0 0 2px;}"));
+        }
+
+    fxm_make_inspector_responsive(widget());
+    inspector_header_ = new FxmInspectorHeader(sections, this);
+    connect(inspector_header_, &FxmInspectorHeader::geometryInvalidated, this,
+            [this]() { place_inspector_header(); });
+    if (widget())
+        widget()->installEventFilter(this);
+    viewport()->installEventFilter(this);
+    update_inspector_header();
+}
+
+void PropertiesPanel::update_inspector_header()
+{
+    if (!inspector_header_)
+        return;
+    /* A text layer's box belongs with its text, not with vector shapes. */
+    if (rect_box_ && layer_) {
+        const bool text_like = layer_->type == LayerType::Text ||
+                               layer_->type == LayerType::Clock ||
+                               layer_->type == LayerType::Ticker;
+        rect_box_->setProperty("fxmPanelCategory",
+                               text_like ? QStringLiteral("text") : QStringLiteral("shape"));
+    }
+    inspector_header_->setShown(widget() && !widget()->isHidden());
+    inspector_header_->refresh();
+    place_inspector_header();
+}
+
+void PropertiesPanel::place_inspector_header()
+{
+    if (!inspector_header_)
+        return;
+    const QMargins margins = inspector_header_->reservedMargins();
+    if (viewportMargins() != margins)
+        setViewportMargins(margins);
+    inspector_header_->place(rect().adjusted(frameWidth(), frameWidth(),
+                                             -frameWidth(), -frameWidth()),
+                             viewport()->geometry());
+}
+
+bool PropertiesPanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == widget() && inspector_header_ &&
+        (event->type() == QEvent::ShowToParent || event->type() == QEvent::HideToParent)) {
+        inspector_header_->setShown(!widget()->isHidden());
+        place_inspector_header();
+    }
+    /* A scrollbar appearing or leaving moves the viewport under a side rail. */
+    if (watched == viewport() && inspector_header_ &&
+        (event->type() == QEvent::Resize || event->type() == QEvent::Move))
+        place_inspector_header();
+    return QScrollArea::eventFilter(watched, event);
+}
+
+void PropertiesPanel::resizeEvent(QResizeEvent *event)
+{
+    QScrollArea::resizeEvent(event);
+    place_inspector_header();
 }
 
 PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
@@ -347,7 +440,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     inner->setProperty("fxmResponsivePropertyFields", true);
     inner->setStyleSheet(QStringLiteral(
         "QWidget#FxmLayerPropertiesContent{background:%1;}"
-        "QWidget#FxmLayerPropertiesContent QLabel{color:%2;font-size:10px;background:transparent;}"
+        "QWidget#FxmLayerPropertiesContent QLabel{color:%2;font-size:11px;background:transparent;}"
         "QWidget#FxmLayerPropertiesContent QDoubleSpinBox,"
         "QWidget#FxmLayerPropertiesContent QSpinBox,"
         "QWidget#FxmLayerPropertiesContent QComboBox,"
@@ -363,15 +456,15 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         .arg(panel_bg_name, subtle_text_name, control_text_name,
              control_bg_name, border_name, highlight_name));
     auto *vl = new QVBoxLayout(inner);
-    vl->setContentsMargins(6, 5, 6, 6);
-    vl->setSpacing(2);
+    vl->setContentsMargins(6, 6, 6, 8);
+    vl->setSpacing(6);
 
     const QString section_style =
         QStringLiteral("QGroupBox{color:%1;background:%2;border:none;"
         "border-top:2px solid %3;margin:0;padding-top:4px;font-size:11px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
         "QGroupBox::indicator{width:10px;height:10px;margin-left:2px;}"
-        "QLabel{color:%4;font-size:10px;}")
+        "QLabel{color:%4;font-size:11px;}")
             .arg(panel_text_name)
             .arg(section_bg_name)
             .arg(border_name)
@@ -385,8 +478,8 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
             .arg(panel_text_name, panel_bg_name, border_name, highlight_name, highlighted_text_name, subtle_text_name);
     const QString themed_dialog_style =
         QStringLiteral("QDialog{background:%1;border:1px solid %2;}"
-        "QLabel{color:%3;font-size:10px;background:transparent;}"
-        "QToolButton{color:%4;background:%5;border:1px solid %2;border-radius:2px;padding:2px 6px;font-size:10px;}"
+        "QLabel{color:%3;font-size:11px;background:transparent;}"
+        "QToolButton{color:%4;background:%5;border:1px solid %2;border-radius:2px;padding:2px 6px;font-size:11px;}"
         "QToolButton:hover{background:%6;}"
         "QToolButton:checked{background:%7;border-color:%7;color:%8;}"
         "QToolButton:disabled{color:%9;background:%5;border-color:%2;}")
@@ -404,7 +497,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
 
     auto add_form_row = [this, subtle_text_name](QFormLayout *form, const QString &label_text, QWidget *field) {
         if (!form || label_text.isEmpty()) {
-            if (form) form->addRow(label_text, field);
+            if (form) form->addRow(field);
             return;
         }
 
@@ -420,12 +513,12 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
                                                emit property_changed(true);
                                            });
         label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        label->setStyleSheet(QStringLiteral("color:%1;font-size:10px;background:transparent;").arg(subtle_text_name));
+        label->setStyleSheet(QStringLiteral("color:%1;font-size:11px;background:transparent;").arg(subtle_text_name));
         form->addRow(label, field);
     };
 
     const QString checkbox_style =
-        QStringLiteral("QCheckBox{color:%1;font-size:10px;spacing:5px;}"
+        QStringLiteral("QCheckBox{color:%1;font-size:11px;spacing:5px;}"
         "QCheckBox::indicator{width:13px;height:13px;border:1px solid %2;"
         "background:%3;border-radius:2px;}"
         "QCheckBox::indicator:hover{border-color:%2;background:%4;}"
@@ -433,17 +526,17 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
             .arg(panel_text_name, border_name, button_bg_name, hover_bg_name, highlight_name);
     const QString push_button_style =
         QStringLiteral("QPushButton{color:%1;background:%2;border:1px solid %3;"
-        "border-radius:2px;font-size:10px;padding:2px 8px;}"
+        "border-radius:2px;font-size:11px;padding:2px 8px;}"
         "QPushButton:hover{background:%4;border-color:%3;}"
         "QPushButton:pressed{background:%5;color:%6;border-color:%5;}")
             .arg(button_text_name, button_bg_name, border_name, hover_bg_name, highlight_name, highlighted_text_name);
 
     auto style_checkbox = [&](QCheckBox *box) {
-        box->setFixedHeight(20);
+        box->setFixedHeight(24);
         box->setStyleSheet(checkbox_style);
     };
     auto style_push_button = [&](QPushButton *button) {
-        button->setFixedHeight(20);
+        button->setFixedHeight(24);
         button->setStyleSheet(push_button_style);
     };
 
@@ -453,7 +546,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         s->setSingleStep(step);
         s->setDecimals(1);
         s->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
-        s->setFixedHeight(20);
+        s->setFixedHeight(24);
         s->setStyleSheet(control_style);
         return s;
     };
@@ -523,7 +616,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     for (const QString &label : QStringList{fxm_tr("OBSTitles.TopLeft"), fxm_tr("OBSTitles.TopCenter"), fxm_tr("OBSTitles.TopRight"), fxm_tr("OBSTitles.CenterLeft"), fxm_tr("OBSTitles.Center"), fxm_tr("OBSTitles.CenterRight"), fxm_tr("OBSTitles.BottomLeft"), fxm_tr("OBSTitles.BottomCenter"), fxm_tr("OBSTitles.BottomRight")})
         cmb_anchor_->addItem(label);
     cmb_anchor_->setToolTip(fxm_tr("OBSTitles.AnchorChangeTooltip"));
-    cmb_anchor_->setFixedHeight(20);
+    cmb_anchor_->setFixedHeight(24);
     cmb_anchor_->setStyleSheet(control_style);
 
     btn_kf_pos_x_ = mk_kf_button(fxm_tr("OBSTitles.ToggleXKeyframe"));
@@ -579,7 +672,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     transform_grid->setContentsMargins(0, 0, 0, 0);
     transform_grid->setHorizontalSpacing(4);
     transform_grid->setVerticalSpacing(2);
-    transform_grid->setColumnMinimumWidth(0, 82);
+    transform_grid->setColumnMinimumWidth(0, 62);
     transform_grid->setColumnMinimumWidth(1, 0);
     transform_grid->setColumnMinimumWidth(2, 0);
     transform_grid->setColumnMinimumWidth(3, 0);
@@ -591,7 +684,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     transform_grid->setColumnStretch(5, 0);
 
     auto style_transform_spin = [&](QDoubleSpinBox *spin) {
-        spin->setFixedHeight(20);
+        spin->setFixedHeight(24);
         spin->setMinimumWidth(0);
         spin->setMaximumWidth(QWIDGETSIZE_MAX);
         spin->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -646,12 +739,12 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
             field_label->setPixmap(obs_icon(icon_name).pixmap(14, 14));
             field_label->setText(QString());
         }
-        field_label->setStyleSheet(QStringLiteral("QLabel{color:%1;background:transparent;font-size:10px;padding:0;}").arg(subtle_text_name));
+        field_label->setStyleSheet(QStringLiteral("QLabel{color:%1;background:transparent;font-size:11px;padding:0;}").arg(subtle_text_name));
         field_layout->addWidget(field_label);
         field_layout->addWidget(spin, 1);
         field->setMinimumWidth(0);
         field->setMaximumWidth(QWIDGETSIZE_MAX);
-        field->setFixedHeight(20);
+        field->setFixedHeight(24);
         field->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         return field;
     };
@@ -691,7 +784,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     chk_transform_size_lock_->setText(QStringLiteral("Lock Scale"));
     chk_transform_size_lock_->setToolTip(fxm_tr("OBSTitles.LockAspectRatio"));
 
-    const QString transform_label_style = QStringLiteral("color:%1;font-size:10px;background:transparent;").arg(subtle_text_name);
+    const QString transform_label_style = QStringLiteral("color:%1;font-size:11px;background:transparent;").arg(subtle_text_name);
     auto add_transform_row = [&](int row, QPushButton *kf, const QString &label, QWidget *drag_field, QWidget *first,
                                  QWidget *middle, QWidget *second) {
         auto *text = new NumericDragLabel(label, drag_field, transform_box_,
@@ -716,7 +809,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         return text;
     };
 
-    add_transform_row(0, btn_kf_pos_x_, QStringLiteral("Local Position"), field_pos_x,
+    add_transform_row(0, btn_kf_pos_x_, QStringLiteral("Position"), field_pos_x,
                       field_pos_x, field_pos_y, nullptr);
     transform_grid->addWidget(transform_position_field_z_, 0, 3);
 
@@ -766,7 +859,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     orientation_layout->setContentsMargins(0, 0, 0, 0);
     orientation_layout->setHorizontalSpacing(4);
     orientation_layout->setVerticalSpacing(2);
-    orientation_layout->setColumnMinimumWidth(0, 82);
+    orientation_layout->setColumnMinimumWidth(0, 62);
     orientation_layout->setColumnMinimumWidth(1, 0);
     orientation_layout->setColumnMinimumWidth(2, 0);
     orientation_layout->setColumnMinimumWidth(3, 0);
@@ -800,9 +893,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
 
     row_shape_scale_options_ = new QWidget(transform_box_);
     row_shape_scale_options_->setStyleSheet(QStringLiteral("background:transparent;"));
-    auto *shape_scale_options_layout = new QHBoxLayout(row_shape_scale_options_);
-    shape_scale_options_layout->setContentsMargins(0, 0, 0, 0);
-    shape_scale_options_layout->setSpacing(10);
+    auto *shape_scale_options_layout = new FxmFlowLayout(row_shape_scale_options_, 10, 2);
     chk_scale_lock_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     chk_transform_size_lock_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
     chk_shape_scale_stroke_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
@@ -811,7 +902,6 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     shape_scale_options_layout->addWidget(chk_transform_size_lock_);
     shape_scale_options_layout->addWidget(chk_shape_scale_stroke_);
     shape_scale_options_layout->addWidget(chk_shape_scale_corners_);
-    shape_scale_options_layout->addStretch(1);
 
     cmb_anchor_->hide();
 
@@ -827,7 +917,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     cmb_dimension_mode_ = new QComboBox(dimension_row);
     cmb_dimension_mode_->addItem(QStringLiteral("2D Layer"), static_cast<int>(LayerDimensionMode::TwoD));
     cmb_dimension_mode_->addItem(QStringLiteral("3D Layer"), static_cast<int>(LayerDimensionMode::ThreeD));
-    cmb_dimension_mode_->setFixedHeight(20);
+    cmb_dimension_mode_->setFixedHeight(24);
     cmb_dimension_mode_->setStyleSheet(control_style);
     dimension_layout->addWidget(dimension_label);
     dimension_layout->addWidget(cmb_dimension_mode_, 1);
@@ -842,14 +932,14 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     three_d_layout->setContentsMargins(0, 4, 0, 0);
     three_d_layout->setHorizontalSpacing(4);
     three_d_layout->setVerticalSpacing(2);
-    three_d_layout->setColumnMinimumWidth(0, 82);
+    three_d_layout->setColumnMinimumWidth(0, 62);
     three_d_layout->setColumnStretch(2, 1);
 
     cmb_transform_axis_space_ = new QComboBox(three_d_controls_);
     cmb_transform_axis_space_->addItem(QStringLiteral("Local Axes"), static_cast<int>(TransformAxisSpace::Local));
     cmb_transform_axis_space_->addItem(QStringLiteral("Parent Axes"), static_cast<int>(TransformAxisSpace::Parent));
     cmb_transform_axis_space_->addItem(QStringLiteral("World Axes"), static_cast<int>(TransformAxisSpace::World));
-    cmb_transform_axis_space_->setFixedHeight(20);
+    cmb_transform_axis_space_->setFixedHeight(24);
     cmb_transform_axis_space_->setStyleSheet(control_style);
     cmb_transform_axis_space_->setToolTip(QStringLiteral(
         "Controls the 3D gizmo axis orientation only. Transform values above "
@@ -861,7 +951,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     three_d_layout->addWidget(cmb_transform_axis_space_, 0, 1, 1, 2);
 
     cmb_layer_camera_ = new QComboBox(three_d_controls_);
-    cmb_layer_camera_->setFixedHeight(20);
+    cmb_layer_camera_->setFixedHeight(24);
     cmb_layer_camera_->setStyleSheet(control_style);
     auto *layer_camera_label = new QLabel(QStringLiteral("Camera"), three_d_controls_);
     layer_camera_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -873,7 +963,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         static_cast<int>(LayerDepthMode::Automatic));
     cmb_depth_mode_->addItem(fxm_tr("OBSTitles.LayerOrder"),
         static_cast<int>(LayerDepthMode::LayerOrder));
-    cmb_depth_mode_->setFixedHeight(20);
+    cmb_depth_mode_->setFixedHeight(24);
     cmb_depth_mode_->setStyleSheet(control_style);
     cmb_depth_mode_->setToolTip(fxm_tr("OBSTitles.DepthVisibilityTooltip"));
     auto *depth_mode_label = new QLabel(
@@ -912,6 +1002,27 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
 
     fxm_add_panel_section(vl, transform_box_, fxm_tr("OBSTitles.Transform"), btn_transform_defaults_);
 
+    /* ── Layout: stacks, tables and pins (Development Version 435) ── */
+    layout_props_ = new LayoutPropertiesWidget(inner);
+    layout_props_->setStyleSheet(
+        QStringLiteral("QWidget#FxmLayoutProperties{background:%1;}").arg(section_bg_name));
+    layout_props_->setProperty("fxmPanelDefaultsDisabled", true);
+    fxm_add_panel_section(vl, layout_props_, QStringLiteral("Layout"));
+    connect(layout_props_, &LayoutPropertiesWidget::layout_changed, this, [this]() {
+        if (!loading_values_)
+            emit property_changed(true);
+    });
+    connect(layout_props_, &LayoutPropertiesWidget::value_drag_changed, this,
+            [this](bool active) {
+                if (loading_values_) return;
+                numeric_label_dragging_ = active;
+                emit property_changed(true);
+            });
+    connect(layout_props_, &LayoutPropertiesWidget::structure_action_requested, this,
+            [this](const QString &action, const std::string &layer_id) {
+                emit layout_structure_action_requested(action, layer_id);
+            });
+
     /* ── Light Source: authored directly on the selected Light layer ── */
     light_options_box_ = new QWidget(inner);
     light_options_box_->setStyleSheet(
@@ -935,12 +1046,12 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
                              static_cast<int>(TitleLightType::Parallel));
     cmb_light_type_->addItem(fxm_tr("OBSTitles.LightEnvironment"),
                              static_cast<int>(TitleLightType::Environment));
-    cmb_light_type_->setFixedHeight(20);
+    cmb_light_type_->setFixedHeight(24);
     cmb_light_type_->setStyleSheet(control_style);
     add_form_row(light_form, fxm_tr("OBSTitles.LightType"), cmb_light_type_);
 
     btn_light_color_ = new QPushButton(light_options_box_);
-    btn_light_color_->setFixedHeight(20);
+    btn_light_color_->setFixedHeight(24);
     btn_light_color_->setToolTip(fxm_tr("OBSTitles.LightColorTooltip"));
     style_push_button(btn_light_color_);
     add_form_row(light_form, fxm_tr("OBSTitles.LightColor"), btn_light_color_);
@@ -969,7 +1080,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     cmb_light_falloff_->addItem(
         fxm_tr("OBSTitles.LightFalloffInverseSquare"),
         static_cast<int>(TitleLightFalloff::InverseSquare));
-    cmb_light_falloff_->setFixedHeight(20);
+    cmb_light_falloff_->setFixedHeight(24);
     cmb_light_falloff_->setStyleSheet(control_style);
     add_form_row(light_form, fxm_tr("OBSTitles.LightFalloff"),
                  cmb_light_falloff_);
@@ -1021,14 +1132,27 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     /* Environment map: an equirectangular HDR/LDR panorama that lights and
      * reflects in 3D layers that accept lights. */
     row_light_environment_map_ = new QWidget(light_options_box_);
-    auto *environment_map_layout = new QHBoxLayout(row_light_environment_map_);
+    auto *environment_column = new QVBoxLayout(row_light_environment_map_);
+    environment_column->setContentsMargins(0, 0, 0, 0);
+    environment_column->setSpacing(4);
+    environment_column->addWidget(
+        new QLabel(QStringLiteral("Environment Map"), row_light_environment_map_));
+    preview_light_environment_ = new FxmMediaPreview(row_light_environment_map_);
+    preview_light_environment_->setEmptyText(QStringLiteral("Choose an environment map"));
+    preview_light_environment_->setAcceptedSuffixes(
+        {QStringLiteral("hdr"), QStringLiteral("png"), QStringLiteral("jpg"),
+         QStringLiteral("jpeg"), QStringLiteral("bmp"), QStringLiteral("tif"),
+         QStringLiteral("tiff"), QStringLiteral("webp")});
+    environment_column->addWidget(preview_light_environment_);
+    auto *environment_map_layout = new QHBoxLayout();
     environment_map_layout->setContentsMargins(0, 0, 0, 0);
     environment_map_layout->setSpacing(3);
+    environment_column->addLayout(environment_map_layout);
     edt_light_environment_path_ = new QLineEdit(row_light_environment_map_);
     edt_light_environment_path_->setReadOnly(true);
     edt_light_environment_path_->setPlaceholderText(
         QStringLiteral("None (uniform environment)"));
-    edt_light_environment_path_->setFixedHeight(20);
+    edt_light_environment_path_->setFixedHeight(24);
     edt_light_environment_path_->setStyleSheet(control_style);
     edt_light_environment_path_->setToolTip(QStringLiteral(
         "Equirectangular panorama (.hdr, .png, .jpg ...). Lights 3D layers "
@@ -1049,8 +1173,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     environment_map_layout->addWidget(edt_light_environment_path_, 1);
     environment_map_layout->addWidget(btn_light_environment_browse_);
     environment_map_layout->addWidget(btn_light_environment_clear_);
-    add_form_row(light_form, QStringLiteral("Environment Map"),
-                 row_light_environment_map_);
+    light_form->addRow(row_light_environment_map_);
     spn_light_environment_rotation_ = mk_dspin(-360.0, 360.0, 1.0);
     spn_light_environment_rotation_->setDecimals(1);
     spn_light_environment_rotation_->setSuffix(QStringLiteral("°"));
@@ -1168,6 +1291,16 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
                 load_values();
                 light_property_changed(true);
             });
+    connect(preview_light_environment_, &FxmMediaPreview::clicked,
+            btn_light_environment_browse_, &QPushButton::click);
+    connect(preview_light_environment_, &FxmMediaPreview::fileDropped, this,
+            [this, light_property_changed](const QString &path) {
+                if (!layer_ || layer_->type != LayerType::Light)
+                    return;
+                layer_->light.environment_path = path.toUtf8().toStdString();
+                load_values();
+                light_property_changed(true);
+            });
     connect(btn_light_environment_clear_, &QPushButton::clicked, this,
             [this, light_property_changed]() {
                 if (!layer_ || layer_->type != LayerType::Light ||
@@ -1222,6 +1355,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     material_options_box_ = new QWidget(inner);
     material_options_box_->setStyleSheet(QStringLiteral("background:%1;").arg(section_bg_name));
     auto *material_form = new QFormLayout(material_options_box_);
+    material_form_ = material_form;
     style_form(material_form);
 
     auto make_option_kf_row = [&](QPushButton *&button, const QString &tip,
@@ -1253,6 +1387,11 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         form->addRow(label, field);
     };
 
+    material_preview_ = new fxm::ui::MaterialPreview(material_options_box_);
+    material_form->addRow(material_preview_);
+    connect(this, &PropertiesPanel::property_changed, material_preview_,
+            [this]() { refresh_material_preview(); });
+
     auto *material_switches = new QWidget(material_options_box_);
     auto *material_switch_layout = new QGridLayout(material_switches);
     material_switch_layout->setContentsMargins(0, 0, 0, 0);
@@ -1261,19 +1400,36 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     chk_material_accepts_lights_ = new FxmSwitch(QStringLiteral("Accepts Lights"), material_switches);
     chk_material_casts_shadows_ = new FxmSwitch(QStringLiteral("Casts Shadows"), material_switches);
     chk_material_accepts_shadows_ = new FxmSwitch(QStringLiteral("Accepts Shadows"), material_switches);
-    chk_material_reflections_ = new FxmSwitch(QStringLiteral("In Reflections"), material_switches);
     chk_material_accepts_lights_->setToolTip(QStringLiteral("Let scene lights shade this layer."));
     chk_material_casts_shadows_->setToolTip(QStringLiteral("Let this layer cast shadows."));
     chk_material_accepts_shadows_->setToolTip(QStringLiteral("Let this layer receive shadows."));
-    chk_material_reflections_->setToolTip(QStringLiteral("Include this layer in environment/reflection lighting."));
     for (auto *check : {chk_material_accepts_lights_, chk_material_casts_shadows_,
-                        chk_material_accepts_shadows_, chk_material_reflections_})
+                        chk_material_accepts_shadows_})
         style_checkbox(check);
     material_switch_layout->addWidget(chk_material_accepts_lights_, 0, 0);
     material_switch_layout->addWidget(chk_material_casts_shadows_, 0, 1);
     material_switch_layout->addWidget(chk_material_accepts_shadows_, 1, 0);
-    material_switch_layout->addWidget(chk_material_reflections_, 1, 1);
+    chk_material_self_shadow_ = new FxmSwitch(QStringLiteral("Self Shadow"), material_switches);
+    chk_material_self_shadow_->setToolTip(QStringLiteral(
+        "Let the layer's own geometry shadow it. Off: only other layers do."));
+    style_checkbox(chk_material_self_shadow_);
+    material_switch_layout->addWidget(chk_material_self_shadow_, 1, 1);
     material_form->addRow(material_switches);
+    seg_material_shade_ = new FxmSegmentedControl(material_options_box_);
+    seg_material_shade_->addOption(QStringLiteral("Smooth"), nullptr,
+        QStringLiteral("Blend the shading across every edge of the solid."));
+    seg_material_shade_->addOption(QStringLiteral("Auto Smooth"), nullptr,
+        QStringLiteral("Smooth curves; sharp turns stay hard."));
+    seg_material_shade_->addOption(QStringLiteral("Flat"), nullptr,
+        QStringLiteral("Curved walls and bevels show planar facets."));
+    add_form_row(material_form, QStringLiteral("Shade Type"), seg_material_shade_);
+    spn_geometry_facet_angle_ = mk_dspin(5.0, 90.0, 1.0);
+    spn_geometry_facet_angle_->setDecimals(0);
+    spn_geometry_facet_angle_->setSuffix(QStringLiteral("°"));
+    spn_geometry_facet_angle_->setToolTip(QStringLiteral(
+        "How much of a curve one facet covers. Larger values give fewer, "
+        "wider facets."));
+    add_form_row(material_form, QStringLiteral("Facet Angle"), spn_geometry_facet_angle_);
 
     auto configure_material_spin = [](QDoubleSpinBox *spin, int decimals,
                                       const QString &tooltip) {
@@ -1284,20 +1440,39 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     spn_material_ambient_ = mk_dspin(0.0, 4.0, 0.05);
     spn_material_diffuse_ = mk_dspin(0.0, 4.0, 0.05);
     spn_material_specular_ = mk_dspin(0.0, 4.0, 0.05);
-    spn_material_shininess_ = mk_dspin(1.0, 512.0, 1.0);
     spn_material_metallic_ = mk_dspin(0.0, 1.0, 0.05);
     spn_material_roughness_ = mk_dspin(0.02, 1.0, 0.05);
     spn_material_reflection_ = mk_dspin(0.0, 4.0, 0.05);
     spn_material_emissive_intensity_ = mk_dspin(0.0, 16.0, 0.1);
-    configure_material_spin(spn_material_ambient_, 2, QStringLiteral("Ambient response multiplier."));
-    configure_material_spin(spn_material_diffuse_, 2, QStringLiteral("Diffuse response multiplier."));
-    configure_material_spin(spn_material_specular_, 2, QStringLiteral("Specular response multiplier."));
-    configure_material_spin(spn_material_shininess_, 1, QStringLiteral("Specular exponent."));
-    configure_material_spin(spn_material_metallic_, 2, QStringLiteral("0 = dielectric, 1 = metallic."));
-    configure_material_spin(spn_material_roughness_, 2, QStringLiteral("Micro-surface roughness."));
-    configure_material_spin(spn_material_reflection_, 2, QStringLiteral("Environment reflection intensity."));
+    configure_material_spin(spn_material_ambient_, 2, QStringLiteral(
+        "Fill from ambient lights and plain environment lights."));
+    configure_material_spin(spn_material_diffuse_, 2, QStringLiteral(
+        "Matte response to lights and to an environment map."));
+    configure_material_spin(spn_material_specular_, 2, QStringLiteral(
+        "Highlights of lights, and their share of an environment map reflection."));
+    configure_material_spin(spn_material_metallic_, 2, QStringLiteral(
+        "0 = non-metal, 1 = metal: reflections take the surface colour."));
+    configure_material_spin(spn_material_roughness_, 2, QStringLiteral(
+        "Low: small sharp highlights and mirror reflections. High: broad and soft."));
+    configure_material_spin(spn_material_reflection_, 2, QStringLiteral(
+        "Reflection of environment lights. Needs an Environment light in the scene."));
     configure_material_spin(spn_material_emissive_intensity_, 2, QStringLiteral("Self-illumination intensity."));
 
+    auto make_map_button = [&](std::size_t slot, QWidget *parent) {
+        auto *button = new QToolButton(parent);
+        button->setIcon(fxm_icon("image.svg"));
+        button->setCheckable(true);
+        button->setFixedSize(24, 20);
+        btn_material_maps_[slot] = button;
+        return button;
+    };
+    auto add_map_to_row = [&](std::size_t slot, QDoubleSpinBox *spin) {
+        if (QWidget *row = spin->parentWidget()) {
+            if (auto *layout = qobject_cast<QHBoxLayout *>(row->layout()))
+                layout->insertWidget(1, make_map_button(slot, row), 0,
+                                     Qt::AlignVCenter);
+        }
+    };
     auto add_material_property = [&](const QString &label, QDoubleSpinBox *spin,
                                      QPushButton *&button, const QString &tip) {
         QWidget *row = make_option_kf_row(button, tip, spin, material_options_box_);
@@ -1309,20 +1484,37 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
                           btn_kf_material_diffuse_, QStringLiteral("Toggle Diffuse keyframe"));
     add_material_property(QStringLiteral("Specular"), spn_material_specular_,
                           btn_kf_material_specular_, QStringLiteral("Toggle Specular keyframe"));
-    add_material_property(QStringLiteral("Shininess"), spn_material_shininess_,
-                          btn_kf_material_shininess_, QStringLiteral("Toggle Shininess keyframe"));
     add_material_property(QStringLiteral("Metallic"), spn_material_metallic_,
                           btn_kf_material_metallic_, QStringLiteral("Toggle Metallic keyframe"));
     add_material_property(QStringLiteral("Roughness"), spn_material_roughness_,
                           btn_kf_material_roughness_, QStringLiteral("Toggle Roughness keyframe"));
     add_material_property(QStringLiteral("Reflection"), spn_material_reflection_,
                           btn_kf_material_reflection_, QStringLiteral("Toggle Reflection keyframe"));
+    add_map_to_row(0, spn_material_diffuse_);
+    add_map_to_row(1, spn_material_specular_);
+    add_map_to_row(2, spn_material_metallic_);
+    add_map_to_row(3, spn_material_roughness_);
+    spn_material_normal_strength_ = mk_dspin(0.0, 400.0, 5.0);
+    spn_material_normal_strength_->setDecimals(0);
+    spn_material_normal_strength_->setSuffix(QStringLiteral(" %"));
+    spn_material_normal_strength_->setToolTip(QStringLiteral(
+        "Strength of the normal map."));
+    auto *normal_row = new QWidget(material_options_box_);
+    auto *normal_layout = new QHBoxLayout(normal_row);
+    normal_layout->setContentsMargins(0, 0, 0, 0);
+    normal_layout->setSpacing(4);
+    normal_layout->addWidget(spn_material_normal_strength_, 1);
+    normal_layout->addWidget(make_map_button(4, normal_row), 0, Qt::AlignVCenter);
+    add_scrubbable_option_row(material_form, QStringLiteral("Normal Map"),
+                              normal_row, spn_material_normal_strength_);
+    material_options_box_->setProperty("fxmPanelDefaultExpanded", false);
     fxm_add_panel_section(vl, material_options_box_, QStringLiteral("Material Options"));
 
     /* ── Geometry Options ── */
     geometry_options_box_ = new QWidget(inner);
     geometry_options_box_->setStyleSheet(QStringLiteral("background:%1;").arg(section_bg_name));
     auto *geometry_form = new QFormLayout(geometry_options_box_);
+    geometry_form_ = geometry_form;
     style_form(geometry_form);
     chk_geometry_extrusion_ = new FxmSwitch(QStringLiteral("Extrusion"), geometry_options_box_);
     style_checkbox(chk_geometry_extrusion_);
@@ -1336,11 +1528,11 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     spn_geometry_bevel_depth_->setSuffix(QStringLiteral(" px"));
     spn_geometry_bevel_segments_ = new QSpinBox(geometry_options_box_);
     spn_geometry_bevel_segments_->setRange(1, 16);
-    spn_geometry_bevel_segments_->setFixedHeight(20);
+    spn_geometry_bevel_segments_->setFixedHeight(24);
     spn_geometry_bevel_segments_->setStyleSheet(control_style);
     spn_geometry_extrusion_segments_ = new QSpinBox(geometry_options_box_);
     spn_geometry_extrusion_segments_->setRange(1, 64);
-    spn_geometry_extrusion_segments_->setFixedHeight(20);
+    spn_geometry_extrusion_segments_->setFixedHeight(24);
     spn_geometry_extrusion_segments_->setStyleSheet(control_style);
 
     QWidget *extrusion_depth_row = make_option_kf_row(
@@ -1348,19 +1540,35 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         spn_geometry_extrusion_depth_, geometry_options_box_);
     add_scrubbable_option_row(geometry_form, QStringLiteral("Extrusion Depth"),
                               extrusion_depth_row, spn_geometry_extrusion_depth_);
+    seg_geometry_extrusion_direction_ = new FxmSegmentedControl(geometry_options_box_);
+    seg_geometry_extrusion_direction_->addOption(
+        QStringLiteral("Backward"), nullptr, QStringLiteral(
+            "Front to back: the front face stays on the layer plane."));
+    seg_geometry_extrusion_direction_->addOption(
+        QStringLiteral("Center"), nullptr, QStringLiteral(
+            "From the middle: the solid grows equally both ways."));
+    seg_geometry_extrusion_direction_->addOption(
+        QStringLiteral("Forward"), nullptr, QStringLiteral(
+            "Back to front: the back face stays on the layer plane."));
+    add_form_row(geometry_form, QStringLiteral("Direction"),
+                 seg_geometry_extrusion_direction_);
     /* Mesh walls need no extrusion segment count; the widget stays hidden so
      * the saved value keeps round-tripping. */
     spn_geometry_extrusion_segments_->setVisible(false);
 
-    /* Bevel: size, adjustable profile and which faces receive it. */
+    /* Bevel: on/off, size, adjustable profile and which faces receive it. */
+    chk_geometry_bevel_ = new FxmSwitch(QStringLiteral("Bevel"), geometry_options_box_);
+    style_checkbox(chk_geometry_bevel_);
+    geometry_form->addRow(chk_geometry_bevel_);
     QWidget *bevel_depth_row = make_option_kf_row(
         btn_kf_geometry_bevel_depth_, QStringLiteral("Toggle Bevel Size keyframe"),
         spn_geometry_bevel_depth_, geometry_options_box_);
     spn_geometry_bevel_depth_->setToolTip(QStringLiteral(
         "Bevel height along the extrusion axis. The outline stays put and the "
-        "flat faces shrink inwards. 0 disables the bevel."));
+        "flat faces shrink inwards."));
     add_scrubbable_option_row(geometry_form, QStringLiteral("Bevel Size"),
                               bevel_depth_row, spn_geometry_bevel_depth_);
+    geometry_bevel_depth_row_ = bevel_depth_row;
 
     spn_geometry_bevel_width_ = mk_dspin(10.0, 400.0, 5.0);
     spn_geometry_bevel_width_->setDecimals(0);
@@ -1370,15 +1578,42 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     add_scrubbable_option_row(geometry_form, QStringLiteral("Bevel Width"),
                               spn_geometry_bevel_width_, spn_geometry_bevel_width_);
 
-    cmb_geometry_bevel_profile_ = new QComboBox(geometry_options_box_);
-    cmb_geometry_bevel_profile_->addItem(QStringLiteral("Chamfer"), 0.0);
-    cmb_geometry_bevel_profile_->addItem(QStringLiteral("Round"), 100.0);
-    cmb_geometry_bevel_profile_->addItem(QStringLiteral("Cove"), -100.0);
-    cmb_geometry_bevel_profile_->addItem(QStringLiteral("Custom"), 1000.0);
-    cmb_geometry_bevel_profile_->setFixedHeight(20);
-    cmb_geometry_bevel_profile_->setStyleSheet(control_style);
-    add_form_row(geometry_form, QStringLiteral("Bevel Profile"),
-                 cmb_geometry_bevel_profile_);
+    auto *profile_row = new QWidget(geometry_options_box_);
+    profile_row->setStyleSheet(QStringLiteral("background:transparent;"));
+    auto *profile_layout = new FxmFlowLayout(profile_row, 4, 4);
+    grp_geometry_bevel_profile_ = new QButtonGroup(profile_row);
+    grp_geometry_bevel_profile_->setExclusive(true);
+    /* The button ids: 0 chamfer, 1 round, 2 cove, 3 chiseled, 4 custom. */
+    const std::pair<const char *, const char *> profiles[] = {
+        {"bevel-profile-chamfer.svg", "Chamfer"},
+        {"bevel-profile-round.svg", "Round"},
+        {"bevel-profile-cove.svg", "Cove"},
+        {"bevel-profile-chiseled.svg", "Chiseled"},
+        {"bevel-profile-custom.svg", "Custom"},
+    };
+    for (int id = 0; id < 5; ++id) {
+        auto *button = new QToolButton(profile_row);
+        button->setCheckable(true);
+        button->setProperty("fxmPreserveButtonMetrics", true);
+        button->setIcon(fxm_icon(profiles[id].first));
+        button->setIconSize(QSize(18, 18));
+        button->setFixedSize(30, 28);
+        button->setToolTip(QString::fromUtf8(profiles[id].second));
+        button->setAccessibleName(QString::fromUtf8(profiles[id].second));
+        button->setStyleSheet(QStringLiteral(
+            "QToolButton{color:%1;background:%2;border:1px solid %3;border-radius:2px;padding:0;}"
+            "QToolButton:hover{background:%4;border-color:%3;}"
+            "QToolButton:checked{background:%5;color:%6;border-color:%5;}")
+            .arg(button_text_name, button_bg_name, border_name, hover_bg_name,
+                 highlight_name, highlighted_text_name));
+        grp_geometry_bevel_profile_->addButton(button, id);
+        profile_layout->addWidget(button);
+    }
+    add_form_row(geometry_form, QStringLiteral("Bevel Profile"), profile_row);
+    geometry_bevel_profile_row_ = profile_row;
+
+    bevel_curve_editor_ = new fxm::ui::BevelCurveEditor(geometry_options_box_);
+    geometry_form->addRow(bevel_curve_editor_);
 
     spn_geometry_bevel_curvature_ = mk_dspin(-100.0, 100.0, 1.0);
     spn_geometry_bevel_curvature_->setDecimals(0);
@@ -1401,6 +1636,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     style_checkbox(chk_geometry_bevel_back_);
     geometry_form->addRow(chk_geometry_bevel_front_);
     geometry_form->addRow(chk_geometry_bevel_back_);
+    geometry_options_box_->setProperty("fxmPanelDefaultExpanded", false);
     fxm_add_panel_section(vl, geometry_options_box_, QStringLiteral("Geometry"));
 
     /* ── Video Layer ── */
@@ -1446,7 +1682,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     cmb_video_interpolation_->addItem(QStringLiteral("Nearest frame"), (int)VideoFrameInterpolationMode::NearestFrame);
     cmb_video_interpolation_->addItem(QStringLiteral("Frame blend"), (int)VideoFrameInterpolationMode::FrameBlend);
     cmb_video_interpolation_->addItem(QStringLiteral("Motion compensated"), (int)VideoFrameInterpolationMode::MotionCompensated);
-    cmb_video_interpolation_->setFixedHeight(20);
+    cmb_video_interpolation_->setFixedHeight(24);
     cmb_video_interpolation_->setStyleSheet(control_style);
     add_form_row(video_form, QStringLiteral("Interpolation"), cmb_video_interpolation_);
 
@@ -1454,7 +1690,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     cmb_video_time_remap_audio_->addItem(QStringLiteral("Preserve linear clip audio"), (int)VideoTimeRemapAudioMode::PreserveLinearClipAudio);
     cmb_video_time_remap_audio_->addItem(QStringLiteral("Follow source time"), (int)VideoTimeRemapAudioMode::FollowSourceTime);
     cmb_video_time_remap_audio_->addItem(QStringLiteral("Mute reverse/freeze"), (int)VideoTimeRemapAudioMode::MuteReverseOrFreeze);
-    cmb_video_time_remap_audio_->setFixedHeight(20);
+    cmb_video_time_remap_audio_->setFixedHeight(24);
     cmb_video_time_remap_audio_->setStyleSheet(control_style);
     add_form_row(video_form, QStringLiteral("Remap Audio"), cmb_video_time_remap_audio_);
 
@@ -1476,7 +1712,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     cmb_video_playback_ = new QComboBox(inner);
     cmb_video_playback_->addItem(fxm_tr("OBSTitles.AssetPlaybackSynchronized"), 0);
     cmb_video_playback_->addItem(fxm_tr("OBSTitles.AssetPlaybackIndependent"), 1);
-    cmb_video_playback_->setFixedHeight(20);
+    cmb_video_playback_->setFixedHeight(24);
     cmb_video_playback_->setStyleSheet(control_style);
 
     auto video_changed = [this](bool commit = false) {
@@ -1573,13 +1809,15 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     style_form(audio_form);
     edt_audio_source_ = new QLineEdit(audio_box_);
     edt_audio_source_->setReadOnly(true);
-    edt_audio_source_->setFixedHeight(20);
+    edt_audio_source_->setFixedHeight(24);
     edt_audio_source_->setStyleSheet(control_style);
     btn_audio_browse_ = new QToolButton(audio_box_);
-    btn_audio_browse_->setText(QStringLiteral("…"));
+    btn_audio_browse_->setIcon(fxm_icon("folder-open.svg"));
+    btn_audio_browse_->setFixedSize(24, 22);
+    btn_audio_browse_->setStyleSheet(fxm_transform_panel_button_style(palette()));
     btn_audio_browse_->setToolTip(QStringLiteral("Choose replacement audio file"));
     btn_audio_clear_ = new QToolButton(audio_box_);
-    btn_audio_clear_->setText(QStringLiteral("×"));
+    btn_audio_clear_->setIcon(fxm_icon("x.svg"));
     btn_audio_clear_->setToolTip(QStringLiteral("Clear selected audio file"));
     btn_audio_clear_->setFixedSize(24, 22);
     btn_audio_clear_->setStyleSheet(fxm_transform_panel_button_style(palette()));
@@ -1609,7 +1847,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         spin->setSingleStep(step);
         spin->setDecimals(decimals);
         spin->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
-        spin->setFixedHeight(20);
+        spin->setFixedHeight(24);
         /* The inspector's responsive normalizer gives ordinary spin boxes an
          * Ignored horizontal size policy. In a slider row that lets the slider
          * compress the numeric editor to zero pixels. These two authored input
@@ -1685,13 +1923,13 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     cmb_audio_fade_curve_->addItem(QStringLiteral("Linear"), (int)AudioFadeCurve::Linear);
     cmb_audio_fade_curve_->addItem(QStringLiteral("Smooth"), (int)AudioFadeCurve::Smooth);
     cmb_audio_fade_curve_->addItem(QStringLiteral("Equal Power"), (int)AudioFadeCurve::EqualPower);
-    cmb_audio_fade_curve_->setFixedHeight(20);
+    cmb_audio_fade_curve_->setFixedHeight(24);
     cmb_audio_fade_curve_->setStyleSheet(control_style);
     cmb_audio_playback_ = new QComboBox(audio_box_);
     cmb_audio_playback_->addItem(QStringLiteral("Play once"), (int)AudioPlaybackMode::PlayOnce);
     cmb_audio_playback_->addItem(QStringLiteral("Loop"), (int)AudioPlaybackMode::Loop);
     cmb_audio_playback_->addItem(QStringLiteral("Pause at end"), (int)AudioPlaybackMode::PauseAtOut);
-    cmb_audio_playback_->setFixedHeight(20);
+    cmb_audio_playback_->setFixedHeight(24);
     cmb_audio_playback_->setStyleSheet(control_style);
     chk_audio_mute_ = new FxmSwitch(QString(), audio_box_);
     chk_audio_solo_ = new FxmSwitch(QString(), audio_box_);
@@ -1885,25 +2123,28 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     cmb_asset_playback_ = new QComboBox(asset_box_);
     cmb_asset_playback_->addItem(fxm_tr("OBSTitles.AssetPlaybackSynchronized"), 0);
     cmb_asset_playback_->addItem(fxm_tr("OBSTitles.AssetPlaybackIndependent"), 1);
-    cmb_asset_playback_->setFixedHeight(20);
+    cmb_asset_playback_->setFixedHeight(24);
     cmb_asset_playback_->setStyleSheet(control_style);
     spn_asset_offset_ = new QDoubleSpinBox(asset_box_);
     spn_asset_offset_->setRange(-86400.0, 86400.0);
     spn_asset_offset_->setDecimals(3);
     spn_asset_offset_->setSuffix(QStringLiteral(" s"));
-    spn_asset_offset_->setFixedHeight(20);
+    spn_asset_offset_->setFixedHeight(24);
     spn_asset_offset_->setStyleSheet(control_style);
     spn_asset_pause_duration_ = new TimecodeSpinBox(asset_box_);
     spn_asset_pause_duration_->setRange(0.0, 86400.0);
-    spn_asset_pause_duration_->setFixedHeight(20);
+    spn_asset_pause_duration_->setFixedHeight(24);
     spn_asset_pause_duration_->setStyleSheet(control_style);
     spn_asset_loop_count_ = new QSpinBox(asset_box_);
     spn_asset_loop_count_->setRange(1, 1000000);
     spn_asset_loop_count_->setSuffix(fxm_tr("OBSTitles.AssetLoopTimesSuffix"));
-    spn_asset_loop_count_->setFixedHeight(20);
+    spn_asset_loop_count_->setFixedHeight(24);
     spn_asset_loop_count_->setStyleSheet(control_style);
     chk_asset_loop_ = new FxmSwitch(fxm_tr("OBSTitles.AssetLoop"), asset_box_);
     chk_asset_loop_->setStyleSheet(checkbox_style);
+    chk_asset_start_on_show_ = new FxmSwitch(fxm_tr("OBSTitles.AssetStartOnShow"), asset_box_);
+    chk_asset_start_on_show_->setStyleSheet(checkbox_style);
+    chk_asset_start_on_show_->setToolTip(fxm_tr("OBSTitles.AssetStartOnShowTooltip"));
     btn_asset_overrides_ = new QPushButton(fxm_tr("OBSTitles.EditAssetOverrides"), asset_box_);
     add_form_row(asset_form, fxm_tr("OBSTitles.AssetSource"), lbl_asset_name_);
     add_form_row(asset_form, fxm_tr("OBSTitles.AssetPlayback"), cmb_asset_playback_);
@@ -1911,6 +2152,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     add_form_row(asset_form, fxm_tr("OBSTitles.AssetPauseFor"), spn_asset_pause_duration_);
     add_form_row(asset_form, fxm_tr("OBSTitles.AssetLoopCount"), spn_asset_loop_count_);
     add_form_row(asset_form, QString(), chk_asset_loop_);
+    add_form_row(asset_form, QString(), chk_asset_start_on_show_);
     add_form_row(asset_form, QString(), btn_asset_overrides_);
     asset_box_->setVisible(false);
     fxm_add_panel_section(vl, asset_box_);
@@ -1948,6 +2190,13 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         if (loading_values_ || !layer_ || layer_->type != LayerType::Asset) return;
         layer_->asset_loop = checked;
         fxm::asset_runtime::reset_layer(title_ ? title_->id : std::string(), layer_->id);
+        update_asset_playback_controls_visibility();
+        emit property_changed(true);
+    });
+    connect(chk_asset_start_on_show_, &QCheckBox::toggled, this, [this](bool checked) {
+        if (loading_values_ || !layer_ || layer_->type != LayerType::Asset) return;
+        layer_->asset_start_on_show = checked;
+        fxm::asset_runtime::reset_layer(title_ ? title_->id : std::string(), layer_->id);
         emit property_changed(true);
     });
     connect(btn_asset_overrides_, &QPushButton::clicked, this, [this]() {
@@ -1959,49 +2208,60 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     appearance_box_ = new QWidget(inner);
     appearance_box_->setStyleSheet(QStringLiteral("background:%1;").arg(section_bg_name));
     auto *appearance_layout = new QVBoxLayout(appearance_box_);
-    appearance_layout->setContentsMargins(5, 4, 5, 5);
-    appearance_layout->setSpacing(2);
+    appearance_layout->setContentsMargins(8, 6, 8, 8);
+    appearance_layout->setSpacing(0);
 
+    /* label | swatch | value | options | keyframes. A row with a single control
+     * spans swatch..options, so every control ends on the same edge. */
     auto *appearance_grid = new QGridLayout();
     appearance_grid->setContentsMargins(0, 0, 0, 0);
-    appearance_grid->setHorizontalSpacing(4);
-    appearance_grid->setVerticalSpacing(2);
-    appearance_grid->setColumnMinimumWidth(0, 82);
-    appearance_grid->setColumnMinimumWidth(1, 42);
-    appearance_grid->setColumnMinimumWidth(2, 0);
-    appearance_grid->setColumnMinimumWidth(3, 0);
+    appearance_grid->setHorizontalSpacing(6);
+    appearance_grid->setVerticalSpacing(5);
+    appearance_grid->setColumnMinimumWidth(0, 64);
     appearance_grid->setColumnStretch(2, 1);
 
     auto make_swatch = [&](const QString &tip) {
-        auto *button = new QPushButton(appearance_box_);
-        button->setFixedSize(42, 20);
+        auto *button = new fxm::ui::PaintSwatchButton(appearance_box_);
+        button->setProperty("fxmPreserveButtonMetrics", true);
+        button->setFixedHeight(24);
+        button->setMinimumWidth(48);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        button->setCursor(Qt::PointingHandCursor);
         button->setToolTip(tip);
-        button->setText(QString());
+        button->setAccessibleName(tip);
         return button;
     };
     btn_appearance_fill_color_ = make_swatch(fxm_tr("OBSTitles.FillColorTooltip"));
-    btn_appearance_stroke_color_ = make_swatch(fxm_tr("OBSTitles.OutlineColorLabel"));
+    btn_appearance_stroke_color_ = make_swatch(QStringLiteral("Stroke color"));
+    btn_appearance_stroke_color_->setFixedWidth(44);
     btn_material_emissive_color_ = make_swatch(QStringLiteral("Emissive Color"));
+    auto fit_appearance_spin = [&](QDoubleSpinBox *spin) {
+        spin->setFixedHeight(24);
+        spin->setMinimumWidth(56);
+        spin->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        spin->setStyleSheet(control_style);
+    };
     spn_appearance_stroke_width_ = mk_dspin(0.0, 200.0, 1.0);
-    spn_appearance_stroke_width_->setFixedSize(86, 24);
-    spn_appearance_stroke_width_->setSuffix(QStringLiteral("px"));
+    spn_appearance_stroke_width_->setSuffix(QStringLiteral(" px"));
     spn_appearance_stroke_width_->setDecimals(0);
-    spn_appearance_stroke_width_->setFixedHeight(20);
-    spn_appearance_stroke_width_->setStyleSheet(control_style);
+    fit_appearance_spin(spn_appearance_stroke_width_);
+    /* Shares its row: the label drag and the wheel step the value. */
+    spn_appearance_stroke_width_->setButtonSymbols(QAbstractSpinBox::NoButtons);
     spn_appearance_opacity_ = mk_dspin(0.0, 100.0, 1.0);
-    spn_appearance_opacity_->setFixedSize(86, 24);
-    spn_appearance_opacity_->setSuffix(QStringLiteral("%"));
+    spn_appearance_opacity_->setSuffix(QStringLiteral(" %"));
     spn_appearance_opacity_->setDecimals(0);
-    spn_appearance_opacity_->setFixedHeight(20);
-    spn_appearance_opacity_->setStyleSheet(control_style);
+    fit_appearance_spin(spn_appearance_opacity_);
+    fit_appearance_spin(spn_material_emissive_intensity_);
     btn_kf_appearance_fill_ = mk_kf_button(fxm_tr("OBSTitles.ToggleFillColorKeyframe"));
     btn_kf_appearance_stroke_ = mk_kf_button(QStringLiteral("Toggle Stroke Color keyframe"));
     btn_kf_appearance_opacity_ = btn_kf_opacity_;
     btn_kf_appearance_opacity_->show();
     btn_kf_material_emissive_color_ = mk_kf_button(QStringLiteral("Toggle Emissive Color keyframe"));
     btn_kf_material_emissive_intensity_ = mk_kf_button(QStringLiteral("Toggle Emissive Intensity keyframe"));
-    auto *stroke_options_trigger = new QPushButton(appearance_box_);
-    stroke_options_trigger->hide();
+    btn_appearance_stroke_options_ = fxm_make_tool_button(
+        "stroke-options.svg", QString(),
+        QStringLiteral("Stroke options: join, order, alignment and offset"), appearance_box_);
+    QToolButton *stroke_options_trigger = btn_appearance_stroke_options_;
     btn_appearance_stroke_label_ = new StrokeOptionsLabel(
         fxm_tr("OBSTitles.Stroke"), spn_appearance_stroke_width_, appearance_box_,
         [stroke_options_trigger]() { stroke_options_trigger->click(); },
@@ -2015,9 +2275,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
             numeric_label_dragging_ = false;
             emit property_changed(true);
         });
-    btn_appearance_stroke_label_->setStyleSheet(
-        QStringLiteral("QLabel{color:%1;background:transparent;text-decoration:underline;font-size:10px;padding:0;}"
-        "QLabel:hover{color:%2;}").arg(panel_text_name, highlighted_text_name));
+    btn_appearance_stroke_label_->setStyleSheet(transform_label_style);
 
     auto add_appearance_row = [&](int row, QPushButton *kf, const QString &label, QWidget *primary,
                                   QWidget *secondary = nullptr, QWidget *label_widget = nullptr) -> QWidget * {
@@ -2038,23 +2296,26 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         }
         if (auto *label_control = qobject_cast<QLabel *>(text))
             label_control->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        appearance_grid->addWidget(text, row, 0, Qt::AlignVCenter);
-        if (primary)
-            appearance_grid->addWidget(primary, row, 1, Qt::AlignLeft | Qt::AlignVCenter);
-        if (secondary)
-            appearance_grid->addWidget(secondary, row, 2, Qt::AlignLeft | Qt::AlignVCenter);
+        text->setMinimumHeight(24);
+        appearance_grid->addWidget(text, row, 0);
+        if (primary && secondary) {
+            appearance_grid->addWidget(primary, row, 1);
+            appearance_grid->addWidget(secondary, row, 2);
+        } else {
+            appearance_grid->addWidget(primary ? primary : secondary, row, 1, 1, 3);
+        }
         if (kf)
             appearance_grid->addWidget(make_keyframe_controls(kf, appearance_box_),
-                                       row, 3, Qt::AlignRight | Qt::AlignVCenter);
+                                       row, 4, Qt::AlignRight | Qt::AlignVCenter);
         return text;
     };
 
     add_appearance_row(0, btn_kf_appearance_fill_, fxm_tr("OBSTitles.Fill"), btn_appearance_fill_color_);
     appearance_emissive_color_label_ = add_appearance_row(
-        1, btn_kf_material_emissive_color_, QStringLiteral("Emissive Color"),
+        1, btn_kf_material_emissive_color_, QStringLiteral("Emissive"),
         btn_material_emissive_color_);
     auto *emissive_intensity_drag_label = new NumericDragLabel(
-        QStringLiteral("Emissive Intensity"), spn_material_emissive_intensity_,
+        QStringLiteral("Intensity"), spn_material_emissive_intensity_,
         appearance_box_,
         [this]() {
             if (loading_values_) return;
@@ -2066,17 +2327,15 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
             numeric_label_dragging_ = false;
             emit property_changed(true);
         });
-    emissive_intensity_drag_label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    emissive_intensity_drag_label->setStyleSheet(QStringLiteral(
-        "font-size:10px;color:%1;background:transparent;"
-        "QLabel:hover{color:%2;}").arg(panel_text_name, highlighted_text_name));
+    emissive_intensity_drag_label->setStyleSheet(transform_label_style);
     appearance_emissive_intensity_label_ = add_appearance_row(
-        2, btn_kf_material_emissive_intensity_, QStringLiteral("Emissive Intensity"),
+        2, btn_kf_material_emissive_intensity_, QStringLiteral("Intensity"),
         nullptr, spn_material_emissive_intensity_, emissive_intensity_drag_label);
     add_appearance_row(3, btn_kf_appearance_stroke_,
                        fxm_tr("OBSTitles.Stroke"),
                        btn_appearance_stroke_color_, spn_appearance_stroke_width_,
                        btn_appearance_stroke_label_);
+    appearance_grid->addWidget(stroke_options_trigger, 3, 3);
     add_appearance_row(4, btn_kf_appearance_opacity_, fxm_tr("OBSTitles.Opacity"), nullptr,
                        spn_appearance_opacity_);
     appearance_layout->addLayout(appearance_grid);
@@ -2103,14 +2362,22 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
                                                numeric_label_dragging_ = false;
                                                emit property_changed(true);
                                            });
-        label->setStyleSheet(QStringLiteral("color:%1;font-size:10px;background:transparent;").arg(subtle_text_name));
+        label->setStyleSheet(QStringLiteral("color:%1;font-size:11px;background:transparent;").arg(subtle_text_name));
         label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         return label;
     };
     auto add_grid_field = [&](QGridLayout *grid, int row, int col, const QString &label_text, QWidget *field) {
         QWidget *parent_widget = grid->parentWidget();
-        grid->addWidget(grid_label(label_text, parent_widget, field), row, col * 2);
-        grid->addWidget(field, row, col * 2 + 1);
+        /* Pairs share one reflowing block that sits where the first one was. */
+        auto *pairs = static_cast<FxmPairGrid *>(
+            grid->property("fxmPairGrid").value<QWidget *>());
+        if (!pairs) {
+            pairs = new FxmPairGrid(parent_widget);
+            grid->setProperty("fxmPairGrid", QVariant::fromValue<QWidget *>(pairs));
+            grid->addWidget(pairs, row, 0, 1, 5);
+        }
+        Q_UNUSED(col);
+        pairs->addPair(grid_label(label_text, pairs, field), field);
     };
     auto add_full_width_field = [&](QGridLayout *grid, int row, const QString &label_text, QWidget *field) {
         QWidget *parent_widget = grid->parentWidget();
@@ -2121,49 +2388,81 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         auto *combo = new QComboBox(inner);
         for (int i = 0; i < labels.size(); ++i)
             combo->addItem(labels[i], i < values.size() ? values[i] : i);
-        combo->setFixedHeight(20);
+        combo->setFixedHeight(24);
         combo->setStyleSheet(control_style);
         return combo;
     };
-    auto mk_type_button = [&](const QString &label, const QString &tip) {
-        auto *button = new QToolButton(inner);
-        button->setText(label);
-        button->setToolTip(tip);
-        button->setCheckable(true);
-        button->setFixedSize(28, 22);
-        button->setAutoRaise(false);
-        button->setStyleSheet(QStringLiteral(
-            "QToolButton{color:%1;background:%2;border:1px solid %3;border-radius:2px;"
-            "font-size:10px;font-weight:bold;padding:0;}"
-            "QToolButton:hover{background:%4;border-color:%3;}"
-            "QToolButton:checked{background:%5;color:%6;border-color:%5;}")
-            .arg(button_text_name, button_bg_name, border_name, hover_bg_name,
-                 highlight_name, highlighted_text_name));
-        return button;
-    };
+    /* Character and Paragraph toggles are flat buttons grouped into rounded
+     * segments, so related choices read as one control. */
+    const QString segment_button_style = QStringLiteral(
+        "QToolButton{color:%1;background:transparent;border:none;border-radius:4px;"
+        "font-size:11px;font-weight:bold;padding:0;}"
+        "QToolButton:hover{background:%2;}"
+        "QToolButton:checked{background:%3;color:%4;}")
+        .arg(button_text_name, hover_bg_name, highlight_name, highlighted_text_name);
     auto mk_type_icon_button = [&](const char *icon_name, const QString &tip) {
-        auto *button = mk_type_button(QString(), tip);
+        auto *button = new QToolButton(inner);
         button->setIcon(obs_icon(icon_name));
         button->setIconSize(QSize(16, 16));
+        button->setToolTip(tip);
         button->setAccessibleName(tip);
+        button->setCheckable(true);
+        button->setFixedSize(28, 24);
+        button->setStyleSheet(segment_button_style);
         return button;
     };
     auto mk_paragraph_alignment_button = [&](const char *icon_name, const QString &tip) {
-        auto *button = new QToolButton(inner);
-        button->setIcon(obs_icon(icon_name));
-        button->setIconSize(QSize(14, 14));
-        button->setToolTip(tip);
-        button->setAccessibleName(tip);
-        button->setCheckable(true);
-        button->setFixedSize(30, 24);
-        button->setAutoRaise(false);
-        button->setStyleSheet(QStringLiteral(
-            "QToolButton{color:%1;background:%2;border:1px solid %3;border-radius:2px;padding:2px;}"
-            "QToolButton:hover{background:%4;border-color:%3;}"
-            "QToolButton:checked{background:%5;color:%6;border-color:%5;}")
-            .arg(button_text_name, button_bg_name, border_name, hover_bg_name,
-                 highlight_name, highlighted_text_name));
-        return button;
+        return mk_type_icon_button(icon_name, tip);
+    };
+    auto mk_segment = [&](QLayout *flow, QWidget *parent_widget) {
+        auto *segment = new QFrame(parent_widget);
+        segment->setObjectName(QStringLiteral("FxmSegment"));
+        segment->setStyleSheet(QStringLiteral(
+            "QFrame#FxmSegment{background:%1;border:1px solid %2;border-radius:6px;}")
+            .arg(button_bg_name, border_name));
+        auto *layout = new QHBoxLayout(segment);
+        layout->setContentsMargins(2, 2, 2, 2);
+        layout->setSpacing(1);
+        flow->addWidget(segment);
+        return layout;
+    };
+    auto mk_inspector_divider = [&](QWidget *parent_widget) {
+        auto *line = new QFrame(parent_widget);
+        line->setFixedHeight(1);
+        line->setStyleSheet(QStringLiteral("background:%1;border:none;").arg(border_name));
+        return line;
+    };
+    /* One icon-labelled numeric property. The icon doubles as the drag handle. */
+    auto add_icon_field = [&](FxmPairGrid *grid, const char *icon_name,
+                              const QString &tip, QWidget *field) {
+        auto *icon = new NumericDragLabel(QString(), field, grid,
+                                          [this]() {
+                                              if (loading_values_) return;
+                                              numeric_label_dragging_ = true;
+                                              emit property_changed(true);
+                                          },
+                                          [this]() {
+                                              if (loading_values_) return;
+                                              numeric_label_dragging_ = false;
+                                              emit property_changed(true);
+                                          });
+        icon->setPixmap(obs_icon(icon_name).pixmap(16, 16));
+        icon->setStyleSheet(QStringLiteral("background:transparent;"));
+        const bool draggable = qobject_cast<QAbstractSpinBox *>(field) ||
+                               field->findChild<QAbstractSpinBox *>();
+        icon->setToolTip(draggable
+            ? QStringLiteral("%1\n%2").arg(tip, fxm_tr("OBSTitles.DragNumericLabelTooltip"))
+            : tip);
+        icon->setAccessibleName(tip);
+        icon->setFixedWidth(20);
+        icon->setAlignment(Qt::AlignCenter);
+        field->setToolTip(tip);
+        field->setAccessibleName(tip);
+        if (auto *spin = field->findChild<QAbstractSpinBox *>()) {
+            spin->setToolTip(tip);
+            spin->setAccessibleName(tip);
+        }
+        grid->addPair(icon, field);
     };
 
     /* ── Character ── */
@@ -2171,12 +2470,11 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     text_box_->setStyleSheet(QStringLiteral(
         "QGroupBox{color:%1;background:%2;border:none;margin:0;padding:0;font-size:11px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
-        "QLabel{color:%3;font-size:10px;background:transparent;}")
+        "QLabel{color:%3;font-size:11px;background:transparent;}")
         .arg(panel_text_name, section_bg_name, subtle_text_name));
-    auto *char_grid = make_property_grid(text_box_);
-    char_grid->setContentsMargins(14, 28, 14, 12);
-    char_grid->setHorizontalSpacing(5);
-    char_grid->setVerticalSpacing(6);
+    auto *char_layout = new QVBoxLayout(text_box_);
+    char_layout->setContentsMargins(10, 8, 10, 10);
+    char_layout->setSpacing(7);
 
     txt_content_ = new QTextEdit(inner);
     txt_content_->setAcceptRichText(false);
@@ -2198,7 +2496,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         "background:palette(highlight);color:palette(highlighted-text);}"));
 
     cmb_clock_preset_ = new QComboBox(inner);
-    cmb_clock_preset_->setFixedHeight(20);
+    cmb_clock_preset_->setFixedHeight(24);
     cmb_clock_preset_->setStyleSheet(control_style);
     cmb_clock_preset_->setToolTip(QStringLiteral("Choose a clock date/time preset, or use Custom and edit the format directly."));
     cmb_clock_preset_->addItem(QStringLiteral("Time — HH:MM:SS"), QStringLiteral("H:i:s"));
@@ -2212,17 +2510,27 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     cmb_clock_preset_->addItem(QStringLiteral("Custom"), QStringLiteral("__custom__"));
 
     cmb_font_ = new LazyFontComboBox(inner);
-    cmb_font_->setFixedHeight(20);
+    cmb_font_->setFixedHeight(24);
     cmb_font_->setEditable(true);
     cmb_font_->setInsertPolicy(QComboBox::NoInsert);
     cmb_font_->setMaxVisibleItems(24);
     cmb_font_->setStyleSheet(control_style);
 
     cmb_font_style_ = new LazyFontStyleComboBox(inner);
-    cmb_font_style_->setFixedHeight(20);
+    cmb_font_style_->setFixedHeight(24);
     cmb_font_style_->setStyleSheet(control_style);
+
+    /* Style rows of the font drop-down drive the style selector. */
+    {
+        auto *families = static_cast<LazyFontComboBox *>(cmb_font_);
+        auto *styles = static_cast<LazyFontStyleComboBox *>(cmb_font_style_);
+        families->current_style = [styles]() { return styles->currentText(); };
+        families->apply_style = [styles](const QString &family, const QString &style) {
+            styles->selectStyle(family, style);
+        };
+    }
 
     spn_size_ = new QSpinBox(inner);
     spn_size_->setRange(6, 500);
-    spn_size_->setFixedHeight(20);
+    spn_size_->setFixedHeight(24);
     spn_size_->setStyleSheet(control_style);

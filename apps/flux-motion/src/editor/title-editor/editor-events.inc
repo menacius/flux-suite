@@ -347,6 +347,7 @@ static void copy_editor_layer_style_fields(Layer &dst, const Layer &src)
     dst.manual_kerning = src.manual_kerning;
     dst.text_leading = src.text_leading;
     dst.char_tracking = src.char_tracking;
+    dst.text_word_spacing = src.text_word_spacing;
     dst.char_tracking_prop.static_value = src.char_tracking_prop.static_value;
     dst.char_scale_x = src.char_scale_x;
     dst.char_scale_y = src.char_scale_y;
@@ -541,7 +542,7 @@ void TitleEditor::apply_new_layer_defaults(Layer &layer) const
         layer.rich_text.default_format = fmt;
         layer.rich_text.default_paragraph_format.align_h = layer.align_h;
         layer.rich_text.default_paragraph_format.align_v = layer.align_v;
-        apply_rich_text_format_to_layer_range(layer, fmt, (RichTextCharFontFamily | RichTextCharFontStyle | RichTextCharFontSize | RichTextCharBold | RichTextCharItalic | RichTextCharUnderline | RichTextCharStrikethrough | RichTextCharTracking | RichTextCharScaleX | RichTextCharScaleY | RichTextCharBaselineShift | RichTextCharFillColor | RichTextCharKerning | RichTextCharTextStyle | RichTextCharLigatures | RichTextCharStylisticAlternates | RichTextCharFractions | RichTextCharOpenTypeFeatures | RichTextCharLanguage), false);
+        apply_rich_text_format_to_layer_range(layer, fmt, (RichTextCharFontFamily | RichTextCharFontStyle | RichTextCharFontSize | RichTextCharBold | RichTextCharItalic | RichTextCharUnderline | RichTextCharStrikethrough | RichTextCharTracking | RichTextCharWordSpacing | RichTextCharScaleX | RichTextCharScaleY | RichTextCharBaselineShift | RichTextCharFillColor | RichTextCharKerning | RichTextCharTextStyle | RichTextCharLigatures | RichTextCharStylisticAlternates | RichTextCharFractions | RichTextCharOpenTypeFeatures | RichTextCharLanguage), false);
     } else if (layer.type == LayerType::Shape || layer.type == LayerType::SolidRect) {
         layer.fill_color = (default_new_layer_style_.fill_color != 0) ? default_new_layer_style_.fill_color : fg_argb;
         layer.stroke_color = (default_new_layer_style_.stroke_color != 0) ? default_new_layer_style_.stroke_color : bg_argb;
@@ -649,40 +650,30 @@ void TitleEditor::update_sidebar_color_swatches(std::shared_ptr<Layer> layer)
         // stored on the layer but never visible in the sidebar swatch.
         const int displayed_fill_type = is_text_like ? text_fill.type : layer->fill_type;
         if (displayed_fill_type == 1) {
-            const uint32_t start = is_text_like ? text_fill.gradient_start_color
-                                                : layer->gradient_start_color;
-            const uint32_t end = is_text_like ? text_fill.gradient_end_color
-                                              : layer->gradient_end_color;
-            const int gradient_type = is_text_like ? text_fill.gradient_type
-                                                   : layer->gradient_type;
-            tools_sidebar_->set_foreground_gradient(color_from_argb(start),
-                                                    color_from_argb(end),
-                                                    gradient_type);
+            tools_sidebar_->set_foreground_gradient(fxm::ui::swatch_gradient_brush(
+                is_text_like ? text_fill : layer_fill_for_swatch(*layer)));
         } else {
             tools_sidebar_->set_foreground_color(color_from_argb(fg));
         }
         tools_sidebar_->set_foreground_mixed(text_fill_mixed);
         if (layer->stroke_fill_type == 2) {
-            tools_sidebar_->set_background_gradient(color_from_argb(layer->stroke_gradient_start_color),
-                                                    color_from_argb(layer->stroke_gradient_end_color),
-                                                    layer->stroke_gradient_type);
+            tools_sidebar_->set_background_gradient(fxm::ui::swatch_gradient_brush(
+                layer_stroke_for_editor(*layer).fill));
         } else {
             tools_sidebar_->set_background_color(color_from_argb(bg));
         }
         tools_sidebar_->set_background_mixed(false);
     } else {
         if (default_new_layer_style_.fill_type == 1) {
-            tools_sidebar_->set_foreground_gradient(color_from_argb(default_new_layer_style_.gradient_start_color),
-                                                    color_from_argb(default_new_layer_style_.gradient_end_color),
-                                                    default_new_layer_style_.gradient_type);
+            tools_sidebar_->set_foreground_gradient(fxm::ui::swatch_gradient_brush(
+                layer_fill_for_swatch(default_new_layer_style_)));
         } else {
             tools_sidebar_->set_foreground_color(default_foreground_color_);
         }
         tools_sidebar_->set_foreground_mixed(false);
         if (default_new_layer_style_.stroke_fill_type == 2) {
-            tools_sidebar_->set_background_gradient(color_from_argb(default_new_layer_style_.stroke_gradient_start_color),
-                                                    color_from_argb(default_new_layer_style_.stroke_gradient_end_color),
-                                                    default_new_layer_style_.stroke_gradient_type);
+            tools_sidebar_->set_background_gradient(fxm::ui::swatch_gradient_brush(
+                layer_stroke_for_editor(default_new_layer_style_).fill));
         } else {
             tools_sidebar_->set_background_color(default_background_color_);
         }
@@ -1038,16 +1029,11 @@ void TitleEditor::refresh_playback_ui(double t, bool force_full_refresh)
             (!timeline_dock_ || timeline_dock_->isVisible()))
             timeline_->set_playhead(t);
         if (time_lbl_) {
-            const double target_fps = obs_frame_rate();
-            const double live_fps = canvas_ ? canvas_->live_playback_fps() : 0.0;
-            const QString text = playing_
-                ? fxm_tr("OBSTitles.TimeFpsLiveFormat")
-                      .arg(format_timecode(t))
-                      .arg(live_fps, 0, 'f', 1)
-                      .arg(target_fps, 0, 'f', 2)
-                : fxm_tr("OBSTitles.TimeFpsFormat")
-                      .arg(format_timecode(t))
-                      .arg(target_fps, 0, 'f', 2);
+            /* The same text while playing and paused, so the transport does
+             * not shift; the measured live rate is shown in the status bar. */
+            const QString text = fxm_tr("OBSTitles.TimeFpsFormat")
+                                     .arg(format_timecode(t))
+                                     .arg(obs_frame_rate(), 0, 'f', 2);
             if (time_lbl_->text() != text)
                 time_lbl_->setText(text);
         }
@@ -1128,6 +1114,7 @@ void TitleEditor::on_title_modified(bool push_undo)
         return;
     update_3d_toolbar_visibility();
     update_alignment_toolbar(); /* locking changes what can be aligned */
+    if (title_ && project_panel_) project_panel_->updateTitleType(*title_);
     const bool force_visual_update = force_next_visual_update_;
     force_next_visual_update_ = false;
     /* Several Qt controls emit value-changed signals while a newly selected
@@ -1142,9 +1129,15 @@ void TitleEditor::on_title_modified(bool push_undo)
         return;
     }
     editor_audio_snapshot_dirty_ = true;
+    /* Responsive layout follows every edit: text, sizes, container settings,
+     * hierarchy and pins all feed the solver. */
+    if (title_) reconcile_new_table_children(false);
+    const bool layout_changed = title_ && apply_editor_title_layout(*title_);
     if (title_) set_dirty(true);
     schedule_cache_invalidation();
     canvas_->refresh_preview();
+    if (layout_changed && props_)
+        props_->refresh_layout_driven_values();
     if (title_props_) title_props_->set_title(title_);
     if (timeline_) timeline_->set_title(title_);
     if (title_ && !sel_layer_id_.empty()) {

@@ -123,6 +123,12 @@ private:
         std::function<uint32_t(const LayerEffect &, double)> value;
         int effect_index = -1;
     };
+    /* Controls that redraw themselves from the whole effect. */
+    struct RefreshBinding {
+        QPointer<QWidget> widget;
+        std::function<void(const LayerEffect &, double)> refresh;
+        int effect_index = -1;
+    };
     struct BoolBinding {
         QPointer<QCheckBox> checkbox;
         std::function<bool(const LayerEffect &, double)> value;
@@ -155,6 +161,7 @@ private:
     QJsonArray last_published_canvas_handles_;
     std::vector<NumericBinding> numeric_bindings_;
     std::vector<ColorBinding> color_bindings_;
+    std::vector<RefreshBinding> refresh_bindings_;
     std::vector<BoolBinding> bool_bindings_;
     std::vector<ComboBinding> combo_bindings_;
     std::vector<KeyframeBinding> keyframe_bindings_;

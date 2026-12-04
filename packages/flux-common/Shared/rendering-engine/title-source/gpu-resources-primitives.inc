@@ -636,8 +636,7 @@ static bool render_motion_blurred_layer(cairo_t *cr, TitleSourceData *data, cons
     /* The compatibility/cache renderer must match the live GPU path: a layer
      * held by Background Persistence has a collapsed shutter interval and is
      * rendered once without temporal accumulation. */
-    if (!motion || layer.type == LayerType::Clock ||
-        gpu_layer_uses_cue_persistence(title, layer))
+    if (!motion || gpu_layer_uses_cue_persistence(title, layer))
         return false;
 
     const int configured_samples = std::clamp(motion->effect_samples, 2, 64);
@@ -1376,6 +1375,8 @@ static void source_destroy(void *priv)
     auto *data = static_cast<TitleSourceData *>(priv);
     if (!data) return;
     unregister_title_source_instance(data);
+    fxm::asset_runtime::update_presentation(nullptr, data->asset_presentation,
+                                            false, false);
     clear_live_cue_runtime_for_source(data, data->title_id);
     FXM_LOG_INFO("Source", QStringLiteral(
         "Destroying OBS source title=%1 session=%2")

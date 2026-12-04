@@ -176,6 +176,28 @@ static void set_gpu_background_geometry_params(
     set_effect_vec2_param(effect, "gradientFocal", resolved.effect_gradient_focal_x,
                           resolved.effect_gradient_focal_y);
     set_effect_float_param(effect, "gradientScale", resolved.effect_gradient_scale);
+    /* Uniforms persist on the shared shader, so every slot is written. */
+    constexpr int kMaxExtraStops = 8;
+    const std::vector<GradientStop> *stops = resolved.source
+        ? &resolved.source->effect_gradient_stops : nullptr;
+    const int stop_count = stops
+        ? std::min<int>(kMaxExtraStops, static_cast<int>(stops->size())) : 0;
+    set_effect_int_param(effect, "gradientStopCount", stop_count);
+    float positions[kMaxExtraStops] = {};
+    for (int i = 0; i < kMaxExtraStops; ++i) {
+        uint32_t argb = 0;
+        if (i < stop_count) {
+            const GradientStop &stop = (*stops)[static_cast<size_t>(i)];
+            argb = argb_with_multiplied_alpha(stop.color, stop.opacity);
+            positions[i] = std::clamp(stop.position, 0.0f, 1.0f);
+        }
+        const std::string name = "gradientStopColor" + std::to_string(i);
+        set_effect_color_param(effect, name.c_str(), argb);
+    }
+    set_effect_vec4_param(effect, "gradientStopPosA",
+                          positions[0], positions[1], positions[2], positions[3]);
+    set_effect_vec4_param(effect, "gradientStopPosB",
+                          positions[4], positions[5], positions[6], positions[7]);
     set_effect_color_param(effect, "strokeColor", resolved.effect_stroke_color);
     set_effect_float_param(effect, "strokeWidth",
                            resolved.effect_stroke_width * geometry_scale);
@@ -1348,6 +1370,9 @@ static bool ensure_gpu_environment_map(TitleGpuRenderSession *session,
         return false;
     }
     map.max_lod = static_cast<float>(levels.size() - 1);
+    map.irradiance_texels = image->irradiance.texels;
+    map.irradiance_width = image->irradiance.width;
+    map.irradiance_height = image->irradiance.height;
     FXM_LOG_INFO("Lighting", QStringLiteral(
         "stage=environment-map-load result=ok path=%1 size=%2x%3 mips=%4 ms=%5")
         .arg(file_path).arg(image->radiance.front().width)
@@ -1380,12 +1405,17 @@ static bool set_gpu_layer_lighting_params(
     gs_eparam_t *material_emissive = param("materialEmissive");
     gs_eparam_t *environment_exposure = param("environmentExposure");
     gs_eparam_t *environment_radiance = param("environmentRadiance");
-    gs_eparam_t *environment_irradiance = param("environmentIrradiance");
+    gs_eparam_t *material_atlas = param("materialAtlas");
+    gs_eparam_t *material_atlas_info = param("materialAtlasInfo");
+    gs_eparam_t *material_map_flags = param("materialMapFlags");
+    gs_eparam_t *material_map_flags2 = param("materialMapFlags2");
+    gs_eparam_t *material_map_transform = param("materialMapTransform");
     gs_eparam_t *environment_map_enabled = param("environmentMapEnabled");
     gs_eparam_t *environment_map_params = param("environmentMapParams");
     gs_eparam_t *environment_map_tint = param("environmentMapTint");
-    if (!environment_radiance || !environment_irradiance ||
-        !environment_map_enabled || !environment_map_params ||
+    if (!environment_radiance || !material_atlas || !material_atlas_info ||
+        !material_map_flags || !material_map_flags2 ||
+        !material_map_transform || !environment_map_enabled || !environment_map_params ||
         !environment_map_tint)
         return false;
     if (!lighting_enabled || !plane_origin || !plane_axis_u || !plane_axis_v ||
@@ -1436,18 +1466,15 @@ static bool set_gpu_layer_lighting_params(
                  layer.material_diffuse.evaluate(local_time), 0.0, 4.0)),
              static_cast<float>(std::clamp(
                  layer.material_specular.evaluate(local_time), 0.0, 4.0)),
-             static_cast<float>(std::clamp(
-                 layer.material_shininess.evaluate(local_time), 1.0, 512.0)));
+             0.0f);
     set_vec4(material_pbr,
              static_cast<float>(std::clamp(
                  layer.material_metallic.evaluate(local_time), 0.0, 1.0)),
              static_cast<float>(std::clamp(
                  layer.material_roughness.evaluate(local_time), 0.02, 1.0)),
-             layer.material_appears_in_reflections
-                 ? static_cast<float>(std::clamp(
-                       layer.material_reflection_intensity.evaluate(local_time),
-                       0.0, 4.0))
-                 : 0.0f,
+             static_cast<float>(std::clamp(
+                 layer.material_reflection_intensity.evaluate(local_time),
+                 0.0, 4.0)),
              static_cast<float>(std::clamp(
                  layer.material_emissive_intensity.evaluate(local_time),
                  0.0, 16.0)));
@@ -1587,8 +1614,45 @@ static bool set_gpu_layer_lighting_params(
             std::clamp(title.environment_exposure, -16.0, 16.0)));
         gs_effect_set_texture(environment_radiance,
             map_ready ? map.radiance : fallback_texture);
-        gs_effect_set_texture(environment_irradiance,
-            map_ready ? map.irradiance : fallback_texture);
+        const TitleGpuRenderSession::MaterialAtlasGpu *atlas =
+            enabled ? ensure_gpu_material_atlas(session, layer, map_ready)
+                    : nullptr;
+        gs_effect_set_texture(material_atlas,
+            atlas ? atlas->texture
+                  : map_ready ? map.irradiance : fallback_texture);
+        set_vec4(material_atlas_info, atlas ? atlas->tile_size : 1.0f,
+                 atlas ? atlas->max_lod : 0.0f, atlas ? 1.0f : 0.0f, 0.0f);
+        /* Atlas order: diffuse, specular, roughness, metallic, normal. */
+        auto has = [atlas](std::size_t index) {
+            return atlas && atlas->present[index] ? 1.0f : 0.0f;
+        };
+        set_vec4(material_map_flags, has(0), has(1), has(2), has(3));
+        set_vec4(material_map_flags2, has(4), 0.0f,
+                 static_cast<float>(std::clamp(
+                     layer.material_normal_strength, 0.0, 4.0)),
+                 0.0f);
+        const double box_width =
+            std::max(0.0001, eval_box_width(layer, local_time));
+        const double box_height =
+            std::max(0.0001, eval_box_height(layer, local_time));
+        set_vec4(material_map_transform,
+            static_cast<float>((sx * origin.x() +
+                eval_origin_x(layer, local_time) * box_width) / box_width),
+            static_cast<float>((sy * origin.y() +
+                eval_origin_y(layer, local_time) * box_height) / box_height),
+            static_cast<float>(sx * logical_width / box_width),
+            static_cast<float>(sy * logical_height / box_height));
+        /* Only the mesh effects declare this. */
+        if (gs_eparam_t *box_size = param("materialBoxSize")) {
+            struct vec2 value;
+            vec2_set(&value, static_cast<float>(box_width),
+                     static_cast<float>(box_height));
+            gs_effect_set_vec2(box_size, &value);
+        }
+        /* Only the shadowed effects keep this. */
+        if (gs_eparam_t *self_shadow = param("selfShadowId"))
+            gs_effect_set_float(self_shadow, layer.material_self_shadow
+                ? 0.0f : gpu_shadow_caster_id(title, layer));
         gs_effect_set_int(environment_map_enabled, map_ready ? 1 : 0);
         set_vec4(environment_map_params, environment_map_rotation,
                  map_ready ? map.max_lod : 0.0f, 0.0f, 0.0f);
@@ -1741,12 +1805,14 @@ static bool set_gpu_layer_lighting_params(
     return true;
 }
 
-static void release_gpu_extrusion_mesh(gs_vertbuffer_t *&mesh,
+static void release_gpu_extrusion_mesh(GpuExtrusionBuffers &mesh,
                                        std::string &key)
 {
-    if (mesh)
-        gs_vertexbuffer_destroy(mesh);
-    mesh = nullptr;
+    if (mesh.vertices)
+        gs_vertexbuffer_destroy(mesh.vertices);
+    if (mesh.indices)
+        gs_indexbuffer_destroy(mesh.indices);
+    mesh = {};
     key.clear();
 }
 
@@ -1765,15 +1831,15 @@ static QPainterPath gpu_extrusion_outline(const Layer &layer, double local_time,
     return fill.united(stroker.createStroke(fill));
 }
 
-static gs_vertbuffer_t *create_gpu_extrusion_mesh(
-    const std::vector<fxm::extrusion::SideVertex> &vertices,
-    const QRectF &raster_rect)
+static GpuExtrusionBuffers create_gpu_extrusion_mesh(
+    const fxm::extrusion::IndexedMesh &mesh, const QRectF &raster_rect)
 {
-    if (vertices.empty())
-        return nullptr;
+    const std::vector<fxm::extrusion::SideVertex> &vertices = mesh.vertices;
+    if (vertices.empty() || mesh.indices.empty())
+        return {};
     gs_vb_data *data = gs_vbdata_create();
     if (!data)
-        return nullptr;
+        return {};
     data->num = vertices.size();
     data->points = static_cast<vec3 *>(bzalloc(sizeof(vec3) * data->num));
     data->normals = static_cast<vec3 *>(bzalloc(sizeof(vec3) * data->num));
@@ -1793,11 +1859,22 @@ static gs_vertbuffer_t *create_gpu_extrusion_mesh(
             static_cast<float>((v.sample_y - raster_rect.y()) /
                                raster_rect.height()));
     }
-    /* The vertex buffer takes ownership of data. */
-    gs_vertbuffer_t *buffer = gs_vertexbuffer_create(data, 0);
-    if (!buffer)
+    /* Both buffers take ownership of their data. */
+    GpuExtrusionBuffers buffers;
+    buffers.vertices = gs_vertexbuffer_create(data, 0);
+    if (!buffers.vertices) {
         gs_vbdata_destroy(data);
-    return buffer;
+        return {};
+    }
+    const std::size_t bytes = mesh.indices.size() * sizeof(std::uint32_t);
+    void *indices = bmemdup(mesh.indices.data(), bytes);
+    buffers.indices = gs_indexbuffer_create(
+        GS_UNSIGNED_LONG, indices, mesh.indices.size(), 0);
+    if (!buffers.indices) {
+        gs_vertexbuffer_destroy(buffers.vertices);
+        return {};
+    }
+    return buffers;
 }
 
 /* Authored bevel of a solid, in the same units as the extrusion depth. */
@@ -1805,8 +1882,9 @@ static fxm::extrusion::BevelProfile gpu_extrusion_bevel(
     const Layer &layer, double local_time)
 {
     fxm::extrusion::BevelProfile bevel;
-    bevel.height = std::clamp(
-        layer.geometry_bevel_depth.evaluate(local_time), 0.0, 100000.0);
+    bevel.height = layer.geometry_bevel_enabled
+        ? std::clamp(layer.geometry_bevel_depth.evaluate(local_time), 0.0, 100000.0)
+        : 0.0;
     bevel.width = bevel.height * std::clamp(
         layer.geometry_bevel_width_percent, 10.0, 400.0) / 100.0;
     bevel.curvature = std::clamp(
@@ -1814,12 +1892,22 @@ static fxm::extrusion::BevelProfile gpu_extrusion_bevel(
     bevel.segments = std::clamp(layer.geometry_bevel_segments, 1, 16);
     bevel.front = layer.geometry_bevel_front;
     bevel.back = layer.geometry_bevel_back;
+    bevel.chisel = layer.geometry_bevel_chisel;
+    if (layer.geometry_bevel_custom && !bevel.chisel) {
+        bevel.curve = fxm::bevel_curve::sanitized(layer.geometry_bevel_curve);
+        bevel.curvature = 0.0;
+        bevel.sample_straight = layer.geometry_bevel_sample_straight;
+        bevel.sample_even = layer.geometry_bevel_sample_even;
+    }
+    bevel.shade = std::clamp(layer.material_shade_type, 0, 2);
+    bevel.facet_angle = std::clamp(layer.geometry_facet_angle, 5.0, 90.0) *
+        3.14159265358979323846 / 180.0;
     return bevel;
 }
 
 /* Walls of one captured text raster. Whole glyphs are cached relative to their
  * own corner; only glyphs cut by the text box are rebuilt. */
-static std::vector<fxm::extrusion::SideVertex> gpu_text_extrusion_walls(
+static fxm::extrusion::IndexedMesh gpu_text_extrusion_walls(
     TitleGpuRenderSession *session, const SolidTextOutline &outline,
     const QRectF &raster_rect, double depth,
     const fxm::extrusion::BevelProfile &bevel)
@@ -1841,52 +1929,120 @@ static std::vector<fxm::extrusion::SideVertex> gpu_text_extrusion_walls(
      * the walls end there too. One unit allows for antialiased edges. */
     const QRectF visible = outline.clip.intersected(
         raster_rect.adjusted(-1.0, -1.0, 1.0, 1.0));
-    std::vector<fxm::extrusion::SideVertex> walls;
+    fxm::extrusion::IndexedMesh walls;
     if (visible.isEmpty())
         return walls;
+    /* Whole glyphs not seen before and glyphs cut by the box are built on
+     * all cores; the rest comes from the cache. */
+    struct Placed {
+        QPainterPath path; /* empty when the cache already has it */
+        double stroke_pen = 0.0;
+        QPointF corner;
+        std::string key;  /* empty for a cut glyph */
+        fxm::extrusion::IndexedMesh built;
+        bool cut = false;
+    };
+    /* Roughly 100 MB; a keyframed bevel would otherwise keep every frame of
+     * every glyph. */
+    constexpr std::size_t kCachedVertices = 2000000;
+    std::size_t cached = 0;
+    for (const auto &entry : session->glyph_wall_cache)
+        cached += entry.second.vertices.size();
+    if (cached > kCachedVertices || session->glyph_wall_cache.size() > 2048)
+        session->glyph_wall_cache.clear();
+
+    std::vector<Placed> placed;
+    std::vector<std::size_t> jobs;
+    std::unordered_set<std::string> queued;
     for (const SolidTextGlyph &glyph : outline.glyphs) {
         const double reach = glyph.stroke_pen * 0.5;
         const QRectF bounds = glyph.path.controlPointRect().adjusted(
             -reach, -reach, reach, reach);
         if (!bounds.intersects(visible))
             continue;
-        if (!visible.contains(bounds)) {
-            QPainterPath clip;
-            clip.addRect(visible);
-            const auto cut = fxm::extrusion::build_side_walls(
-                solid_outline(glyph.path, glyph.stroke_pen).intersected(clip),
-                depth, kSampleInset, bevel);
-            walls.insert(walls.end(), cut.begin(), cut.end());
-            continue;
+        Placed item;
+        item.stroke_pen = glyph.stroke_pen;
+        item.cut = !visible.contains(bounds);
+        if (item.cut) {
+            item.path = glyph.path;
+            jobs.push_back(placed.size());
+        } else {
+            item.corner = bounds.topLeft();
+            const QPainterPath relative = glyph.path.translated(-item.corner);
+            std::ostringstream key_stream;
+            key_stream << std::fixed << std::setprecision(3) << depth << '|'
+                       << bevel.key() << '|' << glyph.stroke_pen;
+            for (int i = 0; i < relative.elementCount(); ++i) {
+                const QPainterPath::Element element = relative.elementAt(i);
+                key_stream << '|' << static_cast<int>(element.type) << ','
+                           << element.x << ',' << element.y;
+            }
+            item.key = key_stream.str();
+            if (!session->glyph_wall_cache.count(item.key) &&
+                queued.insert(item.key).second) {
+                item.path = relative;
+                jobs.push_back(placed.size());
+            }
         }
-        const QPointF corner = bounds.topLeft();
-        const QPainterPath relative = glyph.path.translated(-corner);
-        std::ostringstream key_stream;
-        key_stream << std::fixed << std::setprecision(3) << depth << '|'
-                   << bevel.key() << '|' << glyph.stroke_pen;
-        for (int i = 0; i < relative.elementCount(); ++i) {
-            const QPainterPath::Element element = relative.elementAt(i);
-            key_stream << '|' << static_cast<int>(element.type) << ','
-                       << element.x << ',' << element.y;
-        }
-        if (session->glyph_wall_cache.size() > 2048)
-            session->glyph_wall_cache.clear();
-        auto found = session->glyph_wall_cache.find(key_stream.str());
-        if (found == session->glyph_wall_cache.end())
-            found = session->glyph_wall_cache.emplace(
-                key_stream.str(),
+        placed.push_back(std::move(item));
+    }
+
+    std::atomic<std::size_t> next {0};
+    auto work = [&]() {
+        for (std::size_t job = next++; job < jobs.size(); job = next++) {
+            Placed &item = placed[jobs[job]];
+            QPainterPath solid = solid_outline(item.path, item.stroke_pen);
+            if (item.cut) {
+                QPainterPath clip;
+                clip.addRect(visible);
+                solid = solid.intersected(clip);
+            }
+            item.built = fxm::extrusion::index_mesh(
                 fxm::extrusion::build_side_walls(
-                    solid_outline(relative, glyph.stroke_pen), depth,
-                    kSampleInset, bevel)).first;
+                    solid, depth, kSampleInset, bevel));
+        }
+    };
+    {
+        const std::size_t workers = std::min<std::size_t>(
+            jobs.size(), std::max(1u, std::thread::hardware_concurrency()));
+        std::vector<std::thread> helpers;
+        for (std::size_t i = 1; i < workers; ++i)
+            helpers.emplace_back(work);
+        work();
+        for (std::thread &helper : helpers)
+            helper.join();
+    }
+    for (const std::size_t index : jobs) {
+        Placed &item = placed[index];
+        if (!item.cut)
+            session->glyph_wall_cache.emplace(item.key, std::move(item.built));
+    }
+
+    std::vector<const fxm::extrusion::IndexedMesh *> parts;
+    std::size_t vertex_total = 0, index_total = 0;
+    for (const Placed &item : placed) {
+        parts.push_back(item.cut ? &item.built
+                                 : &session->glyph_wall_cache[item.key]);
+        vertex_total += parts.back()->vertices.size();
+        index_total += parts.back()->indices.size();
+    }
+    walls.vertices.reserve(vertex_total);
+    walls.indices.reserve(index_total);
+    for (std::size_t i = 0; i < placed.size(); ++i) {
+        /* Cached glyphs sit relative to their own corner; cut ones do not. */
+        const QPointF corner = placed[i].cut ? QPointF() : placed[i].corner;
         const float dx = static_cast<float>(corner.x());
         const float dy = static_cast<float>(corner.y());
-        for (fxm::extrusion::SideVertex vertex : found->second) {
+        const auto base = static_cast<std::uint32_t>(walls.vertices.size());
+        for (fxm::extrusion::SideVertex vertex : parts[i]->vertices) {
             vertex.x += dx;
             vertex.y += dy;
             vertex.sample_x += dx;
             vertex.sample_y += dy;
-            walls.push_back(vertex);
+            walls.vertices.push_back(vertex);
         }
+        for (const std::uint32_t index : parts[i]->indices)
+            walls.indices.push_back(base + index);
     }
     return walls;
 }
@@ -1910,7 +2066,10 @@ static bool ensure_gpu_extrusion_mesh(
         gpu_extrusion_bevel(layer, local_time);
     QPainterPath fill;
     std::ostringstream key_stream;
-    key_stream << std::setprecision(9) << depth << '|' << bevel.key() << '|'
+    const double front_z =
+        fxm::transform3d::layer_extrusion_front_z(layer, depth);
+    key_stream << std::setprecision(9) << depth << '|' << front_z << '|'
+               << bevel.key() << '|'
                << raster_rect.x() << '|' << raster_rect.y() << '|'
                << raster_rect.width() << '|' << raster_rect.height() << '|';
     if (is_shape) {
@@ -1930,7 +2089,7 @@ static bool ensure_gpu_extrusion_mesh(
                        << element.x << ',' << element.y;
         }
     } else {
-        key_stream << "text|" << raster.solid_text->revision;
+        key_stream << "text|" << raster.solid_text->content;
     }
     const std::string key = key_stream.str();
     if (!raster.extrusion_mesh || raster.extrusion_mesh_key != key) {
@@ -1938,14 +2097,15 @@ static bool ensure_gpu_extrusion_mesh(
                                    raster.extrusion_mesh_key);
         /* A shape samples 1.5 units inside its outline to clear the
          * antialiased fringe. */
-        raster.extrusion_mesh = create_gpu_extrusion_mesh(
-            is_shape
-                ? fxm::extrusion::build_side_walls(
-                      gpu_extrusion_outline(layer, local_time, fill),
-                      depth, 1.5, bevel)
-                : gpu_text_extrusion_walls(session, *raster.solid_text,
-                                           raster_rect, depth, bevel),
-            raster_rect);
+        fxm::extrusion::IndexedMesh walls = is_shape
+            ? fxm::extrusion::index_mesh(fxm::extrusion::build_side_walls(
+                  gpu_extrusion_outline(layer, local_time, fill),
+                  depth, 1.5, bevel))
+            : gpu_text_extrusion_walls(session, *raster.solid_text,
+                                       raster_rect, depth, bevel);
+        for (fxm::extrusion::SideVertex &vertex : walls.vertices)
+            vertex.z += static_cast<float>(front_z);
+        raster.extrusion_mesh = create_gpu_extrusion_mesh(walls, raster_rect);
         if (!raster.extrusion_mesh)
             return false;
         raster.extrusion_mesh_key = key;
@@ -2027,12 +2187,21 @@ static bool draw_gpu_extrusion_walls(
         return false;
     const bool use_mask =
         projected_mask && projected_mask_mode != MaskMode::None;
+    gs_eparam_t *raster_size = fxm_effect_param(effect, "meshRasterSize");
+    if (!raster_size)
+        return false;
+    struct vec2 raster_value;
+    vec2_set(&raster_value,
+             static_cast<float>(std::max(0.0001, sx * logical_width)),
+             static_cast<float>(std::max(0.0001, sy * logical_height)));
+    gs_effect_set_vec2(raster_size, &raster_value);
     gs_effect_set_texture(image, texture);
     gs_effect_set_float(weight_param, weight);
     gs_effect_set_texture(mask, use_mask ? projected_mask : texture);
     gs_effect_set_int(mask_enabled, use_mask ? 1 : 0);
     gs_effect_set_int(mask_mode, static_cast<int>(projected_mask_mode));
     set_gpu_transition_effect_params(session, effect, transition);
+    set_gpu_depth_output_param(session, effect);
     const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(
         title, layer, transform_time);
     /* Normals follow the inverse transpose, so non-uniform scale stays
@@ -2055,9 +2224,7 @@ static bool draw_gpu_extrusion_walls(
     gs_matrix_push();
     gs_matrix_set(&model_view);
     while (gs_effect_loop(effect, "Mesh")) {
-        gs_load_vertexbuffer(raster.extrusion_mesh);
-        gs_draw(GS_TRIS, 0, 0);
-        gs_load_vertexbuffer(nullptr);
+        raster.extrusion_mesh.draw();
     }
     gs_matrix_pop();
     return true;
@@ -2092,12 +2259,19 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
      * needs the native depth pass. */
     const double face_local_time =
         std::max(0.0, resolved_time - layer.in_time);
-    if (hardware_depth && raster_entry && back_cap_depth <= 0.0 &&
+    const bool solid = hardware_depth && raster_entry &&
         !layer_has_free_transform_quad(layer, face_local_time) &&
         fxm::transform3d::layer_has_extrusion(
             title, layer,
             gpu_layer_transform_time(title, layer, title_time)) &&
-        (layer.type == LayerType::Shape || raster_entry->solid_text) &&
+        (layer.type == LayerType::Shape || raster_entry->solid_text);
+    /* Local Z of the face drawn by this call. */
+    const double face_z = solid
+        ? fxm::transform3d::layer_extrusion_front_z(
+              layer, layer.geometry_extrusion_depth.evaluate(face_local_time)) +
+              std::max(0.0, back_cap_depth)
+        : std::max(0.0, back_cap_depth);
+    if (solid && back_cap_depth <= 0.0 &&
         !draw_gpu_layer_texture(
             session, raster_entry, title, layer, texture, origin,
             texture_width, texture_height, logical_width, logical_height,
@@ -2175,6 +2349,7 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
         layer.transitions, layer.in_time, layer.out_time,
         gpu_layer_transition_time(title, layer, title_time));
     set_gpu_transition_effect_params(session, layer_effect, transition);
+    set_gpu_depth_output_param(session, layer_effect);
     const bool gpu_image_clip =
         (layer_type_is_image_like(layer.type) ||
          layer.type == LayerType::TransitionInput) &&
@@ -2217,7 +2392,7 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
     if (lighting_enabled && !set_gpu_layer_lighting_params(
             session, layer_effect, texture, title, layer, title_time,
             local_time, origin, logical_width, logical_height, sx, sy,
-            back_cap_depth, transform_time))
+            face_z, transform_time))
         return false;
 
     /* The bounding-box overlay already projects the real local rectangle.
@@ -2457,7 +2632,7 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
         set_gpu_layer_lighting_params(
             session, layer_effect, texture, title, layer, title_time,
             local_time, origin, logical_width, logical_height, sx, sy,
-            back_cap_depth, transform_time);
+            face_z, transform_time);
     /* A front bevel needs an inset front face. Drawing the original full-size
      * face after the shells covers the entire bevel ring and makes the option
      * appear to do nothing. Keep the outer body silhouette at full size while
@@ -2477,9 +2652,8 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
             local_time, transform_time, weight, transition,
             post_projection_mask, post_projection_mask_mode,
             camera_model_view);
-    if (back_cap_depth > 0.0)
-        gs_matrix_translate3f(0.0f, 0.0f,
-                              static_cast<float>(back_cap_depth));
+    if (face_z != 0.0)
+        gs_matrix_translate3f(0.0f, 0.0f, static_cast<float>(face_z));
     /* A face of a solid seen from behind is hidden. Drawing it anyway lets its
      * antialiased rim bleed along the silhouette. */
     bool face_hidden = false;
@@ -2492,8 +2666,8 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
             const double camera_z = to_local.map(
                 fxm::transform3d::evaluate(title, layer, transform_time)
                     .camera_position).z();
-            face_hidden = back_cap_depth > 0.0 ? camera_z <= back_cap_depth
-                                               : camera_z >= 0.0;
+            face_hidden = back_cap_depth > 0.0 ? camera_z <= face_z
+                                               : camera_z >= face_z;
         }
     }
     /* A bevelled side carries its own inset cap inside the wall mesh, so the
@@ -2786,6 +2960,265 @@ static double gpu_motion_blur_temporal_raster_scale(
     return physical_scale * 0.625;
 }
 
+/* Everything both Motion Blur integrators (the per-layer compositor and the
+ * 3D depth compositor) need to know about one layer's shutter interval. */
+struct GpuLayerMotionPlan {
+    bool active = false;
+    ResolvedLayerEffect motion;
+    Layer temporal_layer;
+    double start = 0.0;
+    double end = 0.0;
+    double travel = 0.0;
+    bool active_text_transition = false;
+    bool active_general_blur = false;
+    bool temporal_source_change = false;
+    bool requires_full_temporal_pipeline = false;
+    bool temporal_base_raster = false;
+};
+
+static GpuLayerMotionPlan plan_gpu_layer_motion(
+    const Title &title, const Layer &layer, double title_time,
+    bool apply_pixel_effects)
+{
+    GpuLayerMotionPlan plan;
+    const LayerEffect *config = layer_motion_blur_effect(layer);
+    if (!config || gpu_layer_uses_cue_persistence(title, layer))
+        return plan;
+    const double resolved_time = gpu_layer_render_time(title, layer, title_time);
+    plan.motion = resolve_gpu_layer_effect(
+        *config, std::max(0.0, resolved_time - layer.in_time));
+    const ResolvedLayerEffect &motion = plan.motion;
+    if (motion.effect_opacity <= 0.0f || motion.effect_size <= 0.0f)
+        return plan;
+    plan.active = true;
+
+    plan.temporal_layer = layer_without_motion_blur_effects(layer);
+    Layer &temporal_layer = plan.temporal_layer;
+    const bool text_like = temporal_layer.type == LayerType::Text ||
+                           temporal_layer.type == LayerType::Clock ||
+                           temporal_layer.type == LayerType::Ticker;
+    const bool has_text_transition_descriptor = std::any_of(
+        temporal_layer.transitions.begin(), temporal_layer.transitions.end(),
+        [](const LayerTransition &transition) {
+            return layer_transition_type_is_text(transition.type);
+        });
+
+    const double frame_seconds = std::max(1.0 / 240.0,
+                                          source_frame_duration());
+    const double shutter_seconds = frame_seconds *
+        std::clamp(static_cast<double>(motion.effect_size), 0.0, 720.0) /
+        360.0;
+    const double start = std::clamp(
+        title_time + shutter_seconds *
+            (motion.effect_centered ? -0.5 : -1.0),
+        0.0, std::max(0.0, title.duration));
+    const double end = std::clamp(
+        title_time + shutter_seconds *
+            (motion.effect_centered ? 0.5 : 0.0),
+        0.0, std::max(0.0, title.duration));
+    const double travel = layer_shutter_travel_pixels(
+        title, temporal_layer, start, end);
+
+    const bool active_text_transition = text_like &&
+        has_text_transition_descriptor &&
+        layer_has_text_transition_during_shutter(
+            title, temporal_layer, start, end);
+    const bool active_general_blur =
+        layer_has_general_blur_during_shutter(
+            title, temporal_layer, start, end);
+    const bool active_screen_space_effect =
+        layer_has_screen_space_effect_during_shutter(
+            title, temporal_layer, start, end);
+
+    /* Transition-managed text animators remain in the saved/runtime stack
+     * even outside their entrance/exit window. Exclude them from the motion
+     * probe unless the shutter actually overlaps that window, otherwise one
+     * dormant transition makes Motion Blur rerender the complete text/effect
+     * pipeline for the entire title. */
+    Layer temporal_probe = temporal_layer;
+    if (!active_text_transition) {
+        temporal_probe.text_animators.animators.erase(
+            std::remove_if(
+                temporal_probe.text_animators.animators.begin(),
+                temporal_probe.text_animators.animators.end(),
+                [](const TextAnimator &animator) {
+                    return animator.transition_managed;
+                }),
+            temporal_probe.text_animators.animators.end());
+    }
+    /* Box-size animation is drawn by draw_gpu_layer_texture at each
+     * shutter time. A proportional outline can travel with that texture;
+     * a fixed-width outline still needs a new raster per sample. */
+    const bool plain_rect =
+        (temporal_probe.type == LayerType::SolidRect ||
+         temporal_probe.type == LayerType::ColorSolid ||
+         (temporal_probe.type == LayerType::Shape &&
+          temporal_probe.shape_type == ShapeType::Rectangle)) &&
+        temporal_probe.fill_type == 1;
+    if ((layer_type_is_image_like(temporal_probe.type) || plain_rect) &&
+        (!temporal_probe.outline_enabled ||
+         temporal_probe.scale_stroke_with_shape) &&
+        !temporal_probe.image_crop_when_outside_box &&
+        temporal_probe.corner_radius_tl <= 0.0f &&
+        temporal_probe.corner_radius_tr <= 0.0f &&
+        temporal_probe.corner_radius_br <= 0.0f &&
+        temporal_probe.corner_radius_bl <= 0.0f &&
+        temporal_probe.effects.empty()) {
+        temporal_probe.size.keyframes.clear();
+    }
+    const double temporal_resolved_start = gpu_layer_render_time(
+        title, temporal_probe, start);
+    const double temporal_resolved_end = gpu_layer_render_time(
+        title, temporal_probe, end);
+    const double temporal_local_start = std::max(
+        0.0, temporal_resolved_start - temporal_probe.in_time);
+    const double temporal_local_end = std::max(
+        0.0, temporal_resolved_end - temporal_probe.in_time);
+    const bool temporal_source_change =
+        layer_non_transform_animation_changes_during_interval(
+            temporal_probe, temporal_local_start, temporal_local_end) ||
+        active_text_transition || active_general_blur ||
+        temporal_layer.type == LayerType::Ticker ||
+        temporal_layer.type == LayerType::TransitionInput;
+    const bool requires_full_temporal_pipeline =
+        temporal_source_change ||
+        (apply_pixel_effects && active_screen_space_effect);
+
+    plan.start = start;
+    plan.end = end;
+    plan.travel = travel;
+    plan.active_text_transition = active_text_transition;
+    plan.active_general_blur = active_general_blur;
+    plan.temporal_source_change = temporal_source_change;
+    plan.requires_full_temporal_pipeline = requires_full_temporal_pipeline;
+    if (!requires_full_temporal_pipeline)
+        return plan;
+    if (active_text_transition) {
+        temporal_layer.text_animators =
+            resolved_text_transition_animator_stack(
+                temporal_layer.transitions, temporal_layer.text_animators,
+                temporal_layer.in_time, temporal_layer.out_time);
+    }
+    /* Only source/geometry properties require a fresh base raster at each
+     * shutter time. Ordinary pixel effects are removed from this probe because
+     * the sample render resolves them on the GPU after the source raster. Trim
+     * Paths is retained because it changes stroke geometry before
+     * rasterization. */
+    Layer raster_probe = temporal_layer;
+    raster_probe.effects.erase(
+        std::remove_if(
+            raster_probe.effects.begin(), raster_probe.effects.end(),
+            [](const LayerEffect &effect) {
+                return effect.type != LayerEffectType::TrimPaths;
+            }),
+        raster_probe.effects.end());
+    plan.temporal_base_raster =
+        layer_non_transform_animation_changes_during_interval(
+            raster_probe, temporal_local_start, temporal_local_end) ||
+        temporal_layer.type == LayerType::Ticker;
+    return plan;
+}
+
+static void release_gpu_temporal_raster(
+    TitleGpuRenderSession *session,
+    TitleGpuRenderSession::LayerRaster &entry)
+{
+    if (entry.text_layer)
+        release_gpu_text_layer(session, entry);
+    for (gs_texrender_t *&primitive_target : entry.primitive_targets) {
+        if (primitive_target)
+            gs_texrender_destroy(primitive_target);
+        primitive_target = nullptr;
+    }
+    if (entry.texture)
+        gs_texture_destroy(entry.texture);
+    if (entry.effect_cache)
+        gs_texrender_destroy(entry.effect_cache);
+    if (entry.transform_grid)
+        gs_vertexbuffer_destroy(entry.transform_grid);
+    release_gpu_extrusion_mesh(entry.extrusion_mesh, entry.extrusion_mesh_key);
+    entry.texture = nullptr;
+    entry.effect_cache = nullptr;
+    entry.transform_grid = nullptr;
+}
+
+/* Layer styles measure distances, widths and blur radii in session pixels. A
+ * reduced-resolution sample raster would therefore draw every style larger in
+ * the trail than on the static layer. */
+static bool gpu_layer_has_pixel_styles(const Layer &layer, double local_time)
+{
+    return std::any_of(
+        layer.effects.begin(), layer.effects.end(),
+        [local_time](const LayerEffect &effect) {
+            return effect.type != LayerEffectType::MotionBlur &&
+                   effect.type != LayerEffectType::TrimPaths &&
+                   eval_effect_enabled(effect, local_time);
+        });
+}
+
+enum class GpuTemporalRaster { Ready, Empty, Failed };
+
+static GpuTemporalRaster build_gpu_temporal_raster(
+    TitleGpuRenderSession *session, const Title &title,
+    const Layer &temporal_layer, double sample_time, bool active_general_blur,
+    TitleGpuRenderSession::LayerRaster &entry, std::string &error_message)
+{
+    error_message.clear();
+    const double sample_resolved_time = gpu_layer_render_time(
+        title, temporal_layer, sample_time);
+    const double sample_local_time = std::max(
+        0.0, sample_resolved_time - temporal_layer.in_time);
+    /* An extruded solid keeps full resolution too: its walls are built from
+     * this raster and must meet the same face as on a static frame. */
+    const double raster_scale =
+        active_general_blur || temporal_layer.geometry_extrusion_enabled ||
+                gpu_layer_has_pixel_styles(temporal_layer, sample_local_time)
+            ? gpu_session_raster_scale(session)
+            : gpu_motion_blur_temporal_raster_scale(session);
+
+    MotionBaseRaster raster;
+    try {
+        raster = render_gpu_layer_base_raster(
+            title, temporal_layer, sample_resolved_time, raster_scale,
+            session->scene_mask_placeholder_preview_enabled,
+            session->video_decode_client);
+    } catch (const std::exception &error) {
+        error_message = error.what();
+    } catch (...) {
+        error_message = "unknown temporal raster exception";
+    }
+    if (!error_message.empty()) {
+        FXM_LOG_ERROR("GpuPipeline", QStringLiteral(
+            "stage=temporal-sample-exception title=%1 layer=%2 sampleTime=%3 error=%4 fallback=current-transition-frame")
+            .arg(QString::fromStdString(title.id))
+            .arg(QString::fromStdString(temporal_layer.id))
+            .arg(sample_time, 0, 'f', 9)
+            .arg(QString::fromStdString(error_message)));
+        return GpuTemporalRaster::Failed;
+    }
+    if (raster.image.isNull())
+        return GpuTemporalRaster::Empty;
+
+    entry.pending_image = raster.image;
+    entry.origin = raster.origin;
+    entry.logical_width = raster.logical_width > 0.0
+        ? raster.logical_width : raster.image.width();
+    entry.logical_height = raster.logical_height > 0.0
+        ? raster.logical_height : raster.image.height();
+    entry.base_box_width = std::max(
+        0.0001, eval_box_width(temporal_layer, sample_local_time));
+    entry.base_box_height = std::max(
+        0.0001, eval_box_height(temporal_layer, sample_local_time));
+    entry.layer_box_rect = raster.layer_box_rect;
+    entry.image_clip_rect = raster.image_clip_rect;
+    entry.solid_text = raster.solid_text;
+    entry.gpu_text = false;
+    entry.gpu_primitive = false;
+    entry.pending_upload = true;
+    return upload_gpu_layer_raster(session, entry)
+        ? GpuTemporalRaster::Ready : GpuTemporalRaster::Failed;
+}
+
 /* Ordinary artwork effects execute on the transform-neutral, padded layer
  * raster. This preserves effect order and layer-space coordinates; the final
  * raster is transformed only after the whole stack has been evaluated. */
@@ -2866,98 +3299,18 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
     }
     if (!persistence_motion_bypass && motion_config &&
         motion.effect_opacity > 0.0f &&
-        motion.effect_size > 0.0f && layer.type != LayerType::Clock) {
-        Layer temporal_layer = layer_without_motion_blur_effects(layer);
-        const bool text_like = temporal_layer.type == LayerType::Text ||
-                               temporal_layer.type == LayerType::Clock ||
-                               temporal_layer.type == LayerType::Ticker;
-        const bool has_text_transition_descriptor = std::any_of(
-            temporal_layer.transitions.begin(), temporal_layer.transitions.end(),
-            [](const LayerTransition &transition) {
-                return layer_transition_type_is_text(transition.type);
-            });
-
-        const double frame_seconds = std::max(1.0 / 240.0,
-                                              source_frame_duration());
-        const double shutter_seconds = frame_seconds *
-            std::clamp(static_cast<double>(motion.effect_size), 0.0, 720.0) /
-            360.0;
-        const double start = std::clamp(
-            title_time + shutter_seconds *
-                (motion.effect_centered ? -0.5 : -1.0),
-            0.0, std::max(0.0, title.duration));
-        const double end = std::clamp(
-            title_time + shutter_seconds *
-                (motion.effect_centered ? 0.5 : 0.0),
-            0.0, std::max(0.0, title.duration));
-        const double travel = layer_shutter_travel_pixels(
-            title, temporal_layer, start, end);
-
-        const bool active_text_transition = text_like &&
-            has_text_transition_descriptor &&
-            layer_has_text_transition_during_shutter(
-                title, temporal_layer, start, end);
-        const bool active_general_blur =
-            layer_has_general_blur_during_shutter(
-                title, temporal_layer, start, end);
-        const bool active_screen_space_effect =
-            layer_has_screen_space_effect_during_shutter(
-                title, temporal_layer, start, end);
-
-        /* Transition-managed text animators remain in the saved/runtime stack
-         * even outside their entrance/exit window. Exclude them from the motion
-         * probe unless the shutter actually overlaps that window, otherwise one
-         * dormant transition makes Motion Blur rerender the complete text/effect
-         * pipeline for the entire title. */
-        Layer temporal_probe = temporal_layer;
-        if (!active_text_transition) {
-            temporal_probe.text_animators.animators.erase(
-                std::remove_if(
-                    temporal_probe.text_animators.animators.begin(),
-                    temporal_probe.text_animators.animators.end(),
-                    [](const TextAnimator &animator) {
-                        return animator.transition_managed;
-                    }),
-                temporal_probe.text_animators.animators.end());
-        }
-        /* Box-size animation is drawn by draw_gpu_layer_texture at each
-         * shutter time. A proportional outline can travel with that texture;
-         * a fixed-width outline still needs a new raster per sample. */
-        const bool plain_rect =
-            (temporal_probe.type == LayerType::SolidRect ||
-             temporal_probe.type == LayerType::ColorSolid ||
-             (temporal_probe.type == LayerType::Shape &&
-              temporal_probe.shape_type == ShapeType::Rectangle)) &&
-            temporal_probe.fill_type == 1;
-        if ((layer_type_is_image_like(temporal_probe.type) || plain_rect) &&
-            (!temporal_probe.outline_enabled ||
-             temporal_probe.scale_stroke_with_shape) &&
-            !temporal_probe.image_crop_when_outside_box &&
-            temporal_probe.corner_radius_tl <= 0.0f &&
-            temporal_probe.corner_radius_tr <= 0.0f &&
-            temporal_probe.corner_radius_br <= 0.0f &&
-            temporal_probe.corner_radius_bl <= 0.0f &&
-            temporal_probe.effects.empty()) {
-            temporal_probe.size.keyframes.clear();
-        }
-        const double temporal_resolved_start = gpu_layer_render_time(
-            title, temporal_probe, start);
-        const double temporal_resolved_end = gpu_layer_render_time(
-            title, temporal_probe, end);
-        const double temporal_local_start = std::max(
-            0.0, temporal_resolved_start - temporal_probe.in_time);
-        const double temporal_local_end = std::max(
-            0.0, temporal_resolved_end - temporal_probe.in_time);
-        const bool temporal_source_change =
-            layer_non_transform_animation_changes_during_interval(
-                temporal_probe, temporal_local_start, temporal_local_end) ||
-            active_text_transition || active_general_blur ||
-            temporal_layer.type == LayerType::Ticker ||
-            temporal_layer.type == LayerType::TransitionInput;
+        motion.effect_size > 0.0f) {
+        GpuLayerMotionPlan plan = plan_gpu_layer_motion(
+            title, layer, title_time, apply_pixel_effects);
+        Layer &temporal_layer = plan.temporal_layer;
+        const double start = plan.start;
+        const double end = plan.end;
+        const double travel = plan.travel;
+        const bool active_text_transition = plan.active_text_transition;
+        const bool active_general_blur = plan.active_general_blur;
+        const bool temporal_base_raster = plan.temporal_base_raster;
         const bool requires_full_temporal_pipeline =
-            temporal_source_change ||
-            (apply_pixel_effects && active_screen_space_effect);
-
+            plan.requires_full_temporal_pipeline;
         const bool projected_motion =
             fxm::transform3d::layer_or_ancestor_uses_3d(title, temporal_layer);
         const bool image_or_video_motion =
@@ -3009,32 +3362,6 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
                 motion.effect_samples, travel, density, sample_cap);
             motion_trail_opacity = static_cast<float>(blur_mix);
         } else {
-            if (active_text_transition) {
-                temporal_layer.text_animators =
-                    resolved_text_transition_animator_stack(
-                        temporal_layer.transitions,
-                        temporal_layer.text_animators,
-                        temporal_layer.in_time, temporal_layer.out_time);
-            }
-
-            /* Only source/geometry properties require a fresh base raster at
-             * each shutter time. Ordinary pixel effects are removed from this
-             * probe because the recursive sample render resolves them on the GPU
-             * after the source raster. Trim Paths is retained because it changes
-             * stroke geometry before rasterization. */
-            Layer raster_probe = temporal_layer;
-            raster_probe.effects.erase(
-                std::remove_if(
-                    raster_probe.effects.begin(), raster_probe.effects.end(),
-                    [](const LayerEffect &effect) {
-                        return effect.type != LayerEffectType::TrimPaths;
-                    }),
-                raster_probe.effects.end());
-            const bool temporal_base_raster =
-                layer_non_transform_animation_changes_during_interval(
-                    raster_probe, temporal_local_start, temporal_local_end) ||
-                temporal_layer.type == LayerType::Ticker;
-
             /* A complete sampled layer can include several effect passes. When
              * temporal_base_raster is true it additionally performs CPU geometry
              * rasterization and a GPU upload per sample. Give that path its own
@@ -3084,32 +3411,11 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
             ++session->motion_temporal_depth;
 
             TitleGpuRenderSession::LayerRaster temporal_entry;
-            auto release_temporal_entry = [&]() {
-                if (temporal_entry.text_layer)
-                    release_gpu_text_layer(session, temporal_entry);
-                for (gs_texrender_t *&primitive_target :
-                     temporal_entry.primitive_targets) {
-                    if (primitive_target)
-                        gs_texrender_destroy(primitive_target);
-                    primitive_target = nullptr;
-                }
-                if (temporal_entry.texture)
-                    gs_texture_destroy(temporal_entry.texture);
-                if (temporal_entry.effect_cache)
-                    gs_texrender_destroy(temporal_entry.effect_cache);
-                if (temporal_entry.transform_grid)
-                    gs_vertexbuffer_destroy(temporal_entry.transform_grid);
-                release_gpu_extrusion_mesh(temporal_entry.extrusion_mesh,
-                                           temporal_entry.extrusion_mesh_key);
-                temporal_entry.texture = nullptr;
-                temporal_entry.effect_cache = nullptr;
-                temporal_entry.transform_grid = nullptr;
-            };
             bool temporal_resources_released = false;
             auto release_temporal_resources = [&]() noexcept {
                 if (temporal_resources_released)
                     return;
-                release_temporal_entry();
+                release_gpu_temporal_raster(session, temporal_entry);
                 if (session->motion_temporal_depth > 0)
                     --session->motion_temporal_depth;
                 if (local_motion_sample_target)
@@ -3152,104 +3458,22 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
                 TitleGpuRenderSession::LayerRaster *sample_entry =
                     raster_override;
                 if (temporal_base_raster) {
-                    const double sample_resolved_time = gpu_layer_render_time(
-                        title, temporal_layer, sample_time);
-                    const double sample_local_time = std::max(
-                        0.0, sample_resolved_time - temporal_layer.in_time);
-                    double raster_scale =
-                        gpu_motion_blur_temporal_raster_scale(session);
-
-                    /* Development Version 291: a trimmed geometry sample with
-                     * a legacy layer shadow (or a layer-space Drop Shadow /
-                     * Long Shadow effect) must keep a 1:1 local raster. The
-                     * real-time source path normally downsamples historical
-                     * temporal rasters; with Trim Paths the visible alpha bounds
-                     * change every sample, and resampling an already-offset
-                     * shadow against that changing local surface introduced an
-                     * apparent shadow translation. The editor did not show it
-                     * because its temporal raster stayed at full resolution.
-                     * Keep only this coordinate-sensitive combination exact;
-                     * ordinary Trim Paths motion blur retains the source budget. */
-                    const bool has_active_trim_paths = std::any_of(
-                        temporal_layer.effects.begin(), temporal_layer.effects.end(),
-                        [sample_local_time](const LayerEffect &effect) {
-                            return effect.type == LayerEffectType::TrimPaths &&
-                                   eval_effect_enabled(effect, sample_local_time);
-                        });
-                    const ShadowRenderParams sampled_shadow =
-                        evaluated_shadow_params(temporal_layer, sample_local_time);
-                    const bool has_legacy_shadow =
-                        sampled_shadow.drop_enabled || sampled_shadow.long_enabled;
-                    const bool has_layer_space_shadow_effect = std::any_of(
-                        temporal_layer.effects.begin(), temporal_layer.effects.end(),
-                        [sample_local_time](const LayerEffect &effect) {
-                            if (!eval_effect_enabled(effect, sample_local_time) ||
-                                effect_execution_space(effect) !=
-                                    LayerEffectSpace::LayerSpace)
-                                return false;
-                            return effect.type == LayerEffectType::DropShadow ||
-                                   effect.type == LayerEffectType::LongShadow;
-                        });
-                    if (has_active_trim_paths &&
-                        (has_legacy_shadow || has_layer_space_shadow_effect))
-                        raster_scale = 1.0;
-
-                    MotionBaseRaster raster;
-                    try {
-                        raster = render_gpu_layer_base_raster(
-                            title, temporal_layer, sample_resolved_time,
-                            raster_scale,
-                            session->scene_mask_placeholder_preview_enabled,
-                            session->video_decode_client);
-                    } catch (const std::exception &error) {
-                        temporal_sample_exception = true;
-                        temporal_sample_exception_message = error.what();
-                        FXM_LOG_ERROR("GpuPipeline", QStringLiteral(
-                            "stage=temporal-sample-exception title=%1 layer=%2 sampleTime=%3 error=%4 fallback=current-transition-frame")
-                            .arg(QString::fromStdString(title.id))
-                            .arg(QString::fromStdString(layer.id))
-                            .arg(sample_time, 0, 'f', 9)
-                            .arg(QString::fromUtf8(error.what())));
-                        return false;
-                    } catch (...) {
-                        temporal_sample_exception = true;
-                        temporal_sample_exception_message =
-                            "unknown temporal raster exception";
-                        FXM_LOG_ERROR("GpuPipeline", QStringLiteral(
-                            "stage=temporal-sample-exception title=%1 layer=%2 sampleTime=%3 error=unknown fallback=current-transition-frame")
-                            .arg(QString::fromStdString(title.id))
-                            .arg(QString::fromStdString(layer.id))
-                            .arg(sample_time, 0, 'f', 9));
-                        return false;
-                    }
-
-                    if (raster.image.isNull()) {
+                    switch (build_gpu_temporal_raster(
+                        session, title, temporal_layer, sample_time,
+                        active_general_blur, temporal_entry,
+                        temporal_sample_exception_message)) {
+                    case GpuTemporalRaster::Empty:
                         /* Empty Trim Paths/text-transition samples are real
                          * transparent exposure samples, not render failures. */
                         return copy_full_canvas_gpu_texture(
                             session, nullptr, motion_sample_target);
-                    }
-
-                    temporal_entry.pending_image = raster.image;
-                    temporal_entry.origin = raster.origin;
-                    temporal_entry.logical_width = raster.logical_width > 0.0
-                        ? raster.logical_width : raster.image.width();
-                    temporal_entry.logical_height = raster.logical_height > 0.0
-                        ? raster.logical_height : raster.image.height();
-                    temporal_entry.base_box_width = std::max(
-                        0.0001, eval_box_width(
-                            temporal_layer, sample_local_time));
-                    temporal_entry.base_box_height = std::max(
-                        0.0001, eval_box_height(
-                            temporal_layer, sample_local_time));
-                    temporal_entry.layer_box_rect = raster.layer_box_rect;
-                    temporal_entry.image_clip_rect = raster.image_clip_rect;
-                    temporal_entry.solid_text = raster.solid_text;
-                    temporal_entry.gpu_text = false;
-                    temporal_entry.gpu_primitive = false;
-                    temporal_entry.pending_upload = true;
-                    if (!upload_gpu_layer_raster(session, temporal_entry))
+                    case GpuTemporalRaster::Failed:
+                        temporal_sample_exception =
+                            !temporal_sample_exception_message.empty();
                         return false;
+                    case GpuTemporalRaster::Ready:
+                        break;
+                    }
                     sample_entry = &temporal_entry;
                 }
 

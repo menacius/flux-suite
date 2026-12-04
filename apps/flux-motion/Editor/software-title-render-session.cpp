@@ -451,7 +451,6 @@ struct SoftwareLightingContext {
     float ambient = 0.0f;
     float diffuse = 1.0f;
     float specular = 0.0f;
-    float shininess = 32.0f;
     float metallic = 0.0f;
     float roughness = 0.5f;
 };
@@ -483,8 +482,6 @@ SoftwareLightingContext software_lighting_context(
         layer.material_diffuse.evaluate(local_time), 0.0, 4.0));
     context.specular = static_cast<float>(std::clamp(
         layer.material_specular.evaluate(local_time), 0.0, 4.0));
-    context.shininess = static_cast<float>(std::clamp(
-        layer.material_shininess.evaluate(local_time), 1.0, 512.0));
     context.metallic = static_cast<float>(std::clamp(
         layer.material_metallic.evaluate(local_time), 0.0, 1.0));
     context.roughness = static_cast<float>(std::clamp(
@@ -579,10 +576,8 @@ SoftwareLightingSample sample_software_lighting(
             half_vector.normalize();
         const float effective_roughness = std::clamp(
             context.roughness + source_angular, 0.02f, 1.0f);
-        const float rough_power = 256.0f +
-            (2.0f - 256.0f) * effective_roughness * effective_roughness;
-        const float power = std::max(
-            1.0f, std::min(context.shininess, rough_power));
+        const float power = static_cast<float>(
+            fxm::material::highlight_power(effective_roughness));
         const float lobe = std::pow(std::max(
             0.0f, QVector3D::dotProduct(normal, half_vector)), power);
         sample.specular += radiance * (lobe * context.specular);

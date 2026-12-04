@@ -223,17 +223,6 @@ static bool prompt_template_metadata(QWidget *parent, const Title &title,
     return true;
 }
 
-struct TemplateLibraryEntry {
-    int id;
-    const char *title;
-    const char *description;
-    const char *default_name;
-    const char *category;
-    const char *subcategory;
-    const char *collection;
-    const char *file_name;
-};
-
 struct TemplateFileMetadata {
     QString title;
     QString description;
@@ -248,102 +237,6 @@ struct TemplateFileMetadata {
 };
 
 static const std::array<const char *, 0> template_library_category_folders{};
-
-static const std::array<TemplateLibraryEntry, 12> template_library_entries{{
-    {101, "Breaking News Lower Third", "Bold breaking-news identification with headline and supporting line.",
-     "BREAKING NEWS", "News", "Lower Thirds", "Big News Studio", "breaking-news-lower-third.fxmt"},
-    {102, "Headline Strap", "Full-width headline strap for major developing stories.",
-     "Major story develops", "News", "Straps", "Big News Studio", "headline-strap.fxmt"},
-    {103, "Reporter ID", "On-air reporter identification with role and organization.",
-     "REPORTER NAME", "News", "Lower Thirds", "Big News Studio", "reporter-id.fxmt"},
-    {104, "Live Location", "Live location identifier with prominent LIVE status.",
-     "ATHENS", "News", "Location IDs", "Big News Studio", "live-location.fxmt"},
-    {105, "News Quote Card", "Editorial quote card for statements and key excerpts.",
-     "A key statement from the story goes here.", "News", "Quote Cards", "Big News Studio", "news-quote-card.fxmt"},
-    {106, "Full Screen Bulletin", "Full-screen bulletin for urgent headlines and summaries.",
-     "BREAKING NEWS", "News", "Full Screen", "Big News Studio", "full-screen-bulletin.fxmt"},
-
-    {201, "Podcast Host", "Friendly lower third for the podcast host.",
-     "HOST NAME", "Podcast", "Lower Thirds", "Casual Podcast", "podcast-host.fxmt"},
-    {202, "Podcast Guest", "Relaxed guest identification with a short role line.",
-     "GUEST NAME", "Podcast", "Lower Thirds", "Casual Podcast", "podcast-guest.fxmt"},
-    {203, "Episode Opener", "Centered episode title card with show and episode information.",
-     "EPISODE TITLE", "Podcast", "Openers", "Casual Podcast", "episode-opener.fxmt"},
-    {204, "Topic Card", "Simple discussion-topic card for chapter changes.",
-     "TODAY'S TOPIC", "Podcast", "Topic Cards", "Casual Podcast", "topic-card.fxmt"},
-    {205, "Social Handle", "Compact social-media handle and follow prompt.",
-     "@yourhandle", "Podcast", "Social", "Casual Podcast", "social-handle.fxmt"},
-    {206, "Podcast Break Screen", "Full-screen intermission graphic for short breaks.",
-     "WE'LL BE RIGHT BACK", "Podcast", "Full Screen", "Casual Podcast", "podcast-break-screen.fxmt"},
-}};
-
-
-struct CannedTemplateDefinition {
-    int id = 0;
-    QString title;
-    QString description;
-    QString default_name;
-    QString category;
-    QString subcategory;
-    QString collection;
-    QString file_name;
-};
-
-static CannedTemplateDefinition canned_template_definition(const TemplateLibraryEntry &fallback)
-{
-    CannedTemplateDefinition result;
-    result.id = fallback.id;
-    result.title = QString::fromUtf8(fallback.title);
-    result.description = QString::fromUtf8(fallback.description);
-    result.default_name = QString::fromUtf8(fallback.default_name);
-    result.category = QString::fromUtf8(fallback.category);
-    result.subcategory = QString::fromUtf8(fallback.subcategory);
-    result.collection = QString::fromUtf8(fallback.collection);
-    result.file_name = QString::fromUtf8(fallback.file_name);
-
-    const QString definition_name = QFileInfo(result.file_name).completeBaseName() + QStringLiteral(".json");
-    const QString definition_path = fxm_asset_path(
-        (QStringLiteral("canned-templates/") + definition_name)
-            .toUtf8().constData());
-    QFile file(definition_path);
-    if (!definition_path.isEmpty() && file.open(QIODevice::ReadOnly)) {
-        const QJsonObject object = QJsonDocument::fromJson(file.readAll()).object();
-        if (!object.isEmpty()) {
-            result.id = object.value(QStringLiteral("id")).toInt(result.id);
-            result.title = object.value(QStringLiteral("title")).toString(result.title);
-            result.description = object.value(QStringLiteral("description")).toString(result.description);
-            result.default_name = object.value(QStringLiteral("default_name")).toString(result.default_name);
-            result.category = object.value(QStringLiteral("category")).toString(result.category);
-            result.subcategory = object.value(QStringLiteral("subcategory")).toString(result.subcategory);
-            result.collection = object.value(QStringLiteral("collection")).toString(result.collection);
-            result.file_name = object.value(QStringLiteral("file_name")).toString(result.file_name);
-        }
-    }
-    return result;
-}
-
-static void remove_legacy_canned_templates(const QString &root_path)
-{
-    static const std::array<std::pair<const char *, const char *>, 5> legacy_templates{{
-        {"Lower Thirds", "lower-third.fxmt"},
-        {"Tickers", "ticker-strap.fxmt"},
-        {"Clocks", "clock.fxmt"},
-        {"Centered", "centered-title.fxmt"},
-        {"Full Screen", "full-screen.fxmt"},
-    }};
-    for (const auto &legacy : legacy_templates)
-        QFile::remove(QDir(QDir(root_path).filePath(QString::fromUtf8(legacy.first)))
-                          .filePath(QString::fromUtf8(legacy.second)));
-}
-
-static const TemplateLibraryEntry *template_library_entry_by_id(int id)
-{
-    for (const auto &entry : template_library_entries) {
-        if (entry.id == id)
-            return &entry;
-    }
-    return nullptr;
-}
 
 static QString template_library_root_path()
 {
@@ -454,7 +347,7 @@ static TemplateFileMetadata read_template_file_metadata(const QString &path)
         QPixmap composed = pixmap.scaled(QSize(96, 54), Qt::KeepAspectRatio, Qt::SmoothTransformation);
         if (metadata.graphic_type == TitleGraphicType::Stinger) {
             QPainter painter(&composed);
-            const QPixmap badge = obs_icon("stinger.svg", QColor(255, 255, 255)).pixmap(QSize(18, 18));
+            const QPixmap badge = obs_icon("title-type-stinger.svg", QColor(255, 255, 255)).pixmap(QSize(18, 18));
             painter.setBrush(QColor(0, 0, 0, 170));
             painter.setPen(Qt::NoPen);
             painter.drawRoundedRect(QRect(3, 3, 24, 24), 4, 4);
@@ -462,7 +355,7 @@ static TemplateFileMetadata read_template_file_metadata(const QString &path)
         }
         metadata.screenshot_icon = QIcon(composed);
     } else if (metadata.graphic_type == TitleGraphicType::Stinger) {
-        metadata.screenshot_icon = obs_icon("stinger.svg", QColor(205, 205, 205));
+        metadata.screenshot_icon = obs_icon("title-type-stinger.svg", QColor(205, 205, 205));
     }
     return metadata;
 }
@@ -579,99 +472,6 @@ static bool prompt_edit_template_file_metadata(QWidget *parent, const QString &p
 }
 
 
-struct TemplateLibraryRecord {
-    QString path;
-    TemplateFileMetadata metadata;
-};
-
-static QList<TemplateLibraryRecord> scan_template_library(const QString &root_path)
-{
-    QList<TemplateLibraryRecord> records;
-    QDirIterator it(root_path, template_file_filter().split(' ', Qt::SkipEmptyParts),
-                    QDir::Files | QDir::Readable, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        const QString path = it.next();
-        TemplateFileMetadata metadata = read_template_file_metadata(path);
-        // Backward compatibility: old libraries used the first physical folder as category.
-        if (metadata.category.isEmpty()) {
-            const QString relative = QDir(root_path).relativeFilePath(path);
-            const QStringList parts = relative.split('/', Qt::SkipEmptyParts);
-            if (parts.size() > 1) metadata.category = parts.first();
-        }
-        records.push_back({path, metadata});
-    }
-    std::sort(records.begin(), records.end(), [](const auto &a, const auto &b) {
-        return QString::compare(a.metadata.title, b.metadata.title, Qt::CaseInsensitive) < 0;
-    });
-    return records;
-}
-
-static QString template_group_name(const QString &value)
-{
-    return value.trimmed().isEmpty() ? fxm_tr("OBSTitles.TemplateUncategorized") : value.trimmed();
-}
-
-static QTreeWidgetItem *ensure_template_group(QTreeWidget *tree, QTreeWidgetItem *parent,
-                                               QHash<QString, QTreeWidgetItem *> &items,
-                                               const QString &key, const QString &label)
-{
-    if (items.contains(key)) return items.value(key);
-    auto *item = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(tree);
-    item->setText(0, label);
-    item->setFlags(item->flags() & ~Qt::ItemIsDropEnabled);
-    items.insert(key, item);
-    return item;
-}
-
-static void populate_dynamic_template_tree(QTreeWidget *tree,
-                                           const QList<TemplateLibraryRecord> &records,
-                                           bool by_collection)
-{
-    tree->clear();
-    tree->setColumnCount(1);
-    tree->setHeaderHidden(true);
-    QHash<QString, QTreeWidgetItem *> items;
-    for (const auto &record : records) {
-        const QString category = template_group_name(record.metadata.category);
-        const QString subcategory = template_group_name(record.metadata.subcategory);
-        const QString collection = template_group_name(record.metadata.collection);
-        const QStringList labels = by_collection
-            ? QStringList{collection, category, subcategory}
-            : QStringList{category, subcategory, collection};
-        QTreeWidgetItem *parent = nullptr;
-        QString key;
-        for (int depth = 0; depth < labels.size(); ++depth) {
-            if (!key.isEmpty()) key += QLatin1Char('/');
-            key += labels[depth].toCaseFolded();
-            parent = ensure_template_group(tree, parent, items, key, labels[depth]);
-            parent->setData(0, TemplateFilterCategoryRole, record.metadata.category);
-            parent->setData(0, TemplateFilterSubcategoryRole, record.metadata.subcategory);
-            parent->setData(0, TemplateFilterCollectionRole, record.metadata.collection);
-            parent->setData(0, TemplateFilterDepthRole, depth + 1);
-        }
-    }
-    tree->expandAll();
-    if (tree->topLevelItemCount() > 0) tree->setCurrentItem(tree->topLevelItem(0));
-}
-
-static bool template_matches_tree_item(const TemplateLibraryRecord &record,
-                                       const QTreeWidgetItem *item, bool by_collection)
-{
-    if (!item) return false;
-    QStringList selected;
-    for (auto *cursor = item; cursor; cursor = cursor->parent()) selected.prepend(cursor->text(0));
-    const QStringList actual = by_collection
-        ? QStringList{template_group_name(record.metadata.collection),
-                      template_group_name(record.metadata.category),
-                      template_group_name(record.metadata.subcategory)}
-        : QStringList{template_group_name(record.metadata.category),
-                      template_group_name(record.metadata.subcategory),
-                      template_group_name(record.metadata.collection)};
-    if (selected.size() > actual.size()) return false;
-    for (int i = 0; i < selected.size(); ++i)
-        if (selected[i].compare(actual[i], Qt::CaseInsensitive) != 0) return false;
-    return true;
-}
 static QTreeWidgetItem *add_template_category_item(QTreeWidget *tree, QTreeWidgetItem *parent,
                                                    const QFileInfo &dir_info)
 {

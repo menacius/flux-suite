@@ -1,21 +1,30 @@
     cmb_kerning_mode_ = mk_combo({fxm_tr("OBSTitles.KerningMetrics"), fxm_tr("OBSTitles.KerningOptical"), fxm_tr("OBSTitles.KerningManual")}, {0, 1, 2});
-    spn_kerning_value_ = mk_dspin(-100.0, 500.0, 1.0);
+    spn_kerning_value_ = mk_dspin(-1000.0, 1000.0, 1.0);
     spn_kerning_value_->setSuffix(" px");
-    spn_kerning_value_->setToolTip(fxm_tr("OBSTitles.ManualKerningTooltip"));
-    spn_text_leading_ = mk_dspin(-200.0, 500.0, 1.0);
+    spn_text_leading_ = mk_dspin(-1000.0, 1000.0, 1.0);
     spn_text_leading_->setSuffix(" px");
-    spn_text_leading_->setToolTip(fxm_tr("OBSTitles.LeadingTooltip"));
-    spn_char_tracking_ = mk_dspin(-100.0, 500.0, 1.0);
+    spn_char_tracking_ = mk_dspin(-1000.0, 1000.0, 0.5);
     spn_char_tracking_->setSuffix(" px");
-    spn_char_tracking_->setToolTip(fxm_tr("OBSTitles.TrackingTooltip"));
-    spn_char_scale_x_ = mk_dspin(10.0, 500.0, 1.0);
+    spn_word_spacing_ = mk_dspin(-1000.0, 1000.0, 1.0);
+    spn_word_spacing_->setSuffix(" px");
+    spn_char_scale_x_ = mk_dspin(1.0, 1000.0, 1.0);
     spn_char_scale_x_->setSuffix("%");
-    spn_char_scale_y_ = mk_dspin(10.0, 500.0, 1.0);
+    spn_char_scale_y_ = mk_dspin(1.0, 1000.0, 1.0);
     spn_char_scale_y_->setSuffix("%");
-    spn_baseline_shift_ = mk_dspin(-500.0, 500.0, 1.0);
+    spn_baseline_shift_ = mk_dspin(-1000.0, 1000.0, 1.0);
     spn_baseline_shift_->setSuffix(" px");
+    for (QAbstractSpinBox *spin : std::initializer_list<QAbstractSpinBox *>{
+             spn_size_, spn_text_leading_, spn_kerning_value_, spn_char_tracking_,
+             spn_word_spacing_, spn_char_scale_x_, spn_char_scale_y_, spn_baseline_shift_}) {
+        spin->setMinimumWidth(0);
+        spin->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    }
+    /* Set before the icon labels exist: they remember it as the drag snap point. */
+    spn_size_->setValue(72);
+    spn_char_scale_x_->setValue(100.0);
+    spn_char_scale_y_->setValue(100.0);
     btn_text_color_ = new QPushButton(inner);
-    btn_text_color_->setFixedHeight(20);
+    btn_text_color_->setFixedHeight(24);
     btn_kf_font_size_ = mk_kf_button("Toggle Size keyframe");
     btn_kf_char_scale_x_ = mk_kf_button("Toggle H Scale keyframe");
     btn_kf_char_scale_y_ = mk_kf_button("Toggle V Scale keyframe");
@@ -23,65 +32,85 @@
     btn_kf_baseline_shift_ = mk_kf_button("Toggle Baseline keyframe");
     btn_kf_text_color_ = mk_kf_button(fxm_tr("OBSTitles.ToggleTextColorKeyframe"));
 
-    char_grid->addWidget(grid_label(fxm_tr("OBSTitles.TextLabel"), text_box_), 0, 0);
-    char_grid->addWidget(txt_content_, 0, 1, 1, 3);
-    char_grid->addWidget(btn_text_external_binding_, 0, 4, Qt::AlignTop);
-    // Font family and style are the primary Character controls. Keep them
-    // label-free and span the complete inspector width so long family/style
-    // names do not become truncated by a redundant label column.
+    auto add_character_row = [&](const char *object_name, const QString &label,
+                                 QWidget *field, QWidget *trailing = nullptr) {
+        auto *row = new QWidget(text_box_);
+        row->setObjectName(QString::fromLatin1(object_name));
+        auto *layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(5);
+        auto *caption = grid_label(label, row);
+        caption->setObjectName(QString::fromLatin1(object_name) + QStringLiteral("Label"));
+        layout->addWidget(caption);
+        layout->addWidget(field, 1);
+        if (trailing) layout->addWidget(trailing, 0, Qt::AlignTop);
+        char_layout->addWidget(row);
+    };
+    add_character_row("FxmCharacterTextRow", fxm_tr("OBSTitles.TextLabel"),
+                      txt_content_, btn_text_external_binding_);
+    add_character_row("FxmCharacterPresetRow", "Preset", cmb_clock_preset_);
+
+    /* Font family and style span the complete inspector width so long names are
+     * not truncated by a redundant label column. */
     cmb_font_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     cmb_font_style_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    char_grid->addWidget(cmb_font_, 1, 0, 1, 5);
-    char_grid->addWidget(cmb_font_style_, 2, 0, 1, 5);
-    add_grid_field(char_grid, 3, 0, "Size", with_kf(spn_size_, btn_kf_font_size_));
-    add_grid_field(char_grid, 3, 1, "Leading", spn_text_leading_);
-    add_grid_field(char_grid, 4, 0, "Kerning", cmb_kerning_mode_);
-    add_grid_field(char_grid, 4, 1, "Value", spn_kerning_value_);
-    add_grid_field(char_grid, 5, 0, "H Scale", with_kf(spn_char_scale_x_, btn_kf_char_scale_x_));
-    add_grid_field(char_grid, 5, 1, "V Scale", with_kf(spn_char_scale_y_, btn_kf_char_scale_y_));
-    add_grid_field(char_grid, 6, 0, "Tracking", with_kf(spn_char_tracking_, btn_kf_char_tracking_));
-    add_grid_field(char_grid, 6, 1, "Baseline", with_kf(spn_baseline_shift_, btn_kf_baseline_shift_));
+    char_layout->addWidget(cmb_font_);
+    char_layout->addWidget(cmb_font_style_);
+    /* Fill colour is edited in Appearance; the control stays for its bindings. */
     row_text_color_ = with_kf(btn_text_color_, btn_kf_text_color_);
-    add_full_width_field(char_grid, 7, "Fill Color", row_text_color_);
-    add_full_width_field(char_grid, 8, "Preset", cmb_clock_preset_);
+    row_text_color_->setParent(text_box_);
+    row_text_color_->hide();
+
+    chk_bold_ = mk_type_icon_button("text-style-bold.svg", fxm_tr("OBSTitles.Bold"));
+    chk_italic_ = mk_type_icon_button("text-style-italic.svg", fxm_tr("OBSTitles.Italic"));
+    btn_underline_ = mk_type_icon_button("text-style-underline.svg", "Underline");
+    btn_strikethrough_ = mk_type_icon_button("text-style-strikethrough.svg", "Strikethrough");
+    btn_all_caps_ = mk_type_icon_button("text-style-allcaps.svg", "All Caps");
+    btn_small_caps_ = mk_type_icon_button("text-style-smallcaps.svg", "Small Caps");
+    btn_superscript_ = mk_type_icon_button("text-style-superscript.svg", "Superscript");
+    btn_subscript_ = mk_type_icon_button("text-style-subscript.svg", "Subscript");
+    chk_font_kerning_ = mk_type_icon_button("text-style-kerning.svg", fxm_tr("OBSTitles.Kerning"));
+    chk_font_kerning_->setToolTip(fxm_tr("OBSTitles.KerningTooltip"));
+    btn_ligatures_ = mk_type_icon_button("text-style-ligatures.svg", "Ligatures");
+    btn_stylistic_alternates_ = mk_type_icon_button("text-style-alternates.svg", "Stylistic Alternates");
+    btn_fractions_ = mk_type_icon_button("text-style-fractions.svg", "Fractions");
+    btn_opentype_features_ = mk_type_icon_button("text-style-opentype.svg", "OpenType Contextual Alternates");
+
+    auto *style_host = new QWidget(text_box_);
+    style_host->setStyleSheet(QStringLiteral("background:transparent;"));
+    auto *style_flow = new FxmFlowLayout(style_host, 5, 5);
+    const QList<QList<QToolButton *>> style_segments{
+        {chk_bold_, chk_italic_, btn_underline_, btn_strikethrough_},
+        {btn_all_caps_, btn_small_caps_, btn_superscript_, btn_subscript_},
+        {chk_font_kerning_, btn_ligatures_, btn_stylistic_alternates_,
+         btn_fractions_, btn_opentype_features_}};
+    for (const auto &buttons : style_segments) {
+        QHBoxLayout *segment = mk_segment(style_flow, style_host);
+        for (QToolButton *button : buttons) segment->addWidget(button);
+    }
+    char_layout->addWidget(style_host);
+    char_layout->addWidget(mk_inspector_divider(text_box_));
+
+    auto *size_grid = new FxmPairGrid(text_box_);
+    add_icon_field(size_grid, "character-size.svg", "Font size", with_kf(spn_size_, btn_kf_font_size_));
+    add_icon_field(size_grid, "character-leading.svg", fxm_tr("OBSTitles.LeadingTooltip"), spn_text_leading_);
+    add_icon_field(size_grid, "character-kerning.svg", "Kerning method", cmb_kerning_mode_);
+    add_icon_field(size_grid, "text-style-kerning.svg", fxm_tr("OBSTitles.ManualKerningTooltip"), spn_kerning_value_);
+    add_icon_field(size_grid, "character-tracking.svg", fxm_tr("OBSTitles.TrackingTooltip"), with_kf(spn_char_tracking_, btn_kf_char_tracking_));
+    add_icon_field(size_grid, "character-word-spacing.svg", "Word spacing", spn_word_spacing_);
+    char_layout->addWidget(size_grid);
+    char_layout->addWidget(mk_inspector_divider(text_box_));
+
+    auto *glyph_grid = new FxmPairGrid(text_box_);
+    add_icon_field(glyph_grid, "character-scale-horizontal.svg", "Horizontal scale", with_kf(spn_char_scale_x_, btn_kf_char_scale_x_));
+    add_icon_field(glyph_grid, "character-scale-vertical.svg", "Vertical scale", with_kf(spn_char_scale_y_, btn_kf_char_scale_y_));
+    add_icon_field(glyph_grid, "character-baseline.svg", "Baseline shift", with_kf(spn_baseline_shift_, btn_kf_baseline_shift_));
+    char_layout->addWidget(glyph_grid);
     fxm_add_panel_section(vl, text_box_);
 
     /* The animator editor is a normal properties-panel section. It writes the
      * same AnimatedProperty instances exposed by the layer timeline. */
     build_text_animator_section(inner, vl);
-
-    /* ── Type Options ── */
-    type_options_box_ = new QGroupBox("Type", inner);
-    type_options_box_->setObjectName(QStringLiteral("FluxMotionTextTypePanel"));
-    type_options_box_->setStyleSheet(QStringLiteral(
-        "QGroupBox#FluxMotionTextTypePanel{color:%1;background:%2;border:1px solid %3;"
-        "border-radius:2px;margin-top:16px;padding:0;font-size:11px;}"
-        "QGroupBox#FluxMotionTextTypePanel::title{subcontrol-origin:margin;left:14px;top:2px;padding:0 4px;background:%2;}")
-        .arg(panel_text_name, section_bg_name, border_name));
-    auto *type_grid = new QGridLayout(type_options_box_);
-    type_grid->setContentsMargins(5, 4, 5, 5);
-    type_grid->setHorizontalSpacing(4);
-    type_grid->setVerticalSpacing(4);
-    chk_bold_ = mk_type_icon_button("text-style-bold.svg", fxm_tr("OBSTitles.Bold"));
-    chk_italic_ = mk_type_icon_button("text-style-italic.svg", fxm_tr("OBSTitles.Italic"));
-    chk_font_kerning_ = mk_type_button("K", fxm_tr("OBSTitles.Kerning"));
-    chk_font_kerning_->setToolTip(fxm_tr("OBSTitles.KerningTooltip"));
-    btn_all_caps_ = mk_type_icon_button("text-style-allcaps.svg", "All Caps");
-    btn_small_caps_ = mk_type_icon_button("text-style-smallcaps.svg", "Small Caps");
-    btn_superscript_ = mk_type_button("x²", "Superscript");
-    btn_subscript_ = mk_type_button("x₂", "Subscript");
-    btn_underline_ = mk_type_button("U", "Underline");
-    btn_strikethrough_ = mk_type_button("S", "Strikethrough");
-    btn_ligatures_ = mk_type_button("fi", "Ligatures");
-    btn_stylistic_alternates_ = mk_type_button("Sw", "Stylistic Alternates");
-    btn_fractions_ = mk_type_button("½", "Fractions");
-    btn_opentype_features_ = mk_type_button("OT", "OpenType Features");
-    QList<QToolButton *> type_buttons{chk_bold_, chk_italic_, btn_all_caps_, btn_small_caps_, btn_superscript_,
-                                      btn_subscript_, btn_underline_, btn_strikethrough_, btn_ligatures_, btn_stylistic_alternates_,
-                                      btn_fractions_, btn_opentype_features_, chk_font_kerning_};
-    for (int i = 0; i < type_buttons.size(); ++i) type_grid->addWidget(type_buttons[i], i / 5, i % 5);
-    type_grid->setColumnStretch(5, 1);
-    fxm_add_panel_section(vl, type_options_box_);
 
     /* ── Chart ──
      * Chart authoring uses the same reorderable/collapsible inspector sections
@@ -117,8 +146,60 @@
     cmb_chart_orientation_ = mk_combo(
         {fxm_tr("OBSTitles.ChartVertical"), fxm_tr("OBSTitles.ChartHorizontal")},
         {0, 1});
-    add_form_row(chart_form, fxm_tr("OBSTitles.ChartType"), cmb_chart_type_);
-    add_form_row(chart_form, fxm_tr("OBSTitles.ChartOrientation"), cmb_chart_orientation_);
+    cmb_chart_type_->setParent(chart_box_);
+    cmb_chart_type_->hide();
+    cmb_chart_orientation_->setParent(chart_box_);
+    cmb_chart_orientation_->hide();
+    seg_chart_type_ = new FxmSegmentedControl(chart_box_);
+    {
+        const struct { const char *icon; const char *name; } types[] = {
+            {"chart-type-bar.svg", "OBSTitles.ChartBar"},
+            {"chart-type-line.svg", "OBSTitles.ChartLine"},
+            {"chart-type-area.svg", "OBSTitles.ChartArea"},
+            {"chart-type-pie.svg", "OBSTitles.ChartPie"},
+            {"chart-type-donut.svg", "OBSTitles.ChartDonut"},
+            {"chart-type-scatter.svg", "OBSTitles.ChartScatter"},
+        };
+        for (const auto &type : types)
+            seg_chart_type_->addOption(QString(), type.icon, fxm_tr(type.name));
+    }
+    chart_form->addRow(seg_chart_type_);
+    seg_chart_orientation_ = new FxmSegmentedControl(chart_box_);
+    seg_chart_orientation_->addOption(fxm_tr("OBSTitles.ChartVertical"), nullptr,
+                                      QStringLiteral("Bars grow upwards."));
+    seg_chart_orientation_->addOption(fxm_tr("OBSTitles.ChartHorizontal"), nullptr,
+                                      QStringLiteral("Bars grow to the right."));
+    add_form_row(chart_form, fxm_tr("OBSTitles.ChartOrientation"), seg_chart_orientation_);
+    auto *chart_styles = new QWidget(chart_box_);
+    auto *chart_styles_layout = new QHBoxLayout(chart_styles);
+    chart_styles_layout->setContentsMargins(0, 0, 0, 0);
+    chart_styles_layout->setSpacing(4);
+    const std::pair<fxm::ui::ChartStyle, const char *> looks[] = {
+        {fxm::ui::ChartStyle::Dark, "Dark"},
+        {fxm::ui::ChartStyle::Light, "Light"},
+        {fxm::ui::ChartStyle::Minimal, "Minimal"}};
+    for (const auto &look : looks) {
+        auto *button = fxm_make_tool_button(
+            nullptr, QString::fromLatin1(look.second),
+            QStringLiteral("Apply the %1 look.").arg(QString::fromLatin1(look.second)),
+            chart_styles);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        button->setMinimumWidth(0);
+        chart_styles_layout->addWidget(button, 1);
+        const fxm::ui::ChartStyle style = look.first;
+        connect(button, &QToolButton::clicked, this, [this, style]() {
+            if (!layer_ || loading_values_ || layer_->type != LayerType::Chart)
+                return;
+            fxm::ui::apply_chart_style(*layer_, style);
+            emit property_changed(true);
+            load_values();
+        });
+    }
+    add_form_row(chart_form, QStringLiteral("Style"), chart_styles);
+    connect(seg_chart_type_, &FxmSegmentedControl::selected, this,
+            [this](int index) { cmb_chart_type_->setCurrentIndex(index); });
+    connect(seg_chart_orientation_, &FxmSegmentedControl::selected, this,
+            [this](int index) { cmb_chart_orientation_->setCurrentIndex(index); });
 
     tbl_chart_series_ = new QTableWidget(0, 7, chart_box_);
     tbl_chart_series_->setHorizontalHeaderLabels({
@@ -127,8 +208,8 @@
         fxm_tr("OBSTitles.ChartFill"), fxm_tr("OBSTitles.ChartOutline"),
         fxm_tr("OBSTitles.ChartLineWidth")});
     tbl_chart_series_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    tbl_chart_series_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    tbl_chart_series_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    tbl_chart_series_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    tbl_chart_series_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     tbl_chart_series_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     tbl_chart_series_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     tbl_chart_series_->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
@@ -141,17 +222,14 @@
     series_layout->setContentsMargins(0, 0, 0, 0);
     series_layout->setSpacing(3);
     series_layout->addWidget(tbl_chart_series_);
-    auto make_chart_tool = [&](const char *icon, const QString &tip) {
-        auto *button = new QToolButton(chart_box_);
-        button->setIcon(obs_icon(icon));
-        button->setToolTip(tip);
-        button->setAutoRaise(true);
-        button->setFixedSize(22, 22);
-        return button;
+    auto make_chart_tool = [&](const char *icon, const QString &text, const QString &tip) {
+        return fxm_make_tool_button(icon, text, tip, chart_box_);
     };
     auto *series_buttons = new QHBoxLayout();
-    btn_chart_add_series_ = make_chart_tool("add.svg", fxm_tr("OBSTitles.ChartAddSeries"));
-    btn_chart_remove_series_ = make_chart_tool("delete.svg", fxm_tr("OBSTitles.ChartRemoveSeries"));
+    btn_chart_add_series_ = make_chart_tool("add.svg", QStringLiteral("Series"),
+                                            fxm_tr("OBSTitles.ChartAddSeries"));
+    btn_chart_remove_series_ = make_chart_tool("delete.svg", QString(),
+                                               fxm_tr("OBSTitles.ChartRemoveSeries"));
     series_buttons->addWidget(btn_chart_add_series_);
     series_buttons->addWidget(btn_chart_remove_series_);
     series_buttons->addStretch(1);
@@ -182,7 +260,7 @@
                              cmb_chart_secondary_field_, cmb_chart_metadata_field_,
                              cmb_chart_color_field_}) {
         combo->setEditable(true);
-        combo->setFixedHeight(20);
+        combo->setFixedHeight(24);
         combo->setStyleSheet(control_style);
     }
     add_form_row(chart_data_form, fxm_tr("OBSTitles.ChartDataMode"), cmb_chart_data_mode_);
@@ -209,7 +287,7 @@
     spn_chart_maximum_rows_ = new QSpinBox(chart_data_box_);
     for (QSpinBox *spin : {spn_chart_start_row_, spn_chart_maximum_rows_}) {
         spin->setRange(0, 1000000);
-        spin->setFixedHeight(20);
+        spin->setFixedHeight(24);
         spin->setStyleSheet(control_style);
     }
     spn_chart_maximum_rows_->setSpecialValueText(fxm_tr("OBSTitles.ChartAllRows"));
@@ -233,15 +311,36 @@
     tbl_chart_values_->horizontalHeader()->setSectionResizeMode(6, QHeaderView::Stretch);
     tbl_chart_values_->verticalHeader()->setVisible(false);
     tbl_chart_values_->setMinimumHeight(100);
-    tbl_chart_values_->setMaximumHeight(190);
+    tbl_chart_values_->setMaximumHeight(240);
     row_chart_values_ = new QWidget(chart_data_box_);
     auto *values_layout = new QVBoxLayout(row_chart_values_);
     values_layout->setContentsMargins(0, 0, 0, 0);
-    values_layout->setSpacing(3);
+    values_layout->setSpacing(5);
+    btn_chart_edit_data_ = fxm_make_tool_button(
+        "chart-data-paste.svg", QStringLiteral("Edit / paste data…"),
+        QStringLiteral("Edit all values as text, or paste them from a spreadsheet."),
+        row_chart_values_);
+    fxm_style_primary_button(btn_chart_edit_data_);
+    values_layout->addWidget(btn_chart_edit_data_);
+    connect(btn_chart_edit_data_, &QToolButton::clicked, this, [this]() {
+        if (!layer_ || loading_values_ || layer_->type != LayerType::Chart)
+            return;
+        /* Edit a copy: the dialog's event loop may change the selection. */
+        const std::shared_ptr<Layer> target = layer_;
+        Layer draft = *target;
+        if (!fxm::ui::edit_chart_data_dialog(this, draft))
+            return;
+        target->chart_series = std::move(draft.chart_series);
+        target->chart_values = std::move(draft.chart_values);
+        emit property_changed(true);
+        load_values();
+    });
     values_layout->addWidget(tbl_chart_values_);
     auto *value_buttons = new QHBoxLayout();
-    btn_chart_add_value_ = make_chart_tool("add.svg", fxm_tr("OBSTitles.ChartAddValue"));
-    btn_chart_remove_value_ = make_chart_tool("delete.svg", fxm_tr("OBSTitles.ChartRemoveValue"));
+    btn_chart_add_value_ = make_chart_tool("add.svg", QStringLiteral("Row"),
+                                           fxm_tr("OBSTitles.ChartAddValue"));
+    btn_chart_remove_value_ = make_chart_tool("delete.svg", QString(),
+                                              fxm_tr("OBSTitles.ChartRemoveValue"));
     value_buttons->addWidget(btn_chart_add_value_);
     value_buttons->addWidget(btn_chart_remove_value_);
     value_buttons->addStretch(1);
@@ -250,8 +349,8 @@
     fxm_add_panel_section(vl, chart_data_box_, fxm_tr("OBSTitles.ChartData"));
 
     auto make_chart_color = [&](QWidget *parent) {
-        auto *button = new QPushButton(parent);
-        button->setFixedHeight(20);
+        auto *button = new fxm::ui::PaintSwatchButton(parent);
+        button->setFixedHeight(24);
         style_push_button(button);
         return button;
     };
@@ -288,14 +387,14 @@
     chart_labels_layout->addLayout(chart_labels_form);
     spn_chart_precision_ = new QSpinBox(chart_labels_box_);
     spn_chart_precision_->setRange(0, 12);
-    spn_chart_precision_->setFixedHeight(20);
+    spn_chart_precision_->setFixedHeight(24);
     spn_chart_precision_->setStyleSheet(control_style);
     edt_chart_font_family_ = new QLineEdit(chart_labels_box_);
     edt_chart_number_prefix_ = new QLineEdit(chart_labels_box_);
     edt_chart_number_suffix_ = new QLineEdit(chart_labels_box_);
     for (QLineEdit *edit : {edt_chart_font_family_, edt_chart_number_prefix_,
                             edt_chart_number_suffix_}) {
-        edit->setFixedHeight(20);
+        edit->setFixedHeight(24);
         edit->setStyleSheet(control_style);
     }
     spn_chart_font_size_ = mk_dspin(6.0, 512.0, 1.0);
@@ -314,9 +413,17 @@
     chk_chart_background_ = new FxmSwitch(fxm_tr("OBSTitles.ChartBackground"), chart_appearance_box_);
     chk_chart_fill_ = new FxmSwitch(fxm_tr("OBSTitles.ChartFill"), chart_appearance_box_);
     chk_chart_outline_ = new FxmSwitch(fxm_tr("OBSTitles.ChartOutline"), chart_appearance_box_);
+    chk_chart_smooth_ = new FxmSwitch(QStringLiteral("Smooth lines"), chart_appearance_box_);
     chart_appearance_layout->addWidget(chk_chart_background_);
     chart_appearance_layout->addWidget(chk_chart_fill_);
     chart_appearance_layout->addWidget(chk_chart_outline_);
+    chart_appearance_layout->addWidget(chk_chart_smooth_);
+    connect(chk_chart_smooth_, &QCheckBox::toggled, this, [this](bool value) {
+        if (!layer_ || loading_values_ || layer_->type != LayerType::Chart)
+            return;
+        layer_->chart_smooth_lines = value;
+        emit property_changed(true);
+    });
     auto *chart_appearance_form = new QFormLayout();
     style_form(chart_appearance_form);
     chart_appearance_layout->addLayout(chart_appearance_form);
@@ -390,86 +497,50 @@
     paragraph_box_->setStyleSheet(QStringLiteral(
         "QGroupBox{color:%1;background:%2;border:none;margin:0;padding:0;font-size:11px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
-        "QLabel{color:%3;font-size:10px;background:transparent;}")
+        "QLabel{color:%3;font-size:11px;background:transparent;}")
         .arg(panel_text_name, section_bg_name, subtle_text_name));
     auto *paragraph_layout = new QVBoxLayout(paragraph_box_);
     paragraph_layout->setContentsMargins(5, 4, 5, 5);
     paragraph_layout->setSpacing(7);
 
-    auto add_paragraph_button = [&](QHBoxLayout *layout, QButtonGroup *group,
+    auto add_paragraph_button = [&](QLayout *layout, QButtonGroup *group,
                                     const char *icon_name, const QString &tip, int id) {
         auto *button = mk_paragraph_alignment_button(icon_name, tip);
         group->addButton(button, id);
         layout->addWidget(button);
         return button;
     };
-    auto add_paragraph_gap = [](QHBoxLayout *layout) {
-        auto *gap = new QWidget();
-        gap->setFixedWidth(12);
-        layout->addWidget(gap);
-    };
     auto mk_paragraph_spin = [&]() {
         auto *spin = mk_dspin(-10000.0, 10000.0, 1.0);
-        spin->setSuffix(QStringLiteral(" pt"));
-        spin->setDecimals(0);
+        spin->setSuffix(QStringLiteral(" px"));
         spin->setMinimumWidth(0);
         spin->setMaximumWidth(QWIDGETSIZE_MAX);
         spin->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         return spin;
     };
-    auto add_metric_control = [&](QGridLayout *grid, int row, int column,
-                                  const char *icon_name, const QString &tip, QDoubleSpinBox *spin, QWidget *field) {
-        auto *icon = new NumericDragLabel(QString(), field, paragraph_box_,
-                                          [this]() {
-                                              if (loading_values_) return;
-                                              numeric_label_dragging_ = true;
-                                              emit property_changed(true);
-                                          },
-                                          [this]() {
-                                              if (loading_values_) return;
-                                              numeric_label_dragging_ = false;
-                                              emit property_changed(true);
-                                          });
-        icon->setPixmap(obs_icon(icon_name).pixmap(16, 16));
-        icon->setToolTip(QStringLiteral("%1\n%2").arg(tip, fxm_tr("OBSTitles.DragNumericLabelTooltip")));
-        icon->setAccessibleName(tip);
-        icon->setFixedWidth(20);
-        icon->setAlignment(Qt::AlignCenter);
-        spin->setToolTip(tip);
-        grid->addWidget(icon, row, column * 2, Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(field, row, column * 2 + 1);
-    };
 
-    auto *horizontal_buttons = new QWidget(paragraph_box_);
-    auto *horizontal_button_layout = new QHBoxLayout(horizontal_buttons);
-    horizontal_button_layout->setContentsMargins(0, 0, 0, 0);
-    horizontal_button_layout->setSpacing(4);
-    grp_text_align_ = new QButtonGroup(horizontal_buttons);
+    auto *alignment_host = new QWidget(paragraph_box_);
+    auto *alignment_flow = new FxmFlowLayout(alignment_host, 5, 5);
+    grp_text_align_ = new QButtonGroup(alignment_host);
     grp_text_align_->setExclusive(true);
-    add_paragraph_button(horizontal_button_layout, grp_text_align_, "text-align-left.svg", fxm_tr("OBSTitles.AlignLeft"), 0);
-    add_paragraph_button(horizontal_button_layout, grp_text_align_, "text-align-center.svg", fxm_tr("OBSTitles.AlignCenter"), 1);
-    add_paragraph_button(horizontal_button_layout, grp_text_align_, "text-align-right.svg", fxm_tr("OBSTitles.AlignRight"), 2);
-    add_paragraph_gap(horizontal_button_layout);
-    add_paragraph_button(horizontal_button_layout, grp_text_align_, "text-justify-left.svg", fxm_tr("OBSTitles.JustifyLastLeft"), 3);
-    add_paragraph_button(horizontal_button_layout, grp_text_align_, "text-justify-center.svg", fxm_tr("OBSTitles.JustifyLastCenter"), 4);
-    add_paragraph_button(horizontal_button_layout, grp_text_align_, "text-justify-right.svg", fxm_tr("OBSTitles.JustifyLastRight"), 5);
-    add_paragraph_gap(horizontal_button_layout);
-    add_paragraph_button(horizontal_button_layout, grp_text_align_, "text-justify-full.svg", fxm_tr("OBSTitles.JustifyAll"), 6);
-    horizontal_button_layout->addStretch(1);
-    paragraph_layout->addWidget(horizontal_buttons);
-
-    auto *vertical_buttons = new QWidget(paragraph_box_);
-    auto *vertical_button_layout = new QHBoxLayout(vertical_buttons);
-    vertical_button_layout->setContentsMargins(0, 0, 0, 0);
-    vertical_button_layout->setSpacing(4);
-    grp_text_valign_ = new QButtonGroup(vertical_buttons);
+    QHBoxLayout *align_segment = mk_segment(alignment_flow, alignment_host);
+    add_paragraph_button(align_segment, grp_text_align_, "text-align-left.svg", fxm_tr("OBSTitles.AlignLeft"), 0);
+    add_paragraph_button(align_segment, grp_text_align_, "text-align-center.svg", fxm_tr("OBSTitles.AlignCenter"), 1);
+    add_paragraph_button(align_segment, grp_text_align_, "text-align-right.svg", fxm_tr("OBSTitles.AlignRight"), 2);
+    QHBoxLayout *justify_segment = mk_segment(alignment_flow, alignment_host);
+    add_paragraph_button(justify_segment, grp_text_align_, "text-justify-left.svg", fxm_tr("OBSTitles.JustifyLastLeft"), 3);
+    add_paragraph_button(justify_segment, grp_text_align_, "text-justify-center.svg", fxm_tr("OBSTitles.JustifyLastCenter"), 4);
+    add_paragraph_button(justify_segment, grp_text_align_, "text-justify-right.svg", fxm_tr("OBSTitles.JustifyLastRight"), 5);
+    add_paragraph_button(justify_segment, grp_text_align_, "text-justify-full.svg", fxm_tr("OBSTitles.JustifyAll"), 6);
+    grp_text_valign_ = new QButtonGroup(alignment_host);
     grp_text_valign_->setExclusive(true);
-    add_paragraph_button(vertical_button_layout, grp_text_valign_, "text-verticalalign-top.svg", fxm_tr("OBSTitles.AlignTop"), 0);
-    add_paragraph_button(vertical_button_layout, grp_text_valign_, "text-verticalalign-center.svg", fxm_tr("OBSTitles.AlignMiddle"), 1);
-    add_paragraph_button(vertical_button_layout, grp_text_valign_, "text-verticalalign-bottom.svg", fxm_tr("OBSTitles.AlignBottom"), 2);
-    add_paragraph_button(vertical_button_layout, grp_text_valign_, "text-verticalalign-justify.svg", fxm_tr("OBSTitles.DistributeVertically"), 3);
-    vertical_button_layout->addStretch(1);
-    paragraph_layout->addWidget(vertical_buttons);
+    QHBoxLayout *valign_segment = mk_segment(alignment_flow, alignment_host);
+    add_paragraph_button(valign_segment, grp_text_valign_, "text-verticalalign-top.svg", fxm_tr("OBSTitles.AlignTop"), 0);
+    add_paragraph_button(valign_segment, grp_text_valign_, "text-verticalalign-center.svg", fxm_tr("OBSTitles.AlignMiddle"), 1);
+    add_paragraph_button(valign_segment, grp_text_valign_, "text-verticalalign-bottom.svg", fxm_tr("OBSTitles.AlignBottom"), 2);
+    add_paragraph_button(valign_segment, grp_text_valign_, "text-verticalalign-justify.svg", fxm_tr("OBSTitles.DistributeVertically"), 3);
+    paragraph_layout->addWidget(alignment_host);
+    paragraph_layout->addWidget(mk_inspector_divider(paragraph_box_));
 
     spn_paragraph_indent_left_ = mk_paragraph_spin();
     spn_paragraph_indent_right_ = mk_paragraph_spin();
@@ -477,27 +548,20 @@
     btn_kf_paragraph_indent_left_ = mk_kf_button(fxm_tr("OBSTitles.ToggleParagraphIndentLeftKeyframe"));
     btn_kf_paragraph_indent_right_ = mk_kf_button(fxm_tr("OBSTitles.ToggleParagraphIndentRightKeyframe"));
     btn_kf_paragraph_indent_first_line_ = mk_kf_button(fxm_tr("OBSTitles.ToggleParagraphIndentFirstLineKeyframe"));
-    auto *paragraph_indent_left_field = with_kf(spn_paragraph_indent_left_, btn_kf_paragraph_indent_left_);
-    auto *paragraph_indent_right_field = with_kf(spn_paragraph_indent_right_, btn_kf_paragraph_indent_right_);
-    auto *paragraph_indent_first_line_field = with_kf(spn_paragraph_indent_first_line_, btn_kf_paragraph_indent_first_line_);
     spn_paragraph_space_before_ = mk_paragraph_spin();
     spn_paragraph_space_after_ = mk_paragraph_spin();
     btn_kf_paragraph_space_before_ = mk_kf_button("Toggle Space Before Paragraph keyframe");
     btn_kf_paragraph_space_after_ = mk_kf_button("Toggle Space After Paragraph keyframe");
-    auto *paragraph_space_before_field = with_kf(spn_paragraph_space_before_, btn_kf_paragraph_space_before_);
-    auto *paragraph_space_after_field = with_kf(spn_paragraph_space_after_, btn_kf_paragraph_space_after_);
-    auto *metric_grid = new QGridLayout();
-    metric_grid->setContentsMargins(0, 0, 0, 0);
-    metric_grid->setHorizontalSpacing(5);
-    metric_grid->setVerticalSpacing(4);
-    metric_grid->setColumnStretch(1, 1);
-    metric_grid->setColumnStretch(3, 1);
-    add_metric_control(metric_grid, 0, 0, "paragraph-indent-left.svg", fxm_tr("OBSTitles.ParagraphIndentLeft"), spn_paragraph_indent_left_, paragraph_indent_left_field);
-    add_metric_control(metric_grid, 0, 1, "paragraph-indent-right.svg", fxm_tr("OBSTitles.ParagraphIndentRight"), spn_paragraph_indent_right_, paragraph_indent_right_field);
-    add_metric_control(metric_grid, 1, 0, "paragraph-indent-first-line.svg", fxm_tr("OBSTitles.ParagraphIndentFirstLine"), spn_paragraph_indent_first_line_, paragraph_indent_first_line_field);
-    add_metric_control(metric_grid, 2, 0, "paragraph-space-before.svg", fxm_tr("OBSTitles.ParagraphSpaceBefore"), spn_paragraph_space_before_, paragraph_space_before_field);
-    add_metric_control(metric_grid, 2, 1, "paragraph-space-after.svg", fxm_tr("OBSTitles.ParagraphSpaceAfter"), spn_paragraph_space_after_, paragraph_space_after_field);
-    paragraph_layout->addLayout(metric_grid);
+
+    auto *indent_grid = new FxmPairGrid(paragraph_box_);
+    add_icon_field(indent_grid, "paragraph-indent-left.svg", fxm_tr("OBSTitles.ParagraphIndentLeft"), with_kf(spn_paragraph_indent_left_, btn_kf_paragraph_indent_left_));
+    add_icon_field(indent_grid, "paragraph-indent-right.svg", fxm_tr("OBSTitles.ParagraphIndentRight"), with_kf(spn_paragraph_indent_right_, btn_kf_paragraph_indent_right_));
+    add_icon_field(indent_grid, "paragraph-indent-first-line.svg", fxm_tr("OBSTitles.ParagraphIndentFirstLine"), with_kf(spn_paragraph_indent_first_line_, btn_kf_paragraph_indent_first_line_));
+    paragraph_layout->addWidget(indent_grid);
+    auto *spacing_grid = new FxmPairGrid(paragraph_box_);
+    add_icon_field(spacing_grid, "paragraph-space-before.svg", fxm_tr("OBSTitles.ParagraphSpaceBefore"), with_kf(spn_paragraph_space_before_, btn_kf_paragraph_space_before_));
+    add_icon_field(spacing_grid, "paragraph-space-after.svg", fxm_tr("OBSTitles.ParagraphSpaceAfter"), with_kf(spn_paragraph_space_after_, btn_kf_paragraph_space_after_));
+    paragraph_layout->addWidget(spacing_grid);
 
     chk_paragraph_hyphenate_ = new FxmSwitch(fxm_tr("OBSTitles.Hyphenate"), paragraph_box_);
     style_checkbox(chk_paragraph_hyphenate_);
@@ -510,7 +574,7 @@
     dynamic_text_box_->setStyleSheet(QStringLiteral(
         "QGroupBox{color:%1;background:%2;border:none;margin:0;padding:0;font-size:11px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
-        "QLabel{color:%3;font-size:10px;background:transparent;}")
+        "QLabel{color:%3;font-size:11px;background:transparent;}")
         .arg(panel_text_name, section_bg_name, subtle_text_name));
     auto *dynamic_form = new QFormLayout(dynamic_text_box_);
     style_form(dynamic_form);
@@ -524,20 +588,20 @@
     cmb_text_style_->addItem(fxm_tr("OBSTitles.Superscript"), 3);
     cmb_text_style_->addItem(fxm_tr("OBSTitles.Subscript"), 4);
     cmb_text_style_->setToolTip(fxm_tr("OBSTitles.TextStyleTooltip"));
-    cmb_text_style_->setFixedHeight(20);
+    cmb_text_style_->setFixedHeight(24);
     cmb_text_style_->setStyleSheet(control_style);
     cmb_text_overflow_ = new QComboBox(inner);
     cmb_text_overflow_->addItem(fxm_tr("OBSTitles.Wrap"), 0);
     cmb_text_overflow_->addItem(fxm_tr("OBSTitles.Clip"), 1);
     cmb_text_overflow_->addItem(fxm_tr("OBSTitles.HorizontalFit"), 2);
     cmb_text_overflow_->setToolTip(fxm_tr("OBSTitles.TextOverflowTooltip"));
-    cmb_text_overflow_->setFixedHeight(20);
+    cmb_text_overflow_->setFixedHeight(24);
     cmb_text_overflow_->setStyleSheet(control_style);
     spn_text_fit_min_scale_ = mk_dspin(0.05, 1.0, 0.05);
     spn_text_fit_min_scale_->setDecimals(2);
     spn_text_fit_min_scale_->setToolTip(fxm_tr("OBSTitles.MinFitScaleTooltip"));
     lbl_text_fit_scale_ = new QLabel(fxm_tr("OBSTitles.Scale100"), inner);
-    lbl_text_fit_scale_->setStyleSheet(QStringLiteral("color:%1;font-size:10px;background:transparent;").arg(subtle_text_name));
+    lbl_text_fit_scale_->setStyleSheet(QStringLiteral("color:%1;font-size:11px;background:transparent;").arg(subtle_text_name));
     chk_expose_text_ = new FxmSwitch(fxm_tr("OBSTitles.ExposeInDock"), inner);
     chk_expose_text_->setToolTip(fxm_tr("OBSTitles.ExposeInDockTooltip"));
     style_checkbox(chk_expose_text_);
@@ -568,7 +632,7 @@
     ticker_playback_layout->setSpacing(6);
     btn_ticker_pause_ = new QToolButton(row_ticker_playback_);
     btn_ticker_pause_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    btn_ticker_pause_->setFixedHeight(20);
+    btn_ticker_pause_->setFixedHeight(24);
     btn_ticker_pause_->setAutoRaise(false);
     btn_ticker_pause_->setStyleSheet(control_style);
     cmb_ticker_playback_mode_ = new QComboBox(row_ticker_playback_);
@@ -580,7 +644,7 @@
                                        static_cast<int>(TickerPlaybackMode::PausedUntilHotkey));
     cmb_ticker_playback_mode_->addItem(fxm_tr("OBSTitles.TickerCustomPlayback"),
                                        static_cast<int>(TickerPlaybackMode::CustomPlayback));
-    cmb_ticker_playback_mode_->setFixedHeight(20);
+    cmb_ticker_playback_mode_->setFixedHeight(24);
     cmb_ticker_playback_mode_->setStyleSheet(control_style);
     ticker_playback_layout->addWidget(btn_ticker_pause_);
     ticker_playback_layout->addWidget(cmb_ticker_playback_mode_, 1);
@@ -601,16 +665,16 @@
     cmb_ticker_style_->addItem(fxm_tr("OBSTitles.TickerHorizontal"), 0);
     cmb_ticker_style_->addItem(fxm_tr("OBSTitles.TickerVerticalLine"), 1);
     cmb_ticker_style_->addItem(fxm_tr("OBSTitles.TickerVerticalSmooth"), 2);
-    cmb_ticker_style_->setFixedHeight(20);
+    cmb_ticker_style_->setFixedHeight(24);
     cmb_ticker_style_->setStyleSheet(control_style);
     spn_ticker_speed_ = mk_dspin(1.0, 5000.0, 1.0);
     spn_ticker_speed_->setSuffix(" px/s");
     spn_ticker_line_hold_ = new TimecodeSpinBox(inner);
     spn_ticker_line_hold_->setRange(0.1, 60.0);
-    spn_ticker_line_hold_->setFixedHeight(20);
+    spn_ticker_line_hold_->setFixedHeight(24);
     spn_ticker_line_hold_->setStyleSheet(control_style);
     cmb_ticker_direction_ = new QComboBox(inner);
-    cmb_ticker_direction_->setFixedHeight(20);
+    cmb_ticker_direction_->setFixedHeight(24);
     cmb_ticker_direction_->setStyleSheet(control_style);
     add_form_row(dynamic_form, "Text Style", cmb_text_style_);
     add_form_row(dynamic_form, fxm_tr("OBSTitles.OverflowLabel"), cmb_text_overflow_);
@@ -629,67 +693,85 @@
     auto_style_box_->setStyleSheet(QStringLiteral(
         "QGroupBox{color:%1;background:%2;border:none;margin:0;padding:0;font-size:11px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
-        "QLabel{color:%3;font-size:10px;background:transparent;}")
+        "QLabel{color:%3;font-size:11px;background:transparent;}")
         .arg(panel_text_name, section_bg_name, subtle_text_name));
     auto *auto_layout = new QVBoxLayout(auto_style_box_);
-    auto_layout->setContentsMargins(5, 4, 5, 5);
+    auto_layout->setContentsMargins(10, 8, 10, 10);
     auto_layout->setSpacing(6);
     chk_auto_style_enabled_ = new FxmSwitch("Enable automatic text styling", auto_style_box_);
     chk_auto_style_enabled_->setToolTip("When enabled, the selected text layer is styled by the rule engine before rendering. The original text stays editable; rules only produce final style runs.");
     style_checkbox(chk_auto_style_enabled_);
     auto_layout->addWidget(chk_auto_style_enabled_);
 
-    auto *auto_help = new QLabel("Automatically format names, labels, dates and other text patterns. Start by formatting an example, then let GSP learn it.", auto_style_box_);
-    auto_help->setWordWrap(true);
+    auto *auto_help = fxm_make_inspector_hint(
+        "Styles names, labels, dates and other patterns by itself. Format part of the text, "
+        "then let Flux Motion learn it.", auto_style_box_);
     auto_help->setToolTip("Auto Styling also applies to Live Text Cue values. Each rule's Formatting priority chooses whether its preset or existing manual formatting wins on matched text.");
     auto_layout->addWidget(auto_help);
 
-    auto *quick_setup_box = new QGroupBox("Quick Setup", auto_style_box_);
-    auto *quick_setup_layout = new QVBoxLayout(quick_setup_box);
-    quick_setup_layout->setContentsMargins(8, 8, 8, 8);
-    quick_setup_layout->setSpacing(5);
-    btn_auto_learn_formatting_ = new QPushButton("Learn from formatted example…", quick_setup_box);
-    btn_auto_learn_formatting_->setToolTip("Format part of the current text, then click here. GSP will create reusable rules from the visible structure, including spaces and line or paragraph breaks.");
-    style_push_button(btn_auto_learn_formatting_);
-    quick_setup_layout->addWidget(btn_auto_learn_formatting_);
-    auto *learn_hint = new QLabel("1. Format an example  2. Learn  3. Test with different text", quick_setup_box);
-    learn_hint->setWordWrap(true);
-    quick_setup_layout->addWidget(learn_hint);
-    auto_layout->addWidget(quick_setup_box);
+    btn_auto_learn_formatting_ = new QPushButton("Learn from formatted example…", auto_style_box_);
+    btn_auto_learn_formatting_->setToolTip("Format part of the current text, then click here. Reusable rules are created from the visible structure, including spaces and line or paragraph breaks.");
+    fxm_style_primary_button(btn_auto_learn_formatting_);
+    auto_layout->addWidget(btn_auto_learn_formatting_);
 
-    auto *file_row = new QHBoxLayout();
-    btn_auto_rules_load_ = new QPushButton("Load Set…", auto_style_box_);
-    btn_auto_rules_save_ = new QPushButton("Save Set", auto_style_box_);
-    btn_auto_rules_save_as_ = new QPushButton("Save Set As…", auto_style_box_);
-    for (auto *button : {btn_auto_rules_load_, btn_auto_rules_save_, btn_auto_rules_save_as_}) {
-        style_push_button(button);
-        file_row->addWidget(button);
-    }
-    btn_auto_rules_load_->setToolTip("Load or import an Auto Styling rule set file. You can replace the current rules or append the loaded rules.");
-    btn_auto_rules_save_->setToolTip("Save the current complete rule set to its last file.");
-    btn_auto_rules_save_as_->setToolTip("Save the current base style and all rules as a reusable .gsp-auto-style.json file.");
-    auto_layout->addLayout(file_row);
-    lbl_auto_rules_status_ = new QLabel("Rule set: Not saved", auto_style_box_);
-    lbl_auto_rules_status_->setWordWrap(true);
-    auto_layout->addWidget(lbl_auto_rules_status_);
+    /* ── Rule list ── */
+    auto *rules_section = new FxmSubsection("Rules", "autostyle.rules", auto_style_box_);
+    btn_auto_panel_add_ = fxm_make_tool_button("add.svg", "Add",
+        "Add a rule and open it in the Rule Editor.", rules_section);
+    rules_section->addHeaderWidget(btn_auto_panel_add_);
+    auto *rule_set_button = fxm_make_tool_button("dots.svg", QString(),
+        "Load, save or clear the rule set", rules_section);
+    rule_set_button->setPopupMode(QToolButton::InstantPopup);
+    auto *rule_set_menu = new QMenu(rule_set_button);
+    rule_set_menu->setToolTipsVisible(true);
+    act_auto_rules_load_ = rule_set_menu->addAction(fxm_icon("folder-open.svg"), "Load rule set…");
+    act_auto_rules_save_ = rule_set_menu->addAction(fxm_icon("save.svg"), "Save rule set");
+    act_auto_rules_save_as_ = rule_set_menu->addAction("Save rule set as…");
+    rule_set_menu->addSeparator();
+    act_auto_rules_clear_ = rule_set_menu->addAction(fxm_icon("delete.svg"), "Clear All Rules…");
+    act_auto_rules_load_->setToolTip("Load or import an Auto Styling rule set file. You can replace the current rules or append the loaded rules.");
+    act_auto_rules_save_->setToolTip("Save the current complete rule set to its last file.");
+    act_auto_rules_save_as_->setToolTip("Save the current base style and all rules as a reusable .gsp-auto-style.json file.");
+    act_auto_rules_clear_->setToolTip("Remove every Auto Styling rule after confirmation.");
+    rule_set_button->setMenu(rule_set_menu);
+    rules_section->addHeaderWidget(rule_set_button);
 
-    auto *rules_heading = new QLabel("Rules — double-click to edit", auto_style_box_);
-    auto_layout->addWidget(rules_heading);
-    lst_auto_style_rules_ = new QListWidget(auto_style_box_);
-    lst_auto_style_rules_->setMinimumHeight(150);
-    lst_auto_style_rules_->setStyleSheet(control_style);
-    lst_auto_style_rules_->setToolTip("Double-click a rule to open the full Rule Editor. Rules are evaluated from top to bottom.");
-    auto_layout->addWidget(lst_auto_style_rules_);
-    auto *main_rule_actions = new QHBoxLayout();
+    lbl_auto_rules_panel_empty_ = fxm_make_inspector_hint(
+        "No rules yet. Learn one from a formatted example, add one by hand, or load a rule set.",
+        rules_section);
+    rules_section->body()->addWidget(lbl_auto_rules_panel_empty_);
+    lst_auto_style_rules_ = new QListWidget(rules_section);
+    fxm_style_inspector_list(lst_auto_style_rules_);
+    lst_auto_style_rules_->setToolTip("Tick to switch a rule on or off. Double-click to edit it. Rules are evaluated from top to bottom.");
+    rules_section->body()->addWidget(lst_auto_style_rules_);
+
+    auto_rules_panel_actions_ = new QWidget(rules_section);
+    auto *panel_actions = new QHBoxLayout(auto_rules_panel_actions_);
+    panel_actions->setContentsMargins(0, 0, 0, 0);
+    panel_actions->setSpacing(3);
+    btn_auto_panel_duplicate_ = fxm_make_tool_button("duplicate.svg", QString(),
+        "Duplicate rule", auto_rules_panel_actions_);
+    btn_auto_panel_up_ = fxm_make_tool_button("move-up.svg", QString(),
+        "Move rule earlier", auto_rules_panel_actions_);
+    btn_auto_panel_down_ = fxm_make_tool_button("move-down.svg", QString(),
+        "Move rule later", auto_rules_panel_actions_);
+    btn_auto_panel_delete_ = fxm_make_tool_button("delete.svg", QString(),
+        "Delete rule", auto_rules_panel_actions_);
+    panel_actions->addWidget(btn_auto_panel_duplicate_);
+    panel_actions->addWidget(btn_auto_panel_up_);
+    panel_actions->addWidget(btn_auto_panel_down_);
+    panel_actions->addStretch(1);
+    panel_actions->addWidget(btn_auto_panel_delete_);
+    rules_section->body()->addWidget(auto_rules_panel_actions_);
+    auto_layout->addWidget(rules_section);
+
     btn_auto_rules_edit_ = new QPushButton("Open Rule Editor…", auto_style_box_);
-    btn_auto_rules_clear_ = new QPushButton("Clear All Rules…", auto_style_box_);
+    btn_auto_rules_edit_->setIcon(fxm_icon("edit.svg"));
     btn_auto_rules_edit_->setToolTip("Open the Auto Styling Rule Editor with demo text, the complete rule list and all settings.");
-    btn_auto_rules_clear_->setToolTip("Remove every Auto Styling rule after confirmation.");
-    for (auto *button : {btn_auto_rules_edit_, btn_auto_rules_clear_}) {
-        style_push_button(button);
-        main_rule_actions->addWidget(button);
-    }
-    auto_layout->addLayout(main_rule_actions);
+    style_push_button(btn_auto_rules_edit_);
+    auto_layout->addWidget(btn_auto_rules_edit_);
+    lbl_auto_rules_status_ = fxm_make_inspector_hint("Rule set: Not saved", auto_style_box_);
+    auto_layout->addWidget(lbl_auto_rules_status_);
 
     auto_rules_dialog_ = new QDialog(this);
     auto_rules_dialog_->setWindowTitle("Auto Styling Rule Editor");
@@ -844,11 +926,16 @@
     add_row->addWidget(btn_auto_rule_duplicate_, 1);
     dialog_left_layout->addLayout(add_row);
     lst_auto_rules_dialog_ = new QListWidget(dialog_left);
+    lst_auto_rules_dialog_->setToolTip("Tick to switch a rule on or off.");
     dialog_left_layout->addWidget(lst_auto_rules_dialog_, 1);
     auto *list_row = new QHBoxLayout();
-    btn_auto_rule_up_ = dialog_button("↑", "Move selected rule earlier. Earlier rules are evaluated first.", dialog_left);
-    btn_auto_rule_down_ = dialog_button("↓", "Move selected rule later. Later rules can override earlier ones depending on conflict mode.", dialog_left);
+    btn_auto_rule_up_ = dialog_button(QString(), "Move selected rule earlier. Earlier rules are evaluated first.", dialog_left);
+    btn_auto_rule_up_->setIcon(fxm_icon("move-up.svg"));
+    btn_auto_rule_down_ = dialog_button(QString(), "Move selected rule later. Later rules can override earlier ones depending on conflict mode.", dialog_left);
+    btn_auto_rule_down_->setIcon(fxm_icon("move-down.svg"));
     btn_auto_rule_delete_ = dialog_button("Delete", "Delete the selected rule.", dialog_left);
+    btn_auto_rule_delete_->setIcon(fxm_icon("delete.svg"));
+    btn_auto_rule_duplicate_->setIcon(fxm_icon("duplicate.svg"));
     btn_auto_rules_clear_dialog_ = dialog_button("Clear All…", "Remove every Auto Styling rule after confirmation.", dialog_left);
     for (auto *button : {btn_auto_rule_up_, btn_auto_rule_down_, btn_auto_rule_delete_, btn_auto_rules_clear_dialog_})
         list_row->addWidget(button, 1);
@@ -1050,7 +1137,7 @@
     live_edit_box_->setStyleSheet(QStringLiteral(
         "QGroupBox{color:%1;background:%2;border:none;margin:0;padding:0;font-size:11px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
-        "QLabel{color:%3;font-size:10px;background:transparent;}")
+        "QLabel{color:%3;font-size:11px;background:transparent;}")
         .arg(panel_text_name, section_bg_name, subtle_text_name));
     auto *live_edit_form = new QFormLayout(live_edit_box_);
     style_form(live_edit_form);
@@ -1059,7 +1146,7 @@
     live_edit_form->setVerticalSpacing(6);
     chk_scene_mask_->setText(QString());
     chk_scene_mask_->setToolTip(fxm_tr("OBSTitles.LiveSceneMaskTooltip"));
-    chk_scene_mask_->setFixedHeight(20);
+    chk_scene_mask_->setFixedHeight(24);
     chk_scene_mask_->setStyleSheet(checkbox_style);
     chk_expose_text_->setText(QString());
     chk_expose_text_->setToolTip(fxm_tr("OBSTitles.ExposeInDockTooltip"));
@@ -1102,7 +1189,7 @@
     bullets_layout->setContentsMargins(5, 4, 5, 5);
     auto *bullets_hint = new QLabel("Broadcast lower thirds typically use manual bullet glyphs; this group is ready for list presets.", inner);
     bullets_hint->setWordWrap(true);
-    bullets_hint->setStyleSheet(QStringLiteral("color:%1;font-size:10px;background:transparent;").arg(subtle_text_name));
+    bullets_hint->setStyleSheet(QStringLiteral("color:%1;font-size:11px;background:transparent;").arg(subtle_text_name));
     bullets_layout->addWidget(bullets_hint);
     fxm_add_panel_section(vl, bullets_box_);
     bullets_box_->hide();
@@ -1127,9 +1214,7 @@
     auto *shape_types_row = new QWidget(rect_box_);
     shape_types_row->setObjectName(QStringLiteral("OBSTitlesShapeTypeButtonsRow"));
     shape_types_row->setStyleSheet("background:transparent;");
-    auto *shape_types_layout = new QHBoxLayout(shape_types_row);
-    shape_types_layout->setContentsMargins(0, 0, 0, 0);
-    shape_types_layout->setSpacing(4);
+    auto *shape_types_layout = new FxmFlowLayout(shape_types_row, 4, 4);
     grp_shape_type_ = new QButtonGroup(shape_types_row);
     grp_shape_type_->setExclusive(true);
     auto add_shape_button = [&](ShapeType shape_type) {
@@ -1153,7 +1238,6 @@
                                  ShapeType::Diamond}) {
         add_shape_button(shape_type);
     }
-    shape_types_layout->addStretch(1);
     shape_layout->addWidget(shape_types_row);
 
     auto *shape_grid = new QGridLayout();
@@ -1194,12 +1278,12 @@
             field_label->setPixmap(icon.pixmap(QSize(14, 14)));
             field_label->setAccessibleName(label);
         }
-        field_label->setStyleSheet(QStringLiteral("color:%1;background:transparent;font-size:10px;").arg(subtle_text_name));
+        field_label->setStyleSheet(QStringLiteral("color:%1;background:transparent;font-size:11px;").arg(subtle_text_name));
         field_layout->addWidget(field_label);
         field_layout->addWidget(spin, 1);
         field->setMinimumWidth(0);
         field->setMaximumWidth(QWIDGETSIZE_MAX);
-        field->setFixedHeight(20);
+        field->setFixedHeight(24);
         field->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         return field;
     };
@@ -1231,11 +1315,11 @@
     cmb_shape_type_->addItem("Polygon", (int)ShapeType::Polygon);
     cmb_shape_type_->addItem("Diamond", (int)ShapeType::Diamond);
     cmb_shape_type_->addItem(fxm_tr("OBSTitles.Path"), (int)ShapeType::Path);
-    cmb_shape_type_->setFixedHeight(20);
+    cmb_shape_type_->setFixedHeight(24);
     cmb_shape_type_->setStyleSheet(control_style);
     cmb_shape_type_->hide();
-    spn_shape_points_ = new QSpinBox(inner); spn_shape_points_->setRange(3, 64); spn_shape_points_->setFixedHeight(20); spn_shape_points_->setStyleSheet(control_style);
-    spn_shape_sides_ = new QSpinBox(inner); spn_shape_sides_->setRange(3, 64); spn_shape_sides_->setFixedHeight(20); spn_shape_sides_->setStyleSheet(control_style);
+    spn_shape_points_ = new QSpinBox(inner); spn_shape_points_->setRange(3, 64); spn_shape_points_->setFixedHeight(24); spn_shape_points_->setStyleSheet(control_style);
+    spn_shape_sides_ = new QSpinBox(inner); spn_shape_sides_->setRange(3, 64); spn_shape_sides_->setFixedHeight(24); spn_shape_sides_->setStyleSheet(control_style);
     spn_shape_inner_radius_ = mk_dspin(0.0, 1.0, 0.05); spn_shape_inner_radius_->setDecimals(2);
     spn_shape_outer_radius_ = mk_dspin(0.0, 1.0, 0.05); spn_shape_outer_radius_->setDecimals(2);
     spn_shape_roundness_ = mk_dspin(0.0, 1000.0, 1.0);
@@ -1261,7 +1345,7 @@
     chk_size_lock_->setStyleSheet(QStringLiteral("background:transparent;"));
     auto *size_label = new QLabel(fxm_tr("OBSTitles.Size"), rect_box_);
     size_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    size_label->setStyleSheet(QStringLiteral("color:%1;background:transparent;font-size:10px;").arg(panel_text_name));
+    size_label->setStyleSheet(QStringLiteral("color:%1;background:transparent;font-size:11px;").arg(panel_text_name));
     shape_size_label_ = size_label;
     shape_size_field_w_ = field_width;
     shape_size_field_h_ = field_height;
@@ -1310,7 +1394,7 @@
     cmb_fill_type_ = new QComboBox(inner);
     cmb_fill_type_->addItem(fxm_tr("OBSTitles.Solid"), 0);
     cmb_fill_type_->addItem(fxm_tr("OBSTitles.Gradient"), 1);
-    cmb_fill_type_->setFixedHeight(20);
+    cmb_fill_type_->setFixedHeight(24);
     cmb_fill_type_->setStyleSheet(control_style);
     row_fill_type_ = cmb_fill_type_;
     add_form_row(rfl, fxm_tr("OBSTitles.FillTypeLabel"), row_fill_type_);
@@ -1330,13 +1414,13 @@
     cmb_gradient_type_->addItem(fxm_tr("OBSTitles.LinearGradient"), 0);
     cmb_gradient_type_->addItem(fxm_tr("OBSTitles.RadialGradient"), 1);
     cmb_gradient_type_->addItem(fxm_tr("OBSTitles.ConicalGradient"), 2);
-    cmb_gradient_type_->setFixedHeight(20);
+    cmb_gradient_type_->setFixedHeight(24);
     cmb_gradient_type_->setStyleSheet(control_style);
     cmb_gradient_spread_ = new QComboBox(inner);
     cmb_gradient_spread_->addItem(fxm_tr("OBSTitles.No"), 0);
     cmb_gradient_spread_->addItem(fxm_tr("OBSTitles.Repeat"), 2);
     cmb_gradient_spread_->addItem(fxm_tr("OBSTitles.Reflect"), 1);
-    cmb_gradient_spread_->setFixedHeight(20);
+    cmb_gradient_spread_->setFixedHeight(24);
     cmb_gradient_spread_->setStyleSheet(control_style);
     btn_gradient_start_color_ = new QPushButton(inner);
     btn_gradient_end_color_ = new QPushButton(inner);
@@ -1384,13 +1468,9 @@
 
     auto *image_content = new QWidget(image_box_);
     image_content->setStyleSheet(QStringLiteral("background:transparent;"));
-    auto *image_content_layout = new QHBoxLayout(image_content);
+    auto *image_content_layout = new QVBoxLayout(image_content);
     image_content_layout->setContentsMargins(0, 0, 0, 0);
-    image_content_layout->setSpacing(10);
+    image_content_layout->setSpacing(6);
 
-    lbl_image_preview_ = new QLabel(image_content);
-    lbl_image_preview_->setFixedSize(104, 104);
-    lbl_image_preview_->setAlignment(Qt::AlignCenter);
-    lbl_image_preview_->setStyleSheet(QStringLiteral("background:transparent;"));
-    set_image_preview_label(lbl_image_preview_, QString());
-    image_content_layout->addWidget(lbl_image_preview_, 0, Qt::AlignTop);
+    media_preview_ = new FxmMediaPreview(image_content);
+    image_content_layout->addWidget(media_preview_);

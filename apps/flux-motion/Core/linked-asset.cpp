@@ -115,6 +115,8 @@ bool refresh_instance(Title &host, const std::shared_ptr<Layer> &instance,
         const auto transform_parent = id_map.find(source_layer->transform_parent_id);
         clone->transform_parent_id = transform_parent != id_map.end()
             ? transform_parent->second : std::string();
+        remap_layout_pin_targets(clone->layout, id_map,
+            [](const std::string &) { return false; });
         const auto mask = id_map.find(source_layer->mask_source_id);
         if (mask != id_map.end()) {
             clone->mask_source_id = mask->second;

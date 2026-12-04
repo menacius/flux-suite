@@ -1,4 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Font Awesome Free 6 - keyframe-active; License: CC BY 4.0, https://fontawesome.com/license/free -->
-  <path fill="currentColor" d="M284.3 11.7c-15.6-15.6-41-15.6-56.6 0l-216 216c-15.6 15.6-15.6 41 0 56.6l216 216c15.6 15.6 41 15.6 56.6 0l216-216c15.6-15.6 15.6-41 0-56.6l-216-216z"/>
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="currentColor"
+  class="icon icon-tabler icons-tabler-filled icon-tabler-square-rotated"
+>
+  <!-- Tabler Icons: square-rotated-filled (MIT), via npm @tabler/icons 3.35.0 -->
+  <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+  <path d="M9.793 2.893l-6.9 6.9c-1.172 1.171 -1.172 3.243 0 4.414l6.9 6.9c1.171 1.172 3.243 1.172 4.414 0l6.9 -6.9c1.172 -1.171 1.172 -3.243 0 -4.414l-6.9 -6.9c-1.171 -1.172 -3.243 -1.172 -4.414 0z" />
 </svg>
