@@ -2,6 +2,7 @@
 """Source contract for Development Version 217."""
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,8 +30,8 @@ readme = read("README.md")
 changelog = read("docs/CHANGELOG.md")
 doc = read("docs/RENDERING_AND_CACHE.md")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert 'case 217:' in schema
 

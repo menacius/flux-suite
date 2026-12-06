@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,8 +23,8 @@ legacy_properties = read("src/editor/title-properties-panel.cpp")
 cache_abi = read("src/cache/cache-manager/visual-hash-keying.inc")
 
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 375
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 375
+assert flux_development_version() >= 375
+assert flux_development_version() >= 375
 assert manifest["development_version"] >= 375
 contract = "tests/development_version_375_complete_3d_shadow_interactions_contract_test.py"
 assert contract in manifest["areas"]["editor_gui"]["python"]

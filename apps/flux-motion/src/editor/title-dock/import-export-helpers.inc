@@ -100,6 +100,35 @@ public:
     std::function<void(const QStringList &)> files_dropped;
 
 protected:
+    /* An empty section says how to fill it, where the tiles would be. */
+    void paintEvent(QPaintEvent *event) override
+    {
+        QListWidget::paintEvent(event);
+        if (count() > 0)
+            return;
+        const QRect area = viewport()->rect().adjusted(12, 12, -12, -12);
+        if (area.width() <= 0)
+            return;
+        /* The Add button is named by its icon, as it appears on the toolbar. */
+        const QColor color = palette().color(QPalette::PlaceholderText);
+        constexpr int extent = 16;
+        QTextDocument hint;
+        hint.setDocumentMargin(0);
+        hint.setDefaultFont(font());
+        hint.addResource(QTextDocument::ImageResource, QUrl(QStringLiteral("add")),
+                         fxm_icon("add.svg", color)
+                             .pixmap(QSize(extent, extent), devicePixelRatioF()));
+        hint.setHtml(QStringLiteral("<p align='center' style='color:%1'>%2</p>")
+            .arg(color.name(),
+                 fxm_tr("OBSTitles.UseAddHint").toHtmlEscaped().arg(QStringLiteral(
+                     "<img src='add' width='16' height='16' style='vertical-align: middle'>"))));
+        hint.setTextWidth(area.width());
+        QPainter painter(viewport());
+        painter.translate(area.left(),
+                          area.top() + std::max(0.0, (area.height() - hint.size().height()) / 2.0));
+        hint.drawContents(&painter);
+    }
+
     void keyPressEvent(QKeyEvent *event) override
     {
         if (event && event->key() == Qt::Key_Delete && hasFocus() && !selectedItems().empty()) {
@@ -490,90 +519,63 @@ static void paint_transparency_grid(QPainter &painter, const QRect &rect, int ce
     }
 }
 
-static QString elide_to_two_lines(const QString &text, const QFontMetrics &fm, int width)
+/* The list row thumbnail: the same surface as the tiles, without badges. */
+static QPixmap title_row_thumbnail(const Title &title)
 {
-    const QString simplified = text.simplified();
-    if (simplified.isEmpty())
-        return simplified;
-
-    const QString first_try = fm.elidedText(simplified, Qt::ElideRight, width);
-    if (first_try == simplified)
-        return simplified;
-
-    QString first;
-    QString rest = simplified;
-    const QStringList words = simplified.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    if (words.size() > 1) {
-        for (const QString &word : words) {
-            const QString candidate = first.isEmpty() ? word : first + QLatin1Char(' ') + word;
-            if (fm.horizontalAdvance(candidate) > width)
-                break;
-            first = candidate;
-        }
-        if (!first.isEmpty())
-            rest = simplified.mid(first.length()).trimmed();
-    }
-
-    if (first.isEmpty()) {
-        for (int i = 1; i <= simplified.size(); ++i) {
-            const QString candidate = simplified.left(i);
-            if (fm.horizontalAdvance(candidate) > width)
-                break;
-            first = candidate;
-        }
-        rest = simplified.mid(first.length()).trimmed();
-    }
-
-    if (rest.isEmpty())
-        return first;
-
-    return first + QLatin1Char(' ') + fm.elidedText(rest, Qt::ElideRight, width);
+    const QSize size(64, 36);
+    constexpr qreal ratio = 2.0;
+    QPixmap composed(size * ratio);
+    composed.setDevicePixelRatio(ratio);
+    composed.fill(Qt::transparent);
+    QPainter painter(&composed);
+    fxm::ui::paint_title_tile_surface(painter, fxm::ui::title_tile_frame(size),
+                                      fxm::ui::title_tile_artwork(title, 384));
+    painter.end();
+    return composed;
 }
 
-static QIcon title_icon_view_icon(const Title &title, bool has_exposed_text, bool has_scene_mask,
+static QIcon title_icon_view_icon(const Title &title, const QSize &tile, qreal ratio,
                                   const LiveCueAggregateCacheStatus &cache_status,
                                   bool playlist_active, bool show_cache)
 {
-    const QSize thumb_size(kTitleIconViewThumbWidth, kTitleIconViewThumbHeight);
-    QPixmap composed(thumb_size);
+    QPixmap composed(tile * ratio);
+    composed.setDevicePixelRatio(ratio);
     composed.fill(Qt::transparent);
 
     QPainter painter(&composed);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    const QRect full_rect(QPoint(0, 0), thumb_size);
-    paint_transparency_grid(painter, full_rect, 8);
+    const QRect frame = fxm::ui::title_tile_frame(tile);
+    fxm::ui::paint_title_tile_surface(painter, frame,
+                                      fxm::ui::title_tile_artwork(title, 384));
 
-    const QPixmap preview = title_preview_pixmap(title, thumb_size);
-    if (!preview.isNull()) {
-        const QPoint preview_pos((thumb_size.width() - preview.width()) / 2,
-                                 (thumb_size.height() - preview.height()) / 2);
-        painter.drawPixmap(preview_pos, preview);
+    int slot = 0;
+    const bool windows = fxm::ui::title_scene_window_count(title) > 0;
+    const auto badge = [&painter, &frame, &slot, windows](const QIcon &icon) {
+        fxm::ui::paint_title_tile_badge(
+            painter, fxm::ui::title_tile_badge_rect(frame, slot++, windows), icon);
+    };
+    if (!windows)
+        badge(fxm_icon(title_type_icon_name(title_display_graphic_type(title)),
+                       QColor(Qt::white)));
+    if (title_has_external_data_connection(title))
+        badge(obs_icon("globe.svg", QColor(Qt::white)));
+    if (show_cache)
+        badge(obs_icon(live_cue_cache_icon_name(cache_status.state, cache_status.progress_percent),
+                       live_cue_cache_color(cache_status.state)));
+    if (playlist_active) {
+        const QRect rect(frame.right() - fxm::ui::kTitleTileBadge - 2,
+                         frame.bottom() - fxm::ui::kTitleTileBadge - 2,
+                         fxm::ui::kTitleTileBadge, fxm::ui::kTitleTileBadge);
+        fxm::ui::paint_title_tile_badge(painter, rect, QIcon());
+        paint_playlist_badge(painter, rect, false);
     }
-
-    painter.setPen(QPen(QColor(0, 0, 0, 90), 1));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawRect(full_rect.adjusted(0, 0, -1, -1));
-
-    const QPixmap type_pixmap = title_list_status_icon(title, has_exposed_text, has_scene_mask).pixmap(QSize(18, 18));
-    QRect badge_rect(5, 5, 24, 24);
-    if (!type_pixmap.isNull())
-        painter.drawPixmap(badge_rect.center() - QPoint(type_pixmap.width() / 2, type_pixmap.height() / 2), type_pixmap);
-
-    const QPixmap cache_pixmap = obs_icon(live_cue_cache_icon_name(cache_status.state, cache_status.progress_percent),
-                                          live_cue_cache_color(cache_status.state)).pixmap(QSize(18, 18));
-    QRect cache_badge_rect(thumb_size.width() - 29, 5, 24, 24);
-    if (show_cache && !cache_pixmap.isNull())
-        painter.drawPixmap(cache_badge_rect.center() - QPoint(cache_pixmap.width() / 2, cache_pixmap.height() / 2), cache_pixmap);
-    if (title_has_external_data_connection(title)) {
-        const QPixmap globe = obs_icon("globe.svg").pixmap(QSize(18, 18));
-        if (!globe.isNull())
-            painter.drawPixmap(7, thumb_size.height() - globe.height() - 7, globe);
-    }
-    if (playlist_active)
-        paint_playlist_badge(painter, QRect(thumb_size.width() - 29, thumb_size.height() - 29, 24, 24), false);
+    fxm::ui::paint_scene_windows_badge(painter, frame,
+                                       fxm::ui::title_scene_window_count(title));
     painter.end();
 
-    return QIcon(composed);
+    QIcon icon(composed);
+    /* A selected tile keeps its true colours. */
+    icon.addPixmap(composed, QIcon::Selected);
+    return icon;
 }
 
 class TitleIconViewDelegate : public QStyledItemDelegate {
@@ -594,7 +596,8 @@ public:
                 available_width = option.rect.width();
             return QSize(std::max(0, available_width), 44);
         }
-        return QSize(kTitleIconViewItemWidth, kTitleIconViewItemHeight);
+        return list_view ? list_view->gridSize()
+                         : QStyledItemDelegate::sizeHint(option, index);
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
@@ -616,14 +619,9 @@ public:
             const QSize thumb_size(64, 36);
             const QRect thumb_rect(row.left(), row.center().y() - thumb_size.height() / 2,
                                    thumb_size.width(), thumb_size.height());
-            paint_transparency_grid(*painter, thumb_rect, 6);
             const QPixmap thumb = index.data(kTitleListThumbnailRole).value<QPixmap>();
-            if (!thumb.isNull()) {
-                const QPixmap scaled = thumb.scaled(thumb_rect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
-                painter->drawPixmap(thumb_rect.center() - QPoint(scaled.width() / 2, scaled.height() / 2), scaled);
-            }
-            painter->setPen(QPen(QColor(0, 0, 0, 90), 1));
-            painter->drawRect(thumb_rect.adjusted(0, 0, -1, -1));
+            if (!thumb.isNull())
+                painter->drawPixmap(thumb_rect, thumb);
 
             const QRect text_rect(thumb_rect.right() + 10, row.top(),
                                   std::max(0, row.right() - thumb_rect.right() - 52), row.height());
@@ -662,42 +660,35 @@ public:
         QStyle *style = widget ? widget->style() : QApplication::style();
         style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter, widget);
 
-        const QRect item_rect = option.rect.adjusted(6, 6, -6, -6);
-        const int thumb_x = item_rect.x() + (item_rect.width() - kTitleIconViewThumbWidth) / 2;
-        const QRect thumb_rect(thumb_x, item_rect.y(), kTitleIconViewThumbWidth, kTitleIconViewThumbHeight);
-        QPixmap pixmap;
-        if (index.data(kTitleShowStatusIconRole).toBool()) {
-            const QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
-            pixmap = icon.pixmap(thumb_rect.size());
-        } else {
-            paint_transparency_grid(*painter, thumb_rect, 8);
-            const QPixmap thumbnail = index.data(kTitleListThumbnailRole).value<QPixmap>();
-            if (!thumbnail.isNull())
-                pixmap = thumbnail.scaled(thumb_rect.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        }
-        if (!pixmap.isNull())
-            painter->drawPixmap(thumb_rect.center() - QPoint(pixmap.width() / 2, pixmap.height() / 2), pixmap);
-        if (!index.data(kTitleShowStatusIconRole).toBool()) {
-            painter->setPen(QPen(QColor(0, 0, 0, 90), 1));
-            painter->drawRect(thumb_rect.adjusted(0, 0, -1, -1));
-        }
+        const QSize tile = list_view ? list_view->iconSize() : option.decorationSize;
+        const QRect thumb_rect(option.rect.x() + (option.rect.width() - tile.width()) / 2,
+                               option.rect.y() + 3, tile.width(), tile.height());
+        index.data(Qt::DecorationRole).value<QIcon>().paint(painter, thumb_rect);
+
+        const QRect frame = thumb_rect.adjusted(
+            fxm::ui::kThumbnailInset, fxm::ui::kThumbnailInset,
+            -fxm::ui::kThumbnailInset, -fxm::ui::kThumbnailInset);
         const auto cue_state = static_cast<TitleCueVisualState>(
             index.data(kTitleCueVisualStateRole).toInt());
         const QColor cue_color = title_cue_visual_color(cue_state);
+        /* The top corner the badges leave free. */
         if (cue_state == TitleCueVisualState::PendingChanges)
-            painter->drawPixmap(thumb_rect.right() - 21, thumb_rect.top() + 3,
+            painter->drawPixmap(index.data(kTitleSceneWindowsRole).toInt() > 0
+                    ? frame.left() + 4 : frame.right() - 21, frame.top() + 4,
                 obs_icon("cue.svg", cue_color).pixmap(18, 18));
         if (cue_color.isValid())
-            paint_cue_state_border(painter, thumb_rect.adjusted(1, 1, -1, -1), 4, cue_color);
+            paint_cue_state_border(painter, frame, fxm::ui::kThumbnailRadius, cue_color);
 
-        QRect text_rect(item_rect.x(), thumb_rect.bottom() + 6, item_rect.width(),
-                        option.fontMetrics.height() * kTitleIconViewTextLines + 4);
+        const int line = option.fontMetrics.height();
+        const QRect name_rect(option.rect.x() + 4, thumb_rect.bottom() + 5,
+                              option.rect.width() - 8, line);
         painter->setFont(option.font);
         painter->setPen(option.palette.color((option.state & QStyle::State_Selected)
                                                  ? QPalette::HighlightedText
                                                  : QPalette::Text));
-        const QString display = elide_to_two_lines(index.data(Qt::DisplayRole).toString(), option.fontMetrics, text_rect.width());
-        painter->drawText(text_rect, Qt::AlignHCenter | Qt::AlignTop, display);
+        painter->drawText(name_rect, Qt::AlignHCenter | Qt::AlignVCenter,
+            option.fontMetrics.elidedText(index.data(Qt::DisplayRole).toString(),
+                                          Qt::ElideRight, name_rect.width()));
     }
 
 private:

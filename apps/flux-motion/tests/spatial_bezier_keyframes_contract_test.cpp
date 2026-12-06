@@ -164,7 +164,7 @@ int main(int argc, char **argv)
                    "timeline spatial changes connect to model undo");
     ok &= contains(editor_connections, "on_title_modified()",
                    "model change snapshot path");
-    ok &= contains(editor_transform, "layer.position.evaluate(lt)",
+    ok &= contains(editor_transform, "evaluated_layer_position_3d(layer, lt)",
                    "editor transform uses common vector evaluator");
     ok &= contains(obs_compositor, "layer.position.evaluate(local_time)",
                    "OBS output uses common vector evaluator");

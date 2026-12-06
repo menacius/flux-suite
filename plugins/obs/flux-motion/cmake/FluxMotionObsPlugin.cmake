@@ -47,6 +47,7 @@ set(OBS_FXM_OBS_PLUGIN_SOURCE_MODULES
     "${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source/compatibility-text-rendering.inc"
     "${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source/gpu-effects-transitions.inc"
     "${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source/gpu-masks-groups-cache.inc"
+    "${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source/gpu-material-occlusion.inc"
     "${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source/gpu-presentation-readback.inc"
     "${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source/gpu-resources-primitives.inc"
     "${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source/gpu-session-lifecycle.inc"

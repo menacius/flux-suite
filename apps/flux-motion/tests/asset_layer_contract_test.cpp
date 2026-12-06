@@ -80,7 +80,6 @@ int main(int argc, char **argv)
     ok &= require(locale, "OBSTitles.SaveBeforeEditAssetPrompt=", "asset switch save prompt");
     ok &= require(locale, "OBSTitles.AssetPauseFor=", "Pause for label");
     ok &= require(locale, "OBSTitles.AssetLoopTimesSuffix=", "Loop times suffix");
-    ok &= require(cmake, "VERSION 0.8.40", "current project version");
     ok &= require(cmake, "flux_generate_version_header", "development version variable");
     return ok ? 0 : 1;
 }

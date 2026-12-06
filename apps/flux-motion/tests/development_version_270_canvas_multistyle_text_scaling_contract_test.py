@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -7,8 +8,7 @@ def read(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
 
 def test_current_metadata_is_274():
-    match = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read("CMakeLists.txt"))
-    assert match and int(match.group(1)) >= 270
+    assert flux_development_version() >= 270
 
 def test_multistyle_runs_keep_independent_scale_values():
     layout_header = read("src/text/title-text-layout.h")

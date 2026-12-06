@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,8 +20,8 @@ navigator = read("src/timeline/timeline-scroll-zoom-bar.h")
 layers = read("src/layers/layer-stack-widget.cpp")
 dock_lifecycle = read("src/editor/title-dock/dock-lifecycle.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 413
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 413
+assert flux_development_version() >= 413
+assert flux_development_version() >= 413
 
 assert "\n    zoom_layout->addStretch(1);" not in docks
 assert "zoom_layout->addWidget(timeline_scroll_zoom, 2);" in docks

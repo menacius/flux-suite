@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 root = Path(__file__).resolve().parents[1]
 read = lambda p: (root / p).read_text(encoding='utf-8')
@@ -21,8 +22,8 @@ readme = read('README.md')
 changelog = read('docs/CHANGELOG.md')
 manifest = read('tests/test-suite-manifest.json')
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert 'case 231:' in schema
 assert '"development_version": 243' in manifest

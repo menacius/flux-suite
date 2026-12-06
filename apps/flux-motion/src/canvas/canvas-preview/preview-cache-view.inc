@@ -1492,8 +1492,11 @@ void CanvasPreview::update_adaptive_playback_quality(
         (present_interval_ms <= 0.0 ||
          present_interval_ms <= frame_budget_ms * 1.10);
 
+    /* Extra overlay presents between two late frames look cheap. Decay instead
+     * of resetting so they cannot keep Auto at full quality forever. */
     adaptive_over_budget_frames_ = over_budget
-        ? adaptive_over_budget_frames_ + 1 : 0;
+        ? adaptive_over_budget_frames_ + 1
+        : std::max(0, adaptive_over_budget_frames_ - 1);
     adaptive_under_budget_frames_ = has_headroom
         ? adaptive_under_budget_frames_ + 1 : 0;
 

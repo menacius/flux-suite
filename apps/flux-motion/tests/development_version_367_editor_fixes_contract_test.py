@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,10 +32,8 @@ hierarchy = read("src/editor/title-editor-internal/hierarchy-model.inc")
 audio_meter = read("src/editor/title-editor/editor-audio-preview.inc")
 locale = read("data/locale/en-US.ini")
 
-cmake_version = int(re.search(
-    r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1))
-build_version = int(re.search(
-    r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1))
+cmake_version = flux_development_version()
+build_version = flux_development_version()
 assert cmake_version >= 367
 assert build_version >= 367
 

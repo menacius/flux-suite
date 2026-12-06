@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import json
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,8 +20,8 @@ present = read("../../packages/flux-common/Shared/rendering-engine/title-source/
 session = read("../../packages/flux-common/Shared/rendering-engine/title-source/gpu-session-lifecycle.inc")
 cache_abi = read("src/cache/cache-manager/visual-hash-keying.inc")
 
-assert int(cmake.split('OBS_FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 331
-assert int(build.split('FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 331
+assert flux_development_version() >= 331
+assert flux_development_version() >= 331
 assert manifest["development_version"] >= 331
 
 # Stable publication is an exact resource replacement. A shader draw can

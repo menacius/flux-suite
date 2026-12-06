@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -22,10 +23,7 @@ canvas = read("src/canvas/canvas-preview/keyboard-wheel-events.inc")
 source = read("../../packages/flux-common/Shared/rendering-engine/title-source/gpu-effects-transitions.inc")
 video = read("Core/title-video-runtime.cpp")
 
-development_match = re.search(
-    r'set\(OBS_FXM_DEVELOPMENT_VERSION "(\d+)"\)', cmake
-)
-assert development_match and int(development_match.group(1)) >= 409
+assert flux_development_version() >= 409
 
 # The standalone target owns libobs and the shared production compositor; the
 # old software session must not be part of this executable.

@@ -10,8 +10,8 @@ panels = read('src/editor/title-editor/panels-colors.inc')
 build = read('src/core/build-info.h')
 
 import re
-version = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build)
-assert version and int(version.group(1)) >= 310
+from support.flux_version import development_version as flux_development_version
+assert flux_development_version() >= 310
 assert 'set_editor_dock_visible(tools_dock_, visible);' in ui
 assert 'set_editor_dock_visible(graphic_props_dock_, visible);' in ui
 assert 'set_editor_dock_visible(effects_presets_dock_, visible);' in ui

@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,8 +18,8 @@ shape = read("src/editor/properties-panel/construction-gradient-image-signals.in
 image = read("src/editor/properties-panel/construction-transform-character.inc")
 color_popup = read("src/editor/properties-panel/construction-type-live-shape.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 351
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 351
+assert flux_development_version() >= 351
+assert flux_development_version() >= 351
 
 # Carets are visibly smaller without changing the shared diamond metric.
 assert "constexpr int kKeyframeButtonExtent = 18;" in modern

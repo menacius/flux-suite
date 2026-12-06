@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "../../plugins/obs/flux-motion/src/title-audio-runtime.cpp").read_text(encoding="utf-8")
@@ -17,8 +18,8 @@ assert "prctl(PR_SET_NAME" in source
 assert "#if defined(_WIN32)" in source
 assert "#elif defined(__APPLE__)" in source
 assert "#elif defined(__linux__)" in source
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert "case 182:" in schema
 assert "case 186:" in schema

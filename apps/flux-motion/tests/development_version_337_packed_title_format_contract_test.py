@@ -4,6 +4,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,8 +25,8 @@ editor = read("src/editor/title-editor/playback-cache-preferences.inc")
 locale = read("data/locale/en-US.ini")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 337
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 337
+assert flux_development_version() >= 337
+assert flux_development_version() >= 337
 assert manifest["development_version"] >= 337
 
 for path in ("Core/packed-title-format.cpp", "Core/packed-title-format.h"):

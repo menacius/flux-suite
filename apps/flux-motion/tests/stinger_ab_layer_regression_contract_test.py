@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 root = Path(__file__).resolve().parents[1]
 core = (root / "src/core/title-data.cpp").read_text(encoding="utf-8")
@@ -26,7 +27,7 @@ assert "Scene B starts below Scene A" in core
 assert "stinger_transition_input_has_legacy_point_opacity" in core
 assert "obsolete automatic point-cut opacity curves" in core
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 
 print("Stinger A/B visibility, surface, and timeline-duration regression contract passed")

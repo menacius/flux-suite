@@ -602,12 +602,14 @@ void TitleDock::update_title_list_cache_icon(const QString &title_id)
         if (!item || item->data(Qt::UserRole).toString() != title_id)
             continue;
         if (template_icon_view_) {
-            item->setIcon(title_icon_view_icon(*title, has_exposed_text, has_scene_mask, cache_status, title->playlist_active, CacheManager::instance().cacheEnabled()));
-            item->setSizeHint(QSize(kTitleIconViewItemWidth, kTitleIconViewItemHeight));
+            item->setIcon(title_icon_view_icon(*title, list_->iconSize(), list_->devicePixelRatioF(), cache_status, title->playlist_active, CacheManager::instance().cacheEnabled()));
+            item->setSizeHint(list_->gridSize());
         } else {
             item->setIcon(title_list_combined_status_icon(*title, has_exposed_text, has_scene_mask, cache_status, CacheManager::instance().cacheEnabled()));
         }
-        item->setData(kTitleListThumbnailRole, title_preview_pixmap(*title, QSize(96, 54)));
+        if (!template_icon_view_)
+            item->setData(kTitleListThumbnailRole, title_row_thumbnail(*title));
+        item->setData(kTitleSceneWindowsRole, fxm::ui::title_scene_window_count(*title));
         item->setData(kTitleShowStatusIconRole, true);
         item->setData(kTitlePlaylistActiveRole, title->playlist_active);
         const bool waiting_for_prerender = cache_waiting_title_id_ == title_id &&
@@ -982,6 +984,7 @@ void TitleDock::build_ui()
     auto *build_label = new QLabel(QStringLiteral(FXM_TITLEBAR_DISPLAY), container_);
     build_label->setObjectName(QStringLiteral("fxmCurrentBuildLabel"));
     build_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    build_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     const int build_label_spacing = obs_layout_spacing(container_);
     build_label->setContentsMargins(build_label_spacing, 0,
                                     build_label_spacing, 0);
@@ -1038,7 +1041,6 @@ void TitleDock::build_ui()
     template_toolbar->addWidget(btn_dup_);
     template_toolbar->addWidget(btn_del_);
     template_toolbar->addWidget(toolbar_spacer(template_toolbar));
-    template_toolbar->addWidget(btn_view_);
     template_toolbar->addWidget(btn_visibility_filter_);
     template_toolbar->addSeparator();
     template_toolbar->addWidget(btn_rename_);
@@ -1060,10 +1062,22 @@ void TitleDock::build_ui()
 
     template_lbl_ = new QLabel(current_scene_collection_titles_label(), titles_expanded_content_);
     set_bold_label(template_lbl_);
-    titles_header_layout_->addWidget(template_lbl_);
-    titles_header_layout_->addStretch();
+    /* Long names are clipped; they must not decide how narrow the dock can be. */
+    template_lbl_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    titles_header_layout_->addWidget(template_lbl_, 1);
     template_layout->addLayout(titles_header_layout_);
-    template_layout->addWidget(template_toolbar);
+
+    auto *search_row = new QHBoxLayout();
+    search_row->setContentsMargins(obs_layout_spacing(titles_expanded_content_), 0,
+                                   obs_layout_spacing(titles_expanded_content_), 0);
+    title_search_ = new QLineEdit(titles_expanded_content_);
+    title_search_->setClearButtonEnabled(true);
+    title_search_->setPlaceholderText(fxm_tr("OBSTitles.SearchTitles"));
+    search_row->addWidget(title_search_, 1);
+    search_row->addWidget(btn_view_);
+    template_layout->addLayout(search_row);
+    connect(title_search_, &QLineEdit::textChanged, this,
+            [this]() { apply_title_filter(); });
 
     auto *title_list = new TitleListWidget(titles_expanded_content_);
     title_list->delete_requested = [this]() { on_delete(); };
@@ -1096,6 +1110,16 @@ void TitleDock::build_ui()
         menu.exec(list_->viewport()->mapToGlobal(pos));
     });
     template_layout->addWidget(list_, 1);
+
+    title_tile_row_ = new QWidget(titles_expanded_content_);
+    auto *tile_row_layout = new QVBoxLayout(title_tile_row_);
+    tile_row_layout->setContentsMargins(0, 0, 0, 0);
+    title_tile_row_->setFixedWidth(140);
+    title_tile_slider_ = fxm::ui::add_thumbnail_size_row(
+        tile_row_layout, list_, QStringLiteral("obs_titles"),
+        [this](int) { refresh_title_tiles(); });
+    title_tile_slider_->setMinimumWidth(100);
+    fxm::ui::subscribe_canvas_background(this, [this]() { populate_list(); });
 
     titles_compact_rail_ = new QWidget(titles_section_);
     titles_compact_rail_->setObjectName(QStringLiteral("FxmTitlesCompactRail"));
@@ -1267,17 +1291,27 @@ void TitleDock::build_ui()
     auto *preview_section_label = new QLabel(
         fxm_tr("OBSTitles.CuePreviewReadOnly"), live_cue_preview_panel_);
     set_bold_label(preview_section_label);
-    preview_header->addWidget(preview_section_label);
+    /* Nothing in this panel may hold the dock wider than its other sections. */
+    preview_section_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    preview_header->addWidget(preview_section_label, 1);
     live_cue_preview_status_ = new QLabel(live_cue_preview_panel_);
+    live_cue_preview_status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     preview_header->addWidget(live_cue_preview_status_, 1);
+    preview_layout->addLayout(preview_header);
+    auto *preview_actions = new QHBoxLayout();
+    preview_actions->setContentsMargins(0, 0, 0, 0);
     btn_live_cue_cancel_preview_ = new QPushButton(
         fxm_tr("OBSTitles.CancelPreview"), live_cue_preview_panel_);
     btn_live_cue_take_ = new QPushButton(
         fxm_tr("OBSTitles.TakePreviewToProgram"), live_cue_preview_panel_);
     btn_live_cue_take_->setDefault(true);
-    preview_header->addWidget(btn_live_cue_cancel_preview_);
-    preview_header->addWidget(btn_live_cue_take_);
-    preview_layout->addLayout(preview_header);
+    for (QPushButton *button : {btn_live_cue_cancel_preview_, btn_live_cue_take_}) {
+        button->setMinimumWidth(40);
+        button->setToolTip(button->text());
+        button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        preview_actions->addWidget(button, 1);
+    }
+    preview_layout->addLayout(preview_actions);
 
     live_cue_preview_canvas_ = new CanvasPreview(live_cue_preview_panel_);
     live_cue_preview_canvas_->setObjectName(
@@ -1287,7 +1321,7 @@ void TitleDock::build_ui()
     live_cue_preview_canvas_->setAttribute(Qt::WA_NoMousePropagation, true);
     live_cue_preview_canvas_->setFocusPolicy(Qt::NoFocus);
     live_cue_preview_canvas_->setAcceptDrops(false);
-    live_cue_preview_canvas_->setMinimumHeight(225);
+    live_cue_preview_canvas_->setMinimumSize(120, 225);
     preview_layout->addWidget(live_cue_preview_canvas_, 1);
     live_cue_preview_panel_->hide();
 
@@ -1406,11 +1440,19 @@ void TitleDock::build_ui()
 
     /* ── status ── */
     status_lbl_ = new QLabel(fxm_tr("OBSTitles.NoTitleSelected"), container_);
-    status_lbl_->setAlignment(Qt::AlignCenter);
+    status_lbl_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    /* A long status is clipped instead of widening the dock. */
+    status_lbl_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     QFont sf = status_lbl_->font();
     sf.setPointSize(std::max(1, sf.pointSize() - 1));
     status_lbl_->setFont(sf);
-    template_layout->addWidget(status_lbl_);
+    auto *status_row = new QHBoxLayout();
+    status_row->setContentsMargins(obs_layout_spacing(titles_expanded_content_), 0,
+                                   obs_layout_spacing(titles_expanded_content_), 0);
+    status_row->setSpacing(obs_layout_spacing(titles_expanded_content_));
+    status_row->addWidget(status_lbl_, 1);
+    status_row->addWidget(title_tile_row_);
+    template_layout->addLayout(status_row);
     template_layout->addWidget(template_toolbar);
     update_template_view_mode();
 

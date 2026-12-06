@@ -2,6 +2,7 @@
 """Source contract for Development Version 216."""
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 ROOT = Path(__file__).resolve().parents[1]
 def read(path: str) -> str: return (ROOT / path).read_text(encoding="utf-8")
 cmake = read("CMakeLists.txt")
@@ -21,8 +22,8 @@ gpu_key = read("../../packages/flux-common/Shared/rendering-engine/title-source/
 doc = read("docs/EDITOR_WORKFLOW.md")
 changelog = read("docs/CHANGELOG.md")
 readme = read("README.md")
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert 'bool parent_bind_enabled = false' in model
 assert 'std::array<double, 16> parent_bind_matrix' in model

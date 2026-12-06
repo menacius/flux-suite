@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 root = Path(__file__).resolve().parents[1]
 
@@ -115,6 +116,6 @@ for key in (
 assert 'OBS_TEXT_INFO' in transition
 assert 'OBS_PROPERTIES_DEFER_UPDATE' in transition
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 print("Native FXM Stinger transition contract passed")

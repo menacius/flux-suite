@@ -117,8 +117,12 @@ void CanvasPreview::render_to_frame()
         const TitleCacheability cacheability = cache.titleCacheability(title_);
         const bool destination_composite =
             title_requires_destination_compositing(*title_);
+        /* While paused, moving layers are drawn live so artwork and motion-path
+         * overlays agree at any playhead position. Transport playback uses the
+         * prerender like every other animation; excluding it there left the
+         * cache unused for nearly every animated title. */
         const bool animated_position_requires_live_canvas =
-            std::any_of(title_->layers.begin(), title_->layers.end(),
+            !transport_playback_active_ && std::any_of(title_->layers.begin(), title_->layers.end(),
                 [](const std::shared_ptr<Layer> &candidate) {
                     if (!candidate || !candidate->visible)
                         return false;
@@ -162,10 +166,27 @@ void CanvasPreview::render_to_frame()
             const int cue_row = title_->current_cue_row;
             const bool has_active_cue = cue_row >= 0 &&
                 cue_row < static_cast<int>(title_->live_text_rows.size());
+            QString content_hash;
+            if (!has_active_cue && transport_playback_active_) {
+                if (playback_content_hash_.isEmpty() ||
+                    playback_content_hash_title_ != title_->id ||
+                    playback_content_hash_revision_ != gpu_model_revision_ ||
+                    !playback_content_hash_age_.isValid() ||
+                    playback_content_hash_age_.elapsed() > 250) {
+                    playback_content_hash_ = cache.contentHashForTitle(*title_);
+                    playback_content_hash_title_ = title_->id;
+                    playback_content_hash_revision_ = gpu_model_revision_;
+                    playback_content_hash_age_.start();
+                }
+                content_hash = playback_content_hash_;
+            } else {
+                playback_content_hash_.clear();
+            }
             gpu_cache_token = has_active_cue
                 ? cache.requestLiveCueFrameGpuToken(
                       title_, cue_row, playhead_, false)
-                : cache.requestFrameGpuToken(title_, playhead_, false);
+                : cache.requestFrameGpuToken(title_, playhead_, false,
+                                             content_hash);
             if (gpu_cache_token.isEmpty()) {
                 if (!prefetched_cache_frame_.isNull() &&
                     std::abs(prefetched_cache_time_ - playhead_) < 1e-9) {
@@ -176,7 +197,8 @@ void CanvasPreview::render_to_frame()
                         !playback.cached_frames_only);
                 } else {
                     cached = cache.requestFrame(title_, playhead_,
-                                                playback.cached_frames_only);
+                                                playback.cached_frames_only,
+                                                content_hash);
                 }
             }
             prefetched_cache_frame_ = QImage();
@@ -246,6 +268,8 @@ void CanvasPreview::render_to_frame()
                                : QStringLiteral("submit-final"))
                     : preserve_previous_cached_frame
                         ? QStringLiteral("hold-previous")
+                        : !gpu_cache_token.isEmpty()
+                            ? QStringLiteral("gpu-ram-rejected")
                         : cached.isNull() ? QStringLiteral("cache-miss")
                                           : QStringLiteral("cache-rejected");
                 FXM_LOG_INFO("CachePlayback", QStringLiteral(

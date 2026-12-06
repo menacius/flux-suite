@@ -102,6 +102,20 @@ void apply_gradient_payload(const QJsonObject &object,
     format.fill.gradient_focal_y = float(
         object.value(QStringLiteral("focalY"))
             .toDouble(format.fill.gradient_focal_y));
+    if (object.contains(QStringLiteral("stops"))) {
+        format.fill.gradient_stops.clear();
+        const QJsonArray stops = object.value(QStringLiteral("stops")).toArray();
+        for (const auto &entry : stops) {
+            const QJsonObject s = entry.toObject();
+            GradientStop stop;
+            stop.color = parse_argb(s, "color", 0xffffffffu);
+            stop.position = std::clamp(
+                float(s.value(QStringLiteral("position")).toDouble(0.5)), 0.0f, 1.0f);
+            stop.opacity = std::clamp(
+                float(s.value(QStringLiteral("opacity")).toDouble(1.0)), 0.0f, 1.0f);
+            format.fill.gradient_stops.push_back(stop);
+        }
+    }
     format.fill.color = format.fill.type == 1
         ? format.fill.gradient_start_color
         : parse_argb(object, "textColor", format.fill.color);

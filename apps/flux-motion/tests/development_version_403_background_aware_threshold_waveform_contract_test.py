@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -45,7 +46,7 @@ assert "layer->audio_muted, strip_waveform_foreground" in timeline
 assert "false, strip_waveform_foreground" in timeline
 assert "strip_waveform_foreground," in timeline
 
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 403
-assert int(re.search(r'set\(OBS_FXM_DEVELOPMENT_VERSION "(\d+)"\)', cmake).group(1)) >= 403
+assert flux_development_version() >= 403
+assert flux_development_version() >= 403
 
 print("Development Version 403 background-aware threshold/waveform contract: PASS")

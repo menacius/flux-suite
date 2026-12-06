@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -22,8 +23,8 @@ visual_hash = read("src/cache/cache-manager/visual-hash-keying.inc")
 readme = read("README.md")
 changelog = read("docs/CHANGELOG.md")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 397
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 397
+assert flux_development_version() >= 397
+assert flux_development_version() >= 397
 assert manifest["development_version"] >= 397
 assert "## Development Version 397 — continuous text shadows and Source Size floor" in changelog
 

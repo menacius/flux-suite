@@ -1,6 +1,7 @@
 import re
 from pathlib import Path
 import json
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -10,8 +11,8 @@ def read(path: str) -> str:
 
 
 def test_version_schema_manifest_and_cache_identity_are_298():
-    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read('CMakeLists.txt')).group(1)) >= 299
-    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read('src/core/build-info.h')).group(1)) >= 299
+    assert flux_development_version() >= 299
+    assert flux_development_version() >= 299
     assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', read(
         'Core/title-serialization-schema.h')).group(1)) >= 265
     manifest = json.loads(read('tests/test-suite-manifest.json'))

@@ -35,6 +35,21 @@ int motionBlurQualitySampleCount(int configuredSamples,
     return std::clamp(std::max(authored, adaptive), 2, sampleCap);
 }
 
+MotionBlurIntegrationPlan makeMotionBlurIntegrationPlan(int requestedSamples)
+{
+    MotionBlurIntegrationPlan plan;
+    int count = 16;
+    while (count < 64 && count < requestedSamples)
+        count *= 2;
+    plan.sampleCount = count;
+    for (int stride = 1; stride < count;) {
+        const int taps = std::min(4, count / stride);
+        plan.passes.push_back({taps, stride});
+        stride *= taps;
+    }
+    return plan;
+}
+
 MotionBlurSamplingPlan makeMotionBlurSamplingPlan(
     const MotionBlurSamplingRequest &request)
 {

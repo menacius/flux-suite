@@ -4,6 +4,7 @@
 import re
 from pathlib import Path
 import json
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,8 +23,8 @@ list_icons = read("src/editor/title-dock/import-export-helpers.inc")
 header = read("src/editor/title-dock.h")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 405
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 405
+assert flux_development_version() >= 405
+assert flux_development_version() >= 405
 assert manifest["development_version"] >= 405
 
 for native_mapping in (

@@ -33,26 +33,26 @@ int main(int argc, char **argv)
     ok &= require(model, "Group = 8", "persisted group layer type");
     ok &= require(model, "group_collapsed", "group collapse state");
     ok &= require(data, "j[\"group_collapsed\"]", "group collapse serialization");
-    ok &= require(data, "LayerType::Group", "group deserialization range");
+    ok &= require(data, "(LayerType)std::clamp(json_int(j, \"type\", 0), 0, (int)LayerType::Chart)", "group deserialization range");
 
     ok &= require(editor, "void TitleEditor::group_selected_layers()", "group command");
     ok &= require(editor, "void TitleEditor::ungroup_selected_layers()", "ungroup command");
     ok &= require(editor, "add_selected_layers_to_group", "add-to-group command");
     ok &= require(editor, "editor_top_level_selected_layers", "nested selection roots");
     ok &= require(editor, "group->group_collapsed = true", "new groups start collapsed");
-    ok &= require(editor, "layers_->set_selected_layer(group->id)", "new group remains selected");
+    ok &= require(editor, "synchronize_layer_selection({group->id})", "new group remains selected");
     ok &= require(editor, "editor_selection_with_group_descendants", "group copy/delete integrity");
 
     ok &= require(layers, "visible_layer_hierarchy_rows", "hierarchical layer rows");
     ok &= require(layers, "group_expansion_state_changed", "three-state group caret behavior");
     ok &= require(layers, "add_to_group_requested", "add-to-group UI");
     ok &= require(layers, "remove_from_group_requested", "remove-from-group UI");
-    ok &= require(layers, "Group's own keyframe properties",
+    ok &= require(layers, "if (!layer_keyframe_sections_expanded(*l)) continue;",
                   "groups expose ordinary animated property rows");
     ok &= require(layers, "has_group_ancestor(title_, *l, candidate->id)",
                   "matte menu rejects recursive group-container dependencies");
 
-    ok &= require(canvas, "layer.type == LayerType::Group", "dynamic group canvas bounds");
+    ok &= require(canvas, "if (layer_type_is_container(layer.type) && title_)", "dynamic group canvas bounds");
     ok &= require(canvas, "editor_outermost_group_ancestor", "canvas group drill-down helper");
     ok &= require(canvas, "editor_canvas_selection_target", "canvas selection follows group expansion state");
     ok &= require(canvas, "Direct Selection obeys the same hierarchy visibility contract",
@@ -64,7 +64,7 @@ int main(int argc, char **argv)
     ok &= require(canvas, "layer->locked || has_selected_parent(*layer)",
                   "group plus child selection transforms only hierarchy roots");
 
-    ok &= require(source, "if (layer.type == LayerType::Group)",
+    ok &= require(source, "layer_type_is_container(layer.type))",
                   "group has no empty compositor raster");
     ok &= require(source, "Children are composited through their group surface",
                   "group child compositor contract");

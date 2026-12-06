@@ -1,6 +1,7 @@
 import re
 from pathlib import Path
 import json
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,8 +17,8 @@ def block_between(source: str, start: str, end: str) -> str:
 
 
 def test_development_version_and_manifest_are_294_without_pixel_cache_bump():
-    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read("CMakeLists.txt")).group(1)) >= 299
-    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read("src/core/build-info.h")).group(1)) >= 299
+    assert flux_development_version() >= 299
+    assert flux_development_version() >= 299
     assert json.loads(read("tests/test-suite-manifest.json"))["development_version"] == 298
     # This delivery changes editor scheduling/lifecycle, not rendered pixels.
     assert '|gpu-text-pipeline=299' in read(
@@ -129,7 +130,7 @@ def test_hidden_meter_redundant_ui_and_disabled_log_work_are_suppressed():
 def test_test_suite_manifest_version_is_future_safe():
     runner = read("tools/run_automated_test_suite.py")
     assert "def current_development_version" in runner
-    assert "OBS_FXM_DEVELOPMENT_VERSION" in runner
+    assert "VERSION.txt" in runner
     assert '"development_version": development_version' in runner
     assert "Development Version 239 automated test-suite runner" not in runner
     assert 'data.get("development_version") != current' in runner

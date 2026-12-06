@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 root = Path(__file__).resolve().parents[1]
 
@@ -93,7 +94,7 @@ assert "title_gpu_render_session_draw_transition_inputs" in transition
 assert "point <= 1.0e-9" in model_cpp
 assert "OBSTitles.StingerSwitchMode=" in locale
 assert "OBSTitles.StingerTransitionInputProtected=" in locale
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 
 print("Stinger switch modes and manual Scene A/B contract passed")

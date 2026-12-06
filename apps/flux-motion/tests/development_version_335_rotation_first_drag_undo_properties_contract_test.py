@@ -4,6 +4,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,8 +21,8 @@ gizmo = read("src/canvas/canvas-preview/editor-3d-tools.inc")
 canvas_h = read("src/canvas/canvas-preview.h")
 history = read("src/editor/title-editor/layout-template-tools.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 335
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 335
+assert flux_development_version() >= 335
+assert flux_development_version() >= 335
 assert manifest["development_version"] >= 335
 
 # Edge-on rings must retain a projection-independent first drag. Dev336

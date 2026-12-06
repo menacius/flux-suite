@@ -3,6 +3,7 @@
  */
 
 #include "title-dock.h"
+#include "fxm-title-tile.h"
 #include "fxm-modern-controls.h"
 #include "obs-dock-style.h"
 #include "live-text-cue-field.h"

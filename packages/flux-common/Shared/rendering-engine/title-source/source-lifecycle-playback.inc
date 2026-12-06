@@ -511,6 +511,8 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
     destroy_target(session->depth_resolve_target);
     destroy_target(session->depth_snapshot_target);
     destroy_target(session->depth_motion_target);
+    for (gs_texrender_t *&integrate_target : session->motion_integrate_targets)
+        destroy_target(integrate_target);
     for (gs_texrender_t *&shadow_target : session->shadow_targets)
         destroy_target(shadow_target);
     if (session->close_point_text_shadow_grid)
@@ -600,6 +602,8 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
         gs_effect_destroy(session->lit_copy_effect);
     if (session->shadow_effect)
         gs_effect_destroy(session->shadow_effect);
+    if (session->motion_integrate_effect)
+        gs_effect_destroy(session->motion_integrate_effect);
     if (session->motion_composite_effect)
         gs_effect_destroy(session->motion_composite_effect);
     if (session->adjustment_mix_effect)
@@ -1623,9 +1627,10 @@ bool title_gpu_render_session_submit_gpu_cached_frame(
     TitleGpuRenderSession *session, const Title &title,
     const std::string &cache_key, uint64_t model_revision)
 {
+    /* A complete frame is the finished composite, so 3D titles use it too.
+     * Only a partial prefix is unsafe under camera-depth ordering. */
     if (!session || session->destroying.load() || cache_key.empty() ||
-        !title_gpu_frame_cache_contains(cache_key) ||
-        title_has_3d_compositing(title))
+        !title_gpu_frame_cache_contains(cache_key))
         return false;
 
     std::lock_guard<std::mutex> lock(session->mutex);
@@ -1660,7 +1665,8 @@ bool title_gpu_render_session_submit_gpu_cached_prefix(
     std::size_t first_dynamic_layer, uint64_t model_revision)
 {
     if (!session || session->destroying.load() || cache_key.empty() ||
-        !title_gpu_frame_cache_contains(cache_key))
+        !title_gpu_frame_cache_contains(cache_key) ||
+        title_has_3d_compositing(title))
         return false;
 
     struct PrefixSubmissionTransaction {

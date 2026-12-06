@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "development_version": 430,
+  "development_version": 496,
   "default_timeout_seconds": 90,
   "required_areas": [
     "editor_gui",

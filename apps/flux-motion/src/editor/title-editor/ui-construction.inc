@@ -369,6 +369,43 @@ QWidget *TitleEditor::create_styles_panel()
 
 
 
+    auto *object_styles = new obsfxm::StylePresetPanel(obsfxm::StylePresetKind::Object, tabs);
+    const auto styleable_layer = [this]() -> std::shared_ptr<Layer> {
+        if (!title_ || sel_layer_id_.empty()) return nullptr;
+        auto layer = title_->find_layer(sel_layer_id_);
+        if (!layer || !obsfxm::StylePresetLibrary::supportsObjectStyle(*layer))
+            return nullptr;
+        return layer;
+    };
+    object_styles->setCanCreatePresetCallback([styleable_layer]() {
+        return styleable_layer() != nullptr;
+    });
+    object_styles->setCreatePresetCallback(
+        [this, styleable_layer](const QString &name, const QString &category) {
+        const auto layer = styleable_layer();
+        if (!layer) return obsfxm::StylePreset();
+        return obsfxm::StylePresetLibrary::makeObjectPreset(
+            *layer, std::max(0.0, playhead_ - layer->in_time), name, category);
+    });
+    object_styles->setApplyPresetCallback(
+        [this, styleable_layer](const obsfxm::StylePreset &preset) {
+        const auto layer = styleable_layer();
+        if (!layer || layer->locked) return;
+        /* The style covers the whole layer; close the on-canvas text editor so
+         * it cannot write its older formatting back over it. */
+        if (canvas_ && active_text_edit_layer_id_ == layer->id)
+            canvas_->accept_text_edit();
+        if (!obsfxm::StylePresetLibrary::applyObjectPreset(preset, *layer)) return;
+        text_property_transaction_active_ = false;
+        text_property_transaction_layer_id_.clear();
+        force_next_title_visual_update();
+        on_title_modified(true);
+        update_layer_panels(layer, playhead_);
+        if (layers_) layers_->refresh();
+        if (timeline_) timeline_->update();
+        if (canvas_) canvas_->update();
+    });
+
     auto *assets = new obsfxm::AssetLibraryPanel(false, tabs, false);
     assets->setInsertCallback([this](const std::string &asset_id) {
         const QPointF point = canvas_ ? canvas_->view_center_canvas_point()
@@ -382,6 +419,7 @@ QWidget *TitleEditor::create_styles_panel()
     tabs->addTab(create_color_swatches_panel(), fxm_tr("OBSTitles.ColorSwatches"));
     tabs->addTab(gradient_styles, fxm_tr("OBSTitles.Gradients"));
     tabs->addTab(text_styles, fxm_tr("OBSTitles.TextStyles"));
+    tabs->addTab(object_styles, fxm_tr("OBSTitles.ObjectStyles"));
     tabs->addTab(assets, fxm_tr("OBSTitles.Assets"));
 
     return tabs;

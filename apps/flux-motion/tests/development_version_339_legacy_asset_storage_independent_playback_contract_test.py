@@ -4,6 +4,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,8 +30,8 @@ cache_policy = read("src/cache/title-cache-policy.h")
 cache_invalidation = read("src/cache/cache-manager/cache-policy-invalidation.inc")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 339
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 339
+assert flux_development_version() >= 339
+assert flux_development_version() >= 339
 assert manifest["development_version"] >= 339
 
 # Packed title/template import-export remains available, but reusable Asset

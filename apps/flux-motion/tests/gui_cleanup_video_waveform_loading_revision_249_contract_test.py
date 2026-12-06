@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,8 +24,7 @@ def main() -> None:
     gpu = read("../../packages/flux-common/Shared/rendering-engine/title-source/gpu-masks-groups-cache.inc")
     build = read("src/core/build-info.h")
 
-    if not any(v in build for v in [f'FXM_DEVELOPMENT_VERSION "{v}"' for v in range(249, 300)]):
-        raise AssertionError("missing revision bump for 249/250/251")
+    assert flux_development_version() >= 249
 
     assert_contains(props_h, "live_playback_box_", "live playback box compatibility member")
     assert_contains(popup, "Live Playback", "live playback transport setup")

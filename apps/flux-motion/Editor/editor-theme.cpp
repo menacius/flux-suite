@@ -188,13 +188,6 @@ QStatusBar::item { border: none; }
 QStatusBar QLabel { color: @muted; padding: 0 6px; }
 QToolTip { color: @bright; background: @raised; border: 1px solid @border_strong; padding: 4px 6px; }
 
-QFrame#FluxMotionProjectBrowser {
-    background: @window; border: 1px solid @border; border-radius: 4px;
-}
-QListWidget#FluxMotionProjectItems { background: transparent; border: none; padding: 3px; }
-QListWidget#FluxMotionProjectItems::item { min-height: 26px; padding: 2px 5px; border-radius: 4px; }
-QListWidget#FluxMotionProjectItems::item:hover { background: @hover; }
-QListWidget#FluxMotionProjectItems::item:selected { background: @selection; color: white; }
 QLabel#FluxMotionProjectEmpty { color: @muted; border: none; }
 QToolBar#FluxMotionDockToolbar { border-top: 1px solid @border; padding: 2px 3px; spacing: 1px; }
 QToolBar#FluxMotionDockToolbar QToolButton {

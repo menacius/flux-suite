@@ -10,8 +10,11 @@
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QListWidgetItem;
 class QToolButton;
 class QEvent;
+class QSlider;
+class QWidget;
 struct Title;
 
 namespace fxm::editor {
@@ -30,8 +33,10 @@ public:
     void setTitles(const std::vector<std::shared_ptr<Title>> &titles,
                    const std::string &active_title_id);
     void setActiveTitle(const std::string &title_id);
-    /* Cheap per-edit refresh of one row's type icon and tooltip. */
+    /* Cheap per-edit refresh of one item's type badge and tooltip. */
     void updateTitleType(const Title &title);
+    /* Reloads one item's artwork after its saved preview has changed. */
+    void updateTitlePreview(const Title &title);
 
     void setOpenHandler(IdHandler handler) { open_handler_ = std::move(handler); }
     void setCreateHandler(VoidHandler handler) { create_handler_ = std::move(handler); }
@@ -50,6 +55,11 @@ private:
     std::vector<std::string> selectedIds() const;
     std::vector<std::string> itemOrder() const;
     void updateActions();
+    QListWidgetItem *findItem(const std::string &title_id) const;
+    void setListView(bool list_view);
+    void applyViewMetrics();
+    void refreshThumbnails();
+    void refreshThumbnail(QListWidgetItem *item);
     void refreshIcons();
     void applyFilter(const QString &query);
     void showContextMenu(const QPoint &position);
@@ -57,6 +67,10 @@ private:
     QLineEdit *search_ = nullptr;
     QListWidget *list_ = nullptr;
     QLabel *empty_ = nullptr;
+    QToolButton *view_ = nullptr;
+    QWidget *size_row_ = nullptr;
+    QSlider *thumbnail_size_ = nullptr;
+    bool list_view_ = false;
     QToolButton *create_ = nullptr;
     QToolButton *duplicate_ = nullptr;
     QToolButton *rename_ = nullptr;

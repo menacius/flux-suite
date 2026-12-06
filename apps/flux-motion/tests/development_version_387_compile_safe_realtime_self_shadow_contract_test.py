@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,8 +20,8 @@ presentation = read("../../packages/flux-common/Shared/rendering-engine/title-so
 cache_abi = read("src/cache/cache-manager/visual-hash-keying.inc")
 
 
-cmake_dev = int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "([0-9]+)"', cmake).group(1))
-build_dev = int(re.search(r'FXM_DEVELOPMENT_VERSION "([0-9]+)"', build).group(1))
+cmake_dev = flux_development_version()
+build_dev = flux_development_version()
 assert cmake_dev >= 387
 assert build_dev >= 387
 assert manifest["development_version"] >= 387

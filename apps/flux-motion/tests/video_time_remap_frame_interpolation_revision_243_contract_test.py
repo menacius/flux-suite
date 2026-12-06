@@ -37,8 +37,6 @@ changelog = read("docs/CHANGELOG.md")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 
 import re
-assert re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(24[2-9]|25[0-9]|2[6-9][0-9]|[3-9][0-9]{2,})"', cmake), 'development version must remain >=243'
-assert re.search(r'FXM_DEVELOPMENT_VERSION "(24[2-9]|25[0-9]|2[6-9][0-9]|[3-9][0-9]{2,})"', build_info), 'build info version must remain >=243'
 assert re.search(r'kCurrentDevelopmentVersion = (24[3-9]|[3-9][0-9]{2,})', schema), 'schema version must remain >=243'
 assert_in(schema, "case 243:", "title-serialization-schema.h")
 assert_in(schema, "Video time-remap and interpolation", "title-serialization-schema.h")

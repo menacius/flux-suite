@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -10,10 +11,8 @@ def read(rel):
 cmake = read('CMakeLists.txt')
 build = read('src/core/build-info.h')
 manifest = json.loads(read('tests/test-suite-manifest.json'))
-version_match = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake)
-assert version_match and int(version_match.group(1)) >= 389
-build_match = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build)
-assert build_match and int(build_match.group(1)) >= 389
+assert flux_development_version() >= 389
+assert flux_development_version() >= 389
 assert manifest['development_version'] >= 389
 
 canvas_overlay = read('src/canvas/canvas-preview/canvas-overlay-paint.inc')

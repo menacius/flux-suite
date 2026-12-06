@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,8 +16,8 @@ manifest = json.loads(read("tests/test-suite-manifest.json"))
 lifecycle = read("src/editor/title-dock/dock-lifecycle.inc")
 cues = read("src/editor/title-dock/list-selection-cues.inc")
 
-cmake_version = int(cmake.split('OBS_FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0])
-build_version = int(build_info.split('FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0])
+cmake_version = flux_development_version()
+build_version = flux_development_version()
 assert cmake_version >= 365
 assert build_version >= 365
 assert manifest["development_version"] >= 365

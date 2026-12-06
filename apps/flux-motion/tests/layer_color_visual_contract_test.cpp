@@ -42,7 +42,7 @@ int main(int argc, char **argv)
                   "group timeline color preference row");
     ok &= require(canvas_cpp, "QColor outline_color = layer_color(layer, 0);",
                   "selection boxes use layer color");
-    ok &= require(canvas_cpp, "editing_text_layer ? Qt::SolidLine : Qt::DashLine",
+    ok &= require(canvas_cpp, "(editing_text_layer || projected_3d) ? Qt::SolidLine : Qt::DashLine",
                   "text editing box uses solid line");
     ok &= require(canvas_cpp, "QColor hover_color = layer_color(layer, 0);",
                   "hover boxes use layer color");

@@ -36,7 +36,7 @@ bool theme_icon(const std::string &source, const char *label)
 
 int main(int argc, char **argv)
 {
-    if (argc != 17) {
+    if (argc != 18) {
         std::cerr << "usage: editor_ui_revision_140_contract_test "
                      "<commands> <graph> <sidebar> <layers> <timeline> "
                      "<dist-h> <dist-v> <flip-h> <flip-v> <matte-alpha> "
@@ -48,6 +48,7 @@ int main(int argc, char **argv)
     const std::string commands = read_file(argv[1]);
     const std::string graph = read_file(argv[2]);
     const std::string sidebar = read_file(argv[3]);
+    const std::string hold_menu = read_file(argv[17]);
     const std::string layers = read_file(argv[4]);
     const std::string timeline = read_file(argv[5]);
     const std::string dist_h = read_file(argv[6]);
@@ -89,12 +90,12 @@ int main(int argc, char **argv)
     ok &= require(graph, "if (!graph_drag) return false;",
                   "non-graph release forwarding");
 
-    ok &= require(sidebar, "hold_timer_.setInterval(250)",
+    ok &= require(hold_menu, "hold_timer_.setInterval(250)",
                   "shared hold-menu delay");
-    ok &= require(sidebar, "QGuiApplication::screenAt(global_center)",
+    ok &= require(hold_menu, "QGuiApplication::screenAt(global_center)",
                   "screen-aware flyout side");
-    ok &= require(sidebar, "const int right_x", "right-side flyout placement");
-    ok &= require(sidebar, "const int left_x", "left-side flyout placement");
+    ok &= require(hold_menu, "const int right_x", "right-side flyout placement");
+    ok &= require(hold_menu, "const int left_x", "left-side flyout placement");
     ok &= absent(sidebar, "menu()->popup(mapToGlobal(QPoint(width() + 2, 0)))",
                  "fixed right-only flyout");
 

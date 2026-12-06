@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,14 +25,12 @@ def append_helper() -> str:
 
 
 def test_development_and_cache_versions_are_288_or_newer():
-    cmake = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read("CMakeLists.txt"))
-    build = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', read("src/core/build-info.h"))
     pipeline = re.search(r'\|gpu-text-pipeline=(\d+)', read(
         "../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc"))
     manifest = json.loads(read("tests/test-suite-manifest.json"))[
         "development_version"]
-    assert cmake and int(cmake.group(1)) >= 288
-    assert build and int(build.group(1)) >= 288
+    assert flux_development_version() >= 288
+    assert flux_development_version() >= 288
     assert pipeline and int(pipeline.group(1)) >= 288
     assert manifest >= 288
 

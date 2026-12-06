@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -13,8 +14,8 @@ internal = read("src/editor/title-editor-internal/widget-property-helpers.inc")
 ui = read("src/editor/title-editor/ui-construction.inc")
 panels = read("src/editor/title-editor/panels-colors.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 311
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 311
+assert flux_development_version() >= 311
+assert flux_development_version() >= 311
 assert 'constexpr int kEditorLayoutVersion = 7;' in internal
 assert 'void set_editor_dock_visible(QDockWidget *dock, bool visible);' in header
 for dock in (

@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,10 +23,8 @@ docks = read("src/editor/title-editor/commands-docks.inc")
 theme = read("Editor/editor-theme.cpp")
 dock_lifecycle = read("src/editor/title-dock/dock-lifecycle.inc")
 
-cmake_version = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake)
-build_version = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build)
-assert cmake_version and int(cmake_version.group(1)) >= 412
-assert build_version and int(build_version.group(1)) >= 412
+assert flux_development_version() >= 412
+assert flux_development_version() >= 412
 
 assert "pollSessionLevelsIfNeeded();" in meter
 assert "session_->audio_levels(&left, &right, &source_update_ns)" in meter

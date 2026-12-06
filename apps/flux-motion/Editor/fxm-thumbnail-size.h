@@ -38,6 +38,19 @@ inline QSize apply_thumbnail_metrics(QListWidget *list, int extent)
     return cell;
 }
 
+/* The zoom slider looks the same under the editor theme and inside OBS. */
+inline void style_zoom_slider(QSlider *slider)
+{
+    slider->setStyleSheet(QStringLiteral(
+        "QSlider{background:transparent;}"
+        "QSlider::groove:horizontal{height:3px;border:none;border-radius:1px;background:#46464e;}"
+        "QSlider::sub-page:horizontal{height:3px;border-radius:1px;background:#7838f5;}"
+        "QSlider::add-page:horizontal{height:3px;border-radius:1px;background:#46464e;}"
+        "QSlider::handle:horizontal{width:11px;height:11px;margin:-4px 0;border:none;"
+        "border-radius:5px;background:#f2f2f5;}"));
+    slider->setMinimumHeight(16);
+}
+
 class ThumbnailWheelZoom final : public QObject {
 public:
     explicit ThumbnailWheelZoom(QSlider *slider) : QObject(slider), slider_(slider) {}
@@ -89,6 +102,7 @@ inline QSlider *add_thumbnail_size_row(QBoxLayout *layout, QListWidget *list,
     slider->setToolTip(QStringLiteral("Thumbnail size (Ctrl + mouse wheel over the list)"));
     slider->setAccessibleName(QStringLiteral("Thumbnail size"));
     slider->setMaximumWidth(160);
+    style_zoom_slider(slider);
     row->addStretch(1);
     row->addWidget(make_icon("zoom-out.svg"));
     row->addWidget(slider, 1);

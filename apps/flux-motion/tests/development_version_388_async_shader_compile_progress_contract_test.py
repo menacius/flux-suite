@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 root = Path(__file__).resolve().parents[1]
 read = lambda rel: (root / rel).read_text(encoding='utf-8')
@@ -19,8 +20,8 @@ registry_h = read('src/rendering/title-effect-registry.h')
 registry_cpp = read('src/rendering/title-effect-registry.cpp')
 cache_abi = read('src/cache/cache-manager/visual-hash-keying.inc')
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION \"(\d+)\"', cmake).group(1)) >= 388
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION \"(\d+)\"', build).group(1)) >= 388
+assert flux_development_version() >= 388
+assert flux_development_version() >= 388
 
 for token in [
     'ShaderCompileJob',

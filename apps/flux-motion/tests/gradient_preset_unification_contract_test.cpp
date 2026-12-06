@@ -43,7 +43,7 @@ int main(int argc, char **argv)
     ok &= require_contains(style_h, "gradientPresetToFill", "shared payload-to-fill conversion");
     ok &= require_contains(style_h, "static void subscribe", "cross-surface preset synchronization");
     ok &= require_contains(style_cpp, "style-presets/styles.json", "single persistent preset store");
-    ok &= require_contains(style_cpp, "drawCheckerboard", "transparent gradient swatch preview");
+    ok &= require_contains(style_cpp, "fxm::ui::paint_canvas_background(", "transparent gradient swatch preview");
     ok &= require_contains(style_cpp, "notifyChanged", "live preset library notifications");
     ok &= require_contains(style_cpp, "QGradientStops", "multi-stop swatch preview");
     ok &= require_contains(construction, "ResponsiveSwatchGrid(preset_box, 28, 4)", "color-swatch-style gradient layout");

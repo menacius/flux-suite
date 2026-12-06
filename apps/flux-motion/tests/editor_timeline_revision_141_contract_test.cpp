@@ -77,10 +77,10 @@ int main(int argc, char **argv)
                   "std::min(in_distance, out_distance) <= kLayerTrimHitWidth",
                   "outer strip edges take interaction priority");
     ok &= require(timeline,
-                  "p.fillRect(x0, y + 3, kLayerTrimHandleVisualWidth",
+                  "p.fillRect(x0 + inset, grip_y, 2, grip_h, grip)",
                   "left visual strip handle uses shared width");
     ok &= require(timeline,
-                  "p.fillRect(x1 - kLayerTrimHandleVisualWidth",
+                  "p.fillRect(x1 - inset - 2, grip_y, 2, grip_h, grip)",
                   "right visual strip handle uses shared width");
 
     ok &= require(timeline,
@@ -113,12 +113,12 @@ int main(int argc, char **argv)
     ok &= absent(timeline, "QRect timecode_rect(playhead_x + 8, 2, 96, 18)",
                  "narrow timecode-only dirty region");
 
-    ok &= require(layers, "add_header_icon(\"visibility-normal.svg\"",
-                  "visibility header uses supplied glyph");
+    ok &= require(layers, "add_header(\"\", kLayerVisibilityWidth)",
+                  "quiet visibility switch column");
     ok &= require(layers,
                   "make_toggle(\"visibility-normal.svg\", \"no-visibility.svg\"",
                   "normal and hidden states use supplied glyphs");
-    ok &= require(layers, "obs_icon(\"visibility-matte.svg\")",
+    ok &= require(layers, "set_layer_row_button_icon(vis, \"visibility-matte.svg\")",
                   "matte-only state uses supplied glyph");
     ok &= require(layers,
                   "make_toggle(\"layer-lock.svg\", \"layer-unlock.svg\"",

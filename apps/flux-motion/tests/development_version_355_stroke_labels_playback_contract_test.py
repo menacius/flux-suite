@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,8 +27,8 @@ refresh = read("src/editor/properties-panel/selection-refresh.inc")
 transport = read("src/editor/title-editor/signal-handlers.inc")
 transport_actions = read("src/editor/title-editor/layout-template-tools.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 355
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 355
+assert flux_development_version() >= 355
+assert flux_development_version() >= 355
 
 # Appearance keeps Fill first, places Emissive immediately after it, and gives
 # Stroke the same real keyframe control/navigation/context-menu behavior.

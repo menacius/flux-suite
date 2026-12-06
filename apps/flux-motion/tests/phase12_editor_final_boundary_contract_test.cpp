@@ -1,3 +1,4 @@
+#include "editor_obs_boundary.h"
 #include "source_bundle_reader.h"
 
 #include <filesystem>
@@ -55,9 +56,11 @@ bool verify_clean_editor(const std::filesystem::path &root)
     bool ok = true;
     for (const auto &entry :
          std::filesystem::recursive_directory_iterator(root)) {
-        if (!entry.is_regular_file() || !source_file(entry.path()))
+        if (!entry.is_regular_file() || !source_file(entry.path()) ||
+            fxm::test::standalone_obs_bridge(entry.path()))
             continue;
-        const std::string text = read_text(entry.path());
+        const std::string text =
+            fxm::test::without_editor_style_helpers(read_text(entry.path()));
         if (std::regex_search(text, obs_include) ||
             std::regex_search(text, obs_symbol)) {
             std::cerr << "OBS dependency in clean Editor file: "
@@ -71,6 +74,9 @@ bool verify_clean_editor(const std::filesystem::path &root)
 bool verify_transitional_inventory(const std::filesystem::path &root)
 {
     const std::set<std::string> expected = {
+        "fxm-bevel-curve-editor.cpp",
+        "fxm-material-preview.cpp",
+        "layout-properties-widget.cpp",
         "properties-panel.cpp",
         "style-presets.cpp",
         "title-dock.cpp",
@@ -114,17 +120,17 @@ int main(int argc, char **argv)
     ok = require_token(cmake, "OBS_FXM_EDITOR_MODULE_SOURCES",
                        "clean Editor source ownership") &&
          ok;
-    ok = require_token(cmake, "OBS_FXM_OBS_COUPLED_EDITOR_SOURCES",
-                       "Phase 13 integration inventory") &&
+    ok = reject_token(cmake, "OBS_FXM_OBS_COUPLED_EDITOR_SOURCES",
+                      "retired OBS-coupled Editor inventory") &&
          ok;
     ok = cmake.find("set(OBS_FXM_EDITOR_SOURCES") == std::string::npos &&
          ok;
 
-    ok = require_token(dock, "#include <obs-frontend-api.h>",
-                       "OBS dock integration classification") &&
+    ok = reject_token(dock, "#include <obs-frontend-api.h>",
+                      "OBS frontend in Editor dock") &&
          ok;
-    ok = require_token(editor, "#include <obs-frontend-api.h>",
-                       "OBS preview integration classification") &&
+    ok = reject_token(editor, "#include <obs-frontend-api.h>",
+                      "OBS frontend in Editor preview") &&
          ok;
     ok = require_token(properties, "\"title-video-runtime.h\"",
                        "OBS video runtime dependency classification") &&

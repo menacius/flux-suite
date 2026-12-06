@@ -104,9 +104,8 @@ for key in [
 build_info = read("src/core/build-info.h")
 cmake = read("CMakeLists.txt")
 import re
-build_match = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build_info)
-cmake_match = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake)
-assert build_match and int(build_match.group(1)) >= 400
-assert cmake_match and int(cmake_match.group(1)) >= 400
+from support.flux_version import development_version as flux_development_version
+assert flux_development_version() >= 400
+assert flux_development_version() >= 400
 
 print("Development Version 400 layer-type icon/color contract: PASS")

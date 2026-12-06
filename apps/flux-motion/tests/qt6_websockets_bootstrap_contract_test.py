@@ -1,10 +1,10 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 root = Path(__file__).resolve().parents[1]
 cmake = (root / 'CMakeLists.txt').read_text(encoding='utf-8')
 bootstrap = (root / 'cmake' / 'BootstrapQtWebSockets.cmake').read_text(encoding='utf-8')
-version = re.search(r'set\(OBS_FXM_DEVELOPMENT_VERSION \"(\d+)\"\)', cmake)
-assert version and int(version.group(1)) >= 110
+assert flux_development_version() >= 110
 assert 'include(ExternalProject)' in bootstrap
 assert 'ExternalProject_Add(obs_fxm_qtwebsockets_external' in bootstrap
 assert 'FetchContent_MakeAvailable' not in bootstrap

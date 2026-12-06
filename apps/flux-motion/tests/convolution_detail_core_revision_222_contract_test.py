@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 root=Path(__file__).resolve().parents[1]
 def text(p): return (root/p).read_text(encoding="utf-8")
 build=text("src/core/build-info.h")
@@ -11,7 +12,7 @@ loader=text("src/core/title-data.cpp")
 shader=text("data/effect-transitions/shaders/detail/detail.effect")
 noise=text("data/effect-transitions/shaders/noise/noise.effect")
 registry=text("src/rendering/title-effect-registry.cpp")
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert flux_development_version() >= 243
 for name in ("Sharpen","UnsharpMask","HighPass","Clarity","BilateralSharpen"):
     assert f"LayerEffectType::{name}" in runtime
     assert name in enum

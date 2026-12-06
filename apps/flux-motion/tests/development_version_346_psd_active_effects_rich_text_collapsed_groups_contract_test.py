@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -14,8 +15,8 @@ manifest = json.loads(
     (ROOT / "tests/test-suite-manifest.json").read_text(encoding="utf-8")
 )
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 346
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 346
+assert flux_development_version() >= 346
+assert flux_development_version() >= 346
 assert manifest["development_version"] >= 346
 
 # Modern lfx2/lmfx, legacy lrFX and the final FXM stack all reject disabled FX.

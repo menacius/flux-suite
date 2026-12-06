@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,9 +31,8 @@ def main() -> None:
     shader = read("../../packages/flux-common/Shared/rendering-engine/title-source/gpu-effects-transitions.inc")
     readme = read("README.md")
 
-    if not any(v in build for v in [f'FXM_DEVELOPMENT_VERSION "{v}"' for v in range(250, 300)]):
-        raise AssertionError("missing build development version 250/251")
-    if not int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 250:
+    assert flux_development_version() >= 250
+    if not flux_development_version() >= 250:
         raise AssertionError("missing cmake development version >=250")
 
     require(live, 'QGroupBox(QStringLiteral("Live Properties")', "single live properties panel")

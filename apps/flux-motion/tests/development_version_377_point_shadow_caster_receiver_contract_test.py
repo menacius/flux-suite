@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,8 +20,8 @@ presentation = read("../../packages/flux-common/Shared/rendering-engine/title-so
 shader = read("../../packages/flux-common/Shared/rendering-engine/title-source/gpu-effects-transitions.inc")
 cache_abi = read("src/cache/cache-manager/visual-hash-keying.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 377
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 377
+assert flux_development_version() >= 377
+assert flux_development_version() >= 377
 assert manifest["development_version"] >= 377
 contract = "tests/development_version_377_point_shadow_caster_receiver_contract_test.py"
 assert contract in manifest["areas"]["editor_gui"]["python"]

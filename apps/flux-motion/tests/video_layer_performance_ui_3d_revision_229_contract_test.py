@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,8 +42,8 @@ def test_3d_preview_and_bounds_invalidation_are_not_transform_only():
 
 
 def test_version_229_manifest():
-    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read('CMakeLists.txt')).group(1)) >= 243
-    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read('src/core/build-info.h')).group(1)) >= 243
+    assert flux_development_version() >= 243
+    assert flux_development_version() >= 243
     manifest = read('tests/test-suite-manifest.json')
     assert '"development_version": 243' in manifest
     assert 'video_layer_performance_ui_3d_revision_229_contract_test.py' in manifest

@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -9,10 +10,8 @@ def read(path: str) -> str:
 
 
 def test_version_is_at_least_283_and_cache_revision_is_283():
-    cmake_match = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read('CMakeLists.txt'))
-    build_match = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', read('src/core/build-info.h'))
-    assert cmake_match and int(cmake_match.group(1)) >= 283
-    assert build_match and int(build_match.group(1)) >= 283
+    assert flux_development_version() >= 283
+    assert flux_development_version() >= 283
     pipeline_match = re.search(r'\|gpu-text-pipeline=(\d+)', read('../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc'))
     assert pipeline_match and int(pipeline_match.group(1)) >= 283
 

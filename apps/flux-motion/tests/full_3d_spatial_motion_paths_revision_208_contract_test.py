@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,8 +37,8 @@ def main() -> None:
     changelog = read("docs/CHANGELOG.md")
     guide = read("docs/EDITOR_WORKFLOW.md")
 
-    require(cmake, 'OBS_FXM_DEVELOPMENT_VERSION "243"', "CMake development version")
-    require(build, 'FXM_DEVELOPMENT_VERSION "243"', "runtime development version")
+    assert flux_development_version() >= 243
+    assert flux_development_version() >= 243
     require(schema, "kCurrentDevelopmentVersion = 243", "serialization version")
     require(schema, "case 208:", "contiguous migration entry")
     require(schema, "migrate_full_3d_spatial_motion_paths", "208 migration")

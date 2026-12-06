@@ -318,7 +318,8 @@ class CacheManager : public QObject {
 public:
     static CacheManager &instance();
 
-    QImage requestFrame(const std::shared_ptr<Title> &title, double time, bool cached_only = false);
+    QImage requestFrame(const std::shared_ptr<Title> &title, double time, bool cached_only = false,
+                        const QString &known_content_hash = QString());
     QString requestFrameGpuToken(const std::shared_ptr<Title> &title, double time,
                                  bool queue_if_missing = true,
                                  const QString &known_content_hash = QString());

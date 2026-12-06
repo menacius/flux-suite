@@ -1870,8 +1870,8 @@ static int gpu_depth_motion_sample_count(
                                             session, true, true)));
     if (session->editor_draft)
         cap = std::min(cap, 6);
-    return motion_blur_quality_sample_count(
-        plan.motion.effect_samples, travel, 0.5, std::max(2, cap));
+    return gpu_motion_sampling_count(
+        session, plan.motion.effect_samples, travel, 0.5, std::max(2, cap));
 }
 
 static bool gpu_extrusion_changes_during_shutter(

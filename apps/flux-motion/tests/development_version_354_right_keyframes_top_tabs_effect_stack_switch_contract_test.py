@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,8 +17,8 @@ window = read("src/editor/title-editor/window-session.inc")
 effects_h = read("src/effects/effects-panel.h")
 effects_cpp = read("src/effects/effects-panel.cpp")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 354
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 354
+assert flux_development_version() >= 354
+assert flux_development_version() >= 354
 
 # Transform and Orientation finish at the fixed keyframe-controls column. No
 # empty elastic column remains after the controls to make them look centered.

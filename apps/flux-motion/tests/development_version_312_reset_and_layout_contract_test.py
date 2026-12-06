@@ -1,13 +1,14 @@
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 root = Path(__file__).resolve().parents[1]
 cmake=(root/'CMakeLists.txt').read_text(encoding="utf-8")
 build=(root/'src/core/build-info.h').read_text(encoding="utf-8")
 helpers=(root/'src/editor/title-editor-internal/widget-property-helpers.inc').read_text(encoding="utf-8")
 layout=(root/'src/editor/title-editor/panels-colors.inc').read_text(encoding="utf-8")
 props=(root/'../../packages/flux-common/Shared/rendering-engine/title-source/source-registration.inc').read_text(encoding="utf-8")
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 312
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 312
+assert flux_development_version() >= 312
+assert flux_development_version() >= 312
 assert 'kEditorLayoutVersion = 8' in helpers
 assert 'splitDockWidget(tools_dock_, editor_audio_dock_, Qt::Horizontal)' in layout
 assert 'splitDockWidget(editor_audio_dock_, utility_anchor, Qt::Horizontal)' in layout

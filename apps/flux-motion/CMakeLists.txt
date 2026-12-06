@@ -1593,7 +1593,7 @@ if(OBS_FXM_BUILD_TESTS)
       ${OBS_FXM_OBS_PLUGIN_DIR}/title-audio-runtime.cpp
       ${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source.h
       ${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source.cpp
-      ${OBS_FXM_OBS_PLUGIN_DIR}/title-source
+      ${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source
       ${CMAKE_CURRENT_SOURCE_DIR}/Core/title-video-runtime.h
       ${CMAKE_CURRENT_SOURCE_DIR}/Core/title-video-runtime.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/Core/audio-output-scheduler.h
@@ -1601,7 +1601,8 @@ if(OBS_FXM_BUILD_TESTS)
       ${OBS_FXM_OBS_PLUGIN_DIR}/obs-editor-host.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
       ${CMAKE_CURRENT_SOURCE_DIR}/src/editor
-      ${CMAKE_CURRENT_SOURCE_DIR}/src/obs)
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/obs
+      ${OBS_FXM_OBS_PLUGIN_ROOT}/cmake/FluxMotionObsPlugin.cmake)
 
   add_executable(editor_theme_boundary_contract_test
       tests/editor_theme_boundary_contract_test.cpp)
@@ -1917,7 +1918,8 @@ if(OBS_FXM_BUILD_TESTS)
       ${CMAKE_CURRENT_SOURCE_DIR}/data/icons/matte-inverted.svg
       ${CMAKE_CURRENT_SOURCE_DIR}/data/icons/matte-luma.svg
       ${CMAKE_CURRENT_SOURCE_DIR}/data/icons/matte-normal.svg
-      ${CMAKE_CURRENT_SOURCE_DIR}/src/core/build-info.h)
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/core/build-info.h
+      ${CMAKE_CURRENT_SOURCE_DIR}/Editor/hold-menu-tool-button.cpp)
 
   add_executable(editor_timeline_revision_141_contract_test
       tests/editor_timeline_revision_141_contract_test.cpp)
@@ -2407,7 +2409,7 @@ if(OBS_FXM_BUILD_TESTS)
   endif()
   add_executable(scene_mask_dock_ui_test tests/scene_mask_dock_ui_test.cpp)
   target_include_directories(scene_mask_dock_ui_test PRIVATE ${OBS_FXM_OBS_PLUGIN_DIR} Editor)
-  target_link_libraries(scene_mask_dock_ui_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
+  target_link_libraries(scene_mask_dock_ui_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Svg)
   add_test(NAME scene_mask_dock_ui_test COMMAND scene_mask_dock_ui_test)
   set_tests_properties(scene_mask_dock_ui_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal")
   if(WIN32)

@@ -982,6 +982,8 @@ bool TitleEditor::persist_title_changes(bool update_preview_screenshot, bool sho
         stored->preview_screenshot_png_base64 = title_->preview_screenshot_png_base64;
     }
     TitleDataStore::instance().notify_change();
+    if (update_preview_screenshot && project_panel_)
+        project_panel_->updateTitlePreview(*title_);
     TitleDataStore::instance().save_async();
     emit title_saved(stored->id);
     set_dirty(false);

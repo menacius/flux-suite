@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -12,11 +13,9 @@ def test_version_and_gpu_raster_cache_revision_are_285_or_newer():
     cmake = read("CMakeLists.txt")
     build = read("src/core/build-info.h")
     lifecycle = read("../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc")
-    cmake_version = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake)
-    build_version = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build)
     pipeline_version = re.search(r'\|gpu-text-pipeline=(\d+)', lifecycle)
-    assert cmake_version and int(cmake_version.group(1)) >= 285
-    assert build_version and int(build_version.group(1)) >= 285
+    assert flux_development_version() >= 285
+    assert flux_development_version() >= 285
     assert pipeline_version and int(pipeline_version.group(1)) >= 285
 
 

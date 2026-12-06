@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 import sys
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
 
@@ -30,8 +31,8 @@ readme = text("README.md")
 changelog = text("docs/CHANGELOG.md")
 guide = text("docs/EFFECTS_AND_EXTENSIONS.md")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert "case 204:" in schema
 

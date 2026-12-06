@@ -197,6 +197,8 @@ public:
     void set_gradient_tool_active();
     void set_gradient_editor_active(bool active);
     void begin_text_edit_for_layer(const std::string &layer_id);
+    /* Keeps the typed text and closes the on-canvas editor. */
+    void accept_text_edit() { commit_text_edit(true); }
     void apply_active_text_char_format(const std::string &layer_id, const RichTextCharFormat &format, uint32_t mask);
     QPointF view_center_canvas_point() const;
     void set_extension_canvas_handles(const QJsonArray &handles);
@@ -728,6 +730,13 @@ private:
     bool interactive_settle_pending_ = false;
     bool force_live_full_quality_render_ = false;
     double frame_image_preview_scale_ = 1.0;
+    /* Hashing the whole title on every transport tick would cost as much CPU
+     * as the prerender saves. Reused only during playback, for one model
+     * revision and for at most a quarter second. */
+    QString playback_content_hash_;
+    std::string playback_content_hash_title_;
+    uint64_t playback_content_hash_revision_ = 0;
+    QElapsedTimer playback_content_hash_age_;
     int last_full_quality_render_cost_ms_ = 0;
     int last_adaptive_render_cost_ms_ = 0;
     int last_render_cost_ms_ = 0;

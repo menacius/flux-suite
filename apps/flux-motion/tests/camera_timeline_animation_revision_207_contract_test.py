@@ -2,6 +2,7 @@
 """Source contract for the compatibility-first Development Version 207 rebuild."""
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,8 +38,8 @@ changelog = read("docs/CHANGELOG.md")
 three_d = read("docs/EDITOR_WORKFLOW.md")
 
 # Version and migration continuity.
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert "case 207:" in schema and "migrate_camera_timeline_animation" in schema
 

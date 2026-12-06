@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 root = Path(__file__).resolve().parents[1]
 cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -7,10 +8,8 @@ build = (root / "src/core/build-info.h").read_text(encoding="utf-8")
 preferences = (root / "src/editor/title-editor/signal-handlers.inc").read_text(encoding="utf-8")
 source_properties = (root / "../../packages/flux-common/Shared/rendering-engine/title-source/source-registration.inc").read_text(encoding="utf-8")
 
-cmake_version = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake)
-build_version = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build)
-assert cmake_version and int(cmake_version.group(1)) >= 329
-assert build_version and int(build_version.group(1)) >= 329
+assert flux_development_version() >= 329
+assert flux_development_version() >= 329
 
 # The user-facing reset exists only in Preferences > Advanced, never in the
 # OBS source property list.

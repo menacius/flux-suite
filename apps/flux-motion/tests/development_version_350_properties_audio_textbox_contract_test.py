@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,8 +22,8 @@ serialization = read("src/core/title-data.cpp")
 text_controls = read("src/editor/properties-panel/construction-transform-character.inc")
 canvas_resize = read("src/canvas/canvas-preview/pointer-events.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 350
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 350
+assert flux_development_version() >= 350
+assert flux_development_version() >= 350
 
 # Shared diamonds/carets are compact, borderless, and the field is inserted
 # before its navigation group so the complete control sits on the right.

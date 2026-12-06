@@ -1,15 +1,14 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "src/editor/properties-panel/color-gradient-editing.inc").read_text(encoding="utf-8")
 cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 build = (ROOT / "src/core/build-info.h").read_text(encoding="utf-8")
 
-cmake_version = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake)
-build_version = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build)
-assert cmake_version and int(cmake_version.group(1)) >= 284
-assert build_version and int(build_version.group(1)) >= 284
+assert flux_development_version() >= 284
+assert flux_development_version() >= 284
 
 match = re.search(
     r'connect\(stroke_options_trigger.*?this, \[([^\]]+)\]\(\) \{',
