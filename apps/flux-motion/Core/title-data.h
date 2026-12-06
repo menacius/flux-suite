@@ -530,6 +530,15 @@ bool deserialize_layer_effect_stack_json(
     const std::string &payload, std::vector<LayerEffect> *effects,
     std::string *error = nullptr);
 
+/* Object style: fill, stroke, material and geometry options and the effect
+ * stack of a layer, in the project layer schema. Fill, stroke, material and
+ * geometry values are captured as they look at local_time; the effect stack
+ * keeps its animation. */
+std::string serialize_layer_object_style_json(const Layer &layer,
+                                              double local_time);
+bool apply_layer_object_style_json(const std::string &payload, Layer &layer,
+                                   std::string *error = nullptr);
+
 /* Cross-editor/process clipboard payload. Uses the canonical layer and camera
  * schemas so copy/paste preserves groups, animation, effects, rich text, media
  * bindings and camera assignments without a parallel lossy format. */

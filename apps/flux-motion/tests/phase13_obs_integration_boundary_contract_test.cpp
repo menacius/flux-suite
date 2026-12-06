@@ -36,11 +36,13 @@ bool verify_source_modules(const std::filesystem::path &root)
         "gpu-effects-transitions.inc",
         "gpu-frame-cache-alias.inc",
         "gpu-masks-groups-cache.inc",
+        "gpu-material-occlusion.inc",
         "gpu-presentation-readback.inc",
         "gpu-resources-primitives.inc",
         "gpu-session-lifecycle.inc",
         "layer-evaluation-layout.inc",
         "scene-masks-properties.inc",
+        "source-cue-control.inc",
         "source-lifecycle-playback.inc",
         "source-registration.inc",
         "source-runtime.inc",
@@ -60,7 +62,7 @@ bool verify_source_modules(const std::filesystem::path &root)
 
 int main(int argc, char **argv)
 {
-    if (argc != 20)
+    if (argc != 21)
         return 2;
 
     const std::string hotkey_header = read_file(argv[1]);
@@ -82,6 +84,7 @@ int main(int argc, char **argv)
     const std::string cmake = read_file(argv[17]);
     const std::filesystem::path legacy_editor_root = argv[18];
     const std::filesystem::path legacy_obs_root = argv[19];
+    const std::string plugin_cmake = read_file(argv[20]);
 
     bool ok = require_token(hotkey_header, "void title_hotkeys_register();",
                             "OBS hotkey registration API");
@@ -182,35 +185,35 @@ int main(int argc, char **argv)
     ok = require_token(cmake, "OBS_FXM_OBS_PLUGIN_INTEGRATION_SOURCES",
                        "OBS integration source ownership") &&
          ok;
-    ok = require_token(cmake, "../../plugins/obs/flux-motion/src/title-hotkeys.cpp",
+    ok = require_token(plugin_cmake, "${OBS_FXM_OBS_PLUGIN_DIR}/title-hotkeys.cpp",
                        "migrated hotkey source") &&
          ok;
-    ok = require_token(cmake, "../../plugins/obs/flux-motion/src/plugin-main.cpp",
+    ok = require_token(plugin_cmake, "${OBS_FXM_OBS_PLUGIN_DIR}/plugin-main.cpp",
                        "migrated plugin entry point") &&
          ok;
-    ok = require_token(cmake, "../../plugins/obs/flux-motion/src/stinger-transition.cpp",
+    ok = require_token(plugin_cmake, "${OBS_FXM_OBS_PLUGIN_DIR}/stinger-transition.cpp",
                        "migrated OBS transition") &&
          ok;
-    ok = require_token(cmake, "../../plugins/obs/flux-motion/src/title-audio-runtime.cpp",
+    ok = require_token(plugin_cmake, "${OBS_FXM_OBS_PLUGIN_DIR}/title-audio-runtime.cpp",
                        "migrated OBS audio runtime") &&
          ok;
     ok = require_token(cmake, "OBS_FXM_OBS_PLUGIN_SOURCE_HEADERS",
                        "OBS source header ownership") &&
          ok;
-    ok = require_token(cmake, "../../packages/flux-common/Shared/rendering-engine/title-source.h",
+    ok = require_token(plugin_cmake, "${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source.h",
                        "migrated OBS source API") &&
          ok;
     ok = require_token(cmake, "OBS_FXM_OBS_PLUGIN_SOURCE_SOURCES",
                        "OBS source implementation ownership") &&
          ok;
-    ok = require_token(cmake, "../../packages/flux-common/Shared/rendering-engine/title-source.cpp",
+    ok = require_token(plugin_cmake, "${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source.cpp",
                        "migrated OBS source implementation") &&
          ok;
     ok = require_token(cmake, "OBS_FXM_OBS_PLUGIN_SOURCE_MODULES",
                        "OBS source module ownership") &&
          ok;
-    ok = require_token(cmake,
-                       "../../packages/flux-common/Shared/rendering-engine/title-source/source-registration.inc",
+    ok = require_token(plugin_cmake,
+                       "${FLUX_SUITE_COMMON_DIR}/Shared/rendering-engine/title-source/source-registration.inc",
                        "migrated OBS source registration module") &&
          ok;
     ok = require_token(cmake, "OBS_FXM_CORE_PLAYBACK_SOURCES",

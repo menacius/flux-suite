@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -9,10 +10,8 @@ def read(path: str) -> str:
 
 
 def test_current_development_version_metadata():
-    cmake_match = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read("CMakeLists.txt"))
-    header_match = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', read("src/core/build-info.h"))
-    assert cmake_match and int(cmake_match.group(1)) >= 269
-    assert header_match and int(header_match.group(1)) >= 269
+    assert flux_development_version() >= 269
+    assert flux_development_version() >= 269
 
 
 def test_text_style_editor_reuses_the_real_properties_panel():

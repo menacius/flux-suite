@@ -68,9 +68,8 @@ for symbol in [
     assert symbol in timeline, f"timeline strip is missing {symbol}"
 
 import re
-build_match = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build_info)
-cmake_match = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake)
-assert build_match and int(build_match.group(1)) >= 401
-assert cmake_match and int(cmake_match.group(1)) >= 401
+from support.flux_version import development_version as flux_development_version
+assert flux_development_version() >= 401
+assert flux_development_version() >= 401
 
 print("Development Version 401 background-aware layer UI contract: PASS")

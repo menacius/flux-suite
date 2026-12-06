@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -10,8 +11,8 @@ def read(path: str) -> str:
 
 
 def test_development_and_gpu_cache_versions_include_289_feature_in_current_build():
-    cmake = int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read("CMakeLists.txt")).group(1))
-    build = int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', read("src/core/build-info.h")).group(1))
+    cmake = flux_development_version()
+    build = flux_development_version()
     pipeline = int(re.search(r'\|gpu-text-pipeline=(\d+)', read(
         "../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc")).group(1))
     manifest = json.loads(read("tests/test-suite-manifest.json"))["development_version"]

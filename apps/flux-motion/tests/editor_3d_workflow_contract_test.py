@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 import sys
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
 
@@ -24,8 +25,8 @@ controls = text("src/editor/title-editor/commands-docks.inc")
 transform = text("src/rendering/layer-transform-3d.cpp")
 obs_refresh = text("../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 
 # The editor camera override must remain runtime-only and outside project serialization.

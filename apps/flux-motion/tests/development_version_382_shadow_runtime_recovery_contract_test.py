@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,8 +22,8 @@ presentation = read("../../packages/flux-common/Shared/rendering-engine/title-so
 cache_abi = read("src/cache/cache-manager/visual-hash-keying.inc")
 gpu_text = read("src/rendering/title-gpu-text-renderer.cpp")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 382
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 382
+assert flux_development_version() >= 382
+assert flux_development_version() >= 382
 assert manifest["development_version"] >= 382
 contract = "tests/development_version_382_shadow_runtime_recovery_contract_test.py"
 assert contract in manifest["areas"]["editor_gui"]["python"]

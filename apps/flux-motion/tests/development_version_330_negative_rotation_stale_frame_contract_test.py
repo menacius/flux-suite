@@ -81,6 +81,14 @@ assert "input != target_texture" in session
 assert "title_has_3d_compositing" in cache_policy
 assert "!title_has_3d_compositing(title)" in cache_policy
 assert playback.count("title_has_3d_compositing(title)") >= 2
+# Both prefix paths refuse 3D; a complete GPU frame must not, or the prerender
+# of every 3D title is reported ready and then drawn live.
+complete_start = playback.index("bool title_gpu_render_session_submit_gpu_cached_frame(")
+prefix_start = playback.index("bool title_gpu_render_session_submit_gpu_cached_prefix(")
+complete = playback[complete_start:prefix_start]
+prefix = playback[prefix_start:playback.index("bool title_gpu_render_session_submit_final_frame(")]
+assert "title_has_3d_compositing(title)" not in complete
+assert "title_has_3d_compositing(title)" in prefix
 
 # Qt's Y-up NDC conversion and libobs' Y-down viewport are reconciled exactly
 # once at the native hardware-depth API boundary. Authored positions stay in

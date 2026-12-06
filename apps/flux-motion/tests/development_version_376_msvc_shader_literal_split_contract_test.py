@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,8 +16,8 @@ build = read("src/core/build-info.h")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 shader_source = read("../../packages/flux-common/Shared/rendering-engine/title-source/gpu-effects-transitions.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 376
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 376
+assert flux_development_version() >= 376
+assert flux_development_version() >= 376
 assert manifest["development_version"] >= 376
 contract = "tests/development_version_376_msvc_shader_literal_split_contract_test.py"
 assert contract in manifest["areas"]["editor_gui"]["python"]

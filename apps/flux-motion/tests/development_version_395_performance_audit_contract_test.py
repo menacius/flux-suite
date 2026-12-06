@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -22,10 +23,10 @@ project_version = re.search(r"project\(flux-motion VERSION (\d+)\.(\d+)\.(\d+)\)
 assert project_version and tuple(map(int, project_version.groups())) >= (0, 8, 13)
 assert 'flux_read_version("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"' in cmake
 assert 'flux_extract_semver("${FLUX_MOTION_VERSION_LABEL}" OBS_FXM_VERSION)' in cmake
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION \"(\d+)\"', cmake).group(1)) >= 395
+assert flux_development_version() >= 395
 public_version = re.search(r'#define PLUGIN_VERSION "([^"]+)"', build).group(1)
 assert public_version == f"{'.'.join(project_version.groups())}-alpha"
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION \"(\d+)\"', build).group(1)) >= 395
+assert flux_development_version() >= 395
 assert f'#define PLUGIN_VERSION "{public_version}"' in plugin
 assert vcpkg["version-string"] == public_version
 

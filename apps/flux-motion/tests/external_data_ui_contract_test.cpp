@@ -99,7 +99,7 @@ int main(int argc, char **argv)
     ok &= require(dock, "Bind external data", "live cue binding action");
     ok &= require(dock, "set_live_text_external_binding", "live cue binding save path");
     ok &= require(dock, "pin_external_data_field", "cue binding auto-pins discovery");
-    ok &= require(cue_logic, "effective_live_text_cue_value", "formatted cue application");
+    ok &= require(cue_logic, "render_live_text_cue_value", "formatted cue application");
     ok &= require(cue_logic, "RefreshOnCue", "dock refresh-on-cue trigger");
     ok &= require(hotkeys, "apply_live_text_runtime_binding", "hotkey cue bindings");
     ok &= require(layer_stack, "has_external_binding", "layer binding indicator");

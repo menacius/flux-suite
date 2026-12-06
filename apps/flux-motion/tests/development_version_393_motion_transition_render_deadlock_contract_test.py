@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -12,8 +13,8 @@ def read(rel: str) -> str:
 cmake = read("CMakeLists.txt")
 build = read("src/core/build-info.h")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 393
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 393
+assert flux_development_version() >= 393
+assert flux_development_version() >= 393
 assert manifest["development_version"] >= 393
 assert (
     "tests/development_version_393_motion_transition_render_deadlock_contract_test.py"

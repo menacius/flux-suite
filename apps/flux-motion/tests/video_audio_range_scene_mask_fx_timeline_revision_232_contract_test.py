@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 compat = (ROOT / '../../packages/flux-common/Shared/rendering-engine/title-source/compatibility-layer-raster.inc').read_text(encoding="utf-8")
@@ -12,7 +13,7 @@ cmake = (ROOT / 'CMakeLists.txt').read_text(encoding="utf-8")
 manifest = (ROOT / 'tests/test-suite-manifest.json').read_text(encoding="utf-8")
 
 # Development Version 243 metadata and migration continuity.
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert flux_development_version() >= 243
 assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 243
 assert 'case 232:' in schema
 assert '"development_version": 243' in manifest

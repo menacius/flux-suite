@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,8 +14,8 @@ cmake = read("CMakeLists.txt")
 build = read("src/core/build-info.h")
 transport = read("src/editor/title-editor/signal-handlers.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 356
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 356
+assert flux_development_version() >= 356
+assert flux_development_version() >= 356
 
 # Restart loops have a distinct boundary signal. It is set for the direct
 # preview Loop mode, the full-loop transport and the authored restart loop.

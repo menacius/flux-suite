@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,8 +16,8 @@ manifest = json.loads(read("tests/test-suite-manifest.json"))
 delegate = read("src/editor/title-dock/import-export-helpers.inc")
 cues = read("src/editor/title-dock/list-selection-cues.inc")
 
-assert int(cmake.split('OBS_FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 366
-assert int(build_info.split('FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 366
+assert flux_development_version() >= 366
+assert flux_development_version() >= 366
 assert manifest["development_version"] >= 366
 
 # List rows no longer impose the former 240 px minimum. Their width follows
@@ -40,6 +41,6 @@ assert "list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);" in list_br
 assert "list_->setResizeMode(QListView::Fixed);" not in list_branch
 assert "list_->setGridSize(QSize());" in list_branch
 icon_branch = mode[:mode.index("} else {")]
-assert "QSize(kTitleIconViewItemWidth, kTitleIconViewItemHeight)" in icon_branch
+assert "fxm::ui::title_tile_cell(tile)" in icon_branch
 
 print("Development Version 366 responsive title-list width contract: PASS")

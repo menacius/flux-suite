@@ -6185,6 +6185,262 @@ bool deserialize_layer_effect_stack_json(
     return true;
 }
 
+/* The Layer members that make up an object style. */
+static void copy_object_style_fields(Layer &to, const Layer &from)
+{
+    to.fill_color = from.fill_color;
+    to.fill_type = from.fill_type;
+    to.gradient_type = from.gradient_type;
+    to.gradient_spread = from.gradient_spread;
+    to.gradient_start_color = from.gradient_start_color;
+    to.gradient_end_color = from.gradient_end_color;
+    to.gradient_start_pos = from.gradient_start_pos;
+    to.gradient_end_pos = from.gradient_end_pos;
+    to.gradient_start_opacity = from.gradient_start_opacity;
+    to.gradient_end_opacity = from.gradient_end_opacity;
+    to.gradient_opacity = from.gradient_opacity;
+    to.gradient_angle = from.gradient_angle;
+    to.gradient_center_x = from.gradient_center_x;
+    to.gradient_center_y = from.gradient_center_y;
+    to.gradient_scale = from.gradient_scale;
+    to.gradient_focal_x = from.gradient_focal_x;
+    to.gradient_focal_y = from.gradient_focal_y;
+    to.gradient_stops = from.gradient_stops;
+    to.fill_color_a = from.fill_color_a;
+    to.fill_color_r = from.fill_color_r;
+    to.fill_color_g = from.fill_color_g;
+    to.fill_color_b = from.fill_color_b;
+    to.outline_enabled = from.outline_enabled;
+    to.stroke_fill_type = from.stroke_fill_type;
+    to.stroke_color = from.stroke_color;
+    to.stroke_width = from.stroke_width;
+    to.stroke_width_prop = from.stroke_width_prop;
+    to.stroke_offset = from.stroke_offset;
+    to.stroke_offset_prop = from.stroke_offset_prop;
+    to.outline_opacity = from.outline_opacity;
+    to.outline_join_style = from.outline_join_style;
+    to.outline_on_front = from.outline_on_front;
+    to.outline_alignment = from.outline_alignment;
+    to.outline_antialias = from.outline_antialias;
+    to.stroke_gradient_type = from.stroke_gradient_type;
+    to.stroke_gradient_spread = from.stroke_gradient_spread;
+    to.stroke_gradient_start_color = from.stroke_gradient_start_color;
+    to.stroke_gradient_end_color = from.stroke_gradient_end_color;
+    to.stroke_gradient_start_pos = from.stroke_gradient_start_pos;
+    to.stroke_gradient_end_pos = from.stroke_gradient_end_pos;
+    to.stroke_gradient_start_opacity = from.stroke_gradient_start_opacity;
+    to.stroke_gradient_end_opacity = from.stroke_gradient_end_opacity;
+    to.stroke_gradient_opacity = from.stroke_gradient_opacity;
+    to.stroke_gradient_angle = from.stroke_gradient_angle;
+    to.stroke_gradient_center_x = from.stroke_gradient_center_x;
+    to.stroke_gradient_center_y = from.stroke_gradient_center_y;
+    to.stroke_gradient_scale = from.stroke_gradient_scale;
+    to.stroke_gradient_focal_x = from.stroke_gradient_focal_x;
+    to.stroke_gradient_focal_y = from.stroke_gradient_focal_y;
+    to.stroke_gradient_stops = from.stroke_gradient_stops;
+    to.stroke_color_a = from.stroke_color_a;
+    to.stroke_color_r = from.stroke_color_r;
+    to.stroke_color_g = from.stroke_color_g;
+    to.stroke_color_b = from.stroke_color_b;
+    to.material_accepts_lights = from.material_accepts_lights;
+    to.material_casts_shadows = from.material_casts_shadows;
+    to.material_accepts_shadows = from.material_accepts_shadows;
+    to.material_ambient = from.material_ambient;
+    to.material_diffuse = from.material_diffuse;
+    to.material_specular = from.material_specular;
+    to.material_metallic = from.material_metallic;
+    to.material_roughness = from.material_roughness;
+    to.material_reflection_intensity = from.material_reflection_intensity;
+    to.material_emissive_color = from.material_emissive_color;
+    to.material_emissive_color_a = from.material_emissive_color_a;
+    to.material_emissive_color_r = from.material_emissive_color_r;
+    to.material_emissive_color_g = from.material_emissive_color_g;
+    to.material_emissive_color_b = from.material_emissive_color_b;
+    to.material_emissive_intensity = from.material_emissive_intensity;
+    to.material_self_shadow = from.material_self_shadow;
+    to.material_diffuse_map = from.material_diffuse_map;
+    to.material_specular_map = from.material_specular_map;
+    to.material_metallic_map = from.material_metallic_map;
+    to.material_roughness_map = from.material_roughness_map;
+    to.material_normal_map = from.material_normal_map;
+    to.material_normal_strength = from.material_normal_strength;
+    to.material_shade_type = from.material_shade_type;
+    to.geometry_extrusion_enabled = from.geometry_extrusion_enabled;
+    to.geometry_extrusion_depth = from.geometry_extrusion_depth;
+    to.geometry_extrusion_direction = from.geometry_extrusion_direction;
+    to.geometry_bevel_enabled = from.geometry_bevel_enabled;
+    to.geometry_bevel_depth = from.geometry_bevel_depth;
+    to.geometry_bevel_segments = from.geometry_bevel_segments;
+    to.geometry_extrusion_segments = from.geometry_extrusion_segments;
+    to.geometry_bevel_front = from.geometry_bevel_front;
+    to.geometry_bevel_back = from.geometry_bevel_back;
+    to.geometry_bevel_curvature = from.geometry_bevel_curvature;
+    to.geometry_bevel_width_percent = from.geometry_bevel_width_percent;
+    to.geometry_bevel_chisel = from.geometry_bevel_chisel;
+    to.geometry_bevel_custom = from.geometry_bevel_custom;
+    to.geometry_bevel_curve = from.geometry_bevel_curve;
+    to.geometry_bevel_sample_straight = from.geometry_bevel_sample_straight;
+    to.geometry_bevel_sample_even = from.geometry_bevel_sample_even;
+    to.geometry_facet_angle = from.geometry_facet_angle;
+    to.effects = from.effects;
+    to.effect_stack_respects_masks = from.effect_stack_respects_masks;
+}
+
+static bool object_style_json_key(const std::string &key)
+{
+    static const char *const prefixes[] = {
+        "fill_", "gradient_", "outline_", "stroke_", "material_",
+        "geometry_", "effect_stack_respects_masks"};
+    if (key == "effects")
+        return true;
+    for (const char *prefix : prefixes)
+        if (key.rfind(prefix, 0) == 0)
+            return true;
+    return false;
+}
+
+static void freeze_property(AnimatedProperty &property, double time)
+{
+    if (!property.is_animated())
+        return;
+    property.static_value = property.evaluate(time);
+    property.keyframes.clear();
+}
+
+static uint32_t freeze_color(AnimatedProperty &a, AnimatedProperty &r,
+                             AnimatedProperty &g, AnimatedProperty &b,
+                             uint32_t authored, double time)
+{
+    const auto channel = [time](const AnimatedProperty &property, uint32_t fallback) {
+        const double value = property.is_animated()
+            ? property.evaluate(time) : static_cast<double>(fallback);
+        return static_cast<uint32_t>(std::clamp(std::round(value), 0.0, 255.0));
+    };
+    const uint32_t argb = (channel(a, (authored >> 24) & 0xFF) << 24) |
+                          (channel(r, (authored >> 16) & 0xFF) << 16) |
+                          (channel(g, (authored >> 8) & 0xFF) << 8) |
+                          channel(b, authored & 0xFF);
+    a.keyframes.clear();
+    r.keyframes.clear();
+    g.keyframes.clear();
+    b.keyframes.clear();
+    set_argb_channels(a, r, g, b, argb);
+    return argb;
+}
+
+static bool layer_type_has_rich_text(LayerType type)
+{
+    return type == LayerType::Text || type == LayerType::Clock ||
+           type == LayerType::Ticker;
+}
+
+std::string serialize_layer_object_style_json(const Layer &layer, double local_time)
+{
+    Layer source = layer;
+    if (layer_type_has_rich_text(source.type)) {
+        rich_text_document_ensure_canonical(source);
+        rich_text_document_sync_layer_mirrors_canonical(source);
+        /* A style stores one solid fill colour; text keeps its own. */
+        source.fill_color = source.text_color;
+        source.fill_color_a = source.text_color_a;
+        source.fill_color_r = source.text_color_r;
+        source.fill_color_g = source.text_color_g;
+        source.fill_color_b = source.text_color_b;
+        source.fill_color_a.name = "fill_color_a";
+        source.fill_color_r.name = "fill_color_r";
+        source.fill_color_g.name = "fill_color_g";
+        source.fill_color_b.name = "fill_color_b";
+    }
+
+    Layer carrier;
+    carrier.type = LayerType::Shape;
+    copy_object_style_fields(carrier, source);
+    carrier.fill_color = freeze_color(carrier.fill_color_a, carrier.fill_color_r,
+                                      carrier.fill_color_g, carrier.fill_color_b,
+                                      carrier.fill_color, local_time);
+    carrier.stroke_color = freeze_color(carrier.stroke_color_a, carrier.stroke_color_r,
+                                        carrier.stroke_color_g, carrier.stroke_color_b,
+                                        carrier.stroke_color, local_time);
+    carrier.material_emissive_color = freeze_color(
+        carrier.material_emissive_color_a, carrier.material_emissive_color_r,
+        carrier.material_emissive_color_g, carrier.material_emissive_color_b,
+        carrier.material_emissive_color, local_time);
+    /* The plain stroke members are authoritative until they are animated. */
+    if (carrier.stroke_width_prop.is_animated())
+        carrier.stroke_width = static_cast<float>(carrier.stroke_width_prop.evaluate(local_time));
+    if (carrier.stroke_offset_prop.is_animated())
+        carrier.stroke_offset = static_cast<float>(carrier.stroke_offset_prop.evaluate(local_time));
+    carrier.stroke_width_prop = AnimatedProperty("stroke_width", carrier.stroke_width);
+    carrier.stroke_offset_prop = AnimatedProperty("stroke_offset", carrier.stroke_offset);
+    for (AnimatedProperty *property : {
+             &carrier.material_ambient, &carrier.material_diffuse,
+             &carrier.material_specular, &carrier.material_metallic,
+             &carrier.material_roughness, &carrier.material_reflection_intensity,
+             &carrier.material_emissive_intensity,
+             &carrier.geometry_extrusion_depth, &carrier.geometry_bevel_depth})
+        freeze_property(*property, local_time);
+
+    const json serialized = layer_to_json(carrier, false, false, nullptr, nullptr, false);
+    json style = json::object();
+    for (const auto &item : serialized.items())
+        if (object_style_json_key(item.key()))
+            style[item.key()] = item.value();
+    return json{{"format", "flux-motion-object-style"},
+                {"version", 1},
+                {"style", std::move(style)}}
+        .dump();
+}
+
+bool apply_layer_object_style_json(const std::string &payload, Layer &layer,
+                                   std::string *error)
+{
+    const json root = json::parse(payload, nullptr, false);
+    if (!root.is_object() ||
+        root.value("format", std::string()) != "flux-motion-object-style" ||
+        root.value("version", 0) != 1 || !root.contains("style") ||
+        !root["style"].is_object()) {
+        if (error) *error = "The object style is not valid or uses an unsupported version.";
+        return false;
+    }
+    json carrier_json = {
+        {"id", "object-style-carrier"},
+        {"name", "Object Style"},
+        {"type", static_cast<int>(LayerType::Shape)},
+        {"effects", json::array()}
+    };
+    for (const auto &item : root["style"].items())
+        if (object_style_json_key(item.key()))
+            carrier_json[item.key()] = item.value();
+    const auto style = layer_from_json(carrier_json, false, error, nullptr);
+    if (!style) {
+        if (error && error->empty()) *error = "Could not read the object style.";
+        return false;
+    }
+
+    const bool rich_text = layer_type_has_rich_text(layer.type);
+    if (rich_text)
+        rich_text_document_ensure_canonical(layer);
+    copy_object_style_fields(layer, *style);
+    /* The stack is replaced as a whole, so the legacy switch that would add a
+     * Long Shadow back on the next load must not survive. */
+    layer.long_shadow_enabled = false;
+    layer.text_color = style->fill_color;
+    layer.text_color_a = AnimatedProperty("text_color_a", (style->fill_color >> 24) & 0xFF);
+    layer.text_color_r = AnimatedProperty("text_color_r", (style->fill_color >> 16) & 0xFF);
+    layer.text_color_g = AnimatedProperty("text_color_g", (style->fill_color >> 8) & 0xFF);
+    layer.text_color_b = AnimatedProperty("text_color_b", style->fill_color & 0xFF);
+    if (rich_text) {
+        Layer defaults = layer;
+        defaults.rich_text = RichTextDocument();
+        const RichTextCharFormat format =
+            rich_text_document_from_layer_defaults(defaults).default_format;
+        rich_text_document_apply_default_char_format(
+            layer.rich_text, format, RichTextCharFillColor | RichTextCharStroke, true);
+        rich_text_document_sync_layer_mirrors_canonical(layer);
+    }
+    return true;
+}
+
 static json camera_to_json(const TitleCamera &camera)
 {
     const json source_passthrough = passthrough_json_object(camera.serialization_passthrough_json);

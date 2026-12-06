@@ -56,7 +56,7 @@ int main(int argc, char **argv)
     bool ok = true;
     ok &= require(apply, "apply_live_text_runtime_binding",
                   "source-side row application installs the cell binding");
-    ok &= require(apply, "effective_live_text_cue_value",
+    ok &= require(apply, "render_live_text_cue_value",
                   "source-side row application resolves live table values");
     ok &= require(apply, "using_live_value",
                   "source-side diagnostics identify live-value use");

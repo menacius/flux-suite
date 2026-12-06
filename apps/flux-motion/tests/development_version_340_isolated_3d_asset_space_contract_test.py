@@ -4,6 +4,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,8 +26,8 @@ layer_properties = read("src/editor/properties-panel/selection-refresh.inc")
 timeline = read("src/editor/title-editor-internal/hierarchy-model.inc")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 340
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 340
+assert flux_development_version() >= 340
+assert flux_development_version() >= 340
 assert manifest["development_version"] >= 340
 
 # New Asset Layers opt into a versioned, self-contained source-space snapshot.

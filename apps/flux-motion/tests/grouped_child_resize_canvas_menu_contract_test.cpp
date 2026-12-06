@@ -42,7 +42,7 @@ int main(int argc, char **argv)
                   "canvas add-to-group action");
     ok &= require(canvas, "editor_snap_excluded_layer_ids",
                   "group parent excluded from child snapping");
-    ok &= require(canvas, "Double-click drills into grouped artwork",
+    ok &= require(canvas, "Double-click drills into ordinary grouped artwork",
                   "group child double-click drill-down");
     ok &= require(canvas, "geometry.group_contexts",
                   "parent group context box without handles");

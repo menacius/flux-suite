@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 root = Path(__file__).resolve().parents[1]
 read = lambda p: (root / p).read_text(encoding="utf-8")
@@ -46,7 +47,7 @@ assert "|runtime-input=" in mask_graph
 
 assert "layer_is_editor_visible" in canvas_geometry
 assert "StingerSwitchMode::ManualSceneAnimation" in canvas_geometry
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 
 print("Shape-like Stinger Scene A/B layer contract passed")

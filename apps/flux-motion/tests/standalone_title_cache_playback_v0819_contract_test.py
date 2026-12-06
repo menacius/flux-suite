@@ -1,6 +1,7 @@
 """Standalone title setup and cache/playback regression contract."""
 
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 root = Path(__file__).resolve().parents[1]
 
@@ -50,7 +51,7 @@ assert "if (final_frame_readback_only())" in gpu_text
 assert "text_renderer->compile_effect()" in gpu_text
 assert "settle_loaded_title_layout" in editor
 
-assert int(cmake.split('set(OBS_FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 422
+assert flux_development_version() >= 422
 assert version == "2026 - v0.8.40-alpha"
 
 print("Standalone title/cache playback v0.8.19 contract passed")

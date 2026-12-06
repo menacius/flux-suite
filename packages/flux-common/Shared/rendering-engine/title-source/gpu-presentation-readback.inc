@@ -3223,6 +3223,351 @@ static GpuTemporalRaster build_gpu_temporal_raster(
  * raster. This preserves effect order and layer-space coordinates; the final
  * raster is transformed only after the whole stack has been evaluated. */
 
+/* Reduced-resolution editor previews need proportionally fewer exposures:
+ * both the travel in target pixels and the authored minimum shrink with it. */
+static double gpu_motion_sampling_scale(const TitleGpuRenderSession *session)
+{
+    return session && session->editor_draft
+        ? std::clamp(gpu_session_raster_scale(session), 0.25, 1.0)
+        : 1.0;
+}
+
+static int gpu_motion_sampling_count(const TitleGpuRenderSession *session,
+                                     int configured_samples,
+                                     double travel_pixels,
+                                     double samples_per_pixel, int sample_cap)
+{
+    const double scale = gpu_motion_sampling_scale(session);
+    return motion_blur_quality_sample_count(
+        std::max(2, static_cast<int>(std::lround(configured_samples * scale))),
+        travel_pixels * scale, samples_per_pixel, sample_cap);
+}
+
+/* Real-time vector motion blur for flat layers whose pixels stay fixed while
+ * they translate, rotate, scale or turn in perspective at an even rate. The
+ * layer is drawn once, every pixel's motion vector follows from the pose
+ * change, and the shutter is integrated along it in a few full-quality passes
+ * instead of one draw per sample. Returns false, leaving the caller to draw every sample, whenever the
+ * motion or the layer does not meet that contract. On success `exposure`
+ * holds the same premultiplied time average the per-sample loop produces. */
+template <typename SampleVisible>
+static bool integrate_gpu_transform_motion(
+    TitleGpuRenderSession *session, TitleGpuRenderSession::LayerRaster &entry,
+    const Title &title, const Layer &layer, gs_texture_t *texture,
+    const QPointF &origin, uint32_t texture_width, uint32_t texture_height,
+    double logical_width, double logical_height, const QRectF &clip_rect,
+    double base_box_width, double base_box_height, double start, double end,
+    int requested_samples, float opacity, const SampleVisible &sample_visible,
+    gs_texrender_t *exposure)
+{
+    if (!session || !texture || !exposure || requested_samples < 12 ||
+        opacity <= 0.0f)
+        return false;
+    const bool projected =
+        fxm::transform3d::layer_supports_3d(layer) &&
+        fxm::transform3d::layer_or_ancestor_uses_3d(title, layer);
+    /* Lighting depends on where each sample sits, which one drawing of the
+     * layer cannot represent. */
+    if (projected && title.lighting_enabled && layer.material_accepts_lights)
+        return false;
+
+    const flux::rendering::MotionBlurIntegrationPlan integration =
+        flux::rendering::makeMotionBlurIntegrationPlan(requested_samples);
+    const int count = integration.sampleCount;
+    auto time_at = [&](int index) {
+        return start + (end - start) *
+            ((static_cast<double>(index) + 0.5) / static_cast<double>(count));
+    };
+
+    const double first_local = std::max(
+        0.0, gpu_layer_render_time(title, layer, time_at(0)) - layer.in_time);
+    const double box_width = std::max(0.0001, eval_box_width(layer, first_local));
+    const double box_height =
+        std::max(0.0001, eval_box_height(layer, first_local));
+    for (int i = 0; i < count; ++i) {
+        const double time = time_at(i);
+        const double local = std::max(
+            0.0, gpu_layer_render_time(title, layer, time) - layer.in_time);
+        if (!sample_visible(time) ||
+            layer_has_free_transform_quad(layer, local) ||
+            std::abs(eval_box_width(layer, local) - box_width) > 0.001 ||
+            std::abs(eval_box_height(layer, local) - box_height) > 0.001 ||
+            evaluate_layer_general_transitions(
+                layer.transitions, layer.in_time, layer.out_time,
+                gpu_layer_transition_time(title, layer, time)).active)
+            return false;
+    }
+
+    const double scale_x = gpu_session_render_scale_x(session);
+    const double scale_y = gpu_session_render_scale_y(session);
+    const double sx = box_width / std::max(0.0001, base_box_width);
+    const double sy = box_height / std::max(0.0001, base_box_height);
+    const QRectF local_rect(origin.x() * sx, origin.y() * sy,
+                            logical_width * sx, logical_height * sy);
+    const std::array<QPointF, 4> corners = {
+        local_rect.topLeft(), local_rect.topRight(),
+        local_rect.bottomRight(), local_rect.bottomLeft()};
+
+    /* Local layer space to target pixels at one shutter sample. */
+    bool poses_ok = true;
+    auto pose_at = [&](int index) {
+        const double time =
+            gpu_layer_transform_time(title, layer, time_at(index));
+        QTransform pose;
+        if (projected) {
+            const QPolygonF local_quad(
+                {corners[0], corners[1], corners[2], corners[3]});
+            poses_ok = fxm::transform3d::projected_local_quad_transform(
+                           title, layer, time, local_quad, local_quad, pose) &&
+                       poses_ok;
+        } else {
+            pose = layer_world_transform_qt(title, layer, time);
+        }
+        return pose * QTransform::fromScale(scale_x, scale_y);
+    };
+    const QTransform first_pose = pose_at(0);
+    bool invertible = false;
+    const QTransform first_inverse = first_pose.inverted(&invertible);
+    if (!poses_ok || !invertible)
+        return false;
+
+    /* One sample step of the motion, as a map between target pixels. */
+    const QTransform last_pose = pose_at(count - 1);
+    const bool pure_translation =
+        first_pose.isAffine() && last_pose.isAffine() &&
+        std::abs(last_pose.m11() - first_pose.m11()) < 1e-7 &&
+        std::abs(last_pose.m12() - first_pose.m12()) < 1e-7 &&
+        std::abs(last_pose.m21() - first_pose.m21()) < 1e-7 &&
+        std::abs(last_pose.m22() - first_pose.m22()) < 1e-7;
+    QTransform step;
+    if (pure_translation) {
+        step = QTransform::fromTranslate(
+            (last_pose.dx() - first_pose.dx()) / (count - 1),
+            (last_pose.dy() - first_pose.dy()) / (count - 1));
+    } else {
+        const QTransform middle = pose_at(count / 2);
+        const QTransform middle_inverse = middle.inverted(&invertible);
+        if (!invertible)
+            return false;
+        step = middle_inverse * pose_at(count / 2 + 1);
+    }
+
+    std::array<QPointF, 4> first_points;
+    for (std::size_t c = 0; c < corners.size(); ++c)
+        first_points[c] = first_pose.map(corners[c]);
+    std::vector<std::array<QPointF, 4>> predicted(
+        static_cast<std::size_t>(count));
+    predicted[0] = first_points;
+    double reach = 0.0;
+    double min_x = std::numeric_limits<double>::max(), min_y = min_x;
+    double max_x = std::numeric_limits<double>::lowest(), max_y = max_x;
+    for (int i = 0; i < count; ++i) {
+        for (std::size_t c = 0; c < corners.size(); ++c) {
+            if (i > 0)
+                predicted[i][c] = step.map(predicted[i - 1][c]);
+            const QPointF &p = predicted[i][c];
+            if (!std::isfinite(p.x()) || !std::isfinite(p.y()))
+                return false;
+            min_x = std::min(min_x, p.x());
+            max_x = std::max(max_x, p.x());
+            min_y = std::min(min_y, p.y());
+            max_y = std::max(max_y, p.y());
+            reach = std::max(reach, std::hypot(p.x() - first_points[c].x(),
+                                               p.y() - first_points[c].y()));
+        }
+    }
+    if (!poses_ok)
+        return false;
+    /* Curved paths and strong easing inside one shutter fall back. */
+    const double tolerance = std::max(1.0, reach * 0.04);
+    for (const int i : {count / 4, count / 2, 3 * count / 4, count - 1}) {
+        const QTransform actual = pose_at(i);
+        for (std::size_t c = 0; c < corners.size(); ++c) {
+            const QPointF p = actual.map(corners[c]);
+            if (!poses_ok || std::hypot(p.x() - predicted[i][c].x(),
+                                        p.y() - predicted[i][c].y()) > tolerance)
+                return false;
+        }
+    }
+
+    /* Content outside the canvas still smears into it, up to the reach. */
+    const double canvas_width = session->width;
+    const double canvas_height = session->height;
+    const double margin = std::ceil(reach) + 2.0;
+    min_x = std::floor(std::max(min_x - 2.0, -margin));
+    min_y = std::floor(std::max(min_y - 2.0, -margin));
+    max_x = std::ceil(std::min(max_x + 2.0, canvas_width + margin));
+    max_y = std::ceil(std::min(max_y + 2.0, canvas_height + margin));
+    const double region_width = max_x - min_x;
+    const double region_height = max_y - min_y;
+    if (region_width < 1.0 || region_height < 1.0 ||
+        region_width > 8192.0 || region_height > 8192.0 ||
+        region_width * region_height > canvas_width * canvas_height * 4.0)
+        return false;
+
+    /* A small object crossing a long distance is cheaper to draw per sample.
+     * The constant stands for the CPU cost of each avoided draw. */
+    const QRectF first_bounds = QPolygonF(
+        {first_points[0], first_points[1], first_points[2], first_points[3]})
+        .boundingRect().intersected(QRectF(0.0, 0.0, canvas_width,
+                                           canvas_height));
+    const double loop_cost = count *
+        (first_bounds.width() * first_bounds.height() + 20000.0);
+    const double integral_cost = 2.0 * integration.passes.size() *
+        region_width * region_height;
+    if (integral_cost > loop_cost)
+        return false;
+
+    if (!session->motion_integrate_effect) {
+        /* Until the shader is ready the per-sample loop draws a correct frame,
+         * so a pending compile must not hold back presentation. */
+        const bool deferred = session->last_draw_deferred;
+        const char *error = session->last_error;
+        if (!ensure_session_shader_effect(
+                session, session->motion_integrate_effect,
+                "core:motion-integrate", "GPU motion blur",
+                kGpuMotionIntegrateEffect, "obs-fxm-gpu-motion-integrate.effect",
+                &session->motion_integrate_effect)) {
+            session->last_draw_deferred = deferred;
+            session->last_error = error;
+            return false;
+        }
+    }
+    gs_effect_t *effect = session->motion_integrate_effect;
+    gs_eparam_t *image = fxm_effect_param(effect, "image");
+    gs_eparam_t *uv_limit = fxm_effect_param(effect, "uvLimit");
+    gs_eparam_t *tap_count = fxm_effect_param(effect, "tapCount");
+    const std::array<gs_eparam_t *, 3> row_x = {
+        fxm_effect_param(effect, "rowX1"), fxm_effect_param(effect, "rowX2"),
+        fxm_effect_param(effect, "rowX3")};
+    const std::array<gs_eparam_t *, 3> row_y = {
+        fxm_effect_param(effect, "rowY1"), fxm_effect_param(effect, "rowY2"),
+        fxm_effect_param(effect, "rowY3")};
+    const std::array<gs_eparam_t *, 3> row_w = {
+        fxm_effect_param(effect, "rowW1"), fxm_effect_param(effect, "rowW2"),
+        fxm_effect_param(effect, "rowW3")};
+    if (!image || !uv_limit || !tap_count || !row_x[0] || !row_x[1] ||
+        !row_x[2] || !row_y[0] || !row_y[1] || !row_y[2] || !row_w[0] ||
+        !row_w[1] || !row_w[2])
+        return false;
+
+    const uint32_t width = static_cast<uint32_t>(region_width);
+    const uint32_t height = static_cast<uint32_t>(region_height);
+    const uint32_t wanted_width = (width + 255u) & ~255u;
+    const uint32_t wanted_height = (height + 255u) & ~255u;
+    if (width > session->motion_integrate_width ||
+        height > session->motion_integrate_height ||
+        static_cast<uint64_t>(session->motion_integrate_width) *
+                session->motion_integrate_height >
+            static_cast<uint64_t>(wanted_width) * wanted_height * 4u) {
+        session->motion_integrate_width = wanted_width;
+        session->motion_integrate_height = wanted_height;
+    }
+    const uint32_t alloc_width = session->motion_integrate_width;
+    const uint32_t alloc_height = session->motion_integrate_height;
+    for (gs_texrender_t *&integrate_target : session->motion_integrate_targets) {
+        if (!integrate_target)
+            integrate_target = fxm_create_motion_blur_accumulation_target();
+        if (!integrate_target)
+            return false;
+    }
+
+    struct vec4 clear;
+    vec4_zero(&clear);
+    gs_texrender_t *source = session->motion_integrate_targets[0];
+    gs_texrender_t *destination = session->motion_integrate_targets[1];
+    if (!begin_gpu_target(source, alloc_width, alloc_height, clear))
+        return false;
+    gs_ortho(static_cast<float>(min_x),
+             static_cast<float>(min_x + alloc_width),
+             static_cast<float>(min_y),
+             static_cast<float>(min_y + alloc_height), -100.0f, 100.0f);
+    gs_blend_state_push();
+    gs_enable_blending(true);
+    gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+    const bool drawn = draw_gpu_layer_texture(
+        session, &entry, title, layer, texture, origin, texture_width,
+        texture_height, logical_width, logical_height, clip_rect,
+        base_box_width, base_box_height, time_at(0), opacity);
+    gs_blend_state_pop();
+    gs_texrender_end(source);
+    if (!drawn)
+        return false;
+
+    const QTransform step_inverse = step.inverted(&invertible);
+    if (!invertible)
+        return false;
+    const QTransform uv_to_canvas =
+        QTransform::fromScale(alloc_width, alloc_height) *
+        QTransform::fromTranslate(min_x, min_y);
+    const QTransform canvas_to_uv =
+        QTransform::fromTranslate(-min_x, -min_y) *
+        QTransform::fromScale(1.0 / alloc_width, 1.0 / alloc_height);
+    struct vec2 limit;
+    vec2_set(&limit, static_cast<float>(width) / alloc_width,
+             static_cast<float>(height) / alloc_height);
+
+    for (const flux::rendering::MotionBlurIntegrationPass &pass :
+         integration.passes) {
+        QTransform stride_inverse;
+        for (int i = 0; i < pass.stride; ++i)
+            stride_inverse = stride_inverse * step_inverse;
+        gs_texture_t *input = gs_texrender_get_texture(source);
+        if (!input ||
+            !begin_gpu_target(destination, alloc_width, alloc_height, clear))
+            return false;
+        gs_effect_set_texture(image, input);
+        gs_effect_set_vec2(uv_limit, &limit);
+        gs_effect_set_int(tap_count, pass.taps);
+        QTransform tap_inverse;
+        for (std::size_t tap = 0; tap < row_x.size(); ++tap) {
+            tap_inverse = tap_inverse * stride_inverse;
+            const QTransform m = uv_to_canvas * tap_inverse * canvas_to_uv;
+            struct vec3 x_row, y_row, w_row;
+            vec3_set(&x_row, static_cast<float>(m.m11()),
+                     static_cast<float>(m.m21()), static_cast<float>(m.m31()));
+            vec3_set(&y_row, static_cast<float>(m.m12()),
+                     static_cast<float>(m.m22()), static_cast<float>(m.m32()));
+            vec3_set(&w_row, static_cast<float>(m.m13()),
+                     static_cast<float>(m.m23()), static_cast<float>(m.m33()));
+            gs_effect_set_vec3(row_x[tap], &x_row);
+            gs_effect_set_vec3(row_y[tap], &y_row);
+            gs_effect_set_vec3(row_w[tap], &w_row);
+        }
+        gs_blend_state_push();
+        gs_enable_blending(false);
+        gs_matrix_push();
+        gs_matrix_identity();
+        while (gs_effect_loop(effect, "Draw"))
+            gs_draw_sprite_subregion(input, 0, 0, 0, width, height);
+        gs_matrix_pop();
+        gs_blend_state_pop();
+        gs_texrender_end(destination);
+        std::swap(source, destination);
+    }
+
+    /* Copy the integrated region back to its place on the canvas. */
+    gs_texture_t *result = gs_texrender_get_texture(source);
+    if (!result ||
+        !begin_gpu_target(exposure, session->width, session->height, clear))
+        return false;
+    gs_effect_set_texture(image, result);
+    gs_effect_set_vec2(uv_limit, &limit);
+    gs_effect_set_int(tap_count, 1);
+    gs_blend_state_push();
+    gs_enable_blending(false);
+    gs_matrix_push();
+    gs_matrix_identity();
+    gs_matrix_translate3f(static_cast<float>(min_x), static_cast<float>(min_y),
+                          0.0f);
+    while (gs_effect_loop(effect, "Draw"))
+        gs_draw_sprite_subregion(result, 0, 0, 0, width, height);
+    gs_matrix_pop();
+    gs_blend_state_pop();
+    gs_texrender_end(exposure);
+    return true;
+}
+
 static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
                                        const Title &title,
                                        const Layer &layer,
@@ -3358,8 +3703,8 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
             use_transform_motion_fast_path = true;
             motion_shutter_start = start;
             motion_shutter_end = end;
-            motion_transform_samples = motion_blur_quality_sample_count(
-                motion.effect_samples, travel, density, sample_cap);
+            motion_transform_samples = gpu_motion_sampling_count(
+                session, motion.effect_samples, travel, density, sample_cap);
             motion_trail_opacity = static_cast<float>(blur_mix);
         } else {
             /* A complete sampled layer can include several effect passes. When
@@ -3384,8 +3729,8 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
             const double density = temporal_base_raster
                 ? (projected_motion ? 0.18 : 0.12)
                 : (projected_motion ? 0.42 : 0.30);
-            const int samples = motion_blur_quality_sample_count(
-                motion.effect_samples, travel, density, sample_cap);
+            const int samples = gpu_motion_sampling_count(
+                session, motion.effect_samples, travel, density, sample_cap);
 
             gs_texrender_t *local_motion_sample_target = nullptr;
             gs_texrender_t *local_motion_accum_target = nullptr;
@@ -3671,9 +4016,23 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
 
         struct vec4 motion_clear;
         vec4_zero(&motion_clear);
-        bool motion_ok = begin_gpu_target(
+        auto shutter_sample_visible = [&](double sample_time) {
+            return ignore_visibility ||
+                (visibility_group_id.empty()
+                    ? gpu_layer_chain_visible(title, layer, sample_time)
+                    : gpu_layer_visible_in_group_compositor(
+                          title, layer, sample_time, visibility_group_id));
+        };
+        const bool integrated = integrate_gpu_transform_motion(
+            session, entry, title, layer, local_texture, draw_origin,
+            source_width, source_height, draw_logical_width,
+            draw_logical_height, draw_clip_rect, draw_base_box_width,
+            draw_base_box_height, motion_shutter_start, motion_shutter_end,
+            motion_transform_samples, static_cast<float>(current_opacity),
+            shutter_sample_visible, motion_accum_target);
+        bool motion_ok = integrated || begin_gpu_target(
             motion_accum_target, session->width, session->height, motion_clear);
-        if (motion_ok) {
+        if (motion_ok && !integrated) {
             gs_blend_state_push();
             gs_enable_blending(true);
             gs_blend_function(GS_BLEND_ONE, GS_BLEND_ONE);
@@ -3685,12 +4044,7 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
                                  static_cast<double>(motion_transform_samples);
                 const double sample_time = motion_shutter_start +
                     (motion_shutter_end - motion_shutter_start) * f;
-                const bool sample_visible = ignore_visibility ||
-                    (visibility_group_id.empty()
-                        ? gpu_layer_chain_visible(title, layer, sample_time)
-                        : gpu_layer_visible_in_group_compositor(
-                              title, layer, sample_time, visibility_group_id));
-                if (!sample_visible)
+                if (!shutter_sample_visible(sample_time))
                     continue;
                 draw_gpu_layer_texture(
                     session, &entry, title, layer, local_texture,

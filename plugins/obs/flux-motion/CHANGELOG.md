@@ -1,3 +1,102 @@
+# 2026 - v.0.8.45-alpha — Development Version 496
+
+- The Text Styles library ships with built-in broadcast, editorial, display and
+  minimal styles.
+- Applying a text style keeps the middle colours of a multi-colour gradient.
+- Text style thumbnails show every gradient stop and a stroke in proportion.
+
+# 2026 - v.0.8.45-alpha — Development Version 495
+
+- The Object Styles library ships with built-in 2D and 3D styles.
+
+# 2026 - v.0.8.45-alpha — Development Version 494
+
+- Libraries has a new Object Styles tab. Add Object Style saves the fill, stroke,
+  material and geometry options and effect stack of the selected object; its
+  thumbnail is a circle for a 2D object and a disc tilted 22.5 degrees for a 3D one.
+
+# 2026 - v.0.8.45-alpha — Development Version 493
+
+- The empty titles area hint shows the Add icon in place of the word "Add".
+
+# 2026 - v.0.8.45-alpha — Development Version 492
+
+- The "Use Add to create..." hint of an empty OBS dock is shown in the empty
+  titles area instead of the status line.
+
+# 2026 - v.0.8.45-alpha — Development Version 491
+
+- The Cue Preview panel no longer holds the OBS dock at 400 px or more: its
+  canvas can shrink, and Cancel and Take have a row of their own.
+
+# 2026 - v.0.8.45-alpha — Development Version 490
+
+- The zoom sliders in the OBS dock and the Templates Library now look like the
+  editor's.
+- The OBS dock can be made narrower: the version line and the section title are
+  clipped instead of holding its width.
+
+# 2026 - v.0.8.45-alpha — Development Version 489
+
+- Dock tiles show only the name, and scene window tiles no longer carry a type
+  icon.
+- The OBS dock's zoom slider sits beside the status line, which is now left
+  aligned.
+- The Templates Library shows the same type icons and has its zoom slider in
+  the footer beside the template count.
+
+# 2026 - v.0.8.45-alpha — Development Version 488
+
+- Titles with scene masks now show their scene windows and a "Scene windows"
+  badge on thumbnails, in the Project dock and in the OBS dock.
+- The OBS dock's Titles and Graphics list now matches the Project dock: tiles
+  with name and type, a size slider, search, and the view button beside it.
+
+# 2026 - v.0.8.45-alpha — Development Version 487
+
+- The editor's Project dock now works like the Text Styles library: thumbnail
+  tiles with the graphic type, a size slider and the shared footer bar.
+- Added a list view to the Project dock; the chosen view is remembered.
+- Project items show each title's preview and type badge as the OBS dock does.
+
+# 2026 - v.0.8.45-alpha — Development Version 486
+
+- Updated the native contract tests to the current source layout and removed
+  checks pinned to old release numbers.
+
+# 2026 - v.0.8.45-alpha — Development Version 485
+
+- Fixed the Scene Mask dock UI test not compiling (missing Qt Svg).
+- Updated the Phase 10 and 12 boundary tests to the current source layout.
+
+# 2026 - v.0.8.45-alpha — Development Version 484
+
+- Contract tests read the Development Version from VERSION.txt, and the
+  Phase 13 boundary test looks for the title-source modules in the shared
+  package instead of crashing on a missing folder.
+
+# 2026 - v.0.8.45-alpha — Development Version 483
+
+- Fixed titles with 3D layers never presenting their GPU prerender: playback
+  reported the frame ready and then drew the whole title live.
+
+# 2026 - v.0.8.45-alpha — Development Version 482
+
+- A hidden adjustment, blend-mode or affect-layers-behind layer no longer
+  keeps the whole title off the prerender cache.
+
+# 2026 - v.0.8.45-alpha — Development Version 481
+
+- Real-time vector Motion Blur for flat, unlit layers that move, rotate or
+  scale at an even rate: the layer is drawn once and integrated along its
+  motion vectors. Other cases, including 3D layers on the depth pass, keep
+  drawing every sample.
+- Reduced canvas preview resolution now also reduces Motion Blur samples.
+- Choosing a canvas quality now turns Adaptive Rendering on, and Auto reacts
+  more reliably to frames that run over budget.
+- Playback now uses prerendered frames for titles with animated positions,
+  and hashes the title content less often.
+
 # 2026 - v.0.8.45-alpha — Development Version 480
 
 - Added extrusion direction, a separate Bevel switch, custom bevel profiles,

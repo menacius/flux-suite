@@ -4,6 +4,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -19,10 +20,8 @@ window = read("src/editor/title-editor/window-session.inc")
 main = read("Editor/main.cpp")
 manifest = read("tests/test-suite-manifest.json")
 
-cmake_version = re.search(r'set\(OBS_FXM_DEVELOPMENT_VERSION "(\d+)"\)', cmake)
-build_version = re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build)
-assert cmake_version and int(cmake_version.group(1)) >= 410
-assert build_version and int(build_version.group(1)) >= 410
+assert flux_development_version() >= 410
+assert flux_development_version() >= 410
 assert json.loads(manifest)["development_version"] >= 410
 
 assert "QPixmap fxm_about_graphic_pixmap" in header

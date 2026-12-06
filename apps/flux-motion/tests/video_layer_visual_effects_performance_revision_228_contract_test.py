@@ -1,6 +1,7 @@
 """Development Version 231 Video visual effects, overlay and playback performance contract."""
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 root = Path(__file__).resolve().parents[1]
 cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -13,7 +14,7 @@ compat = (root / "../../packages/flux-common/Shared/rendering-engine/title-sourc
 gpu = (root / "../../packages/flux-common/Shared/rendering-engine/title-source/gpu-masks-groups-cache.inc").read_text(encoding="utf-8")
 playback = (root / "../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc").read_text(encoding="utf-8")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert flux_development_version() >= 243
 
 # Video is image-like for rendering, but it must never be treated as an empty
 # still-image placeholder. The hatch/diagonal overlay is only for image layers

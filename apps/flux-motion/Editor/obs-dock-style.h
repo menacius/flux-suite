@@ -7,7 +7,7 @@
 #include <QWidget>
 
 /* OBS styles its own docks through "OBSDock ..." theme selectors. Docks that a
- * plugin registers with obs_frontend_add_custom_qdock() are plain QDockWidgets,
+ * plugin registers with the frontend's custom-dock call are plain QDockWidgets,
  * so those selectors never match them. These helpers mirror the relevant Yami
  * rules, deriving colors from the palette that the active OBS theme installs. */
 namespace fxm::ui {

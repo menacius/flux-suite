@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,8 +19,8 @@ shape = read("src/editor/properties-panel/construction-gradient-image-signals.in
 image = read("src/editor/properties-panel/construction-transform-character.inc")
 docks = read("src/editor/title-editor/commands-docks.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 352
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 352
+assert flux_development_version() >= 352
+assert flux_development_version() >= 352
 
 # Rotation Z can no longer be pushed into the legacy column 4 path. In 3D it
 # completes X/Y/Z at column 3; in 2D the scalar field spans all three columns.

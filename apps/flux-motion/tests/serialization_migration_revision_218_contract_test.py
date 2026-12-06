@@ -3,6 +3,7 @@
 
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,8 +26,7 @@ docks = read("src/editor/title-editor/commands-docks.inc")
 readme = read("README.md")
 changelog = read("docs/CHANGELOG.md")
 
-assert re.search(r'set\(OBS_FXM_DEVELOPMENT_VERSION \"(21[8-9]|2[2-9][0-9]|[3-9][0-9]{2,})\"\)', cmake)
-assert re.search(r'#define FXM_DEVELOPMENT_VERSION \"(21[8-9]|2[2-9][0-9]|[3-9][0-9]{2,})\"', build)
+assert flux_development_version() >= 218
 assert 'kCurrentTitleSchemaVersion = 6' in schema
 assert re.search(r'kCurrentDevelopmentVersion = (21[8-9]|2[2-9][0-9]|[3-9][0-9]{2,})', schema)
 assert 'case 218:' in schema

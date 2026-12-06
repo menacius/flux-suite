@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,8 +29,8 @@ properties_connections = read(
 locale = read("data/locale/en-US.ini")
 
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 374
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 374
+assert flux_development_version() >= 374
+assert flux_development_version() >= 374
 assert manifest["development_version"] >= 374
 contract = "tests/development_version_374_multi_light_shadows_scene_depth_contract_test.py"
 assert contract in manifest["areas"]["editor_gui"]["python"]

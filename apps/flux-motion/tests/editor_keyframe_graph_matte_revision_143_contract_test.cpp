@@ -81,17 +81,17 @@ int main(int argc, char **argv)
                   "evaluated scalar values");
     ok &= require(layers, "keyframe_index_at_time(prop, local_time)",
                   "current-frame diamond state");
-    ok &= require(layers, "QSignalBlocker blocker(value_x)",
+    ok &= require(layers, "QSignalBlocker blocker(spin)",
                   "programmatic textbox refresh without key creation");
     ok &= require(layers, "QDoubleSpinBox:focus{border-color:%4;}",
                   "plugin-consistent textbox focus style");
     ok &= require(layers, "selection-background-color:%4",
                   "plugin-consistent textbox selection style");
-    ok &= require(commands, "set_animated_value(*prop.vector, lt, {x, y})",
+    ok &= require(commands, "set_animated_value(*prop.vector, lt, next)",
                   "layer-list vector editing");
     ok &= require(commands, "set_animated_value(*prop.scalar, lt, x)",
                   "layer-list scalar editing");
-    ok &= require(editor_events, "if (layers_) layers_->set_playhead(t);",
+    ok &= require(editor_events, "layers_->set_playhead(t);",
                   "playhead refreshes layer-list fields");
 
     ok &= require(graph, "Qt::ShiftModifier",
@@ -119,12 +119,12 @@ int main(int argc, char **argv)
 
     ok &= require(locale, "OBSTitles.MaskHeader=\"Matte Source\"",
                   "Matte Source header title");
-    ok &= require(layers, "add_header_icon(\"matte-destination.svg\"",
-                  "destination glyph as matte-role column header");
+    ok &= require(layers, "add_matte_indicator(\"matte-destination.svg\"",
+                  "destination glyph as row matte indicator");
     ok &= absent(layers, "add_header_icon(\"matte-source.svg\"",
                  "separate matte-source role column");
-    if (occurrences(layers, "add_header_icon(\"matte-destination.svg\"") != 1) {
-        std::cerr << "Matte destination header must occur exactly once\n";
+    if (occurrences(layers, "add_matte_indicator(\"matte-destination.svg\"") != 1) {
+        std::cerr << "Matte destination indicator must occur exactly once\n";
         ok = false;
     }
     ok &= require(layers, "add_matte_indicator(\"matte-source.svg\"",

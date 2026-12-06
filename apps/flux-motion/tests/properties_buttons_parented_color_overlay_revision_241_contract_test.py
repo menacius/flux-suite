@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,8 +21,7 @@ gpu_masks = read("../../packages/flux-common/Shared/rendering-engine/title-sourc
 readme = read("README.md")
 changelog = read("docs/CHANGELOG.md")
 
-assert re.search(r'OBS_FXM_DEVELOPMENT_VERSION \"(241|24[0-9]|2[5-9][0-9]|[3-9][0-9]{2,})\"', cmake)
-assert re.search(r'FXM_DEVELOPMENT_VERSION \"(241|24[0-9]|2[5-9][0-9]|[3-9][0-9]{2,})\"', build)
+assert flux_development_version() >= 241
 assert re.search(r'kCurrentDevelopmentVersion = (241|24[0-9]|2[5-9][0-9]|[3-9][0-9]{2,})', schema)
 assert 'case 241:' in schema and 'case 240:' in schema
 assert manifest['development_version'] >= 241

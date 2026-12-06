@@ -10,7 +10,9 @@
 bool title_requires_destination_compositing(const Title &title)
 {
     for (const auto &layer_ptr : title.layers) {
-        if (!layer_ptr)
+        /* A hidden layer reads nothing from the destination; counting it kept
+         * the whole title off the prerender cache. */
+        if (!layer_ptr || !layer_ptr->visible)
             continue;
         const Layer &layer = *layer_ptr;
         if (layer.type == LayerType::Adjustment ||

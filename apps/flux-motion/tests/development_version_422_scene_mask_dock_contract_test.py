@@ -2,6 +2,7 @@
 """Development Version 422 Scene Mask dock and lifecycle contract."""
 
 import json
+from support.flux_version import development_version as flux_development_version
 from pathlib import Path
 
 
@@ -39,7 +40,7 @@ def main() -> None:
     assert version == "2026 - v0.8.40-alpha"
     assert plugin_version == "2026 - v0.8.40-alpha"
     pass
-    assert f'set(OBS_FXM_DEVELOPMENT_VERSION "{manifest["development_version"]}")' in cmake
+    assert manifest["development_version"] == flux_development_version()
     assert manifest["development_version"] >= 422
 
     assert "bool active_ref = false;" in runtime

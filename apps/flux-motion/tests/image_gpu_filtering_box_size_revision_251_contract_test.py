@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,8 +30,8 @@ def main() -> None:
     selection = read("src/editor/properties-panel/selection-refresh.inc")
     readme = read("README.md")
 
-    assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 251, "build development version must remain >=251"
-    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 251, "cmake development version must remain >=251"
+    assert flux_development_version() >= 251, "build development version must remain >=251"
+    assert flux_development_version() >= 251, "cmake development version must remain >=251"
 
     require(shader, "uniform int imageScaleFilter;", "GPU filter selector uniform")
     require(shader, "sampler_state pointSampler", "GPU nearest sampler")

@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,8 +22,8 @@ connections = read("src/editor/title-editor/commands-docks.inc")
 locale = read("data/locale/en-US.ini")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 372
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 372
+assert flux_development_version() >= 372
+assert flux_development_version() >= 372
 assert manifest["development_version"] >= 372
 assert (
     "tests/development_version_372_custom_layer_colors_contract_test.py"

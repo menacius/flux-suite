@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 root = Path(__file__).resolve().parents[1]
 layer_stack = (root / 'src/layers/layer-stack-widget.cpp').read_text(encoding='utf-8')
@@ -19,8 +20,8 @@ required = [
 for token in required:
     assert token in layer_stack, f'missing FX disabled-indicator contract: {token}'
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build_info).group(1)) >= 243
+assert flux_development_version() >= 243
+assert flux_development_version() >= 243
 assert 'diagonal strike-through' in effects_doc
 
 print('Disabled FX stack indicator contract: OK')

@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = ROOT.parents[1]
@@ -17,8 +18,7 @@ manifest = json.loads(read('tests/test-suite-manifest.json'))
 readme = read('README.md')
 changelog = read('docs/CHANGELOG.md')
 
-assert re.search(r'OBS_FXM_DEVELOPMENT_VERSION \"(239|24[0-9]|2[5-9][0-9]|[3-9][0-9]{2,})\"', cmake)
-assert re.search(r'FXM_DEVELOPMENT_VERSION \"(239|24[0-9]|2[5-9][0-9]|[3-9][0-9]{2,})\"', build)
+assert flux_development_version() >= 239
 assert re.search(r'kCurrentDevelopmentVersion = (239|24[0-9]|2[5-9][0-9]|[3-9][0-9]{2,})', schema) and 'case 239:' in schema
 assert manifest['development_version'] >= 239
 assert re.search(r'Development Version (239|24[0-9]|2[5-9][0-9]|[3-9][0-9]{2,})', readme)

@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 root = Path(__file__).resolve().parents[1]
 
 def read(path):
@@ -17,8 +18,8 @@ dock = read('src/editor/title-dock/live-text-cache-playlist.inc')
 source_runtime = read('../../packages/flux-common/Shared/rendering-engine/title-source/source-runtime.inc')
 appearance = read('src/editor/properties-panel/popup-state.inc')
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 255 or int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 254
-assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 255 or int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 254
+assert flux_development_version() >= 255 or flux_development_version() >= 254
+assert flux_development_version() >= 255 or flux_development_version() >= 254
 assert 'QIcon fxm_panel_defaults_icon' in modern_h
 assert 'QIcon fxm_panel_defaults_icon' in modern
 assert 'new QToolButton(panel)' in modern and 'new QPushButton(QObject::tr("Defaults")' not in modern

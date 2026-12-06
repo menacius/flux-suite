@@ -44,6 +44,8 @@ class QDialog;
 class QFrame;
 class QPushButton;
 class QAction;
+class QLineEdit;
+class QSlider;
 
 class TitleDock : public QDockWidget {
     Q_OBJECT
@@ -122,6 +124,8 @@ private:
     QSet<QString> active_title_source_ids() const;
     bool should_show_title(const std::shared_ptr<Title> &title, const QSet<QString> &active_ids) const;
     void update_template_view_mode();
+    void refresh_title_tiles();
+    void apply_title_filter();
     void set_all_live_text_rows_checked(bool checked);
     void update_live_text_select_all_state();
     void save_live_text_header_state();
@@ -204,6 +208,9 @@ private:
     QToolButton *btn_edit_   = nullptr;
     QToolButton *btn_scene_  = nullptr;
     QToolButton *btn_view_   = nullptr;
+    QLineEdit   *title_search_ = nullptr;
+    QWidget     *title_tile_row_ = nullptr;
+    QSlider     *title_tile_slider_ = nullptr;
     QToolButton *btn_visibility_filter_ = nullptr;
     QLabel       *template_lbl_ = nullptr;
     QLabel       *status_lbl_ = nullptr;

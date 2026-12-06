@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -10,8 +11,8 @@ def read(rel):
 cmake = read('CMakeLists.txt')
 build = read('src/core/build-info.h')
 manifest = json.loads(read('tests/test-suite-manifest.json'))
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 390
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 390
+assert flux_development_version() >= 390
+assert flux_development_version() >= 390
 assert manifest['development_version'] >= 390
 
 prefs_cpp = read('src/core/title-preferences.cpp')

@@ -258,12 +258,16 @@ void TitleDock::update_template_view_mode()
 
     if (template_icon_view_) {
         list_->setViewMode(QListView::IconMode);
-        list_->setIconSize(QSize(kTitleIconViewThumbWidth, kTitleIconViewThumbHeight));
-        list_->setGridSize(QSize(kTitleIconViewItemWidth, kTitleIconViewItemHeight));
+        const QSize tile = fxm::ui::title_tile_size(
+            title_tile_slider_ ? title_tile_slider_->value()
+                               : fxm::ui::kThumbnailDefault);
+        list_->setIconSize(tile);
+        list_->setGridSize(fxm::ui::title_tile_cell(tile));
         list_->setResizeMode(QListView::Adjust);
         list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         list_->setMovement(QListView::Static);
-        list_->setSpacing(6);
+        list_->setSpacing(2);
+        list_->setAlternatingRowColors(false);
         list_->setUniformItemSizes(true);
         list_->setWordWrap(true);
         list_->setTextElideMode(Qt::ElideRight);
@@ -281,6 +285,7 @@ void TitleDock::update_template_view_mode()
         list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         list_->setMovement(QListView::Static);
         list_->setSpacing(0);
+        list_->setAlternatingRowColors(true);
         list_->setUniformItemSizes(true);
         list_->setWordWrap(false);
         list_->setTextElideMode(Qt::ElideRight);
@@ -290,6 +295,33 @@ void TitleDock::update_template_view_mode()
             btn_view_->setToolTip(fxm_tr("OBSTitles.IconViewTooltip"));
             btn_view_->setIcon(obs_icon("icon-view.svg"));
         }
+    }
+    /* List rows have one fixed size. */
+    if (title_tile_row_)
+        title_tile_row_->setVisible(template_icon_view_);
+}
+
+void TitleDock::refresh_title_tiles()
+{
+    if (!list_ || !template_icon_view_) return;
+    update_template_view_mode();
+    QStringList ids;
+    for (int i = 0; i < list_->count(); ++i)
+        ids << list_->item(i)->data(Qt::UserRole).toString();
+    for (const QString &id : ids)
+        update_title_list_cache_icon(id);
+    list_->doItemsLayout();
+}
+
+/* Filtering only hides rows, so the order the playlist walks is unchanged. */
+void TitleDock::apply_title_filter()
+{
+    if (!list_ || !title_search_) return;
+    const QString needle = title_search_->text().trimmed();
+    for (int i = 0; i < list_->count(); ++i) {
+        QListWidgetItem *item = list_->item(i);
+        item->setHidden(!needle.isEmpty() &&
+                        !item->text().contains(needle, Qt::CaseInsensitive));
     }
 }
 
@@ -370,8 +402,8 @@ void TitleDock::populate_list()
         const bool has_scene_mask = title_has_scene_mask(t);
         const LiveCueAggregateCacheStatus cache_status = aggregate_live_cue_cache_status(t);
         if (template_icon_view_) {
-            item->setIcon(title_icon_view_icon(*t, has_exposed_text, has_scene_mask, cache_status, t->playlist_active, CacheManager::instance().cacheEnabled()));
-            item->setSizeHint(QSize(kTitleIconViewItemWidth, kTitleIconViewItemHeight));
+            item->setIcon(title_icon_view_icon(*t, list_->iconSize(), list_->devicePixelRatioF(), cache_status, t->playlist_active, CacheManager::instance().cacheEnabled()));
+            item->setSizeHint(list_->gridSize());
             item->setTextAlignment(Qt::AlignHCenter);
         } else {
             item->setIcon(title_list_combined_status_icon(*t, has_exposed_text, has_scene_mask, cache_status, CacheManager::instance().cacheEnabled()));
@@ -379,7 +411,9 @@ void TitleDock::populate_list()
             item->setTextAlignment(Qt::AlignVCenter | Qt::AlignLeft);
         }
         item->setData(Qt::UserRole, title_id);
-        item->setData(kTitleListThumbnailRole, title_preview_pixmap(*t, QSize(96, 54)));
+        if (!template_icon_view_)
+            item->setData(kTitleListThumbnailRole, title_row_thumbnail(*t));
+        item->setData(kTitleSceneWindowsRole, fxm::ui::title_scene_window_count(*t));
         item->setData(kTitleShowStatusIconRole, true);
         item->setData(kTitlePlaylistActiveRole, t->playlist_active);
         const bool waiting_for_prerender = cache_waiting_title_id_ == title_id &&
@@ -405,6 +439,7 @@ void TitleDock::populate_list()
     if (!restored_selection && list_->count() > 0)
         list_->setCurrentRow(0);
 
+    apply_title_filter();
     list_->blockSignals(false);
     on_selection_changed();
 }
@@ -477,7 +512,7 @@ void TitleDock::on_selection_changed()
         status_lbl_->setText(fxm_tr("OBSTitles.SelectedTitlesStatusFormat").arg(selected_count));
     } else {
         status_lbl_->setText(list_->count() == 0
-            ? fxm_tr("OBSTitles.UseAddHint")
+            ? QString()
             : fxm_tr("OBSTitles.NoTitleSelected"));
     }
     populate_exposed_text();

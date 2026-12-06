@@ -336,7 +336,8 @@ bool CacheManager::titleHasTimelineChanges(const Title &title) const
     return false;
 }
 
-QImage CacheManager::requestFrame(const std::shared_ptr<Title> &title, double time, bool cached_only)
+QImage CacheManager::requestFrame(const std::shared_ptr<Title> &title, double time, bool cached_only,
+                                  const QString &known_content_hash)
 {
     if (!title) {
         log_cache_playback(QStringLiteral("request kind=editor result=null-title time=%1 cachedOnly=%2")
@@ -359,7 +360,8 @@ QImage CacheManager::requestFrame(const std::shared_ptr<Title> &title, double ti
         return cached_frame;
     };
 
-    const QString content_hash = contentHash(*title);
+    const QString content_hash = known_content_hash.isEmpty()
+        ? contentHash(*title) : known_content_hash;
     const CacheFrameKey key = keyForTime(*title, time, content_hash);
     const FrameCacheState initial_state = state_tracker_.state(key);
     log_cache_playback(QStringLiteral("request kind=editor title=%1 time=%2 clamped=%3 frame=%4 state=%5 cachedOnly=%6 key=%7")

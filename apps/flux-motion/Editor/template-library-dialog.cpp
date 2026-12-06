@@ -1,6 +1,7 @@
 #include "template-library-dialog.h"
 
 #include "builtin-templates.h"
+#include "fxm-title-tile.h"
 #include "title-data.h"
 #include "title-assets.h"
 #include "title-localization.h"
@@ -54,6 +55,8 @@ constexpr int kBadgeRole = Qt::UserRole + 2;
 constexpr int kFavoriteRole = Qt::UserRole + 3;
 constexpr int kSectionRole = Qt::UserRole + 4;
 constexpr int kCountRole = Qt::UserRole + 5;
+constexpr int kTypeIconRole = Qt::UserRole + 6;
+constexpr int kSceneWindowsRole = Qt::UserRole + 7;
 
 constexpr int kMinCard = 150;
 constexpr int kMaxCard = 360;
@@ -69,6 +72,7 @@ struct Entry {
     int scene_windows = 0;
     bool loops = false;
     bool stinger = false;
+    bool editable_text = false;
     bool built_in = false;
     QPixmap shot; /* transparent where the graphic is */
 };
@@ -116,6 +120,11 @@ Entry read_entry(const QDir &root, const QString &path)
         const QJsonObject layer = value.toObject();
         if (layer.value(QStringLiteral("use_as_scene_mask")).toBool())
             ++entry.scene_windows;
+        const int layer_type = layer.value(QStringLiteral("type")).toInt();
+        if (layer.value(QStringLiteral("expose_text")).toBool() &&
+            (layer_type == static_cast<int>(LayerType::Text) ||
+             layer_type == static_cast<int>(LayerType::Ticker)))
+            entry.editable_text = true;
         if (layer.value(QStringLiteral("expose_text")).toBool())
             entry.fields << layer.value(QStringLiteral("name")).toString();
     }
@@ -214,7 +223,7 @@ public:
         if (list) {
             const qreal h = card.height() - 10;
             thumb = QRectF(card.left() + 5, card.top() + 5, h * 16 / 9, h);
-            name = QRectF(thumb.right() + 10, card.center().y() - line, card.right() - thumb.right() - 18, line);
+            name = QRectF(thumb.right() + 10, card.center().y() - line, card.right() - thumb.right() - 42, line);
             sub = name.translated(0, line);
         } else {
             thumb = QRectF(card.left() + 4, card.top() + 4, card.width() - 8, (card.width() - 8) * 9 / 16);
@@ -237,8 +246,22 @@ public:
             painter->setPen(Qt::white);
             painter->drawText(tag, Qt::AlignCenter, badge);
         }
+        const QByteArray type_icon = index.data(kTypeIconRole).toString().toUtf8();
+        const bool scene_windows = index.data(kSceneWindowsRole).toInt() > 0;
+        int star_left = int(thumb.left()) + 6;
+        if (list) {
+            fxm_icon(type_icon.constData()).paint(painter,
+                QRect(int(card.right()) - 24, int(card.center().y()) - 8, 16, 16));
+        } else if (!scene_windows) {
+            /* The type badge of the dock tiles; scene window cards go without. */
+            const QRect tag(star_left, int(thumb.top()) + 6,
+                            fxm::ui::kTitleTileBadge, fxm::ui::kTitleTileBadge);
+            fxm::ui::paint_title_tile_badge(*painter, tag,
+                fxm_icon(type_icon.constData(), QColor(Qt::white)));
+            star_left = tag.right() + 5;
+        }
         if (index.data(kFavoriteRole).toBool()) {
-            const QRect star(int(thumb.left()) + 6, int(thumb.top()) + 6, 16, 16);
+            const QRect star(star_left, int(thumb.top()) + 8, 16, 16);
             fxm_icon("star-filled.svg", QColor(255, 202, 74)).paint(painter, star);
         }
 
@@ -369,6 +392,8 @@ public:
         count_ = new QLabel(this);
         count_->setEnabled(false);
         footer->addWidget(count_, 1);
+        footer->addWidget(build_size_row());
+        footer->addSpacing(8);
         auto *close = new QPushButton(fxm_tr("OBSTitles.Close"), this);
         close->setAutoDefault(false);
         connect(close, &QPushButton::clicked, this, &QWidget::close);
@@ -470,14 +495,6 @@ private:
         connect(search_, &QLineEdit::textChanged, this, [this]() { fill_grid(); });
         row->addWidget(search_, 1);
 
-        size_ = new QSlider(Qt::Horizontal, this);
-        size_->setRange(kMinCard, kMaxCard);
-        size_->setValue(settings.value(QStringLiteral("cardWidth"), kDefaultCard).toInt());
-        size_->setFixedWidth(110);
-        size_->setToolTip(fxm_tr("OBSTitles.TemplateCardSize"));
-        connect(size_, &QSlider::valueChanged, this, [this]() { apply_view(); });
-        row->addWidget(size_);
-
         list_toggle_ = icon_button(this, "list-view.svg", fxm_tr("OBSTitles.ListViewTooltip"));
         list_toggle_->setCheckable(true);
         list_toggle_->setChecked(settings.value(QStringLiteral("listView"), false).toBool());
@@ -490,6 +507,35 @@ private:
         });
         row->addWidget(folder);
         return row;
+    }
+
+    /* The zoom control of the dock panels, also driven by Ctrl+wheel. */
+    QWidget *build_size_row()
+    {
+        size_row_ = new QWidget(this);
+        auto *row = new QHBoxLayout(size_row_);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(6);
+        const auto zoom_icon = [this, row](const char *file_name) {
+            auto *label = new QLabel(size_row_);
+            label->setPixmap(fxm_icon(file_name).pixmap(QSize(14, 14)));
+            row->addWidget(label);
+        };
+        zoom_icon("zoom-out.svg");
+        size_ = new QSlider(Qt::Horizontal, size_row_);
+        size_->setRange(kMinCard, kMaxCard);
+        size_->setPageStep(16);
+        size_->setValue(library_settings()
+            .value(QStringLiteral("cardWidth"), kDefaultCard).toInt());
+        size_->setFixedWidth(140);
+        fxm::ui::style_zoom_slider(size_);
+        size_->setToolTip(fxm_tr("OBSTitles.TemplateCardSize"));
+        size_->setAccessibleName(fxm_tr("OBSTitles.TemplateCardSize"));
+        connect(size_, &QSlider::valueChanged, this, [this]() { apply_view(); });
+        row->addWidget(size_);
+        zoom_icon("zoom-in.svg");
+        grid_->viewport()->installEventFilter(new fxm::ui::ThumbnailWheelZoom(size_));
+        return size_row_;
     }
 
     QWidget *build_sidebar()
@@ -699,6 +745,15 @@ private:
         return true;
     }
 
+    static TitleGraphicType type_for(const Entry &entry)
+    {
+        if (entry.stinger)
+            return TitleGraphicType::Stinger;
+        if (entry.scene_windows)
+            return TitleGraphicType::Mask;
+        return entry.editable_text ? TitleGraphicType::Title : TitleGraphicType::Graphic;
+    }
+
     static QString badge_for(const Entry &entry)
     {
         if (entry.scene_windows)
@@ -725,6 +780,8 @@ private:
                 item->setData(kPathRole, entry.path);
                 item->setData(kSubtitleRole, entry.series + QStringLiteral("  ·  ") + entry.type);
                 item->setData(kBadgeRole, badge_for(entry));
+                item->setData(kTypeIconRole, QString::fromUtf8(title_type_icon_name(type_for(entry))));
+                item->setData(kSceneWindowsRole, entry.scene_windows);
                 item->setData(kFavoriteRole, favorites_.contains(entry.key));
                 item->setToolTip(entry.description);
                 if (entry.path == keep)
@@ -749,7 +806,7 @@ private:
         const bool list = list_toggle_->isChecked();
         delegate_->list = list;
         delegate_->card_width = size_->value();
-        size_->setVisible(!list);
+        size_row_->setVisible(!list);
         list_toggle_->setIcon(fxm_icon(list ? "icon-view.svg" : "list-view.svg"));
         list_toggle_->setToolTip(fxm_tr(list ? "OBSTitles.IconViewTooltip"
                                              : "OBSTitles.ListViewTooltip"));
@@ -900,6 +957,7 @@ private:
 
     QLineEdit *search_ = nullptr;
     QSlider *size_ = nullptr;
+    QWidget *size_row_ = nullptr;
     QToolButton *list_toggle_ = nullptr;
     QSplitter *splitter_ = nullptr;
     QListWidget *sidebar_ = nullptr;

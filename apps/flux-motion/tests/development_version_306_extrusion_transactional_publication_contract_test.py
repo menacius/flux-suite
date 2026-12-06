@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -8,8 +9,8 @@ def read(path: str) -> str:
 
 
 def test_version_and_gpu_text_identity():
-    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read('CMakeLists.txt')).group(1)) >= 306
-    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read('src/core/build-info.h')).group(1)) >= 306
+    assert flux_development_version() >= 306
+    assert flux_development_version() >= 306
     assert '|gpu-text-pipeline=306' in read(
         '../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc')
 

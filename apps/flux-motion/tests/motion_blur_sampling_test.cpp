@@ -1,7 +1,9 @@
 #include "motion-blur-sampling.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <vector>
 
 int main()
 {
@@ -25,6 +27,28 @@ int main()
     const MotionBlurSamplingPlan stationary = makeMotionBlurSamplingPlan(request);
     assert(stationary.renderSharpFrameOnly);
     assert(stationary.sampleTimes.empty());
+
+    /* Multi-pass integration must visit every shutter sample exactly once. */
+    for (const int requested : {12, 16, 17, 32, 40, 64, 200}) {
+        const MotionBlurIntegrationPlan integration =
+            makeMotionBlurIntegrationPlan(requested);
+        assert(integration.sampleCount == 16 || integration.sampleCount == 32 ||
+               integration.sampleCount == 64);
+        assert(integration.sampleCount >= (requested < 64 ? requested : 64));
+        std::vector<int> offsets{0};
+        for (const MotionBlurIntegrationPass &pass : integration.passes) {
+            assert(pass.taps >= 2 && pass.taps <= 4);
+            std::vector<int> next;
+            for (const int offset : offsets)
+                for (int tap = 0; tap < pass.taps; ++tap)
+                    next.push_back(offset + tap * pass.stride);
+            offsets = next;
+        }
+        std::sort(offsets.begin(), offsets.end());
+        assert(static_cast<int>(offsets.size()) == integration.sampleCount);
+        for (int i = 0; i < integration.sampleCount; ++i)
+            assert(offsets[static_cast<std::size_t>(i)] == i);
+    }
 
     assert(motionBlurQualitySampleCount(8, 20.0, 2.25, 96) == 46);
     assert(motionBlurQualitySampleCount(8, 20.0, 1.5, 96) == 31);

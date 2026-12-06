@@ -18,12 +18,15 @@ class QComboBox;
 class QListWidget;
 class QSlider;
 class QToolButton;
+class QTimer;
+class QShowEvent;
 
 namespace obsfxm {
 
 enum class StylePresetKind {
     Text,
     Gradient,
+    Object,
 };
 
 struct StylePreset {
@@ -56,6 +59,13 @@ public:
                                           const std::vector<GradientStop> &extra_stops,
                                           const QString &name,
                                           const QString &category);
+    /* Fill, stroke, material and geometry options and the effect stack of a
+     * visual layer. The thumbnail is a sample wearing the style: a circle for a
+     * 2D layer, a tilted disc for a 3D one. */
+    static StylePreset makeObjectPreset(const Layer &layer, double local_time,
+                                        const QString &name, const QString &category);
+    static bool applyObjectPreset(const StylePreset &preset, Layer &layer);
+    static bool supportsObjectStyle(const Layer &layer);
     static bool applyTextPreset(const StylePreset &preset, Layer &layer);
     static bool applyGradientPreset(const StylePreset &preset, Layer &layer);
     static bool gradientPresetToFill(const StylePreset &preset,
@@ -99,7 +109,12 @@ public:
 
     void setCreatePresetCallback(std::function<StylePreset(const QString &, const QString &)> callback);
     void setApplyPresetCallback(std::function<void(const StylePreset &)> callback);
+    /* Asked before the user is prompted for a name. */
+    void setCanCreatePresetCallback(std::function<bool()> callback);
     void reload();
+
+protected:
+    void showEvent(QShowEvent *event) override;
 
 private slots:
     void refreshList();
@@ -112,6 +127,8 @@ private slots:
     void exportPresets();
 
 private:
+    void scheduleObjectSamples();
+    void renderNextObjectSample();
     StylePreset *selectedPreset();
     const StylePreset *selectedPreset() const;
     void rebuildCategoryFilter();
@@ -131,6 +148,8 @@ private:
     QToolButton *export_button_ = nullptr;
     std::function<StylePreset(const QString &, const QString &)> create_callback_;
     std::function<void(const StylePreset &)> apply_callback_;
+    std::function<bool()> can_create_callback_;
+    QTimer *sample_timer_ = nullptr;
 };
 
 } // namespace obsfxm

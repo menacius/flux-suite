@@ -1,3 +1,4 @@
+#include "editor_obs_boundary.h"
 #include "source_bundle_reader.h"
 
 #include <filesystem>
@@ -49,18 +50,18 @@ bool verify_obs_free_module(const std::filesystem::path &root)
          std::filesystem::recursive_directory_iterator(root)) {
         if (!entry.is_regular_file() || !source_file(entry.path()))
             continue;
-        /* Development Version 409: the standalone executable intentionally
-         * hosts libobs so its canvas executes the production OBS compositor.
-         * Keep this bridge narrow; all reusable Editor/Core/Shared code remains
-         * backend-neutral and is still checked below. */
-        if (root.filename() == "Editor") {
-            const std::string filename = entry.path().filename().string();
-            if (filename == "main.cpp" ||
-                filename == "standalone-obs-graphics-runtime.cpp" ||
-                filename == "standalone-obs-graphics-runtime.h")
-                continue;
-        }
-        const std::string text = read_text(entry.path());
+        if (root.filename() == "Editor" &&
+            fxm::test::standalone_obs_bridge(entry.path()))
+            continue;
+        /* The OBS compositor lives in Shared since the monorepo split and is
+         * built on libobs by design. */
+        const std::filesystem::path relative =
+            entry.path().lexically_relative(root);
+        if (root.filename() == "Shared" &&
+            relative.generic_string().rfind("rendering-engine/title-source", 0) == 0)
+            continue;
+        const std::string text =
+            fxm::test::without_editor_style_helpers(read_text(entry.path()));
         if (std::regex_search(text, obs_include) ||
             std::regex_search(text, obs_symbol) ||
             (root.filename() == "Core" &&

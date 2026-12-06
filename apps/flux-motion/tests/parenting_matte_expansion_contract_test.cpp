@@ -40,13 +40,13 @@ int main(int argc, char **argv)
     ok &= require(data, "MaskMode::InvertedClipping", "clipping matte deserialization bound");
     ok &= require(data, "Normal hidden layers must keep their own",
                   "non-matte visibility survives reload");
-    ok &= require(data, "legacy_parent->type != LayerType::Group", "legacy parenting migration keeps groups");
+    ok &= require(data, "!layer_type_is_container(legacy_parent->type)", "legacy parenting migration keeps groups");
 
-    ok &= require(editor, "layer->parent_id,\n                                                          next_parent_id",
+    ok &= require(editor, "title_, *layer, layer->parent_id, next_parent_id,",
                   "parent dropdown preserves group membership");
     ok &= require(editor, "layer.transform_parent_id = new_transform_parent_id",
                   "new transform relation assignment");
-    ok &= require(editor, "editor_layer_local_transform_for_parenting(layer, playhead) * parent_basis",
+    ok &= require(editor, "title, layer, playhead, include_general_transitions) * parent_basis",
                   "group-compatible local-to-world transform order");
     ok &= require(editor, "world * parent_inverse",
                   "world-preserving parent/unparent conversion order");
@@ -61,13 +61,13 @@ int main(int argc, char **argv)
     ok &= require(layers, "% 3", "alpha luma clipping type cycle");
     ok &= require(layers, "group_expansion_state_changed", "three-state group caret");
 
-    ok &= require(canvas, "editor_layer_local_transform(layer, playhead) * parent_basis",
+    ok &= require(canvas, "editor_layer_parent_bind_transform(layer) * parent_basis",
                   "canvas matches local-to-world transform order");
     ok &= require(canvas, "Moving a transform parent must not snap to any of its children",
                   "parent-child snap exclusion");
     ok &= require(canvas, "Moving a Group must not snap to artwork contained by the Group",
                   "group-child snap exclusion");
-    ok &= require(internal_h, "layer->type == LayerType::Group && !layer->group_collapsed",
+    ok &= require(internal_h, "(layer.type == LayerType::Group && !layer.group_collapsed)",
                   "open groups show group keyframes");
     ok &= require(source, "MatteVisibilityMode::VisibleAndMatte",
                   "visible-and-active matte composition");
@@ -76,7 +76,7 @@ int main(int argc, char **argv)
     ok &= require(source, "base_layer->matte_visibility_mode !=",
                   "clipping artwork obeys matte visibility mode");
     ok &= require(source, "layer.transform_parent_id", "renderer follows transform parent");
-    ok &= require(source, "layer_local_transform_qt(layer, title_time) * parent_basis",
+    ok &= require(source, "layer_parent_bind_qt(layer) * parent_basis",
                   "renderer matches local-to-world transform order");
     ok &= require(source, "gs_matrix_mul(&affine)",
                   "GPU renderer applies the exact affine world transform");

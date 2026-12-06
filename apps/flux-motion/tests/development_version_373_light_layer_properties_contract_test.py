@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,8 +31,8 @@ cache_policy = read("src/cache/cache-manager/cache-policy-invalidation.inc")
 cache_storage = read("src/cache/cache-manager/disk-cache-storage.inc")
 locale = read("data/locale/en-US.ini")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 373
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 373
+assert flux_development_version() >= 373
+assert flux_development_version() >= 373
 assert manifest["development_version"] >= 373
 assert (
     "tests/development_version_373_light_layer_properties_contract_test.py"

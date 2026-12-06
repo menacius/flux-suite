@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,8 +19,8 @@ lifecycle = read("../../packages/flux-common/Shared/rendering-engine/title-sourc
 presentation = read("../../packages/flux-common/Shared/rendering-engine/title-source/gpu-presentation-readback.inc")
 cache_abi = read("src/cache/cache-manager/visual-hash-keying.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 383
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 383
+assert flux_development_version() >= 383
+assert flux_development_version() >= 383
 assert manifest["development_version"] >= 383
 contract = (
     "tests/development_version_383_stable_multiscale_poisson_shadows_"

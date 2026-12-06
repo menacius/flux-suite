@@ -1,6 +1,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,10 +18,8 @@ empty_tools = read("src/canvas/canvas-preview/editor-3d-tools.inc")
 locale = read("data/locale/en-US.ini")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 
-cmake_version = int(re.search(
-    r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1))
-build_version = int(re.search(
-    r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1))
+cmake_version = flux_development_version()
+build_version = flux_development_version()
 assert cmake_version >= 368
 assert build_version >= 368
 assert manifest["development_version"] >= 368

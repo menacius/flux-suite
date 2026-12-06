@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 read = lambda rel: (ROOT / rel).read_text(encoding="utf-8")
@@ -42,7 +43,7 @@ assert "title_has_layer_type(title, 12)" in schema
 
 assert "Core/title-video-runtime.cpp" in cmake
 assert "libswscale" in cmake and "FXM_HAVE_FFMPEG=1" in cmake
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 243
+assert flux_development_version() >= 243
 assert "std::vector<AudioStreamInfo> audio_streams" in video_h
 assert "FrameRuntime : public QObject" in video_h and "frameReady" in video_h
 assert "AVMEDIA_TYPE_VIDEO" in video_cpp and "AVMEDIA_TYPE_AUDIO" in video_cpp

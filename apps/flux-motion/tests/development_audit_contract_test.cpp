@@ -53,7 +53,7 @@ int main(int argc, char **argv)
     ok &= require_absent(build_info, "FXM_PROMPT", "old prompt version macros");
     ok &= require_absent(readme, "Prompt p", "old prompt delivery label");
 
-    ok &= require_contains(catalog, "TitleEffectRegistry::definitions()", "catalog derives built-ins from registry");
+    ok &= require_contains(catalog, "builtin_effect_descriptors()", "catalog derives built-ins from registry");
     ok &= require_absent(catalog, "kBuiltIns", "duplicate built-in metadata table");
     ok &= require_contains(catalog, "unloadNativeLibraries", "native libraries unloaded on reload/shutdown");
     ok &= require_contains(catalog, "QDir::NoSymLinks", "extension discovery avoids symlink traversal");
@@ -64,7 +64,7 @@ int main(int argc, char **argv)
 
     ok &= require_contains(registry, "stable_id", "canonical stable built-in IDs");
     ok &= require_contains(catalog, "definition.legacy_id", "legacy built-in ID migration");
-    ok &= require_contains(registry, "compiled.stable_id == def->stable_id", "built-in shader cache keyed by stable ID");
+    ok &= require_contains(registry, "extensions_.find(stable_id)", "extension shader cache keyed by stable ID");
     ok &= require_absent(registry, "return compiled.type == type", "numeric adapter shader cache collision");
     ok &= require_absent(title_source, "static TitleEffectRegistry registry", "process-lifetime GPU registry");
     ok &= require_contains(title_source, "clear_extension_image_textures", "extension textures explicitly released");
@@ -73,7 +73,7 @@ int main(int argc, char **argv)
     ok &= require_contains(layer_effects, "extension_schema_version", "effect instances persist extension schema version");
     ok &= require_contains(title_data, "migrate_and_validate_extension_state", "extension state migration and validation");
     ok &= require_contains(title_data, "extension_schema_version", "extension schema version serialization");
-    ok &= require_contains(effects_panel, "effect.extension_schema_version = definition->schemaVersion", "new extension state starts at installed schema");
+    ok &= require_contains(effects_panel, "effect->extension_schema_version = definition->schemaVersion", "new extension state starts at installed schema");
     ok &= require_absent(effects_panel, "[this, preset, extension_definition]", "catalog definition pointer captured by UI lambda");
 
     return ok ? 0 : 1;

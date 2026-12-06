@@ -66,6 +66,11 @@
     /* Floating-point shutter exposure of a depth run with Motion Blur, and the
      * shutter poses its shadow casters take while a sample is rendered. */
     gs_texrender_t *depth_motion_target = nullptr;
+    /* Ping-pong pair of the multi-pass shutter integral, covering the swept
+     * area of one moving layer. The size is kept while it still fits. */
+    std::array<gs_texrender_t *, 2> motion_integrate_targets {};
+    uint32_t motion_integrate_width = 0;
+    uint32_t motion_integrate_height = 0;
     std::unordered_map<const Layer *, double> shadow_pose_times;
     /* Development Version 375: one portable shadow texture per GPU light
      * slot. Spot/Parallel lights use a conventional 2D map; Point lights use
@@ -269,6 +274,7 @@
         fxm::extrusion::IndexedMesh> glyph_wall_cache;
     gs_effect_t *shadow_effect = nullptr;
     gs_effect_t *motion_composite_effect = nullptr;
+    gs_effect_t *motion_integrate_effect = nullptr;
     gs_effect_t *adjustment_mix_effect = nullptr;
     gs_effect_t *adjustment_coverage_effect = nullptr;
     gs_effect_t *primitive_shape_effect = nullptr;

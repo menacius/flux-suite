@@ -316,6 +316,9 @@
     connect(adaptive_group, &QActionGroup::triggered, this, [this, adaptive_rendering](QAction *action) {
         const auto mode = static_cast<CanvasPreview::AdaptiveQualityMode>(action->data().toInt());
         canvas_->set_adaptive_quality_mode(mode);
+        /* Choosing a quality is a request to use it; with the button off the
+         * choice would be stored and silently ignored. */
+        adaptive_rendering->setChecked(true);
         adaptive_rendering->setToolTip(
             fxm_tr("OBSTitles.AdaptiveRenderingTooltip") +
             QStringLiteral("\n") + fxm_tr("OBSTitles.AdaptiveRenderingQuality") +

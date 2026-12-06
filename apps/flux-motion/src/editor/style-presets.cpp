@@ -8,8 +8,12 @@
 #include "title-assets.h"
 #include "title-serialization-schema.h"
 #include "style-preset-runtime.h"
+#include "title-data.h"
+#include "title-preview-renderer.h"
+#include "effect-preset-catalog.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -27,6 +31,10 @@
 #include <QPaintEvent>
 #include <QPalette>
 #include <QStandardPaths>
+#include <QThread>
+#include <QTimer>
+#include <QHash>
+#include <QShowEvent>
 #include <QToolButton>
 #include <QTransform>
 #include <QVBoxLayout>
@@ -155,11 +163,17 @@ std::vector<PresetChangeListener> &presetChangeListeners()
 
 QString kindToString(StylePresetKind kind)
 {
-    return kind == StylePresetKind::Text ? QStringLiteral("text") : QStringLiteral("gradient");
+    switch (kind) {
+    case StylePresetKind::Gradient: return QStringLiteral("gradient");
+    case StylePresetKind::Object: return QStringLiteral("object");
+    default: return QStringLiteral("text");
+    }
 }
 
 StylePresetKind stringToKind(const QString &value)
 {
+    if (value == QStringLiteral("object"))
+        return StylePresetKind::Object;
     return value == QStringLiteral("gradient") ? StylePresetKind::Gradient : StylePresetKind::Text;
 }
 
@@ -517,9 +531,17 @@ static uint32_t colorButtonValue(const QPushButton *button, uint32_t fallback)
     return ok ? static_cast<uint32_t>(value) : fallback;
 }
 
+static void addPreviewStops(QGradient &gradient, const std::vector<GradientStop> &between)
+{
+    for (const GradientStop &stop : between)
+        gradient.setColorAt(std::clamp(double(stop.position), 0.0, 1.0),
+                            colorFromArgb(stop.color));
+}
+
 static QBrush previewGradientBrush(int type, const QRectF &bounds,
                                    uint32_t start_argb, uint32_t end_argb,
-                                   double angle)
+                                   double angle,
+                                   const std::vector<GradientStop> &between = {})
 {
     const QColor start = colorFromArgb(start_argb);
     const QColor end = colorFromArgb(end_argb);
@@ -527,12 +549,14 @@ static QBrush previewGradientBrush(int type, const QRectF &bounds,
         QRadialGradient gradient(bounds.center(), std::max(1.0, std::min(bounds.width(), bounds.height()) * 0.55));
         gradient.setColorAt(0.0, start);
         gradient.setColorAt(1.0, end);
+        addPreviewStops(gradient, between);
         return QBrush(gradient);
     }
     if (type == 2) {
         QConicalGradient gradient(bounds.center(), -angle);
         gradient.setColorAt(0.0, start);
         gradient.setColorAt(1.0, end);
+        addPreviewStops(gradient, between);
         return QBrush(gradient);
     }
     constexpr double kPi = 3.14159265358979323846;
@@ -543,6 +567,7 @@ static QBrush previewGradientBrush(int type, const QRectF &bounds,
                              bounds.center() + direction * half);
     gradient.setColorAt(0.0, start);
     gradient.setColorAt(1.0, end);
+        addPreviewStops(gradient, between);
     return QBrush(gradient);
 }
 
@@ -853,8 +878,156 @@ private:
 namespace {
 
 #include "builtin-gradients.inc"
+#include "builtin-object-styles.inc"
+#include "builtin-text-styles.inc"
 
 constexpr auto kBuiltInIdPrefix = "builtin:";
+
+constexpr int kObjectSampleCanvas = 1024;
+constexpr float kObjectSampleDiameter = 400.0f;
+constexpr double kObjectSampleTiltDegrees = 22.5;
+constexpr int kObjectThumbnailPixels = 256;
+constexpr int kObjectRenderAttempts = 200;
+constexpr int kObjectRenderRetryMs = 25;
+
+/* The painted part of a render, centred in a transparent square. */
+QImage fittedObjectThumbnail(const QImage &render)
+{
+    const QImage image = render.convertToFormat(QImage::Format_ARGB32);
+    int left = image.width(), top = image.height(), right = -1, bottom = -1;
+    for (int y = 0; y < image.height(); ++y) {
+        const auto *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            if (qAlpha(line[x]) <= 2)
+                continue;
+            left = std::min(left, x);
+            right = std::max(right, x);
+            top = std::min(top, y);
+            bottom = std::max(bottom, y);
+        }
+    }
+    if (right < left || bottom < top)
+        return QImage();
+    QImage result(kObjectThumbnailPixels, kObjectThumbnailPixels,
+                  QImage::Format_ARGB32_Premultiplied);
+    result.fill(Qt::transparent);
+    const QRect painted(left, top, right - left + 1, bottom - top + 1);
+    const QSize scaled = painted.size().scaled(result.size() * 0.86, Qt::KeepAspectRatio);
+    QRect target(QPoint(0, 0), scaled);
+    target.moveCenter(result.rect().center());
+    QPainter painter(&result);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    painter.drawImage(target, image, painted);
+    return result;
+}
+
+/* One render of the sample; null while the renderer is not ready for it. */
+QImage renderObjectSample(const std::string &style, bool three_d,
+                          std::uint64_t revision)
+{
+    auto sample = std::make_shared<Layer>();
+    sample->id = TitleDataStore::make_uuid();
+    sample->type = LayerType::Shape;
+    sample->shape_type = ShapeType::Ellipse;
+    sample->rect_width = sample->rect_height = kObjectSampleDiameter;
+    sample->size.static_value.x = sample->size.static_value.y = kObjectSampleDiameter;
+    sample->origin_x = sample->origin_y = 0.5f;
+    sample->origin_prop.static_value.x = sample->origin_prop.static_value.y = 0.5;
+    sample->position.static_value.x = sample->position.static_value.y = kObjectSampleCanvas * 0.5;
+    sample->in_time = 0.0;
+    sample->out_time = 5.0;
+    if (!apply_layer_object_style_json(style, *sample))
+        return {};
+    if (three_d) {
+        sample->dimension_mode = LayerDimensionMode::ThreeD;
+        sample->rotation_x.static_value = kObjectSampleTiltDegrees;
+        sample->rotation_y.static_value = kObjectSampleTiltDegrees;
+    }
+
+    /* A fresh title, so the sample looks the same whatever is open: default
+     * camera and default light. */
+    Title title;
+    title.id = TitleDataStore::make_uuid();
+    title.width = title.height = kObjectSampleCanvas;
+    title.duration = sample->out_time;
+    title.layers = {sample};
+    const QImage render = render_title_to_image(title, sample->out_time * 0.5, revision);
+    return render.isNull() ? QImage() : fittedObjectThumbnail(render);
+}
+
+std::uint64_t nextObjectSampleRevision()
+{
+    static std::uint64_t revision = std::uint64_t(1) << 62;
+    return ++revision;
+}
+
+QString encodedThumbnail(const QImage &image)
+{
+    if (image.isNull())
+        return {};
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    if (!image.save(&buffer, "PNG"))
+        return {};
+    return QString::fromLatin1(png.toBase64());
+}
+
+QString objectSampleThumbnail(const std::string &style, bool three_d)
+{
+    /* The renderer compiles shaders on first use and returns nothing, or a
+     * blank frame, until they are ready. */
+    const std::uint64_t revision = nextObjectSampleRevision();
+    QImage thumbnail;
+    for (int attempt = 0; attempt < kObjectRenderAttempts && thumbnail.isNull(); ++attempt) {
+        if (attempt > 0)
+            QThread::msleep(kObjectRenderRetryMs);
+        thumbnail = renderObjectSample(style, three_d, revision);
+    }
+    return encodedThumbnail(thumbnail);
+}
+
+std::string objectStyleJson(const StylePreset &preset)
+{
+    return QJsonDocument(preset.payload.value(QStringLiteral("style")).toObject())
+        .toJson(QJsonDocument::Compact).toStdString();
+}
+
+/* Samples of presets that carry no thumbnail, such as the built-in ones. They
+ * are rendered while the library is on screen and kept for the session. */
+struct PendingObjectSample {
+    std::uint64_t revision = 0;
+    int attempts = 0;
+    QImage image;
+};
+
+QHash<QString, PendingObjectSample> &objectSamples()
+{
+    static QHash<QString, PendingObjectSample> samples;
+    return samples;
+}
+
+bool objectSampleMissing(const StylePreset &preset)
+{
+    if (preset.kind != StylePresetKind::Object ||
+        !preset.payload.value(QStringLiteral("thumbnail")).toString().isEmpty())
+        return false;
+    const PendingObjectSample sample = objectSamples().value(preset.id);
+    return sample.image.isNull() && sample.attempts < kObjectRenderAttempts;
+}
+
+/* True once the sample exists. */
+bool tryRenderObjectSample(const StylePreset &preset)
+{
+    PendingObjectSample &sample = objectSamples()[preset.id];
+    if (sample.revision == 0)
+        sample.revision = nextObjectSampleRevision();
+    ++sample.attempts;
+    sample.image = renderObjectSample(
+        objectStyleJson(preset),
+        preset.payload.value(QStringLiteral("threeD")).toBool(), sample.revision);
+    return !sample.image.isNull();
+}
 
 bool isCodeProvided(const StylePreset &preset)
 {
@@ -1126,6 +1299,36 @@ StylePreset StylePresetLibrary::makeTextPreset(const Layer &layer, const QString
     return p;
 }
 
+bool StylePresetLibrary::supportsObjectStyle(const Layer &layer)
+{
+    return layer.type != LayerType::Audio && layer.type != LayerType::Light &&
+           layer.type != LayerType::Empty;
+}
+
+StylePreset StylePresetLibrary::makeObjectPreset(const Layer &layer, double local_time,
+                                                 const QString &name, const QString &category)
+{
+    StylePreset p;
+    p.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    p.name = name;
+    p.category = category.isEmpty() ? QStringLiteral("User") : category;
+    p.kind = StylePresetKind::Object;
+    const std::string style = serialize_layer_object_style_json(layer, local_time);
+    const bool three_d = layer.dimension_mode == LayerDimensionMode::ThreeD;
+    p.payload[QStringLiteral("style")] =
+        QJsonDocument::fromJson(QByteArray::fromStdString(style)).object();
+    p.payload[QStringLiteral("threeD")] = three_d;
+    p.payload[QStringLiteral("thumbnail")] = objectSampleThumbnail(style, three_d);
+    return p;
+}
+
+bool StylePresetLibrary::applyObjectPreset(const StylePreset &preset, Layer &layer)
+{
+    if (preset.kind != StylePresetKind::Object || !supportsObjectStyle(layer))
+        return false;
+    return apply_layer_object_style_json(objectStyleJson(preset), layer);
+}
+
 StylePreset StylePresetLibrary::makeGradientPreset(const Layer &layer, const QString &name, const QString &category)
 {
     Layer canonical_layer = layer;
@@ -1374,7 +1577,24 @@ QPixmap StylePresetLibrary::thumbnail(const StylePreset &preset, const QSize &si
     p.setRenderHint(QPainter::Antialiasing, true);
     QRect r = QRect(QPoint(0, 0), size).adjusted(2, 2, -2, -2);
     p.setPen(QColor(60, 60, 60));
-    if (preset.kind == StylePresetKind::Gradient) {
+    if (preset.kind == StylePresetKind::Object) {
+        QPainterPath tile;
+        tile.addRoundedRect(r, fxm::ui::kThumbnailRadius, fxm::ui::kThumbnailRadius);
+        p.setClipPath(tile);
+        fxm::ui::paint_canvas_background(
+            p, r, fxm::ui::saved_canvas_background(), 8);
+        QImage sample;
+        sample.loadFromData(QByteArray::fromBase64(
+            preset.payload.value(QStringLiteral("thumbnail")).toString().toLatin1()), "PNG");
+        if (sample.isNull())
+            sample = objectSamples().value(preset.id).image;
+        if (!sample.isNull()) {
+            p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+            QRect target(QPoint(0, 0), sample.size().scaled(r.size(), Qt::KeepAspectRatio));
+            target.moveCenter(r.center());
+            p.drawImage(target, sample);
+        }
+    } else if (preset.kind == StylePresetKind::Gradient) {
         QPainterPath tile;
         tile.addRoundedRect(r, fxm::ui::kThumbnailRadius, fxm::ui::kThumbnailRadius);
         /* Transparent stops show the same backdrop as the other libraries. */
@@ -1486,7 +1706,8 @@ QPixmap StylePresetLibrary::thumbnail(const StylePreset &preset, const QSize &si
             ? previewGradientBrush(preview_layer.gradient_type, bounds,
                                    preview_layer.gradient_start_color,
                                    preview_layer.gradient_end_color,
-                                   preview_layer.gradient_angle)
+                                   preview_layer.gradient_angle,
+                                   preview_layer.gradient_stops)
             : QBrush(colorFromArgb(preview_layer.text_color));
         const QBrush stroke_brush = preview_layer.stroke_fill_type == 2
             ? previewGradientBrush(preview_layer.stroke_gradient_type, bounds,
@@ -1494,8 +1715,14 @@ QPixmap StylePresetLibrary::thumbnail(const StylePreset &preset, const QSize &si
                                    preview_layer.stroke_gradient_end_color,
                                    preview_layer.stroke_gradient_angle)
             : QBrush(colorFromArgb(preview_layer.stroke_color));
+        /* In proportion to the sample; behind the fill only the outer half of
+         * the pen shows. */
+        const double stroke_scale = static_cast<double>(font.pixelSize()) /
+            std::max(1, preview_layer.font_size);
         QPen stroke_pen(stroke_brush,
-            std::clamp(static_cast<double>(preview_layer.stroke_width), 0.5, 6.0));
+            std::clamp(preview_layer.stroke_width * stroke_scale *
+                           (preview_layer.outline_on_front ? 1.0 : 2.0),
+                       1.0, 8.0));
         stroke_pen.setJoinStyle(preview_layer.outline_join_style == 1 ? Qt::RoundJoin
                                 : preview_layer.outline_join_style == 2 ? Qt::BevelJoin
                                                                         : Qt::MiterJoin);
@@ -1553,11 +1780,16 @@ void StylePresetLibrary::ensureDefaults()
     /* After the user's own presets, so that those stay at the top. */
     for (const BuiltInGradient &entry : kBuiltInGradients)
         presets_.append(builtInGradientPreset(entry));
+    presets_.append(builtInTextPresets());
+    presets_.append(builtInObjectPresets());
 }
 
 StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
     : QWidget(parent), kind_(kind)
 {
+    sample_timer_ = new QTimer(this);
+    sample_timer_->setSingleShot(true);
+    connect(sample_timer_, &QTimer::timeout, this, &StylePresetPanel::renderNextObjectSample);
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
@@ -1582,23 +1814,27 @@ StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
     list_->setSelectionMode(QAbstractItemView::SingleSelection);
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
     layout->addWidget(list_, 1);
-    const bool gradient_library = kind_ == StylePresetKind::Gradient;
+    const bool object_library = kind_ == StylePresetKind::Object;
     thumbnail_size_ = fxm::ui::add_thumbnail_size_row(
         layout, list_,
-        gradient_library ? QStringLiteral("gradients") : QStringLiteral("text_styles"),
+        kind_ == StylePresetKind::Gradient ? QStringLiteral("gradients")
+            : object_library ? QStringLiteral("object_styles") : QStringLiteral("text_styles"),
         [this](int) { refreshList(); });
 
     auto *bar = fxm::ui::make_dock_bar(this);
     add_button_ = fxm::ui::add_dock_bar_button(
         bar, "add.svg", kind_ == StylePresetKind::Gradient
                             ? fxm_tr("OBSTitles.SaveGradientPreset")
-                            : fxm_tr("OBSTitles.SaveStylePreset"));
+                            : object_library ? fxm_tr("OBSTitles.AddObjectStyle")
+                                             : fxm_tr("OBSTitles.SaveStylePreset"));
     clone_button_ = fxm::ui::add_dock_bar_button(
         bar, "duplicate.svg", kind_ == StylePresetKind::Gradient
                                   ? QStringLiteral("Duplicate gradient")
-                                  : QStringLiteral("Duplicate text style"));
+                                  : object_library ? QStringLiteral("Duplicate object style")
+                                                   : QStringLiteral("Duplicate text style"));
     edit_button_ = fxm::ui::add_dock_bar_button(
-        bar, "edit.svg", QStringLiteral("Edit text style properties"));
+        bar, "edit.svg", object_library ? QStringLiteral("Rename object style")
+                                        : QStringLiteral("Edit text style properties"));
     delete_button_ = fxm::ui::add_dock_bar_button(
         bar, "delete.svg", fxm_tr("OBSTitles.DeleteStylePreset"));
     fxm::ui::add_dock_bar_stretch(bar);
@@ -1633,7 +1869,8 @@ StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
                 const StylePreset *preset = selectedPreset();
                 const bool user_preset = preset && !StylePresetLibrary::isBuiltIn(*preset);
                 delete_button_->setEnabled(user_preset);
-                edit_button_->setEnabled(preset && kind_ == StylePresetKind::Text);
+                edit_button_->setEnabled(preset && kind_ != StylePresetKind::Gradient &&
+                                         !isCodeProvided(*preset));
                 apply_button_->setEnabled(preset != nullptr);
                 clone_button_->setEnabled(preset != nullptr);
             });
@@ -1646,8 +1883,9 @@ StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
         if (!preset)
             return;
         QMenu menu(list_);
-        QAction *edit_action = kind_ == StylePresetKind::Text
-            ? menu.addAction(QStringLiteral("Edit")) : nullptr;
+        QAction *edit_action = kind_ == StylePresetKind::Gradient || isCodeProvided(*preset)
+            ? nullptr : menu.addAction(kind_ == StylePresetKind::Object
+                                           ? QStringLiteral("Rename") : QStringLiteral("Edit"));
         QAction *clone_action = menu.addAction(QStringLiteral("Duplicate"));
         QAction *remove_action = StylePresetLibrary::isBuiltIn(*preset)
             ? nullptr : menu.addAction(fxm_tr("OBSTitles.DeleteStylePreset"));
@@ -1686,6 +1924,11 @@ void StylePresetPanel::setCreatePresetCallback(std::function<StylePreset(const Q
 void StylePresetPanel::setApplyPresetCallback(std::function<void(const StylePreset &)> callback)
 {
     apply_callback_ = std::move(callback);
+}
+
+void StylePresetPanel::setCanCreatePresetCallback(std::function<bool()> callback)
+{
+    can_create_callback_ = std::move(callback);
 }
 
 void StylePresetPanel::reload()
@@ -1738,6 +1981,45 @@ void StylePresetPanel::refreshList()
         if (preset.id == current_id)
             list_->setCurrentItem(item);
     }
+    scheduleObjectSamples();
+}
+
+void StylePresetPanel::scheduleObjectSamples()
+{
+    if (kind_ == StylePresetKind::Object && isVisible() && !sample_timer_->isActive())
+        sample_timer_->start(kObjectRenderRetryMs);
+}
+
+void StylePresetPanel::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    scheduleObjectSamples();
+}
+
+/* One render per timer tick keeps the editor responsive while the library
+ * fills in. */
+void StylePresetPanel::renderNextObjectSample()
+{
+    if (!isVisible())
+        return;
+    const auto presets = library_.presets(kind_);
+    for (int row = 0; row < list_->count(); ++row) {
+        const QString id = list_->item(row)->data(Qt::UserRole).toString();
+        for (const auto &preset : presets) {
+            if (preset.id != id || !objectSampleMissing(preset))
+                continue;
+            if (tryRenderObjectSample(preset)) {
+                const int extent = thumbnail_size_->value();
+                const QPixmap pixmap = StylePresetLibrary::thumbnail(
+                    preset, QSize(extent, extent), devicePixelRatioF());
+                QIcon icon(pixmap);
+                icon.addPixmap(pixmap, QIcon::Selected);
+                list_->item(row)->setIcon(icon);
+            }
+            scheduleObjectSamples();
+            return;
+        }
+    }
 }
 
 StylePreset *StylePresetPanel::selectedPreset()
@@ -1763,10 +2045,16 @@ const StylePreset *StylePresetPanel::selectedPreset() const
 void StylePresetPanel::addCurrentAsPreset()
 {
     if (!create_callback_) return;
-    bool ok = false;
     const QString dialog_title = kind_ == StylePresetKind::Gradient
         ? fxm_tr("OBSTitles.SaveGradientPreset")
-        : fxm_tr("OBSTitles.SaveStylePreset");
+        : kind_ == StylePresetKind::Object ? fxm_tr("OBSTitles.AddObjectStyle")
+                                           : fxm_tr("OBSTitles.SaveStylePreset");
+    if (can_create_callback_ && !can_create_callback_()) {
+        QMessageBox::information(this, dialog_title,
+                                 fxm_tr("OBSTitles.ObjectStyleNeedsSelection"));
+        return;
+    }
+    bool ok = false;
     const QString name = QInputDialog::getText(this, dialog_title, fxm_tr("OBSTitles.StylePresetName"), QLineEdit::Normal, QString(), &ok);
     if (!ok || name.trimmed().isEmpty()) return;
     const QString category = QInputDialog::getText(this, fxm_tr("OBSTitles.StylePresetCategory"), fxm_tr("OBSTitles.StylePresetCategory"), QLineEdit::Normal, QStringLiteral("User"), &ok);
@@ -1785,8 +2073,27 @@ void StylePresetPanel::applySelectedPreset()
 void StylePresetPanel::editSelectedPreset()
 {
     const StylePreset *preset = selectedPreset();
-    if (!preset || kind_ != StylePresetKind::Text)
+    if (!preset || kind_ == StylePresetKind::Gradient || isCodeProvided(*preset))
         return;
+    if (kind_ == StylePresetKind::Object) {
+        StylePreset renamed = *preset;
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, QStringLiteral("Rename object style"),
+            fxm_tr("OBSTitles.StylePresetName"), QLineEdit::Normal, renamed.name, &ok);
+        if (!ok || name.trimmed().isEmpty())
+            return;
+        const QString category = QInputDialog::getText(this, QStringLiteral("Rename object style"),
+            fxm_tr("OBSTitles.StylePresetCategory"), QLineEdit::Normal, renamed.category, &ok);
+        if (!ok)
+            return;
+        renamed.name = name.trimmed();
+        if (!category.trimmed().isEmpty())
+            renamed.category = category.trimmed();
+        library_.upsert(renamed);
+        rebuildCategoryFilter();
+        refreshList();
+        return;
+    }
     TextStyleEditDialog dialog(*preset, this);
     if (dialog.exec() != QDialog::Accepted)
         return;
@@ -1802,6 +2109,15 @@ void StylePresetPanel::cloneSelectedPreset()
         return;
 
     StylePreset clone = *preset;
+    /* A saved copy carries its own thumbnail, so it can be exported. */
+    if (clone.kind == StylePresetKind::Object &&
+        clone.payload.value(QStringLiteral("thumbnail")).toString().isEmpty()) {
+        const QImage cached = objectSamples().value(clone.id).image;
+        clone.payload[QStringLiteral("thumbnail")] = cached.isNull()
+            ? objectSampleThumbnail(objectStyleJson(clone),
+                                    clone.payload.value(QStringLiteral("threeD")).toBool())
+            : encodedThumbnail(cached);
+    }
     clone.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     /* A copy of a built-in style belongs to the user, so it can be removed. */
     if (StylePresetLibrary::isBuiltIn(clone))

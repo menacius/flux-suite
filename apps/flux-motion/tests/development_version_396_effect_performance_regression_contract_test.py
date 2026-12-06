@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,10 +19,8 @@ docs_index = read("docs/README.md")
 audit = read("docs/VALIDATION_HISTORY.md")
 manifest = json.loads(read("tests/test-suite-manifest.json"))
 
-cmake_version = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake)
-build_version = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build)
-assert cmake_version and int(cmake_version.group(1)) >= 396
-assert build_version and int(build_version.group(1)) >= 396
+assert flux_development_version() >= 396
+assert flux_development_version() >= 396
 assert manifest["development_version"] >= 396
 assert "# v0.8.13-alpha — Development Version 396" in changelog
 assert "VALIDATION_HISTORY.md" in docs_index

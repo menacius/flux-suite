@@ -1,13 +1,14 @@
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 ROOT = Path(__file__).resolve().parents[1]
 def read(p): return (ROOT / p).read_text(encoding='utf-8')
 
 def test_metadata():
     assert 'VERSION 0.8.12' in read('CMakeLists.txt')
-    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read('CMakeLists.txt')).group(1)) >= 279
+    assert flux_development_version() >= 279
     assert 'PLUGIN_VERSION "0.8.12-alpha"' in read('src/core/build-info.h')
-    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read('src/core/build-info.h')).group(1)) >= 279
+    assert flux_development_version() >= 279
     assert '|gpu-text-pipeline=279' in read('../../packages/flux-common/Shared/rendering-engine/title-source/source-lifecycle-playback.inc')
 
 def test_stroke_clip():

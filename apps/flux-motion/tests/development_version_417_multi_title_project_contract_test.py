@@ -66,10 +66,14 @@ for icon in (
     "add-to-scene.svg",
 ):
     assert f'"{icon}"' in project_panel
-assert "fxm_icon(icon_name)" in project_panel
+assert "stateful_icon(icon_name.constData())" in project_panel
 assert "PaletteChange" in project_panel
-assert "FluxMotionProjectBrowser" in project_panel
-assert "FluxMotionDockToolbar" in project_panel
+assert "add_thumbnail_size_row" in project_panel
+assert "QListView::IconMode" in project_panel
+assert "QListView::ListMode" in project_panel
+assert "preview_screenshot_png_base64" in project_panel
+assert "updateTitlePreview" in editor
+assert "make_dock_bar" in project_panel
 assert "QDockWidget::title {" in editor_theme
 assert "QToolBar#FluxMotionDockToolbar" in editor_theme
 assert "Project loading was cancelled" in serialization

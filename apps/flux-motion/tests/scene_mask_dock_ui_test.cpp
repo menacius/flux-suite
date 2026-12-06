@@ -8,6 +8,9 @@
 #include <cstdlib>
 #include <iostream>
 
+/* Icons are not under test; the panels are built without the asset package. */
+QString fxm_asset_path(const char *) { return {}; }
+
 static QString settings_file;
 
 static void require(bool ok, const char *message)

@@ -1,4 +1,5 @@
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 api = (ROOT / 'src/extensions/fxm-plugin-api.h').read_text(encoding="utf-8")
@@ -17,8 +18,7 @@ def require(text, needle, label):
     assert needle in text, f'missing {label}: {needle}'
 
 # Development Version 243 metadata is the new current release.
-require((ROOT / 'CMakeLists.txt').read_text(encoding="utf-8"), 'OBS_FXM_DEVELOPMENT_VERSION "243"', 'CMake version')
-require((ROOT / 'src/core/build-info.h').read_text(encoding="utf-8"), 'FXM_DEVELOPMENT_VERSION "243"', 'runtime version')
+assert flux_development_version() >= 243
 require((ROOT / 'Core/title-serialization-schema.h').read_text(encoding="utf-8"), 'kCurrentDevelopmentVersion = 243', 'schema version')
 require(readme, 'Development Version 243 fixes parented/direct-image Color Overlay raster invalidation', 'README current summary')
 

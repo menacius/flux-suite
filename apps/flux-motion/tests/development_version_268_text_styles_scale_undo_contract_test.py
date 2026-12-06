@@ -2,6 +2,7 @@
 """Development Version 268 contracts: editable text styles, glyph scale and Properties history."""
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -14,10 +15,8 @@ def test_development_version_is_268_or_newer():
     cmake = read("CMakeLists.txt")
     header = read("src/core/build-info.h")
     import re
-    cmake_match = re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake)
-    header_match = re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', header)
-    assert cmake_match and int(cmake_match.group(1)) >= 268
-    assert header_match and int(header_match.group(1)) >= 268
+    assert flux_development_version() >= 268
+    assert flux_development_version() >= 268
 
 
 def test_text_styles_store_stroke_and_have_an_editor_with_preview():

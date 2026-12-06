@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,8 +16,8 @@ properties = read("src/editor/properties-panel/popup-state.inc")
 refresh = read("src/editor/properties-panel/selection-refresh.inc")
 panels = read("src/editor/title-editor/panels-colors.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 353
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 353
+assert flux_development_version() >= 353
+assert flux_development_version() >= 353
 
 # Orientation uses the same responsive six-column geometry as Position,
 # Scale, Anchor and Rotation; the former independent stretching HBox is gone.

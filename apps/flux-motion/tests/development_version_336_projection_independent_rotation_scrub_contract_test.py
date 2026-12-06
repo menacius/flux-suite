@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import json
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,8 +19,8 @@ manifest = json.loads(read("tests/test-suite-manifest.json"))
 gizmo = read("src/canvas/canvas-preview/editor-3d-tools.inc")
 canvas_h = read("src/canvas/canvas-preview.h")
 
-assert int(cmake.split('OBS_FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 336
-assert int(build.split('FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 336
+assert flux_development_version() >= 336
+assert flux_development_version() >= 336
 assert manifest["development_version"] >= 336
 
 # Hit-testing still selects the real projected ring, but drag magnitude is a

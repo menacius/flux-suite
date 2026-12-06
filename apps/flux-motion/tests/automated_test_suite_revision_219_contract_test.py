@@ -4,6 +4,7 @@
 import json
 import re
 from pathlib import Path
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,8 +26,7 @@ manifest = json.loads(read("tests/test-suite-manifest.json"))
 readme = read("README.md")
 changelog = read("docs/CHANGELOG.md")
 
-assert re.search(r'set\(OBS_FXM_DEVELOPMENT_VERSION \"(219|2[2-9][0-9]|[3-9][0-9]{2,})\"\)', cmake)
-assert re.search(r'#define FXM_DEVELOPMENT_VERSION \"(219|2[2-9][0-9]|[3-9][0-9]{2,})\"', build)
+assert flux_development_version() >= 219
 assert re.search(r'kCurrentDevelopmentVersion = (219|2[2-9][0-9]|[3-9][0-9]{2,})', schema)
 assert 'case 219:' in schema
 

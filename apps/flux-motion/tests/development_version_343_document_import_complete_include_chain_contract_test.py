@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
@@ -10,8 +11,8 @@ build = (ROOT / "src/core/build-info.h").read_text(encoding="utf-8")
 editor = (ROOT / "src/editor/title-editor.cpp").read_text(encoding="utf-8")
 manifest = json.loads((ROOT / "tests/test-suite-manifest.json").read_text(encoding="utf-8"))
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 343
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 343
+assert flux_development_version() >= 343
+assert flux_development_version() >= 343
 assert manifest["development_version"] >= 343
 
 chain = [

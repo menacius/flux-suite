@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import json
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,8 +22,8 @@ hierarchy = read("src/editor/title-editor-internal/hierarchy-model.inc")
 title_data = read("Core/title-data.h")
 docks = read("src/editor/title-editor/commands-docks.inc")
 
-assert int(cmake.split('OBS_FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 333
-assert int(build.split('FXM_DEVELOPMENT_VERSION "', 1)[1].split('"', 1)[0]) >= 333
+assert flux_development_version() >= 333
+assert flux_development_version() >= 333
 assert manifest["development_version"] >= 333
 
 camera_buttons = (

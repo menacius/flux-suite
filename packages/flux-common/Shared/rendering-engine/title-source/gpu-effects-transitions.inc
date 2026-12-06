@@ -1035,6 +1035,75 @@ technique Draw
  * sample alpha, so a separate max-coverage texture cannot alter this resolve.
  * Avoiding that redundant texture/pass cuts temporal compositing work without
  * changing the authored shutter exposure. */
+/* One pass of the vector motion blur integral. Each row triple is the
+ * homography that carries the output texel along its motion vector into an
+ * earlier pose of the same moving layer; reads outside the used region of the
+ * target are transparent. */
+static constexpr const char *kGpuMotionIntegrateEffect = R"(
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float3 rowX1;
+uniform float3 rowY1;
+uniform float3 rowW1;
+uniform float3 rowX2;
+uniform float3 rowY2;
+uniform float3 rowW2;
+uniform float3 rowX3;
+uniform float3 rowY3;
+uniform float3 rowW3;
+uniform float2 uvLimit;
+uniform int tapCount;
+
+sampler_state textureSampler {
+    Filter = Linear;
+    AddressU = Clamp;
+    AddressV = Clamp;
+};
+
+struct VertDataIn { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+struct VertDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+
+VertDataOut VSDefault(VertDataIn v)
+{
+    VertDataOut o;
+    o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+    o.uv = v.uv;
+    return o;
+}
+
+float4 ReadPose(float2 uv, float3 rowX, float3 rowY, float3 rowW)
+{
+    float3 p = float3(uv, 1.0);
+    float w = dot(rowW, p);
+    if (abs(w) < 0.000001)
+        return float4(0.0, 0.0, 0.0, 0.0);
+    float2 mapped = float2(dot(rowX, p), dot(rowY, p)) / w;
+    float2 inside = step(float2(0.0, 0.0), mapped) * step(mapped, uvLimit);
+    return image.Sample(textureSampler, mapped) * (inside.x * inside.y);
+}
+
+float4 PSIntegrate(VertDataOut v) : TARGET
+{
+    float4 sum = image.Sample(textureSampler, v.uv);
+    if (tapCount > 1)
+        sum += ReadPose(v.uv, rowX1, rowY1, rowW1);
+    if (tapCount > 2)
+        sum += ReadPose(v.uv, rowX2, rowY2, rowW2);
+    if (tapCount > 3)
+        sum += ReadPose(v.uv, rowX3, rowY3, rowW3);
+    return sum / float(tapCount);
+}
+
+technique Draw
+{
+    pass
+    {
+        vertex_shader = VSDefault(v);
+        pixel_shader = PSIntegrate(v);
+    }
+}
+)";
+
 static constexpr const char *kGpuTemporalCompositeEffect = R"(
 uniform float4x4 ViewProj;
 uniform texture2d accumulatedImage;

@@ -1,6 +1,7 @@
 
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -8,8 +9,8 @@ def read(rel):
     return (ROOT / rel).read_text(encoding='utf-8')
 
 def test_development_version_synchronized_to_262():
-    assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', read('CMakeLists.txt')).group(1)) >= 262
-    assert int(re.search(r'#define FXM_DEVELOPMENT_VERSION "(\d+)"', read('src/core/build-info.h')).group(1)) >= 262
+    assert flux_development_version() >= 262
+    assert flux_development_version() >= 262
     schema = read('Core/title-serialization-schema.h')
     assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)) >= 262
     for version in range(245, 263):

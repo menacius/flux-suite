@@ -1,5 +1,6 @@
 from pathlib import Path
 import re
+from support.flux_version import development_version as flux_development_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,8 +17,8 @@ modern_cpp = read("Editor/fxm-modern-controls.cpp")
 internal_h = read("src/editor/title-editor-internal.h")
 hierarchy = read("src/editor/title-editor-internal/hierarchy-model.inc")
 
-assert int(re.search(r'OBS_FXM_DEVELOPMENT_VERSION "(\d+)"', cmake).group(1)) >= 349
-assert int(re.search(r'FXM_DEVELOPMENT_VERSION "(\d+)"', build).group(1)) >= 349
+assert flux_development_version() >= 349
+assert flux_development_version() >= 349
 
 # hierarchy-model.inc is included by many editor-facing translation units, so
 # it must not depend on a private constant formerly declared in a sibling .inc.
