@@ -56,7 +56,7 @@ int main(int argc, char **argv)
                        "theme selection interface") && ok;
     ok = require_token(theme_source, "QStringLiteral(\"flux-motion\")",
                        "Flux Motion default") && ok;
-    ok = require_token(theme_source, "QColor(0x78, 0x38, 0xf5)",
+    ok = require_token(theme_source, "flux::theme::kMotionAccent",
                        "Flux Motion accent") && ok;
     ok = require_token(theme_source, "QSettings",
                        "persistent theme selection") && ok;

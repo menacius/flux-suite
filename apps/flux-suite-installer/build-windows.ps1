@@ -108,12 +108,15 @@ if (-not $SkipSetup) {
         Remove-Item -LiteralPath $SetupOutputDir -Recurse -Force
     }
     New-Item -ItemType Directory -Force -Path $SetupOutputDir | Out-Null
-    $VersionLabel = (Get-Content -Raw -LiteralPath (Join-Path $SourceDir 'VERSION.txt')).Trim()
+    $VersionLabel = ([string]@(Get-Content -LiteralPath (Join-Path $SourceDir 'VERSION.txt'))[0]).Trim()
+    $NumericMatch = [regex]::Match($VersionLabel, '\d+\.\d+\.\d+')
+    if (-not $NumericMatch.Success) { throw "VERSION.txt has no release label: $VersionLabel" }
+    $NumericVersion = "$($NumericMatch.Value).0"
     $OutputBaseFilename = 'Flux_Suite_Setup_' + ($VersionLabel -replace '[\\/:*?"<>|\s]+', '_') + '_windows-x64'
     $SetupScript = Join-Path $SourceDir 'setup\flux-suite.iss'
     Write-Host 'Building first-run Flux Suite Setup' -ForegroundColor Cyan
     & $InnoCompiler "/DFluxSourceDir=$OutputDir" "/DFluxSetupOutputDir=$SetupOutputDir" `
-        "/DFluxAppVersion=$VersionLabel" "/DFluxNumericVersion=0.8.21.0" `
+        "/DFluxAppVersion=$VersionLabel" "/DFluxNumericVersion=$NumericVersion" `
         "/DFluxOutputBaseFilename=$OutputBaseFilename" $SetupScript
     if ($LASTEXITCODE -ne 0) { throw 'First-run setup build failed.' }
     $SetupExecutable = Join-Path $SetupOutputDir "$OutputBaseFilename.exe"

@@ -391,110 +391,9 @@ static void cairo_add_layer_shape(cairo_t *cr, const Layer &layer, double w, dou
     cairo_append_qpainter_path(cr, path, closed);
 }
 
-static double eval_origin_x(const Layer &layer, double t)
-{
-    return std::clamp(layer.origin_prop.is_animated()
-                          ? layer.origin_prop.evaluate(t).x
-                          : (double)layer.origin_x,
-                      0.0, 1.0);
-}
+#include "layer-evaluation/gradient-type.inc"
+#include "layer-evaluation/fill-gradient.inc"
 
-static double eval_origin_y(const Layer &layer, double t)
-{
-    return std::clamp(layer.origin_prop.is_animated()
-                          ? layer.origin_prop.evaluate(t).y
-                          : (double)layer.origin_y,
-                      0.0, 1.0);
-}
-
-static int eval_channel(const AnimatedProperty &prop, double fallback, double t)
-{
-    return (int)std::clamp(std::round(prop.is_animated() ? prop.evaluate(t) : fallback),
-                           0.0, 255.0);
-}
-
-static uint32_t eval_text_color(const Layer &layer, double t)
-{
-    const uint32_t authored = !layer.rich_text.empty()
-        ? layer.rich_text.default_format.fill.color
-        : layer.text_color;
-    return ((uint32_t)eval_channel(layer.text_color_a, (authored >> 24) & 0xFF, t) << 24) |
-           ((uint32_t)eval_channel(layer.text_color_r, (authored >> 16) & 0xFF, t) << 16) |
-           ((uint32_t)eval_channel(layer.text_color_g, (authored >> 8) & 0xFF, t) << 8) |
-           (uint32_t)eval_channel(layer.text_color_b, authored & 0xFF, t);
-}
-
-static uint32_t eval_fill_color(const Layer &layer, double t)
-{
-    return ((uint32_t)eval_channel(layer.fill_color_a, (layer.fill_color >> 24) & 0xFF, t) << 24) |
-           ((uint32_t)eval_channel(layer.fill_color_r, (layer.fill_color >> 16) & 0xFF, t) << 16) |
-           ((uint32_t)eval_channel(layer.fill_color_g, (layer.fill_color >> 8) & 0xFF, t) << 8) |
-           (uint32_t)eval_channel(layer.fill_color_b, layer.fill_color & 0xFF, t);
-}
-
-static uint32_t eval_stroke_color(const Layer &layer, double t)
-{
-    return ((uint32_t)eval_channel(layer.stroke_color_a, (layer.stroke_color >> 24) & 0xFF, t) << 24) |
-           ((uint32_t)eval_channel(layer.stroke_color_r, (layer.stroke_color >> 16) & 0xFF, t) << 16) |
-           ((uint32_t)eval_channel(layer.stroke_color_g, (layer.stroke_color >> 8) & 0xFF, t) << 8) |
-           (uint32_t)eval_channel(layer.stroke_color_b, layer.stroke_color & 0xFF, t);
-}
-
-static QColor gradient_color_with_opacity(uint32_t argb, double gradient_opacity, double stop_opacity)
-{
-    QColor color((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF, (argb >> 24) & 0xFF);
-    color.setAlphaF(std::clamp((double)color.alphaF() * gradient_opacity * stop_opacity, 0.0, 1.0));
-    return color;
-}
-
-
-static void apply_extra_gradient_stops(QGradient &gradient, const std::vector<GradientStop> &stops, double gradient_opacity)
-{
-    for (const auto &stop : stops) {
-        const double pos = std::clamp((double)stop.position, 0.0, 1.0);
-        gradient.setColorAt(pos, gradient_color_with_opacity(stop.color, gradient_opacity, stop.opacity));
-    }
-}
-
-static void apply_base_gradient_stops(QGradient &gradient,
-                                      double start_pos, uint32_t start_color, double start_opacity,
-                                      double end_pos, uint32_t end_color, double end_opacity,
-                                      const std::vector<GradientStop> &extra_stops,
-                                      double opacity)
-{
-    gradient.setColorAt(start_pos, gradient_color_with_opacity(start_color, opacity, start_opacity));
-    gradient.setColorAt(end_pos, gradient_color_with_opacity(end_color, opacity, end_opacity));
-    apply_extra_gradient_stops(gradient, extra_stops, opacity);
-}
-
-static int normalized_gradient_type(int gradient_type)
-{
-    switch (std::clamp(gradient_type, 0, 4)) {
-    case 1: return 1;
-    case 2: return 2;
-    case 4: return 1;
-    case 0:
-    case 3:
-    default: return 0;
-    }
-}
-
-static int normalized_gradient_spread(int gradient_spread, int gradient_type)
-{
-    if (gradient_spread == 1 || gradient_spread == 2)
-        return gradient_spread;
-    return std::clamp(gradient_type, 0, 4) == 3 ? 1 : 0;
-}
-
-static QGradient::Spread qt_gradient_spread(int gradient_spread, int gradient_type)
-{
-    switch (normalized_gradient_spread(gradient_spread, gradient_type)) {
-    case 1: return QGradient::ReflectSpread;
-    case 2: return QGradient::RepeatSpread;
-    case 0:
-    default: return QGradient::PadSpread;
-    }
-}
 
 static cairo_extend_t cairo_gradient_extend(int gradient_spread, int gradient_type)
 {
@@ -506,83 +405,7 @@ static cairo_extend_t cairo_gradient_extend(int gradient_spread, int gradient_ty
     }
 }
 
-static QBrush make_gradient_brush(int gradient_type,
-                                  int gradient_spread,
-                                  const QRectF &box,
-                                  double opacity,
-                                  double center_x, double center_y,
-                                  double focal_x, double focal_y,
-                                  double scale, double angle_degrees,
-                                  double start_pos, uint32_t start_color, double start_opacity,
-                                  double end_pos, uint32_t end_color, double end_opacity,
-                                  const std::vector<GradientStop> &extra_stops)
-{
-    const int type = normalized_gradient_type(gradient_type);
-    const QGradient::Spread spread = qt_gradient_spread(gradient_spread, gradient_type);
-    const double cx = box.left() + center_x * box.width();
-    const double cy = box.top() + center_y * box.height();
-    const double safe_scale = std::clamp(scale, 0.01, 100.0);
-    const double length = std::max(1.0, std::hypot(box.width(), box.height()) * 0.5 * safe_scale);
-    const double angle = angle_degrees * kPi / 180.0;
-    const double dx = std::cos(angle) * length;
-    const double dy = std::sin(angle) * length;
-
-    if (type == 1) {
-        const double radius = std::max(box.width(), box.height()) * 0.5 * safe_scale;
-        QRadialGradient gradient(QPointF(cx, cy), std::max(1.0, radius),
-                                 QPointF(box.left() + focal_x * box.width(),
-                                         box.top() + focal_y * box.height()));
-        gradient.setSpread(spread);
-        apply_base_gradient_stops(gradient, start_pos, start_color, start_opacity,
-                                  end_pos, end_color, end_opacity, extra_stops, opacity);
-        return QBrush(gradient);
-    }
-
-    if (type == 2) {
-        QConicalGradient gradient(QPointF(cx, cy), -angle_degrees);
-        apply_base_gradient_stops(gradient, start_pos, start_color, start_opacity,
-                                  end_pos, end_color, end_opacity, extra_stops, opacity);
-        return QBrush(gradient);
-    }
-
-    QLinearGradient gradient(QPointF(cx - dx, cy - dy), QPointF(cx + dx, cy + dy));
-    gradient.setSpread(spread);
-    apply_base_gradient_stops(gradient, start_pos, start_color, start_opacity,
-                              end_pos, end_color, end_opacity, extra_stops, opacity);
-    return QBrush(gradient);
-}
-
-static QBrush gradient_fill_brush(const Layer &layer, const QRectF &box, double layer_opacity = 1.0)
-{
-    return make_gradient_brush(layer.gradient_type, layer.gradient_spread, box,
-                               std::clamp((double)layer.gradient_opacity * layer_opacity, 0.0, 1.0),
-                               layer.gradient_center_x, layer.gradient_center_y,
-                               layer.gradient_focal_x, layer.gradient_focal_y,
-                               layer.gradient_scale, layer.gradient_angle,
-                               std::clamp((double)layer.gradient_start_pos, 0.0, 1.0),
-                               layer.gradient_start_color, layer.gradient_start_opacity,
-                               std::clamp((double)layer.gradient_end_pos, 0.0, 1.0),
-                               layer.gradient_end_color, layer.gradient_end_opacity,
-                               layer.gradient_stops);
-}
-
 static const LayerEffect *find_layer_effect(const Layer &layer, LayerEffectType type);
-
-static QBrush background_gradient_fill_brush(const Layer &layer, const QRectF &box, double layer_opacity = 1.0)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    if (!effect) return QBrush(Qt::NoBrush);
-    return make_gradient_brush(effect->effect_gradient_type, effect->effect_gradient_spread, box,
-                               std::clamp((double)effect->effect_gradient_opacity * layer_opacity, 0.0, 1.0),
-                               effect->effect_gradient_center_x, effect->effect_gradient_center_y,
-                               effect->effect_gradient_focal_x, effect->effect_gradient_focal_y,
-                               effect->effect_gradient_scale, effect->effect_gradient_angle,
-                               std::clamp((double)effect->effect_gradient_start_pos, 0.0, 1.0),
-                               effect->effect_gradient_start_color, effect->effect_gradient_start_opacity,
-                               std::clamp((double)effect->effect_gradient_end_pos, 0.0, 1.0),
-                               effect->effect_gradient_end_color, effect->effect_gradient_end_opacity,
-                               effect->effect_gradient_stops);
-}
 
 static QBrush stroke_gradient_fill_brush(const Layer &layer, const QRectF &box, double layer_opacity = 1.0)
 {
@@ -715,7 +538,8 @@ static cairo_pattern_t *create_background_gradient_pattern(const Layer &layer, d
     return create_background_gradient_pattern_for_effect(*effect, x, y, w, h, layer_alpha);
 }
 
-static cairo_pattern_t *create_background_gradient_pattern_for_effect(const LayerEffect &effect, double x, double y, double w, double h, double layer_alpha)
+template <typename GradientSource>
+static cairo_pattern_t *create_effect_gradient_pattern_impl(const GradientSource &effect, double conical_stroke_width, double x, double y, double w, double h, double layer_alpha)
 {
     if (normalized_gradient_type(effect.effect_gradient_type) == 2)
         return create_conical_gradient_pattern(
@@ -730,7 +554,7 @@ static cairo_pattern_t *create_background_gradient_pattern_for_effect(const Laye
                                 std::clamp((double)effect.effect_gradient_end_pos, 0.0, 1.0),
                                 effect.effect_gradient_end_color, effect.effect_gradient_end_opacity,
                                 effect.effect_gradient_stops),
-            x, y, w, h, effect.effect_stroke_width * 2.0);
+            x, y, w, h, conical_stroke_width * 2.0);
     const double opacity = std::clamp((double)effect.effect_gradient_opacity * layer_alpha, 0.0, 1.0);
     const double cx = x + (double)effect.effect_gradient_center_x * w;
     const double cy = y + (double)effect.effect_gradient_center_y * h;
@@ -761,6 +585,31 @@ static cairo_pattern_t *create_background_gradient_pattern_for_effect(const Laye
         add_stop(stop.position, stop.color, stop.opacity);
     cairo_pattern_set_extend(pattern, cairo_gradient_extend(effect.effect_gradient_spread, effect.effect_gradient_type));
     return pattern;
+}
+
+static cairo_pattern_t *create_background_gradient_pattern_for_effect(const LayerEffect &effect, double x, double y, double w, double h, double layer_alpha)
+{
+    return create_effect_gradient_pattern_impl(effect, effect.effect_stroke_width, x, y, w, h, layer_alpha);
+}
+
+/* Gradient of a Background Color stroke, over the same box as the fill. */
+static cairo_pattern_t *create_effect_stroke_gradient_pattern(const LayerEffect &effect, double x, double y, double w, double h, double layer_alpha)
+{
+    return create_effect_gradient_pattern_impl(effect.effect_stroke_gradient, effect.effect_stroke_width, x, y, w, h, layer_alpha);
+}
+
+static QBrush effect_stroke_gradient_brush(const EffectStrokeGradient &g, const QRectF &box, double layer_opacity)
+{
+    return make_gradient_brush(g.effect_gradient_type, g.effect_gradient_spread, box,
+                               std::clamp((double)g.effect_gradient_opacity * layer_opacity, 0.0, 1.0),
+                               g.effect_gradient_center_x, g.effect_gradient_center_y,
+                               g.effect_gradient_focal_x, g.effect_gradient_focal_y,
+                               g.effect_gradient_scale, g.effect_gradient_angle,
+                               std::clamp((double)g.effect_gradient_start_pos, 0.0, 1.0),
+                               g.effect_gradient_start_color, g.effect_gradient_start_opacity,
+                               std::clamp((double)g.effect_gradient_end_pos, 0.0, 1.0),
+                               g.effect_gradient_end_color, g.effect_gradient_end_opacity,
+                               g.effect_gradient_stops);
 }
 
 static const LayerEffect *find_layer_effect(const Layer &layer, LayerEffectType type)
@@ -953,53 +802,7 @@ static Qt::PenJoinStyle outline_pen_join_style(const Layer &layer)
     }
 }
 
-static bool eval_shadow_enabled(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect && eval_effect_enabled(*effect, t);
-}
-
-static bool eval_long_shadow_enabled(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::LongShadow);
-    return effect && eval_effect_enabled(*effect, t);
-}
-
-static double eval_shadow_opacity(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? std::clamp(effect->opacity_prop.is_animated() ? effect->opacity_prop.evaluate(t) : (double)effect->effect_opacity, 0.0, 1.0) : 0.0;
-}
-
-static double eval_shadow_distance(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? std::max(0.0, effect->distance_prop.is_animated() ? effect->distance_prop.evaluate(t) : (double)effect->effect_distance) : 0.0;
-}
-
-static double eval_shadow_angle(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? (effect->angle_prop.is_animated() ? effect->angle_prop.evaluate(t) : (double)effect->effect_angle) : 0.0;
-}
-
-static double eval_shadow_blur(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? std::max(0.0, effect->size_prop.is_animated() ? effect->size_prop.evaluate(t) : (double)effect->effect_size) : 0.0;
-}
-
-static double eval_shadow_spread(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? std::max(0.0, effect->spread_prop.is_animated() ? effect->spread_prop.evaluate(t) : (double)effect->effect_spread) : 0.0;
-}
-
-static uint32_t eval_shadow_color(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? eval_effect_color(*effect, t) : 0x00000000;
-}
+#include "layer-evaluation/shadow.inc"
 
 static QPointF shadow_offset(const Layer &layer, double t)
 {
@@ -1333,108 +1136,4 @@ static void paint_qimage(cairo_t *cr, const QImage &image, double x, double y, d
  * ══════════════════════════════════════════════════════════════════ */
 
 
-static QLocale locale_for_text_transform(const QString &text)
-{
-    QLocale locale;
-    for (const QChar ch : text) {
-        uint u = ch.unicode();
-        if (u >= 0x0370 && u <= 0x03FF)
-            return QLocale(QLocale::Greek, QLocale::Greece);
-        if (QStringLiteral("ıİşŞğĞçÇ").contains(ch))
-            return QLocale(QLocale::Turkish, QLocale::Turkey);
-        if (ch == QChar(0x00DF))
-            return QLocale(QLocale::German, QLocale::Germany);
-    }
-    return locale;
-}
-
-
-static QString php_date_format(const QString &format, const QDateTime &date_time)
-{
-    QString out;
-    const QDate date = date_time.date();
-    const QTime time = date_time.time();
-    for (int i = 0; i < format.size(); ++i) {
-        const QChar token = format.at(i);
-        if (token == QLatin1Char('\\') && i + 1 < format.size()) {
-            out.append(format.at(++i));
-            continue;
-        }
-        switch (token.unicode()) {
-        case 'd': out += QString("%1").arg(date.day(), 2, 10, QChar('0')); break;
-        case 'D': out += date_time.toString("ddd"); break;
-        case 'j': out += QString::number(date.day()); break;
-        case 'l': out += date_time.toString("dddd"); break;
-        case 'F': out += date_time.toString("MMMM"); break;
-        case 'm': out += QString("%1").arg(date.month(), 2, 10, QChar('0')); break;
-        case 'M': out += date_time.toString("MMM"); break;
-        case 'n': out += QString::number(date.month()); break;
-        case 'Y': out += QString::number(date.year()); break;
-        case 'y': out += QString("%1").arg(date.year() % 100, 2, 10, QChar('0')); break;
-        case 'a': out += (time.hour() < 12 ? "am" : "pm"); break;
-        case 'A': out += (time.hour() < 12 ? "AM" : "PM"); break;
-        case 'g': { int h = time.hour() % 12; out += QString::number(h == 0 ? 12 : h); break; }
-        case 'G': out += QString::number(time.hour()); break;
-        case 'h': { int h = time.hour() % 12; out += QString("%1").arg(h == 0 ? 12 : h, 2, 10, QChar('0')); break; }
-        case 'H': out += QString("%1").arg(time.hour(), 2, 10, QChar('0')); break;
-        case 'i': out += QString("%1").arg(time.minute(), 2, 10, QChar('0')); break;
-        case 's': out += QString("%1").arg(time.second(), 2, 10, QChar('0')); break;
-        case 'U': out += QString::number(date_time.toSecsSinceEpoch()); break;
-        default: out.append(token); break;
-        }
-    }
-    return out;
-}
-
-static QString clock_text_for_layer(const Layer &layer)
-{
-    QString format = QString::fromStdString(layer.clock_format);
-    if (format.isEmpty()) format = QStringLiteral("H:i:s");
-    return php_date_format(format, QDateTime::currentDateTime());
-}
-
-static QString display_text_for_style(const Layer &layer)
-{
-    QString text = layer.type == LayerType::Clock
-        ? clock_text_for_layer(layer)
-        : QString::fromStdString(effective_external_string(
-              layer, ExternalPropertyPaths::TextContent, layer.text_content));
-    if (layer.text_style == 1)
-        return fxm::text::greek_caps_upper(text, locale_for_text_transform(text));
-    return text;
-}
-
-static void apply_text_style_to_font(QFont &font, const Layer &layer)
-{
-    if (layer.text_style == 2)
-        font.setCapitalization(QFont::SmallCaps);
-    if (layer.text_style == 3 || layer.text_style == 4)
-        font.setPixelSize(std::max(1, (int)std::round(font.pixelSize() * 0.65)));
-}
-
-static QFont font_for_layer(const Layer &layer, double t)
-{
-    const QString family = QString::fromStdString(layer.font_family);
-    const QString style = QString::fromStdString(layer.font_style);
-    QFontDatabase fdb;
-    QFont font = !style.isEmpty()
-        ? fdb.font(family, style, (int)std::round(eval_text_font_size(layer, t)))
-        : QFont(family);
-    font.setFamily(family);
-    font.setPixelSize((int)std::round(eval_text_font_size(layer, t)));
-    if (!style.isEmpty())
-        font.setStyleName(style);
-    font.setBold(layer.font_bold);
-    font.setItalic(layer.font_italic);
-    font.setUnderline(layer.text_underline);
-    font.setStrikeOut(layer.text_strikethrough);
-    font.setKerning(layer.kerning_mode != 2 && layer.font_kerning);
-    const float effective_tracking = (float)eval_char_tracking(layer, t) + (layer.kerning_mode == 2 ? layer.manual_kerning : 0.0f);
-    font.setLetterSpacing(QFont::AbsoluteSpacing, effective_tracking);
-    font.setWordSpacing(!layer.rich_text.empty()
-                            ? layer.rich_text.default_format.word_spacing
-                            : layer.text_word_spacing);
-    font.setStretch(std::clamp((int)std::round(eval_char_scale_x(layer, t) * 100.0), 1, 4000));
-    apply_text_style_to_font(font, layer);
-    return font;
-}
+#include "layer-evaluation/text-font.inc"

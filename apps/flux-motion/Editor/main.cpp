@@ -274,8 +274,8 @@ int main(int argc, char **argv)
         const bool locale_ready = !translated_about.isEmpty() &&
                                   translated_about != translation_key;
         const bool icon_ready = !fxm_brand_icon().isNull();
-        const bool about_ready = !fxm_about_graphic_pixmap(
-            QSize(760, 292), 1.0).isNull();
+        const bool about_ready =
+            QFileInfo::exists(fxm_brand_card_spec().iconPath);
         if (!locale_ready || !icon_ready || !about_ready) {
             const QByteArray message = QStringLiteral(
                 "Standalone deployment resources failed "
@@ -299,18 +299,13 @@ int main(int argc, char **argv)
     std::unique_ptr<QSplashScreen> splash;
     fxm::editor::StartupProgressScreen *progress_screen = nullptr;
     if (launch.mode != fxm::editor::LaunchMode::GraphicsSmokeTest) {
-        const qreal dpr = application.primaryScreen()
-            ? application.primaryScreen()->devicePixelRatio() : 1.0;
-        const QPixmap artwork = fxm_about_graphic_pixmap(QSize(760, 292), dpr);
-        if (!artwork.isNull()) {
-            auto progress_splash =
-                std::make_unique<fxm::editor::StartupProgressScreen>(artwork);
-            progress_screen = progress_splash.get();
-            splash = std::move(progress_splash);
-            progress_screen->bind(startup_progress);
-            splash->show();
-            application.processEvents(QEventLoop::ExcludeUserInputEvents);
-        }
+        auto progress_splash = std::make_unique<fxm::editor::StartupProgressScreen>(
+            fxm_brand_card_spec());
+        progress_screen = progress_splash.get();
+        splash = std::move(progress_splash);
+        progress_screen->bind(startup_progress);
+        splash->show();
+        application.processEvents(QEventLoop::ExcludeUserInputEvents);
     }
     startup_progress.completeStage(QStringLiteral("application"));
 
@@ -336,7 +331,7 @@ int main(int argc, char **argv)
             const QByteArray message = obs_graphics->error().toUtf8();
             std::fprintf(stderr, "%s\n", message.constData());
         } else {
-            QMessageBox::critical(nullptr, QStringLiteral("Flux Motion"),
+            QMessageBox::critical(nullptr, fxm_tr("OBSTitles.DockName"),
                                   obs_graphics->error());
         }
         fxm::set_frame_rate_provider(nullptr);

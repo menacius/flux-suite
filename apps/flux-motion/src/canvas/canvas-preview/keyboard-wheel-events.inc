@@ -932,7 +932,7 @@ void CanvasPreview::paint_canvas(QPainter &p, CanvasPaintPass pass)
         p.restore();
     }
 
-    /* Development Version 231: scene-mask layers are no longer painted as a
+    /* Scene-mask layers are no longer painted as a
      * post-frame magenta hatch overlay. The editor render pass now previews
      * them as real A/B-style placeholder layers, so their own effect stack,
      * opacity, blending and masks are visible in the same pipeline as ordinary
@@ -1396,15 +1396,34 @@ void CanvasPreview::paintEvent(QPaintEvent *)
         /* During shader compilation the canvas itself is intentionally hidden:
          * the swapchain presents a single centered status screen until all
          * queued shader jobs have completed. */
-        const bool update_overlay = shader_compile_visible || gpu_overlay_dirty_ ||
+        const bool overlay_geometry_changed =
             gpu_shader_compile_overlay_key_ != shader_compile_key ||
             gpu_overlay_cache_.size() != pixel_size ||
             std::abs(gpu_overlay_cache_.devicePixelRatio() - dpr) > 0.001;
+        bool update_overlay = shader_compile_visible || gpu_overlay_dirty_ ||
+            overlay_geometry_changed;
+        /* Passive pointer feedback (hover outline, ruler marks, gizmo hover)
+         * only marks the overlay dirty. During transport playback, rebuilding
+         * the full-widget overlay image and presenting it between two project
+         * ticks cost two full-size CPU images, two texture uploads and an extra
+         * vsync-bound present for every mouse move. It also turned the next
+         * transport present into an "editing" present, which removed it from
+         * the FPS count and fed overlay upload time into Auto quality. Defer the
+         * rebuild until the next transport tick, which presents it anyway. */
+        const bool playback_tick_present = transport_playback_active_ &&
+            playback_present_pending_;
+        if (update_overlay && transport_playback_active_ &&
+            !playback_tick_present && !editing_present_pending_ &&
+            !force_present_pending_ && !shader_compile_visible &&
+            !overlay_geometry_changed)
+            update_overlay = false;
         /* A freshly rendered transport frame is already authorized by
          * playback_present_pending_. Marking it as an editing present would
-         * cap it to the monitor cadence and keep it out of the FPS count. */
-        if ((artwork_prepared && !playback_present_pending_) ||
-            update_underlay || update_overlay)
+         * cap it to the monitor cadence and keep it out of the FPS count;
+         * chrome refreshed on that tick rides along with the same present. */
+        if (!playback_tick_present &&
+            ((artwork_prepared && !playback_present_pending_) ||
+             update_underlay || update_overlay))
             editing_present_pending_ = true;
         if (shader_compile_visible) {
             gpu_overlay_cache_ = QImage();
@@ -1427,32 +1446,43 @@ void CanvasPreview::paintEvent(QPaintEvent *)
             });
         }
 
+        /* The inverse-colour selection mask exists only while inline text has
+         * a visible selection. Allocating, clearing and uploading an empty
+         * full-widget texture on every overlay refresh doubled the overlay
+         * cost; an absent texture is skipped by gpu_display_draw(). */
         QImage selection_mask;
+        bool update_selection_mask = false;
         if (shader_compile_visible) {
-            selection_mask = QImage();
+            update_selection_mask = gpu_selection_mask_has_content_;
+            gpu_selection_mask_has_content_ = false;
         } else if (update_overlay) {
-            selection_mask = QImage(pixel_size, QImage::Format_ARGB32_Premultiplied);
-            selection_mask.setDevicePixelRatio(dpr);
-            selection_mask.fill(Qt::transparent);
+            std::vector<QPolygonF> selection_polygons;
             if (overlay_graphics_visible_ && inline_text_editor_ &&
-                inline_text_editor_->isVisible()) {
-                const std::vector<QPolygonF> selection_polygons =
-                    inline_text_selection_view_polygons();
-                if (!selection_polygons.empty()) {
-                    QPainter selection_painter(&selection_mask);
-                    selection_painter.setRenderHint(QPainter::Antialiasing, false);
-                    selection_painter.setClipRect(rect());
-                    selection_painter.setPen(Qt::NoPen);
-                    selection_painter.setBrush(Qt::white);
-                    for (const QPolygonF &selection_polygon : selection_polygons)
-                        selection_painter.drawPolygon(selection_polygon);
-                }
+                inline_text_editor_->isVisible())
+                selection_polygons = inline_text_selection_view_polygons();
+            if (!selection_polygons.empty()) {
+                selection_mask = QImage(pixel_size, QImage::Format_ARGB32_Premultiplied);
+                selection_mask.setDevicePixelRatio(dpr);
+                selection_mask.fill(Qt::transparent);
+                QPainter selection_painter(&selection_mask);
+                selection_painter.setRenderHint(QPainter::Antialiasing, false);
+                selection_painter.setClipRect(rect());
+                selection_painter.setPen(Qt::NoPen);
+                selection_painter.setBrush(Qt::white);
+                for (const QPolygonF &selection_polygon : selection_polygons)
+                    selection_painter.drawPolygon(selection_polygon);
+                update_selection_mask = true;
+                gpu_selection_mask_has_content_ = true;
+            } else {
+                /* Upload a null image once to release the previous mask. */
+                update_selection_mask = gpu_selection_mask_has_content_;
+                gpu_selection_mask_has_content_ = false;
             }
         }
 
         update_gpu_display_textures(update_underlay ? &underlay : nullptr,
                                     update_overlay ? &gpu_overlay_cache_ : nullptr,
-                                    update_overlay ? &selection_mask : nullptr);
+                                    update_selection_mask ? &selection_mask : nullptr);
         pending_preview_upload_ns_ = preview_upload_timer.nsecsElapsed();
         if (gpu_display_) {
             std::lock_guard<std::mutex> display_lock(gpu_display_->mutex);

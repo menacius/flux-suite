@@ -1,4 +1,5 @@
 #include "update-security.h"
+#include "flux-locale.h"
 
 #include <QCryptographicHash>
 #include <QFile>
@@ -59,13 +60,13 @@ bool UpdateSecurity::verifyFeedSignature(const QByteArray &payload,
 {
     QFile keyFile(QStringLiteral(":/flux/update-public-key.json"));
     if (!keyFile.open(QIODevice::ReadOnly)) {
-        if (error) *error = QStringLiteral("The update trust anchor is unavailable.");
+        if (error) *error = flux_text("FluxSetup.TheUpdateTrustAnchorIsUnavailable");
         return false;
     }
     const QJsonObject key = QJsonDocument::fromJson(keyFile.readAll()).object();
     if (key.value(QStringLiteral("algorithm")).toString()
         != QStringLiteral("ECDSA-P256-SHA256")) {
-        if (error) *error = QStringLiteral("The update trust anchor uses an unsupported algorithm.");
+        if (error) *error = flux_text("FluxSetup.TheUpdateTrustAnchorUsesAnUnsupported");
         return false;
     }
 
@@ -74,7 +75,7 @@ bool UpdateSecurity::verifyFeedSignature(const QByteArray &payload,
     const QByteArray signature = QByteArray::fromBase64(base64Signature.trimmed(),
                                                         QByteArray::AbortOnBase64DecodingErrors);
     if (x.size() != 32 || y.size() != 32 || signature.size() != 64) {
-        if (error) *error = QStringLiteral("The update signature or public key is malformed.");
+        if (error) *error = flux_text("FluxSetup.TheUpdateSignatureOrPublicKeyIs");
         return false;
     }
 
@@ -106,7 +107,7 @@ bool UpdateSecurity::verifyFeedSignature(const QByteArray &payload,
     if (publicKey) BCryptDestroyKey(publicKey);
     if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
     if (status < 0) {
-        if (error) *error = QStringLiteral("The update catalog signature is not trusted.");
+        if (error) *error = flux_text("FluxSetup.TheUpdateCatalogSignatureIsNotTrusted");
         return false;
     }
     return true;
@@ -172,7 +173,7 @@ bool UpdateSecurity::verifyFileSha256(const QString &path, const QString &expect
     }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        if (error) *error = QStringLiteral("Could not open the downloaded file for verification.");
+        if (error) *error = flux_text("FluxSetup.CouldNotOpenTheDownloadedFileFor");
         return false;
     }
     QCryptographicHash hash(QCryptographicHash::Sha256);

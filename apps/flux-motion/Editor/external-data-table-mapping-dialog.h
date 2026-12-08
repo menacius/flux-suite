@@ -35,7 +35,7 @@ private:
     void refresh_preview();
     void configure_column(int row);
     bool collect_mapping(bool report_error);
-    ExternalDataTableSnapshot current_table() const;
+    ExternalDataTableSnapshot current_table(std::size_t *total_rows = nullptr) const;
     std::vector<ExternalDataFieldDefinition> current_table_fields() const;
 
     std::shared_ptr<Title> title_;

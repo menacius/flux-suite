@@ -1,4 +1,5 @@
 #include "external-data-binding-dialog.h"
+#include "title-localization.h"
 #include "fxm-modern-controls.h"
 
 #include "external-data.h"
@@ -103,22 +104,22 @@ static bool parse_value(const QString &text, ExternalDataType type,
 static QString origin_label(ExternalDataValueOrigin origin)
 {
     switch (origin) {
-    case ExternalDataValueOrigin::LiveExternal: return QStringLiteral("Live external value");
-    case ExternalDataValueOrigin::BindingFallback: return QStringLiteral("Binding fallback");
-    case ExternalDataValueOrigin::FieldDefault: return QStringLiteral("Field default");
+    case ExternalDataValueOrigin::LiveExternal: return fxm_tr("OBSTitles.LiveExternalValue");
+    case ExternalDataValueOrigin::BindingFallback: return fxm_tr("OBSTitles.BindingFallback");
+    case ExternalDataValueOrigin::FieldDefault: return fxm_tr("OBSTitles.FieldDefault");
     case ExternalDataValueOrigin::Authored:
-    default: return QStringLiteral("Authored value");
+    default: return fxm_tr("OBSTitles.AuthoredValue");
     }
 }
 
 static QString state_label(ExternalDataConnectionState state)
 {
     switch (state) {
-    case ExternalDataConnectionState::Connecting: return QStringLiteral("Connecting");
-    case ExternalDataConnectionState::Connected: return QStringLiteral("Connected");
-    case ExternalDataConnectionState::Error: return QStringLiteral("Error");
-    case ExternalDataConnectionState::Updating: return QStringLiteral("Updating");
-    case ExternalDataConnectionState::Stale: return QStringLiteral("Stale");
+    case ExternalDataConnectionState::Connecting: return fxm_tr("OBSTitles.Connecting");
+    case ExternalDataConnectionState::Connected: return fxm_tr("OBSTitles.Connected");
+    case ExternalDataConnectionState::Error: return fxm_tr("OBSTitles.Error");
+    case ExternalDataConnectionState::Updating: return fxm_tr("OBSTitles.Updating");
+    case ExternalDataConnectionState::Stale: return fxm_tr("OBSTitles.Stale");
     case ExternalDataConnectionState::Disconnected:
     default: return QStringLiteral("Disconnected");
     }
@@ -144,7 +145,7 @@ ExternalDataBindingDialog::ExternalDataBindingDialog(
         has_initial_ = true;
     }
     fxm_apply_brand_icon(this);
-    setWindowTitle(QStringLiteral("External Data Binding"));
+    setWindowTitle(fxm_tr("OBSTitles.ExternalDataBinding"));
     resize(700, 720);
     build_ui();
     populate_sources();
@@ -174,73 +175,73 @@ void ExternalDataBindingDialog::build_ui()
     intro->setWordWrap(true);
     outer->addWidget(intro);
 
-    auto *binding_group = new QGroupBox(QStringLiteral("Binding"), this);
+    auto *binding_group = new QGroupBox(fxm_tr("OBSTitles.Binding"), this);
     auto *binding_form = new QFormLayout(binding_group);
     source_combo_ = new QComboBox(binding_group);
     field_combo_ = new QComboBox(binding_group);
     field_combo_->setEditable(true);
     field_combo_->setInsertPolicy(QComboBox::NoInsert);
     fallback_edit_ = new QLineEdit(binding_group);
-    fallback_edit_->setPlaceholderText(QStringLiteral("Optional typed fallback"));
-    binding_form->addRow(QStringLiteral("Source"), source_combo_);
-    binding_form->addRow(QStringLiteral("Field"), field_combo_);
-    binding_form->addRow(QStringLiteral("Fallback"), fallback_edit_);
+    fallback_edit_->setPlaceholderText(fxm_tr("OBSTitles.OptionalTypedFallbackPlaceholder"));
+    binding_form->addRow(fxm_tr("OBSTitles.Source"), source_combo_);
+    binding_form->addRow(fxm_tr("OBSTitles.Field"), field_combo_);
+    binding_form->addRow(fxm_tr("OBSTitles.Fallback"), fallback_edit_);
     outer->addWidget(binding_group);
 
-    auto *formatter_group = new QGroupBox(QStringLiteral("Formatter pipeline"), this);
+    auto *formatter_group = new QGroupBox(fxm_tr("OBSTitles.FormatterPipeline"), this);
     auto *formatter_layout = new QVBoxLayout(formatter_group);
     auto *formatter_form = new QFormLayout();
     prefix_edit_ = new QLineEdit(formatter_group);
     suffix_edit_ = new QLineEdit(formatter_group);
-    number_format_check_ = new FxmSwitch(QStringLiteral("Enable number formatting"), formatter_group);
+    number_format_check_ = new FxmSwitch(fxm_tr("OBSTitles.EnableNumberFormatting"), formatter_group);
     decimal_places_spin_ = new QSpinBox(formatter_group);
     decimal_places_spin_->setRange(-1, 12);
-    decimal_places_spin_->setSpecialValueText(QStringLiteral("Automatic"));
-    thousands_check_ = new FxmSwitch(QStringLiteral("Thousands separator"), formatter_group);
+    decimal_places_spin_->setSpecialValueText(fxm_tr("OBSTitles.Automatic"));
+    thousands_check_ = new FxmSwitch(fxm_tr("OBSTitles.ThousandsSeparator"), formatter_group);
     case_combo_ = new QComboBox(formatter_group);
-    case_combo_->addItem(QStringLiteral("Unchanged"), static_cast<int>(ExternalDataTextCase::None));
-    case_combo_->addItem(QStringLiteral("UPPERCASE"), static_cast<int>(ExternalDataTextCase::Uppercase));
-    case_combo_->addItem(QStringLiteral("lowercase"), static_cast<int>(ExternalDataTextCase::Lowercase));
-    case_combo_->addItem(QStringLiteral("Title Case"), static_cast<int>(ExternalDataTextCase::TitleCase));
+    case_combo_->addItem(fxm_tr("OBSTitles.Unchanged"), static_cast<int>(ExternalDataTextCase::None));
+    case_combo_->addItem(fxm_tr("OBSTitles.TextCaseUppercase"), static_cast<int>(ExternalDataTextCase::Uppercase));
+    case_combo_->addItem(fxm_tr("OBSTitles.TextCaseLowercase"), static_cast<int>(ExternalDataTextCase::Lowercase));
+    case_combo_->addItem(fxm_tr("OBSTitles.TitleCase"), static_cast<int>(ExternalDataTextCase::TitleCase));
     date_format_edit_ = new QLineEdit(formatter_group);
-    date_format_edit_->setPlaceholderText(QStringLiteral("strftime format, e.g. %d/%m/%Y %H:%M"));
+    date_format_edit_->setPlaceholderText(fxm_tr("OBSTitles.StrftimeFormatEGDMYPlaceholder"));
     empty_mode_combo_ = new QComboBox(formatter_group);
-    empty_mode_combo_->addItem(QStringLiteral("Keep empty"), static_cast<int>(ExternalDataEmptyValueMode::KeepEmpty));
-    empty_mode_combo_->addItem(QStringLiteral("Use fallback/default/authored"), static_cast<int>(ExternalDataEmptyValueMode::UseFallback));
-    empty_mode_combo_->addItem(QStringLiteral("Replace empty value"), static_cast<int>(ExternalDataEmptyValueMode::Replacement));
+    empty_mode_combo_->addItem(fxm_tr("OBSTitles.KeepEmpty"), static_cast<int>(ExternalDataEmptyValueMode::KeepEmpty));
+    empty_mode_combo_->addItem(fxm_tr("OBSTitles.UseFallbackDefaultAuthored"), static_cast<int>(ExternalDataEmptyValueMode::UseFallback));
+    empty_mode_combo_->addItem(fxm_tr("OBSTitles.ReplaceEmptyValue"), static_cast<int>(ExternalDataEmptyValueMode::Replacement));
     empty_replacement_edit_ = new QLineEdit(formatter_group);
-    formatter_form->addRow(QStringLiteral("Prefix"), prefix_edit_);
-    formatter_form->addRow(QStringLiteral("Suffix"), suffix_edit_);
+    formatter_form->addRow(fxm_tr("OBSTitles.Prefix"), prefix_edit_);
+    formatter_form->addRow(fxm_tr("OBSTitles.Suffix"), suffix_edit_);
     formatter_form->addRow(QString(), number_format_check_);
-    formatter_form->addRow(QStringLiteral("Decimal places"), decimal_places_spin_);
+    formatter_form->addRow(fxm_tr("OBSTitles.ChartDecimalPlaces"), decimal_places_spin_);
     formatter_form->addRow(QString(), thousands_check_);
-    formatter_form->addRow(QStringLiteral("Text case"), case_combo_);
-    formatter_form->addRow(QStringLiteral("Date/time format"), date_format_edit_);
-    formatter_form->addRow(QStringLiteral("Empty value"), empty_mode_combo_);
-    formatter_form->addRow(QStringLiteral("Empty replacement"), empty_replacement_edit_);
+    formatter_form->addRow(fxm_tr("OBSTitles.TextCase"), case_combo_);
+    formatter_form->addRow(fxm_tr("OBSTitles.DateTimeFormat"), date_format_edit_);
+    formatter_form->addRow(fxm_tr("OBSTitles.EmptyValue"), empty_mode_combo_);
+    formatter_form->addRow(fxm_tr("OBSTitles.EmptyReplacement"), empty_replacement_edit_);
     formatter_layout->addLayout(formatter_form);
 
-    auto *replacement_label = new QLabel(QStringLiteral("Conditional replacement (first matching rule wins)"), formatter_group);
+    auto *replacement_label = new QLabel(fxm_tr("OBSTitles.ConditionalReplacementFirstMatchingRuleWins"), formatter_group);
     formatter_layout->addWidget(replacement_label);
     replacement_table_ = new QTableWidget(0, 3, formatter_group);
-    replacement_table_->setHorizontalHeaderLabels({QStringLiteral("When value equals"),
-                                                    QStringLiteral("Replace with"),
-                                                    QStringLiteral("Case sensitive")});
+    replacement_table_->setHorizontalHeaderLabels({fxm_tr("OBSTitles.WhenValueEquals"),
+                                                    fxm_tr("OBSTitles.ReplaceWith"),
+                                                    fxm_tr("OBSTitles.CaseSensitive2")});
     replacement_table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     replacement_table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     replacement_table_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     replacement_table_->setMaximumHeight(150);
     formatter_layout->addWidget(replacement_table_);
     auto *replacement_buttons = new QHBoxLayout();
-    add_replacement_button_ = new QPushButton(QStringLiteral("Add rule"), formatter_group);
-    remove_replacement_button_ = new QPushButton(QStringLiteral("Remove selected"), formatter_group);
+    add_replacement_button_ = new QPushButton(fxm_tr("OBSTitles.AddRule"), formatter_group);
+    remove_replacement_button_ = new QPushButton(fxm_tr("OBSTitles.RemoveSelected"), formatter_group);
     replacement_buttons->addWidget(add_replacement_button_);
     replacement_buttons->addWidget(remove_replacement_button_);
     replacement_buttons->addStretch();
     formatter_layout->addLayout(replacement_buttons);
     outer->addWidget(formatter_group, 1);
 
-    auto *preview_group = new QGroupBox(QStringLiteral("Live preview"), this);
+    auto *preview_group = new QGroupBox(fxm_tr("OBSTitles.LivePreview"), this);
     auto *preview_form = new QFormLayout(preview_group);
     raw_preview_ = new QLabel(QStringLiteral("—"), preview_group);
     formatted_preview_ = new QLabel(QStringLiteral("—"), preview_group);
@@ -249,13 +250,13 @@ void ExternalDataBindingDialog::build_ui()
     formatted_preview_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     formatted_preview_->setWordWrap(true);
     state_preview_->setWordWrap(true);
-    preview_form->addRow(QStringLiteral("Raw value"), raw_preview_);
-    preview_form->addRow(QStringLiteral("Formatted value"), formatted_preview_);
-    preview_form->addRow(QStringLiteral("Origin / state"), state_preview_);
+    preview_form->addRow(fxm_tr("OBSTitles.RawValue"), raw_preview_);
+    preview_form->addRow(fxm_tr("OBSTitles.FormattedValue"), formatted_preview_);
+    preview_form->addRow(fxm_tr("OBSTitles.OriginState"), state_preview_);
     outer->addWidget(preview_group);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
-    remove_binding_button_ = new QPushButton(QStringLiteral("Remove binding"), buttons);
+    remove_binding_button_ = new QPushButton(fxm_tr("OBSTitles.RemoveBinding"), buttons);
     buttons->addButton(remove_binding_button_, QDialogButtonBox::DestructiveRole);
     remove_binding_button_->setVisible(has_initial_);
     outer->addWidget(buttons);
@@ -481,8 +482,8 @@ bool ExternalDataBindingDialog::collect_binding(bool report_error)
                        " reason=missing-source-or-field";
             });
         if (report_error)
-            QMessageBox::warning(this, QStringLiteral("External Data Binding"),
-                                 QStringLiteral("Select both a source and a field."));
+            QMessageBox::warning(this, fxm_tr("OBSTitles.ExternalDataBinding"),
+                                 fxm_tr("OBSTitles.SelectBothASourceAndAField"));
         return false;
     }
 
@@ -490,8 +491,8 @@ bool ExternalDataBindingDialog::collect_binding(bool report_error)
     if (!fallback.isEmpty()) {
         if (!parse_value(fallback, selected_field_type(), binding.fallback_value)) {
             if (report_error)
-                QMessageBox::warning(this, QStringLiteral("External Data Binding"),
-                                     QStringLiteral("The fallback value is invalid for the selected field type."));
+                QMessageBox::warning(this, fxm_tr("OBSTitles.ExternalDataBinding"),
+                                     fxm_tr("OBSTitles.TheFallbackValueIsInvalidForThe"));
             return false;
         }
         binding.has_fallback_value = true;
@@ -528,7 +529,7 @@ void ExternalDataBindingDialog::update_preview()
 {
     if (!collect_binding(false)) {
         raw_preview_->setText(QStringLiteral("—"));
-        formatted_preview_->setText(QStringLiteral("Select a source and field"));
+        formatted_preview_->setText(fxm_tr("OBSTitles.SelectASourceAndField"));
         state_preview_->setText(QStringLiteral("—"));
         return;
     }
@@ -544,9 +545,12 @@ void ExternalDataBindingDialog::update_preview()
     raw_preview_->setText(value_text(resolution.value));
     formatted_preview_->setText(QString::fromStdString(format_external_data_value(
         resolution.value, result_.formatter_config, result_.formatter)));
-    const ExternalDataSourceState state = ExternalDataManager::instance().source_state(result_.source_id);
+    ExternalDataViewRequest summary;
+    summary.max_fields = 0;
+    const ExternalDataSourceState state =
+        ExternalDataManager::instance().source_view(result_.source_id, summary).state;
     QString status = has_table_preview
-        ? QStringLiteral("Table row preview · %1").arg(state_label(state.connection_state))
+        ? fxm_tr("OBSTitles.TableRowPreview").arg(state_label(state.connection_state))
         : QStringLiteral("%1 · %2")
               .arg(origin_label(resolution.origin), state_label(state.connection_state));
     if (!state.error_message.empty())

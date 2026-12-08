@@ -19,7 +19,7 @@ assert "FollowSwitchPoint = 3" in model_h
 assert "StingerEditorBackground::FollowSwitchPoint" in model_h
 assert "v168-v169 stored a static Scene A or Scene B choice" in model_cpp
 assert "cmb_stinger_editor_background_" not in panel_h + panel_cpp
-assert 'add_checkerboard_action("Scene A/B", 6)' in commands
+assert 'add_checkerboard_action(fxm_tr("OBSTitles.SceneAB"), 6)' in commands
 assert "stinger_scene_background_action->setVisible(point_switch)" in commands
 assert "title_->stinger_switch_mode == StingerSwitchMode::SwitchAtPoint" in commands
 assert "StingerEditorBackground::CanvasTransparency" in commands

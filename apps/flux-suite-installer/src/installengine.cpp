@@ -1,4 +1,5 @@
 #include "installengine.h"
+#include "flux-locale.h"
 
 #include "fileassociations.h"
 #include "network-utils.h"
@@ -168,46 +169,46 @@ InstallEngine::Result InstallEngine::performInstall(Product product, QString app
     QTemporaryDir temporary(QDir::tempPath() + QStringLiteral("/FluxSuite-XXXXXX"));
     temporary.setAutoRemove(true);
     if (!temporary.isValid()) {
-        return {false, QStringLiteral("Could not create the temporary workspace.")};
+        return {false, flux_text("FluxSetup.CouldNotCreateTheTemporaryWorkspace")};
     }
 
     Q_EMIT stageChanged(product.id, QStringLiteral("download"),
-                        QStringLiteral("Preparing %1").arg(product.name));
+                        flux_text("FluxSetup.Preparing").arg(product.name));
     QString error;
     const QString packagePath = acquirePackage(product, applicationDir, temporary.path(), &error);
     if (packagePath.isEmpty()) {
         return {false, error};
     }
     if (m_cancelled) {
-        return {false, QStringLiteral("Installation cancelled.")};
+        return {false, flux_text("FluxSetup.InstallationCancelled")};
     }
 
     Q_EMIT stageChanged(product.id, QStringLiteral("verify"),
-                        QStringLiteral("Verifying secure package"));
+                        flux_text("FluxSetup.VerifyingSecurePackage"));
     if (!UpdateSecurity::verifyFileSha256(packagePath, product.sha256, &error)) {
         return {false, error};
     }
 
     const QFileInfo targetInfo(installPath);
     if (!QDir().mkpath(targetInfo.absolutePath())) {
-        return {false, QStringLiteral("Cannot create install directory: %1").arg(targetInfo.absolutePath())};
+        return {false, flux_text("FluxSetup.CannotCreateInstallDirectory").arg(targetInfo.absolutePath())};
     }
 
     const QString suffix = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QString stagingPath = installPath + QStringLiteral(".flux-staging-") + suffix;
     if (!removeTree(stagingPath) || !QDir().mkpath(stagingPath)) {
-        return {false, QStringLiteral("Cannot create staging directory: %1").arg(stagingPath)};
+        return {false, flux_text("FluxSetup.CannotCreateStagingDirectory").arg(stagingPath)};
     }
 
     Q_EMIT stageChanged(product.id, QStringLiteral("extract"),
-                        QStringLiteral("Installing application files"));
+                        flux_text("FluxSetup.InstallingApplicationFiles"));
     if (!extractPackage(packagePath, stagingPath, &error)) {
         removeTree(stagingPath);
         return {false, error};
     }
     if (m_cancelled) {
         removeTree(stagingPath);
-        return {false, QStringLiteral("Installation cancelled.")};
+        return {false, flux_text("FluxSetup.InstallationCancelled")};
     }
 
     const QString stagedExecutable = QDir(product.packageRoot.isEmpty()
@@ -216,7 +217,7 @@ InstallEngine::Result InstallEngine::performInstall(Product product, QString app
                                          .filePath(product.executable);
     if (!QFileInfo(stagedExecutable).isFile()) {
         removeTree(stagingPath);
-        return {false, QStringLiteral("Package is incomplete; missing %1").arg(product.executable)};
+        return {false, flux_text("FluxSetup.PackageIsIncompleteMissing").arg(product.executable)};
     }
 #if !defined(Q_OS_WIN)
     const QFileDevice::Permissions executablePermissions = QFile::permissions(stagedExecutable)
@@ -224,7 +225,7 @@ InstallEngine::Result InstallEngine::performInstall(Product product, QString app
         | QFileDevice::ExeOther;
     if (!QFile::setPermissions(stagedExecutable, executablePermissions)) {
         removeTree(stagingPath);
-        return {false, QStringLiteral("Could not mark %1 as executable.").arg(product.executable)};
+        return {false, flux_text("FluxSetup.CouldNotMarkAsExecutable").arg(product.executable)};
     }
 #endif
 
@@ -250,7 +251,7 @@ InstallEngine::Result InstallEngine::performInstall(Product product, QString app
     }
 
     Q_EMIT stageChanged(product.id, QStringLiteral("activate"),
-                        QStringLiteral("Finalizing %1").arg(product.name));
+                        flux_text("FluxSetup.Finalizing").arg(product.name));
     if (!activateStaging(stagingPath, product, installPath, &error)) {
         removeTree(stagingPath);
         return {false, error};
@@ -282,20 +283,20 @@ InstallEngine::Result InstallEngine::performInstall(Product product, QString app
 InstallEngine::Result InstallEngine::performUninstall(Product product, QString installPath)
 {
     Q_EMIT stageChanged(product.id, QStringLiteral("uninstall"),
-                        QStringLiteral("Removing %1").arg(product.name));
+                        flux_text("FluxSetup.Removing").arg(product.name));
     QStringList installedRoots;
     for (const QString &root : installationCandidates(product, installPath)) {
         if (QFileInfo::exists(root) && safelyIdentifiesInstallation(root, product))
             installedRoots.append(root);
     }
     if (installedRoots.isEmpty()) {
-        return {false, QStringLiteral("Uninstall refused because the installation could not be safely identified.")};
+        return {false, flux_text("FluxSetup.UninstallRefusedBecauseTheInstallationCouldNot")};
     }
     for (const QString &root : installedRoots) {
         if (product.kind == QStringLiteral("application"))
             FileAssociations::unregisterForProduct(product, root);
         if (!removeTree(root)) {
-            return {false, QStringLiteral("Could not remove %1 from %2. Close the application and OBS Studio, then try again.")
+            return {false, flux_text("FluxSetup.CouldNotRemoveFromCloseTheApplication")
                                .arg(product.name, root)};
         }
         removeTree(QDir(QFileInfo(root).absolutePath()).filePath(
@@ -352,7 +353,7 @@ QString InstallEngine::acquirePackage(const Product &product, const QString &app
                                     }, &m_cancelled, error)) return {};
     if (product.size > 0 && QFileInfo(destination).size() != product.size) {
         QFile::remove(destination);
-        if (error) *error = QStringLiteral("Downloaded package size does not match the signed catalog.");
+        if (error) *error = flux_text("FluxSetup.DownloadedPackageSizeDoesNotMatchThe");
         return {};
     }
     return destination;
@@ -448,7 +449,7 @@ void InstallEngine::createStartMenuShortcut(const Product &product, const QStrin
                                                     Qt::CaseInsensitive)) {
         const QString programData = qEnvironmentVariable("ProgramData");
         if (!programData.isEmpty())
-            programs = QDir(programData).filePath(QStringLiteral("Microsoft/Windows/Start Menu/Programs"));
+            programs = QDir(programData).filePath(flux_text("FluxSetup.MicrosoftWindowsStartMenuPrograms"));
     }
 #endif
     if (programs.isEmpty()) {
@@ -456,7 +457,7 @@ void InstallEngine::createStartMenuShortcut(const Product &product, const QStrin
     }
     const QString suiteFolder =
 #if defined(Q_OS_WIN)
-        QDir(programs).filePath(QStringLiteral("Flux Suite"));
+        QDir(programs).filePath(flux_text("FluxSetup.FluxSuite"));
 #else
         programs;
 #endif

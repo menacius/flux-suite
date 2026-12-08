@@ -7,9 +7,12 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 struct Layer;
@@ -45,6 +48,38 @@ struct ExternalDataUpdate {
     bool table_changed = false;
     std::string table_path;
     int64_t timestamp_ms = 0;
+    /* Set instead of field_path when one publication carries many values. */
+    std::shared_ptr<const std::unordered_set<std::string>> field_paths;
+
+    bool touches(const std::string &path) const
+    {
+        return field_paths ? field_paths->count(path) != 0 : field_path == path;
+    }
+};
+
+/* A source can carry tens of thousands of values. Lists offered to the user and
+ * the cue rows a table creates are bounded so that no window or dock has to
+ * build a widget for each of them. */
+inline constexpr std::size_t kExternalDataListedFields = 500;
+inline constexpr std::size_t kExternalDataListedRows = 200;
+inline constexpr std::size_t kExternalDataMappedRows = 500;
+
+struct ExternalDataViewRequest {
+    std::size_t max_fields = kExternalDataListedFields;
+    std::size_t max_table_rows = 0;
+    /* Always listed, whatever the limit and the filter. */
+    std::vector<std::string> include_paths;
+    /* Case-insensitive part of a path or name; searches every field. */
+    std::string filter;
+    /* "$rows[...]" paths of CSV cells. */
+    bool include_row_paths = true;
+};
+
+/* A bounded copy of a source: authored and plain fields come first. */
+struct ExternalDataSourceView {
+    ExternalDataSourceState state;
+    std::size_t total_fields = 0;
+    std::map<std::string, std::size_t> table_rows;
 };
 
 enum class ExternalDataValueOrigin {
@@ -70,7 +105,6 @@ public:
      * this also releases authored overrides that are no longer present while
      * preserving discovered current values. */
     void synchronize_source_definition(const ExternalDataSourceDefinition &definition);
-    void register_title_sources(const Title &title);
     void unregister_source(const std::string &source_id);
 
     bool set_connection_state(const std::string &source_id,
@@ -81,6 +115,12 @@ public:
                       const std::string &field_path,
                       const ExternalDataValue &value,
                       int64_t timestamp_ms = 0);
+    /* Submits one snapshot of many values: observers are notified once.
+     * Returns the number of values that changed. */
+    std::size_t update_values(
+        const std::string &source_id,
+        const std::vector<std::pair<std::string, ExternalDataValue>> &values,
+        int64_t timestamp_ms = 0);
     bool clear_value(const std::string &source_id,
                      const std::string &field_path,
                      int64_t timestamp_ms = 0);
@@ -103,8 +143,26 @@ public:
                            const ExternalDataValue &value,
                            int64_t timestamp_ms = 0);
 
+    /* Complete copies; expensive for large sources. */
     ExternalDataSourceState source_state(const std::string &source_id) const;
     std::vector<ExternalDataSourceState> source_states() const;
+
+    ExternalDataSourceView source_view(const std::string &source_id,
+                                       const ExternalDataViewRequest &request = {}) const;
+    bool find_field(const std::string &source_id, const std::string &field_path,
+                    ExternalDataFieldState *field) const;
+    /* Reads a source in place. visit runs under the manager lock and must not
+     * call back into the manager. */
+    bool visit_source(
+        const std::string &source_id,
+        const std::function<void(const ExternalDataSourceState &)> &visit) const;
+    /* The table's columns and the requested rows. total_rows receives the size
+     * of the whole table. */
+    ExternalDataTableSnapshot table_slice(const std::string &source_id,
+                                          const std::string &table_path,
+                                          std::size_t first_row, std::size_t row_count,
+                                          std::size_t *total_rows = nullptr) const;
+    std::vector<std::string> table_paths(const std::string &source_id) const;
 
     uint64_t on_change(ChangeCallback callback);
     void remove_change_callback(uint64_t callback_id);
@@ -131,7 +189,13 @@ private:
         ChangeCallback callback;
     };
 
+    enum class Stored { Rejected, Unchanged, Changed };
+
     static int64_t now_ms();
+    static Stored store_value_locked(ExternalDataSourceState &source,
+                                     const std::string &field_path,
+                                     const ExternalDataValue &value,
+                                     int64_t timestamp_ms, bool *type_changed);
     ExternalDataSourceState &ensure_source_locked(const std::string &source_id);
     void publish_change(ExternalDataUpdate update);
 
@@ -149,7 +213,12 @@ private:
  * Authored fields win by path so aliases, type corrections and defaults remain
  * stable while newly discovered provider fields are immediately bindable. */
 std::vector<ExternalDataFieldDefinition> available_external_data_fields(
-    const ExternalDataSourceDefinition &source);
+    const ExternalDataSourceDefinition &source, const std::string &filter = {});
+/* The fields worth offering in everyday pickers: plain ones first. A CSV
+ * source's per-cell paths are left out, since its columns already stand for the
+ * chosen row; the advanced dialogs still list them. */
+std::vector<ExternalDataFieldDefinition> primary_external_data_fields(
+    const ExternalDataSourceDefinition &source, const std::string &filter = {});
 ExternalDataType external_data_field_type(
     const ExternalDataSourceDefinition &source, const std::string &field_path);
 
@@ -203,6 +272,15 @@ bool detach_live_text_table_cell(Title &title, const std::string &row_id,
                                  const std::string &layer_id);
 bool restore_live_text_table_cell(Title &title, const std::string &row_id,
                                   const std::string &layer_id);
+/* Reads every linked variable from its source and publishes the results.
+ * Returns true when the value of any variable changed. */
+bool refresh_linked_variables();
+/* Sources that linked variables referenced by text read from. */
+std::vector<std::string> variable_source_ids(const std::string &text);
+/* True when any cue cell shown by row holds a token of one of names. */
+bool live_text_row_references_variables(const Title &title, int row,
+                                        const std::vector<std::string> &names);
+
 std::string effective_live_text_cue_value(const Title &title, int row,
                                           const Layer &layer,
                                           const std::string &authored_value,

@@ -62,6 +62,11 @@ struct TitleSourceCueStatus {
 };
 // Commands are queued and consumed by the source video tick, never the caller.
 bool title_source_cue(obs_source_t *source, int row = -1);
+
+/* Writes cue row `row` into the exposed layers of `title`, exactly as the
+ * source does when it takes a cue (bindings, variables, images, charts and
+ * the responsive layout afterwards). Used by the cue hotkeys. */
+void title_source_apply_cue_row(const std::shared_ptr<Title> &title, int row);
 bool title_source_uncue(obs_source_t *source);
 TitleSourceCueStatus title_source_cue_status(obs_source_t *source);
 bool title_source_has_pending_program_changes(const std::string &title_id, int row = -1);

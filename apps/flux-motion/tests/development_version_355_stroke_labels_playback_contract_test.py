@@ -35,8 +35,7 @@ assert flux_development_version() >= 355
 appearance = properties[properties.index("btn_kf_appearance_fill_") :
                         properties.index("fxm_add_panel_section(vl, appearance_box_")]
 assert appearance.index("add_appearance_row(0") < appearance.index(
-    "1, btn_kf_material_emissive_color_") < appearance.index(
-        "add_appearance_row(3")
+    "add_appearance_row(1, btn_kf_appearance_stroke_")
 assert 'btn_kf_appearance_stroke_ = mk_kf_button' in properties
 assert "connect(btn_kf_appearance_stroke_" in property_sync
 assert "install_group_delete_all(btn_kf_appearance_stroke_" in property_menus
@@ -72,7 +71,7 @@ assert "for (QLabel *label : inner->findChildren<QLabel *>())" in property_sync
 assert "for (FxmSwitch *toggle : inner->findChildren<FxmSwitch *>())" in property_sync
 assert "property_label_font.setPixelSize(10);" in property_sync
 assert "toggle_palette.setColor(QPalette::WindowText, subtle_text);" in property_sync
-assert 'chk_scale_lock_->setText(QStringLiteral("Lock Scale"));' in properties
+assert 'chk_scale_lock_->setText(fxm_tr("OBSTitles.ScaleLock"));' in properties
 
 # Start, preview Mode, authored Playback Mode and A/V cadence are independent
 # and deterministic. A cached-only terminal frame is checked before transport

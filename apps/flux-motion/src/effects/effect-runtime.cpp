@@ -5,23 +5,42 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+
+namespace {
+std::atomic<bool> g_backdrop_influence_disabled{false};
+}
+
+void set_backdrop_influence_disabled(bool disabled)
+{
+    g_backdrop_influence_disabled.store(disabled);
+}
+
+bool backdrop_influence_disabled()
+{
+    return g_backdrop_influence_disabled.load();
+}
+
+bool layer_influences_backdrop(const Layer &layer)
+{
+    if (layer.type == LayerType::Adjustment ||
+        layer.blend_mode != EffectBlendMode::Normal)
+        return true;
+    return std::any_of(layer.effects.begin(), layer.effects.end(),
+        [](const LayerEffect &effect) {
+            return effect.enabled && effect.affect_layers_behind;
+        });
+}
 
 bool title_requires_destination_compositing(const Title &title)
 {
     for (const auto &layer_ptr : title.layers) {
         /* A hidden layer reads nothing from the destination; counting it kept
          * the whole title off the prerender cache. */
-        if (!layer_ptr || !layer_ptr->visible)
-            continue;
-        const Layer &layer = *layer_ptr;
-        if (layer.type == LayerType::Adjustment ||
-            layer.blend_mode != EffectBlendMode::Normal)
+        if (layer_ptr && layer_ptr->visible &&
+            layer_influences_backdrop(*layer_ptr))
             return true;
-        for (const LayerEffect &effect : layer.effects) {
-            if (effect.enabled && effect.affect_layers_behind)
-                return true;
-        }
     }
     return false;
 }

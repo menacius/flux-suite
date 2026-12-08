@@ -5,7 +5,7 @@
     connect(act_titles_collapsed_, &QAction::toggled, this,
             [this](bool collapsed) { set_titles_collapsed(collapsed); });
     if (auto *host = fxm::editor_host::editor_host(); host && host->supports_scene_transition_cues()) {
-        auto *uncue = live_text_settings_menu->addAction(QStringLiteral("Uncue before scene transition"));
+        auto *uncue = live_text_settings_menu->addAction(fxm_tr("OBSTitles.UncueBeforeSceneTransition"));
         uncue->setToolTip(QStringLiteral(
             "Enable uncue before transitions only for sources that have the option enabled in their Properties."));
         uncue->setCheckable(true);
@@ -914,7 +914,7 @@ void TitleDock::update_live_text_columns_window_title()
     live_text_columns_dialog_->setWindowTitle(title
         ? fxm_tr("OBSTitles.LiveTextColumnsWindowFormat")
               .arg(QString::fromStdString(title->name))
-        : fxm_tr("OBSTitles.LiveTextColumnsWindow"));
+        : fxm_tr("OBSTitles.LiveTextCues"));
 }
 
 void TitleDock::open_live_text_columns_window()
@@ -1134,7 +1134,8 @@ bool TitleDock::enterPreview(const std::shared_ptr<Title> &title, int row)
             *preview_title, value_row, *target,
             preview_title->live_text_rows[value_row][col], nullptr, nullptr, &variable_spans);
         apply_live_cue_layer_value(*preview_title, target, row, cue_value,
-                                   &variable_spans);
+                                   &variable_spans,
+                                   fxm::live_text::cue_slot_at(exposed, col));
     }
 
     preview_title->current_cue_row = row;
@@ -1352,6 +1353,8 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
     }
     const QString title_id = QString::fromStdString(title->id);
     const bool selected_title = title_id == QString::fromStdString(selected_id());
+    /* Any other transport command supersedes an automatic re-cue. */
+    pending_variable_recues_.erase(title->id);
 
     auto exposed_now = exposed_text_layers(title);
     normalize_live_text_rows(title, exposed_now);
@@ -1371,12 +1374,32 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
             return stream.str();
         });
 
-    for (const auto &source : title->external_data_sources) {
+    for (const auto &source : fxm::data_library::referenced_sources(*title)) {
         if (source.provider.enabled &&
             source.provider.refresh_mode == ExternalDataRefreshMode::RefreshOnCue) {
             ExternalDataProviderService::instance().configure_source(source);
             ExternalDataProviderService::instance().connect_source(source.id);
             ExternalDataProviderService::instance().refresh_source(source.id);
+        }
+    }
+
+    /* Sources read only through variables of this row refresh on cue too. */
+    if (row >= 0 && row < static_cast<int>(title->live_text_rows.size())) {
+        std::string row_text;
+        for (const std::string &cell : title->live_text_rows[row])
+            row_text += cell;
+        const auto variable_sources = variable_source_ids(row_text);
+        if (!variable_sources.empty()) {
+            for (const auto &source : fxm::data_library::Library::instance().sources()) {
+                if (source.provider.enabled &&
+                    source.provider.refresh_mode == ExternalDataRefreshMode::RefreshOnCue &&
+                    std::find(variable_sources.begin(), variable_sources.end(),
+                              source.id) != variable_sources.end()) {
+                    ExternalDataProviderService::instance().configure_source(source);
+                    ExternalDataProviderService::instance().connect_source(source.id);
+                    ExternalDataProviderService::instance().refresh_source(source.id);
+                }
+            }
         }
     }
 
@@ -1558,7 +1581,8 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
                 *title, value_row, *target, title->live_text_rows[value_row][col],
                 nullptr, nullptr, &variable_spans);
             apply_live_cue_layer_value(*title, target, row, cue_value,
-                                       &variable_spans);
+                                       &variable_spans,
+                                       fxm::live_text::cue_slot_at(exposed_now, col));
         }
         title->current_cue_row = row;
         title->pending_cue_row = -1;

@@ -58,6 +58,8 @@ static void screenshot(QApplication &app, const QString &path, const QString &ic
 int main(int argc, char **argv)
 {
     using namespace fxm::variables;
+    using Link = fxm::variables::Link;
+    using OnAir = fxm::variables::OnAir;
     QApplication app(argc, argv);
     Store &store = Store::instance();
 
@@ -114,6 +116,28 @@ int main(int argc, char **argv)
                            Scope::Global, &exported) &&
                 exported.size() == 1 && exported[0].scope == Scope::Global,
             "A bare array is accepted and bad names are skipped");
+
+    // Links and on-air behaviour survive editing and export.
+    Link link;
+    link.source_id = "scores";
+    link.field_path = "points";
+    link.row_variable = "GUEST";
+    link.table_path = "$rows";
+    link.key_column = "team";
+    dialog.set_link(0, link);
+    dialog.set_default_on_air(OnAir::Recue);
+    require(dialog.default_on_air() == OnAir::Recue && dialog.variables()[0].link == link,
+            "A link is kept");
+    require(parse_document(dialog.export_data(VariablesDialog::Filter::All),
+                           Scope::Collection, &exported) &&
+                exported.size() == 4 && exported[0].link == link,
+            "A link survives export");
+    Variable immediate{"NOW", "x"};
+    immediate.on_air = OnAir::Immediate;
+    require(parse_document(to_document({immediate}), Scope::Collection, &exported) &&
+                exported[0].on_air == OnAir::Immediate,
+            "On-air behaviour survives export");
+    dialog.set_link(0, Link());
 
     auto result = dialog.import_variables({{"guest", "Imported"}, {"EXTRA", "x"}}, false);
     require(result.added == 1 && result.kept == 1, "Existing values can be kept");

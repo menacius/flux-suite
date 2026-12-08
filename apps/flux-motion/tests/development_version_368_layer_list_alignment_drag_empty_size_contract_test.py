@@ -51,11 +51,11 @@ assert 'OBSTitles.DragLayerTooltip="Drag between layers to reorder;' in locale
 # immediately precedes the dimension switch. Optional controls remain inside
 # fixed-width cells, so Audio/Light/Empty rows cannot shift later columns.
 header_tokens = (
-    'add_header(fxm_tr("OBSTitles.ModeHeader")',
-    'add_header(fxm_tr("OBSTitles.MatteSourceHeader")',
+    'add_header(fxm_tr("OBSTitles.Mode")',
+    'add_header(fxm_tr("OBSTitles.MaskHeader")',
     'add_header_icon("matte-alpha.svg"',
     'add_header_icon("matte-normal.svg"',
-    'add_header(fxm_tr("OBSTitles.ParentHeader")',
+    'add_header(fxm_tr("OBSTitles.Parent")',
     'add_header(QStringLiteral("2D/3D")',
 )
 header_positions = [stack.index(token) for token in header_tokens]

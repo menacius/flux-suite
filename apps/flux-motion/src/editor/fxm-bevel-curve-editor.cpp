@@ -1,4 +1,5 @@
 #include "fxm-bevel-curve-editor.h"
+#include "title-localization.h"
 
 #include "fxm-modern-controls.h"
 #include "title-assets.h"
@@ -104,10 +105,8 @@ class BevelGraph final : public QWidget {
 public:
     explicit BevelGraph(BevelCurveEditor *owner) : QWidget(owner), owner_(owner)
     {
-        setMinimumHeight(120);
-        QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        policy.setHeightForWidth(true);
-        setSizePolicy(policy);
+        setFixedHeight(180);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setFocusPolicy(Qt::ClickFocus);
         setMouseTracking(true);
         setToolTip(QStringLiteral(
@@ -117,15 +116,7 @@ public:
             "background to pan when zoomed."));
     }
 
-    bool hasHeightForWidth() const override { return true; }
-    int heightForWidth(int width) const override { return std::clamp(width, 120, 240); }
-    QSize sizeHint() const override { return QSize(200, 200); }
-    void resizeEvent(QResizeEvent *) override
-    {
-        const int height = heightForWidth(width());
-        if (minimumHeight() != height)
-            setFixedHeight(height);
-    }
+    QSize sizeHint() const override { return QSize(200, 180); }
 
     int selected = -1;
     bool dragging = false;
@@ -425,7 +416,7 @@ BevelCurveEditor::BevelCurveEditor(QWidget *parent) : QWidget(parent)
 
     presets_box_ = new QComboBox(this);
     presets_box_->setFixedHeight(24);
-    presets_box_->setPlaceholderText(QStringLiteral("Preset"));
+    presets_box_->setPlaceholderText(fxm_tr("OBSTitles.PresetPlaceholder"));
     root->addWidget(presets_box_);
 
     auto *tools = new QHBoxLayout();
@@ -440,14 +431,14 @@ BevelCurveEditor::BevelCurveEditor(QWidget *parent) : QWidget(parent)
         button->setAccessibleName(tip);
         return button;
     };
-    zoom_in_ = tool("zoom-in.svg", QStringLiteral("Zoom in"));
-    zoom_out_ = tool("zoom-out.svg", QStringLiteral("Zoom out"));
+    zoom_in_ = tool("zoom-in.svg", fxm_tr("OBSTitles.ZoomIn"));
+    zoom_out_ = tool("zoom-out.svg", fxm_tr("OBSTitles.ZoomOut"));
     auto *reverse = tool("curve-reverse.svg",
-                         QStringLiteral("Flip profile (turns convex into concave)"));
+                         fxm_tr("OBSTitles.FlipProfileTurnsConvexIntoConcave"));
     smooth_ = tool("curve-point-smooth.svg",
-                   QStringLiteral("Smooth point: round the curve through the selected point"));
+                   fxm_tr("OBSTitles.SmoothPointRoundTheCurveThroughThe"));
     smooth_->setCheckable(true);
-    auto *more = tool("chevron-down.svg", QStringLiteral("Profile options and presets"));
+    auto *more = tool("chevron-down.svg", fxm_tr("OBSTitles.ProfileOptionsAndPresets"));
     tools->addWidget(zoom_in_);
     tools->addWidget(zoom_out_);
     tools->addStretch(1);
@@ -459,10 +450,10 @@ BevelCurveEditor::BevelCurveEditor(QWidget *parent) : QWidget(parent)
     graph_ = new BevelGraph(this);
     root->addWidget(graph_);
 
-    straight_ = new FxmSwitch(QStringLiteral("Sample Straight Edges"), this);
+    straight_ = new FxmSwitch(fxm_tr("OBSTitles.SampleStraightEdges"), this);
     straight_->setToolTip(QStringLiteral(
         "Also spend Bevel Segments on the straight parts of the profile."));
-    even_ = new FxmSwitch(QStringLiteral("Sample Even Lengths"), this);
+    even_ = new FxmSwitch(fxm_tr("OBSTitles.SampleEvenLengths"), this);
     even_->setToolTip(QStringLiteral(
         "Spread Bevel Segments so that they are equally long."));
     root->addWidget(straight_);
@@ -590,7 +581,7 @@ void BevelCurveEditor::save_preset()
 {
     bool accepted = false;
     const QString name = QInputDialog::getText(
-        this, QStringLiteral("Save Bevel Preset"), QStringLiteral("Preset name:"),
+        this, fxm_tr("OBSTitles.SaveBevelPreset"), fxm_tr("OBSTitles.PresetName2"),
         QLineEdit::Normal, QString(), &accepted).trimmed();
     if (!accepted || name.isEmpty())
         return;
@@ -624,7 +615,7 @@ void BevelCurveEditor::show_menu()
 {
     QMenu menu(this);
     const int selected = graph_->selected;
-    QAction *remove = menu.addAction(QStringLiteral("Delete Point"),
+    QAction *remove = menu.addAction(fxm_tr("OBSTitles.DeletePoint"),
                                      [this]() { graph_->remove_selected(); });
     remove->setEnabled(selected > 0 && selected + 1 < static_cast<int>(points_.size()));
     auto set_all = [this](bool smooth) {
@@ -633,16 +624,16 @@ void BevelCurveEditor::show_menu()
             point.smooth = smooth;
         apply(std::move(points));
     };
-    menu.addAction(QStringLiteral("Smooth All Points"), [set_all]() { set_all(true); });
-    menu.addAction(QStringLiteral("Sharpen All Points"), [set_all]() { set_all(false); });
-    menu.addAction(QStringLiteral("Reset Curve"), [this]() {
+    menu.addAction(fxm_tr("OBSTitles.SmoothAllPoints"), [set_all]() { set_all(true); });
+    menu.addAction(fxm_tr("OBSTitles.SharpenAllPoints"), [set_all]() { set_all(false); });
+    menu.addAction(fxm_tr("OBSTitles.ResetCurve"), [this]() {
         graph_->selected = -1;
         graph_->set_zoom(0);
         apply(fxm::bevel_curve::straight());
     });
     menu.addSeparator();
-    menu.addAction(QStringLiteral("Save as Preset…"), [this]() { save_preset(); });
-    QMenu *removal = menu.addMenu(QStringLiteral("Delete Preset"));
+    menu.addAction(fxm_tr("OBSTitles.SaveAsPreset"), [this]() { save_preset(); });
+    QMenu *removal = menu.addMenu(fxm_tr("OBSTitles.DeletePreset"));
     removal->setEnabled(!user_presets_.empty());
     for (std::size_t i = 0; i < user_presets_.size(); ++i)
         removal->addAction(user_presets_[i].name, [this, i]() {

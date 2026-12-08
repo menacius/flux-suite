@@ -536,11 +536,11 @@
             this, [this, emit_change](const QPoint &pos) {
                 if (!layer_ || loading_values_) return;
                 QMenu menu(btn_fill_color_);
-                QAction *expose = menu.addAction(QStringLiteral("Expose Fill to Dock"));
+                QAction *expose = menu.addAction(fxm_tr("OBSTitles.ExposeFillToDock"));
                 expose->setCheckable(true);
                 expose->setChecked(layer_->expose_fill_color && !layer_->use_as_scene_mask);
                 expose->setEnabled(!layer_->use_as_scene_mask);
-                QAction *single = menu.addAction(QStringLiteral("Single value"));
+                QAction *single = menu.addAction(fxm_tr("OBSTitles.ExposedSingleValue"));
                 single->setCheckable(true);
                 single->setChecked(layer_->exposed_fill_single_value && !layer_->use_as_scene_mask);
                 single->setEnabled(layer_->expose_fill_color && !layer_->use_as_scene_mask);

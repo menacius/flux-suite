@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QApplication>
+#include "title-localization.h"
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -48,7 +49,7 @@ public:
         buttons->addWidget(cue);
         buttons->addWidget(uncue);
         buttons->addStretch();
-        auto *label = new QLabel(QStringLiteral("Settings buttons"), parent);
+        auto *label = new QLabel(fxm_tr("OBSTitles.SettingsButtons"), parent);
         label->setBuddy(cue);
         label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         form->insertRow(cue_row, label, row);

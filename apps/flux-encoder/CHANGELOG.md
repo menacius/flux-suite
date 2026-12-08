@@ -1,3 +1,20 @@
+## 2027 - v.0.8.50-alpha (Development Version 504)
+
+- All interface text is in the new language file (`resources/locale/en-US.ini`).
+- The theme comes from the colour tokens shared with Flux Motion; the green
+  accent is unchanged.
+- The Windows executable now carries version information, and the packaged
+  renderer provider takes its version from Flux Motion.
+- Fixed the Windows build script, which rejected every version file.
+
+## 2026 - v.0.8.45-alpha (Development Version 503)
+
+- Version synchronized with Flux Motion; the Encoder now shares the Flux Motion
+  renderer installed next to it instead of bundling its own copy.
+- Fixed hardware-encoder detection (NVENC probe size), VP9 detection, MPEG-2 MXF
+  audio and CUDA-decode profiles; every usable built-in profile now encodes.
+- Faster slider seeking in the preview (keyframe scrubbing, coalesced requests).
+
 ## 2026 - v0.8.18-alpha
 
 - Synchronized application, provider and package metadata with the Flux Suite

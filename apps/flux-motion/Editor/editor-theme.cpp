@@ -1,5 +1,6 @@
 #include "editor-theme.h"
 #include "title-assets.h"
+#include "flux-theme-tokens.h"
 
 #include <QApplication>
 #include <QPalette>
@@ -7,8 +8,6 @@
 #include <QSettings>
 #include <QStyleFactory>
 #include <QStyleHints>
-
-#include <utility>
 
 namespace {
 
@@ -51,33 +50,7 @@ constexpr const char *kEditorThemeKey = "editorTheme";
  * accent is reserved for focus, the active tool and the current selection. */
 QPalette flux_motion_palette()
 {
-    QPalette palette;
-    palette.setColor(QPalette::Window, QColor(0x1e, 0x1e, 0x21));
-    palette.setColor(QPalette::WindowText, QColor(0xd8, 0xd8, 0xdd));
-    palette.setColor(QPalette::Base, QColor(0x17, 0x17, 0x1a));
-    palette.setColor(QPalette::AlternateBase, QColor(0x23, 0x23, 0x27));
-    palette.setColor(QPalette::ToolTipBase, QColor(0x29, 0x29, 0x2e));
-    palette.setColor(QPalette::ToolTipText, QColor(0xf2, 0xf2, 0xf5));
-    palette.setColor(QPalette::Text, QColor(0xd8, 0xd8, 0xdd));
-    palette.setColor(QPalette::Button, QColor(0x2a, 0x2a, 0x2f));
-    palette.setColor(QPalette::ButtonText, QColor(0xd8, 0xd8, 0xdd));
-    palette.setColor(QPalette::BrightText, Qt::white);
-    palette.setColor(QPalette::Link, QColor(0x78, 0x38, 0xf5));
-    palette.setColor(QPalette::Highlight, QColor(0x78, 0x38, 0xf5));
-    palette.setColor(QPalette::HighlightedText, Qt::white);
-    palette.setColor(QPalette::Light, QColor(0x45, 0x45, 0x4c));
-    palette.setColor(QPalette::Midlight, QColor(0x38, 0x38, 0x3f));
-    palette.setColor(QPalette::Mid, QColor(0x37, 0x37, 0x3d));
-    palette.setColor(QPalette::Dark, QColor(0x12, 0x12, 0x14));
-    palette.setColor(QPalette::Shadow, QColor(0x0a, 0x0a, 0x0b));
-    palette.setColor(QPalette::PlaceholderText, QColor(0x82, 0x82, 0x8b));
-
-    palette.setColor(QPalette::Disabled, QPalette::WindowText, QColor(0x6c, 0x6c, 0x74));
-    palette.setColor(QPalette::Disabled, QPalette::Text, QColor(0x6c, 0x6c, 0x74));
-    palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(0x6c, 0x6c, 0x74));
-    palette.setColor(QPalette::Disabled, QPalette::Highlight, QColor(0x3c, 0x30, 0x5c));
-    palette.setColor(QPalette::Disabled, QPalette::HighlightedText, QColor(0xa0, 0xa0, 0xa8));
-    return palette;
+    return flux::theme::workspace_palette(flux::theme::kMotionAccent);
 }
 
 /* Single source of truth for the standalone Editor chrome. Editor widgets
@@ -236,13 +209,13 @@ QToolBar[fxmBar="main"] QDoubleSpinBox::down-button { width: 0; border: none; }
 /* Tool palette: quiet until hovered, the active tool filled with the accent. */
 QWidget#FluxMotionToolsSidebarPanel { background: @window; }
 QWidget#FluxMotionToolsSidebarPanel QToolButton {
-    background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 0;
+    background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 0;
 }
 QWidget#FluxMotionToolsSidebarPanel QToolButton:hover { background: @hover; }
 QWidget#FluxMotionToolsSidebarPanel QToolButton:checked { background: @accent; border-color: @accent; }
 QWidget#FluxMotionToolsSidebarPanel QToolButton::menu-indicator { image: none; width: 0; }
 QWidget#FluxMotionToolsSidebarPanel QToolButton[fxmSwatchSwap="true"] {
-    background: @button; border-color: @border_strong; border-radius: 5px;
+    background: @button; border-color: @border_strong; border-radius: 6px;
 }
 QWidget#FluxMotionToolsSidebarPanel QToolButton[fxmSwatchSwap="true"]:hover {
     background: @hover; border-color: @accent;
@@ -287,20 +260,7 @@ QLabel[fxmRole="timecode"], QWidget[fxmBar="top"] QLabel[fxmRole="timecode"] {
 }
 )");
 
-    /* Longer token names come first so a token never matches a prefix. */
-    const std::pair<const char *, const char *> tokens[] = {
-        {"@border_strong", "#46464e"}, {"@border", "#303036"},
-        {"@accent_text", "#b99cff"},   {"@accent", "#7838f5"},
-        {"@selection", "#43307a"},     {"@scroll_hover", "#62626c"},
-        {"@window", "#1e1e21"},        {"@gutter", "#121214"},
-        {"@input", "#17171a"},         {"@raised", "#29292e"},
-        {"@button", "#2a2a2f"},        {"@hover", "#35353c"},
-        {"@bright", "#f2f2f5"},        {"@muted", "#92929b"},
-        {"@disabled", "#6c6c74"},
-    };
-    for (const auto &token : tokens)
-        style.replace(QLatin1String(token.first), QLatin1String(token.second));
-    return style;
+    return flux::theme::apply_workspace_tokens(style, flux::theme::kMotionAccent);
 }
 
 } // namespace

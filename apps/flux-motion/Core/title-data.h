@@ -65,7 +65,7 @@ enum class CameraProjection : int {
  * from the render camera. The default camera is derived from the canvas and
  * reproduces the historical 2D projection exactly at Z=0. */
 struct TitleCamera {
-    /* Development Version 218: opaque source JSON retained across model round-trips. */
+    /* Opaque source JSON retained across model round-trips. */
     OpaqueSerializationPassthrough serialization_passthrough_json;
     std::string id = "default";
     std::string name = "Default Camera";
@@ -269,7 +269,13 @@ struct Title {
     std::vector<TitleLight> lights;
     bool default_light_enabled = true;
     bool lighting_enabled = true;
-    double environment_exposure = 0.0;
+    /* Image-based or uniform environment lighting of the whole scene. */
+    bool environment_enabled = false;
+    std::string environment_path;      /* equirectangular panorama; optional */
+    double environment_rotation = 0.0; /* degrees around the vertical axis */
+    uint32_t environment_color = 0xFFFFFFFF;
+    double environment_intensity = 100.0; /* percent */
+    double environment_exposure = 0.0;    /* EV */
     /* The global switch track follows the same disclosure model as cameras. */
     bool camera_switches_expanded = false;
     /* Shared disclosure state for multi-channel timeline properties.  The
@@ -356,6 +362,22 @@ struct Title {
     void move_layer(const std::string &layer_id, int delta);
 };
 
+/* RGB the environment adds to the scene (colour x intensity x exposure);
+ * black while environment lighting is off. */
+inline std::array<float, 3> title_environment_radiance(const Title &title)
+{
+    if (!title.environment_enabled)
+        return {0.0f, 0.0f, 0.0f};
+    const double scale =
+        std::max(0.0, title.environment_intensity / 100.0) *
+        std::pow(2.0, std::clamp(title.environment_exposure, -16.0, 16.0)) /
+        255.0;
+    return {
+        static_cast<float>(((title.environment_color >> 16) & 0xFFu) * scale),
+        static_cast<float>(((title.environment_color >> 8) & 0xFFu) * scale),
+        static_cast<float>((title.environment_color & 0xFFu) * scale)};
+}
+
 /* A Flux Motion project is a versioned container of independently editable
  * titles/graphics. Title remains the composition-level model so the editor,
  * renderer and OBS source keep one canonical timeline/layer implementation. */
@@ -370,6 +392,8 @@ struct TitleProject {
     std::string modified_at;
     std::string active_title_id;
     std::vector<std::shared_ptr<Title>> titles;
+    /* Shared external data sources saved with the project. */
+    std::vector<ExternalDataSourceDefinition> data_sources;
 };
 
 /* The type shown for a title follows its current content, because graphic_type
@@ -650,6 +674,8 @@ private:
         const std::shared_ptr<Title> &title) const;
     std::vector<TitleAccessRecord> title_access_records() const;
     std::vector<std::shared_ptr<Title>> snapshot_authoritative_titles() const;
+    /* Gives every stored title the shared external data sources. */
+    void mirror_shared_sources() const;
     void publish_title_snapshots(
         const std::vector<std::shared_ptr<Title>> &snapshots) const;
     void clear_title_publications_locked();
@@ -667,7 +693,7 @@ private:
     mutable std::unordered_map<std::string, std::shared_ptr<Title>>
                                          published_titles_;
     std::string                          loaded_path_;
-    /* Development Version 244: never rewrite an existing scene-collection
+    /* Never rewrite an existing scene-collection
      * titles file into the new schema unless the previous on-disk payload
      * loaded or cleanly initialized. Parse/read failures keep saving disabled
      * for that collection, preventing accidental empty/new-format overwrite. */

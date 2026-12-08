@@ -41,7 +41,7 @@ protected:
         if (document_.plain_text.empty()) {
             painter.setPen(QColor(190, 192, 198));
             painter.drawText(rect(), Qt::AlignCenter,
-                             QStringLiteral("Type sample text to see the preview"));
+                             fxm_tr("OBSTitles.TypeSampleTextToSeeThePreview"));
             return;
         }
 

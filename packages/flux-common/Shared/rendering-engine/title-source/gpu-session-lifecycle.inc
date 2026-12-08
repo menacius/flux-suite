@@ -1964,6 +1964,8 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         QRectF projected_bounds;
         double opacity = 0.0;
         bool visible = true;
+        /* Outside the camera frustum; a mirror may still show it. */
+        bool off_camera = false;
         bool matte_hidden = false;
         /* Shutter time and source raster this surface is drawn with. */
         double time = 0.0;
@@ -1981,6 +1983,11 @@ static gs_texture_t *render_gpu_hardware_depth_run(
     } owned_depth_textures;
     std::unordered_map<const Layer *, PreparedDepthSurface> prepared_surfaces;
     std::unordered_set<std::string> depth_mask_visiting;
+    const bool planar_requested =
+        TitlePreferences::planar_reflections_enabled() &&
+        std::any_of(layers.begin(), layers.end(), [](const Layer *layer) {
+            return layer && layer->material_planar_reflector;
+        });
 
     /* Resolves one layer's artwork at one time. Effects run offscreen, so this
      * must not be called while depth_target is active. */
@@ -1992,6 +1999,7 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         prepared.time = time;
         prepared.raster = &entry;
         prepared.visible = true;
+        prepared.off_camera = false;
         const double resolved_time = gpu_layer_render_time(title, layer, time);
         prepared.opacity = std::clamp(
             gpu_layer_local_opacity(layer, resolved_time), 0.0, 1.0);
@@ -2019,12 +2027,13 @@ static gs_texture_t *render_gpu_hardware_depth_run(
                 title, layer, time, padded_local_surface,
                 prepared.projected_bounds, nullptr,
                 gpu_hardware_depth_camera_id(title, layer, time))) {
-            prepared.visible = false;
+            prepared.off_camera = true;
         }
 
         if (apply_effects) {
             prepared.texture = entry.texture;
-            if (prepared.visible && !layer.effects.empty()) {
+            if (prepared.visible && (!prepared.off_camera || planar_requested) &&
+                !layer.effects.empty()) {
                 gs_texture_t *effected = apply_gpu_layer_effect_stack(
                     session, layer, resolved_time, entry.texture, entry.width,
                     entry.height, &entry, false, nullptr, false,
@@ -2098,6 +2107,7 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         const PreparedDepthSurface &prepared = prepared_it->second;
         auto &entry = *prepared.raster;
         if (!prepared.visible || prepared.matte_hidden ||
+            (prepared.off_camera && !session->mirror_active) ||
             prepared.opacity <= 0.000001)
             return true;
 
@@ -2346,8 +2356,137 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         return pass_color != nullptr;
     };
 
+    struct ReflectionPass {
+        bool active = false;
+        GpuPlanarMirror mirror;
+        gs_texture_t *planar = nullptr;
+        fxm::transform3d::CameraRenderState camera;
+        std::string camera_id;
+        double camera_time = 0.0;
+    };
+    /* The images the reflections of the pose about to be drawn are made of:
+     * the layers as surface data, and for a planar mirror the scene drawn
+     * once more, mirrored and at half size. Inactive while both techniques
+     * are off or nothing reflects. */
+    auto build_reflections = [&]() -> ReflectionPass {
+        ReflectionPass pass;
+        if (layers.empty() || !layers.front())
+            return pass;
+        pass.mirror = gpu_planar_mirror(title, layers, title_time);
+        const bool traced =
+            TitlePreferences::screen_space_reflections_enabled() &&
+            std::any_of(layers.begin(), layers.end(), [&](const Layer *layer) {
+                return layer && gpu_layer_reflects(title, *layer, title_time);
+            });
+        if (!pass.mirror.layer && !traced)
+            return pass;
+        pass.camera_time =
+            gpu_layer_transform_time(title, *layers.front(), title_time);
+        pass.camera_id = fxm::transform3d::resolved_layer_camera_id(
+            title, *layers.front(), pass.camera_time);
+        if (!fxm::transform3d::camera_render_state(
+                title, pass.camera_time, pass.camera, pass.camera_id))
+            return pass;
+
+        auto begin = [&](gs_texrender_t *&target, gs_color_format format,
+                         uint32_t width, uint32_t height) -> bool {
+            if (!target)
+                target = gs_texrender_create(format, GS_Z24_S8);
+            if (!target)
+                return false;
+            gs_texrender_reset(target);
+            if (!gs_texrender_begin(target, width, height))
+                return false;
+            struct vec4 clear;
+            vec4_zero(&clear);
+            gs_enable_color(true, true, true, true);
+            gs_set_cull_mode(GS_NEITHER);
+            gs_ortho(0.0f, static_cast<float>(session->width),
+                     0.0f, static_cast<float>(session->height),
+                     -100.0f, 100.0f);
+            gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH | GS_CLEAR_STENCIL,
+                     &clear, 1.0f, 0);
+            return true;
+        };
+        auto end = [&](gs_texrender_t *target) {
+            gs_enable_depth_test(false);
+            gs_depth_function(GS_LEQUAL);
+            gs_enable_blending(true);
+            gs_texrender_end(target);
+        };
+
+        if (!begin(session->reflection_surface_target, GS_RGBA32F,
+                   session->width, session->height))
+            return pass;
+        const float orthographic =
+            pass.camera.projection == CameraProjection::Orthographic
+            ? 1.0f : 0.0f;
+        bool drawn = true;
+        for (const std::vector<const Layer *> *list :
+             {&opaque_layers, &transparent_layers}) {
+            for (const Layer *layer : *list) {
+                if (!drawn || !layer ||
+                    !fxm::transform3d::hardware_depth_writer(
+                        title, *layer, title_time))
+                    continue;
+                session->depth_output = {
+                    layer == pass.mirror.layer ? 3.0f : 2.0f, orthographic,
+                    pass.camera.near_clip, pass.camera.far_clip};
+                drawn = draw_depth_layer(*layer, true, nullptr, false);
+            }
+        }
+        session->depth_output = {0.0f, 0.0f, 0.0f, 1.0f};
+        end(session->reflection_surface_target);
+        if (!drawn)
+            return pass;
+        pass.active = true;
+        if (!pass.mirror.layer ||
+            !begin(session->reflection_planar_target, GS_BGRA,
+                   std::max(1u, session->width / 2),
+                   std::max(1u, session->height / 2)))
+            return pass;
+
+        /* Far to near as seen by the mirrored camera. */
+        const QVector3D eye = pass.camera.view.inverted().map(QVector3D());
+        std::vector<std::pair<float, const Layer *>> mirrored;
+        for (const Layer *layer : layers) {
+            if (!layer || layer == pass.mirror.layer)
+                continue;
+            const auto found = prepared_surfaces.find(layer);
+            /* A track matte is projected for the real camera only. */
+            if (found == prepared_surfaces.end() ||
+                found->second.projected_mask)
+                continue;
+            const QVector3D center = fxm::transform3d::layer_world_matrix(
+                title, *layer, found->second.time).map(QVector3D());
+            mirrored.emplace_back(
+                (pass.mirror.matrix.map(center) - eye).lengthSquared(), layer);
+        }
+        std::stable_sort(mirrored.begin(), mirrored.end(),
+                         [](const auto &left, const auto &right) {
+            return left.first > right.first;
+        });
+        session->mirror_active = true;
+        session->mirror_matrix = pass.mirror.matrix;
+        session->mirror_clip = QVector4D(
+            pass.mirror.normal, -pass.mirror.offset - 0.5f);
+        for (const auto &item : mirrored) {
+            if (!(drawn = draw_depth_layer(*item.second, true)))
+                break;
+        }
+        session->mirror_active = false;
+        session->mirror_matrix.setToIdentity();
+        session->mirror_clip = QVector4D();
+        end(session->reflection_planar_target);
+        if (drawn)
+            pass.planar = gs_texrender_get_texture(
+                session->reflection_planar_target);
+        return pass;
+    };
+
     auto render_pass = [&]() -> bool {
         gs_texture_t *occlusion = build_occlusion();
+        const ReflectionPass reflections = build_reflections();
         persistent_writers.clear();
         if (!begin_target(nullptr))
             return false;
@@ -2381,7 +2520,16 @@ static gs_texture_t *render_gpu_hardware_depth_run(
             gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
         }
         end_target();
-        return ok && resolve_pass();
+        if (!ok || !resolve_pass())
+            return false;
+        if (reflections.active) {
+            if (gs_texture_t *reflected = composite_gpu_reflections(
+                    session, title, reflections.camera_time,
+                    reflections.camera_id, reflections.camera,
+                    reflections.mirror, reflections.planar, pass_color))
+                pass_color = reflected;
+        }
+        return true;
     };
 
     /* Motion Blur: integrate the shutter by repeating the whole depth pass
@@ -2826,7 +2974,8 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         if (!layer_has_free_transform_quad(*layer, local_time) &&
             fxm::transform3d::layer_has_extrusion(
                 title, *layer, transform_time) &&
-            (layer->type == LayerType::Shape || entry.solid_text))
+            (layer->type == LayerType::Shape ||
+             layer->type == LayerType::Chart || entry.solid_text))
             solid_depth = layer->geometry_extrusion_depth.evaluate(local_time);
         const float front_z = solid_depth > 0.0
             ? static_cast<float>(fxm::transform3d::layer_extrusion_front_z(
@@ -3680,7 +3829,7 @@ static gs_texture_t *render_gpu_session_locked(
                     .arg(entry.texture ? 1 : 0));
                 all_required_rasters_ready = false;
             } else {
-                /* Development Version 248: on a fresh editor session there may
+                /* On a fresh editor session there may
                  * be no retained texture yet. Publishing anyway produces a
                  * blank text/vector layer until some unrelated interaction
                  * invalidates the frame. Defer first-frame publication and let

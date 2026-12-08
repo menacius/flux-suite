@@ -1,4 +1,5 @@
 #include "project-panel.h"
+#include "title-localization.h"
 
 #include "fxm-canvas-background.h"
 #include "fxm-dock-bar.h"
@@ -6,6 +7,7 @@
 #include "fxm-title-tile.h"
 #include "title-assets.h"
 #include "title-data.h"
+#include "external-data-library.h"
 #include "title-preview-renderer.h"
 
 #include <QAction>
@@ -60,7 +62,7 @@ QSettings panel_settings()
 
 bool has_external_data(const Title &title)
 {
-    return title.external_data_enabled && !title.external_data_sources.empty();
+    return title.external_data_enabled && fxm::data_library::title_uses_data_sources(title);
 }
 
 QPixmap compose_thumbnail(const QListWidgetItem &item, const QSize &size,
@@ -242,7 +244,7 @@ ProjectPanel::ProjectPanel(QWidget *parent) : QWidget(parent)
     search_ = new QLineEdit(this);
     search_->setObjectName(QStringLiteral("FluxMotionProjectSearch"));
     search_->setClearButtonEnabled(true);
-    search_->setPlaceholderText(QStringLiteral("Search project"));
+    search_->setPlaceholderText(fxm_tr("OBSTitles.SearchProjectPlaceholder"));
     top->addWidget(search_, 1);
     view_ = new QToolButton(this);
     view_->setAutoRaise(true);
@@ -260,7 +262,7 @@ ProjectPanel::ProjectPanel(QWidget *parent) : QWidget(parent)
     list_->setItemDelegate(new ProjectItemDelegate(list_));
     layout->addWidget(list_, 1);
 
-    empty_ = new QLabel(QStringLiteral("No titles or graphics in this project."), this);
+    empty_ = new QLabel(fxm_tr("OBSTitles.NoTitlesOrGraphicsInThisProject"), this);
     empty_->setObjectName(QStringLiteral("FluxMotionProjectEmpty"));
     empty_->setAlignment(Qt::AlignCenter);
     empty_->setWordWrap(true);
@@ -281,13 +283,13 @@ ProjectPanel::ProjectPanel(QWidget *parent) : QWidget(parent)
         button->setProperty("fxmProjectIcon", QString::fromUtf8(icon_name));
         return button;
     };
-    create_ = make_button("add.svg", QStringLiteral("New title"));
+    create_ = make_button("add.svg", fxm_tr("OBSTitles.NewTitle2"));
     duplicate_ = make_button("duplicate.svg", QStringLiteral("Duplicate"));
     rename_ = make_button("rename.svg", QStringLiteral("Rename"));
     remove_ = make_button("delete.svg", QStringLiteral("Delete"));
     fxm::ui::add_dock_bar_stretch(toolbar);
-    import_ = make_button("import.svg", QStringLiteral("Import title"));
-    export_ = make_button("export.svg", QStringLiteral("Export title"));
+    import_ = make_button("import.svg", fxm_tr("OBSTitles.ImportTitle3"));
+    export_ = make_button("export.svg", fxm_tr("OBSTitles.ExportTitle3"));
     insert_ = make_button("add-to-scene.svg",
                           QStringLiteral("Insert as title/graphic layer"));
     outer->addWidget(toolbar);
@@ -401,8 +403,8 @@ void ProjectPanel::setListView(bool list_view)
     list_->setDragDropMode(QAbstractItemView::InternalMove);
     list_->setHorizontalScrollBarPolicy(list_view ? Qt::ScrollBarAlwaysOff
                                                   : Qt::ScrollBarAsNeeded);
-    const QString tooltip = list_view ? QStringLiteral("Show as thumbnails")
-                                      : QStringLiteral("Show as list");
+    const QString tooltip = list_view ? fxm_tr("OBSTitles.ShowAsThumbnails")
+                                      : fxm_tr("OBSTitles.ShowAsList");
     view_->setProperty("fxmProjectIcon", list_view ? QStringLiteral("icon-view.svg")
                                                    : QStringLiteral("list-view.svg"));
     view_->setIcon(fxm::ui::stateful_icon(list_view ? "icon-view.svg" : "list-view.svg"));
@@ -525,8 +527,8 @@ void ProjectPanel::applyFilter(const QString &query)
         visible += match ? 1 : 0;
     }
     empty_->setText(list_->count() == 0
-        ? QStringLiteral("No titles or graphics in this project.")
-        : QStringLiteral("No project items match your search."));
+        ? fxm_tr("OBSTitles.NoTitlesOrGraphicsInThisProject")
+        : fxm_tr("OBSTitles.NoProjectItemsMatchYourSearch"));
     empty_->setVisible(visible == 0);
     list_->setVisible(visible != 0);
 }
@@ -534,17 +536,17 @@ void ProjectPanel::applyFilter(const QString &query)
 void ProjectPanel::showContextMenu(const QPoint &position)
 {
     QMenu menu(this);
-    QAction *open = menu.addAction(fxm_icon("edit.svg"), QStringLiteral("Open"));
-    QAction *create = menu.addAction(fxm_icon("add.svg"), QStringLiteral("New Title"));
-    QAction *duplicate = menu.addAction(fxm_icon("duplicate.svg"), QStringLiteral("Duplicate"));
-    QAction *rename = menu.addAction(fxm_icon("rename.svg"), QStringLiteral("Rename"));
-    QAction *remove = menu.addAction(fxm_icon("delete.svg"), QStringLiteral("Delete"));
+    QAction *open = menu.addAction(fxm_icon("edit.svg"), fxm_tr("OBSTitles.Open"));
+    QAction *create = menu.addAction(fxm_icon("add.svg"), fxm_tr("OBSTitles.NewTitle"));
+    QAction *duplicate = menu.addAction(fxm_icon("duplicate.svg"), fxm_tr("OBSTitles.Duplicate"));
+    QAction *rename = menu.addAction(fxm_icon("rename.svg"), fxm_tr("OBSTitles.Rename"));
+    QAction *remove = menu.addAction(fxm_icon("delete.svg"), fxm_tr("OBSTitles.Delete"));
     menu.addSeparator();
-    QAction *import = menu.addAction(fxm_icon("import.svg"), QStringLiteral("Import Title…"));
-    QAction *export_action = menu.addAction(fxm_icon("export.svg"), QStringLiteral("Export Title…"));
+    QAction *import = menu.addAction(fxm_icon("import.svg"), fxm_tr("OBSTitles.ImportTitle"));
+    QAction *export_action = menu.addAction(fxm_icon("export.svg"), fxm_tr("OBSTitles.ExportTitle"));
     QAction *insert_action = menu.addAction(
         fxm_icon("add-to-scene.svg"),
-        QStringLiteral("Insert as Title/Graphic Layer"));
+        fxm_tr("OBSTitles.InsertAsTitleGraphicLayer"));
     const auto ids = selectedIds();
     open->setEnabled(ids.size() == 1);
     duplicate->setEnabled(!ids.empty());

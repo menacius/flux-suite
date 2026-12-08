@@ -64,7 +64,7 @@ int main(int argc, char **argv)
     ok &= require(manager_h, "synchronize_live_text_table_bindings", "cue-row synchronization API");
     ok &= require(manager_cpp, "table_snapshot_equal", "unchanged table suppression");
     ok &= require(manager_cpp, "table_managed_row_id", "stable managed row identity");
-    ok &= require(manager_cpp, "has_user_override", "explicit cell bindings override generated cells");
+    ok &= require(manager_cpp, "overridden.count", "explicit cell bindings override generated cells");
     ok &= require(manager_cpp, "detach_live_text_table_cell", "explicit managed-cell detachment");
     ok &= require(manager_cpp, "restore_live_text_table_cell", "managed-cell restoration");
     ok &= require(manager_cpp, "Preserve authored values for explicit per-cell overrides",

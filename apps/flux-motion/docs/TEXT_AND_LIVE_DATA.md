@@ -37,7 +37,7 @@ Cue and uncue publication is runtime state, not an authoring edit. Cache eligibi
 
 ## External data
 
-External data now has a provider-neutral core separate from the existing cue import/append workflow. A title can serialize named source definitions and typed fields, while `ExternalDataManager` owns runtime current values, source/field timestamps, and connection or error state. Current provider values are deliberately not written into title JSON.
+External data now has a provider-neutral core separate from the existing cue import/append workflow. Source definitions and typed fields are shared per scene collection (see below), while `ExternalDataManager` owns runtime current values, source/field timestamps, and connection or error state. Current provider values are deliberately not written into title JSON.
 
 Supported field types are string, integer, float, boolean, color, date/time, image/file path, and URL. A layer stores optional bindings by canonical property path. Each binding contains a source ID, field path, optional formatter, and optional binding fallback. The effective value is resolved in this order:
 
@@ -61,11 +61,28 @@ The provider layer implements a common `IExternalDataProvider` interface and sup
 - **Local text file** — publishes the complete file contents to a configurable field path.
 - **Manual/internal table** — typed values stored with the source definition and published through the same runtime path.
 
+Sources belong to the scene collection and are shared by its titles; bindings belong to each title. They are stored in `scene-collection-data-sources/`. Authentication tokens and request headers are kept apart in `data-source-secrets.json`, which is readable by the current user but not encrypted, and are only applied to a source whose server (scheme, host and port) matches the one they were entered for. Credentials written into a URL remain part of the location. Exported titles and projects contain the sources they reference, without tokens or headers. Opening a project replaces shared definitions that have the same id; importing or appending keeps the existing ones and adds a differing source under a new id.
+
+The dock opens the **Data** window, which detects the provider type from a dropped file or pasted address, previews the received table or fields and links them to the current title. The full provider dialog is reachable from its **Advanced** button.
+
+A title variable may be linked to a source field, or to a table column whose row is selected by another variable (matched against a key column, or used as a 1-based row number). Its authored value is the fallback; values read from sources are runtime state and are not persisted. A change to a variable shown by an on-air cue follows its on-air setting, or the global one: **Manual** (next cue), **Auto uncue → cue** (the dock plays the outro and cues the same row again) or **Change immediately** (only the cue fields showing that variable are replaced in the editor model and in each source's program snapshot).
+
+File sources that refresh continuously without a polling interval check the file's size and modification time twice a second and read it only when they change. CSV delimiters (comma, semicolon, tab, pipe, or an Excel `sep=` line) are detected from the content; UTF-8 and UTF-16 byte order marks are honored, other non-UTF-8 files are read in the system code page, and numeric fields in semicolon files accept decimal commas. Identical file contents, HTTP responses (with `If-None-Match` revalidation when the server sends an `ETag`) and consecutive identical WebSocket messages are not reparsed. Synchronizing an unchanged source definition leaves its timers, requests and sockets running.
+
 All provider objects and their timers live on a dedicated external-data worker thread. They never perform file or network work on the Qt UI thread or OBS render thread. Incoming values are rate-limited and coalesced by field before entering the manager's existing coalescing render queue. HTTP refreshes also coalesce overlapping requests.
 
 Provider states are `Connected`, `Updating`, `Disconnected`, `Error`, and `Stale` (with `Connecting` retained for transition reporting). Provider responses automatically discover scalar JSON paths (including array indexes) and CSV columns. Discovered fields are immediately selectable in every binding popup; no manual schema entry is required. The settings dialog exposes source/provider options, an optional **Fields** override tab, manual values, and a **Bindings** tab for mapping fields to eligible text, clock, ticker, and image properties. It also displays the current state, last update time, and error message. Bindings are committed only when the dialog is saved, so Cancel never alters authored layer properties. Errors do not interrupt rendering. When **Keep last valid values** is enabled, the most recent valid field value remains effective through stale, error, reconnect, or temporary disconnect states; otherwise the binding fallback, field default, or authored value is used.
 
 Informative state changes that cannot alter the effective value are recorded for the UI without incrementing the render revision. This prevents routine polling of unchanged data from dirtying previews or invalidating caches. `update_mock_value()` remains available as a provider-free test and internal-integration path.
+### Large sources
+
+A source keeps up to 65,536 discovered values (pinned fields are always read) and
+10,000 rows per table, within a 16 MiB payload. One refresh is stored and
+announced as a single batch. Field lists offer up to 500 values, plain ones and
+the first list elements first; previews show 200 rows. Search the field list in
+the Data window, type the path, or link a variable to a table row to reach
+anything else. A table mapping creates at most 500 cue rows.
+
 ### Populate Live Text Cues from a provider table
 
 After refreshing a JSON, CSV, HTTP JSON, WebSocket, local-text, or manual source, open the **Data Sources** menu in the Live Text Cues toolbar and choose **Populate from external table…**. Select the discovered table or JSON array, then map each exposed cue column to a table field. No per-cell setup or manual field registration is required.

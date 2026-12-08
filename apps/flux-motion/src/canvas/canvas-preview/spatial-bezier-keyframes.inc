@@ -998,7 +998,7 @@ bool CanvasPreview::show_position_motion_path_context_menu(QContextMenuEvent *ev
     std::map<QAction *, SpatialInterpolationMode> modes;
     for (auto [label, mode] : std::initializer_list<
              std::pair<QString, SpatialInterpolationMode>>{
-             {fxm_tr("OBSTitles.SpatialLinear"), SpatialInterpolationMode::Linear},
+             {fxm_tr("OBSTitles.Linear"), SpatialInterpolationMode::Linear},
              {fxm_tr("OBSTitles.SpatialAutoBezier"), SpatialInterpolationMode::AutoBezier},
              {fxm_tr("OBSTitles.SpatialContinuousBezier"), SpatialInterpolationMode::ContinuousBezier},
              {fxm_tr("OBSTitles.SpatialManualBezier"), SpatialInterpolationMode::ManualBezier},

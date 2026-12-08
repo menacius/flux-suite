@@ -43,6 +43,7 @@
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QDialogButtonBox>
 
 #include <algorithm>
 
@@ -394,10 +395,11 @@ public:
         footer->addWidget(count_, 1);
         footer->addWidget(build_size_row());
         footer->addSpacing(8);
-        auto *close = new QPushButton(fxm_tr("OBSTitles.Close"), this);
+        auto *buttons = new QDialogButtonBox(this);
+        QPushButton *close = buttons->addButton(fxm_tr("OBSTitles.Close"), QDialogButtonBox::RejectRole);
         close->setAutoDefault(false);
         connect(close, &QPushButton::clicked, this, &QWidget::close);
-        footer->addWidget(close);
+        footer->addWidget(buttons);
         layout->addLayout(footer);
 
         auto *find = new QShortcut(QKeySequence::Find, this);
@@ -760,7 +762,7 @@ private:
             return fxm_tr("OBSTitles.TemplateBadgeScenesFormat").arg(entry.scene_windows);
         if (entry.stinger)
             return fxm_tr("OBSTitles.GraphicTypeStinger");
-        return entry.loops ? fxm_tr("OBSTitles.TemplateBadgeLoop") : QString();
+        return entry.loops ? fxm_tr("OBSTitles.Loop") : QString();
     }
 
     void fill_grid(QString keep = QString())
@@ -849,7 +851,7 @@ private:
             return;
         name_->setText(entry->title);
         kind_->setText(entry->series + QStringLiteral("  ·  ") + entry->type +
-                       (entry->loops ? QStringLiteral("  ·  ") + fxm_tr("OBSTitles.TemplateBadgeLoop")
+                       (entry->loops ? QStringLiteral("  ·  ") + fxm_tr("OBSTitles.Loop")
                                      : QString()));
         description_->setText(entry->description);
         description_->setVisible(!entry->description.isEmpty());

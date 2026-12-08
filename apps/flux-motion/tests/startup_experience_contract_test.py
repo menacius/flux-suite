@@ -2,6 +2,9 @@
 """Startup progress and standalone Welcome workflow regression contract."""
 
 from pathlib import Path
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import _localized_source  # noqa: F401  (user-visible text lives in en-US.ini)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,8 +30,8 @@ assert "registerStage" in progress
 assert "reportIndeterminate" in progress
 assert "setUpdateCallback" in progress
 assert "QCoreApplication::processEvents" in progress_impl
-assert "progress_bar_->setRange(0, 0)" in splash
-assert "progress_bar_->setValue(state.percent)" in splash
+assert "setIndeterminate(state.task)" in splash
+assert "setProgress(state.percent, state.task)" in splash
 for message in (
     "Initializing application...",
     "Loading configuration...",

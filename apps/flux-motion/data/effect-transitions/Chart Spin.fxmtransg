@@ -1,0 +1,11 @@
+{
+  "format": "flux-motion-general-transition",
+  "version": 1,
+  "id": "chart.spin",
+  "name": "Chart Spin",
+  "type": "chart-spin",
+  "easing": "linear",
+  "duration": 1.2,
+  "stagger": 0.35,
+  "category": "Transitions/Chart"
+}

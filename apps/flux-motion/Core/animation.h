@@ -71,7 +71,7 @@ struct Keyframe {
     bool temporal_velocity_explicit = false;
 };
 
-/* Development Version 212: legacy XY vectors now use XYZ storage.
+/* Legacy XY vectors now use XYZ storage.
  * The historic Vec2Value name remains as a source/serialization compatibility
  * facade, while z defaults to zero so every pre-212 2D document evaluates exactly as
  * before and continues through the legacy affine renderer. */

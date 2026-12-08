@@ -477,13 +477,13 @@ void TitleDock::populate_exposed_text()
 
     QStringList headers;
     headers << QString() << QString() << "";
-    for (const auto &layer : exposed)
-        headers << live_text_layer_header(layer);
+    for (int header_col = 0; header_col < static_cast<int>(exposed.size()); ++header_col)
+        headers << live_text_column_header(exposed, header_col);
     text_table_->setHorizontalHeaderLabels(headers);
     text_table_->setColumnHidden(kLiveCacheColumn, !CacheManager::instance().cacheEnabled());
     for (int col = 0; col < (int)exposed.size(); ++col) {
         if (auto *item = text_table_->horizontalHeaderItem(col + kLiveFirstValueColumn))
-            item->setToolTip(live_text_layer_header(exposed[col]));
+            item->setToolTip(live_text_column_header(exposed, col, true));
     }
     text_table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     text_table_->horizontalHeader()->setSectionsMovable(true);
@@ -548,16 +548,16 @@ void TitleDock::populate_exposed_text()
                 widget->setToolTip(base_tip.isEmpty() ? detached_tip
                                                       : base_tip + QStringLiteral("\n") + detached_tip);
             } else if (existing) {
-                const QString binding_tip = QStringLiteral("External data: %1 · %2")
+                const QString binding_tip = fxm_tr("OBSTitles.ExternalData2")
                     .arg(QString::fromStdString(existing->binding.source_id),
                          QString::fromStdString(existing->binding.field_path));
                 widget->setToolTip(base_tip.isEmpty() ? binding_tip
                                                       : base_tip + QStringLiteral("\n") + binding_tip);
             }
             if (existing) {
-                widget->setStyleSheet(widget->styleSheet() + QStringLiteral(
-                    "QPlainTextEdit{border:2px solid #f0a000;}"
-                    "QWidget[externalDataBound=\"true\"]{border:2px solid #f0a000;}"));
+                widget->setStyleSheet(widget->styleSheet() + fxm_themed(QStringLiteral(
+                    "QPlainTextEdit{border:2px solid @bound;}"
+                    "QWidget[externalDataBound=\"true\"]{border:2px solid @bound;}")));
             }
             QPointer<TitleDock> dock(this);
             auto build_binding_menu =
@@ -575,18 +575,18 @@ void TitleDock::populate_exposed_text()
                 QAction *restore_action = nullptr;
                 if (state == LiveTextCueCellState::ExternalTableManaged) {
                     QAction *managed_label = menu.addAction(
-                        QStringLiteral("Externally managed table value"));
+                        fxm_tr("OBSTitles.ExternallyManagedTableValue"));
                     managed_label->setEnabled(false);
                     menu.addSeparator();
                     detach_action = menu.addAction(
-                        QStringLiteral("Convert to editable value"));
+                        fxm_tr("OBSTitles.ConvertToEditableValue"));
                 } else {
-                    edit_action = menu.addAction(QStringLiteral("Bind external data…"));
+                    edit_action = menu.addAction(fxm_tr("OBSTitles.BindExternalData"));
                     if (current)
-                        remove_action = menu.addAction(QStringLiteral("Remove external binding"));
+                        remove_action = menu.addAction(fxm_tr("OBSTitles.RemoveExternalBinding"));
                     if (state == LiveTextCueCellState::DetachedFromTable)
                         restore_action = menu.addAction(
-                            QStringLiteral("Restore table-managed value"));
+                            fxm_tr("OBSTitles.RestoreTableManagedValue"));
                 }
 
                 return [this, dock, title, row, col, layer, edit_action,
@@ -730,6 +730,66 @@ void TitleDock::populate_exposed_text()
                         return stream.str();
                     });
             }
+            const fxm::live_text::CueSlot chart_slot =
+                fxm::live_text::cue_slot_at(exposed, static_cast<size_t>(col));
+            if (chart_slot.valid() && chart_slot.part == 2) {
+                /* Colour of one chart item: swatch (OBS colour picker) + hex. */
+                auto *cell = new QWidget(text_table_);
+                auto *cell_layout = new QHBoxLayout(cell);
+                cell_layout->setContentsMargins(4, 2, 4, 2);
+                cell_layout->setSpacing(6);
+                auto *swatch = new QToolButton(cell);
+                const int extent = obs_tool_button_extent(cell);
+                swatch->setFixedSize(extent, extent);
+                swatch->setToolTip(fxm_tr("OBSTitles.ChooseColor"));
+                auto *hex = new QLineEdit(QString::fromStdString(displayed_cell_value), cell);
+                hex->setPlaceholderText(live_text_column_header(exposed, col));
+                cell_layout->addWidget(swatch, 0, Qt::AlignVCenter);
+                cell_layout->addWidget(hex, 1, Qt::AlignVCenter);
+                auto paint_swatch = [swatch](const QString &text) {
+                    uint32_t argb = 0;
+                    const bool valid = fxm::live_text::parse_chart_color(
+                        fxm::variables::expand(text.toStdString()), 0xFF000000u, &argb);
+                    const QColor c((argb >> 16) & 0xFF, (argb >> 8) & 0xFF,
+                                   argb & 0xFF, valid ? ((argb >> 24) & 0xFF) : 0);
+                    swatch->setStyleSheet(QStringLiteral(
+                        "QToolButton{background:%1;border:1px solid palette(light);border-radius:4px;}"
+                        "QToolButton:hover{border-color:palette(highlight);}")
+                        .arg(valid ? c.name(QColor::HexArgb) : QStringLiteral("transparent")));
+                };
+                paint_swatch(hex->text());
+                connect(hex, &QLineEdit::editingFinished, this,
+                        [this, title, row, col, hex, paint_swatch]() {
+                    paint_swatch(hex->text());
+                    commit_live_text_cell_edit(title, row, col, hex->text());
+                });
+                connect(swatch, &QToolButton::clicked, this,
+                        [this, title, row, col, hex, swatch, paint_swatch]() {
+                    uint32_t current = 0xFF000000u;
+                    fxm::live_text::parse_chart_color(
+                        fxm::variables::expand(hex->text().toStdString()), current, &current);
+                    const QColor initial((current >> 16) & 0xFF, (current >> 8) & 0xFF,
+                                         current & 0xFF, (current >> 24) & 0xFF);
+                    QColor picked;
+                    if (!dock_pick_color(swatch, QStringLiteral("Color"), initial, picked))
+                        return;
+                    const uint32_t argb = (uint32_t(picked.alpha()) << 24) |
+                        (uint32_t(picked.red()) << 16) |
+                        (uint32_t(picked.green()) << 8) | uint32_t(picked.blue());
+                    hex->setText(QString::fromStdString(
+                        picked.alpha() == 255
+                            ? fxm::live_text::chart_color_text(argb)
+                            : [&] {
+                                char text[12];
+                                std::snprintf(text, sizeof(text), "#%08X", argb);
+                                return std::string(text);
+                            }()));
+                    paint_swatch(hex->text());
+                    commit_live_text_cell_edit(title, row, col, hex->text());
+                });
+                text_table_->setCellWidget(row, col + kLiveFirstValueColumn, cell);
+                continue;
+            }
             if (layer_uses_image_cue_value(exposed[col])) {
                 auto *image = new LiveImageCueField(
                     QString::fromStdString(displayed_cell_value), text_table_);
@@ -744,13 +804,14 @@ void TitleDock::populate_exposed_text()
                     (exposed[col]->expose_text ||
                      fxm::live_text::chart_has_exposed_values(*exposed[col]));
                 const bool exposes_color = exposed[col] &&
+                    exposed[col]->type != LayerType::Chart &&
                     (exposed[col]->expose_fill_color || exposed[col]->expose_stroke_color);
 
                 LiveTextCueField *edit = nullptr;
                 if (exposes_value) {
                     edit = new LiveTextCueField(
                         QString::fromStdString(displayed_cell_value), text_table_);
-                    edit->setPlaceholderText(live_text_layer_header(exposed[col]));
+                    edit->setPlaceholderText(live_text_column_header(exposed, col));
                     edit->setStyleSheet(QStringLiteral("QPlainTextEdit{padding:3px;}"));
                     edit->editing_finished = [this, title, row, col](const QString &text) {
                         commit_live_text_cell_edit(title, row, col, text);
@@ -842,10 +903,11 @@ void TitleDock::populate_exposed_text()
                             const uint32_t current = live_text_cue_effective_color(*title, *layer, row, stroke);
                             QColor initial((current >> 16) & 0xFF, (current >> 8) & 0xFF,
                                            current & 0xFF, (current >> 24) & 0xFF);
-                            QColor picked = QColorDialog::getColor(initial, this, stroke
-                                ? QStringLiteral("Stroke color") : QStringLiteral("Fill color"),
-                                QColorDialog::ShowAlphaChannel);
-                            if (!picked.isValid()) return;
+                            QColor picked;
+                            if (!dock_pick_color(button, stroke
+                                    ? fxm_tr("OBSTitles.StrokeColor2") : fxm_tr("OBSTitles.FillColorTooltip"),
+                                    initial, picked))
+                                return;
                             const uint32_t argb = (uint32_t(picked.alpha()) << 24) |
                                                   (uint32_t(picked.red()) << 16) |
                                                   (uint32_t(picked.green()) << 8) |
@@ -873,18 +935,18 @@ void TitleDock::populate_exposed_text()
                         auto *caption = new QLabel(caption_text, color_row);
                         caption->setStyleSheet(QStringLiteral("QLabel{color:palette(text);background:transparent;padding-left:2px;padding-right:2px;}"));
                         color_layout->addWidget(caption, 0, Qt::AlignVCenter);
-                        auto *swatch = make_color_button(stroke ? QStringLiteral("Stroke color")
-                                                                : QStringLiteral("Fill color"), stroke);
+                        auto *swatch = make_color_button(stroke ? fxm_tr("OBSTitles.StrokeColor2")
+                                                                : fxm_tr("OBSTitles.FillColorTooltip"), stroke);
                         color_layout->addWidget(swatch, 0, Qt::AlignVCenter);
                         color_layout->addWidget(make_default_button(
-                            stroke ? QStringLiteral("Reset Stroke to default")
-                                   : QStringLiteral("Reset Fill to default"),
+                            stroke ? fxm_tr("OBSTitles.ResetStrokeToDefault")
+                                   : fxm_tr("OBSTitles.ResetFillToDefault"),
                             stroke, swatch), 0, Qt::AlignVCenter);
                     };
                     if (exposed[col]->expose_fill_color)
-                        add_color_control(QStringLiteral("Fill:"), false);
+                        add_color_control(fxm_tr("OBSTitles.Fill2"), false);
                     if (exposed[col]->expose_stroke_color)
-                        add_color_control(QStringLiteral("Stroke:"), true);
+                        add_color_control(fxm_tr("OBSTitles.Stroke2"), true);
                     color_layout->addStretch(1);
                     cell_layout->addWidget(color_row, edit ? 0 : 1);
                     text_table_->setCellWidget(row, col + kLiveFirstValueColumn, cell);
@@ -945,10 +1007,11 @@ void TitleDock::on_export_live_text_data()
         path += QStringLiteral(".json");
 
     QJsonArray columns;
-    for (const auto &layer : exposed) {
+    for (int export_col = 0; export_col < static_cast<int>(exposed.size()); ++export_col) {
         QJsonObject column;
-        column.insert(QStringLiteral("id"), QString::fromStdString(layer->id));
-        column.insert(QStringLiteral("name"), live_text_layer_header(layer));
+        column.insert(QStringLiteral("id"), QString::fromStdString(
+            fxm::live_text::cue_column_id(exposed, static_cast<size_t>(export_col))));
+        column.insert(QStringLiteral("name"), live_text_column_header(exposed, export_col, true));
         columns.append(column);
     }
 
@@ -1100,8 +1163,9 @@ void TitleDock::on_show_external_data_settings()
     auto title = TitleDataStore::instance().get_title(selected_id());
     if (!title)
         return;
-    ExternalDataSettingsDialog dialog(title, this);
+    DataSourcesDialog dialog(title, this);
     if (dialog.exec() == QDialog::Accepted) {
+        linked_variables_dirty_ = true;
         refresh_active_live_text_row_without_recue(title);
         TitleDataStore::instance().save();
         TitleDataStore::instance().touch_runtime_change();
@@ -1116,7 +1180,7 @@ void TitleDock::on_refresh_external_data()
     auto title = TitleDataStore::instance().get_title(selected_id());
     if (!title)
         return;
-    for (const auto &source : title->external_data_sources)
+    for (const auto &source : fxm::data_library::referenced_sources(*title))
         ExternalDataProviderService::instance().refresh_source(source.id);
     status_lbl_->setText(fxm_tr("OBSTitles.ExternalDataRefreshed"));
 }
@@ -1341,14 +1405,14 @@ void TitleDock::on_map_external_table()
     auto exposed = exposed_text_layers(title);
     if (exposed.empty()) {
         QMessageBox::information(
-            this, QStringLiteral("External table mapping"),
-            QStringLiteral("Expose at least one text, ticker, or image layer to Live Text Cues first."));
+            this, fxm_tr("OBSTitles.ExternalTableMapping"),
+            fxm_tr("OBSTitles.ExposeAtLeastOneTextTickerOr"));
         return;
     }
     if (title->external_data_sources.empty()) {
         QMessageBox::information(
-            this, QStringLiteral("External table mapping"),
-            QStringLiteral("Create an external data source and refresh it before mapping a table."));
+            this, fxm_tr("OBSTitles.ExternalTableMapping"),
+            fxm_tr("OBSTitles.CreateAnExternalDataSourceAndRefresh"));
         return;
     }
 
@@ -1411,6 +1475,149 @@ void TitleDock::load_title_variables()
     fxm::variables::load_from_settings();
 }
 
+/* Runs on the refresh timer. Whatever changed a variable (the dialog, a cue
+ * field, its data source or another process), the difference against what was
+ * last seen decides what happens on air. */
+void TitleDock::process_variable_changes()
+{
+    if (updating_exposed_text_)
+        return;
+    auto &store = fxm::variables::Store::instance();
+    if (linked_variables_dirty_ || store.revision() != linked_variable_revision_) {
+        linked_variables_dirty_ = false;
+        refresh_linked_variables();
+        linked_variable_revision_ = store.revision();
+    }
+    advance_variable_recues();
+
+    const uint64_t revision = store.revision();
+    const QString scope_file = fxm::variables::collection_file();
+    if (variable_values_known_ && revision == variable_revision_ &&
+        scope_file == variable_scope_file_)
+        return;
+    std::map<std::string, std::string> values;
+    for (const auto &variable : store.effective())
+        values[variable.name] = variable.current();
+    std::vector<std::string> changed;
+    /* A first look or another scene collection only sets the baseline. */
+    if (variable_values_known_ && scope_file == variable_scope_file_) {
+        for (const auto &entry : values) {
+            const auto before = variable_values_.find(entry.first);
+            if (before == variable_values_.end() || before->second != entry.second)
+                changed.push_back(entry.first);
+        }
+        for (const auto &entry : variable_values_) {
+            if (!values.count(entry.first))
+                changed.push_back(entry.first);
+        }
+    } else {
+        pending_variable_recues_.clear();
+    }
+    variable_values_ = std::move(values);
+    variable_revision_ = revision;
+    variable_scope_file_ = scope_file;
+    variable_values_known_ = true;
+    if (!changed.empty())
+        apply_variables_on_air(changed);
+}
+
+void TitleDock::apply_variables_on_air(const std::vector<std::string> &names)
+{
+    auto &store = fxm::variables::Store::instance();
+    bool runtime_changed = false;
+    bool referenced = false;
+    for (const auto &title : TitleDataStore::instance().titles()) {
+        if (!title || title->live_text_rows.empty())
+            continue;
+        bool title_references = false;
+        for (int row = 0; row < static_cast<int>(title->live_text_rows.size()) &&
+                          !title_references; ++row)
+            title_references = live_text_row_references_variables(*title, row, names);
+        if (!title_references)
+            continue;
+        referenced = true;
+        CacheManager::instance().refreshLiveCueStructureAsync(title);
+
+        const int row = title->current_cue_row;
+        if (row < 0 || row >= static_cast<int>(title->live_text_rows.size()))
+            continue;
+        bool recue = false;
+        std::vector<std::string> immediate;
+        for (const std::string &name : names) {
+            if (!live_text_row_references_variables(*title, row, {name}))
+                continue;
+            const auto mode = store.on_air_mode(name);
+            recue = recue || mode == fxm::variables::OnAir::Recue;
+            if (mode == fxm::variables::OnAir::Immediate)
+                immediate.push_back(name);
+        }
+        /* An outro or a queued cue is already under way. */
+        if (title->cue_uncue_requested || title->pending_cue_row >= 0)
+            continue;
+        if (recue) {
+            const std::string row_id = live_text_row_id(*title, row);
+            if (cue_live_text_row_for_title(title, row, true) &&
+                title->cue_uncue_requested) {
+                const qint64 patience_ms =
+                    static_cast<qint64>((std::max(0.0, title->duration) + 5.0) * 1000.0);
+                pending_variable_recues_[title->id] = {
+                    row_id, QDateTime::currentMSecsSinceEpoch() + patience_ms, false};
+            }
+        } else if (!immediate.empty()) {
+            refresh_active_live_text_row_without_recue(title, &immediate);
+            fxm::variables::OnAirRequests::instance().post(title->id, immediate);
+            runtime_changed = true;
+        }
+    }
+    if (!referenced)
+        return;
+    if (runtime_changed)
+        TitleDataStore::instance().touch_runtime_change();
+    if (text_table_) {
+        for (auto *edit : text_table_->findChildren<QPlainTextEdit *>()) {
+            if (auto *field = dynamic_cast<LiveTextCueField *>(edit))
+                field->refresh_variable_values();
+        }
+    }
+    if (isPreviewReady())
+        refresh_live_cue_preview();
+}
+
+/* Cues a title again once the outro of an automatic uncue has finished. */
+void TitleDock::advance_variable_recues()
+{
+    if (pending_variable_recues_.empty())
+        return;
+    const auto pending = pending_variable_recues_;
+    for (const auto &entry : pending) {
+        const auto title = TitleDataStore::instance().get_title(entry.first);
+        int row = -1;
+        if (title) {
+            for (int i = 0; i < static_cast<int>(title->live_text_rows.size()); ++i) {
+                if (live_text_row_id(*title, i) == entry.second.row_id) {
+                    row = i;
+                    break;
+                }
+            }
+        }
+        if (row < 0) {
+            pending_variable_recues_.erase(entry.first);
+        } else if (title->current_cue_row < 0 && title->pending_cue_row < 0) {
+            pending_variable_recues_.erase(entry.first);
+            cue_live_text_row_for_title(title, row, false, true);
+        } else if (!title->cue_uncue_requested) {
+            pending_variable_recues_.erase(entry.first);
+        } else if (!entry.second.forced &&
+                   QDateTime::currentMSecsSinceEpoch() > entry.second.deadline_ms) {
+            /* Nothing is playing the outro: a second uncue ends it at once. */
+            cue_live_text_row_for_title(title, row, true);
+            auto retry = entry.second;
+            retry.forced = true;
+            pending_variable_recues_[entry.first] = retry;
+        }
+    }
+}
+
 void TitleDock::save_title_variables() const
 {
     QString error;
@@ -1418,7 +1625,7 @@ void TitleDock::save_title_variables() const
         return;
     FXM_LOG_WARNING("TitleStore", QStringLiteral("Could not save variables: %1").arg(error));
     if (status_lbl_)
-        status_lbl_->setText(QStringLiteral("Could not save variables: %1").arg(error));
+        status_lbl_->setText(fxm_tr("OBSTitles.CouldNotSaveVariables").arg(error));
 }
 
 void TitleDock::on_edit_variables()
@@ -1430,6 +1637,32 @@ void TitleDock::on_edit_variables()
 
     VariablesDialog dialog(fxm::variables::Store::instance().all(), collection_name,
                            [](const char *file_name) { return obs_icon(file_name); }, this);
+    dialog.set_default_on_air(fxm::variables::Store::instance().default_on_air());
+    std::vector<VariablesDialog::LinkSource> link_sources;
+    for (const auto &definition : fxm::data_library::Library::instance().sources()) {
+        ExternalDataViewRequest summary;
+        summary.max_fields = 0;
+        const auto state =
+            ExternalDataManager::instance().source_view(definition.id, summary).state;
+        VariablesDialog::LinkSource item;
+        item.id = definition.id;
+        item.name = QString::fromStdString(
+            definition.name.empty() ? definition.id : definition.name);
+        for (const auto &field : primary_external_data_fields(definition)) {
+            QString sample;
+            ExternalDataFieldState current;
+            if (ExternalDataManager::instance().find_field(definition.id, field.path,
+                                                           &current) &&
+                current.has_current_value)
+                sample = QString::fromStdString(
+                    external_data_value_to_string(current.current_value)).left(40);
+            item.fields.emplace_back(field.path, sample);
+        }
+        for (const auto &table : state.tables)
+            item.tables.push_back({table.first, table.second.columns});
+        link_sources.push_back(std::move(item));
+    }
+    dialog.set_link_sources(std::move(link_sources));
     if (dialog.exec() != QDialog::Accepted)
         return;
 
@@ -1441,9 +1674,15 @@ void TitleDock::on_edit_variables()
                            "nothing was saved."));
         return;
     }
-    if (!fxm::variables::Store::instance().set_all(dialog.variables()))
+    const bool behaviour_changed =
+        fxm::variables::Store::instance().set_default_on_air(dialog.default_on_air());
+    if (!fxm::variables::Store::instance().set_all(dialog.variables())) {
+        if (behaviour_changed)
+            save_title_variables();
         return;
+    }
 
+    linked_variables_dirty_ = true;
     apply_title_variables_change(true);
 }
 

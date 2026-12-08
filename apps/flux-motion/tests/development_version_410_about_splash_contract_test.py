@@ -24,13 +24,13 @@ assert flux_development_version() >= 410
 assert flux_development_version() >= 410
 assert json.loads(manifest)["development_version"] >= 410
 
-assert "QPixmap fxm_about_graphic_pixmap" in header
-assert 'fxm_asset_path("icons/flux-motion-about.svg")' in window
-assert "QStringLiteral(FXM_VERSION_LABEL).toHtmlEscaped()" in window
-assert "fxm_about_graphic_pixmap(" in window
+assert "flux::brand::CardSpec fxm_brand_card_spec()" in header
+assert 'fxm_asset_path("icons/flux-motion-icon.svg")' in window
+assert "QStringLiteral(FXM_VERSION_LABEL)" in window
+assert "flux::brand::AboutWidget" in read("src/editor/title-editor/signal-handlers.inc")
 
 assert "std::unique_ptr<QSplashScreen> splash" in main
-assert "fxm_about_graphic_pixmap(QSize(760, 292), dpr)" in main
+assert "fxm_brand_card_spec()" in main
 assert "splash->show()" in main
 assert "application.processEvents(QEventLoop::ExcludeUserInputEvents)" in main
 assert "splash->finish(editor.get())" in main

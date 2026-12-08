@@ -79,6 +79,8 @@ private slots:
     void on_delete();
     void on_export();
     void on_export_mogrt();
+    void on_export_image();
+    void on_export_kdenlive();
     void on_import();
     void on_edit();
     void on_add_to_scene();
@@ -97,6 +99,9 @@ private slots:
     void load_title_variables();
     void save_title_variables() const;
     void apply_title_variables_change(bool rebuild_table);
+    void process_variable_changes();
+    void apply_variables_on_air(const std::vector<std::string> &names);
+    void advance_variable_recues();
     void on_toggle_external_data_source();
     void on_show_external_data_settings();
     void on_refresh_external_data();
@@ -287,6 +292,19 @@ private:
     uint64_t      seen_store_revision_ = 0;
     uint64_t      change_callback_id_ = 0;
     uint64_t      external_data_callback_id_ = 0;
+    /* Title variables linked to data sources and their on-air behaviour. */
+    struct PendingVariableRecue {
+        std::string row_id;
+        qint64 deadline_ms = 0;
+        bool forced = false;
+    };
+    std::map<std::string, std::string> variable_values_;
+    std::map<std::string, PendingVariableRecue> pending_variable_recues_;
+    QString       variable_scope_file_;
+    uint64_t      variable_revision_ = 0;
+    uint64_t      linked_variable_revision_ = 0;
+    bool          variable_values_known_ = false;
+    bool          linked_variables_dirty_ = true;
     QDialog      *live_text_columns_dialog_ = nullptr;
     std::unique_ptr<fxm::editor_host::ILiveCuePreviewSession>
         live_cue_preview_session_;

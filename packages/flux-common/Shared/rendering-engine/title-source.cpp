@@ -48,6 +48,8 @@
 #include "obs-render-backend.h"
 #include "image-layer-utils.h"
 #include "title-text-layout.h"
+#include "text-on-path.h"
+#include "text-on-path-flow.h"
 #include "title-text-layout-qt-font-registry.h"
 #include "text-animator-presets.h"
 
@@ -65,6 +67,9 @@
 #include <pango/pangocairo.h>
 #include <QDateTime>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QDir>
+#include <QTextStream>
 #include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
@@ -121,6 +126,7 @@
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
+#include <map>
 #include <thread>
 #include <condition_variable>
 #include <deque>
@@ -192,6 +198,7 @@ void title_source_set_scene_mask_controls_opener(
 #include "title-source/gpu-masks-groups-cache.inc"
 #include "title-source/gpu-material-occlusion.inc"
 #include "title-source/gpu-presentation-readback.inc"
+#include "title-source/gpu-reflections.inc"
 #include "title-source/gpu-session-lifecycle.inc"
 #include "title-source/source-lifecycle-playback.inc"
 #include "title-source/source-registration.inc"

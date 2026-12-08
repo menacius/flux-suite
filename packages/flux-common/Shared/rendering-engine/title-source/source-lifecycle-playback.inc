@@ -469,6 +469,9 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
     if (!session->destroying.compare_exchange_strong(expected, true))
         return;
     stop_shader_compile_worker(session);
+    /* The chart mesh workers never take the session mutex or the graphics
+     * lock, so they can be joined here. */
+    stop_chart_mesh_workers(session);
     /* Editor presentation and OBS source drawing execute under the graphics
      * lock and then take session->mutex. Taking the mutex first here creates
      * the inverse order (session -> graphics) and can deadlock shutdown against
@@ -497,6 +500,8 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
         pair.second.transform_grid_key.clear();
     }
     clear_runtime_scene_mask_rasters_locked(session);
+    /* After every raster has dropped its borrowed frame. */
+    release_chart_mesh_prebuilds(session);
     session->effect_cache_bytes = 0;
     if (session->text_renderer)
         session->text_renderer->reset();
@@ -585,9 +590,16 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
     release_gpu_material_atlases(session);
     if (session->occlusion_effect)
         gs_effect_destroy(session->occlusion_effect);
+    if (session->reflection_effect)
+        gs_effect_destroy(session->reflection_effect);
     for (gs_texrender_t *target : {session->occlusion_depth_target,
                                    session->occlusion_target,
                                    session->occlusion_blur_target,
+                                   session->reflection_surface_target,
+                                   session->reflection_planar_target,
+                                   session->reflection_trace_target,
+                                   session->reflection_blur_target,
+                                   session->reflection_output_target,
                                    session->depth_downsample_target}) {
         if (target)
             gs_texrender_destroy(target);
@@ -934,7 +946,7 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
                 : clipped_effect_surface_rect(
                       layer, base_local_time,
                       std::max(1, session->title.width),
-                      std::max(1, session->title.height));
+                      std::max(1, session->title.height), &session->title);
         const int transition_blur_padding =
             general_transition_blur_padding(layer);
         const bool direct_image = layer_can_use_direct_gpu_image_raster(
@@ -1214,7 +1226,7 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
             entry.gpu_primitive = false;
 
             if (layer.type == LayerType::Video) {
-                /* Development Version 247: Video decode is asynchronous. Do not
+                /* Video decode is asynchronous. Do not
                  * cache an empty raster, and do not store a stale decoded frame
                  * under the requested-frame key.  Older builds could publish an
                  * empty texture when the layer was first added, then consider the

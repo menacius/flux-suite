@@ -4,6 +4,9 @@ from pathlib import Path
 import re
 import sys
 from support.flux_version import development_version as flux_development_version
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import _localized_source  # noqa: F401  (user-visible text lives in en-US.ini)
 
 ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
 

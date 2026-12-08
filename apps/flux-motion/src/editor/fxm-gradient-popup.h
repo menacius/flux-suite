@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fxm-color-popup.h"
 #include "../text/title-rich-text.h"
 
 #include <QString>
@@ -13,4 +14,5 @@ class QWidget;
  * cancelled with Escape. */
 bool fxm_edit_gradient_popup(QWidget *anchor, const QString &title,
                              const RichTextFill &initial,
-                             std::function<void(const RichTextFill &)> changed);
+                             std::function<void(const RichTextFill &)> changed,
+                             FxmPaintModeSwitch *mode_switch = nullptr);

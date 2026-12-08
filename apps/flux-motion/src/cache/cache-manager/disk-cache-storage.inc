@@ -195,6 +195,7 @@ CacheManager::CacheManager(QObject *parent)
       worker_pipeline_(std::make_unique<WorkerPipeline>())
 {
     cache_enabled_.store(TitlePreferences::cache_enabled());
+    set_backdrop_influence_disabled(cache_enabled_.load());
     paused_.store(!cache_enabled_.load());
     queue_.setAcceptingJobs(cache_enabled_.load());
     connect(&queue_, &RenderQueueManager::queueChanged, this, [this]() {
@@ -636,6 +637,18 @@ QString CacheManager::contentHash(const Title &title) const
         add(e.effect_gradient_angle); add(e.effect_gradient_center_x); add(e.effect_gradient_center_y);
         add(e.effect_gradient_scale); add(e.effect_gradient_focal_x); add(e.effect_gradient_focal_y);
         add_gradient_stops(e.effect_gradient_stops);
+        add(e.effect_stroke_fill_type);
+        {
+            const EffectStrokeGradient &g = e.effect_stroke_gradient;
+            add(g.effect_gradient_type); add(g.effect_gradient_spread);
+            add((quint32)g.effect_gradient_start_color); add((quint32)g.effect_gradient_end_color);
+            add(g.effect_gradient_start_pos); add(g.effect_gradient_end_pos);
+            add(g.effect_gradient_start_opacity); add(g.effect_gradient_end_opacity);
+            add(g.effect_gradient_opacity); add(g.effect_gradient_angle);
+            add(g.effect_gradient_center_x); add(g.effect_gradient_center_y);
+            add(g.effect_gradient_scale); add(g.effect_gradient_focal_x); add(g.effect_gradient_focal_y);
+            add_gradient_stops(g.effect_gradient_stops);
+        }
         add_anim(e.enabled_prop); add_anim(e.brightness_prop); add_anim(e.contrast_prop);
         add_anim(e.saturation_prop); add_anim(e.opacity_prop); add_anim(e.size_prop);
         add_anim(e.distance_prop); add_anim(e.angle_prop); add_anim(e.spread_prop);
@@ -751,12 +764,20 @@ QString CacheManager::contentHash(const Title &title) const
     add_discrete(title.active_camera);
     add(title.lighting_enabled);
     add(title.default_light_enabled);
+    add(title.environment_enabled);
+    add(QString::fromStdString(title.environment_path));
+    add(title.environment_rotation);
+    add((quint32)title.environment_color);
+    add(title.environment_intensity);
     add(title.environment_exposure);
     add(TitlePreferences::shadow_map_size_px());
     add(TitlePreferences::depth_supersample_factor());
+    add(TitlePreferences::mesh_simplification_level());
     add(TitlePreferences::ambient_occlusion_enabled());
     add(TitlePreferences::ambient_occlusion_intensity_percent());
     add(TitlePreferences::ambient_occlusion_radius_px());
+    add(TitlePreferences::planar_reflections_enabled());
+    add(TitlePreferences::screen_space_reflections_enabled());
     add((quint64)title.lights.size());
     for (const TitleLight &light : title.lights) {
         add(QString::fromStdString(light.id));
@@ -770,8 +791,6 @@ QString CacheManager::contentHash(const Title &title) const
         add_anim(light.cone_angle); add_anim(light.cone_feather);
         add(light.casts_shadows); add_anim(light.shadow_darkness);
         add_anim(light.shadow_softness); add_anim(light.shadow_bias);
-        add(QString::fromStdString(light.environment_path));
-        add_anim(light.environment_rotation); add(light.environment_visible);
     }
     add((quint64)title.cameras.size());
     for (const TitleCamera &camera : title.cameras) {
@@ -854,11 +873,14 @@ QString CacheManager::contentHash(const Title &title) const
         add(layer->geometry_extrusion_direction);
         add(layer->geometry_facet_angle);
         add(layer->material_self_shadow);
+        add(layer->material_planar_reflector);
         add(layer->material_normal_strength);
         for (const std::string *map : {&layer->material_diffuse_map,
                  &layer->material_specular_map,
                  &layer->material_metallic_map, &layer->material_roughness_map,
-                 &layer->material_normal_map}) {
+                 &layer->material_normal_map,
+                 &layer->material_emissive_map,
+                 &layer->material_emissive_strength_map}) {
             add(QString::fromStdString(*map));
             if (!map->empty()) {
                 const QFileInfo map_info(QString::fromStdString(*map));
@@ -869,10 +891,8 @@ QString CacheManager::contentHash(const Title &title) const
         add(layer->material_accepts_lights);
         add(layer->material_casts_shadows);
         add(layer->material_accepts_shadows);
-        add_anim(layer->material_ambient); add_anim(layer->material_diffuse);
         add_anim(layer->material_specular);
         add_anim(layer->material_metallic); add_anim(layer->material_roughness);
-        add_anim(layer->material_reflection_intensity);
         add_anim(layer->material_emissive_color_a);
         add_anim(layer->material_emissive_color_r);
         add_anim(layer->material_emissive_color_g);
@@ -956,8 +976,12 @@ QString CacheManager::contentHash(const Title &title) const
                 add(value.has_secondary_value);
                 add(QString::fromStdString(value.metadata));
                 add(value.color_override); add((quint32)value.color);
-                add(value.expose_in_dock);
+                add(value.expose_in_dock); add(value.expose_label);
+                add(value.expose_color);
             }
+            add(layer->chart_pie_bevel_whole); add((int)layer->chart_auto_arrange);
+            add((int)layer->chart_animation_style); add(layer->chart_animation_duration);
+            add(layer->chart_animation_delay); add(layer->chart_animation_stagger);
             add(layer->chart_background_enabled); add(layer->chart_grid_enabled);
             add(layer->chart_axes_enabled); add(layer->chart_axis_labels_enabled);
             add(layer->chart_data_labels_enabled); add(layer->chart_legend_enabled);
@@ -999,6 +1023,12 @@ QString CacheManager::contentHash(const Title &title) const
         add(layer->text_word_spacing);
         add(QString::fromStdString(layer->text_language));
         add(layer->text_overflow_mode); add(layer->text_fit_min_scale);
+        add(QString::fromStdString(layer->text_path_layer_id));
+        add(layer->text_path_start_offset); add(layer->text_path_first_margin);
+        add(layer->text_path_last_margin); add(layer->text_path_baseline_offset);
+        add(layer->text_path_glyph_spacing); add(layer->text_path_reverse);
+        add(layer->text_path_below); add(layer->text_path_loop);
+        add(layer->text_path_force_align); add(layer->text_path_effect);
         add(layer->text_box_width_to_text); add(layer->text_box_height_to_text);
         add(layer->max_text_box_width); add(layer->max_text_box_height);
         add(layer->max_text_box_width_overridden); add(layer->max_text_box_height_overridden);
@@ -1132,6 +1162,7 @@ QString CacheManager::contentHash(const Title &title) const
             add((int)transition.easing); add(transition.duration); add(transition.blur_amount);
             add(transition.scale_from); add(transition.offset); add(transition.stagger);
             add(transition.softness); add(transition.reverse_order);
+            add(transition.chart_animate_labels); add(transition.chart_animate_grid);
             add(transition.blocks_columns); add(transition.blocks_rows);
             add(transition.random_seed); add(QString::fromStdString(transition.image_path));
             add(transition.image_channel); add(transition.invert); add(transition.clockwise);
@@ -1210,12 +1241,20 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
     add_discrete(title.active_camera);
     add(title.lighting_enabled);
     add(title.default_light_enabled);
+    add(title.environment_enabled);
+    add(QString::fromStdString(title.environment_path));
+    add(title.environment_rotation);
+    add((quint32)title.environment_color);
+    add(title.environment_intensity);
     add(title.environment_exposure);
     add(TitlePreferences::shadow_map_size_px());
     add(TitlePreferences::depth_supersample_factor());
+    add(TitlePreferences::mesh_simplification_level());
     add(TitlePreferences::ambient_occlusion_enabled());
     add(TitlePreferences::ambient_occlusion_intensity_percent());
     add(TitlePreferences::ambient_occlusion_radius_px());
+    add(TitlePreferences::planar_reflections_enabled());
+    add(TitlePreferences::screen_space_reflections_enabled());
     for (const TitleLight &light : title.lights) {
         add(light.enabled); add((int)light.type); add((int)light.falloff);
         add_vec3(light.position); add_vec3(light.target);
@@ -1225,7 +1264,7 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add_anim(light.falloff_distance); add_anim(light.cone_angle);
         add_anim(light.cone_feather); add(light.casts_shadows);
         add_anim(light.shadow_darkness); add_anim(light.shadow_softness);
-        add_anim(light.shadow_bias); add_anim(light.environment_rotation);
+        add_anim(light.shadow_bias);
     }
     /* Light layers are sampled on the title clock, like the renderer. */
     for (const auto &light_layer : title.layers) {
@@ -1246,7 +1285,6 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add_anim(light.shadow_darkness);
         add_anim(light.shadow_softness);
         add_anim(light.shadow_bias);
-        add_anim(light.environment_rotation);
     }
     for (const TitleCamera &camera : title.cameras) {
         add_anim(camera.position_x); add_anim(camera.position_y); add_anim(camera.position_z);
@@ -1294,11 +1332,14 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add(layer->geometry_extrusion_direction);
         add(layer->geometry_facet_angle);
         add(layer->material_self_shadow);
+        add(layer->material_planar_reflector);
         add(layer->material_normal_strength);
         for (const std::string *map : {&layer->material_diffuse_map,
                  &layer->material_specular_map,
                  &layer->material_metallic_map, &layer->material_roughness_map,
-                 &layer->material_normal_map}) {
+                 &layer->material_normal_map,
+                 &layer->material_emissive_map,
+                 &layer->material_emissive_strength_map}) {
             add(QString::fromStdString(*map));
             if (!map->empty()) {
                 const QFileInfo map_info(QString::fromStdString(*map));
@@ -1311,10 +1352,8 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add(layer->transform_quad_br_x); add(layer->transform_quad_br_y);
         add(layer->transform_quad_bl_x); add(layer->transform_quad_bl_y);
         add_anim(layer->opacity);
-        add_anim(layer->material_ambient); add_anim(layer->material_diffuse);
         add_anim(layer->material_specular);
         add_anim(layer->material_metallic); add_anim(layer->material_roughness);
-        add_anim(layer->material_reflection_intensity);
         add_anim(layer->material_emissive_color_a);
         add_anim(layer->material_emissive_color_r);
         add_anim(layer->material_emissive_color_g);

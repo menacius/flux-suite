@@ -1,4 +1,5 @@
 #include "external-data-table-mapping-dialog.h"
+#include "title-localization.h"
 #include "fxm-modern-controls.h"
 
 #include "external-data-binding-dialog.h"
@@ -40,12 +41,12 @@ static QString mode_description(LiveTextTableUpdateMode mode)
 {
     switch (mode) {
     case LiveTextTableUpdateMode::ReplaceRows:
-        return QStringLiteral("Replace all cue rows with the provider table.");
+        return fxm_tr("OBSTitles.ReplaceAllCueRowsWithTheProvider");
     case LiveTextTableUpdateMode::AppendRows:
-        return QStringLiteral("Add rows that are not already managed by this mapping.");
+        return fxm_tr("OBSTitles.AddRowsThatAreNotAlreadyManaged");
     case LiveTextTableUpdateMode::SynchronizeRows:
     default:
-        return QStringLiteral("Update, add and remove source-managed rows while preserving stable row IDs.");
+        return fxm_tr("OBSTitles.UpdateAddAndRemoveSourceManagedRows");
     }
 }
 
@@ -61,7 +62,7 @@ ExternalDataTableMappingDialog::ExternalDataTableMappingDialog(
         has_initial_ = true;
     }
     fxm_apply_brand_icon(this);
-    setWindowTitle(QStringLiteral("Populate Live Text Cues from Table"));
+    setWindowTitle(fxm_tr("OBSTitles.PopulateLiveTextCuesFromTable"));
     resize(960, 760);
     build_ui();
     populate_sources();
@@ -97,57 +98,57 @@ void ExternalDataTableMappingDialog::build_ui()
     intro->setWordWrap(true);
     outer->addWidget(intro);
 
-    auto *source_group = new QGroupBox(QStringLiteral("Table source"), this);
+    auto *source_group = new QGroupBox(fxm_tr("OBSTitles.TableSource"), this);
     auto *source_form = new QFormLayout(source_group);
     source_combo_ = new QComboBox(source_group);
     table_combo_ = new QComboBox(source_group);
-    refresh_button_ = new QPushButton(QStringLiteral("Refresh provider"), source_group);
+    refresh_button_ = new QPushButton(fxm_tr("OBSTitles.RefreshProvider"), source_group);
     auto *table_row = new QWidget(source_group);
     auto *table_row_layout = new QHBoxLayout(table_row);
     table_row_layout->setContentsMargins(0, 0, 0, 0);
     table_row_layout->addWidget(table_combo_, 1);
     table_row_layout->addWidget(refresh_button_);
-    source_form->addRow(QStringLiteral("Source"), source_combo_);
-    source_form->addRow(QStringLiteral("Table / array"), table_row);
+    source_form->addRow(fxm_tr("OBSTitles.Source"), source_combo_);
+    source_form->addRow(fxm_tr("OBSTitles.TableArray"), table_row);
     outer->addWidget(source_group);
 
-    auto *behavior_group = new QGroupBox(QStringLiteral("Row behavior"), this);
+    auto *behavior_group = new QGroupBox(fxm_tr("OBSTitles.RowBehavior"), this);
     auto *behavior_form = new QFormLayout(behavior_group);
     mode_combo_ = new QComboBox(behavior_group);
-    mode_combo_->addItem(QStringLiteral("Replace rows"),
+    mode_combo_->addItem(fxm_tr("OBSTitles.ReplaceRows"),
                          static_cast<int>(LiveTextTableUpdateMode::ReplaceRows));
-    mode_combo_->addItem(QStringLiteral("Append rows"),
+    mode_combo_->addItem(fxm_tr("OBSTitles.AppendRows"),
                          static_cast<int>(LiveTextTableUpdateMode::AppendRows));
-    mode_combo_->addItem(QStringLiteral("Synchronize rows"),
+    mode_combo_->addItem(fxm_tr("OBSTitles.SynchronizeRows"),
                          static_cast<int>(LiveTextTableUpdateMode::SynchronizeRows));
     row_id_combo_ = new QComboBox(behavior_group);
     row_id_combo_->setEditable(true);
-    row_id_combo_->addItem(QStringLiteral("Use source row index"), QString());
+    row_id_combo_->addItem(fxm_tr("OBSTitles.UseSourceRowIndex"), QString());
     start_row_spin_ = new QSpinBox(behavior_group);
     start_row_spin_->setRange(0, 1000000);
     maximum_rows_spin_ = new QSpinBox(behavior_group);
     maximum_rows_spin_->setRange(0, 1000000);
-    maximum_rows_spin_->setSpecialValueText(QStringLiteral("All rows"));
-    ignore_empty_check_ = new FxmSwitch(QStringLiteral("Ignore rows where all mapped values are empty"), behavior_group);
+    maximum_rows_spin_->setSpecialValueText(fxm_tr("OBSTitles.ChartAllRows"));
+    ignore_empty_check_ = new FxmSwitch(fxm_tr("OBSTitles.IgnoreRowsWhereAllMappedValuesAre"), behavior_group);
     ignore_empty_check_->setChecked(true);
-    preserve_manual_check_ = new FxmSwitch(QStringLiteral("Preserve manually created cue rows"), behavior_group);
+    preserve_manual_check_ = new FxmSwitch(fxm_tr("OBSTitles.PreserveManuallyCreatedCueRows"), behavior_group);
     preserve_manual_check_->setChecked(true);
-    behavior_form->addRow(QStringLiteral("Update mode"), mode_combo_);
-    behavior_form->addRow(QStringLiteral("Stable row ID field"), row_id_combo_);
-    behavior_form->addRow(QStringLiteral("Start at row"), start_row_spin_);
-    behavior_form->addRow(QStringLiteral("Maximum rows"), maximum_rows_spin_);
+    behavior_form->addRow(fxm_tr("OBSTitles.UpdateMode"), mode_combo_);
+    behavior_form->addRow(fxm_tr("OBSTitles.StableRowIDField"), row_id_combo_);
+    behavior_form->addRow(fxm_tr("OBSTitles.StartAtRow"), start_row_spin_);
+    behavior_form->addRow(fxm_tr("OBSTitles.ChartMaximumRows"), maximum_rows_spin_);
     behavior_form->addRow(QString(), ignore_empty_check_);
     behavior_form->addRow(QString(), preserve_manual_check_);
     outer->addWidget(behavior_group);
 
-    auto *mapping_group = new QGroupBox(QStringLiteral("Cue column mapping"), this);
+    auto *mapping_group = new QGroupBox(fxm_tr("OBSTitles.CueColumnMapping"), this);
     auto *mapping_layout = new QVBoxLayout(mapping_group);
     mapping_table_ = new QTableWidget(mapping_group);
     mapping_table_->setColumnCount(4);
-    mapping_table_->setHorizontalHeaderLabels({QStringLiteral("Live cue column"),
-                                                QStringLiteral("External field"),
-                                                QStringLiteral("Formatter / fallback"),
-                                                QStringLiteral("Live preview")});
+    mapping_table_->setHorizontalHeaderLabels({fxm_tr("OBSTitles.LiveCueColumn"),
+                                                fxm_tr("OBSTitles.ExternalField"),
+                                                fxm_tr("OBSTitles.FormatterFallback"),
+                                                fxm_tr("OBSTitles.LivePreview2")});
     mapping_table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     mapping_table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     mapping_table_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -157,7 +158,7 @@ void ExternalDataTableMappingDialog::build_ui()
     mapping_layout->addWidget(mapping_table_);
     outer->addWidget(mapping_group, 1);
 
-    auto *preview_group = new QGroupBox(QStringLiteral("Result preview"), this);
+    auto *preview_group = new QGroupBox(fxm_tr("OBSTitles.ResultPreview"), this);
     auto *preview_layout = new QVBoxLayout(preview_group);
     status_label_ = new QLabel(preview_group);
     status_label_->setWordWrap(true);
@@ -171,7 +172,7 @@ void ExternalDataTableMappingDialog::build_ui()
     outer->addWidget(preview_group, 1);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
-    remove_mapping_button_ = buttons->addButton(QStringLiteral("Remove table mapping"),
+    remove_mapping_button_ = buttons->addButton(fxm_tr("OBSTitles.RemoveTableMapping"),
                                                 QDialogButtonBox::DestructiveRole);
     remove_mapping_button_->setVisible(has_initial_);
     outer->addWidget(buttons);
@@ -208,7 +209,7 @@ void ExternalDataTableMappingDialog::build_ui()
             });
         ExternalDataProviderService::instance().connect_source(source_id);
         ExternalDataProviderService::instance().refresh_source(source_id);
-        status_label_->setText(QStringLiteral("Refresh requested asynchronously…"));
+        status_label_->setText(fxm_tr("OBSTitles.RefreshRequestedAsynchronously"));
     });
     connect(buttons, &QDialogButtonBox::accepted, this, [this]() {
         if (!collect_mapping(true))
@@ -258,12 +259,14 @@ void ExternalDataTableMappingDialog::populate_tables()
     const QString previous = table_combo_->currentData().toString();
     table_combo_->clear();
     const std::string source_id = source_combo_->currentData().toString().toStdString();
-    const auto tables = ExternalDataManager::instance().table_snapshots(source_id);
-    for (const auto &table : tables) {
+    for (const std::string &path : ExternalDataManager::instance().table_paths(source_id)) {
+        std::size_t rows = 0;
+        const ExternalDataTableSnapshot table =
+            ExternalDataManager::instance().table_slice(source_id, path, 0, 0, &rows);
         table_combo_->addItem(
             QStringLiteral("%1  (%2 rows × %3 columns)")
                 .arg(QString::fromStdString(table.path))
-                .arg(static_cast<qulonglong>(table.rows.size()))
+                .arg(static_cast<qulonglong>(rows))
                 .arg(static_cast<qulonglong>(table.columns.size())),
             QString::fromStdString(table.path));
     }
@@ -274,11 +277,16 @@ void ExternalDataTableMappingDialog::populate_tables()
         table_combo_->setCurrentIndex(0);
 }
 
-ExternalDataTableSnapshot ExternalDataTableMappingDialog::current_table() const
+/* Enough rows to tell the column types and fill the preview. */
+ExternalDataTableSnapshot ExternalDataTableMappingDialog::current_table(
+    std::size_t *total_rows) const
 {
-    return ExternalDataManager::instance().table_snapshot(
+    const std::size_t first = start_row_spin_
+        ? static_cast<std::size_t>(std::max(0, start_row_spin_->value())) : 0;
+    return ExternalDataManager::instance().table_slice(
         source_combo_->currentData().toString().toStdString(),
-        table_combo_->currentData().toString().toStdString());
+        table_combo_->currentData().toString().toStdString(),
+        0, first + kExternalDataListedRows, total_rows);
 }
 
 std::vector<ExternalDataFieldDefinition>
@@ -332,7 +340,7 @@ void ExternalDataTableMappingDialog::rebuild_column_mapping()
         previous_row_id = QString::fromStdString(initial_.row_id_field);
     }
     row_id_combo_->clear();
-    row_id_combo_->addItem(QStringLiteral("Use source row index"), QString());
+    row_id_combo_->addItem(fxm_tr("OBSTitles.UseSourceRowIndex"), QString());
     for (const auto &field : fields)
         row_id_combo_->addItem(QString::fromStdString(field.path),
                                QString::fromStdString(field.path));
@@ -346,18 +354,18 @@ void ExternalDataTableMappingDialog::rebuild_column_mapping()
     for (int row = 0; row < static_cast<int>(exposed.size()); ++row) {
         const auto &layer = exposed[static_cast<size_t>(row)];
         auto *name_item = new QTableWidgetItem(
-            layer ? QString::fromStdString(layer->name) : QStringLiteral("Unknown layer"));
+            layer ? QString::fromStdString(layer->name) : fxm_tr("OBSTitles.UnknownLayer"));
         name_item->setFlags(Qt::ItemIsEnabled);
         mapping_table_->setItem(row, 0, name_item);
 
         auto *field_combo = new QComboBox(mapping_table_);
-        field_combo->addItem(QStringLiteral("Not mapped"), QString());
+        field_combo->addItem(fxm_tr("OBSTitles.NotMapped"), QString());
         for (const auto &field : fields)
             field_combo->addItem(QString::fromStdString(field.path),
                                  QString::fromStdString(field.path));
         mapping_table_->setCellWidget(row, 1, field_combo);
 
-        auto *format_button = new QPushButton(QStringLiteral("Configure…"), mapping_table_);
+        auto *format_button = new QPushButton(fxm_tr("OBSTitles.Configure"), mapping_table_);
         mapping_table_->setCellWidget(row, 2, format_button);
         auto *preview = new QLabel(mapping_table_);
         preview->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -439,8 +447,8 @@ void ExternalDataTableMappingDialog::configure_column(int row)
         return;
     const auto fields = current_table_fields();
     if (fields.empty()) {
-        QMessageBox::information(this, QStringLiteral("Table mapping"),
-                                 QStringLiteral("Refresh the provider before configuring a table column."));
+        QMessageBox::information(this, fxm_tr("OBSTitles.TableMapping"),
+                                 fxm_tr("OBSTitles.RefreshTheProviderBeforeConfiguringATable"));
         return;
     }
     ExternalPropertyBinding current = column_bindings_[static_cast<size_t>(row)];
@@ -514,8 +522,8 @@ bool ExternalDataTableMappingDialog::collect_mapping(bool report_error)
                 return stream.str();
             });
         if (report_error)
-            QMessageBox::warning(this, QStringLiteral("Table mapping"),
-                                 QStringLiteral("Select a source, a table, and map at least one cue column."));
+            QMessageBox::warning(this, fxm_tr("OBSTitles.TableMapping"),
+                                 fxm_tr("OBSTitles.SelectASourceATableAndMap"));
         return false;
     }
     result_ = std::move(mapping);
@@ -524,12 +532,13 @@ bool ExternalDataTableMappingDialog::collect_mapping(bool report_error)
 
 void ExternalDataTableMappingDialog::refresh_preview()
 {
-    const ExternalDataTableSnapshot table = current_table();
+    std::size_t total_rows = 0;
+    const ExternalDataTableSnapshot table = current_table(&total_rows);
     if (table.path.empty()) {
         preview_table_->clear();
         preview_table_->setRowCount(0);
         preview_table_->setColumnCount(0);
-        status_label_->setText(QStringLiteral("No table snapshot is available. Click Refresh provider or Test connection first."));
+        status_label_->setText(fxm_tr("OBSTitles.NoTableSnapshotIsAvailableClickRefresh"));
         return;
     }
 
@@ -546,7 +555,7 @@ void ExternalDataTableMappingDialog::refresh_preview()
     for (size_t index : mapped_columns) {
         headers.push_back(index < exposed.size() && exposed[index]
             ? QString::fromStdString(exposed[index]->name)
-            : QStringLiteral("Cue column"));
+            : fxm_tr("OBSTitles.CueColumn"));
     }
     preview_table_->setHorizontalHeaderLabels(headers);
 
@@ -587,11 +596,20 @@ void ExternalDataTableMappingDialog::refresh_preview()
         ++output_row;
     }
     preview_table_->setRowCount(output_row);
-    const auto state = ExternalDataManager::instance().source_state(
-        source_combo_->currentData().toString().toStdString());
-    status_label_->setText(
+    ExternalDataViewRequest summary;
+    summary.max_fields = 0;
+    const auto state = ExternalDataManager::instance().source_view(
+        source_combo_->currentData().toString().toStdString(), summary).state;
+    QString status =
         QStringLiteral("%1 rows available; previewing %2. Provider state: %3")
-            .arg(static_cast<qulonglong>(table.rows.size()))
+            .arg(static_cast<qulonglong>(total_rows))
             .arg(output_row)
-            .arg(QString::fromLatin1(external_data_connection_state_name(state.connection_state))));
+            .arg(QString::fromLatin1(external_data_connection_state_name(state.connection_state)));
+    const std::size_t asked = maximum_rows_spin_->value() > 0
+        ? static_cast<std::size_t>(maximum_rows_spin_->value()) : total_rows;
+    if (std::min(asked, total_rows) > kExternalDataMappedRows)
+        status += QStringLiteral(". A mapping creates at most %1 cue rows; use \"Start row\" "
+                                 "or a variable linked to a row for the rest.")
+                      .arg(static_cast<qulonglong>(kExternalDataMappedRows));
+    status_label_->setText(status);
 }

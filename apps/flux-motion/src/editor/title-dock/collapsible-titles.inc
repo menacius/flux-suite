@@ -38,9 +38,9 @@ static QString title_cue_state_short_text(TitleCueVisualState state)
 {
     switch (state) {
     case TitleCueVisualState::PendingChanges:
-        return QStringLiteral("Pending");
+        return fxm_tr("OBSTitles.Pending");
     case TitleCueVisualState::Queued:
-        return fxm_tr("OBSTitles.TitlesRailCueQueuedShort");
+        return fxm_tr("OBSTitles.Queued");
     case TitleCueVisualState::Cued:
         return fxm_tr("OBSTitles.TitlesRailCueCuedShort");
     case TitleCueVisualState::Ending:
@@ -181,7 +181,7 @@ void TitleDock::update_titles_compact_rail()
     auto title = TitleDataStore::instance().get_title(selected_id());
     if (!title) {
         titles_compact_active_title_->setIcon(obs_icon("layer-hidden.svg"));
-        titles_compact_active_title_->setText(fxm_tr("OBSTitles.TitlesRailNoTitle"));
+        titles_compact_active_title_->setText(fxm_tr("OBSTitles.NoTitleSelected"));
         titles_compact_active_title_->setToolTip(fxm_tr("OBSTitles.NoTitleSelected"));
         titles_compact_cue_state_->setIcon(obs_icon("cue.svg"));
         titles_compact_cue_state_->setText(
@@ -221,10 +221,10 @@ void TitleDock::update_titles_compact_rail()
         titles_compact_cache_state_->setIcon(QIcon());
     else
         titles_compact_cache_state_->setIcon(obs_icon(
-            live_cue_cache_icon_name(cache_status.state, cache_status.progress_percent),
+            aggregate_cache_icon_name(cache_status),
             live_cue_cache_color(cache_status.state)));
     titles_compact_cache_state_->setText(cache_status.state == FrameCacheState::Disabled
-        ? fxm_tr("OBSTitles.TitlesRailCacheOff")
+        ? fxm_tr("OBSTitles.Off")
         : QStringLiteral("%1%").arg(cache_status.progress_percent));
     titles_compact_cache_state_->setToolTip(aggregate_live_cue_cache_tooltip(cache_status));
 }

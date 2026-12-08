@@ -115,7 +115,7 @@ bool TimelineWidget::graph_ref_property(const KeyframeRef &ref,
         const QString label = timeline_camera_from_owner(*title_, ref.layer_id)
             ? QString::fromStdString(timeline_camera_from_owner(*title_, ref.layer_id)->name)
             : ref.layer_id == kTitleCameraSwitchOwner
-                ? QStringLiteral("Camera Switches") : QString();
+                ? fxm_tr("OBSTitles.CameraSwitches") : QString();
         *layer = timeline_owner_proxy(*title_, ref.layer_id, label);
     }
     return true;
@@ -154,7 +154,7 @@ TimelinePropertyRef TimelineWidget::active_graph_base_property(
                 const QString label = camera
                     ? QString::fromStdString(camera->name)
                     : graph_target_owner_id_ == kTitleCameraSwitchOwner
-                        ? QStringLiteral("Camera Switches") : QString();
+                        ? fxm_tr("OBSTitles.CameraSwitches") : QString();
                 *layer = timeline_owner_proxy(*title_, graph_target_owner_id_, label);
             }
             return target;
@@ -414,9 +414,9 @@ static QString temporal_mode_label(TemporalInterpolationMode mode)
     switch (mode) {
     case TemporalInterpolationMode::Linear: return fxm_tr("OBSTitles.Linear");
     case TemporalInterpolationMode::Hold: return fxm_tr("OBSTitles.Hold");
-    case TemporalInterpolationMode::AutoBezier: return fxm_tr("OBSTitles.TemporalAutoBezier");
-    case TemporalInterpolationMode::ContinuousBezier: return fxm_tr("OBSTitles.TemporalContinuousBezier");
-    case TemporalInterpolationMode::ManualBezier: return fxm_tr("OBSTitles.TemporalManualBezier");
+    case TemporalInterpolationMode::AutoBezier: return fxm_tr("OBSTitles.SpatialAutoBezier");
+    case TemporalInterpolationMode::ContinuousBezier: return fxm_tr("OBSTitles.SpatialContinuousBezier");
+    case TemporalInterpolationMode::ManualBezier: return fxm_tr("OBSTitles.SpatialManualBezier");
     }
     return fxm_tr("OBSTitles.Linear");
 }

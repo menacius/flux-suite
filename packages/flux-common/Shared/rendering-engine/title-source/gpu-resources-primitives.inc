@@ -14,7 +14,7 @@ static bool layer_has_non_rigid_transition_during_shutter(
     return false;
 }
 
-/* Development Version 288: temporal effects must only enter the expensive
+/* Temporal effects must only enter the expensive
  * full-pipeline sampler when the shutter interval actually intersects content
  * that changes below Motion Blur. Merely having an in/out transition descriptor
  * used to force 14-96 complete layer renders on every frame of the title. */
@@ -271,7 +271,7 @@ static bool prepare_temporal_gpu_resources(const QImage &upload,
         *g_temporal_gpu.source_resource, texture_upload, nullptr);
 }
 
-/* Development Version 297: temporal color and alpha are resolved from the
+/* Temporal color and alpha are resolved from the
  * same normalized shutter exposure, but alpha is not replaced by the per-pixel
  * max sample coverage. Max coverage is only the authored-alpha ceiling. The
  * exposure-to-coverage ratio is temporal occupancy; a smooth optical-density
@@ -555,7 +555,7 @@ static MotionBaseRaster render_motion_base_raster(const Title &title,
     MotionBaseRaster result;
     const double local_time = std::max(0.0, title_time - base_layer.in_time);
     const QRect surface_rect = clipped_effect_surface_rect(base_layer, local_time,
-                                                           canvas_w, canvas_h);
+                                                           canvas_w, canvas_h, &title);
     if (!surface_rect.isValid() || surface_rect.isEmpty())
         return result;
 
@@ -577,7 +577,8 @@ static MotionBaseRaster render_motion_base_raster(const Title &title,
     local_layer.transitions.erase(
         std::remove_if(local_layer.transitions.begin(), local_layer.transitions.end(),
                        [](const LayerTransition &transition) {
-                           return transition.kind == LayerTransitionKind::General;
+                           return transition.kind == LayerTransitionKind::General &&
+                                  !layer_transition_type_is_chart(transition.type);
                        }),
         local_layer.transitions.end());
     neutralize_layer_transform_for_effect_cache(local_layer, 1.0, 0.0, 0.0);
@@ -935,11 +936,12 @@ static void render_layer_unmasked_with_stackable_effects(cairo_t *cr, TitleSourc
         std::remove_if(base_layer.transitions.begin(), base_layer.transitions.end(),
                        [](const LayerTransition &transition) {
                            return transition.kind == LayerTransitionKind::General &&
-                                  transition.type != LayerTransitionType::Wipe;
+                                  transition.type != LayerTransitionType::Wipe &&
+                                  !layer_transition_type_is_chart(transition.type);
                        }),
         base_layer.transitions.end());
     const double t = std::max(0.0, title_time - render_layer.in_time);
-    const QRect surface_rect = clipped_effect_surface_rect(render_layer, t, canvas_w, canvas_h);
+    const QRect surface_rect = clipped_effect_surface_rect(render_layer, t, canvas_w, canvas_h, &title);
     if (!surface_rect.isValid() || surface_rect.isEmpty())
         return;
 
@@ -1011,7 +1013,7 @@ static bool render_layer_with_local_blend_surface(cairo_t *cr, TitleSourceData *
         return false;
 
     const double t = std::max(0.0, title_time - layer.in_time);
-    const QRect surface_rect = clipped_effect_surface_rect(layer, t, canvas_w, canvas_h);
+    const QRect surface_rect = clipped_effect_surface_rect(layer, t, canvas_w, canvas_h, &title);
     if (!surface_rect.isValid() || surface_rect.isEmpty())
         return false;
 

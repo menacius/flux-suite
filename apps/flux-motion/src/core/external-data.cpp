@@ -1,5 +1,7 @@
 #include "external-data.h"
+#include "external-data-library.h"
 #include "external-data-log.h"
+#include "live-text-cue-utils.h"
 #include "performance-counters.h"
 #include "title-variables.h"
 
@@ -187,6 +189,66 @@ static bool state_allows_current_value(
             state == ExternalDataConnectionState::Connecting);
 }
 
+/* Digit runs compare as numbers, so "[2]" lists before "[10]". */
+static bool natural_less(const std::string &a, const std::string &b)
+{
+    const auto digit = [](char ch) { return ch >= '0' && ch <= '9'; };
+    size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (digit(a[i]) && digit(b[j])) {
+            size_t end_a = i, end_b = j;
+            while (end_a < a.size() && digit(a[end_a]))
+                ++end_a;
+            while (end_b < b.size() && digit(b[end_b]))
+                ++end_b;
+            if (end_a - i != end_b - j)
+                return end_a - i < end_b - j;
+            const int order = a.compare(i, end_a - i, b, j, end_b - j);
+            if (order != 0)
+                return order < 0;
+            i = end_a;
+            j = end_b;
+            continue;
+        }
+        if (a[i] != b[j])
+            return a[i] < b[j];
+        ++i;
+        ++j;
+    }
+    return a.size() - i < b.size() - j;
+}
+
+/* 0: a plain value. 1: inside the first elements of a list. 2: further down. */
+static int field_depth_rank(const std::string &path)
+{
+    constexpr unsigned long kLeadingElements = 20;
+    int rank = 0;
+    for (size_t open = path.find('['); open != std::string::npos;
+         open = path.find('[', open + 1)) {
+        if (std::strtoul(path.c_str() + open + 1, nullptr, 10) >= kLeadingElements)
+            return 2;
+        rank = 1;
+    }
+    return rank;
+}
+
+static std::string fold_ascii(std::string text)
+{
+    for (char &ch : text) {
+        if (static_cast<unsigned char>(ch) < 0x80)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return text;
+}
+
+static bool matches_filter(const std::string &path, const std::string &name,
+                           const std::string &folded_filter)
+{
+    return folded_filter.empty() ||
+           fold_ascii(path).find(folded_filter) != std::string::npos ||
+           fold_ascii(name).find(folded_filter) != std::string::npos;
+}
+
 static std::string render_update_key(const ExternalDataUpdate &update)
 {
     std::string suffix;
@@ -194,6 +256,8 @@ static std::string render_update_key(const ExternalDataUpdate &update)
         suffix = "@state";
     else if (update.table_changed)
         suffix = "@table:" + update.table_path;
+    else if (update.field_paths)
+        suffix = "@values";
     else
         suffix = update.field_path;
     return std::to_string(update.source_id.size()) + ":" + update.source_id +
@@ -419,12 +483,6 @@ void ExternalDataManager::synchronize_source_definition(
         });
 }
 
-void ExternalDataManager::register_title_sources(const Title &title)
-{
-    for (const auto &source : title.external_data_sources)
-        register_source(source);
-}
-
 void ExternalDataManager::unregister_source(const std::string &source_id)
 {
     if (source_id.empty())
@@ -511,91 +569,127 @@ bool ExternalDataManager::set_connection_state(
     return true;
 }
 
+ExternalDataManager::Stored ExternalDataManager::store_value_locked(
+    ExternalDataSourceState &source, const std::string &field_path,
+    const ExternalDataValue &value, int64_t timestamp_ms, bool *type_changed)
+{
+    ExternalDataFieldState &field = source.fields[field_path];
+    if (field.definition.path.empty()) {
+        field.definition.path = field_path;
+        field.definition.name = field_path;
+        field.definition.type = value.type;
+        field.authored_definition = false;
+        source.definition.fields.push_back(field.definition);
+    } else if (field.definition.type != value.type) {
+        /* A provider cannot silently change an authored override's type. */
+        if (field.authored_definition)
+            return Stored::Rejected;
+        /* Unpinned discovered fields follow the provider's latest inferred
+         * scalar type. Once bound/pinned, register_source marks the schema
+         * authored and type conversion becomes stable. */
+        field.definition.type = value.type;
+        *type_changed = true;
+    }
+    source.last_update_timestamp_ms = timestamp_ms;
+    field.last_update_timestamp_ms = timestamp_ms;
+    if (field.has_current_value && field.current_value == value)
+        return Stored::Unchanged;
+    field.current_value = value;
+    field.has_current_value = true;
+    return Stored::Changed;
+}
+
+/* Brings the listed definitions of discovered fields up to their latest types,
+ * in one pass however many changed. */
+static void refresh_definition_types(ExternalDataSourceState &source)
+{
+    for (ExternalDataFieldDefinition &definition : source.definition.fields) {
+        const auto field = source.fields.find(definition.path);
+        if (field != source.fields.end() && !field->second.authored_definition)
+            definition.type = field->second.definition.type;
+    }
+}
+
 bool ExternalDataManager::update_value(
     const std::string &source_id, const std::string &field_path,
     const ExternalDataValue &value, int64_t timestamp_ms)
 {
-    if (source_id.empty() || field_path.empty() || !value.is_set ||
-        (value.type == ExternalDataType::Float &&
-         !std::isfinite(value.float_value))) {
-        ExternalDataLog::write_lazy(
-            ExternalDataLogLevel::Warning, "Value", [&]() {
-                return std::string("rejected invalid update source=") +
-                       ExternalDataLog::sanitize(source_id, 160) +
-                       " field=" + ExternalDataLog::sanitize(field_path, 320) +
-                       " " + ExternalDataLog::value_summary(value);
-            });
-        return false;
-    }
+    return update_values(source_id, {{field_path, value}}, timestamp_ms) != 0;
+}
+
+std::size_t ExternalDataManager::update_values(
+    const std::string &source_id,
+    const std::vector<std::pair<std::string, ExternalDataValue>> &values,
+    int64_t timestamp_ms)
+{
+    if (source_id.empty() || values.empty())
+        return 0;
     if (timestamp_ms <= 0)
         timestamp_ms = now_ms();
 
+    std::vector<const std::string *> changed;
+    std::size_t rejected = 0;
+    std::string first_rejected;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        ExternalDataSourceState &source = ensure_source_locked(source_id);
-        ExternalDataFieldState &field = source.fields[field_path];
-        if (field.definition.path.empty()) {
-            field.definition.path = field_path;
-            field.definition.name = field_path;
-            field.definition.type = value.type;
-            field.authored_definition = false;
-            source.definition.fields.push_back(field.definition);
-        } else if (field.definition.type != value.type) {
-            if (field.authored_definition) {
-                /* A provider cannot silently change an authored override's type. */
-                ExternalDataLog::write_lazy(
-                    ExternalDataLogLevel::Warning, "Value", [&]() {
-                        std::ostringstream stream;
-                        stream << "rejected type change source="
-                               << ExternalDataLog::sanitize(source_id, 160)
-                               << " field=" << ExternalDataLog::sanitize(field_path, 320)
-                               << " authoredType=" << static_cast<int>(field.definition.type)
-                               << " providerType=" << static_cast<int>(value.type);
-                        return stream.str();
-                    });
-                return false;
+        ExternalDataSourceState *source = nullptr;
+        bool type_changed = false;
+        for (const auto &entry : values) {
+            const ExternalDataValue &value = entry.second;
+            Stored stored = Stored::Rejected;
+            if (!entry.first.empty() && value.is_set &&
+                (value.type != ExternalDataType::Float ||
+                 std::isfinite(value.float_value))) {
+                if (!source)
+                    source = &ensure_source_locked(source_id);
+                stored = store_value_locked(*source, entry.first, value,
+                                            timestamp_ms, &type_changed);
             }
-            /* Unpinned discovered fields follow the provider's latest inferred
-             * scalar type. Once bound/pinned, register_source marks the schema
-             * authored and type conversion becomes stable. */
-            field.definition.type = value.type;
-            auto runtime_definition = std::find_if(
-                source.definition.fields.begin(), source.definition.fields.end(),
-                [&field_path](const ExternalDataFieldDefinition &candidate) {
-                    return candidate.path == field_path;
-                });
-            if (runtime_definition != source.definition.fields.end())
-                runtime_definition->type = value.type;
+            if (stored == Stored::Changed) {
+                changed.push_back(&entry.first);
+            } else if (stored == Stored::Rejected) {
+                if (!rejected++)
+                    first_rejected = entry.first;
+            }
         }
-        source.last_update_timestamp_ms = timestamp_ms;
-        field.last_update_timestamp_ms = timestamp_ms;
-        if (field.has_current_value && field.current_value == value) {
-            ExternalDataLog::write_lazy(
-                ExternalDataLogLevel::Trace, "Value", [&]() {
-                    return std::string("suppressed unchanged update source=") +
-                           ExternalDataLog::sanitize(source_id, 160) +
-                           " field=" + ExternalDataLog::sanitize(field_path, 320) +
-                           " " + ExternalDataLog::value_summary(value);
-                });
-            return false;
-        }
-        field.current_value = value;
-        field.has_current_value = true;
+        if (type_changed)
+            refresh_definition_types(*source);
     }
 
+    if (rejected) {
+        ExternalDataLog::write_lazy(
+            ExternalDataLogLevel::Warning, "Value", [&]() {
+                std::ostringstream stream;
+                stream << "rejected values source=" << ExternalDataLog::sanitize(source_id, 160)
+                       << " count=" << rejected
+                       << " firstField=" << ExternalDataLog::sanitize(first_rejected, 320);
+                return stream.str();
+            });
+    }
+    if (changed.empty())
+        return 0;
     ExternalDataLog::write_lazy(
         ExternalDataLogLevel::Trace, "Value", [&]() {
-            return std::string("accepted update source=") +
-                   ExternalDataLog::sanitize(source_id, 160) +
-                   " field=" + ExternalDataLog::sanitize(field_path, 320) +
-                   " " + ExternalDataLog::value_summary(value);
+            std::ostringstream stream;
+            stream << "accepted values source=" << ExternalDataLog::sanitize(source_id, 160)
+                   << " changed=" << changed.size()
+                   << " firstField=" << ExternalDataLog::sanitize(*changed.front(), 320);
+            return stream.str();
         });
     ExternalDataUpdate update;
     update.source_id = source_id;
-    update.field_path = field_path;
     update.timestamp_ms = timestamp_ms;
+    if (changed.size() == 1) {
+        update.field_path = *changed.front();
+    } else {
+        auto paths = std::make_shared<std::unordered_set<std::string>>();
+        paths->reserve(changed.size());
+        for (const std::string *path : changed)
+            paths->insert(*path);
+        update.field_paths = std::move(paths);
+    }
     publish_change(std::move(update));
-    return true;
+    return changed.size();
 }
 
 bool ExternalDataManager::clear_value(
@@ -645,6 +739,8 @@ bool ExternalDataManager::update_table(
     if (timestamp_ms <= 0)
         timestamp_ms = now_ms();
     const std::string table_path = table.path;
+    const std::size_t row_count = table.rows.size();
+    const std::size_t column_count = table.columns.size();
     table.last_update_timestamp_ms = timestamp_ms;
 
     {
@@ -670,14 +766,13 @@ bool ExternalDataManager::update_table(
         source.last_update_timestamp_ms = timestamp_ms;
     }
 
-    const ExternalDataTableSnapshot logged_table = table_snapshot(source_id, table_path);
     ExternalDataLog::write_lazy(
         ExternalDataLogLevel::Debug, "Table", [&]() {
             std::ostringstream stream;
             stream << "updated table source=" << ExternalDataLog::sanitize(source_id, 160)
                    << " table=" << ExternalDataLog::sanitize(table_path, 320)
-                   << " rows=" << logged_table.rows.size()
-                   << " columns=" << logged_table.columns.size();
+                   << " rows=" << row_count
+                   << " columns=" << column_count;
             return stream.str();
         });
     ExternalDataUpdate update;
@@ -810,13 +905,7 @@ bool ExternalDataManager::update_mock_value(
             if (field_it->second.authored_definition)
                 return false;
             field_it->second.definition.type = value.type;
-            auto runtime_definition = std::find_if(
-                source.definition.fields.begin(), source.definition.fields.end(),
-                [&field_path](const ExternalDataFieldDefinition &candidate) {
-                    return candidate.path == field_path;
-                });
-            if (runtime_definition != source.definition.fields.end())
-                runtime_definition->type = value.type;
+            refresh_definition_types(source);
         }
     }
 
@@ -847,13 +936,160 @@ std::vector<ExternalDataSourceState> ExternalDataManager::source_states() const
     return result;
 }
 
-std::vector<ExternalDataFieldDefinition> available_external_data_fields(
-    const ExternalDataSourceDefinition &source)
+ExternalDataSourceView ExternalDataManager::source_view(
+    const std::string &source_id, const ExternalDataViewRequest &request) const
 {
-    std::map<std::string, ExternalDataFieldDefinition> merged;
-    const ExternalDataSourceState runtime =
-        ExternalDataManager::instance().source_state(source.id);
-    for (const auto &entry : runtime.fields) {
+    ExternalDataSourceView view;
+    const std::string filter = fold_ascii(request.filter);
+    const std::unordered_set<std::string> included(request.include_paths.begin(),
+                                                   request.include_paths.end());
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = sources_.find(source_id);
+    if (found == sources_.end())
+        return view;
+    const ExternalDataSourceState &source = found->second;
+    view.state.definition.id = source.definition.id;
+    view.state.definition.name = source.definition.name;
+    view.state.definition.provider = source.definition.provider;
+    view.state.connection_state = source.connection_state;
+    view.state.error_message = source.error_message;
+    view.state.last_update_timestamp_ms = source.last_update_timestamp_ms;
+    view.total_fields = source.fields.size();
+
+    using Entry = std::pair<const std::string, ExternalDataFieldState>;
+    const auto order = [](const Entry *a, const Entry *b) {
+        return natural_less(a->first, b->first);
+    };
+    std::vector<const Entry *> listed;
+    std::vector<const Entry *> ranked[3];
+    const bool lists_fields = request.max_fields > 0 || !included.empty();
+    for (const Entry &entry : source.fields) {
+        if (!lists_fields)
+            break;
+        if (included.count(entry.first)) {
+            listed.push_back(&entry);
+            continue;
+        }
+        if (!request.include_row_paths && entry.first.rfind("$rows[", 0) == 0)
+            continue;
+        if (!matches_filter(entry.first, entry.second.definition.name, filter))
+            continue;
+        if (entry.second.authored_definition) {
+            listed.push_back(&entry);
+            continue;
+        }
+        ranked[field_depth_rank(entry.first)].push_back(&entry);
+    }
+    std::size_t remaining =
+        request.max_fields > listed.size() ? request.max_fields - listed.size() : 0;
+    for (auto &bucket : ranked) {
+        const std::size_t take = std::min(remaining, bucket.size());
+        if (!take)
+            continue;
+        /* The map orders paths as text; the first ones are wanted by number. */
+        std::partial_sort(bucket.begin(), bucket.begin() + take, bucket.end(), order);
+        listed.insert(listed.end(), bucket.begin(), bucket.begin() + take);
+        remaining -= take;
+    }
+    for (const Entry *entry : listed) {
+        view.state.fields.insert(*entry);
+        view.state.definition.fields.push_back(entry->second.definition);
+    }
+
+    for (const auto &entry : source.tables) {
+        const ExternalDataTableSnapshot &table = entry.second;
+        view.table_rows[entry.first] = table.rows.size();
+        ExternalDataTableSnapshot &copy = view.state.tables[entry.first];
+        copy.path = table.path;
+        copy.columns = table.columns;
+        copy.last_update_timestamp_ms = table.last_update_timestamp_ms;
+        copy.rows.assign(table.rows.begin(),
+                         table.rows.begin() +
+                             std::min(table.rows.size(), request.max_table_rows));
+    }
+    return view;
+}
+
+bool ExternalDataManager::find_field(const std::string &source_id,
+                                     const std::string &field_path,
+                                     ExternalDataFieldState *field) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto source = sources_.find(source_id);
+    if (source == sources_.end())
+        return false;
+    const auto found = source->second.fields.find(field_path);
+    if (found == source->second.fields.end())
+        return false;
+    if (field)
+        *field = found->second;
+    return true;
+}
+
+bool ExternalDataManager::visit_source(
+    const std::string &source_id,
+    const std::function<void(const ExternalDataSourceState &)> &visit) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto source = sources_.find(source_id);
+    if (source == sources_.end())
+        return false;
+    visit(source->second);
+    return true;
+}
+
+ExternalDataTableSnapshot ExternalDataManager::table_slice(
+    const std::string &source_id, const std::string &table_path,
+    std::size_t first_row, std::size_t row_count, std::size_t *total_rows) const
+{
+    if (total_rows)
+        *total_rows = 0;
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto source = sources_.find(source_id);
+    if (source == sources_.end())
+        return {};
+    const auto found = source->second.tables.find(table_path);
+    if (found == source->second.tables.end())
+        return {};
+    const ExternalDataTableSnapshot &table = found->second;
+    if (total_rows)
+        *total_rows = table.rows.size();
+    ExternalDataTableSnapshot result;
+    result.path = table.path;
+    result.columns = table.columns;
+    result.last_update_timestamp_ms = table.last_update_timestamp_ms;
+    const std::size_t first = std::min(first_row, table.rows.size());
+    const std::size_t count = std::min(row_count, table.rows.size() - first);
+    result.rows.assign(table.rows.begin() + first, table.rows.begin() + first + count);
+    return result;
+}
+
+std::vector<std::string> ExternalDataManager::table_paths(const std::string &source_id) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::string> paths;
+    const auto source = sources_.find(source_id);
+    if (source == sources_.end())
+        return paths;
+    for (const auto &entry : source->second.tables)
+        paths.push_back(entry.first);
+    return paths;
+}
+
+static std::vector<ExternalDataFieldDefinition> listed_fields(
+    const ExternalDataSourceDefinition &source, const std::string &filter,
+    bool include_row_paths)
+{
+    ExternalDataViewRequest request;
+    request.filter = filter;
+    request.include_row_paths = include_row_paths;
+    const ExternalDataSourceView view =
+        ExternalDataManager::instance().source_view(source.id, request);
+
+    std::map<std::string, ExternalDataFieldDefinition,
+             bool (*)(const std::string &, const std::string &)> merged(&natural_less);
+    for (const auto &entry : view.state.fields) {
         ExternalDataFieldDefinition field = entry.second.definition;
         if (field.path.empty())
             field.path = entry.first;
@@ -867,22 +1103,35 @@ std::vector<ExternalDataFieldDefinition> available_external_data_fields(
             merged[field.path] = field;
     }
 
+    const std::string folded = fold_ascii(filter);
     std::vector<ExternalDataFieldDefinition> result;
     result.reserve(merged.size());
-    for (auto &entry : merged)
+    for (auto &entry : merged) {
+        if (!include_row_paths && entry.first.rfind("$rows[", 0) == 0)
+            continue;
+        if (!matches_filter(entry.first, entry.second.name, folded))
+            continue;
         result.push_back(std::move(entry.second));
+    }
     return result;
+}
+
+std::vector<ExternalDataFieldDefinition> available_external_data_fields(
+    const ExternalDataSourceDefinition &source, const std::string &filter)
+{
+    return listed_fields(source, filter, true);
 }
 
 ExternalDataType external_data_field_type(
     const ExternalDataSourceDefinition &source, const std::string &field_path)
 {
-    const auto fields = available_external_data_fields(source);
-    const auto field = std::find_if(fields.begin(), fields.end(),
-        [&field_path](const ExternalDataFieldDefinition &candidate) {
-            return candidate.path == field_path;
-        });
-    return field == fields.end() ? ExternalDataType::String : field->type;
+    for (const auto &field : source.fields) {
+        if (field.path == field_path)
+            return field.type;
+    }
+    ExternalDataFieldState discovered;
+    return ExternalDataManager::instance().find_field(source.id, field_path, &discovered)
+        ? discovered.definition.type : ExternalDataType::String;
 }
 
 bool pin_external_data_field(ExternalDataSourceDefinition &source,
@@ -899,11 +1148,9 @@ bool pin_external_data_field(ExternalDataSourceDefinition &source,
         return false;
 
     ExternalDataFieldDefinition pinned;
-    const ExternalDataSourceState runtime =
-        ExternalDataManager::instance().source_state(source.id);
-    const auto discovered = runtime.fields.find(field_path);
-    if (discovered != runtime.fields.end())
-        pinned = discovered->second.definition;
+    ExternalDataFieldState discovered;
+    if (ExternalDataManager::instance().find_field(source.id, field_path, &discovered))
+        pinned = discovered.definition;
     pinned.path = field_path;
     if (pinned.name.empty())
         pinned.name = field_path;
@@ -920,8 +1167,15 @@ bool pin_external_data_field(Title &title, const std::string &source_id,
         [&source_id](const ExternalDataSourceDefinition &candidate) {
             return candidate.id == source_id;
         });
-    return source != title.external_data_sources.end() &&
-           pin_external_data_field(*source, field_path);
+    if (source == title.external_data_sources.end())
+        return false;
+    /* A title's first binding switches its external data on. */
+    if (!fxm::data_library::title_uses_data_sources(title))
+        title.external_data_enabled = true;
+    if (!pin_external_data_field(*source, field_path))
+        return false;
+    fxm::data_library::Library::instance().pin_field(source_id, source->fields.back());
+    return true;
 }
 
 uint64_t ExternalDataManager::on_change(ChangeCallback callback)
@@ -962,7 +1216,15 @@ void ExternalDataManager::publish_change(ExternalDataUpdate update)
             render_queue_index_.emplace(queue_key, render_queue_.size());
             render_queue_.push_back(update);
         } else {
-            render_queue_[queued->second] = update;
+            ExternalDataUpdate &pending = render_queue_[queued->second];
+            ExternalDataUpdate next = update;
+            if (next.field_paths && pending.field_paths) {
+                auto paths = std::make_shared<std::unordered_set<std::string>>(
+                    *pending.field_paths);
+                paths->insert(next.field_paths->begin(), next.field_paths->end());
+                next.field_paths = std::move(paths);
+            }
+            pending = std::move(next);
             fxm::perf::add(fxm::perf::Counter::ExternalUpdatesCoalesced);
         }
         ExternalDataLog::write_lazy(
@@ -1203,7 +1465,7 @@ bool title_uses_external_update(const Title &title,
                 if (!binding.enabled || binding.source_id != update.source_id)
                     continue;
                 if (update.connection_state_changed ||
-                    binding.field_path == update.field_path)
+                    update.touches(binding.field_path))
                     return true;
             }
         }
@@ -1212,7 +1474,7 @@ bool title_uses_external_update(const Title &title,
         const auto &binding = cell.binding;
         if (binding.enabled && binding.source_id == update.source_id &&
             (update.connection_state_changed || update.table_changed ||
-             binding.field_path == update.field_path))
+             update.touches(binding.field_path)))
             return true;
     }
     if (update.table_changed) {
@@ -1540,6 +1802,138 @@ std::string effective_live_text_cue_value(const Title &title, int row,
                                       cell->binding.formatter);
 }
 
+static std::string ascii_folded(const std::string &text)
+{
+    std::string result = fxm::variables::trim(text);
+    for (char &ch : result) {
+        if (static_cast<unsigned char>(ch) < 0x80)
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return result;
+}
+
+/* The value a row-selecting link points at; false when there is none, so the
+ * variable falls back to its authored value. */
+static bool linked_row_value(const fxm::variables::Link &link, const std::string &selector,
+                             std::string *value)
+{
+    const std::string wanted = ascii_folded(selector);
+    if (wanted.empty())
+        return false;
+    bool found = false;
+    ExternalDataManager::instance().visit_source(
+        link.source_id, [&](const ExternalDataSourceState &state) {
+            if (!state_allows_current_value(state.definition, state.connection_state))
+                return;
+            const auto table = state.tables.find(link.table_path);
+            if (table == state.tables.end())
+                return;
+            const ExternalDataTableRow *match = nullptr;
+            if (link.key_column.empty()) {
+                char *end = nullptr;
+                const unsigned long number = std::strtoul(wanted.c_str(), &end, 10);
+                if (end && !*end && number >= 1 && number <= table->second.rows.size())
+                    match = &table->second.rows[number - 1];
+            } else {
+                for (const ExternalDataTableRow &row : table->second.rows) {
+                    const auto key = row.values.find(link.key_column);
+                    if (key != row.values.end() &&
+                        ascii_folded(external_data_value_to_string(key->second)) == wanted) {
+                        match = &row;
+                        break;
+                    }
+                }
+            }
+            if (!match)
+                return;
+            const auto cell = match->values.find(link.field_path);
+            if (cell == match->values.end())
+                return;
+            *value = external_data_value_to_string(cell->second);
+            found = true;
+        });
+    return found;
+}
+
+std::vector<ExternalDataFieldDefinition> primary_external_data_fields(
+    const ExternalDataSourceDefinition &source, const std::string &filter)
+{
+    const bool csv = source.provider.type == ExternalDataProviderType::CsvFile;
+    std::vector<ExternalDataFieldDefinition> fields = listed_fields(source, filter, !csv);
+    if (!csv)
+        std::stable_partition(fields.begin(), fields.end(),
+                              [](const ExternalDataFieldDefinition &field) {
+                                  return field.path.rfind("$rows[", 0) != 0;
+                              });
+    return fields;
+}
+
+bool refresh_linked_variables()
+{
+    auto &store = fxm::variables::Store::instance();
+    bool changed = false;
+    /* Plain links first, so that a linked row selector is current when the
+     * variables depending on it are read. */
+    for (const bool by_row : {false, true}) {
+        for (const fxm::variables::Variable &variable : store.all()) {
+            if (!variable.link.active() || variable.link.by_row() != by_row)
+                continue;
+            std::string value = variable.value;
+            if (by_row) {
+                std::string selector;
+                if (store.lookup(variable.link.row_variable, &selector))
+                    linked_row_value(variable.link, selector, &value);
+            } else {
+                ExternalPropertyBinding binding;
+                binding.source_id = variable.link.source_id;
+                binding.field_path = variable.link.field_path;
+                const ExternalDataResolution resolution =
+                    ExternalDataManager::instance().resolve(
+                        binding, authored_string_value(variable.value));
+                if (resolution.origin != ExternalDataValueOrigin::Authored)
+                    value = external_data_value_to_string(resolution.value);
+            }
+            changed |= store.set_resolved(variable.scope, variable.name, variable.link, value);
+        }
+    }
+    return changed;
+}
+
+std::vector<std::string> variable_source_ids(const std::string &text)
+{
+    std::vector<std::string> ids;
+    if (text.find("{!") == std::string::npos)
+        return ids;
+    for (const fxm::variables::Variable &variable :
+         fxm::variables::Store::instance().effective()) {
+        if (variable.link.active() &&
+            fxm::variables::references_any(text, {variable.name}))
+            ids.push_back(variable.link.source_id);
+    }
+    return ids;
+}
+
+bool live_text_row_references_variables(const Title &title, int row,
+                                        const std::vector<std::string> &names)
+{
+    const auto exposed = fxm::live_text::exposed_text_layers(title);
+    for (size_t column = 0; column < exposed.size(); ++column) {
+        if (!exposed[column])
+            continue;
+        const int value_row = exposed[column]->exposed_single_value ? 0 : row;
+        if (value_row < 0 || value_row >= static_cast<int>(title.live_text_rows.size()))
+            continue;
+        const auto &cells = title.live_text_rows[static_cast<size_t>(value_row)];
+        if (column < cells.size() &&
+            fxm::variables::references_any(
+                effective_live_text_cue_value(title, value_row, *exposed[column],
+                                              cells[column]),
+                names))
+            return true;
+    }
+    return false;
+}
+
 std::string render_live_text_cue_value(const Title &title, int row,
                                        const Layer &layer,
                                        const std::string &authored_value,
@@ -1864,6 +2258,8 @@ static std::vector<MaterializedTableRow> materialize_table_rows(
         }
         if (!output.generated_bindings.empty())
             result.push_back(std::move(output));
+        if (result.size() >= kExternalDataMappedRows)
+            break;
     }
     return result;
 }
@@ -1904,9 +2300,16 @@ bool synchronize_live_text_table_bindings(Title &title,
             (!source_id.empty() && mapping.source_id != source_id))
             continue;
 
+        /* Only as many rows as the mapping can turn into cue rows, with a
+         * bounded look-ahead for the empty ones it may skip. */
+        const size_t first_row = static_cast<size_t>(std::max(0, mapping.start_row));
+        size_t wanted_rows = mapping.ignore_empty_rows ? kExternalDataMappedRows * 4
+                                                       : kExternalDataMappedRows;
+        if (mapping.maximum_rows > 0)
+            wanted_rows = std::min(wanted_rows, static_cast<size_t>(mapping.maximum_rows));
         ExternalDataTableSnapshot table =
-            ExternalDataManager::instance().table_snapshot(
-                mapping.source_id, mapping.table_path);
+            ExternalDataManager::instance().table_slice(
+                mapping.source_id, mapping.table_path, 0, first_row + wanted_rows);
         if (table.path.empty()) {
             if (source_id.empty())
                 continue;
@@ -1971,18 +2374,21 @@ bool synchronize_live_text_table_bindings(Title &title,
         /* Preserve authored values for explicit per-cell overrides. A table
          * refresh replaces the generated row payload, but it must not overwrite
          * cells that the user detached or rebound manually. */
+        std::map<std::string, std::vector<const LiveTextExternalBinding *>> overrides;
+        for (const auto &cell : title.live_text_external_bindings) {
+            if (cell.table_binding_id.empty() || !cell.binding.enabled)
+                overrides[cell.row_id].push_back(&cell);
+        }
         for (size_t next_index = 0; next_index < next_ids.size(); ++next_index) {
             const auto previous = existing_index.find(next_ids[next_index]);
             if (previous == existing_index.end() ||
                 previous->second >= title.live_text_rows.size())
                 continue;
-            for (const auto &cell : title.live_text_external_bindings) {
-                if (cell.row_id != next_ids[next_index])
-                    continue;
-                const bool explicit_override = cell.table_binding_id.empty() ||
-                                               !cell.binding.enabled;
-                if (!explicit_override)
-                    continue;
+            const auto row_overrides = overrides.find(next_ids[next_index]);
+            if (row_overrides == overrides.end())
+                continue;
+            for (const LiveTextExternalBinding *override_cell : row_overrides->second) {
+                const LiveTextExternalBinding &cell = *override_cell;
                 const int cue_column = live_text_column_index(title, cell.layer_id);
                 if (cue_column < 0 ||
                     static_cast<size_t>(cue_column) >= next_rows[next_index].size() ||
@@ -2025,19 +2431,16 @@ bool synchronize_live_text_table_bindings(Title &title,
             next_bindings.push_back(cell);
         }
 
+        std::set<std::pair<std::string, std::string>> overridden;
+        for (const auto &cell : next_bindings) {
+            if (cell.table_binding_id.empty() || !cell.binding.enabled)
+                overridden.emplace(cell.row_id, cell.layer_id);
+        }
         for (const auto &row : desired) {
             if (surviving_ids.find(row.row_id) == surviving_ids.end())
                 continue;
             for (const auto &generated : row.generated_bindings) {
-                const bool has_user_override = std::any_of(
-                    next_bindings.begin(), next_bindings.end(),
-                    [&generated](const LiveTextExternalBinding &candidate) {
-                        return candidate.row_id == generated.row_id &&
-                               candidate.layer_id == generated.layer_id &&
-                               (candidate.table_binding_id.empty() ||
-                                !candidate.binding.enabled);
-                    });
-                if (!has_user_override)
+                if (!overridden.count({generated.row_id, generated.layer_id}))
                     next_bindings.push_back(generated);
             }
         }

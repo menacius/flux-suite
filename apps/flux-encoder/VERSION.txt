@@ -1,1 +1,2 @@
-2026 - v0.8.18-alpha
+2027 - v.0.8.50-alpha
+Development Version 504

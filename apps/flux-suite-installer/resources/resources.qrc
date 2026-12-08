@@ -1,4 +1,7 @@
 <RCC>
+  <qresource prefix="/locale">
+    <file alias="en-US.ini">locale/en-US.ini</file>
+  </qresource>
   <qresource prefix="/flux">
     <file alias="manifest.json">manifest.json</file>
     <file alias="update-public-key.json">update-public-key.json</file>

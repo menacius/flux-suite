@@ -21,16 +21,17 @@ dock = read("src/editor/title-dock/dock-lifecycle.inc")
 editor = read("src/editor/title-editor/window-session.inc")
 preferences = read("src/editor/title-editor/signal-handlers.inc")
 locale = read("data/locale/en-US.ini")
-svg = read("data/icons/flux-motion-about.svg")
-splash = read("Editor/startup-progress-screen.cpp")
 
 assert "EditorTheme::FluxMotion" in theme_source and "FluxMotion" in theme_header
 assert "AdobeDark" not in theme_header
 assert "EditorTheme::Light" not in theme_source
 assert "EditorTheme::System" not in theme_source
 assert 'QStringLiteral("flux-motion")' in theme_source
-assert theme_source.count("QColor(0x78, 0x38, 0xf5)") >= 2
-assert "#7838f5" in theme_source and "#7838f5" in splash
+# The accent lives in the shared theme tokens; the Editor theme uses it
+# for both the palette and the style sheet.
+theme_tokens = (ROOT.parents[1] / "packages" / "flux-common" / "Shared" / "flux-theme-tokens.h").read_text(encoding="utf-8")
+assert theme_source.count("flux::theme::kMotionAccent") >= 2
+assert re.search(r'kMotionAccent\{\s*"#7838f5"', theme_tokens)
 assert "OBSTitles.EditorThemeFluxMotion" in preferences
 assert 'OBSTitles.EditorThemeFluxMotion="Flux Motion (Default)"' in locale
 assert "OBSTitles.EditorThemeAdobeDark" not in locale
@@ -54,14 +55,8 @@ assert "application.setFont(fxm_satoshi_ui_font())" in main
 assert "fxm_apply_satoshi_ui_font(this);" not in dock
 assert "fxm_apply_satoshi_ui_font(this);" in editor
 
-assert 'id="fxm-version"' in svg
-assert 'id="fxm-development-version"' in svg
-assert 'id="fxm-copyright"' in svg
-assert "2026 - v0.8.40-alpha" in svg
-assert "&#169; 2026 OMNIATV. ALL RIGHTS RESERVED." in svg
-assert 'font-family: Satoshi-Medium, Satoshi;' in svg
-assert 'transform="translate(284.18 254.71)"' in svg
-assert "QStringLiteral(FXM_VERSION_LABEL).toHtmlEscaped()" in editor
-assert 'replace_text_content("fxm-development-version", QByteArray())' in editor
+assert "QStringLiteral(FXM_VERSION_LABEL)" in editor
+assert "QStringLiteral(FXM_DEVELOPMENT_DISPLAY)" in editor
+assert "OMNIATV. All rights reserved." in editor
 
 print("Development Version 411 Flux Motion identity contract passed")

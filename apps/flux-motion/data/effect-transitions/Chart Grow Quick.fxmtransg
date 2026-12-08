@@ -1,0 +1,11 @@
+{
+  "format": "flux-motion-general-transition",
+  "version": 1,
+  "id": "chart.grow-quick",
+  "name": "Chart Grow Quick",
+  "type": "chart-grow",
+  "easing": "linear",
+  "duration": 0.5,
+  "stagger": 0.35,
+  "category": "Transitions/Chart"
+}

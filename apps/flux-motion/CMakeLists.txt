@@ -518,6 +518,9 @@ set(OBS_FXM_CORE_HEADERS
     src/core/title-preferences.h
     src/core/ticker-runtime.h
     src/core/external-data-log.h
+    src/core/external-csv.h
+    src/core/external-source-detect.h
+    src/core/external-data-library.h
     src/core/external-data.h
     src/core/external-data-types.h
     src/core/external-data-provider.h
@@ -593,6 +596,9 @@ set(OBS_FXM_TEXT_HEADERS
     src/text/text-animator-presets.h
     src/text/text-animator-preset-io.h
     src/text/title-text-layout.h
+    src/text/text-on-path.h
+    src/text/text-on-path-flow.h
+    src/text/text-on-path-binding.h
     src/text/title-text-layout-qt-font-registry.h
     src/text/pattern-resource-cache.h
 )
@@ -645,6 +651,7 @@ set(OBS_FXM_EDITOR_MODULE_HEADERS
     Editor/fxm-color-picker.h
     Editor/fxm-dock-bar.h
     Editor/editor-tool-icons.h
+    Editor/data-sources-dialog.h
     Editor/external-data-settings-dialog.h
     Editor/external-data-binding-dialog.h
     Editor/external-data-table-mapping-dialog.h
@@ -671,6 +678,7 @@ set(OBS_FXM_EDITOR_MODULE_SOURCES
     Editor/asset-library.cpp
     Editor/editor-theme.cpp
     Editor/editor-tool-icons.cpp
+    Editor/data-sources-dialog.cpp
     Editor/external-data-settings-dialog.cpp
     Editor/external-data-binding-dialog.cpp
     Editor/external-data-table-mapping-dialog.cpp
@@ -679,6 +687,10 @@ set(OBS_FXM_EDITOR_MODULE_SOURCES
     Editor/hold-menu-tool-button.cpp
     Editor/mogrt-export-dialog.cpp
     Editor/mogrt-exporter.cpp
+    Editor/title-frame-renderer.cpp
+    Editor/image-export-writers.cpp
+    Editor/image-export-dialog.cpp
+    Editor/kdenlive-export.cpp
     Editor/template-library-dialog.cpp
     Editor/timecode-spinbox.cpp
     Editor/title-assets.cpp
@@ -697,6 +709,7 @@ set(OBS_FXM_EDITOR_MODULE_SOURCES
 # window. Keep this inventory narrow so adding a dock feature cannot silently
 # pull TitleEditor, its panels, or its timeline UI back into the plugin.
 set(OBS_FXM_OBS_DOCK_SOURCES
+    Editor/data-sources-dialog.cpp
     Editor/external-data-settings-dialog.cpp
     Editor/external-data-binding-dialog.cpp
     Editor/external-data-table-mapping-dialog.cpp
@@ -704,12 +717,17 @@ set(OBS_FXM_OBS_DOCK_SOURCES
     Editor/hold-menu-tool-button.cpp
     Editor/mogrt-export-dialog.cpp
     Editor/mogrt-exporter.cpp
+    Editor/title-frame-renderer.cpp
+    Editor/image-export-writers.cpp
+    Editor/image-export-dialog.cpp
+    Editor/kdenlive-export.cpp
     Editor/template-library-dialog.cpp
     Editor/timecode-spinbox.cpp
     Editor/title-assets.cpp
     src/editor/title-dock.cpp
 )
 set(OBS_FXM_OBS_DOCK_HEADERS
+    Editor/data-sources-dialog.h
     Editor/external-data-settings-dialog.h
     Editor/external-data-binding-dialog.h
     Editor/external-data-table-mapping-dialog.h
@@ -2065,6 +2083,58 @@ if(OBS_FXM_BUILD_TESTS)
       Core ${FLUX_SUITE_COMMON_DIR}/Shared src src/core src/layers src/effects src/timeline src/text src/transitions)
   add_test(NAME external_data_runtime_test COMMAND external_data_runtime_test)
 
+  add_executable(external_data_provider_engine_test
+      tests/external_data_provider_engine_test.cpp
+      src/core/external-data.cpp
+      src/core/external-data-log.cpp
+      src/core/external-data-provider.cpp)
+  target_include_directories(external_data_provider_engine_test PRIVATE
+      Core ${FLUX_SUITE_COMMON_DIR}/Shared src src/core src/layers src/effects src/timeline src/text src/transitions)
+  target_link_libraries(external_data_provider_engine_test PRIVATE
+      Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::WebSockets
+      nlohmann_json::nlohmann_json)
+  add_test(NAME external_data_provider_engine_test COMMAND external_data_provider_engine_test)
+  if(WIN32)
+    set_tests_properties(external_data_provider_engine_test PROPERTIES ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt${QT_VERSION_MAJOR}::Core>")
+  endif()
+
+  add_executable(external_data_large_source_test
+      tests/external_data_large_source_test.cpp
+      src/core/external-data.cpp
+      src/core/external-data-log.cpp
+      src/core/external-data-provider.cpp)
+  target_include_directories(external_data_large_source_test PRIVATE
+      Core ${FLUX_SUITE_COMMON_DIR}/Shared src src/core src/layers src/effects src/timeline src/text src/transitions)
+  target_link_libraries(external_data_large_source_test PRIVATE
+      Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Network Qt${QT_VERSION_MAJOR}::WebSockets
+      nlohmann_json::nlohmann_json)
+  add_test(NAME external_data_large_source_test COMMAND external_data_large_source_test)
+  if(WIN32)
+    set_tests_properties(external_data_large_source_test PROPERTIES ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt${QT_VERSION_MAJOR}::Core>")
+  endif()
+
+  add_executable(external_data_library_test
+      tests/external_data_library_test.cpp)
+  target_include_directories(external_data_library_test PRIVATE
+      Core ${FLUX_SUITE_COMMON_DIR}/Shared src src/core src/layers src/effects src/timeline src/text src/transitions)
+  add_test(NAME external_data_library_test COMMAND external_data_library_test)
+
+  add_executable(external_variable_link_test
+      tests/external_variable_link_test.cpp
+      src/core/external-data.cpp
+      src/core/external-data-log.cpp)
+  target_include_directories(external_variable_link_test PRIVATE
+      Core ${FLUX_SUITE_COMMON_DIR}/Shared src src/core src/layers src/effects src/timeline src/text src/transitions)
+  target_link_libraries(external_variable_link_test PRIVATE
+      Qt${QT_VERSION_MAJOR}::Core nlohmann_json::nlohmann_json)
+  add_test(NAME external_variable_link_test COMMAND external_variable_link_test)
+  if(WIN32)
+    set_tests_properties(external_variable_link_test PROPERTIES ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt${QT_VERSION_MAJOR}::Core>")
+  endif()
+
   add_executable(chart_data_runtime_test
       tests/chart_data_runtime_test.cpp
       Core/animation.cpp
@@ -2365,8 +2435,10 @@ if(OBS_FXM_BUILD_TESTS)
       Core src/core src/layers src/effects src/timeline src/text src/transitions)
   add_test(NAME title_snapshot_test COMMAND title_snapshot_test)
 
-  add_executable(source_settings_buttons_ui_test tests/source_settings_buttons_ui_test.cpp)
-  target_include_directories(source_settings_buttons_ui_test PRIVATE ${OBS_FXM_OBS_PLUGIN_DIR})
+  add_executable(source_settings_buttons_ui_test tests/source_settings_buttons_ui_test.cpp
+      ${FLUX_SUITE_COMMON_DIR}/Shared/title-localization.cpp)
+  target_include_directories(source_settings_buttons_ui_test PRIVATE ${OBS_FXM_OBS_PLUGIN_DIR}
+      "${FLUX_SUITE_COMMON_DIR}/Shared")
   target_link_libraries(source_settings_buttons_ui_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
   add_test(NAME source_settings_buttons_ui_test COMMAND source_settings_buttons_ui_test)
   set_tests_properties(source_settings_buttons_ui_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal")
@@ -2376,8 +2448,10 @@ if(OBS_FXM_BUILD_TESTS)
     set_tests_properties(source_settings_buttons_ui_test PROPERTIES ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt${QT_VERSION_MAJOR}::Core>")
   endif()
-  add_executable(live_text_cue_field_ui_test tests/live_text_cue_field_ui_test.cpp)
-  target_include_directories(live_text_cue_field_ui_test PRIVATE Editor src/core)
+  add_executable(live_text_cue_field_ui_test tests/live_text_cue_field_ui_test.cpp
+      ${FLUX_SUITE_COMMON_DIR}/Shared/title-localization.cpp)
+  target_include_directories(live_text_cue_field_ui_test PRIVATE Editor src/core
+      "${FLUX_SUITE_COMMON_DIR}/Shared")
   target_link_libraries(live_text_cue_field_ui_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
   add_test(NAME live_text_cue_field_ui_test COMMAND live_text_cue_field_ui_test)
   set_tests_properties(live_text_cue_field_ui_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal")

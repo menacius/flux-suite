@@ -4,6 +4,7 @@
 #include "cache-tile-payload.h"
 #include "cache-time.h"
 #include "title-cache-policy.h"
+#include "effect-runtime.h"
 #include "title-snapshot.h"
 #include "title-localization.h"
 #include "title-render-session.h"

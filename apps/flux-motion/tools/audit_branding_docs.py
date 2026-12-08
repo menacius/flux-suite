@@ -37,9 +37,8 @@ check(
 )
 
 check(
-    "Flux Motion application and About artwork are installed",
+    "Flux Motion application icon is installed",
     (ROOT / "data/icons/flux-motion-icon.svg").is_file()
-    and (ROOT / "data/icons/flux-motion-about.svg").is_file()
     and (ROOT / "data/fonts/Satoshi-Medium.otf").is_file()
     and 'fxm_brand_icon()' in assets
     and 'fxm_apply_brand_icon(this);' in window

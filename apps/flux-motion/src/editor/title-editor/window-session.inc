@@ -73,13 +73,13 @@ QString editor_color_swatch_style(const QColor &color, bool enabled = true)
     const QString highlight = pal.color(QPalette::Highlight).name(QColor::HexRgb);
     if (!enabled || !color.isValid()) {
         const QString bg = pal.color(QPalette::Window).name(QColor::HexRgb);
-        return QStringLiteral("QToolButton{background:%1;border:1px dashed %2;border-radius:3px;}"
+        return QStringLiteral("QToolButton{background:%1;border:1px dashed %2;border-radius:4px;}"
                               "QToolButton:hover{border:1px dashed %2;}")
             .arg(bg, border);
     }
 
     const QString bg = color.name(color.alpha() < 255 ? QColor::HexArgb : QColor::HexRgb);
-    return QStringLiteral("QToolButton{background:%1;border:1px solid %2;border-radius:3px;}"
+    return QStringLiteral("QToolButton{background:%1;border:1px solid %2;border-radius:4px;}"
                           "QToolButton:hover{border:2px solid %3;}")
         .arg(bg, border, highlight);
 }
@@ -498,8 +498,8 @@ QString editor_font_awesome_family()
 {
     static const QString family = []() {
         const QStringList preferred = {
-            QStringLiteral("Font Awesome 6 Free"),
-            QStringLiteral("Font Awesome 5 Free"),
+            fxm_tr("OBSTitles.FontAwesome6Free"),
+            fxm_tr("OBSTitles.FontAwesome5Free"),
             QStringLiteral("FontAwesome")
         };
         QFontDatabase database;
@@ -1083,7 +1083,7 @@ static void editor_store_parent_bind_transform(Layer &layer,
         layer.parent_bind_enabled = false;
 }
 
-/* Development Version 216: reparenting is represented by one static bind
+/* Reparenting is represented by one static bind
  * matrix evaluated at the user's playhead. The authored local animation is
  * never sampled or rewritten. This matches normal DCC parenting semantics:
  * the layer does not jump at the parenting frame, retains its exact authored
@@ -1879,139 +1879,6 @@ bool editor_reorder_selected_group_siblings(const std::shared_ptr<Title> &title,
 // last foreground/background and new-layer style, but restarting OBS resets them
 // to the compiled/project defaults instead of reading/writing QSettings.
 
-namespace {
-const QByteArray &fxm_about_graphic_svg()
-{
-    static const QByteArray source_svg = [] {
-        (void)fxm_satoshi_ui_font();
-
-        const QString path = fxm_asset_path("icons/flux-motion-about.svg");
-        if (path.isEmpty())
-            return QByteArray();
-
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly))
-            return QByteArray();
-
-        QByteArray svg = file.readAll();
-        // Keep the supplied typography and optical spacing. Only the text
-        // inside the three identified lines changes between builds.
-        const auto replace_text_content = [&svg](const QByteArray &id,
-                                                 const QByteArray &content) {
-            const QByteArray marker = "<text id=\"" + id + "\"";
-            const qsizetype element_start = svg.indexOf(marker);
-            if (element_start < 0)
-                return;
-            const qsizetype content_start = svg.indexOf('>', element_start);
-            if (content_start < 0)
-                return;
-            const qsizetype content_end = svg.indexOf("</text>", content_start + 1);
-            if (content_end < 0)
-                return;
-            svg.replace(content_start + 1, content_end - content_start - 1,
-                        content);
-        };
-
-        const QByteArray version_markup =
-            (QStringLiteral("<tspan class=\"cls-16\">") +
-             QStringLiteral(FXM_VERSION_LABEL).toHtmlEscaped() +
-             QStringLiteral("</tspan>"))
-                .toUtf8();
-        replace_text_content("fxm-version", version_markup);
-        replace_text_content("fxm-development-version", QByteArray());
-        return svg;
-    }();
-    return source_svg;
-}
-}
-
-QPixmap render_fxm_about_graphic_pixmap(const QSize &logical_size,
-                                        qreal device_pixel_ratio)
-{
-    const QByteArray &source_svg = fxm_about_graphic_svg();
-    if (source_svg.isEmpty() || logical_size.isEmpty())
-        return QPixmap();
-
-    QSvgRenderer renderer(source_svg);
-    if (!renderer.isValid())
-        return QPixmap();
-
-    const qreal dpr = std::max<qreal>(1.0, device_pixel_ratio);
-    const QSize pixel_size(qMax(1, qRound(logical_size.width() * dpr)),
-                           qMax(1, qRound(logical_size.height() * dpr)));
-    QPixmap pixmap(pixel_size);
-    pixmap.fill(Qt::transparent);
-
-    QSizeF artwork_size = renderer.defaultSize();
-    if (artwork_size.isEmpty())
-        artwork_size = QSizeF(948.81, 363.98);
-    artwork_size.scale(QSizeF(pixel_size), Qt::KeepAspectRatio);
-    const QRectF target(
-        (pixel_size.width() - artwork_size.width()) * 0.5,
-        (pixel_size.height() - artwork_size.height()) * 0.5,
-        artwork_size.width(), artwork_size.height());
-
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    renderer.render(&painter, target);
-    painter.end();
-    pixmap.setDevicePixelRatio(dpr);
-    return pixmap;
-}
-
-class FluxMotionAboutGraphic final : public QWidget {
-public:
-    explicit FluxMotionAboutGraphic(QWidget *parent = nullptr)
-        : QWidget(parent)
-    {
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        setMinimumSize(520, 200);
-        setCursor(Qt::PointingHandCursor);
-    }
-
-    QSize sizeHint() const override
-    {
-        return QSize(760, 292);
-    }
-
-    bool hasHeightForWidth() const override
-    {
-        return true;
-    }
-
-    int heightForWidth(int width) const override
-    {
-        return qMax(1, qRound(width * 363.98 / 948.81));
-    }
-
-protected:
-    void mouseReleaseEvent(QMouseEvent *event) override
-    {
-        if (event && event->button() == Qt::LeftButton && rect().contains(event->pos())) {
-            if (QWidget *top_level = window())
-                top_level->close();
-            return;
-        }
-        QWidget::mouseReleaseEvent(event);
-    }
-
-    void paintEvent(QPaintEvent *event) override
-    {
-        QWidget::paintEvent(event);
-        const QRect available = rect().adjusted(8, 8, -8, -8);
-        const QPixmap artwork = render_fxm_about_graphic_pixmap(
-            available.size(), devicePixelRatioF());
-        if (artwork.isNull())
-            return;
-
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        painter.drawPixmap(available, artwork);
-    }
-};
-
 bool g_editor_session_sidebar_colors_initialized = false;
 QColor g_editor_session_foreground_color;
 QColor g_editor_session_background_color;
@@ -2020,11 +1887,19 @@ Layer g_editor_session_new_layer_style;
 
 } // namespace
 
-QPixmap fxm_about_graphic_pixmap(const QSize &logical_size,
-                                 qreal device_pixel_ratio)
+flux::brand::CardSpec fxm_brand_card_spec()
 {
-    return render_fxm_about_graphic_pixmap(logical_size,
-                                           device_pixel_ratio);
+    (void)fxm_satoshi_ui_font();
+    flux::brand::CardSpec spec;
+    spec.product = fxm_tr("OBSTitles.DockName");
+    spec.tagline = fxm_tr("OBSTitles.MotionGraphicsForOBSStudio");
+    spec.version = QStringLiteral(FXM_VERSION_LABEL);
+    spec.build = QStringLiteral(FXM_DEVELOPMENT_DISPLAY);
+    spec.copyright = QStringLiteral("© 2026 OMNIATV. All rights reserved.");
+    spec.aboutTitle = fxm_tr("OBSTitles.About2");
+    spec.iconPath = fxm_asset_path("icons/flux-motion-icon.svg");
+    spec.accent = fxm_theme_color("@accent_bright");
+    return spec;
 }
 
 TitleEditor::TitleEditor(QWidget *parent)
@@ -2078,7 +1953,10 @@ TitleEditor::TitleEditor(
                     [external_data_guard, update]() {
                         if (!external_data_guard ||
                             external_data_guard->shutting_down_ ||
-                            !external_data_guard->title_ ||
+                            !external_data_guard->title_)
+                            return;
+                        const bool variables_changed = refresh_linked_variables();
+                        if (!variables_changed &&
                             !title_uses_external_update(
                                 *external_data_guard->title_, update))
                             return;
@@ -2105,6 +1983,12 @@ TitleEditor::TitleEditor(
     // change when the editor is moved between monitors with different refresh rates.
     play_timer_->setInterval(editor_playback_ui_timer_interval_ms());
     connect(play_timer_, &QTimer::timeout, this, &TitleEditor::tick);
+
+    playback_pointer_trailing_timer_ = new QTimer(this);
+    playback_pointer_trailing_timer_->setSingleShot(true);
+    playback_pointer_trailing_timer_->setTimerType(Qt::PreciseTimer);
+    connect(playback_pointer_trailing_timer_, &QTimer::timeout, this,
+            &TitleEditor::deliver_trailing_playback_pointer);
 
     gui_refresh_timer_ = new QTimer(this);
     gui_refresh_timer_->setTimerType(Qt::PreciseTimer);

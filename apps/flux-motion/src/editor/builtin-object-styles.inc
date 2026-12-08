@@ -64,15 +64,13 @@ void addObjectEffect(Layer &layer, LayerEffectType type, uint32_t color, float o
 }
 
 struct ObjectMaterial {
-    double ambient, diffuse, specular, metallic, roughness;
+    double specular, metallic, roughness;
 };
 
 void setObjectSolid(Layer &layer, const ObjectMaterial &material, double depth,
                     double bevel, double curvature = 100.0)
 {
     layer.material_accepts_lights = true;
-    layer.material_ambient.static_value = material.ambient;
-    layer.material_diffuse.static_value = material.diffuse;
     layer.material_specular.static_value = material.specular;
     layer.material_metallic.static_value = material.metallic;
     layer.material_roughness.static_value = material.roughness;
@@ -90,14 +88,22 @@ struct BuiltInObjectStyle {
     void (*build)(Layer &);
 };
 
-/* Tuned for the default light, so diffuse carries the brightness; metallic
- * values much above these turn nearly black without an environment to
- * reflect. */
-constexpr ObjectMaterial kMatte{0.5, 1.15, 0.08, 0.0, 0.9};
-constexpr ObjectMaterial kPlastic{0.45, 1.2, 0.6, 0.0, 0.3};
-constexpr ObjectMaterial kGloss{0.45, 1.2, 1.1, 0.0, 0.18};
-constexpr ObjectMaterial kMetal{0.7, 1.6, 1.4, 0.25, 0.3};
-constexpr ObjectMaterial kMirror{0.65, 1.6, 1.6, 0.3, 0.16};
+/* PBR materials. Dielectrics keep the standard 4% reflectance (specular 0.5)
+ * and vary only in roughness. Metals are fully metallic: their fill colour is
+ * the reflectance colour, so they read correctly only with an environment or
+ * ambient light to reflect. */
+constexpr ObjectMaterial kMatte{0.5, 0.0, 0.85};
+constexpr ObjectMaterial kRubber{0.5, 0.0, 0.7};
+constexpr ObjectMaterial kPlastic{0.5, 0.0, 0.4};
+constexpr ObjectMaterial kGloss{0.5, 0.0, 0.15};
+constexpr ObjectMaterial kGem{0.95, 0.0, 0.05};
+constexpr ObjectMaterial metal(double roughness) { return {0.5, 1.0, roughness}; }
+
+/* Measured base reflectance of common metals, in sRGB. */
+constexpr uint32_t kGoldBase = 0xFFFFE29B;
+constexpr uint32_t kSilverBase = 0xFFFCFAF5;
+constexpr uint32_t kCopperBase = 0xFFFAD1C2;
+constexpr uint32_t kChromeBase = 0xFFC4C5C5;
 
 const BuiltInObjectStyle kBuiltInObjectStyles[] = {
     {false, "Clean White", [](Layer &l) {
@@ -186,7 +192,7 @@ const BuiltInObjectStyle kBuiltInObjectStyles[] = {
     }},
     {true, "Rubber Black", [](Layer &l) {
         l.fill_color = 0xFF25272B;
-        setObjectSolid(l, {0.5, 1.15, 0.4, 0.0, 0.55}, 70.0, 20.0);
+        setObjectSolid(l, kRubber, 70.0, 20.0);
     }},
     {true, "Gloss Red", [](Layer &l) {
         l.fill_color = 0xFFE3202F;
@@ -205,25 +211,25 @@ const BuiltInObjectStyle kBuiltInObjectStyles[] = {
         setObjectSolid(l, kPlastic, 70.0, 14.0);
     }},
     {true, "Polished Gold", [](Layer &l) {
-        setObjectGradient(l, {0xFFFFE29A, 0xFFD9A32F, 0xFFFFD670}, 40.0f);
-        setObjectSolid(l, kMetal, 60.0, 20.0);
+        l.fill_color = kGoldBase;
+        setObjectSolid(l, metal(0.22), 60.0, 20.0);
     }},
     {true, "Brushed Silver", [](Layer &l) {
-        setObjectGradient(l, {0xFFE8ECF1, 0xFFA3ABB6, 0xFFD5DAE1}, 40.0f);
-        setObjectSolid(l, {0.65, 1.5, 0.9, 0.2, 0.45}, 60.0, 16.0);
+        l.fill_color = kSilverBase;
+        setObjectSolid(l, metal(0.45), 60.0, 16.0);
     }},
     {true, "Copper", [](Layer &l) {
-        setObjectGradient(l, {0xFFF3A77C, 0xFFB4623A, 0xFFE29368}, 40.0f);
-        setObjectSolid(l, kMetal, 60.0, 20.0);
+        l.fill_color = kCopperBase;
+        setObjectSolid(l, metal(0.3), 60.0, 20.0);
     }},
     {true, "Chrome", [](Layer &l) {
-        setObjectGradient(l, {0xFFFFFFFF, 0xFF6E7A8A, 0xFFF4F7FB, 0xFF8C97A6}, 75.0f);
-        setObjectSolid(l, kMirror, 60.0, 26.0);
+        l.fill_color = kChromeBase;
+        setObjectSolid(l, metal(0.08), 60.0, 26.0);
     }},
     {true, "Gold Coin", [](Layer &l) {
-        l.fill_color = 0xFFE8B84A;
-        setObjectStroke(l, 0xFFFFE29A, 14.0f);
-        setObjectSolid(l, kMetal, 45.0, 12.0, 0.0);
+        l.fill_color = kGoldBase;
+        setObjectStroke(l, kGoldBase, 14.0f);
+        setObjectSolid(l, metal(0.35), 45.0, 12.0, 0.0);
     }},
     {true, "Cut Stone", [](Layer &l) {
         l.fill_color = 0xFF8E939B;
@@ -233,7 +239,7 @@ const BuiltInObjectStyle kBuiltInObjectStyles[] = {
     }},
     {true, "Faceted Gem", [](Layer &l) {
         setObjectGradient(l, {0xFF7CF5FF, 0xFF1D6BFF}, 60.0f);
-        setObjectSolid(l, kGloss, 60.0, 56.0, 100.0);
+        setObjectSolid(l, kGem, 60.0, 56.0, 100.0);
         l.geometry_bevel_segments = 3;
         l.geometry_facet_angle = 30.0;
         l.material_shade_type = 2;

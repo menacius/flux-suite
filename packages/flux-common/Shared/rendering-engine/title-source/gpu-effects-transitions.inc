@@ -965,6 +965,9 @@ static void apply_layer_world_transform_gs(const Title &title, const Layer &laye
 struct GpuExtrusionBuffers {
     gs_vertbuffer_t *vertices = nullptr;
     gs_indexbuffer_t *indices = nullptr;
+    /* Set when the buffers belong to a prebuilt chart frame: releasing a
+     * borrowed copy only forgets it. */
+    bool borrowed = false;
 
     explicit operator bool() const { return vertices && indices; }
     /* Draws with the active effect pass. */
@@ -980,6 +983,57 @@ struct GpuExtrusionBuffers {
 
 static void release_gpu_extrusion_mesh(GpuExtrusionBuffers &mesh,
                                        std::string &key);
+
+/* ---- Prebuilt chart solids ----
+ * While a chart transition or intro runs, the chart's solid changes shape on
+ * every frame. It depends only on the layer and the time, so worker threads
+ * build the coming frames on the playback cadence, and drawing uses one only
+ * when its time matches the frame's time. Everything else is built on the
+ * spot, as before. */
+struct ChartMeshFrame {
+    double time = 0.0;
+    double depth = 0.0;
+    std::shared_ptr<const fxm::extrusion::IndexedMesh> mesh;
+    std::size_t bytes = 0;
+    /* Render thread only. */
+    GpuExtrusionBuffers gpu;
+    QRectF gpu_rect;
+    std::size_t gpu_bytes = 0;
+};
+
+struct ChartMeshPrebuild {
+    /* Layer content fingerprint and simplification level. */
+    std::string identity;
+    int simplify = 1;
+    std::shared_ptr<const Layer> layer;
+    std::atomic<bool> cancelled {false};
+    /* Latest time drawn; workers skip frames already in the past. */
+    std::atomic<double> latest_time {0.0};
+
+    std::mutex mutex; /* guards frames, pending and bytes */
+    std::map<std::int64_t, ChartMeshFrame> frames;
+    std::unordered_set<std::int64_t> pending;
+    std::size_t bytes = 0;
+
+    /* Render thread only. */
+    double last_time = -1.0;
+    double step = 0.0;
+    std::chrono::steady_clock::time_point last_used {};
+};
+
+struct ChartMeshJob {
+    std::weak_ptr<ChartMeshPrebuild> target;
+    double time = 0.0;
+    std::int64_t quantum = 0;
+};
+
+struct ChartMeshWorkerPool {
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::deque<ChartMeshJob> jobs;
+    bool stop = false;
+    std::vector<std::thread> threads;
+};
 
 static constexpr const char *kGpuFrameBlitEffect = R"(
 uniform float4x4 ViewProj;
@@ -1432,7 +1486,7 @@ float4 view_depth(float4 clipPos)
     float distanceValue = depthOutput.y > 0.5
         ? lerp(depthOutput.z, depthOutput.w, saturate(clipPos.z / clipPos.w))
         : abs(clipPos.w);
-    return float4(distanceValue, 0.0, 0.0, 1.0);
+    return float4(distanceValue, 0.0, 0.0, depthOutput.x > 1.5 ? 0.0 : 1.0);
 }
 float4 PSDepthLayer(VertDataOut v) : TARGET
 {
@@ -1478,7 +1532,7 @@ uniform texture2d postProjectionMask;
 uniform int postProjectionMaskEnabled;
 uniform int postProjectionMaskMode;
 
-/* Development Version 298: opt-in planar PBR lighting.  The four explicit
+/* Opt-in planar PBR lighting.  The four explicit
  * light slots keep the effect portable across OBS' D3D11, OpenGL and Metal
  * shader translators, which have historically differed in dynamic uniform
  * array handling. */
@@ -1488,11 +1542,11 @@ uniform float3 planeAxisU;
 uniform float3 planeAxisV;
 uniform float3 worldNormal;
 uniform float3 cameraWorldPosition;
-uniform float4 materialPrimary;       /* ambient, diffuse, specular, unused */
-uniform float4 materialPbr;           /* metallic, roughness, reflection, emissive intensity */
+uniform float4 materialPrimary;       /* specular level, shadeless */
+uniform float4 materialPbr;           /* metallic, roughness, unused, emissive intensity */
 uniform float4 materialEmissive;      /* straight RGBA; alpha scales emission */
-uniform float environmentExposure;
-/* Image-based lighting from an Environment light's equirectangular map. The
+uniform float3 environmentUniform;   /* environment without a map */
+/* Image-based lighting from the title's equirectangular environment map. The
  * mapping must match fxm::environment (environment-map.h). */
 uniform texture2d environmentRadiance;
 /* Without material maps this is the irradiance map itself. With maps it is an
@@ -1502,7 +1556,7 @@ uniform texture2d environmentRadiance;
 uniform texture2d materialAtlas;
 uniform float4 materialAtlasInfo;    /* tile size, max LOD, atlas active */
 uniform float4 materialMapFlags;     /* diffuse, specular, roughness, metallic */
-uniform float4 materialMapFlags2;    /* normal, unused, normal strength */
+uniform float4 materialMapFlags2;    /* normal, emission, normal strength, emission strength */
 uniform float4 materialMapTransform; /* raster UV to layer box: offset, scale */
 uniform float selfShadowId;          /* caster ignored by this receiver */
 uniform float4 depthOutput;          /* write view depth; ortho; near; far */
@@ -1823,14 +1877,29 @@ R"(float light_distance_attenuation(float distanceValue, float startDistance,
      * make legacy pixel distances impractical. */
     return 1.0 / (1.0 + 4.0 * normalizedDistance * normalizedDistance);
 }
+float3 fresnel_reflectance(float3 f0, float cosine)
+{
+    float fresnel = pow(1.0 - saturate(cosine), 5.0);
+    return f0 + (saturate(dot(f0, float3(16.7, 16.7, 16.7))) - f0) * fresnel;
+}
+/* Karis' fit of the split-sum environment BRDF. */
+float3 environment_brdf(float3 f0, float roughness, float nDotV)
+{
+    float rx = 1.0 - roughness;
+    float ry = 0.0425 - 0.0275 * roughness;
+    float a004 = min(rx * rx, exp2(-9.28 * nDotV)) * rx + ry;
+    float scale = -1.04 * a004 + 1.04 - 0.572 * roughness;
+    float bias = 1.04 * a004 - 0.04 + 0.022 * roughness;
+    return f0 * scale +
+        max(bias, 0.0) * saturate(dot(f0, float3(16.7, 16.7, 16.7)));
+}
 void accumulate_light(float4 positionType, float4 directionIntensity,
                       float4 colorEnabled, float4 lightParams,
                       float sourceSize, int falloffMode, float lightVisibility,
                       float3 worldPosition, float3 normal, float3 viewDirection,
-                      float3 baseColor, float metallic, float roughness,
-                      float diffuseAmount, float specularAmount,
+                      float roughness, float3 f0,
                       inout float3 diffuseLight, inout float3 specularLight,
-                      inout float3 ambientLight, inout float3 environmentLight)
+                      inout float3 ambientLight)
 {
     if (colorEnabled.a < 0.5 || directionIntensity.a <= 0.000001)
         return;
@@ -1839,10 +1908,6 @@ void accumulate_light(float4 positionType, float4 directionIntensity,
     float intensity = max(directionIntensity.a, 0.0);
     if (lightType == 0) {
         ambientLight += lightColor * intensity;
-        return;
-    }
-    if (lightType == 4) {
-        environmentLight += lightColor * intensity * environmentExposure;
         return;
     }
 
@@ -1881,16 +1946,23 @@ void accumulate_light(float4 positionType, float4 directionIntensity,
 
     float3 radiance = lightColor * intensity * attenuation *
         clamp(lightVisibility, 0.0, 1.0);
-    diffuseLight += radiance * nDotL * diffuseAmount;
     float3 halfVector = normalize(lightDirection + viewDirection);
+    float3 reflectance = fresnel_reflectance(
+        f0, dot(viewDirection, halfVector));
+    diffuseLight += radiance * nDotL * (1.0 - reflectance);
+    /* GGX with Smith visibility. Light intensity 1 lights a matte white
+     * surface to white, so the lobe carries the matching factor of pi. */
     float effectiveRoughness = clamp(roughness + sourceAngular, 0.02, 1.0);
-    /* Matches fxm::material::highlight_power(). */
-    float specularPower = exp2(9.0 - 8.0 * effectiveRoughness);
-    float specularLobe = pow(max(dot(normal, halfVector), 0.0), specularPower);
-    float3 f0 = lerp(float3(0.04, 0.04, 0.04), baseColor, metallic);
-    float fresnel = pow(1.0 - max(dot(viewDirection, halfVector), 0.0), 5.0);
-    float3 fresnelColor = f0 + (1.0 - f0) * fresnel;
-    specularLight += radiance * specularLobe * specularAmount * fresnelColor;
+    float alpha = max(effectiveRoughness * effectiveRoughness, 0.002);
+    float a2 = alpha * alpha;
+    float nDotH = saturate(dot(normal, halfVector));
+    float denominator = nDotH * nDotH * (a2 - 1.0) + 1.0;
+    float nDotV = max(dot(normal, viewDirection), 0.0001);
+    float visibility = 0.5 / max(
+        nDotL * sqrt(nDotV * nDotV * (1.0 - a2) + a2) +
+        nDotV * sqrt(nDotL * nDotL * (1.0 - a2) + a2), 0.0001);
+    specularLight += radiance * nDotL * visibility * reflectance *
+        (a2 / max(denominator * denominator, 0.0000001));
 }
 )"
 R"(float2 sample_shadow_texel(int shadowIndex, float2 uv)
@@ -2549,8 +2621,15 @@ float4 light_surface(float4 premultipliedColor, float3 worldPosition,
                      float3 shadowNormal, float2 mapUv, float mapLod,
                      float3 tangentU, float3 tangentV)
 {
-    if (lightingEnabled == 0 || premultipliedColor.a <= 0.000001)
+    if (premultipliedColor.a <= 0.000001)
         return premultipliedColor;
+    if (lightingEnabled == 0) {
+        if (materialPrimary.y > 0.5 && materialMapFlags.x > 0.5)
+            return float4(premultipliedColor.rgb *
+                sample_material_tile(0, mapUv, mapLod).rgb,
+                premultipliedColor.a);
+        return premultipliedColor;
+    }
     float alpha = clamp(premultipliedColor.a, 0.0, 1.0);
     float3 baseColor = max(premultipliedColor.rgb / max(alpha, 0.000001),
                            float3(0.0, 0.0, 0.0));
@@ -2561,12 +2640,9 @@ float4 light_surface(float4 premultipliedColor, float3 worldPosition,
     if (dot(normal, viewDirection) < 0.0)
         normal = -normal;
 
-    float ambientAmount = max(materialPrimary.x, 0.0);
-    float diffuseAmount = max(materialPrimary.y, 0.0);
-    float specularAmount = max(materialPrimary.z, 0.0);
+    float specularLevel = saturate(materialPrimary.x);
     float metallic = clamp(materialPbr.x, 0.0, 1.0);
     float roughness = clamp(materialPbr.y, 0.02, 1.0);
-    float reflectionAmount = max(materialPbr.z, 0.0);
     float emissiveAmount = max(materialPbr.w, 0.0);
     float3 specularTint = float3(1.0, 1.0, 1.0);
     if (materialMapFlags.x > 0.5)
@@ -2596,10 +2672,10 @@ float4 light_surface(float4 premultipliedColor, float3 worldPosition,
             }
         }
     }
+    float3 f0 = lerp(0.08 * specularLevel * specularTint, baseColor, metallic);
     float3 diffuseLight = float3(0.0, 0.0, 0.0);
     float3 specularLight = float3(0.0, 0.0, 0.0);
     float3 ambientLight = float3(0.0, 0.0, 0.0);
-    float3 environmentLight = float3(0.0, 0.0, 0.0);
 
     float4 shadowVisibility = float4(1.0, 1.0, 1.0, 1.0);
     /*FXM_SHADOWS_BEGIN*/
@@ -2616,58 +2692,50 @@ float4 light_surface(float4 premultipliedColor, float3 worldPosition,
     accumulate_light(lightPositionType0, lightDirectionIntensity0,
         lightColorEnabled0, lightParams0, lightSourceSize0, lightFalloff0,
         shadowVisibility.x, worldPosition, normal,
-        viewDirection, baseColor, metallic, roughness, diffuseAmount,
-        specularAmount, diffuseLight, specularLight, ambientLight,
-        environmentLight);
+        viewDirection, roughness, f0,
+        diffuseLight, specularLight, ambientLight);
     accumulate_light(lightPositionType1, lightDirectionIntensity1,
         lightColorEnabled1, lightParams1, lightSourceSize1, lightFalloff1,
         shadowVisibility.y, worldPosition, normal,
-        viewDirection, baseColor, metallic, roughness, diffuseAmount,
-        specularAmount, diffuseLight, specularLight, ambientLight,
-        environmentLight);
+        viewDirection, roughness, f0,
+        diffuseLight, specularLight, ambientLight);
     accumulate_light(lightPositionType2, lightDirectionIntensity2,
         lightColorEnabled2, lightParams2, lightSourceSize2, lightFalloff2,
         shadowVisibility.z, worldPosition, normal,
-        viewDirection, baseColor, metallic, roughness, diffuseAmount,
-        specularAmount, diffuseLight, specularLight, ambientLight,
-        environmentLight);
+        viewDirection, roughness, f0,
+        diffuseLight, specularLight, ambientLight);
     accumulate_light(lightPositionType3, lightDirectionIntensity3,
         lightColorEnabled3, lightParams3, lightSourceSize3, lightFalloff3,
         shadowVisibility.w, worldPosition, normal,
-        viewDirection, baseColor, metallic, roughness, diffuseAmount,
-        specularAmount, diffuseLight, specularLight, ambientLight,
-        environmentLight);
+        viewDirection, roughness, f0,
+        diffuseLight, specularLight, ambientLight);
 
-    float nDotV = max(dot(normal, viewDirection), 0.0);
-    float fresnelView = pow(1.0 - nDotV, 5.0);
-    float3 environmentContribution = environmentLight *
-        (baseColor * ambientAmount + reflectionAmount *
-         lerp(float3(0.04, 0.04, 0.04), baseColor, metallic) *
-         (0.2 + 0.8 * fresnelView));
+    /* Ambient lights and an environment without a map surround the surface
+     * evenly. A map provides irradiance for the diffuse part and a mip chosen
+     * by roughness for the reflection. */
+    float3 environmentSpecular = environment_brdf(
+        f0, roughness, saturate(dot(normal, viewDirection)));
+    float3 diffuseColor = baseColor * (1.0 - metallic);
+    float3 diffuseResponse = diffuseColor * (1.0 - environmentSpecular);
+    float3 environmentContribution = (environmentUniform + ambientLight) *
+        (diffuseResponse + environmentSpecular);
     if (environmentMapEnabled != 0) {
-        /* Diffuse comes from the convolved irradiance map, glossy reflection
-         * from a mip chosen by roughness. Both honour the Ambient and
-         * Reflection material amounts like the uniform environment does. */
         float3 irradiance = sample_irradiance(normal) * environmentMapTint;
         float3 reflected = reflect(-viewDirection, normal);
         float3 glossy = environmentRadiance.SampleLevel(
             environmentSampler, environment_uv(reflected),
             roughness * environmentMapParams.y).rgb * environmentMapTint;
-        /* The map is the scene's light, so its diffuse term follows the
-         * Diffuse amount (the Ambient amount is a small fill for flat colour
-         * lights and would leave the map almost black). Reflection uses an
-         * artistic base reflectance of 16% for non-metals so Reflection = 100%
-         * is clearly visible; metals reflect their base colour. */
-        float3 f0 = lerp(float3(0.16, 0.16, 0.16), baseColor, metallic);
-        float3 fresnelReflectance = f0 + (1.0 - f0) * fresnelView;
-        environmentContribution += irradiance * baseColor * diffuseAmount *
-            (1.0 - metallic) + glossy *
-            (reflectionAmount + specularAmount * specularTint) *
-            fresnelReflectance;
+        environmentContribution += irradiance * diffuseResponse +
+            glossy * environmentSpecular;
     }
-    float3 litColor = baseColor * (ambientLight * ambientAmount +
-        diffuseLight * (1.0 - metallic)) + specularLight * specularTint +
-        environmentContribution + materialEmissive.rgb * emissiveAmount * materialEmissive.a;
+    float3 emission = materialEmissive.rgb *
+        (emissiveAmount * materialEmissive.a);
+    if (materialMapFlags2.y > 0.5)
+        emission *= sample_material_tile(5, mapUv, mapLod).rgb;
+    if (materialMapFlags2.w > 0.5)
+        emission *= sample_material_tile(3, mapUv, mapLod).r;
+    float3 litColor = diffuseColor * diffuseLight + specularLight +
+        environmentContribution + emission;
     return float4(max(litColor, float3(0.0, 0.0, 0.0)) * alpha, alpha);
 }
 float4 apply_material_lighting(float4 premultipliedColor, float2 uv)
@@ -2697,7 +2765,43 @@ float4 view_depth(float4 clipPos)
     float distanceValue = depthOutput.y > 0.5
         ? lerp(depthOutput.z, depthOutput.w, saturate(clipPos.z / clipPos.w))
         : abs(clipPos.w);
-    return float4(distanceValue, 0.0, 0.0, 1.0);
+    return float4(distanceValue, 0.0, 0.0, depthOutput.x > 1.5 ? 0.0 : 1.0);
+}
+/* Plane behind which the mirrored pass draws nothing; zero otherwise. */
+uniform float4 mirrorClip;
+/* View depth, octahedral world normal and, packed in alpha, the reflection
+ * strength (whole part, 0-255) and roughness (fraction); negative on the
+ * planar mirror. */
+float4 reflection_surface(float4 clipPos, float3 worldPosition,
+                          float3 surfaceNormal, float4 color)
+{
+    float4 result = view_depth(clipPos);
+    if (depthOutput.x < 1.5 || lightingEnabled == 0)
+        return result;
+    float3 normal = normalize(surfaceNormal);
+    float3 viewDirection = normalize(cameraWorldPosition - worldPosition);
+    if (dot(normal, viewDirection) < 0.0)
+        normal = -normal;
+    float metallic = saturate(materialPbr.x);
+    float roughness = saturate(materialPbr.y);
+    float3 f0 = lerp(float3(0.08, 0.08, 0.08) * saturate(materialPrimary.x),
+        saturate(color.rgb / max(color.a, 0.000001)), metallic);
+    /* Rough surfaces keep only their environment reflection. */
+    float strength = saturate(dot(environment_brdf(f0, roughness,
+        saturate(dot(normal, viewDirection))),
+        float3(0.2126, 0.7152, 0.0722)) * saturate((0.85 - roughness) * 4.0));
+    float packed = floor(strength * 255.0 + 0.5) +
+        saturate(materialPbr.y) * 0.9;
+    if (packed < 1.0)
+        return result;
+    float3 n = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z));
+    float2 encoded = n.xy;
+    if (n.z < 0.0)
+        encoded = (1.0 - abs(n.yx)) *
+            float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    result.gb = encoded;
+    result.a = depthOutput.x > 2.5 ? -packed : packed;
+    return result;
 }
 float4 PSLayer(VertDataOut v) : TARGET
 {
@@ -2705,11 +2809,15 @@ float4 PSLayer(VertDataOut v) : TARGET
 }
 float4 PSDepthLayer(VertDataOut v) : TARGET
 {
+    float3 facePosition = planeOrigin + planeAxisU * v.uv.x +
+        planeAxisV * v.uv.y;
     if (depthOutput.x > 0.5) {
         float4 surface = surface_color(v);
         clip(surface.a - 0.5);
-        return view_depth(v.clipPos);
+        return reflection_surface(v.clipPos, facePosition, worldNormal,
+                                  surface);
     }
+    clip(dot(mirrorClip.xyz, facePosition) + mirrorClip.w);
     float4 color = layer_color(v);
     if (color.a < 0.0039215686)
         discard;
@@ -2818,8 +2926,10 @@ float4 PSMesh(MeshDataOut v) : TARGET
         (weight * transition_alpha(v.uv) * projected_mask_alpha(flat));
     if (depthOutput.x > 0.5) {
         clip(color.a - 0.5);
-        return view_depth(v.clipPos);
+        return reflection_surface(v.clipPos, v.worldPosition,
+                                  v.surfaceNormal, color);
     }
+    clip(dot(mirrorClip.xyz, v.worldPosition) + mirrorClip.w);
     if (color.a < 0.0039215686)
         discard;
     float3 normal = normalize(v.surfaceNormal);
@@ -2840,7 +2950,10 @@ float4 PSMesh(MeshDataOut v) : TARGET
             v.worldPosition + plane * 3.0, plane, v.mapUv, mapLod, tangentU,
             tangentV);
     }
-    /* Unlit layers still need the walls to read as depth. */
+    if (materialPrimary.y > 0.5)
+        return light_surface(color, v.worldPosition, normal, v.worldPosition,
+            normal, v.mapUv, mapLod, normal, normal);
+    /* With scene lighting off the walls still need to read as depth. */
     float facing = abs(dot(normal,
         normalize(cameraWorldPosition - v.worldPosition)));
     return float4(color.rgb * (0.45 + 0.35 * facing), color.a);
@@ -3448,10 +3561,24 @@ struct TitleGpuRenderSession {
         std::string transform_grid_key;
         GpuExtrusionBuffers extrusion_mesh;
         std::string extrusion_mesh_key;
+        /* The shadow pass and the colour pass both need a chart's outline for
+         * the same frame; computing it is a full chart layout. */
+        double chart_outline_time = -1.0;
+        uint64_t chart_outline_revision = ~0ull;
+        QSizeF chart_outline_box;
+        QPainterPath chart_outline;
+        std::string chart_outline_key;
         std::shared_ptr<const SolidTextOutline> solid_text;
         uint32_t width = 0;
         uint32_t height = 0;
     };
+
+    /* Prebuilt chart solids by layer id, the workers that build them, and
+     * the GPU memory their uploaded frames hold. */
+    std::unordered_map<std::string, std::shared_ptr<ChartMeshPrebuild>>
+        chart_mesh_prebuilds;
+    std::shared_ptr<ChartMeshWorkerPool> chart_mesh_pool;
+    std::size_t chart_mesh_gpu_bytes = 0;
 
     struct CachedFrameTexture {
         std::unique_ptr<fxm::rendering::ITexture> texture_resource;

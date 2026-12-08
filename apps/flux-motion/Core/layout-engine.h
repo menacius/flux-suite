@@ -5,7 +5,7 @@
 #include <functional>
 #include <string>
 
-/* Responsive layout solver (Development Version 435).
+/* Responsive layout solver.
  *
  * apply_title_layout() resolves every Stack/Table container and every pin in
  * a title and writes the result into the layers' Size and Position. It is

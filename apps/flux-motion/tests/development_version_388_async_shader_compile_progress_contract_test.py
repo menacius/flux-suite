@@ -1,6 +1,9 @@
 from pathlib import Path
 import re
 from support.flux_version import development_version as flux_development_version
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import _localized_source  # noqa: F401  (user-visible text lives in en-US.ini)
 
 root = Path(__file__).resolve().parents[1]
 read = lambda rel: (root / rel).read_text(encoding='utf-8')

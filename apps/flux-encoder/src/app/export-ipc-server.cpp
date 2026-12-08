@@ -1,4 +1,5 @@
 #include "app/export-ipc-server.h"
+#include "flux-locale.h"
 
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -45,7 +46,7 @@ bool ExportIpcServer::start(const QString &endpoint, QString *error)
     const QString name = endpoint.trimmed();
     if (name.isEmpty()) {
         if (error)
-            *error = tr("The IPC endpoint name is empty.");
+            *error = flux_text("FluxEncoder.TheIPCEndpointNameIsEmpty");
         return false;
     }
 
@@ -102,7 +103,7 @@ void ExportIpcServer::readClient()
     buffer += socket->readAll();
     if (buffer.size() > kMaximumMessageBytes && !buffer.contains('\n')) {
         sendResponse(socket, errorResponse({}, QStringLiteral("message_too_large"),
-                                           tr("The IPC request is too large.")));
+                                           flux_text("FluxEncoder.TheIPCRequestIsTooLarge")));
         socket->disconnectFromServer();
         return;
     }
@@ -117,7 +118,7 @@ void ExportIpcServer::readClient()
             continue;
         if (line.size() > kMaximumMessageBytes) {
             sendResponse(socket, errorResponse({}, QStringLiteral("message_too_large"),
-                                               tr("The IPC request is too large.")));
+                                               flux_text("FluxEncoder.TheIPCRequestIsTooLarge")));
             continue;
         }
 
@@ -125,7 +126,7 @@ void ExportIpcServer::readClient()
         const QJsonDocument document = QJsonDocument::fromJson(line, &parseError);
         if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
             sendResponse(socket, errorResponse({}, QStringLiteral("invalid_json"),
-                                               tr("The IPC request is not valid JSON.")));
+                                               flux_text("FluxEncoder.TheIPCRequestIsNotValidJSON")));
             continue;
         }
         sendResponse(socket, processRequest(document.object()));
@@ -153,32 +154,32 @@ QJsonObject ExportIpcServer::processRequest(const QJsonObject &request)
     QJsonObject response;
     if (requestId.isEmpty()) {
         response = errorResponse({}, QStringLiteral("missing_request_id"),
-                                 tr("The IPC request has no request_id."));
+                                 flux_text("FluxEncoder.TheIPCRequestHasNoRequestId"));
     } else if (request.value(QStringLiteral("protocol")).toString() !=
                QString::fromLatin1(ProtocolName)) {
         response = errorResponse(requestId, QStringLiteral("invalid_protocol"),
-                                 tr("The IPC protocol name is not supported."));
+                                 flux_text("FluxEncoder.TheIPCProtocolNameIsNotSupported"));
     } else if (request.value(QStringLiteral("protocol_version")).toInt(-1) !=
                ProtocolVersion) {
         response = errorResponse(requestId, QStringLiteral("incompatible_version"),
-                                 tr("This Flux Motion version uses an incompatible IPC protocol."));
+                                 flux_text("FluxEncoder.ThisFluxMotionVersionUsesAnIncompatible"));
     } else if (request.value(QStringLiteral("command")).toString() !=
                QStringLiteral("export.open")) {
         response = errorResponse(requestId, QStringLiteral("unsupported_command"),
-                                 tr("The requested IPC command is not supported."));
+                                 flux_text("FluxEncoder.TheRequestedIPCCommandIsNotSupported"));
     } else if (!request.value(QStringLiteral("source")).isObject()) {
         response = errorResponse(requestId, QStringLiteral("invalid_source"),
-                                 tr("The export request has no valid source."));
+                                 flux_text("FluxEncoder.TheExportRequestHasNoValidSource"));
     } else if (!openExportHandler_) {
         response = errorResponse(requestId, QStringLiteral("service_starting"),
-                                 tr("Flux Encoder is still starting. Try the export again."));
+                                 flux_text("FluxEncoder.FluxEncoderIsStillStartingTryThe"));
     } else {
         const QJsonObject source = request.value(QStringLiteral("source")).toObject();
         const QJsonObject options = request.value(QStringLiteral("options")).toObject();
         QString message;
         if (!openExportHandler_(source, options, &message)) {
             if (message.isEmpty())
-                message = tr("Flux Encoder could not open this export request.");
+                message = flux_text("FluxEncoder.FluxEncoderCouldNotOpenThisExport");
             response = errorResponse(requestId, QStringLiteral("export_open_failed"), message);
         } else {
             response = {{QStringLiteral("protocol"), QString::fromLatin1(ProtocolName)},

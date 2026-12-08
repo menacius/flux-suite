@@ -340,7 +340,7 @@
                 button->setIconSize(QSize(24, 24));
                 button->setToolTip(obsfxm::StylePresetLibrary::gradientDescription(preset));
                 button->setStyleSheet(QStringLiteral(
-                    "QToolButton{padding:1px;border:1px solid %1;border-radius:3px;background:%2;}"
+                    "QToolButton{padding:1px;border:1px solid %1;border-radius:4px;background:%2;}"
                     "QToolButton:hover{border:1px solid %3;}"
                     "QToolButton:pressed{background:%4;}")
                     .arg(border_name, control_bg_name, panel_text_name, section_bg_name));
@@ -380,8 +380,8 @@
             if (!ok || name.isEmpty())
                 return;
             const QString category = QInputDialog::getText(
-                &popup, fxm_tr("OBSTitles.StylePresetCategory"),
-                fxm_tr("OBSTitles.StylePresetCategory"), QLineEdit::Normal,
+                &popup, fxm_tr("OBSTitles.Category"),
+                fxm_tr("OBSTitles.Category"), QLineEdit::Normal,
                 QStringLiteral("User"), &ok).trimmed();
             if (!ok)
                 return;
@@ -539,7 +539,14 @@
         }
         popup.move(clamp_popup_position_to_screen(desired_pos, popup.size(), source_button));
         QEventLoop popup_loop;
-        connect(close_popup, &QToolButton::clicked, &popup, &QDialog::close);
+        /* Closes once the selector loses focus completely. While a gradient is
+         * being edited, clicks on the editor window (canvas handles) keep it open. */
+        auto *focus_closer = new fxm::ui::PopupFocusCloser(&popup, [this, &paint_mode, &closing_for_eyedropper]() {
+            if (closing_for_eyedropper)
+                return true;
+            return paint_mode == 2 && QApplication::activeWindow() == window();
+        });
+        Q_UNUSED(focus_closer);
         connect(&popup, &QDialog::finished, &popup_loop, &QEventLoop::quit);
         popup.show();
         popup.raise();
@@ -565,11 +572,11 @@
             this, [this, emit_change](const QPoint &pos) {
                 if (!layer_ || loading_values_) return;
                 QMenu menu(btn_appearance_fill_color_);
-                QAction *expose = menu.addAction(QStringLiteral("Expose Fill to Dock"));
+                QAction *expose = menu.addAction(fxm_tr("OBSTitles.ExposeFillToDock"));
                 expose->setCheckable(true);
                 expose->setChecked(layer_->expose_fill_color && !layer_->use_as_scene_mask);
                 expose->setEnabled(!layer_->use_as_scene_mask);
-                QAction *single = menu.addAction(QStringLiteral("Single value"));
+                QAction *single = menu.addAction(fxm_tr("OBSTitles.ExposedSingleValue"));
                 single->setCheckable(true);
                 single->setChecked(layer_->exposed_fill_single_value && !layer_->use_as_scene_mask);
                 single->setEnabled(layer_->expose_fill_color && !layer_->use_as_scene_mask);
@@ -595,10 +602,10 @@
             this, [this, emit_change](const QPoint &pos) {
                 if (!layer_ || loading_values_) return;
                 QMenu menu(btn_appearance_stroke_color_);
-                QAction *expose = menu.addAction(QStringLiteral("Expose Stroke to Dock"));
+                QAction *expose = menu.addAction(fxm_tr("OBSTitles.ExposeStrokeToDock"));
                 expose->setCheckable(true);
                 expose->setChecked(layer_->expose_stroke_color);
-                QAction *single = menu.addAction(QStringLiteral("Single value"));
+                QAction *single = menu.addAction(fxm_tr("OBSTitles.ExposedSingleValue"));
                 single->setCheckable(true);
                 single->setChecked(layer_->exposed_stroke_single_value);
                 single->setEnabled(layer_->expose_stroke_color);
@@ -632,7 +639,7 @@
                 root->setContentsMargins(10, 8, 10, 10);
                 root->setSpacing(8);
 
-                auto *title = new QLabel(QStringLiteral("Stroke options"), &popup);
+                auto *title = new QLabel(fxm_tr("OBSTitles.StrokeOptions"), &popup);
                 title->setStyleSheet(QStringLiteral("font-weight:600;"));
                 root->addWidget(title);
 
@@ -654,7 +661,7 @@
                 auto *weight = make_spin(0.0, 200.0, 0, 1.0);
                 weight->setSuffix(QStringLiteral(" px"));
                 weight->setValue(displayed_stroke.width);
-                fxm_add_inspector_row(form, QStringLiteral("Weight"), weight);
+                fxm_add_inspector_row(form, fxm_tr("OBSTitles.Weight"), weight);
 
                 auto *offset_row = new QWidget(form_host);
                 auto *offset_layout = new QHBoxLayout(offset_row);
@@ -670,7 +677,7 @@
                 offset_key->setIcon(fxm_keyframe_diamond_icon(
                     keyframe_at_time(layer_->stroke_offset_prop, local_time()),
                     layer_->stroke_offset_prop.is_animated()));
-                offset_key->setToolTip(QStringLiteral("Toggle Stroke Offset keyframe"));
+                offset_key->setToolTip(fxm_tr("OBSTitles.ToggleStrokeOffsetKeyframeTooltip"));
                 fxm_style_keyframe_button(offset_key);
                 auto *offset_navigation = fxm_make_keyframe_controls(
                     offset_key, offset_row,
@@ -687,7 +694,7 @@
                     });
                 offset_layout->addWidget(offset, 1);
                 offset_layout->addWidget(offset_navigation);
-                fxm_add_inspector_row(form, QStringLiteral("Offset"), offset_row);
+                fxm_add_inspector_row(form, fxm_tr("OBSTitles.Offset"), offset_row);
 
                 struct Choice { const char *text; const char *icon; QString tooltip; };
                 auto add_choice_row = [&](const QString &label,
@@ -727,7 +734,7 @@
                 auto *limit = make_spin(1.0, 100.0, 0, 1.0);
                 limit->setValue(10.0);
                 limit->setEnabled(false);
-                fxm_add_inspector_row(form, QStringLiteral("Miter limit"), limit);
+                fxm_add_inspector_row(form, fxm_tr("OBSTitles.MiterLimit"), limit);
 
                 auto *dashed = new FxmSwitch(fxm_tr("OBSTitles.DashedLine"), form_host);
                 dashed->setEnabled(false);
@@ -736,7 +743,7 @@
                 fxm_add_inspector_row(form, QString(), dashed);
 
                 root->addWidget(fxm_make_inspector_hint(
-                    QStringLiteral("Cap style, miter limit and dashed lines are not supported yet."),
+                    fxm_tr("OBSTitles.CapStyleMiterLimitAndDashedLines"),
                     &popup));
 
                 connect(offset, QOverload<double>::of(&QDoubleSpinBox::valueChanged),

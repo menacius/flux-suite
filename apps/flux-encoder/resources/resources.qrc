@@ -1,7 +1,18 @@
 <RCC>
   <qresource prefix="/branding">
     <file>flux-encoder-icon.svg</file>
-    <file>flux-encoder-splash-about.svg</file>
+  </qresource>
+  <qresource prefix="/icons">
+    <file alias="plus.svg">icons/plus.svg</file>
+    <file alias="minus.svg">icons/minus.svg</file>
+    <file alias="copy.svg">icons/copy.svg</file>
+    <file alias="refresh.svg">icons/refresh.svg</file>
+    <file alias="search.svg">icons/search.svg</file>
+    <file alias="menu-2.svg">icons/menu-2.svg</file>
+    <file alias="folder-plus.svg">icons/folder-plus.svg</file>
+    <file alias="player-play.svg">icons/player-play.svg</file>
+    <file alias="player-stop.svg">icons/player-stop.svg</file>
+    <file alias="player-pause.svg">icons/player-pause.svg</file>
   </qresource>
   <qresource prefix="/fonts">
     <file alias="fonts/Satoshi-Regular.otf">../../../packages/flux-common/resources/fonts/Satoshi-Regular.otf</file>

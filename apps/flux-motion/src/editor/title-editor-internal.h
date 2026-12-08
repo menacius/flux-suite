@@ -2,6 +2,7 @@
 #pragma once
 
 #include "tools-sidebar.h"
+#include "fxm-theme-style.h"
 #include "canvas-preview.h"
 #include "layer-stack-widget.h"
 #include "timeline-widget.h"

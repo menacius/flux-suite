@@ -75,12 +75,9 @@
                     emit_change();
                 });
     };
-    connect_material_keyframe(btn_kf_material_ambient_, &Layer::material_ambient, spn_material_ambient_);
-    connect_material_keyframe(btn_kf_material_diffuse_, &Layer::material_diffuse, spn_material_diffuse_);
     connect_material_keyframe(btn_kf_material_specular_, &Layer::material_specular, spn_material_specular_);
     connect_material_keyframe(btn_kf_material_metallic_, &Layer::material_metallic, spn_material_metallic_);
     connect_material_keyframe(btn_kf_material_roughness_, &Layer::material_roughness, spn_material_roughness_);
-    connect_material_keyframe(btn_kf_material_reflection_, &Layer::material_reflection_intensity, spn_material_reflection_);
     connect_material_keyframe(btn_kf_material_emissive_intensity_, &Layer::material_emissive_intensity, spn_material_emissive_intensity_);
     connect_material_keyframe(btn_kf_geometry_extrusion_depth_, &Layer::geometry_extrusion_depth, spn_geometry_extrusion_depth_);
     connect_material_keyframe(btn_kf_geometry_bevel_depth_, &Layer::geometry_bevel_depth, spn_geometry_bevel_depth_);
@@ -234,11 +231,11 @@
         auto update_offset = [](QSpinBox *spin, const QString &marker) {
             spin->setVisible(marker != "text_start" && marker != "text_end");
             if (marker == "character_index")
-                spin->setPrefix("Index ");
+                spin->setPrefix(fxm_tr("OBSTitles.Index"));
             else if (marker == "character_count" || marker == "word_count")
-                spin->setPrefix("Count ");
+                spin->setPrefix(fxm_tr("OBSTitles.Count"));
             else
-                spin->setPrefix("Occurrence ");
+                spin->setPrefix(fxm_tr("OBSTitles.Occurrence2"));
         };
         edt_auto_rule_start_chars_->setVisible(start == "custom_char");
         edt_auto_rule_end_chars_->setVisible(end == "custom_char");
@@ -275,7 +272,7 @@
         int idx = cmb_auto_rule_style_->findData(QString::fromStdString(rule.style_preset_id));
         if (idx < 0 && !rule.style_preset_id.empty()) {
             const QString missing_id = QString::fromStdString(rule.style_preset_id);
-            cmb_auto_rule_style_->addItem(QStringLiteral("Missing preset — %1").arg(missing_id), missing_id);
+            cmb_auto_rule_style_->addItem(fxm_tr("OBSTitles.MissingPreset").arg(missing_id), missing_id);
             idx = cmb_auto_rule_style_->count() - 1;
         }
         cmb_auto_rule_style_->setCurrentIndex(std::max(0, idx));
@@ -303,7 +300,7 @@
          * variables appear without reopening the dialog. */
         fxm::variables::load_from_settings();
         cmb_auto_rule_variable_->clear();
-        cmb_auto_rule_variable_->addItem(QStringLiteral("Any variable (by position)"), QString());
+        cmb_auto_rule_variable_->addItem(fxm_tr("OBSTitles.AnyVariableByPosition"), QString());
         bool found = rule.variable_name.empty();
         for (const auto &variable : fxm::variables::Store::instance().effective()) {
             const QString name = QString::fromStdString(variable.name);
@@ -315,7 +312,7 @@
         }
         if (!found) {
             const QString missing = QString::fromStdString(rule.variable_name);
-            cmb_auto_rule_variable_->addItem(QStringLiteral("Missing variable — %1").arg(missing), missing);
+            cmb_auto_rule_variable_->addItem(fxm_tr("OBSTitles.MissingVariable").arg(missing), missing);
         }
         select(cmb_auto_rule_variable_, rule.variable_name, "");
         spn_auto_rule_variable_index_->setValue((int)rule.variable_index);
@@ -361,7 +358,7 @@
             }
         }
         for (const auto &id : unlisted)
-            add_exclude(QStringLiteral("Unknown rule — %1").arg(QString::fromStdString(id)),
+            add_exclude(fxm_tr("OBSTitles.UnknownRule").arg(QString::fromStdString(id)),
                         QString::fromStdString(id), true);
         // Combo signals may be unchanged while loading, so refresh explicitly.
         update_marker_field_visibility();
@@ -377,13 +374,13 @@
             int i = 1;
             for (const auto &rule : layer_->rich_text.auto_style_rules) {
                 const QString preset_name = rule.style_preset_id.empty()
-                    ? (rule.cached_mask ? QStringLiteral("Embedded style") : QStringLiteral("No style"))
+                    ? (rule.cached_mask ? fxm_tr("OBSTitles.EmbeddedStyle") : fxm_tr("OBSTitles.NoStyle"))
                     : library.displayNameForId(QString::fromStdString(rule.style_preset_id));
                 const QString display_name = auto_style_rule_descriptive_name(rule);
                 const QString rule_id = QString::fromStdString(rule.rule_id.empty() ? std::to_string(i) : rule.rule_id);
                 const QString details = rule.condition_type == "variable"
                     ? (rule.variable_index > 0
-                        ? QStringLiteral("Variable #%1 %2").arg((int)rule.variable_index).arg(QString::fromStdString(rule.variable_name))
+                        ? fxm_tr("OBSTitles.Variable2").arg((int)rule.variable_index).arg(QString::fromStdString(rule.variable_name))
                         : QStringLiteral("{!%1!}").arg(QString::fromStdString(rule.variable_name)))
                     : rule.condition_type == "regex"
                     ? QString::fromStdString(rule.regex_pattern)
@@ -397,7 +394,7 @@
                 if (!rule.enabled)
                     item->setForeground(list->palette().color(QPalette::PlaceholderText));
                 item->setData(Qt::UserRole, i - 2);
-                item->setToolTip(QStringLiteral("Rule ID: %1\nPreset: %2\nPattern: %3\n%4")
+                item->setToolTip(fxm_tr("OBSTitles.RuleIDNPresetNPattern3N4Tooltip")
                                  .arg(rule_id, preset_name, details,
                                       rule.enabled ? QStringLiteral("Enabled") : QStringLiteral("Disabled")));
             }
@@ -439,7 +436,7 @@
             const RichTextAutoStyleRule &rule = layer_->rich_text.auto_style_rules[static_cast<size_t>(row)];
             matches = rich_text_auto_style_rule_ranges(rule, sample.plain_text, spans);
             hint = matches.empty()
-                ? QStringLiteral("No match in the sample text.")
+                ? fxm_tr("OBSTitles.NoMatchInTheSampleText")
                 : QStringLiteral("%1 match(es) highlighted in the preview.").arg((int)matches.size());
             if (rule.condition_type == "regex") {
                 try {
@@ -452,7 +449,7 @@
             if (rule.style_preset_id.empty() && rule.cached_mask == 0)
                 hint = QStringLiteral("⚠ This rule has no style yet. Choose a preset under “Apply preset”.");
             else if (!rule.enabled)
-                hint = QStringLiteral("This rule is switched off.");
+                hint = fxm_tr("OBSTitles.ThisRuleIsSwitchedOff");
         }
         lbl_auto_rule_hint_->setText(hint);
 
@@ -461,7 +458,7 @@
         const int active_rules = (int)std::count_if(layer_->rich_text.auto_style_rules.begin(), layer_->rich_text.auto_style_rules.end(),
             [](const RichTextAutoStyleRule &r){ return r.enabled; });
         lbl_auto_rules_demo_status_->setText(typed.isEmpty()
-            ? QStringLiteral("No demo text")
+            ? fxm_tr("OBSTitles.NoDemoText")
             : QStringLiteral("%1 characters • %2 line(s) • %3 active rule(s)%4")
                 .arg(typed.size()).arg(typed.count('\n') + 1).arg(active_rules)
                 .arg(layer_->rich_text.auto_style_enabled ? QString()
@@ -658,13 +655,13 @@
     auto update_rule_set_status = [this]() {
         if (!lbl_auto_rules_status_) return;
         lbl_auto_rules_status_->setText(auto_style_rules_file_path_.isEmpty()
-            ? QStringLiteral("Rule set: Not saved")
-            : QStringLiteral("Rule set: %1").arg(QFileInfo(auto_style_rules_file_path_).fileName()));
+            ? fxm_tr("OBSTitles.RuleSetNotSaved")
+            : fxm_tr("OBSTitles.RuleSet").arg(QFileInfo(auto_style_rules_file_path_).fileName()));
     };
     auto save_rule_set = [this, rule_to_json, update_rule_set_status](QString path) mutable {
         if (!layer_) return false;
-        if (path.isEmpty()) path = QFileDialog::getSaveFileName(this, "Save Auto Styling Rule Set", QString(),
-            "GSP Auto Styling Rule Set (*.gsp-auto-style.json);;JSON Files (*.json)");
+        if (path.isEmpty()) path = QFileDialog::getSaveFileName(this, fxm_tr("OBSTitles.SaveAutoStylingRuleSet"), QString(),
+            fxm_tr("OBSTitles.GSPAutoStylingRuleSetGspAuto"));
         if (path.isEmpty()) return false;
         if (!path.endsWith(".json", Qt::CaseInsensitive)) path += ".gsp-auto-style.json";
         QJsonArray rules; for (const auto &rule : layer_->rich_text.auto_style_rules) rules.append(rule_to_json(rule));
@@ -676,11 +673,11 @@
                          {"base_style_preset_id", QString::fromStdString(layer_->rich_text.auto_default_style_preset_id)},
                          {"rules", rules}};
         QSaveFile file(path); if (!file.open(QIODevice::WriteOnly)) {
-            QMessageBox::warning(this, "Save Rule Set", "Could not write the selected file."); return false;
+            QMessageBox::warning(this, fxm_tr("OBSTitles.SaveRuleSet"), fxm_tr("OBSTitles.CouldNotWriteTheSelectedFile")); return false;
         }
         const QByteArray data = QJsonDocument(root).toJson(QJsonDocument::Indented);
         if (file.write(data) != data.size() || !file.commit()) {
-            QMessageBox::warning(this, "Save Rule Set", "Could not write the selected file atomically."); return false;
+            QMessageBox::warning(this, fxm_tr("OBSTitles.SaveRuleSet"), fxm_tr("OBSTitles.CouldNotWriteTheSelectedFileAtomically")); return false;
         }
         auto_style_rules_file_path_ = path; update_rule_set_status(); return true;
     };
@@ -688,23 +685,23 @@
     connect(act_auto_rules_save_, &QAction::triggered, this, [this, save_rule_set]() mutable { save_rule_set(auto_style_rules_file_path_); });
     connect(act_auto_rules_load_, &QAction::triggered, this, [this, rule_from_json, invalidate_auto_text_styling, update_rule_set_status]() {
         if (!layer_) return;
-        const QString path = QFileDialog::getOpenFileName(this, "Load Auto Styling Rule Set", QString(),
-            "GSP Auto Styling Rule Set (*.gsp-auto-style.json *.json);;All Files (*)");
+        const QString path = QFileDialog::getOpenFileName(this, fxm_tr("OBSTitles.LoadAutoStylingRuleSet"), QString(),
+            fxm_tr("OBSTitles.GSPAutoStylingRuleSetGspAuto2"));
         if (path.isEmpty()) return;
-        QFile file(path); if (!file.open(QIODevice::ReadOnly)) { QMessageBox::warning(this, "Load Rule Set", "Could not open the selected file."); return; }
+        QFile file(path); if (!file.open(QIODevice::ReadOnly)) { QMessageBox::warning(this, fxm_tr("OBSTitles.LoadRuleSet2"), fxm_tr("OBSTitles.CouldNotOpenTheSelectedFile")); return; }
         QJsonParseError error; const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &error);
-        if (error.error != QJsonParseError::NoError || !doc.isObject()) { QMessageBox::warning(this, "Load Rule Set", "The selected file is not valid JSON."); return; }
+        if (error.error != QJsonParseError::NoError || !doc.isObject()) { QMessageBox::warning(this, fxm_tr("OBSTitles.LoadRuleSet2"), fxm_tr("OBSTitles.TheSelectedFileIsNotValidJSON")); return; }
         const QJsonObject root = doc.object();
         if (root.value("format").toString() != "gsp-auto-style-rule-set" || !root.value("rules").isArray()) {
-            QMessageBox::warning(this, "Load Rule Set", "This is not a supported GSP Auto Styling rule set file."); return;
+            QMessageBox::warning(this, fxm_tr("OBSTitles.LoadRuleSet2"), fxm_tr("OBSTitles.ThisIsNotASupportedGSPAuto")); return;
         }
         std::vector<RichTextAutoStyleRule> loaded; int index = 0;
         for (const auto &value : root.value("rules").toArray()) if (value.isObject() && loaded.size() < 128) loaded.push_back(rule_from_json(value.toObject(), index++));
         if (loaded.empty() && !root.value("rules").toArray().isEmpty()) {
-            QMessageBox::warning(this, "Load Rule Set", "The rule set contains no recoverable rule definitions."); return;
+            QMessageBox::warning(this, fxm_tr("OBSTitles.LoadRuleSet2"), fxm_tr("OBSTitles.TheRuleSetContainsNoRecoverableRule")); return;
         }
-        QMessageBox choice(this); choice.setWindowTitle("Load Rule Set"); choice.setText(QString("Loaded %1 rule(s). How should they be applied?").arg(loaded.size()));
-        auto *replace = choice.addButton("Replace Current", QMessageBox::AcceptRole); auto *append = choice.addButton("Append", QMessageBox::ActionRole); choice.addButton(QMessageBox::Cancel);
+        QMessageBox choice(this); choice.setWindowTitle(fxm_tr("OBSTitles.LoadRuleSet2")); choice.setText(fxm_tr("OBSTitles.LoadedRuleSHowShouldTheyBe").arg(loaded.size()));
+        auto *replace = choice.addButton(fxm_tr("OBSTitles.ReplaceCurrent"), QMessageBox::AcceptRole); auto *append = choice.addButton("Append", QMessageBox::ActionRole); choice.addButton(QMessageBox::Cancel);
         choice.exec(); if (choice.clickedButton() != replace && choice.clickedButton() != append) return;
         size_t added_count = 0;
         if (choice.clickedButton() == replace) {
@@ -720,7 +717,7 @@
         }
         layer_->rich_text.auto_style_enabled = root.value("auto_style_enabled").toBool(true);
         auto_style_rules_file_path_ = path; update_rule_set_status(); invalidate_auto_text_styling(); refresh_auto_style_editor_(); emit property_changed();
-        if (added_count < loaded.size()) QMessageBox::information(this, "Load Rule Set", QString("Added %1 rule(s); skipped or merged %2 equivalent duplicate(s).").arg(added_count).arg(loaded.size() - added_count));
+        if (added_count < loaded.size()) QMessageBox::information(this, fxm_tr("OBSTitles.LoadRuleSet2"), fxm_tr("OBSTitles.AddedRuleSSkippedOrMergedEquivalent").arg(added_count).arg(loaded.size() - added_count));
     });
 
     connect(chk_auto_style_enabled_, &QCheckBox::toggled, this, [this, invalidate_auto_text_styling](bool v){
@@ -768,8 +765,8 @@
 
             const auto learned = rich_text_infer_auto_style_rules(layer_->rich_text);
             if (learned.empty()) {
-                QMessageBox::information(this, "Learn Formatting Pattern",
-                                         "No reusable manually formatted text runs were found. Format part of the text first, then try again.");
+                QMessageBox::information(this, fxm_tr("OBSTitles.LearnFormattingPattern"),
+                                         fxm_tr("OBSTitles.NoReusableManuallyFormattedTextRunsWere"));
                 return;
             }
 
@@ -793,17 +790,17 @@
 
             const qlonglong added = static_cast<qlonglong>(added_count);
             const qlonglong merged = static_cast<qlonglong>(named_learned.size() - added_count);
-            QMessageBox::information(this, "Learn Formatting Pattern",
-                                     QStringLiteral("Added %1 reusable rule(s); %2 equivalent example(s) were merged or skipped.")
+            QMessageBox::information(this, fxm_tr("OBSTitles.LearnFormattingPattern"),
+                                     fxm_tr("OBSTitles.AddedReusableRuleSEquivalentExampleS")
                                          .arg(added)
                                          .arg(merged));
         } catch (const std::exception &error) {
-            QMessageBox::critical(this, "Learn Formatting Pattern",
+            QMessageBox::critical(this, fxm_tr("OBSTitles.LearnFormattingPattern"),
                                   QStringLiteral("GSP could not analyze this formatted text safely. No rules were changed.\n\nTechnical detail: %1")
                                       .arg(QString::fromUtf8(error.what())));
         } catch (...) {
-            QMessageBox::critical(this, "Learn Formatting Pattern",
-                                  "GSP could not analyze this formatted text safely. No rules were changed.");
+            QMessageBox::critical(this, fxm_tr("OBSTitles.LearnFormattingPattern"),
+                                  fxm_tr("OBSTitles.GSPCouldNotAnalyzeThisFormattedText"));
         }
     });
     /* Single source of truth for the editor widgets: used both when the layer
@@ -818,14 +815,14 @@
             QSignalBlocker blocker(combo);
             combo->clear();
             if (include_none)
-                combo->addItem("None", QString());
+                combo->addItem(fxm_tr("OBSTitles.None"), QString());
             else
-                combo->addItem("Embedded / learned style", QString());
+                combo->addItem(fxm_tr("OBSTitles.EmbeddedLearnedStyle"), QString());
             for (const auto &preset : presets)
                 combo->addItem(preset.name + QStringLiteral(" — ") + preset.category, preset.id);
             int idx = combo->findData(selected);
             if (idx < 0 && !selected.isEmpty()) {
-                combo->addItem(QStringLiteral("Missing preset — %1").arg(selected), selected);
+                combo->addItem(fxm_tr("OBSTitles.MissingPreset").arg(selected), selected);
                 idx = combo->count() - 1;
             }
             combo->setCurrentIndex(idx >= 0 ? idx : 0);
@@ -957,7 +954,7 @@
     auto clear_all_auto_rules = [this, invalidate_auto_text_styling]() {
         if (!layer_ || layer_->rich_text.auto_style_rules.empty()) return;
         const auto result = QMessageBox::question(
-            this, "Clear All Auto Styling Rules",
+            this, fxm_tr("OBSTitles.ClearAllAutoStylingRules"),
             QString("Remove all %1 Auto Styling rules?\n\nThis action can be undone only through the editor undo history.")
                 .arg(layer_->rich_text.auto_style_rules.size()),
             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
@@ -1201,6 +1198,34 @@
         layer_->chart_decimal_precision = value;
         chart_changed();
     });
+    connect(cmb_chart_arrange_, qOverload<int>(&QComboBox::currentIndexChanged),
+            this, [this, chart_changed](int index) {
+        if (!layer_ || loading_values_ || layer_->type != LayerType::Chart || index < 0)
+            return;
+        layer_->chart_auto_arrange = static_cast<ChartArrange>(
+            cmb_chart_arrange_->itemData(index).toInt());
+        chart_changed();
+    });
+    connect(cmb_chart_intro_style_, qOverload<int>(&QComboBox::currentIndexChanged),
+            this, [this, chart_changed](int index) {
+        if (!layer_ || loading_values_ || layer_->type != LayerType::Chart || index < 0)
+            return;
+        layer_->chart_animation_style = static_cast<ChartAnimationStyle>(
+            cmb_chart_intro_style_->itemData(index).toInt());
+        chart_changed();
+        load_values();
+    });
+    for (QDoubleSpinBox *spin : {spn_chart_intro_duration_, spn_chart_intro_delay_,
+                                 spn_chart_intro_stagger_}) {
+        connect(spin, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
+                [this, spin, chart_changed](double value) {
+            if (!layer_ || loading_values_ || layer_->type != LayerType::Chart) return;
+            if (spin == spn_chart_intro_duration_) layer_->chart_animation_duration = value;
+            else if (spin == spn_chart_intro_delay_) layer_->chart_animation_delay = value;
+            else layer_->chart_animation_stagger = value / 100.0;
+            chart_changed();
+        });
+    }
     connect(spn_chart_transition_, qOverload<double>(&QDoubleSpinBox::valueChanged), this,
             [this, chart_changed](double value) {
         if (!layer_ || loading_values_ || layer_->type != LayerType::Chart) return;
@@ -1254,10 +1279,10 @@
         connect(button, &QPushButton::clicked, this,
                 [this, chart_changed, button, member, title]() {
             if (!layer_ || loading_values_ || layer_->type != LayerType::Chart) return;
-            const QColor selected = QColorDialog::getColor(
-                QColor::fromRgba(static_cast<QRgb>(layer_.get()->*member)), this, title,
-                QColorDialog::ShowAlphaChannel | QColorDialog::DontUseNativeDialog);
-            if (!selected.isValid()) return;
+            QColor selected;
+            if (!fxm_pick_color(button, title,
+                    QColor::fromRgba(static_cast<QRgb>(layer_.get()->*member)), selected))
+                return;
             layer_.get()->*member = static_cast<uint32_t>(selected.rgba());
             style_color_button(button, layer_.get()->*member);
             button->setText(QString());
@@ -1265,13 +1290,13 @@
         });
     };
     connect_chart_color(btn_chart_background_color_, &Layer::chart_background_color,
-                        "Chart Background Color");
+                        fxm_tr("OBSTitles.ChartBackgroundColor"));
     connect_chart_color(btn_chart_grid_color_, &Layer::chart_grid_color,
-                        "Chart Grid Color");
+                        fxm_tr("OBSTitles.ChartGridColor2"));
     connect_chart_color(btn_chart_axis_color_, &Layer::chart_axis_color,
-                        "Chart Axis Color");
+                        fxm_tr("OBSTitles.ChartAxisColor2"));
     connect_chart_color(btn_chart_label_color_, &Layer::chart_label_color,
-                        "Chart Label Color");
+                        fxm_tr("OBSTitles.ChartLabelColor"));
     auto connect_chart_keyframe = [this, chart_changed](
             QPushButton *button, QDoubleSpinBox *spin,
             AnimatedProperty Layer::*member, double divisor) {
@@ -1490,8 +1515,7 @@ void PropertiesPanel::set_layer(std::shared_ptr<Layer> layer, double t)
      * of a collection of individually hidden sections and stale controls. */
     if (QWidget *content = widget())
         content->setVisible(static_cast<bool>(layer_));
-    FXM_LOG_DEBUG("Properties", QStringLiteral(
-        "Properties layer=%1 type=%2 playhead=%3")
+    FXM_LOG_DEBUG("Properties", fxm_tr("OBSTitles.PropertiesLayerTypePlayhead")
         .arg(layer_ ? QString::fromStdString(layer_->id)
                     : QStringLiteral("<none>"))
         .arg(layer_ ? static_cast<int>(layer_->type) : -1)
@@ -1534,14 +1558,13 @@ void PropertiesPanel::refresh_media_range_controls()
         const double media_at_playhead = media_in + clip_local;
         const bool inside = playhead_ >= layer_->in_time && playhead_ <= layer_->out_time;
         if (lbl_audio_range_preview_) {
-            lbl_audio_range_preview_->setText(QStringLiteral(
-                "Preview In %1 s  |  Out %2 s  |  Strip %3 s")
+            lbl_audio_range_preview_->setText(fxm_tr("OBSTitles.PreviewInSOutSStripS")
                 .arg(media_in, 0, 'f', 2)
                 .arg(media_out, 0, 'f', 2)
                 .arg(clip_span, 0, 'f', 2));
         }
         if (lbl_audio_range_feedback_) {
-            lbl_audio_range_feedback_->setText(QStringLiteral("%1 · range length follows strip · media %2 s")
+            lbl_audio_range_feedback_->setText(fxm_tr("OBSTitles.RangeLengthFollowsStripMediaS")
                 .arg(inside ? QStringLiteral("Inside") : QStringLiteral("Outside"))
                 .arg(media_at_playhead, 0, 'f', 2));
             lbl_audio_range_feedback_->setProperty("insideRange", inside);
@@ -1808,12 +1831,9 @@ void PropertiesPanel::update_playhead(double t)
     set_prop_kf_icon(btn_kf_orientation_y_, layer_->orientation_y);
     set_prop_kf_icon(btn_kf_orientation_z_, layer_->orientation_z);
     set_prop_kf_icon(btn_kf_opacity_, layer_->opacity);
-    set_prop_kf_icon(btn_kf_material_ambient_, layer_->material_ambient);
-    set_prop_kf_icon(btn_kf_material_diffuse_, layer_->material_diffuse);
     set_prop_kf_icon(btn_kf_material_specular_, layer_->material_specular);
     set_prop_kf_icon(btn_kf_material_metallic_, layer_->material_metallic);
     set_prop_kf_icon(btn_kf_material_roughness_, layer_->material_roughness);
-    set_prop_kf_icon(btn_kf_material_reflection_, layer_->material_reflection_intensity);
     set_group_kf_icon(btn_kf_material_emissive_color_,
                       {&layer_->material_emissive_color_a,
                        &layer_->material_emissive_color_r,
@@ -1864,8 +1884,8 @@ void PropertiesPanel::update_ticker_runtime_button()
         fxm::ticker_runtime::status(title_id, *layer_, title_cued);
     btn_ticker_pause_->setIcon(obs_icon(state.paused ? "play.svg" : "pause.svg"));
     btn_ticker_pause_->setText(state.paused
-        ? fxm_tr("OBSTitles.TickerPlay")
-        : fxm_tr("OBSTitles.TickerPause"));
+        ? fxm_tr("OBSTitles.Play")
+        : fxm_tr("OBSTitles.Pause"));
     btn_ticker_pause_->setToolTip(state.paused
         ? fxm_tr("OBSTitles.TickerPlayTooltip")
         : fxm_tr("OBSTitles.TickerPauseTooltip"));
@@ -1903,6 +1923,12 @@ void PropertiesPanel::refresh_bevel_profile_controls()
         geometry_form_->setRowVisible(spn_geometry_bevel_curvature_,
                                       bevel && !chisel && !custom);
         geometry_form_->setRowVisible(bevel_curve_editor_, bevel && custom);
+        geometry_form_->invalidate();
+        geometry_form_->activate();
+        if (geometry_options_box_) {
+            geometry_options_box_->updateGeometry();
+            geometry_options_box_->adjustSize();
+        }
     }
     if (material_form_) {
         const bool solid = layer_->geometry_extrusion_enabled;
@@ -1916,6 +1942,32 @@ void PropertiesPanel::refresh_bevel_profile_controls()
                                          layer_->geometry_bevel_sample_even);
 }
 
+void PropertiesPanel::place_appearance(bool in_material)
+{
+    if (!appearance_content_ || !material_appearance_slot_ || !appearance_box_)
+        return;
+    QWidget *target = in_material ? material_appearance_slot_ : appearance_box_;
+    if (appearance_content_->parentWidget() != target) {
+        target->layout()->addWidget(appearance_content_);
+        appearance_content_->show();
+    }
+    material_appearance_slot_->setVisible(in_material);
+    appearance_grid_->removeWidget(btn_appearance_fill_color_);
+    appearance_grid_->addWidget(btn_appearance_fill_color_, 0, 1, 1,
+                                in_material ? 2 : 3);
+    btn_material_maps_[0]->setVisible(in_material);
+    appearance_grid_->setColumnMinimumWidth(0, in_material ? 79 : 64);
+    appearance_grid_->setHorizontalSpacing(in_material ? 4 : 6);
+    appearance_grid_->setVerticalSpacing(in_material ? 2 : 5);
+    if (auto *label = qobject_cast<QLabel *>(appearance_fill_label_))
+        label->setText(in_material ? fxm_tr("OBSTitles.Diffuse")
+                                   : fxm_tr("OBSTitles.Fill"));
+    if (btn_appearance_stroke_label_)
+        btn_appearance_stroke_label_->setText(
+            in_material ? QStringLiteral("Border")
+                        : fxm_tr("OBSTitles.Stroke"));
+}
+
 void PropertiesPanel::refresh_material_controls()
 {
     if (!material_form_ || !layer_)
@@ -1925,22 +1977,21 @@ void PropertiesPanel::refresh_material_controls()
         if (widget)
             widget->setEnabled(lit);
     };
-    /* Surface response only exists on layers that accept lights. */
-    for (QDoubleSpinBox *spin : {spn_material_ambient_, spn_material_diffuse_,
-                                 spn_material_specular_, spn_material_metallic_,
-                                 spn_material_roughness_, spn_material_reflection_,
-                                 spn_material_normal_strength_}) {
-        QWidget *row = spin ? spin->parentWidget() : nullptr;
+    /* Shadeless layers have no surface response. */
+    for (QWidget *control : std::initializer_list<QWidget *> {
+             spn_material_specular_,
+             spn_material_metallic_, spn_material_roughness_,
+             spn_material_normal_strength_, btn_material_emissive_color_,
+             spn_material_emissive_intensity_}) {
+        QWidget *row = control ? control->parentWidget() : nullptr;
         if (!row)
             continue;
         row->setEnabled(lit);
         enable(material_form_->labelForField(row));
     }
-    enable(btn_material_emissive_color_);
-    enable(spn_material_emissive_intensity_);
-    enable(btn_kf_material_emissive_color_);
-    enable(btn_kf_material_emissive_intensity_);
     enable(chk_material_accepts_shadows_);
+    if (chk_material_planar_reflector_)
+        chk_material_planar_reflector_->setEnabled(lit);
     if (chk_material_self_shadow_)
         chk_material_self_shadow_->setEnabled(lit &&
             layer_->material_accepts_shadows && layer_->material_casts_shadows);
@@ -1978,19 +2029,17 @@ void PropertiesPanel::refresh_material_preview()
     }
     state.lit = layer.material_accepts_lights;
     state.casts_shadows = layer.material_casts_shadows;
-    state.ambient = layer.material_ambient.evaluate(t);
-    state.diffuse = layer.material_diffuse.evaluate(t);
     state.specular = layer.material_specular.evaluate(t);
     state.metallic = layer.material_metallic.evaluate(t);
     state.roughness = layer.material_roughness.evaluate(t);
-    state.reflection = layer.material_reflection_intensity.evaluate(t);
     state.emissive =
         QColor::fromRgba(evaluated_material_emissive_color(layer, t));
     state.emissive_intensity = layer.material_emissive_intensity.evaluate(t);
-    const std::array<const std::string *, 5> maps {
+    const std::array<const std::string *, 7> maps {
         &layer.material_diffuse_map, &layer.material_specular_map,
         &layer.material_metallic_map, &layer.material_roughness_map,
-        &layer.material_normal_map};
+        &layer.material_normal_map, &layer.material_emissive_map,
+        &layer.material_emissive_strength_map};
     for (std::size_t i = 0; i < maps.size(); ++i)
         state.maps[i] = QString::fromUtf8(maps[i]->c_str());
     state.normal_strength = layer.material_normal_strength;
@@ -2002,6 +2051,10 @@ void PropertiesPanel::load_values()
     /* Section visibility changes below; re-apply search/category on exit. */
     struct InspectorRefresh {
         PropertiesPanel *panel;
+        /* Rows and sections are shown or hidden per layer type. Layouts keep
+         * their previous size when children are hidden while the panel is not
+         * visible, which left empty bands inside Light, Layout and other
+         * sections. Recompute them from the final visibility. */
         ~InspectorRefresh() { panel->update_inspector_header(); }
     } inspector_refresh {this};
     loading_values_ = true;
@@ -2040,6 +2093,7 @@ void PropertiesPanel::load_values()
         text_box_->setVisible(false);
         if (paragraph_box_) paragraph_box_->setVisible(false);
         if (dynamic_text_box_) dynamic_text_box_->setVisible(false);
+        if (text_path_box_) text_path_box_->setVisible(false);
         if (auto_style_box_) auto_style_box_->setVisible(false);
         if (text_animators_box_) text_animators_box_->setVisible(false);
         if (live_edit_box_) live_edit_box_->setVisible(false);
@@ -2082,12 +2136,12 @@ void PropertiesPanel::load_values()
         if (btn_text_external_binding_) {
             QSignalBlocker block(btn_text_external_binding_);
             btn_text_external_binding_->setChecked(false);
-            btn_text_external_binding_->setToolTip(QStringLiteral("Bind text content to external data"));
+            btn_text_external_binding_->setToolTip(fxm_tr("OBSTitles.BindTextContentToExternalDataTooltip"));
         }
         if (btn_image_external_binding_) {
             QSignalBlocker block(btn_image_external_binding_);
             btn_image_external_binding_->setChecked(false);
-            btn_image_external_binding_->setToolTip(QStringLiteral("Bind image path to external data"));
+            btn_image_external_binding_->setToolTip(fxm_tr("OBSTitles.BindImagePathToExternalDataTooltip"));
         }
         media_preview_->setImageFile(QString());
         if (cmb_image_scale_filter_) {
@@ -2177,7 +2231,7 @@ void PropertiesPanel::load_values()
         if (cmb_ticker_playback_mode_) cmb_ticker_playback_mode_->setCurrentIndex(0);
         if (btn_ticker_pause_) {
             btn_ticker_pause_->setIcon(obs_icon("pause.svg"));
-            btn_ticker_pause_->setText(fxm_tr("OBSTitles.TickerPause"));
+            btn_ticker_pause_->setText(fxm_tr("OBSTitles.Pause"));
         }
         if (spn_text_fit_min_scale_) spn_text_fit_min_scale_->setValue(0.5);
         if (lbl_text_fit_scale_) lbl_text_fit_scale_->setText(fxm_tr("OBSTitles.Scale100"));
@@ -2336,6 +2390,9 @@ void PropertiesPanel::load_values()
         set_chart_field_visible(chart_box_, seg_chart_orientation_, bar_chart);
         chk_chart_smooth_->setVisible(line_chart);
         chk_chart_smooth_->setChecked(layer_->chart_smooth_lines);
+        chk_chart_pie_bevel_whole_->setVisible(
+            pie_chart && layer_->dimension_mode == LayerDimensionMode::ThreeD);
+        chk_chart_pie_bevel_whole_->setChecked(layer_->chart_pie_bevel_whole);
         set_chart_section_visible(chart_axes_box_, !pie_chart);
         set_chart_field_visible(chart_appearance_box_, row_chart_bar_width_, bar_chart);
         set_chart_field_visible(chart_appearance_box_, row_chart_bar_spacing_, bar_chart);
@@ -2384,11 +2441,10 @@ void PropertiesPanel::load_values()
         }
         cmb_chart_source_->setCurrentIndex(std::max(0, source_index));
 
-        const auto tables = ExternalDataManager::instance().table_snapshots(
-            layer_->chart_binding.source_id);
         cmb_chart_table_->clear();
-        for (const ExternalDataTableSnapshot &table : tables)
-            cmb_chart_table_->addItem(QString::fromStdString(table.path));
+        for (const std::string &path : ExternalDataManager::instance().table_paths(
+                 layer_->chart_binding.source_id))
+            cmb_chart_table_->addItem(QString::fromStdString(path));
         if (cmb_chart_table_->findText(QString::fromStdString(
                 layer_->chart_binding.table_path)) < 0)
             cmb_chart_table_->addItem(
@@ -2397,9 +2453,9 @@ void PropertiesPanel::load_values()
             QString::fromStdString(layer_->chart_binding.table_path));
 
         const ExternalDataTableSnapshot snapshot =
-            ExternalDataManager::instance().table_snapshot(
+            ExternalDataManager::instance().table_slice(
                 layer_->chart_binding.source_id,
-                layer_->chart_binding.table_path);
+                layer_->chart_binding.table_path, 0, 0);
         const std::vector<std::pair<QComboBox *, std::string>> mapping_fields = {
             {cmb_chart_category_, layer_->chart_binding.category_field},
             {cmb_chart_series_field_, layer_->chart_binding.series_field},
@@ -2473,12 +2529,42 @@ void PropertiesPanel::load_values()
         tbl_chart_values_->setRowCount(static_cast<int>(layer_->chart_values.size()));
         for (int row = 0; row < static_cast<int>(layer_->chart_values.size()); ++row) {
             const ChartValue &value = layer_->chart_values[static_cast<size_t>(row)];
+            /* What of this value the OBS dock can edit: label, number, colour. */
             auto *expose = new QTableWidgetItem();
-            expose->setFlags((expose->flags() | Qt::ItemIsUserCheckable) &
-                             ~Qt::ItemIsEditable);
-            expose->setCheckState(value.expose_in_dock ? Qt::Checked : Qt::Unchecked);
-            expose->setToolTip(fxm_tr("OBSTitles.ChartExposeTooltip"));
+            expose->setFlags(Qt::ItemIsEnabled);
             tbl_chart_values_->setItem(row, 0, expose);
+            auto *expose_button = new QToolButton(tbl_chart_values_);
+            expose_button->setPopupMode(QToolButton::InstantPopup);
+            expose_button->setToolTip(fxm_tr("OBSTitles.ChartExposeTooltip"));
+            auto *expose_menu = new QMenu(expose_button);
+            struct ExposeEntry { const char *text; bool ChartValue::*field; };
+            const ExposeEntry entries[] = {
+                {"Label", &ChartValue::expose_label},
+                {"Value", &ChartValue::expose_in_dock},
+                {"Color", &ChartValue::expose_color}};
+            for (const ExposeEntry &entry : entries) {
+                QAction *action = expose_menu->addAction(QString::fromLatin1(entry.text));
+                action->setCheckable(true);
+                action->setChecked(value.*(entry.field));
+                bool ChartValue::*field = entry.field;
+                connect(action, &QAction::toggled, this, [this, row, field](bool on) {
+                    if (!layer_ || loading_values_ || layer_->type != LayerType::Chart ||
+                        row < 0 || row >= static_cast<int>(layer_->chart_values.size()))
+                        return;
+                    layer_->chart_values[static_cast<size_t>(row)].*field = on;
+                    emit property_changed(true);
+                    /* The menu belongs to the table being rebuilt. */
+                    QTimer::singleShot(0, this, [this]() { load_values(); });
+                });
+            }
+            expose_button->setMenu(expose_menu);
+            QStringList exposed;
+            if (value.expose_label) exposed << QStringLiteral("L");
+            if (value.expose_in_dock) exposed << QStringLiteral("V");
+            if (value.expose_color) exposed << QStringLiteral("C");
+            expose_button->setText(exposed.isEmpty() ? QStringLiteral("–")
+                                                     : exposed.join(QLatin1Char('+')));
+            tbl_chart_values_->setCellWidget(row, 0, expose_button);
             tbl_chart_values_->setItem(row, 1, new QTableWidgetItem(
                 QString::fromStdString(value.category)));
             auto *series_combo = new QComboBox(tbl_chart_values_);
@@ -2586,6 +2672,22 @@ void PropertiesPanel::load_values()
         spn_chart_maximum_rows_->setValue(layer_->chart_binding.maximum_rows);
         spn_chart_precision_->setValue(layer_->chart_decimal_precision);
         spn_chart_transition_->setValue(layer_->chart_data_transition_seconds);
+        {
+            const int arrange_index = cmb_chart_arrange_->findData(
+                static_cast<int>(layer_->chart_auto_arrange));
+            cmb_chart_arrange_->setCurrentIndex(arrange_index >= 0 ? arrange_index : 0);
+            const int style_index = cmb_chart_intro_style_->findData(
+                static_cast<int>(layer_->chart_animation_style));
+            cmb_chart_intro_style_->setCurrentIndex(style_index >= 0 ? style_index : 0);
+            const bool intro = layer_->chart_animation_style != ChartAnimationStyle::None;
+            spn_chart_intro_duration_->setValue(layer_->chart_animation_duration);
+            spn_chart_intro_delay_->setValue(layer_->chart_animation_delay);
+            spn_chart_intro_stagger_->setValue(layer_->chart_animation_stagger * 100.0);
+            spn_chart_intro_duration_->setEnabled(intro);
+            spn_chart_intro_delay_->setEnabled(intro);
+            spn_chart_intro_stagger_->setEnabled(
+                layer_->chart_animation_style == ChartAnimationStyle::Stagger);
+        }
         edt_chart_font_family_->setText(QString::fromStdString(layer_->chart_font_family));
         edt_chart_number_prefix_->setText(QString::fromStdString(layer_->chart_number_prefix));
         edt_chart_number_suffix_->setText(QString::fromStdString(layer_->chart_number_suffix));
@@ -2651,8 +2753,8 @@ void PropertiesPanel::load_values()
                 layer_->video_optical_flow_enabled;
             const int progress = fxm::video::FrameRuntime::instance().optical_flow_progress_for_layer(*layer_);
             lbl_video_optical_flow_status_->setText(needs_analysis
-                ? QStringLiteral("Background analysis %1% · draft preview until ready").arg(progress)
-                : QStringLiteral("Nearest/frame-blend modes do not require optical-flow analysis"));
+                ? fxm_tr("OBSTitles.BackgroundAnalysisDraftPreviewUntilReady").arg(progress)
+                : fxm_tr("OBSTitles.NearestFrameBlendModesDoNotRequire"));
         }
         const fxm::video::VideoFrameLoadingStatus video_status =
             fxm::video::FrameRuntime::instance().loading_status_for_layer(*layer_);
@@ -2676,7 +2778,7 @@ void PropertiesPanel::load_values()
         const double media_out = is_video ? layer_->video_out_point : layer_->audio_out_point;
         const std::string media_source = is_video ? layer_->video_source : layer_->audio_source;
         if (edt_audio_source_) edt_audio_source_->setText(QString::fromStdString(media_source));
-        /* Development Version 250: for a selected Video layer, the Video
+        /* For a selected Video layer, the Video
          * section owns source/range/time controls and the unified Live
          * Properties section owns synchronized/independent transport. Do not
          * repeat those controls in Video Audio. Audio Layer no longer exposes
@@ -2696,8 +2798,7 @@ void PropertiesPanel::load_values()
         const double media_at_playhead = media_in + clip_local;
         const bool inside = playhead_ >= layer_->in_time && playhead_ <= layer_->out_time;
         if (lbl_audio_range_preview_) {
-            lbl_audio_range_preview_->setText(QStringLiteral(
-                "Preview In %1 s  |  Out %2 s  |  Strip %3 s")
+            lbl_audio_range_preview_->setText(fxm_tr("OBSTitles.PreviewInSOutSStripS")
                 .arg(media_in, 0, 'f', 2)
                 .arg(media_out, 0, 'f', 2)
                 .arg(clip_span, 0, 'f', 2));
@@ -2726,10 +2827,10 @@ void PropertiesPanel::load_values()
             QString waveform_label = QString::fromStdString(waveform_layer->audio_waveform_progress_label);
             if (waveform_label.isEmpty()) {
                 waveform_label = waveform_layer->audio_waveform_generating
-                    ? QStringLiteral("Preparing waveform")
+                    ? fxm_tr("OBSTitles.PreparingWaveform")
                     : (waveform_layer->audio_waveform.empty()
-                        ? QStringLiteral("Waveform not generated yet")
-                        : QStringLiteral("Waveform ready"));
+                        ? fxm_tr("OBSTitles.WaveformNotGeneratedYet")
+                        : fxm_tr("OBSTitles.WaveformReady"));
             }
             if (waveform_layer->audio_waveform_generating)
                 waveform_label += QStringLiteral(" %1%").arg(waveform_progress);
@@ -2810,13 +2911,14 @@ void PropertiesPanel::load_values()
     text_box_->setVisible(is_text_like);
     if (paragraph_box_) paragraph_box_->setVisible(is_text_like);
     if (dynamic_text_box_) dynamic_text_box_->setVisible(is_text_like);
+    if (text_path_box_) text_path_box_->setVisible(is_text_like);
     if (auto_style_box_) auto_style_box_->setVisible(is_text_like);
     if (text_animators_box_) text_animators_box_->setVisible(is_text_like);
     if (live_edit_box_)
         live_edit_box_->setVisible(is_rect || is_text_like || is_image ||
                                    is_adjustment || is_color_solid);
     if (bullets_box_) bullets_box_->setVisible(false);
-    text_box_->setTitle(is_text ? QStringLiteral("Character") : QString());
+    text_box_->setTitle(is_text ? fxm_tr("OBSTitles.Character") : QString());
     if (row_text_color_) row_text_color_->setVisible(false);
     if (btn_kf_text_color_) btn_kf_text_color_->setVisible(false);
     if (auto *row = text_box_->findChild<QWidget *>(QStringLiteral("FxmCharacterTextRow")))

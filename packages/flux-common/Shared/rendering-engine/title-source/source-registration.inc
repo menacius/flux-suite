@@ -2565,11 +2565,11 @@ static void add_scene_mask_properties_for_title(
             fxm_tr_c("OBSTitles.SceneMaskPosition"),
             OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
         static constexpr const char *anchor_labels[9] = {
-            "OBSTitles.AnchorTopLeft", "OBSTitles.AnchorTopCenter",
-            "OBSTitles.AnchorTopRight", "OBSTitles.AnchorMiddleLeft",
-            "OBSTitles.AnchorCenter", "OBSTitles.AnchorMiddleRight",
-            "OBSTitles.AnchorBottomLeft", "OBSTitles.AnchorBottomCenter",
-            "OBSTitles.AnchorBottomRight"};
+            "OBSTitles.TopLeft", "OBSTitles.TopCenter",
+            "OBSTitles.TopRight", "OBSTitles.AnchorMiddleLeft",
+            "OBSTitles.Center", "OBSTitles.AnchorMiddleRight",
+            "OBSTitles.BottomLeft", "OBSTitles.BottomCenter",
+            "OBSTitles.BottomRight"};
         for (int anchor = 0; anchor < 9; ++anchor)
             obs_property_list_add_int(
                 box_anchor, fxm_tr_c(anchor_labels[anchor]), anchor);
@@ -2658,7 +2658,7 @@ static obs_properties_t *source_get_properties(void *priv)
 
     /* Title selector */
     obs_property_t *p = obs_properties_add_list(
-        props, PROP_TITLE_ID, fxm_tr_c("OBSTitles.TitleID"),
+        props, PROP_TITLE_ID, fxm_tr_c("OBSTitles.Title"),
         OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
 
     const auto available_titles = data && !data->project_path.empty()

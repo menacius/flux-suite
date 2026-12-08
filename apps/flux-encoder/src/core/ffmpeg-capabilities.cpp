@@ -6,6 +6,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include "fxm-static-regex.h"
 
 namespace flux {
 
@@ -51,9 +52,9 @@ QString FfmpegCapabilityDetector::run(const QString &program, const QStringList 
 QStringList FfmpegCapabilityDetector::parseComponentList(const QString &text, bool encoderList)
 {
     QStringList result;
-    const QStringList lines = text.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
-    QRegularExpression encoderPattern(QStringLiteral("^\\s*[A-Z.]{6}\\s+([A-Za-z0-9_]+)\\s"));
-    QRegularExpression simplePattern(QStringLiteral("^\\s*([A-Za-z0-9_]+)\\s*$"));
+    const QStringList lines = text.split(FXM_STATIC_REGEX(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
+    static const QRegularExpression encoderPattern(QStringLiteral("^\\s*[A-Z.]{6}\\s+([A-Za-z0-9_-]+)\\s"));
+    static const QRegularExpression simplePattern(QStringLiteral("^\\s*([A-Za-z0-9_]+)\\s*$"));
     for (const QString &line : lines) {
         const auto match = (encoderList ? encoderPattern : simplePattern).match(line);
         if (match.hasMatch()) result.push_back(match.captured(1));
@@ -66,9 +67,9 @@ QStringList FfmpegCapabilityDetector::parseComponentList(const QString &text, bo
 QStringList FfmpegCapabilityDetector::parseFilterList(const QString &text)
 {
     QStringList result;
-    const QStringList lines = text.split(QRegularExpression(QStringLiteral("[\\r\\n]+")),
+    const QStringList lines = text.split(FXM_STATIC_REGEX(QStringLiteral("[\\r\\n]+")),
                                          Qt::SkipEmptyParts);
-    const QRegularExpression pattern(
+    static const QRegularExpression pattern(
         QStringLiteral("^\\s*[TSC.]{3}\\s+([A-Za-z0-9_]+)\\s"));
     for (const QString &line : lines) {
         const QRegularExpressionMatch match = pattern.match(line);
@@ -95,7 +96,7 @@ EncoderProbe FfmpegCapabilityDetector::probeEncoder(const QString &ffmpeg, const
 #endif
     }
     args << QStringLiteral("-f") << QStringLiteral("lavfi")
-         << QStringLiteral("-i") << QStringLiteral("color=size=64x64:rate=1:duration=0.05");
+         << QStringLiteral("-i") << QStringLiteral("color=size=640x360:rate=1:duration=0.05");
     if (encoder.endsWith(QStringLiteral("_vaapi")))
         args << QStringLiteral("-vf") << QStringLiteral("format=nv12,hwupload");
     args << QStringLiteral("-frames:v") << QStringLiteral("1")

@@ -11,7 +11,8 @@ from pathlib import Path
 
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
-    tests = sorted((root / "tests").glob("*.py"))
+    # Modules whose names start with "_" are helpers shared by the tests.
+    tests = sorted(p for p in (root / "tests").glob("*.py") if not p.name.startswith("_"))
     if not tests:
         print("No Python contract tests found", file=sys.stderr)
         return 2

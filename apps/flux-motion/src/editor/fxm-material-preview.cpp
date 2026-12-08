@@ -364,7 +364,7 @@ struct Surface {
 };
 
 Surface shade(const MaterialPreviewState &state, const QImage &albedo,
-              const std::array<QImage, 5> &maps, const Hit &hit,
+              const std::array<QImage, 7> &maps, const Hit &hit,
               const QVector3D &view)
 {
     const QColor texel = albedo.isNull() ? QColor(0xcc, 0xcc, 0xcc)
@@ -373,6 +373,8 @@ Surface shade(const MaterialPreviewState &state, const QImage &albedo,
     out.alpha = static_cast<float>(texel.alphaF());
     Rgb base = rgb_of(texel);
     if (!state.lit) {
+        if (!maps[0].isNull())
+            base = base * rgb_of(sample(maps[0], hit.u, hit.v));
         out.color = base;
         return out;
     }
@@ -380,11 +382,8 @@ Surface shade(const MaterialPreviewState &state, const QImage &albedo,
         std::clamp(static_cast<float>(state.metallic), 0.0f, 1.0f);
     float roughness =
         std::clamp(static_cast<float>(state.roughness), 0.02f, 1.0f);
-    const float ambient = std::max(static_cast<float>(state.ambient), 0.0f);
-    const float diffuse = std::max(static_cast<float>(state.diffuse), 0.0f);
-    const float specular = std::max(static_cast<float>(state.specular), 0.0f);
-    const float reflection =
-        std::max(static_cast<float>(state.reflection), 0.0f);
+    const float specular =
+        std::clamp(static_cast<float>(state.specular), 0.0f, 1.0f);
 
     auto brightness = [&](std::size_t slot) {
         return qGray(sample(maps[slot], hit.u, hit.v).rgb()) / 255.0f;
@@ -413,42 +412,64 @@ Surface shade(const MaterialPreviewState &state, const QImage &albedo,
 
     /* Key light, matching the Parallel light response of the layer effect. */
     constexpr float kKeyIntensity = 0.54f;
+    const Rgb f0 = mix(specular_tint * (0.08f * specular), base, metallic);
+    const float f90 = std::clamp((f0.r + f0.g + f0.b) * 16.7f, 0.0f, 1.0f);
     const float n_dot_l =
         std::max(0.0f, QVector3D::dotProduct(normal, kKeyDirection));
+    const float n_dot_v =
+        std::max(0.0001f, QVector3D::dotProduct(normal, view));
     Rgb specular_light;
-    float diffuse_light = 0.0f;
+    Rgb diffuse_light;
     if (n_dot_l > 0.000001f) {
-        diffuse_light = kKeyIntensity * n_dot_l * diffuse;
         const QVector3D half = (kKeyDirection + view).normalized();
-        const float power = static_cast<float>(
-            fxm::material::highlight_power(roughness));
-        const float lobe = std::pow(
-            std::max(0.0f, QVector3D::dotProduct(normal, half)), power);
-        const Rgb f0 = mix(gray(0.04f), base, metallic);
         const float fresnel = std::pow(
             1.0f - std::max(0.0f, QVector3D::dotProduct(view, half)), 5.0f);
-        specular_light = (f0 + (gray(1.0f) + f0 * -1.0f) * fresnel) *
-                         (kKeyIntensity * lobe * specular);
+        const Rgb reflectance =
+            f0 * (1.0f - fresnel) + gray(f90 * fresnel);
+        diffuse_light = (gray(1.0f) + reflectance * -1.0f) *
+                        (kKeyIntensity * n_dot_l);
+        const float alpha = std::max(roughness * roughness, 0.002f);
+        const float a2 = alpha * alpha;
+        const float n_dot_h =
+            std::max(0.0f, QVector3D::dotProduct(normal, half));
+        const float denominator = n_dot_h * n_dot_h * (a2 - 1.0f) + 1.0f;
+        const float visibility = 0.5f / std::max(
+            n_dot_l * std::sqrt(n_dot_v * n_dot_v * (1.0f - a2) + a2) +
+            n_dot_v * std::sqrt(n_dot_l * n_dot_l * (1.0f - a2) + a2),
+            0.0001f);
+        specular_light = reflectance * (kKeyIntensity * n_dot_l * visibility *
+                                        a2 / (denominator * denominator));
     }
 
-    const float n_dot_v = std::max(0.0f, QVector3D::dotProduct(normal, view));
-    const float fresnel_view = std::pow(1.0f - n_dot_v, 5.0f);
+    /* Karis' fit of the split-sum environment BRDF, as in the layer effect. */
+    const float rx = 1.0f - roughness;
+    const float ry = 0.0425f - 0.0275f * roughness;
+    const float a004 = std::min(rx * rx, std::pow(2.0f, -9.28f * n_dot_v)) *
+                       rx + ry;
+    const float scale = -1.04f * a004 + 1.04f - 0.572f * roughness;
+    const float bias = 1.04f * a004 - 0.04f + 0.022f * roughness;
+    const Rgb environment_specular =
+        f0 * scale + gray(std::max(bias, 0.0f) * f90);
+    const Rgb diffuse_color = base * (1.0f - metallic);
+
     const QVector3D reflected =
         normal * (2.0f * QVector3D::dotProduct(normal, view)) - view;
-    const float irradiance = 0.10f + 0.24f * (normal.y() * 0.5f + 0.5f);
+    const float irradiance = 0.25f + 0.24f * (normal.y() * 0.5f + 0.5f);
     const float glossy = environment_radiance(reflected, roughness);
-    const Rgb f0 = mix(gray(0.16f), base, metallic);
-    const Rgb reflectance = f0 + (gray(1.0f) + f0 * -1.0f) * fresnel_view;
     const Rgb environment =
-        base * (irradiance * diffuse * (1.0f - metallic)) +
-        (gray(reflection) + specular_tint * specular) * reflectance * glossy;
+        diffuse_color * (gray(1.0f) + environment_specular * -1.0f) *
+            irradiance +
+        environment_specular * glossy;
 
-    out.color = exposed(base * (ambient + diffuse_light * (1.0f - metallic)) +
-                        specular_light * specular_tint + environment +
-                        rgb_of(state.emissive) *
-                            (std::max(static_cast<float>(state.emissive_intensity),
-                                      0.0f) *
-                             static_cast<float>(state.emissive.alphaF())));
+    Rgb emission = rgb_of(state.emissive) *
+        (std::max(static_cast<float>(state.emissive_intensity), 0.0f) *
+         static_cast<float>(state.emissive.alphaF()));
+    if (!maps[5].isNull())
+        emission = emission * rgb_of(sample(maps[5], hit.u, hit.v));
+    if (!maps[6].isNull())
+        emission = emission * brightness(6);
+    out.color = exposed(diffuse_color * diffuse_light + specular_light +
+                        environment + emission);
     return out;
 }
 
@@ -519,18 +540,15 @@ MaterialPreview::MaterialPreview(QWidget *parent) : QWidget(parent)
 
 void MaterialPreview::set_state(const MaterialPreviewState &state)
 {
-    QString key = QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8")
+    QString key = QStringLiteral("%1|%2|%3|%4|%5|%6")
         .arg(qHashBits(state.albedo.constBits(),
                        static_cast<size_t>(state.albedo.sizeInBytes())))
         .arg(file_key(state.albedo_path))
         .arg(int(state.lit) * 2 + int(state.casts_shadows))
-        .arg(state.ambient)
-        .arg(state.diffuse)
         .arg(state.specular)
         .arg(state.metallic)
         .arg(state.roughness);
-    key += QStringLiteral("|%1|%2|%3|%4")
-        .arg(state.reflection)
+    key += QStringLiteral("|%1|%2|%3")
         .arg(state.emissive.rgba())
         .arg(state.emissive_intensity)
         .arg(state.normal_strength);
@@ -732,7 +750,7 @@ void MaterialPreview::paintEvent(QPaintEvent *)
     painter.restore();
 
     if (!state_.lit) {
-        const QString note = QStringLiteral("Unlit: enable Accepts Lights");
+        const QString note = QStringLiteral("Shadeless");
         QFont font = painter.font();
         font.setPixelSize(11);
         painter.setFont(font);

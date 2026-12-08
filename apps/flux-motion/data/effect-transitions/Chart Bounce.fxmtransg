@@ -1,0 +1,11 @@
+{
+  "format": "flux-motion-general-transition",
+  "version": 1,
+  "id": "chart.bounce",
+  "name": "Chart Bounce",
+  "type": "chart-bounce",
+  "easing": "linear",
+  "duration": 1.0,
+  "stagger": 0.35,
+  "category": "Transitions/Chart"
+}

@@ -1,3 +1,11 @@
+# 2027 - v.0.8.50-alpha
+
+- All interface text is in the new language file (`resources/locale/en-US.ini`).
+- The installer and the Flux Motion welcome screen share one set of colour
+  tokens. Dialogs use standard button boxes.
+- The window and the executable show the version from `VERSION.txt` instead of
+  a stale built-in number.
+
 # 2026 - v0.8.21-alpha
 
 - Updated Windows OBS plugin packaging metadata for DLLs beside the data folder.

@@ -1,4 +1,5 @@
 #include "selfupdater.h"
+#include "flux-locale.h"
 
 #include "network-utils.h"
 #include "update-security.h"
@@ -38,24 +39,24 @@ bool copyAtomically(const QString &source, const QString &target, QString *error
     QFile input(source);
     QSaveFile output(target);
     if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) {
-        if (error) *error = QStringLiteral("Could not open installer files for self-update.");
+        if (error) *error = flux_text("FluxSetup.CouldNotOpenInstallerFilesForSelf");
         return false;
     }
     while (!input.atEnd()) {
         const QByteArray chunk = input.read(4 * 1024 * 1024);
         if (chunk.isEmpty() && input.error() != QFile::NoError) {
             output.cancelWriting();
-            if (error) *error = QStringLiteral("Could not read the downloaded installer.");
+            if (error) *error = flux_text("FluxSetup.CouldNotReadTheDownloadedInstaller");
             return false;
         }
         if (output.write(chunk) != chunk.size()) {
             output.cancelWriting();
-            if (error) *error = QStringLiteral("Could not write the updated installer.");
+            if (error) *error = flux_text("FluxSetup.CouldNotWriteTheUpdatedInstaller");
             return false;
         }
     }
     if (!output.commit()) {
-        if (error) *error = QStringLiteral("Could not activate the updated installer.");
+        if (error) *error = flux_text("FluxSetup.CouldNotActivateTheUpdatedInstaller");
         return false;
     }
     return true;
@@ -99,14 +100,14 @@ void SelfUpdater::download(const InstallerRelease &release)
                                       .filePath(QStringLiteral("FluxSuiteUpdater/")
                                                 + QUuid::createUuid().toString(QUuid::WithoutBraces));
         if (!QDir().mkpath(directory)) {
-            Q_EMIT finished(false, {}, {}, QStringLiteral("Could not prepare the self-update workspace."));
+            Q_EMIT finished(false, {}, {}, flux_text("FluxSetup.CouldNotPrepareTheSelfUpdateWorkspace"));
             return;
         }
         const QString fileName = QFileInfo(QUrl(release.url).path()).fileName();
         const QString destination = QDir(directory).filePath(
             fileName.isEmpty()
 #ifdef Q_OS_WIN
-                ? QStringLiteral("Flux Suite Setup.exe")
+                ? flux_text("FluxSetup.FluxSuiteSetupExe")
 #else
                 ? QStringLiteral("flux-suite-update")
 #endif
@@ -121,12 +122,12 @@ void SelfUpdater::download(const InstallerRelease &release)
             || !UpdateSecurity::verifyFileSha256(destination, release.sha256, &error)) {
             QDir(directory).removeRecursively();
             Q_EMIT finished(false, {}, {}, error.isEmpty()
-                                ? QStringLiteral("The installer update did not match its signed metadata.")
+                                ? flux_text("FluxSetup.TheInstallerUpdateDidNotMatchIts")
                                 : error);
             return;
         }
         Q_EMIT finished(true, destination, release.sha256,
-                        QStringLiteral("The verified installer update is ready."));
+                        flux_text("FluxSetup.TheVerifiedInstallerUpdateIsReady"));
     });
     m_thread = thread;
     connect(thread, &QThread::finished, thread, &QObject::deleteLater);
@@ -147,7 +148,7 @@ bool SelfUpdater::applyDownloaded(const QString &downloadedPath, const QString &
     if (!QFile::setPermissions(downloadedPath, QFile::permissions(downloadedPath)
             | QFileDevice::ExeOwner | QFileDevice::ExeUser | QFileDevice::ExeGroup
             | QFileDevice::ExeOther)) {
-        if (error) *error = QStringLiteral("Could not mark the verified update as executable.");
+        if (error) *error = flux_text("FluxSetup.CouldNotMarkTheVerifiedUpdateAs");
         return false;
     }
 #endif
@@ -159,7 +160,7 @@ bool SelfUpdater::applyDownloaded(const QString &downloadedPath, const QString &
     };
     if (!QProcess::startDetached(downloadedPath, arguments,
                                  QFileInfo(downloadedPath).absolutePath())) {
-        if (error) *error = QStringLiteral("Could not start the verified Flux Suite Setup update.");
+        if (error) *error = flux_text("FluxSetup.CouldNotStartTheVerifiedFluxSuite");
         return false;
     }
     return true;
@@ -174,7 +175,7 @@ int SelfUpdater::runApplyMode(const QString &source, const QString &target,
     if (!sourceInfo.isFile()
         || sourceInfo.absoluteFilePath() != QFileInfo(QCoreApplication::applicationFilePath()).absoluteFilePath()
 #ifdef Q_OS_WIN
-        || targetInfo.fileName().compare(QStringLiteral("Flux Suite.exe"),
+        || targetInfo.fileName().compare(flux_text("FluxSetup.FluxSuiteExe"),
                                          Qt::CaseInsensitive) != 0
 #else
         || targetInfo.fileName() != QStringLiteral("flux-suite")
@@ -187,7 +188,7 @@ int SelfUpdater::runApplyMode(const QString &source, const QString &target,
         const DWORD waitResult = WaitForSingleObject(process, 60000);
         CloseHandle(process);
         if (waitResult == WAIT_TIMEOUT) {
-            if (error) *error = QStringLiteral("Timed out waiting for the previous installer to close.");
+            if (error) *error = flux_text("FluxSetup.TimedOutWaitingForThePreviousInstaller");
             return 21;
         }
     }
@@ -200,13 +201,13 @@ int SelfUpdater::runApplyMode(const QString &source, const QString &target,
     if (!QFile::setPermissions(target, QFile::permissions(target)
             | QFileDevice::ExeOwner | QFileDevice::ExeUser | QFileDevice::ExeGroup
             | QFileDevice::ExeOther)) {
-        if (error) *error = QStringLiteral("The installer was updated but is not executable.");
+        if (error) *error = flux_text("FluxSetup.TheInstallerWasUpdatedButIsNot");
         return 23;
     }
 #endif
     if (!QProcess::startDetached(target, {QStringLiteral("--self-update-complete")},
                                  targetInfo.absolutePath())) {
-        if (error) *error = QStringLiteral("The installer was updated but could not be restarted.");
+        if (error) *error = flux_text("FluxSetup.TheInstallerWasUpdatedButCouldNot");
         return 24;
     }
     return 0;

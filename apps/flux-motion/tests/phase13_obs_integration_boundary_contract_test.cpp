@@ -37,6 +37,7 @@ bool verify_source_modules(const std::filesystem::path &root)
         "gpu-frame-cache-alias.inc",
         "gpu-masks-groups-cache.inc",
         "gpu-material-occlusion.inc",
+        "gpu-reflections.inc",
         "gpu-presentation-readback.inc",
         "gpu-resources-primitives.inc",
         "gpu-session-lifecycle.inc",

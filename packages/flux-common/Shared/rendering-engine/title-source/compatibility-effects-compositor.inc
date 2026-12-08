@@ -228,15 +228,23 @@ static std::vector<uint8_t> render_background_effect_behind_surface(
                                                      : (double)effect.effect_stroke_opacity,
                                                  0.0, 1.0);
         stroke.setAlphaF(std::clamp(stroke.alphaF() * stroke_opacity, 0.0, 1.0));
-        if (stroke.alpha() > 0) {
+        const bool stroke_gradient = effect.effect_stroke_fill_type == 1;
+        if (stroke.alpha() > 0 || stroke_gradient) {
             const QPainterPath stroke_path =
                 apply_layer_trim_paths(layer, t, background_path);
             cairo_new_path(under_cr.get());
             if (!stroke_path.isEmpty()) {
                 cairo_append_qpainter_path(under_cr.get(), stroke_path, false);
                 cairo_set_line_width(under_cr.get(), stroke_w);
-                cairo_set_source_rgba(under_cr.get(), stroke.redF(), stroke.greenF(), stroke.blueF(), stroke.alphaF());
-                cairo_stroke(under_cr.get());
+                if (stroke_gradient) {
+                    cairo_pattern_t *pattern = create_effect_stroke_gradient_pattern(effect, x, y, bw, bh, stroke_opacity);
+                    cairo_set_source(under_cr.get(), pattern);
+                    cairo_stroke(under_cr.get());
+                    cairo_pattern_destroy(pattern);
+                } else {
+                    cairo_set_source_rgba(under_cr.get(), stroke.redF(), stroke.greenF(), stroke.blueF(), stroke.alphaF());
+                    cairo_stroke(under_cr.get());
+                }
             }
         } else {
             cairo_new_path(under_cr.get());
@@ -1108,6 +1116,8 @@ static bool layer_has_non_text_raster_animation(const Layer &layer)
            layer.stroke_color_b.is_animated() ||
            layer.stroke_width_prop.is_animated() ||
            layer.stroke_offset_prop.is_animated() ||
+           layer.chart_animation_style != ChartAnimationStyle::None ||
+           layer_has_chart_transition(layer.transitions) ||
            layer.chart_animation_progress.is_animated() ||
            layer.chart_reveal_progress.is_animated() ||
            layer.chart_value_transition.is_animated() ||
@@ -1313,7 +1323,8 @@ static bool layer_requires_preserved_effect_surface(const Layer &layer,
         });
 }
 
-static QRectF layer_local_effect_bounds(const Layer &layer, double t)
+static QRectF layer_local_effect_bounds(const Layer &layer, double t,
+                                        const Title *title = nullptr)
 {
     const double w = std::max(1.0, eval_box_width(layer, t));
     const double h = std::max(1.0, eval_box_height(layer, t));
@@ -1337,6 +1348,19 @@ static QRectF layer_local_effect_bounds(const Layer &layer, double t)
                                       -origin_y * h - eval_background_padding_top(layer, t),
                                       w + eval_background_padding_left(layer, t) + eval_background_padding_right(layer, t),
                                       h + eval_background_padding_top(layer, t) + eval_background_padding_bottom(layer, t)));
+    }
+
+    /* Text on a path paints along another layer's geometry, which usually
+     * lies well outside this layer's own box. */
+    if (title && !layer.text_path_layer_id.empty()) {
+        QPainterPath path_in_box;
+        if (resolve_text_on_path(*title, layer, layer.in_time + t, t, path_in_box)) {
+            const double reach = std::max(1.0, static_cast<double>(layer.font_size)) * 1.5 + 8.0;
+            QRectF path_bounds = path_in_box.controlPointRect()
+                .translated(-origin_x * w, -origin_y * h)
+                .adjusted(-reach, -reach, reach, reach);
+            bounds = bounds.united(path_bounds);
+        }
     }
 
     /* Include every stroke source, including per-run rich-text strokes.
@@ -1385,9 +1409,10 @@ static QRectF layer_local_effect_bounds(const Layer &layer, double t)
                            effect_expansion.right, effect_expansion.bottom);
 }
 
-static QRect clipped_effect_surface_rect(const Layer &layer, double t, int canvas_w, int canvas_h)
+static QRect clipped_effect_surface_rect(const Layer &layer, double t, int canvas_w, int canvas_h,
+                                         const Title *title = nullptr)
 {
-    QRectF bounds = layer_local_effect_bounds(layer, t);
+    QRectF bounds = layer_local_effect_bounds(layer, t, title);
     const int max_w = std::max(1, canvas_w);
     const int max_h = std::max(1, canvas_h);
     const int x = (int)std::floor(bounds.left());
@@ -1522,7 +1547,7 @@ static const TitleSourceData::CachedEffectLayer *ensure_cached_effect_layer(
     auto it = data->effect_layer_cache.find(cache_id);
     if (it == data->effect_layer_cache.end() || it->second.key != key) {
         const double t = std::max(0.0, title_time - layer.in_time);
-        const QRect surface_rect = clipped_effect_surface_rect(layer, t, canvas_w, canvas_h);
+        const QRect surface_rect = clipped_effect_surface_rect(layer, t, canvas_w, canvas_h, &title);
         if (!surface_rect.isValid() || surface_rect.isEmpty())
             return nullptr;
 
@@ -1543,7 +1568,8 @@ static const TitleSourceData::CachedEffectLayer *ensure_cached_effect_layer(
             base_layer.transitions.erase(
                 std::remove_if(base_layer.transitions.begin(), base_layer.transitions.end(),
                                [](const LayerTransition &transition) {
-                                   return transition.kind == LayerTransitionKind::General;
+                                   return transition.kind == LayerTransitionKind::General &&
+                                  !layer_transition_type_is_chart(transition.type);
                                }),
                 base_layer.transitions.end());
         }
@@ -1799,7 +1825,7 @@ static QTransform layer_world_transform_qt(const Title &title, const Layer &laye
 static double layer_shutter_travel_pixels(const Title &title, const Layer &layer,
                                           double start_time, double end_time)
 {
-    /* Development Version 209: measure motion after the complete 3D hierarchy
+    /* Measure motion after the complete 3D hierarchy
      * and active/assigned camera projection have been evaluated. Five temporal
      * probes catch curved spatial paths, perspective scale changes, rotations,
      * parent/grandparent motion and camera dolly/orbit movement without adding

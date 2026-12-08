@@ -78,7 +78,7 @@ int main(int argc, char **argv)
     ok &= require(manager_cpp, "return false;", "no publication for unchanged values");
     ok &= require(manager_cpp, "render_queue_.push_back(update)", "MPSC render handoff");
     ok &= require(manager_cpp, "render_queue_index_", "bounded latest-update coalescing");
-    ok &= require(manager_cpp, "render_queue_[queued->second] = update",
+    ok &= require(manager_cpp, "pending = std::move(next)",
                   "latest update replaces queued field value");
     ok &= require(manager_cpp, "state_allows_current_value",
                   "live and configured last-known state policy");
@@ -101,7 +101,7 @@ int main(int argc, char **argv)
                   "source schema serialization");
     ok &= require(title_data_cpp, "jt.contains(\"external_data_sources\")",
                   "backward-compatible optional source deserialization");
-    ok &= require(title_data_cpp, "register_title_sources", "restored schemas registered centrally");
+    ok &= require(title_data_cpp, "register_source(definition)", "restored schemas registered centrally");
 
     ok &= require(editor, "ExternalDataManager::instance().on_change",
                   "editor live update subscription");

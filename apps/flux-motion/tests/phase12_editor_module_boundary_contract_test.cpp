@@ -151,7 +151,7 @@ int main(int argc, char **argv)
                        "About font registration") &&
          ok;
     ok = require_token(window_session,
-                       "fxm_asset_path(\"icons/flux-motion-about.svg\")",
+                       "fxm_asset_path(\"icons/flux-motion-icon.svg\")",
                        "About artwork asset lookup") &&
          ok;
     ok = require_token(

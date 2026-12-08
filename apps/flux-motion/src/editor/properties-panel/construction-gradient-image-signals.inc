@@ -25,11 +25,11 @@
     spn_char_scale_y_->setValue(100.0);
     btn_text_color_ = new QPushButton(inner);
     btn_text_color_->setFixedHeight(24);
-    btn_kf_font_size_ = mk_kf_button("Toggle Size keyframe");
-    btn_kf_char_scale_x_ = mk_kf_button("Toggle H Scale keyframe");
-    btn_kf_char_scale_y_ = mk_kf_button("Toggle V Scale keyframe");
-    btn_kf_char_tracking_ = mk_kf_button("Toggle Tracking keyframe");
-    btn_kf_baseline_shift_ = mk_kf_button("Toggle Baseline keyframe");
+    btn_kf_font_size_ = mk_kf_button(fxm_tr("OBSTitles.ToggleSizeKeyframe2"));
+    btn_kf_char_scale_x_ = mk_kf_button(fxm_tr("OBSTitles.ToggleHScaleKeyframe"));
+    btn_kf_char_scale_y_ = mk_kf_button(fxm_tr("OBSTitles.ToggleVScaleKeyframe"));
+    btn_kf_char_tracking_ = mk_kf_button(fxm_tr("OBSTitles.ToggleTrackingKeyframe"));
+    btn_kf_baseline_shift_ = mk_kf_button(fxm_tr("OBSTitles.ToggleBaselineKeyframe"));
     btn_kf_text_color_ = mk_kf_button(fxm_tr("OBSTitles.ToggleTextColorKeyframe"));
 
     auto add_character_row = [&](const char *object_name, const QString &label,
@@ -65,16 +65,16 @@
     chk_italic_ = mk_type_icon_button("text-style-italic.svg", fxm_tr("OBSTitles.Italic"));
     btn_underline_ = mk_type_icon_button("text-style-underline.svg", "Underline");
     btn_strikethrough_ = mk_type_icon_button("text-style-strikethrough.svg", "Strikethrough");
-    btn_all_caps_ = mk_type_icon_button("text-style-allcaps.svg", "All Caps");
-    btn_small_caps_ = mk_type_icon_button("text-style-smallcaps.svg", "Small Caps");
+    btn_all_caps_ = mk_type_icon_button("text-style-allcaps.svg", fxm_tr("OBSTitles.AllCaps"));
+    btn_small_caps_ = mk_type_icon_button("text-style-smallcaps.svg", fxm_tr("OBSTitles.SmallCaps"));
     btn_superscript_ = mk_type_icon_button("text-style-superscript.svg", "Superscript");
     btn_subscript_ = mk_type_icon_button("text-style-subscript.svg", "Subscript");
     chk_font_kerning_ = mk_type_icon_button("text-style-kerning.svg", fxm_tr("OBSTitles.Kerning"));
     chk_font_kerning_->setToolTip(fxm_tr("OBSTitles.KerningTooltip"));
     btn_ligatures_ = mk_type_icon_button("text-style-ligatures.svg", "Ligatures");
-    btn_stylistic_alternates_ = mk_type_icon_button("text-style-alternates.svg", "Stylistic Alternates");
+    btn_stylistic_alternates_ = mk_type_icon_button("text-style-alternates.svg", fxm_tr("OBSTitles.StylisticAlternates"));
     btn_fractions_ = mk_type_icon_button("text-style-fractions.svg", "Fractions");
-    btn_opentype_features_ = mk_type_icon_button("text-style-opentype.svg", "OpenType Contextual Alternates");
+    btn_opentype_features_ = mk_type_icon_button("text-style-opentype.svg", fxm_tr("OBSTitles.OpenTypeContextualAlternates"));
 
     auto *style_host = new QWidget(text_box_);
     style_host->setStyleSheet(QStringLiteral("background:transparent;"));
@@ -92,19 +92,19 @@
     char_layout->addWidget(mk_inspector_divider(text_box_));
 
     auto *size_grid = new FxmPairGrid(text_box_);
-    add_icon_field(size_grid, "character-size.svg", "Font size", with_kf(spn_size_, btn_kf_font_size_));
+    add_icon_field(size_grid, "character-size.svg", fxm_tr("OBSTitles.FontSize2"), with_kf(spn_size_, btn_kf_font_size_));
     add_icon_field(size_grid, "character-leading.svg", fxm_tr("OBSTitles.LeadingTooltip"), spn_text_leading_);
-    add_icon_field(size_grid, "character-kerning.svg", "Kerning method", cmb_kerning_mode_);
+    add_icon_field(size_grid, "character-kerning.svg", fxm_tr("OBSTitles.KerningMethod"), cmb_kerning_mode_);
     add_icon_field(size_grid, "text-style-kerning.svg", fxm_tr("OBSTitles.ManualKerningTooltip"), spn_kerning_value_);
     add_icon_field(size_grid, "character-tracking.svg", fxm_tr("OBSTitles.TrackingTooltip"), with_kf(spn_char_tracking_, btn_kf_char_tracking_));
-    add_icon_field(size_grid, "character-word-spacing.svg", "Word spacing", spn_word_spacing_);
+    add_icon_field(size_grid, "character-word-spacing.svg", fxm_tr("OBSTitles.WordSpacing2"), spn_word_spacing_);
     char_layout->addWidget(size_grid);
     char_layout->addWidget(mk_inspector_divider(text_box_));
 
     auto *glyph_grid = new FxmPairGrid(text_box_);
-    add_icon_field(glyph_grid, "character-scale-horizontal.svg", "Horizontal scale", with_kf(spn_char_scale_x_, btn_kf_char_scale_x_));
-    add_icon_field(glyph_grid, "character-scale-vertical.svg", "Vertical scale", with_kf(spn_char_scale_y_, btn_kf_char_scale_y_));
-    add_icon_field(glyph_grid, "character-baseline.svg", "Baseline shift", with_kf(spn_baseline_shift_, btn_kf_baseline_shift_));
+    add_icon_field(glyph_grid, "character-scale-horizontal.svg", fxm_tr("OBSTitles.HorizontalScale2"), with_kf(spn_char_scale_x_, btn_kf_char_scale_x_));
+    add_icon_field(glyph_grid, "character-scale-vertical.svg", fxm_tr("OBSTitles.VerticalScale2"), with_kf(spn_char_scale_y_, btn_kf_char_scale_y_));
+    add_icon_field(glyph_grid, "character-baseline.svg", fxm_tr("OBSTitles.BaselineShift2"), with_kf(spn_baseline_shift_, btn_kf_baseline_shift_));
     char_layout->addWidget(glyph_grid);
     fxm_add_panel_section(vl, text_box_);
 
@@ -138,7 +138,7 @@
     style_form(chart_form);
     chart_layout->addLayout(chart_form);
     cmb_chart_type_ = mk_combo(
-        {fxm_tr("OBSTitles.ChartBar"), fxm_tr("OBSTitles.ChartLine"),
+        {fxm_tr("OBSTitles.ChartBar"), fxm_tr("OBSTitles.Line"),
          fxm_tr("OBSTitles.ChartArea"), fxm_tr("OBSTitles.ChartPie"),
          fxm_tr("OBSTitles.ChartDonut"), fxm_tr("OBSTitles.ChartScatter")},
         {(int)ChartType::Bar, (int)ChartType::Line, (int)ChartType::Area,
@@ -154,7 +154,7 @@
     {
         const struct { const char *icon; const char *name; } types[] = {
             {"chart-type-bar.svg", "OBSTitles.ChartBar"},
-            {"chart-type-line.svg", "OBSTitles.ChartLine"},
+            {"chart-type-line.svg", "OBSTitles.Line"},
             {"chart-type-area.svg", "OBSTitles.ChartArea"},
             {"chart-type-pie.svg", "OBSTitles.ChartPie"},
             {"chart-type-donut.svg", "OBSTitles.ChartDonut"},
@@ -166,10 +166,17 @@
     chart_form->addRow(seg_chart_type_);
     seg_chart_orientation_ = new FxmSegmentedControl(chart_box_);
     seg_chart_orientation_->addOption(fxm_tr("OBSTitles.ChartVertical"), nullptr,
-                                      QStringLiteral("Bars grow upwards."));
+                                      fxm_tr("OBSTitles.BarsGrowUpwards"));
     seg_chart_orientation_->addOption(fxm_tr("OBSTitles.ChartHorizontal"), nullptr,
-                                      QStringLiteral("Bars grow to the right."));
+                                      fxm_tr("OBSTitles.BarsGrowToTheRight"));
     add_form_row(chart_form, fxm_tr("OBSTitles.ChartOrientation"), seg_chart_orientation_);
+    cmb_chart_arrange_ = mk_combo(
+        {fxm_tr("OBSTitles.AsEntered"), fxm_tr("OBSTitles.LargestToSmallest"),
+         fxm_tr("OBSTitles.SmallestToLargest")},
+        {(int)ChartArrange::None, (int)ChartArrange::Descending,
+         (int)ChartArrange::Ascending});
+    cmb_chart_arrange_->setToolTip(fxm_tr("OBSTitles.OrdersBarsPointsAndSlicesByValue"));
+    add_form_row(chart_form, fxm_tr("OBSTitles.AutoArrange"), cmb_chart_arrange_);
     auto *chart_styles = new QWidget(chart_box_);
     auto *chart_styles_layout = new QHBoxLayout(chart_styles);
     chart_styles_layout->setContentsMargins(0, 0, 0, 0);
@@ -181,7 +188,7 @@
     for (const auto &look : looks) {
         auto *button = fxm_make_tool_button(
             nullptr, QString::fromLatin1(look.second),
-            QStringLiteral("Apply the %1 look.").arg(QString::fromLatin1(look.second)),
+            fxm_tr("OBSTitles.ApplyTheLook").arg(QString::fromLatin1(look.second)),
             chart_styles);
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         button->setMinimumWidth(0);
@@ -195,7 +202,7 @@
             load_values();
         });
     }
-    add_form_row(chart_form, QStringLiteral("Style"), chart_styles);
+    add_form_row(chart_form, fxm_tr("OBSTitles.Style"), chart_styles);
     connect(seg_chart_type_, &FxmSegmentedControl::selected, this,
             [this](int index) { cmb_chart_type_->setCurrentIndex(index); });
     connect(seg_chart_orientation_, &FxmSegmentedControl::selected, this,
@@ -204,8 +211,8 @@
     tbl_chart_series_ = new QTableWidget(0, 7, chart_box_);
     tbl_chart_series_->setHorizontalHeaderLabels({
         fxm_tr("OBSTitles.ChartVisible"), fxm_tr("OBSTitles.ChartSeriesName"),
-        fxm_tr("OBSTitles.ChartValueField"), fxm_tr("OBSTitles.ChartColor"),
-        fxm_tr("OBSTitles.ChartFill"), fxm_tr("OBSTitles.ChartOutline"),
+        fxm_tr("OBSTitles.ChartValueField"), fxm_tr("OBSTitles.Color"),
+        fxm_tr("OBSTitles.Fill"), fxm_tr("OBSTitles.Outline"),
         fxm_tr("OBSTitles.ChartLineWidth")});
     tbl_chart_series_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     tbl_chart_series_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
@@ -281,7 +288,7 @@
     add_form_row(chart_data_form, fxm_tr("OBSTitles.ChartCategoryField"), cmb_chart_category_);
     add_form_row(chart_data_form, fxm_tr("OBSTitles.ChartSeriesField"), cmb_chart_series_field_);
     add_form_row(chart_data_form, fxm_tr("OBSTitles.ChartSecondaryField"), cmb_chart_secondary_field_);
-    add_form_row(chart_data_form, fxm_tr("OBSTitles.ChartMetadataField"), cmb_chart_metadata_field_);
+    add_form_row(chart_data_form, fxm_tr("OBSTitles.ChartMetadata"), cmb_chart_metadata_field_);
     add_form_row(chart_data_form, fxm_tr("OBSTitles.ChartColorField"), cmb_chart_color_field_);
     spn_chart_start_row_ = new QSpinBox(chart_data_box_);
     spn_chart_maximum_rows_ = new QSpinBox(chart_data_box_);
@@ -298,9 +305,9 @@
 
     tbl_chart_values_ = new QTableWidget(0, 7, chart_data_box_);
     tbl_chart_values_->setHorizontalHeaderLabels({
-        fxm_tr("OBSTitles.ChartExpose"), fxm_tr("OBSTitles.ChartCategory"),
+        fxm_tr("OBSTitles.ChartExpose"), fxm_tr("OBSTitles.Category"),
         fxm_tr("OBSTitles.ChartSeries"), fxm_tr("OBSTitles.ChartValue"),
-        fxm_tr("OBSTitles.ChartSecondary"), fxm_tr("OBSTitles.ChartColor"),
+        fxm_tr("OBSTitles.ChartSecondary"), fxm_tr("OBSTitles.Color"),
         fxm_tr("OBSTitles.ChartMetadata")});
     tbl_chart_values_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     tbl_chart_values_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
@@ -309,7 +316,10 @@
     tbl_chart_values_->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
     tbl_chart_values_->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
     tbl_chart_values_->horizontalHeader()->setSectionResizeMode(6, QHeaderView::Stretch);
-    tbl_chart_values_->verticalHeader()->setVisible(false);
+    /* The row number is what the live-cue columns refer to: "[3] Value". */
+    tbl_chart_values_->verticalHeader()->setVisible(true);
+    tbl_chart_values_->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    tbl_chart_values_->verticalHeader()->setDefaultAlignment(Qt::AlignCenter);
     tbl_chart_values_->setMinimumHeight(100);
     tbl_chart_values_->setMaximumHeight(240);
     row_chart_values_ = new QWidget(chart_data_box_);
@@ -317,8 +327,8 @@
     values_layout->setContentsMargins(0, 0, 0, 0);
     values_layout->setSpacing(5);
     btn_chart_edit_data_ = fxm_make_tool_button(
-        "chart-data-paste.svg", QStringLiteral("Edit / paste data…"),
-        QStringLiteral("Edit all values as text, or paste them from a spreadsheet."),
+        "chart-data-paste.svg", fxm_tr("OBSTitles.EditPasteData"),
+        fxm_tr("OBSTitles.EditAllValuesAsTextOrPaste"),
         row_chart_values_);
     fxm_style_primary_button(btn_chart_edit_data_);
     values_layout->addWidget(btn_chart_edit_data_);
@@ -404,20 +414,31 @@
     add_form_row(chart_labels_form, fxm_tr("OBSTitles.ChartDecimalPlaces"), spn_chart_precision_);
     add_form_row(chart_labels_form, fxm_tr("OBSTitles.ChartFont"), edt_chart_font_family_);
     add_form_row(chart_labels_form, fxm_tr("OBSTitles.ChartFontSize"), spn_chart_font_size_);
-    add_form_row(chart_labels_form, fxm_tr("OBSTitles.ChartTextColor"), btn_chart_label_color_);
+    add_form_row(chart_labels_form, fxm_tr("OBSTitles.TextColor"), btn_chart_label_color_);
     fxm_add_panel_section(vl, chart_labels_box_, fxm_tr("OBSTitles.ChartLabelsLegend"));
 
     chart_appearance_box_ = new QGroupBox(fxm_tr("OBSTitles.ChartAppearance"), inner);
     prepare_chart_section(chart_appearance_box_, QStringLiteral("appearance"), false);
     auto *chart_appearance_layout = make_section_layout(chart_appearance_box_);
     chk_chart_background_ = new FxmSwitch(fxm_tr("OBSTitles.ChartBackground"), chart_appearance_box_);
-    chk_chart_fill_ = new FxmSwitch(fxm_tr("OBSTitles.ChartFill"), chart_appearance_box_);
-    chk_chart_outline_ = new FxmSwitch(fxm_tr("OBSTitles.ChartOutline"), chart_appearance_box_);
-    chk_chart_smooth_ = new FxmSwitch(QStringLiteral("Smooth lines"), chart_appearance_box_);
+    chk_chart_fill_ = new FxmSwitch(fxm_tr("OBSTitles.Fill"), chart_appearance_box_);
+    chk_chart_outline_ = new FxmSwitch(fxm_tr("OBSTitles.Outline"), chart_appearance_box_);
+    chk_chart_smooth_ = new FxmSwitch(fxm_tr("OBSTitles.SmoothLines"), chart_appearance_box_);
     chart_appearance_layout->addWidget(chk_chart_background_);
     chart_appearance_layout->addWidget(chk_chart_fill_);
     chart_appearance_layout->addWidget(chk_chart_outline_);
     chart_appearance_layout->addWidget(chk_chart_smooth_);
+    chk_chart_pie_bevel_whole_ = new FxmSwitch(
+        fxm_tr("OBSTitles.BevelWholePie"), chart_appearance_box_);
+    chk_chart_pie_bevel_whole_->setToolTip(QStringLiteral(
+        "3D pies: off bevels every slice on its own, on bevels only the outer edge of the whole pie."));
+    chart_appearance_layout->addWidget(chk_chart_pie_bevel_whole_);
+    connect(chk_chart_pie_bevel_whole_, &QCheckBox::toggled, this, [this](bool value) {
+        if (!layer_ || loading_values_ || layer_->type != LayerType::Chart)
+            return;
+        layer_->chart_pie_bevel_whole = value;
+        emit property_changed(true);
+    });
     connect(chk_chart_smooth_, &QCheckBox::toggled, this, [this](bool value) {
         if (!layer_ || loading_values_ || layer_->type != LayerType::Chart)
             return;
@@ -452,7 +473,7 @@
     add_form_row(chart_appearance_form, fxm_tr("OBSTitles.ChartBarWidth"), row_chart_bar_width_);
     add_form_row(chart_appearance_form, fxm_tr("OBSTitles.ChartBarSpacing"), row_chart_bar_spacing_);
     add_form_row(chart_appearance_form, fxm_tr("OBSTitles.ChartCornerRadius"), row_chart_corner_radius_);
-    add_form_row(chart_appearance_form, fxm_tr("OBSTitles.ChartBackgroundColor"), btn_chart_background_color_);
+    add_form_row(chart_appearance_form, fxm_tr("OBSTitles.BackgroundColor"), btn_chart_background_color_);
     add_form_row(chart_appearance_form, fxm_tr("OBSTitles.ChartFillStyle"), cmb_chart_fill_style_);
     add_form_row(chart_appearance_form, fxm_tr("OBSTitles.Gradient"), btn_chart_gradient_);
     add_form_row(chart_appearance_form, fxm_tr("OBSTitles.ChartPadding"), spn_chart_padding_);
@@ -484,6 +505,24 @@
     btn_kf_chart_value_transition_ = mk_kf_button(fxm_tr("OBSTitles.ChartValueTransitionKeyframe"));
     btn_kf_chart_label_opacity_ = mk_kf_button(fxm_tr("OBSTitles.ChartLabelOpacityKeyframe"));
     btn_kf_chart_element_opacity_ = mk_kf_button(fxm_tr("OBSTitles.ChartElementOpacityKeyframe"));
+    cmb_chart_intro_style_ = mk_combo(
+        {QStringLiteral("None"), fxm_tr("OBSTitles.GrowSweep"),
+         QStringLiteral("Staggered"), QStringLiteral("Fade"),
+         QStringLiteral("Bounce"), QStringLiteral("Spin")},
+        {(int)ChartAnimationStyle::None, (int)ChartAnimationStyle::Grow,
+         (int)ChartAnimationStyle::Stagger, (int)ChartAnimationStyle::Fade,
+         (int)ChartAnimationStyle::Bounce, (int)ChartAnimationStyle::Spin});
+    cmb_chart_intro_style_->setToolTip(fxm_tr("OBSTitles.BuiltInIntroBarsRiseLinesDraw"));
+    spn_chart_intro_duration_ = mk_dspin(0.05, 60.0, 0.1);
+    spn_chart_intro_duration_->setSuffix(" s");
+    spn_chart_intro_delay_ = mk_dspin(0.0, 600.0, 0.1);
+    spn_chart_intro_delay_->setSuffix(" s");
+    spn_chart_intro_stagger_ = mk_dspin(0.0, 100.0, 5.0);
+    spn_chart_intro_stagger_->setSuffix(" %");
+    add_form_row(chart_animation_form, fxm_tr("OBSTitles.IntroStyle"), cmb_chart_intro_style_);
+    add_form_row(chart_animation_form, fxm_tr("OBSTitles.IntroDuration"), spn_chart_intro_duration_);
+    add_form_row(chart_animation_form, fxm_tr("OBSTitles.IntroDelay"), spn_chart_intro_delay_);
+    add_form_row(chart_animation_form, fxm_tr("OBSTitles.ElementStagger"), spn_chart_intro_stagger_);
     add_form_row(chart_animation_form, fxm_tr("OBSTitles.ChartAnimationProgress"), with_kf(spn_chart_animation_, btn_kf_chart_animation_));
     add_form_row(chart_animation_form, fxm_tr("OBSTitles.ChartRevealProgress"), with_kf(spn_chart_reveal_, btn_kf_chart_reveal_));
     add_form_row(chart_animation_form, fxm_tr("OBSTitles.ChartValueTransition"), with_kf(spn_chart_value_transition_, btn_kf_chart_value_transition_));
@@ -493,7 +532,7 @@
     fxm_add_panel_section(vl, chart_animation_box_, fxm_tr("OBSTitles.ChartAnimation"));
 
     /* ── Paragraph ── */
-    paragraph_box_ = new QGroupBox("Paragraph", inner);
+    paragraph_box_ = new QGroupBox(fxm_tr("OBSTitles.Paragraph"), inner);
     paragraph_box_->setStyleSheet(QStringLiteral(
         "QGroupBox{color:%1;background:%2;border:none;margin:0;padding:0;font-size:11px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
@@ -550,8 +589,8 @@
     btn_kf_paragraph_indent_first_line_ = mk_kf_button(fxm_tr("OBSTitles.ToggleParagraphIndentFirstLineKeyframe"));
     spn_paragraph_space_before_ = mk_paragraph_spin();
     spn_paragraph_space_after_ = mk_paragraph_spin();
-    btn_kf_paragraph_space_before_ = mk_kf_button("Toggle Space Before Paragraph keyframe");
-    btn_kf_paragraph_space_after_ = mk_kf_button("Toggle Space After Paragraph keyframe");
+    btn_kf_paragraph_space_before_ = mk_kf_button(fxm_tr("OBSTitles.ToggleSpaceBeforeParagraphKeyframe"));
+    btn_kf_paragraph_space_after_ = mk_kf_button(fxm_tr("OBSTitles.ToggleSpaceAfterParagraphKeyframe"));
 
     auto *indent_grid = new FxmPairGrid(paragraph_box_);
     add_icon_field(indent_grid, "paragraph-indent-left.svg", fxm_tr("OBSTitles.ParagraphIndentLeft"), with_kf(spn_paragraph_indent_left_, btn_kf_paragraph_indent_left_));
@@ -570,7 +609,7 @@
     fxm_add_panel_section(vl, paragraph_box_);
 
     /* ── Dynamic Text ── */
-    dynamic_text_box_ = new QGroupBox("Text Flow", inner);
+    dynamic_text_box_ = new QGroupBox(fxm_tr("OBSTitles.TextFlow"), inner);
     dynamic_text_box_->setStyleSheet(QStringLiteral(
         "QGroupBox{color:%1;background:%2;border:none;margin:0;padding:0;font-size:11px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
@@ -612,16 +651,16 @@
     chk_exposed_single_value_->setToolTip(fxm_tr("OBSTitles.ExposedSingleValueTooltip"));
     style_checkbox(chk_exposed_single_value_);
     chk_expose_fill_ = new FxmSwitch(QString(), inner);
-    chk_expose_fill_->setToolTip(QStringLiteral("Expose this layer's Fill color as a live cue dock control."));
+    chk_expose_fill_->setToolTip(fxm_tr("OBSTitles.ExposeThisLayerSFillColorAsTooltip"));
     style_checkbox(chk_expose_fill_);
     chk_exposed_fill_single_value_ = new FxmSwitch(QString(), inner);
-    chk_exposed_fill_single_value_->setToolTip(QStringLiteral("Use one Fill value for all live cue rows."));
+    chk_exposed_fill_single_value_->setToolTip(fxm_tr("OBSTitles.UseOneFillValueForAllLiveTooltip"));
     style_checkbox(chk_exposed_fill_single_value_);
     chk_expose_stroke_ = new FxmSwitch(QString(), inner);
-    chk_expose_stroke_->setToolTip(QStringLiteral("Expose this layer's Stroke color as a live cue dock control."));
+    chk_expose_stroke_->setToolTip(fxm_tr("OBSTitles.ExposeThisLayerSStrokeColorAsTooltip"));
     style_checkbox(chk_expose_stroke_);
     chk_exposed_stroke_single_value_ = new FxmSwitch(QString(), inner);
-    chk_exposed_stroke_single_value_->setToolTip(QStringLiteral("Use one Stroke value for all live cue rows."));
+    chk_exposed_stroke_single_value_->setToolTip(fxm_tr("OBSTitles.UseOneStrokeValueForAllLiveTooltip"));
     style_checkbox(chk_exposed_stroke_single_value_);
     chk_ignore_persistence_ = new FxmSwitch(fxm_tr("OBSTitles.IgnorePersistence"), inner);
     chk_ignore_persistence_->setToolTip(fxm_tr("OBSTitles.IgnorePersistenceTooltip"));
@@ -668,7 +707,7 @@
     cmb_ticker_style_->setFixedHeight(24);
     cmb_ticker_style_->setStyleSheet(control_style);
     spn_ticker_speed_ = mk_dspin(1.0, 5000.0, 1.0);
-    spn_ticker_speed_->setSuffix(" px/s");
+    spn_ticker_speed_->setSuffix(fxm_tr("OBSTitles.PxS"));
     spn_ticker_line_hold_ = new TimecodeSpinBox(inner);
     spn_ticker_line_hold_->setRange(0.1, 60.0);
     spn_ticker_line_hold_->setFixedHeight(24);
@@ -676,7 +715,7 @@
     cmb_ticker_direction_ = new QComboBox(inner);
     cmb_ticker_direction_->setFixedHeight(24);
     cmb_ticker_direction_->setStyleSheet(control_style);
-    add_form_row(dynamic_form, "Text Style", cmb_text_style_);
+    add_form_row(dynamic_form, fxm_tr("OBSTitles.TextStyle"), cmb_text_style_);
     add_form_row(dynamic_form, fxm_tr("OBSTitles.OverflowLabel"), cmb_text_overflow_);
     add_form_row(dynamic_form, fxm_tr("OBSTitles.MinFitScaleLabel"), spn_text_fit_min_scale_);
     add_form_row(dynamic_form, "", lbl_text_fit_scale_);
@@ -688,8 +727,89 @@
     add_form_row(dynamic_form, fxm_tr("OBSTitles.DirectionLabel"), cmb_ticker_direction_);
     fxm_add_panel_section(vl, dynamic_text_box_);
 
+    /* ── Text on Path ── */
+    text_path_box_ = new QGroupBox(fxm_tr("OBSTitles.TextOnPath"), inner);
+    text_path_box_->setStyleSheet(QStringLiteral(
+        "QGroupBox{color:%1;background:%2;border:none;margin:0;padding:0;font-size:11px;}"
+        "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
+        "QLabel{color:%3;font-size:11px;background:transparent;}")
+        .arg(panel_text_name, section_bg_name, subtle_text_name));
+    auto *text_path_layout = new QVBoxLayout(text_path_box_);
+    text_path_layout->setContentsMargins(10, 8, 10, 10);
+    text_path_layout->setSpacing(6);
+    lbl_text_path_name_ = new QLabel(text_path_box_);
+    lbl_text_path_name_->setWordWrap(true);
+    btn_text_path_add_ = new QPushButton(fxm_tr("OBSTitles.AddToPath"), text_path_box_);
+    btn_text_path_add_->setToolTip(QStringLiteral(
+        "Pick a Path layer on the canvas, in Layers or in the Timeline and "
+        "lay this text along it. Press Esc to cancel."));
+    style_push_button(btn_text_path_add_);
+    btn_text_path_remove_ = new QPushButton(fxm_tr("OBSTitles.RemoveFromPath"), text_path_box_);
+    btn_text_path_remove_->setToolTip(fxm_tr("OBSTitles.DetachThisTextFromItsPathAnd"));
+    style_push_button(btn_text_path_remove_);
+    text_path_layout->addWidget(lbl_text_path_name_);
+    text_path_layout->addWidget(btn_text_path_add_);
+    text_path_layout->addWidget(btn_text_path_remove_);
+
+    text_path_settings_ = new QWidget(text_path_box_);
+    auto *text_path_form = new QFormLayout(text_path_settings_);
+    style_form(text_path_form);
+    text_path_form->setContentsMargins(0, 0, 0, 0);
+    text_path_form->setHorizontalSpacing(5);
+    text_path_form->setVerticalSpacing(6);
+    spn_text_path_offset_ = mk_dspin(-100.0, 100.0, 1.0);
+    spn_text_path_offset_->setSuffix(" %");
+    spn_text_path_offset_->setToolTip(fxm_tr("OBSTitles.MoveTheStartOfTheTextAlong"));
+    spn_text_path_first_ = mk_dspin(-100000.0, 100000.0, 1.0);
+    spn_text_path_first_->setSuffix(" px");
+    spn_text_path_first_->setToolTip(fxm_tr("OBSTitles.DistanceLeftEmptyAtTheStartOfTooltip"));
+    spn_text_path_last_ = mk_dspin(-100000.0, 100000.0, 1.0);
+    spn_text_path_last_->setSuffix(" px");
+    spn_text_path_last_->setToolTip(fxm_tr("OBSTitles.DistanceLeftEmptyAtTheEndOfTooltip"));
+    spn_text_path_baseline_ = mk_dspin(-100000.0, 100000.0, 1.0);
+    spn_text_path_baseline_->setSuffix(" px");
+    spn_text_path_baseline_->setToolTip(fxm_tr("OBSTitles.MoveTheTextAwayFromOrIntoTooltip"));
+    spn_text_path_spacing_ = mk_dspin(-1000.0, 1000.0, 0.5);
+    spn_text_path_spacing_->setSuffix(" px");
+    spn_text_path_spacing_->setToolTip(fxm_tr("OBSTitles.ExtraDistanceBetweenCharactersAlongThePathTooltip"));
+    cmb_text_path_effect_ = new QComboBox(text_path_box_);
+    cmb_text_path_effect_->addItem(fxm_tr("OBSTitles.Rainbow"), 0);
+    cmb_text_path_effect_->addItem(fxm_tr("OBSTitles.Skew"), 1);
+    cmb_text_path_effect_->addItem(fxm_tr("OBSTitles.StairStep"), 2);
+    cmb_text_path_effect_->addItem(fxm_tr("OBSTitles.Ribbon"), 3);
+    cmb_text_path_effect_->setToolTip(fxm_tr("OBSTitles.StairStepKeepsThemUprightAndSteps"));
+    cmb_text_path_effect_->setFixedHeight(24);
+    cmb_text_path_effect_->setStyleSheet(control_style);
+    chk_text_path_reverse_ = new FxmSwitch(fxm_tr("OBSTitles.ReversePathDirection"), text_path_box_);
+    style_checkbox(chk_text_path_reverse_);
+    chk_text_path_below_ = new FxmSwitch(fxm_tr("OBSTitles.FlipToOtherSide"), text_path_box_);
+    chk_text_path_below_->setToolTip(fxm_tr("OBSTitles.HangTheTextBelowThePathInsteadTooltip"));
+    style_checkbox(chk_text_path_below_);
+    chk_text_path_loop_ = new FxmSwitch(fxm_tr("OBSTitles.LoopOnClosedPath"), text_path_box_);
+    chk_text_path_loop_->setToolTip(fxm_tr("OBSTitles.LetTextThatRunsPastTheEndTooltip"));
+    style_checkbox(chk_text_path_loop_);
+    chk_text_path_force_ = new FxmSwitch(fxm_tr("OBSTitles.FitTextToPath"), text_path_box_);
+    chk_text_path_force_->setToolTip(fxm_tr("OBSTitles.SpreadTheCharactersSoTheTextFillsTooltip"));
+    style_checkbox(chk_text_path_force_);
+    add_form_row(text_path_form, fxm_tr("OBSTitles.Effect"), cmb_text_path_effect_);
+    add_form_row(text_path_form, fxm_tr("OBSTitles.StartOffset"), spn_text_path_offset_);
+    add_form_row(text_path_form, fxm_tr("OBSTitles.FirstMargin"), spn_text_path_first_);
+    add_form_row(text_path_form, fxm_tr("OBSTitles.LastMargin"), spn_text_path_last_);
+    add_form_row(text_path_form, fxm_tr("OBSTitles.BaselineOffset"), spn_text_path_baseline_);
+    add_form_row(text_path_form, fxm_tr("OBSTitles.GlyphSpacing"), spn_text_path_spacing_);
+    add_form_row(text_path_form, QString(), chk_text_path_reverse_);
+    add_form_row(text_path_form, QString(), chk_text_path_below_);
+    add_form_row(text_path_form, QString(), chk_text_path_loop_);
+    add_form_row(text_path_form, QString(), chk_text_path_force_);
+    lbl_text_path_hint_ = new QLabel(fxm_tr("OBSTitles.AlignmentAlongThePathFollowsTheParagraph"),
+        text_path_box_);
+    lbl_text_path_hint_->setWordWrap(true);
+    text_path_layout->addWidget(text_path_settings_);
+    text_path_layout->addWidget(lbl_text_path_hint_);
+    fxm_add_panel_section(vl, text_path_box_);
+
     /* ── Auto Styling ── */
-    auto_style_box_ = new QGroupBox("Auto Styling Rules", inner);
+    auto_style_box_ = new QGroupBox(fxm_tr("OBSTitles.AutoStylingRules"), inner);
     auto_style_box_->setStyleSheet(QStringLiteral(
         "QGroupBox{color:%1;background:%2;border:none;margin:0;padding:0;font-size:11px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
@@ -698,51 +818,51 @@
     auto *auto_layout = new QVBoxLayout(auto_style_box_);
     auto_layout->setContentsMargins(10, 8, 10, 10);
     auto_layout->setSpacing(6);
-    chk_auto_style_enabled_ = new FxmSwitch("Enable automatic text styling", auto_style_box_);
-    chk_auto_style_enabled_->setToolTip("When enabled, the selected text layer is styled by the rule engine before rendering. The original text stays editable; rules only produce final style runs.");
+    chk_auto_style_enabled_ = new FxmSwitch(fxm_tr("OBSTitles.EnableAutomaticTextStyling"), auto_style_box_);
+    chk_auto_style_enabled_->setToolTip(fxm_tr("OBSTitles.WhenEnabledTheSelectedTextLayerIsTooltip"));
     style_checkbox(chk_auto_style_enabled_);
     auto_layout->addWidget(chk_auto_style_enabled_);
 
     auto *auto_help = fxm_make_inspector_hint(
         "Styles names, labels, dates and other patterns by itself. Format part of the text, "
         "then let Flux Motion learn it.", auto_style_box_);
-    auto_help->setToolTip("Auto Styling also applies to Live Text Cue values. Each rule's Formatting priority chooses whether its preset or existing manual formatting wins on matched text.");
+    auto_help->setToolTip(fxm_tr("OBSTitles.AutoStylingAlsoAppliesToLiveTextTooltip"));
     auto_layout->addWidget(auto_help);
 
-    btn_auto_learn_formatting_ = new QPushButton("Learn from formatted example…", auto_style_box_);
-    btn_auto_learn_formatting_->setToolTip("Format part of the current text, then click here. Reusable rules are created from the visible structure, including spaces and line or paragraph breaks.");
+    btn_auto_learn_formatting_ = new QPushButton(fxm_tr("OBSTitles.LearnFromFormattedExample"), auto_style_box_);
+    btn_auto_learn_formatting_->setToolTip(fxm_tr("OBSTitles.FormatPartOfTheCurrentTextThenTooltip"));
     fxm_style_primary_button(btn_auto_learn_formatting_);
     auto_layout->addWidget(btn_auto_learn_formatting_);
 
     /* ── Rule list ── */
-    auto *rules_section = new FxmSubsection("Rules", "autostyle.rules", auto_style_box_);
-    btn_auto_panel_add_ = fxm_make_tool_button("add.svg", "Add",
-        "Add a rule and open it in the Rule Editor.", rules_section);
+    auto *rules_section = new FxmSubsection(fxm_tr("OBSTitles.Rules"), "autostyle.rules", auto_style_box_);
+    btn_auto_panel_add_ = fxm_make_tool_button("add.svg", fxm_tr("OBSTitles.Add"),
+        fxm_tr("OBSTitles.AddARuleAndOpenItIn"), rules_section);
     rules_section->addHeaderWidget(btn_auto_panel_add_);
     auto *rule_set_button = fxm_make_tool_button("dots.svg", QString(),
-        "Load, save or clear the rule set", rules_section);
+        fxm_tr("OBSTitles.LoadSaveOrClearTheRuleSet"), rules_section);
     rule_set_button->setPopupMode(QToolButton::InstantPopup);
     auto *rule_set_menu = new QMenu(rule_set_button);
     rule_set_menu->setToolTipsVisible(true);
-    act_auto_rules_load_ = rule_set_menu->addAction(fxm_icon("folder-open.svg"), "Load rule set…");
-    act_auto_rules_save_ = rule_set_menu->addAction(fxm_icon("save.svg"), "Save rule set");
-    act_auto_rules_save_as_ = rule_set_menu->addAction("Save rule set as…");
+    act_auto_rules_load_ = rule_set_menu->addAction(fxm_icon("folder-open.svg"), fxm_tr("OBSTitles.LoadRuleSet"));
+    act_auto_rules_save_ = rule_set_menu->addAction(fxm_icon("save.svg"), fxm_tr("OBSTitles.SaveRuleSet"));
+    act_auto_rules_save_as_ = rule_set_menu->addAction(fxm_tr("OBSTitles.SaveRuleSetAs"));
     rule_set_menu->addSeparator();
-    act_auto_rules_clear_ = rule_set_menu->addAction(fxm_icon("delete.svg"), "Clear All Rules…");
-    act_auto_rules_load_->setToolTip("Load or import an Auto Styling rule set file. You can replace the current rules or append the loaded rules.");
-    act_auto_rules_save_->setToolTip("Save the current complete rule set to its last file.");
-    act_auto_rules_save_as_->setToolTip("Save the current base style and all rules as a reusable .gsp-auto-style.json file.");
-    act_auto_rules_clear_->setToolTip("Remove every Auto Styling rule after confirmation.");
+    act_auto_rules_clear_ = rule_set_menu->addAction(fxm_icon("delete.svg"), fxm_tr("OBSTitles.ClearAllRules"));
+    act_auto_rules_load_->setToolTip(fxm_tr("OBSTitles.LoadOrImportAnAutoStylingRuleTooltip"));
+    act_auto_rules_save_->setToolTip(fxm_tr("OBSTitles.SaveTheCurrentCompleteRuleSetToTooltip"));
+    act_auto_rules_save_as_->setToolTip(fxm_tr("OBSTitles.SaveTheCurrentBaseStyleAndAllTooltip"));
+    act_auto_rules_clear_->setToolTip(fxm_tr("OBSTitles.RemoveEveryAutoStylingRuleAfterConfirmationTooltip"));
     rule_set_button->setMenu(rule_set_menu);
     rules_section->addHeaderWidget(rule_set_button);
 
     lbl_auto_rules_panel_empty_ = fxm_make_inspector_hint(
-        "No rules yet. Learn one from a formatted example, add one by hand, or load a rule set.",
+        fxm_tr("OBSTitles.NoRulesYetLearnOneFromA"),
         rules_section);
     rules_section->body()->addWidget(lbl_auto_rules_panel_empty_);
     lst_auto_style_rules_ = new QListWidget(rules_section);
     fxm_style_inspector_list(lst_auto_style_rules_);
-    lst_auto_style_rules_->setToolTip("Tick to switch a rule on or off. Double-click to edit it. Rules are evaluated from top to bottom.");
+    lst_auto_style_rules_->setToolTip(fxm_tr("OBSTitles.TickToSwitchARuleOnOrTooltip"));
     rules_section->body()->addWidget(lst_auto_style_rules_);
 
     auto_rules_panel_actions_ = new QWidget(rules_section);
@@ -750,13 +870,13 @@
     panel_actions->setContentsMargins(0, 0, 0, 0);
     panel_actions->setSpacing(3);
     btn_auto_panel_duplicate_ = fxm_make_tool_button("duplicate.svg", QString(),
-        "Duplicate rule", auto_rules_panel_actions_);
+        fxm_tr("OBSTitles.DuplicateRule"), auto_rules_panel_actions_);
     btn_auto_panel_up_ = fxm_make_tool_button("move-up.svg", QString(),
-        "Move rule earlier", auto_rules_panel_actions_);
+        fxm_tr("OBSTitles.MoveRuleEarlier"), auto_rules_panel_actions_);
     btn_auto_panel_down_ = fxm_make_tool_button("move-down.svg", QString(),
-        "Move rule later", auto_rules_panel_actions_);
+        fxm_tr("OBSTitles.MoveRuleLater"), auto_rules_panel_actions_);
     btn_auto_panel_delete_ = fxm_make_tool_button("delete.svg", QString(),
-        "Delete rule", auto_rules_panel_actions_);
+        fxm_tr("OBSTitles.DeleteRule"), auto_rules_panel_actions_);
     panel_actions->addWidget(btn_auto_panel_duplicate_);
     panel_actions->addWidget(btn_auto_panel_up_);
     panel_actions->addWidget(btn_auto_panel_down_);
@@ -765,16 +885,16 @@
     rules_section->body()->addWidget(auto_rules_panel_actions_);
     auto_layout->addWidget(rules_section);
 
-    btn_auto_rules_edit_ = new QPushButton("Open Rule Editor…", auto_style_box_);
+    btn_auto_rules_edit_ = new QPushButton(fxm_tr("OBSTitles.OpenRuleEditor"), auto_style_box_);
     btn_auto_rules_edit_->setIcon(fxm_icon("edit.svg"));
-    btn_auto_rules_edit_->setToolTip("Open the Auto Styling Rule Editor with demo text, the complete rule list and all settings.");
+    btn_auto_rules_edit_->setToolTip(fxm_tr("OBSTitles.OpenTheAutoStylingRuleEditorWithTooltip"));
     style_push_button(btn_auto_rules_edit_);
     auto_layout->addWidget(btn_auto_rules_edit_);
-    lbl_auto_rules_status_ = fxm_make_inspector_hint("Rule set: Not saved", auto_style_box_);
+    lbl_auto_rules_status_ = fxm_make_inspector_hint(fxm_tr("OBSTitles.RuleSetNotSaved"), auto_style_box_);
     auto_layout->addWidget(lbl_auto_rules_status_);
 
     auto_rules_dialog_ = new QDialog(this);
-    auto_rules_dialog_->setWindowTitle("Auto Styling Rule Editor");
+    auto_rules_dialog_->setWindowTitle(fxm_tr("OBSTitles.AutoStylingRuleEditor"));
     auto_rules_dialog_->setModal(true);
     auto_rules_dialog_->resize(1040, 760);
     auto_rules_dialog_->setStyleSheet(themed_dialog_style + QStringLiteral(
@@ -837,11 +957,11 @@
         label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         form->addRow(label, field);
     };
-    auto dialog_combo = [&](std::initializer_list<std::pair<const char *, const char *>> items,
+    auto dialog_combo = [&](std::initializer_list<std::pair<QString, const char *>> items,
                             const QString &tip) {
         auto *combo = new QComboBox(auto_rules_dialog_);
         for (const auto &item : items)
-            combo->addItem(QString::fromLatin1(item.first), QString::fromLatin1(item.second));
+            combo->addItem(item.first, QString::fromLatin1(item.second));
         dialog_field(combo);
         combo->setToolTip(tip);
         return combo;
@@ -867,11 +987,11 @@
     dialog_layout->setSpacing(10);
 
     auto *header_row = new QHBoxLayout();
-    header_row->addWidget(dialog_label("Auto Styling Rules", "FxmAutoStyleTitle",
+    header_row->addWidget(dialog_label(fxm_tr("OBSTitles.AutoStylingRules"), "FxmAutoStyleTitle",
                                        auto_rules_dialog_), 1);
     chk_auto_rules_dialog_enabled_ = dialog_switch(
-        "Enable automatic text styling",
-        "Apply this rule set to the selected text layer.", false);
+        fxm_tr("OBSTitles.EnableAutomaticTextStyling2"),
+        fxm_tr("OBSTitles.ApplyThisRuleSetToTheSelected"), false);
     header_row->addWidget(chk_auto_rules_dialog_enabled_);
     dialog_layout->addLayout(header_row);
 
@@ -882,21 +1002,21 @@
     preview_layout->setContentsMargins(10, 8, 10, 8);
     preview_layout->setHorizontalSpacing(10);
     preview_layout->setVerticalSpacing(6);
-    preview_layout->addWidget(dialog_label("Demo / Test", "FxmAutoStyleHeading", preview_card), 0, 0);
+    preview_layout->addWidget(dialog_label(fxm_tr("OBSTitles.DemoTest"), "FxmAutoStyleHeading", preview_card), 0, 0);
     btn_auto_rules_demo_reset_ = dialog_button(
-        "Use layer text", "Replace the sample with the selected layer's text.", preview_card);
+        fxm_tr("OBSTitles.UseLayerText"), fxm_tr("OBSTitles.ReplaceTheSampleWithTheSelectedLayer"), preview_card);
     preview_layout->addWidget(btn_auto_rules_demo_reset_, 0, 1, Qt::AlignRight);
     preview_layout->addWidget(dialog_label("Preview", "FxmAutoStyleHeading", preview_card), 0, 2);
     txt_auto_rules_demo_ = new QTextEdit(preview_card);
     txt_auto_rules_demo_->setAcceptRichText(false);
-    txt_auto_rules_demo_->setPlaceholderText("NAME: Example text\nSECOND NAME: Another example");
-    txt_auto_rules_demo_->setToolTip("Type or paste sample text to test the rules. {!NAME!} variables are expanded in the preview.");
+    txt_auto_rules_demo_->setPlaceholderText(fxm_tr("OBSTitles.NAMEExampleTextNSECONDNAMEAnotherExamplePlaceholder"));
+    txt_auto_rules_demo_->setToolTip(fxm_tr("OBSTitles.AutoRulesDemoTooltip"));
     txt_auto_rules_demo_->setFixedHeight(150);
     preview_layout->addWidget(txt_auto_rules_demo_, 1, 0, 1, 2);
     auto_rules_preview_ = new AutoStylePreviewWidget(preview_card);
     auto_rules_preview_->setFixedHeight(150);
     preview_layout->addWidget(auto_rules_preview_, 1, 2);
-    lbl_auto_rules_demo_status_ = dialog_label("No demo text", nullptr, preview_card);
+    lbl_auto_rules_demo_status_ = dialog_label(fxm_tr("OBSTitles.NoDemoText"), nullptr, preview_card);
     preview_layout->addWidget(lbl_auto_rules_demo_status_, 2, 0, 1, 3);
     preview_layout->setColumnStretch(0, 1);
     preview_layout->setColumnStretch(1, 1);
@@ -913,30 +1033,30 @@
     auto *dialog_left_layout = new QVBoxLayout(dialog_left);
     dialog_left_layout->setContentsMargins(10, 8, 10, 10);
     dialog_left_layout->setSpacing(6);
-    dialog_left_layout->addWidget(dialog_label("Base style", "FxmAutoStyleHeading", dialog_left));
+    dialog_left_layout->addWidget(dialog_label(fxm_tr("OBSTitles.BaseStyle"), "FxmAutoStyleHeading", dialog_left));
     cmb_auto_default_style_ = new QComboBox(dialog_left);
     dialog_field(cmb_auto_default_style_);
-    cmb_auto_default_style_->setToolTip("Base preset for the entire text box. Rules are applied on top of this default style.");
+    cmb_auto_default_style_->setToolTip(fxm_tr("OBSTitles.BasePresetForTheEntireTextBoxTooltip"));
     dialog_left_layout->addWidget(cmb_auto_default_style_);
-    dialog_left_layout->addWidget(dialog_label("Rules (applied top to bottom)", "FxmAutoStyleHeading", dialog_left));
+    dialog_left_layout->addWidget(dialog_label(fxm_tr("OBSTitles.RulesAppliedTopToBottom"), "FxmAutoStyleHeading", dialog_left));
     auto *add_row = new QHBoxLayout();
-    btn_auto_rule_add_ = dialog_button("+ Add rule", "Add a new rule and edit it on the right.", dialog_left);
-    btn_auto_rule_duplicate_ = dialog_button("Duplicate", "Add a copy of the selected rule below it.", dialog_left);
+    btn_auto_rule_add_ = dialog_button(fxm_tr("OBSTitles.AddRule2"), fxm_tr("OBSTitles.AddANewRuleAndEditIt"), dialog_left);
+    btn_auto_rule_duplicate_ = dialog_button(fxm_tr("OBSTitles.Duplicate"), fxm_tr("OBSTitles.AddACopyOfTheSelectedRule"), dialog_left);
     add_row->addWidget(btn_auto_rule_add_, 1);
     add_row->addWidget(btn_auto_rule_duplicate_, 1);
     dialog_left_layout->addLayout(add_row);
     lst_auto_rules_dialog_ = new QListWidget(dialog_left);
-    lst_auto_rules_dialog_->setToolTip("Tick to switch a rule on or off.");
+    lst_auto_rules_dialog_->setToolTip(fxm_tr("OBSTitles.TickToSwitchARuleOnOrTooltip2"));
     dialog_left_layout->addWidget(lst_auto_rules_dialog_, 1);
     auto *list_row = new QHBoxLayout();
-    btn_auto_rule_up_ = dialog_button(QString(), "Move selected rule earlier. Earlier rules are evaluated first.", dialog_left);
+    btn_auto_rule_up_ = dialog_button(QString(), fxm_tr("OBSTitles.MoveSelectedRuleEarlierEarlierRulesAre"), dialog_left);
     btn_auto_rule_up_->setIcon(fxm_icon("move-up.svg"));
-    btn_auto_rule_down_ = dialog_button(QString(), "Move selected rule later. Later rules can override earlier ones depending on conflict mode.", dialog_left);
+    btn_auto_rule_down_ = dialog_button(QString(), fxm_tr("OBSTitles.MoveSelectedRuleLaterLaterRulesCan"), dialog_left);
     btn_auto_rule_down_->setIcon(fxm_icon("move-down.svg"));
-    btn_auto_rule_delete_ = dialog_button("Delete", "Delete the selected rule.", dialog_left);
+    btn_auto_rule_delete_ = dialog_button(fxm_tr("OBSTitles.Delete"), fxm_tr("OBSTitles.DeleteTheSelectedRule"), dialog_left);
     btn_auto_rule_delete_->setIcon(fxm_icon("delete.svg"));
     btn_auto_rule_duplicate_->setIcon(fxm_icon("duplicate.svg"));
-    btn_auto_rules_clear_dialog_ = dialog_button("Clear All…", "Remove every Auto Styling rule after confirmation.", dialog_left);
+    btn_auto_rules_clear_dialog_ = dialog_button(fxm_tr("OBSTitles.ClearAll"), fxm_tr("OBSTitles.RemoveEveryAutoStylingRuleAfterConfirmationTooltip"), dialog_left);
     for (auto *button : {btn_auto_rule_up_, btn_auto_rule_down_, btn_auto_rule_delete_, btn_auto_rules_clear_dialog_})
         list_row->addWidget(button, 1);
     dialog_left_layout->addLayout(list_row);
@@ -958,7 +1078,7 @@
     lbl_auto_rules_empty_->setMinimumHeight(220);
     dialog_right_layout->addWidget(lbl_auto_rules_empty_);
 
-    auto_rule_editor_box_ = new QGroupBox("Selected Rule", auto_rules_dialog_);
+    auto_rule_editor_box_ = new QGroupBox(fxm_tr("OBSTitles.SelectedRule"), auto_rules_dialog_);
     auto_rule_editor_box_->setEnabled(false);
     auto *rule_editor_layout = new QVBoxLayout(auto_rule_editor_box_);
     rule_editor_layout->setContentsMargins(10, 8, 10, 10);
@@ -966,48 +1086,48 @@
 
     auto *style_section = new QWidget(auto_rule_editor_box_);
     auto *rule_form = dialog_form(style_section);
-    edt_auto_rule_name_ = dialog_line("Automatic name", "Optional friendly name shown in the rule list.");
+    edt_auto_rule_name_ = dialog_line(fxm_tr("OBSTitles.AutomaticName"), fxm_tr("OBSTitles.OptionalFriendlyNameShownInTheRule"));
     cmb_auto_rule_style_ = new QComboBox(auto_rules_dialog_);
     dialog_field(cmb_auto_rule_style_);
-    cmb_auto_rule_style_->setToolTip("Text style preset to apply when this rule matches.");
+    cmb_auto_rule_style_->setToolTip(fxm_tr("OBSTitles.TextStylePresetToApplyWhenThisTooltip"));
     cmb_auto_rule_manual_priority_ = new QComboBox(auto_rules_dialog_);
-    cmb_auto_rule_manual_priority_->addItem("Manual formatting wins", false);
-    cmb_auto_rule_manual_priority_->addItem("Rule style wins", true);
+    cmb_auto_rule_manual_priority_->addItem(fxm_tr("OBSTitles.ManualFormattingWins"), false);
+    cmb_auto_rule_manual_priority_->addItem(fxm_tr("OBSTitles.RuleStyleWins"), true);
     dialog_field(cmb_auto_rule_manual_priority_);
-    cmb_auto_rule_manual_priority_->setToolTip("Choose whether this rule's style or existing manual formatting takes priority on matched text. Text outside the match keeps its formatting.");
-    chk_auto_rule_enabled_ = dialog_switch("This rule is active", "Disable this rule without deleting it.", true);
-    dialog_row(rule_form, "Rule name", edt_auto_rule_name_);
-    dialog_row(rule_form, "Apply preset", cmb_auto_rule_style_);
-    dialog_row(rule_form, "Formatting priority", cmb_auto_rule_manual_priority_);
+    cmb_auto_rule_manual_priority_->setToolTip(fxm_tr("OBSTitles.ChooseWhetherThisRuleSStyleOrTooltip"));
+    chk_auto_rule_enabled_ = dialog_switch(fxm_tr("OBSTitles.ThisRuleIsActive"), fxm_tr("OBSTitles.DisableThisRuleWithoutDeletingIt"), true);
+    dialog_row(rule_form, fxm_tr("OBSTitles.RuleName"), edt_auto_rule_name_);
+    dialog_row(rule_form, fxm_tr("OBSTitles.ApplyPreset"), cmb_auto_rule_style_);
+    dialog_row(rule_form, fxm_tr("OBSTitles.FormattingPriority"), cmb_auto_rule_manual_priority_);
     dialog_row(rule_form, "Active", chk_auto_rule_enabled_);
     rule_editor_layout->addWidget(style_section);
 
     rule_editor_layout->addWidget(dialog_label("Match", "FxmAutoStyleHeading", auto_rule_editor_box_));
     auto *match_section = new QWidget(auto_rule_editor_box_);
     auto *match_form = dialog_form(match_section);
-    cmb_auto_rule_type_ = dialog_combo({{"Text between two markers", "range_markers"},
-                                        {"Title variable", "variable"},
-                                        {"Pattern (regular expression)", "regex"}},
-                                       "How this rule finds the text it styles. Learned rules use a pattern.");
-    cmb_auto_rule_match_mode_ = dialog_combo({{"All matches", "all_matches"},
-                                              {"First match only", "first_match"}},
-                                             "Apply to every matching range in the text box or only to the first one.");
-    dialog_row(match_form, "Match by", cmb_auto_rule_type_);
-    dialog_row(match_form, "Apply to", cmb_auto_rule_match_mode_);
+    cmb_auto_rule_type_ = dialog_combo({{fxm_tr("OBSTitles.TextBetweenTwoMarkers"), "range_markers"},
+                                        {fxm_tr("OBSTitles.TitleVariable"), "variable"},
+                                        {fxm_tr("OBSTitles.PatternRegularExpression"), "regex"}},
+                                       fxm_tr("OBSTitles.HowThisRuleFindsTheTextIt"));
+    cmb_auto_rule_match_mode_ = dialog_combo({{fxm_tr("OBSTitles.AllMatches"), "all_matches"},
+                                              {fxm_tr("OBSTitles.FirstMatchOnly"), "first_match"}},
+                                             fxm_tr("OBSTitles.ApplyToEveryMatchingRangeInThe"));
+    dialog_row(match_form, fxm_tr("OBSTitles.MatchBy"), cmb_auto_rule_type_);
+    dialog_row(match_form, fxm_tr("OBSTitles.ApplyTo"), cmb_auto_rule_match_mode_);
     rule_editor_layout->addWidget(match_section);
 
     auto fill_auto_marker_combo = [](QComboBox *combo) {
-        combo->addItem("Start of text", "text_start");
-        combo->addItem("End of text", "text_end");
-        combo->addItem("Character index", "character_index");
-        combo->addItem("Number of characters", "character_count");
-        combo->addItem("Number of words", "word_count");
-        combo->addItem("Space / tab", "space");
-        combo->addItem("Line break", "line_break");
-        combo->addItem("New line", "newline");
-        combo->addItem("Start of paragraph", "paragraph_start");
-        combo->addItem("End of paragraph", "paragraph_end");
-        combo->addItem("Custom character", "custom_char");
+        combo->addItem(fxm_tr("OBSTitles.StartOfText"), "text_start");
+        combo->addItem(fxm_tr("OBSTitles.EndOfText"), "text_end");
+        combo->addItem(fxm_tr("OBSTitles.CharacterIndex"), "character_index");
+        combo->addItem(fxm_tr("OBSTitles.NumberOfCharacters"), "character_count");
+        combo->addItem(fxm_tr("OBSTitles.NumberOfWords"), "word_count");
+        combo->addItem(fxm_tr("OBSTitles.SpaceTab"), "space");
+        combo->addItem(fxm_tr("OBSTitles.LineBreak"), "line_break");
+        combo->addItem(fxm_tr("OBSTitles.NewLine"), "newline");
+        combo->addItem(fxm_tr("OBSTitles.StartOfParagraph"), "paragraph_start");
+        combo->addItem(fxm_tr("OBSTitles.EndOfParagraph"), "paragraph_end");
+        combo->addItem(fxm_tr("OBSTitles.CustomCharacter"), "custom_char");
     };
     auto marker_row = [&](QComboBox *&combo, QSpinBox *&spin, QLineEdit *&chars,
                           const QString &combo_tip, const QString &chars_tip) {
@@ -1017,7 +1137,7 @@
         layout->setSpacing(6);
         combo = dialog_combo({}, combo_tip);
         fill_auto_marker_combo(combo);
-        spin = dialog_spin(0, 100000, "Index/count, or marker occurrence starting at 0. For Start of paragraph: 0 = first line, 1 = second line, 2 = third line. Stop occurrences are counted after the selected start; 0 = the next matching stop.");
+        spin = dialog_spin(0, 100000, fxm_tr("OBSTitles.IndexCountOrMarkerOccurrenceStartingAt"));
         chars = dialog_line("Characters", chars_tip);
         chars->setMaxLength(8);
         layout->addWidget(combo, 2);
@@ -1029,17 +1149,17 @@
     auto_rule_range_page_ = new QWidget(auto_rule_editor_box_);
     auto *range_form = dialog_form(auto_rule_range_page_);
     auto *start_row = marker_row(cmb_auto_rule_start_condition_, spn_auto_rule_start_offset_, edt_auto_rule_start_chars_,
-        "Where the styled range begins. Marker rules scan the entire text box, not only the beginning.",
-        "Characters to search for when From is set to Custom character. Example: : or #.");
+        fxm_tr("OBSTitles.WhereTheStyledRangeBeginsMarkerRules"),
+        fxm_tr("OBSTitles.CharactersToSearchForWhenFromIs"));
     auto *end_row = marker_row(cmb_auto_rule_end_condition_, spn_auto_rule_end_offset_, edt_auto_rule_end_chars_,
-        "Where the styled range ends. For marker-based rules, this is searched after each matching From marker.",
-        "Characters to search for when To is set to Custom character. Example: , or ).");
-    chk_auto_rule_require_stop_match_ = dialog_switch("Require stop match",
-        "When enabled, the rule is skipped if the Stop matching at condition is not found after the Start condition. This prevents accidental styling to the line/text end when a delimiter is missing in live text cues.", true);
-    chk_auto_rule_include_start_marker_ = dialog_switch("Include From custom character",
-        "When From is Custom character, include that character in the styled range. Disable it to start styling after the marker.", true);
-    chk_auto_rule_include_end_marker_ = dialog_switch("Include To custom character",
-        "When Stop matching at is Custom character, include that stop character in the styled range. Leave disabled to stop before the marker.", false);
+        fxm_tr("OBSTitles.WhereTheStyledRangeEndsForMarker"),
+        fxm_tr("OBSTitles.CharactersToSearchForWhenToIs"));
+    chk_auto_rule_require_stop_match_ = dialog_switch(fxm_tr("OBSTitles.RequireStopMatch"),
+        fxm_tr("OBSTitles.WhenEnabledTheRuleIsSkippedIf"), true);
+    chk_auto_rule_include_start_marker_ = dialog_switch(fxm_tr("OBSTitles.IncludeFromCustomCharacter"),
+        fxm_tr("OBSTitles.WhenFromIsCustomCharacterIncludeThat"), true);
+    chk_auto_rule_include_end_marker_ = dialog_switch(fxm_tr("OBSTitles.IncludeToCustomCharacter"),
+        fxm_tr("OBSTitles.WhenStopMatchingAtIsCustomCharacter"), false);
     auto *marker_options_row = new QWidget(auto_rules_dialog_);
     auto *marker_options_lay = new QVBoxLayout(marker_options_row);
     marker_options_lay->setContentsMargins(0, 0, 0, 0);
@@ -1047,29 +1167,29 @@
     marker_options_lay->addWidget(chk_auto_rule_require_stop_match_);
     marker_options_lay->addWidget(chk_auto_rule_include_start_marker_);
     marker_options_lay->addWidget(chk_auto_rule_include_end_marker_);
-    dialog_row(range_form, "Start matching at", start_row);
-    dialog_row(range_form, "Stop matching at", end_row);
+    dialog_row(range_form, fxm_tr("OBSTitles.StartMatchingAt"), start_row);
+    dialog_row(range_form, fxm_tr("OBSTitles.StopMatchingAt"), end_row);
     dialog_row(range_form, "Options", marker_options_row);
     rule_editor_layout->addWidget(auto_rule_range_page_);
 
     auto_rule_variable_page_ = new QWidget(auto_rule_editor_box_);
     auto *variable_form = dialog_form(auto_rule_variable_page_);
-    cmb_auto_rule_variable_ = dialog_combo({}, "Style the current value of a title variable (the {!NAME!} tokens used in Live Text Cues). Manage variables from the Live Text Cues import/export menu.");
-    spn_auto_rule_variable_index_ = dialog_spin(0, 64, "Which {!token!} in the cue this rule styles: 1 = the first variable, 2 = the second, and so on. With a variable selected, positions are counted among that variable's occurrences; with Any variable, among all variables in the cue.");
-    spn_auto_rule_variable_index_->setSpecialValueText("Every occurrence");
-    spn_auto_rule_variable_index_->setPrefix("Occurrence #");
+    cmb_auto_rule_variable_ = dialog_combo({}, fxm_tr("OBSTitles.StyleTheCurrentValueOfATitle"));
+    spn_auto_rule_variable_index_ = dialog_spin(0, 64, fxm_tr("OBSTitles.WhichTokenInTheCueThisRule"));
+    spn_auto_rule_variable_index_->setSpecialValueText(fxm_tr("OBSTitles.EveryOccurrence"));
+    spn_auto_rule_variable_index_->setPrefix(fxm_tr("OBSTitles.Occurrence"));
     dialog_row(variable_form, "Variable", cmb_auto_rule_variable_);
     dialog_row(variable_form, "Position", spn_auto_rule_variable_index_);
     rule_editor_layout->addWidget(auto_rule_variable_page_);
 
     auto_rule_regex_page_ = new QWidget(auto_rule_editor_box_);
     auto *regex_form = dialog_form(auto_rule_regex_page_);
-    edt_auto_rule_regex_ = dialog_line("Example: \\d+", "Regular expression (ECMAScript syntax) evaluated on the text.");
+    edt_auto_rule_regex_ = dialog_line("Example: \\d+", fxm_tr("OBSTitles.RegularExpressionECMAScriptSyntaxEvaluatedOnThe"));
     edt_auto_rule_regex_->setMaxLength(65536);
-    spn_auto_rule_regex_group_ = dialog_spin(0, 1024, "Style only this capture group. 0 styles the whole match.");
-    spn_auto_rule_regex_group_->setSpecialValueText("Whole match");
-    spn_auto_rule_regex_group_->setPrefix("Group ");
-    chk_auto_rule_regex_case_ = dialog_switch("Match upper/lower case", "When off, the pattern ignores letter case.", true);
+    spn_auto_rule_regex_group_ = dialog_spin(0, 1024, fxm_tr("OBSTitles.StyleOnlyThisCaptureGroup0Styles"));
+    spn_auto_rule_regex_group_->setSpecialValueText(fxm_tr("OBSTitles.WholeMatch"));
+    spn_auto_rule_regex_group_->setPrefix(fxm_tr("OBSTitles.Group"));
+    chk_auto_rule_regex_case_ = dialog_switch(fxm_tr("OBSTitles.MatchUpperLowerCase"), fxm_tr("OBSTitles.WhenOffThePatternIgnoresLetterCase"), true);
     dialog_row(regex_form, "Pattern", edt_auto_rule_regex_);
     dialog_row(regex_form, "Style", spn_auto_rule_regex_group_);
     dialog_row(regex_form, "Case", chk_auto_rule_regex_case_);
@@ -1079,7 +1199,7 @@
     rule_editor_layout->addWidget(lbl_auto_rule_hint_);
 
     btn_auto_rule_advanced_ = new QToolButton(auto_rule_editor_box_);
-    btn_auto_rule_advanced_->setText("Advanced options");
+    btn_auto_rule_advanced_->setText(fxm_tr("OBSTitles.AdvancedOptions"));
     btn_auto_rule_advanced_->setCheckable(true);
     btn_auto_rule_advanced_->setChecked(false);
     btn_auto_rule_advanced_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -1087,27 +1207,27 @@
     rule_editor_layout->addWidget(btn_auto_rule_advanced_);
     auto_rule_advanced_widget_ = new QWidget(auto_rule_editor_box_);
     auto *advanced_form = dialog_form(auto_rule_advanced_widget_);
-    cmb_auto_rule_conflict_mode_ = dialog_combo({{"Override previous rules", "override_previous"},
-                                                 {"Respect previous rules", "respect_previous"},
-                                                 {"Apply only if empty", "apply_if_empty"},
-                                                 {"Merge", "merge"},
-                                                 {"Exclude selected rules", "exclude_other_rules"}},
-        "How this rule behaves when another rule already styled the same text. Override wins, Respect keeps previous fields, Apply only if empty affects unstyled text, Exclude blocks selected rules.");
+    cmb_auto_rule_conflict_mode_ = dialog_combo({{fxm_tr("OBSTitles.OverridePreviousRules"), "override_previous"},
+                                                 {fxm_tr("OBSTitles.RespectPreviousRules"), "respect_previous"},
+                                                 {fxm_tr("OBSTitles.ApplyOnlyIfEmpty"), "apply_if_empty"},
+                                                 {fxm_tr("OBSTitles.Merge"), "merge"},
+                                                 {fxm_tr("OBSTitles.ExcludeSelectedRules"), "exclude_other_rules"}},
+        fxm_tr("OBSTitles.HowThisRuleBehavesWhenAnotherRule"));
     lst_auto_rule_excludes_ = new QListWidget(auto_rules_dialog_);
     lst_auto_rule_excludes_->setFixedHeight(90);
-    lst_auto_rule_excludes_->setToolTip("Ticked rules cannot style the text matched by this rule.");
-    chk_auto_rule_stop_processing_ = dialog_switch("Stop later rules on this matched text",
-        "After this rule matches, later rules in the list cannot change the same characters. Useful for speaker names, labels, or protected prefixes.", false);
-    cmb_auto_rule_generalization_ = dialog_combo({{"Smart merge equivalent examples", "auto_merge"},
-                                                  {"Exact structure only", "exact_only"},
-                                                  {"Always keep separate", "keep_separate"}},
-        "Controls whether learned examples that describe the same reusable structure are folded into one rule.");
-    chk_auto_rule_prevent_duplicates_ = dialog_switch("Skip exact duplicate rules",
-        "Do not add a learned or loaded rule that is identical to this one.", true);
-    dialog_row(advanced_form, "If rules overlap", cmb_auto_rule_conflict_mode_);
-    dialog_row(advanced_form, "Rules to block", lst_auto_rule_excludes_);
-    dialog_row(advanced_form, "Protect match", chk_auto_rule_stop_processing_);
-    dialog_row(advanced_form, "Learned examples", cmb_auto_rule_generalization_);
+    lst_auto_rule_excludes_->setToolTip(fxm_tr("OBSTitles.TickedRulesCannotStyleTheTextMatchedTooltip"));
+    chk_auto_rule_stop_processing_ = dialog_switch(fxm_tr("OBSTitles.StopLaterRulesOnThisMatchedText"),
+        fxm_tr("OBSTitles.AfterThisRuleMatchesLaterRulesIn"), false);
+    cmb_auto_rule_generalization_ = dialog_combo({{fxm_tr("OBSTitles.SmartMergeEquivalentExamples"), "auto_merge"},
+                                                  {fxm_tr("OBSTitles.ExactStructureOnly"), "exact_only"},
+                                                  {fxm_tr("OBSTitles.AlwaysKeepSeparate"), "keep_separate"}},
+        fxm_tr("OBSTitles.ControlsWhetherLearnedExamplesThatDescribeThe"));
+    chk_auto_rule_prevent_duplicates_ = dialog_switch(fxm_tr("OBSTitles.SkipExactDuplicateRules"),
+        fxm_tr("OBSTitles.DoNotAddALearnedOrLoaded"), true);
+    dialog_row(advanced_form, fxm_tr("OBSTitles.IfRulesOverlap"), cmb_auto_rule_conflict_mode_);
+    dialog_row(advanced_form, fxm_tr("OBSTitles.RulesToBlock"), lst_auto_rule_excludes_);
+    dialog_row(advanced_form, fxm_tr("OBSTitles.ProtectMatch"), chk_auto_rule_stop_processing_);
+    dialog_row(advanced_form, fxm_tr("OBSTitles.LearnedExamples"), cmb_auto_rule_generalization_);
     dialog_row(advanced_form, "Duplicates", chk_auto_rule_prevent_duplicates_);
     auto_rule_advanced_widget_->setVisible(false);
     rule_editor_layout->addWidget(auto_rule_advanced_widget_);
@@ -1125,15 +1245,15 @@
     dialog_splitter->setStretchFactor(1, 2);
     dialog_layout->addWidget(dialog_splitter, 1);
     auto *footer_row = new QHBoxLayout();
-    footer_row->addWidget(dialog_label("Changes are applied immediately and can be undone in the editor.", nullptr, auto_rules_dialog_), 1);
-    auto *dialog_close = dialog_button("Close", "Close the rule editor.", auto_rules_dialog_);
+    footer_row->addWidget(dialog_label(fxm_tr("OBSTitles.ChangesAreAppliedImmediatelyAndCanBe"), nullptr, auto_rules_dialog_), 1);
+    auto *dialog_close = dialog_button(fxm_tr("OBSTitles.Close"), fxm_tr("OBSTitles.CloseTheRuleEditor"), auto_rules_dialog_);
     QObject::connect(dialog_close, &QPushButton::clicked, auto_rules_dialog_, &QDialog::accept);
     footer_row->addWidget(dialog_close);
     dialog_layout->addLayout(footer_row);
     fxm_add_panel_section(vl, auto_style_box_);
 
     /* ── Live Properties ── */
-    live_edit_box_ = new QGroupBox(QStringLiteral("Live Properties"), inner);
+    live_edit_box_ = new QGroupBox(fxm_tr("OBSTitles.LiveProperties"), inner);
     live_edit_box_->setStyleSheet(QStringLiteral(
         "QGroupBox{color:%1;background:%2;border:none;margin:0;padding:0;font-size:11px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
@@ -1171,10 +1291,10 @@
     add_form_row(live_edit_form, fxm_tr("OBSTitles.ExposeToDock"), compact_live_field(chk_expose_text_));
     add_form_row(live_edit_form, fxm_tr("OBSTitles.ExposedHideIfEmpty"), compact_live_field(chk_exposed_hide_if_empty_));
     add_form_row(live_edit_form, fxm_tr("OBSTitles.ExposedSingleValue"), compact_live_field(chk_exposed_single_value_));
-    add_form_row(live_edit_form, QStringLiteral("Expose Fill"), compact_live_field(chk_expose_fill_));
-    add_form_row(live_edit_form, QStringLiteral("Fill single value"), compact_live_field(chk_exposed_fill_single_value_));
-    add_form_row(live_edit_form, QStringLiteral("Expose Stroke"), compact_live_field(chk_expose_stroke_));
-    add_form_row(live_edit_form, QStringLiteral("Stroke single value"), compact_live_field(chk_exposed_stroke_single_value_));
+    add_form_row(live_edit_form, fxm_tr("OBSTitles.ExposeFill"), compact_live_field(chk_expose_fill_));
+    add_form_row(live_edit_form, fxm_tr("OBSTitles.FillSingleValue"), compact_live_field(chk_exposed_fill_single_value_));
+    add_form_row(live_edit_form, fxm_tr("OBSTitles.ExposeStroke"), compact_live_field(chk_expose_stroke_));
+    add_form_row(live_edit_form, fxm_tr("OBSTitles.StrokeSingleValue"), compact_live_field(chk_exposed_stroke_single_value_));
     if (cmb_video_playback_) {
         cmb_video_playback_->setParent(live_edit_box_);
         add_form_row(live_edit_form, fxm_tr("OBSTitles.AssetPlayback"), cmb_video_playback_);
@@ -1183,11 +1303,11 @@
     fxm_add_panel_section(vl, live_edit_box_);
 
     /* ── Bullets and Numbering ── */
-    bullets_box_ = new QGroupBox("Bullets and Numbering", inner);
+    bullets_box_ = new QGroupBox(fxm_tr("OBSTitles.BulletsAndNumbering"), inner);
     bullets_box_->setStyleSheet(section_style);
     auto *bullets_layout = new QVBoxLayout(bullets_box_);
     bullets_layout->setContentsMargins(5, 4, 5, 5);
-    auto *bullets_hint = new QLabel("Broadcast lower thirds typically use manual bullet glyphs; this group is ready for list presets.", inner);
+    auto *bullets_hint = new QLabel(fxm_tr("OBSTitles.BroadcastLowerThirdsTypicallyUseManualBullet"), inner);
     bullets_hint->setWordWrap(true);
     bullets_hint->setStyleSheet(QStringLiteral("color:%1;font-size:11px;background:transparent;").arg(subtle_text_name));
     bullets_layout->addWidget(bullets_hint);
@@ -1305,15 +1425,15 @@
     spn_corner_bevel_roundness_ = mk_dspin(-100.0, 100.0, 1.0);
     spn_corner_bevel_roundness_->setDecimals(0);
     spn_corner_bevel_roundness_->setSuffix(QStringLiteral("%"));
-    spn_corner_bevel_roundness_->setToolTip(QStringLiteral("100 = round, 0 = flat bevel, -100 = inverted round"));
+    spn_corner_bevel_roundness_->setToolTip(fxm_tr("OBSTitles.Round0FlatBevel100InvertedTooltip"));
     cmb_shape_type_ = new QComboBox(inner);
-    cmb_shape_type_->addItem("Rectangle", (int)ShapeType::Rectangle);
-    cmb_shape_type_->addItem("Rounded Rectangle", (int)ShapeType::RoundedRectangle);
-    cmb_shape_type_->addItem("Ellipse", (int)ShapeType::Ellipse);
-    cmb_shape_type_->addItem("Triangle", (int)ShapeType::Triangle);
-    cmb_shape_type_->addItem("Star", (int)ShapeType::Star);
-    cmb_shape_type_->addItem("Polygon", (int)ShapeType::Polygon);
-    cmb_shape_type_->addItem("Diamond", (int)ShapeType::Diamond);
+    cmb_shape_type_->addItem(fxm_tr("OBSTitles.Rectangle"), (int)ShapeType::Rectangle);
+    cmb_shape_type_->addItem(fxm_tr("OBSTitles.RoundedRectangle"), (int)ShapeType::RoundedRectangle);
+    cmb_shape_type_->addItem(fxm_tr("OBSTitles.Ellipse"), (int)ShapeType::Ellipse);
+    cmb_shape_type_->addItem(fxm_tr("OBSTitles.Triangle"), (int)ShapeType::Triangle);
+    cmb_shape_type_->addItem(fxm_tr("OBSTitles.Star"), (int)ShapeType::Star);
+    cmb_shape_type_->addItem(fxm_tr("OBSTitles.Polygon"), (int)ShapeType::Polygon);
+    cmb_shape_type_->addItem(fxm_tr("OBSTitles.Diamond"), (int)ShapeType::Diamond);
     cmb_shape_type_->addItem(fxm_tr("OBSTitles.Path"), (int)ShapeType::Path);
     cmb_shape_type_->setFixedHeight(24);
     cmb_shape_type_->setStyleSheet(control_style);
@@ -1365,16 +1485,40 @@
     corners_layout->setVerticalSpacing(2);
     corners_layout->setColumnStretch(0, 1);
     corners_layout->setColumnStretch(1, 1);
-    corners_layout->addWidget(make_shape_field(fxm_tr("OBSTitles.TL"), spn_rect_corner_tl_, obs_icon("corner-radius-tl.svg")), 0, 0);
-    corners_layout->addWidget(make_shape_field(fxm_tr("OBSTitles.TR"), spn_rect_corner_tr_, obs_icon("corner-radius-tr.svg")), 0, 1);
+    corners_layout->addWidget(make_shape_field(fxm_tr("OBSTitles.TL"), spn_rect_corner_tl_, fxm::ui::corner_glyph_icon(0, 100.0, QColor(subtle_text_name))), 0, 0);
+    corners_layout->addWidget(make_shape_field(fxm_tr("OBSTitles.TR"), spn_rect_corner_tr_, fxm::ui::corner_glyph_icon(1, 100.0, QColor(subtle_text_name))), 0, 1);
     chk_corner_lock_ = new FxmSwitch(row_rect_corners_);
     chk_corner_lock_->setText(QString());
     chk_corner_lock_->setToolTip(fxm_tr("OBSTitles.SyncCornerRadii"));
     chk_corner_lock_->setFixedSize(30, 20);
     chk_corner_lock_->setStyleSheet(QStringLiteral("background:transparent;"));
     corners_layout->addWidget(chk_corner_lock_, 0, 2, 2, 1, Qt::AlignCenter);
-    corners_layout->addWidget(make_shape_field(fxm_tr("OBSTitles.BL"), spn_rect_corner_bl_, obs_icon("corner-radius-bl.svg")), 1, 0);
-    corners_layout->addWidget(make_shape_field(fxm_tr("OBSTitles.BR"), spn_rect_corner_br_, obs_icon("corner-radius-br.svg")), 1, 1);
+    corners_layout->addWidget(make_shape_field(fxm_tr("OBSTitles.BL"), spn_rect_corner_bl_, fxm::ui::corner_glyph_icon(3, 100.0, QColor(subtle_text_name))), 1, 0);
+    corners_layout->addWidget(make_shape_field(fxm_tr("OBSTitles.BR"), spn_rect_corner_br_, fxm::ui::corner_glyph_icon(2, 100.0, QColor(subtle_text_name))), 1, 1);
+
+    /* The corner glyphs preview Corner Roundness: round, flat bevel or inverted. */
+    {
+        QWidget *corner_fields[4] = {nullptr, nullptr, nullptr, nullptr};
+        const QList<QWidget *> children = row_rect_corners_->findChildren<QWidget *>(
+            QStringLiteral("OBSTitlesShapeNumericField"), Qt::FindChildrenRecursively);
+        for (int i = 0; i < children.size() && i < 4; ++i)
+            corner_fields[i] = children[i];
+        /* Grid order: TL, TR, BL, BR. Glyph ids: 0 TL, 1 TR, 3 BL, 2 BR. */
+        const int glyph_ids[4] = {0, 1, 3, 2};
+        auto refresh_corner_glyphs = [this, corner_fields, glyph_ids, subtle = subtle_text_name]() {
+            const double roundness = spn_corner_bevel_roundness_
+                ? spn_corner_bevel_roundness_->value() : 100.0;
+            for (int i = 0; i < 4; ++i) {
+                if (!corner_fields[i])
+                    continue;
+                if (auto *label = corner_fields[i]->findChild<QLabel *>())
+                    label->setPixmap(fxm::ui::corner_glyph_pixmap(glyph_ids[i], roundness, QColor(subtle)));
+            }
+        };
+        connect(spn_corner_bevel_roundness_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                this, [refresh_corner_glyphs](double) { refresh_corner_glyphs(); });
+        refresh_corner_glyphs();
+    }
 
     auto *shape_form_widget = new QWidget(rect_box_);
     shape_form_widget->setStyleSheet("background:transparent;");
@@ -1385,11 +1529,11 @@
     add_form_row(rfl, "", chk_text_box_height_to_text_);
     add_form_row(rfl, fxm_tr("OBSTitles.MaxTextBoxHeightLabel"), spn_max_text_box_height_);
     add_form_row(rfl, fxm_tr("OBSTitles.CornerLabel"), row_rect_corners_);
-    add_form_row(rfl, QStringLiteral("Corner Roundness"), spn_corner_bevel_roundness_);
+    add_form_row(rfl, fxm_tr("OBSTitles.CornerRoundness"), spn_corner_bevel_roundness_);
     add_form_row(rfl, "Points", spn_shape_points_);
     add_form_row(rfl, "Sides", spn_shape_sides_);
-    add_form_row(rfl, "Inner Radius", spn_shape_inner_radius_);
-    add_form_row(rfl, "Outer Radius", spn_shape_outer_radius_);
+    add_form_row(rfl, fxm_tr("OBSTitles.InnerRadius"), spn_shape_inner_radius_);
+    add_form_row(rfl, fxm_tr("OBSTitles.OuterRadius"), spn_shape_outer_radius_);
     add_form_row(rfl, "Roundness", spn_shape_roundness_);
     cmb_fill_type_ = new QComboBox(inner);
     cmb_fill_type_->addItem(fxm_tr("OBSTitles.Solid"), 0);
@@ -1411,9 +1555,9 @@
     auto *gfl = new QFormLayout(gradient_box_);
     style_form(gfl);
     cmb_gradient_type_ = new QComboBox(inner);
-    cmb_gradient_type_->addItem(fxm_tr("OBSTitles.LinearGradient"), 0);
-    cmb_gradient_type_->addItem(fxm_tr("OBSTitles.RadialGradient"), 1);
-    cmb_gradient_type_->addItem(fxm_tr("OBSTitles.ConicalGradient"), 2);
+    cmb_gradient_type_->addItem(fxm_tr("OBSTitles.Linear"), 0);
+    cmb_gradient_type_->addItem(fxm_tr("OBSTitles.Radial"), 1);
+    cmb_gradient_type_->addItem(fxm_tr("OBSTitles.Conical"), 2);
     cmb_gradient_type_->setFixedHeight(24);
     cmb_gradient_type_->setStyleSheet(control_style);
     cmb_gradient_spread_ = new QComboBox(inner);

@@ -1,4 +1,5 @@
 #include "installerwindow.h"
+#include "flux-locale.h"
 #include "installengine.h"
 #include "manifest.h"
 #include "selfupdater.h"
@@ -67,44 +68,44 @@ int main(int argc, char *argv[])
     parser.addHelpOption();
     parser.addVersionOption();
     QCommandLineOption manifestOption({QStringLiteral("m"), QStringLiteral("manifest")},
-                                      QStringLiteral("Use a local path or HTTPS update manifest."),
+                                      flux_text("FluxSetup.UseALocalPathOrHTTPSUpdate"),
                                       QStringLiteral("source"));
     QCommandLineOption screenshotOption(QStringLiteral("screenshot"),
-                                        QStringLiteral("Render the main window to a PNG and exit."),
+                                        flux_text("FluxSetup.RenderTheMainWindowToAPNG"),
                                         QStringLiteral("path"));
     QCommandLineOption uninstallScreenshotOption(QStringLiteral("screenshot-uninstall-dialog"),
-                                                 QStringLiteral("Render the themed uninstall dialog to a PNG and exit."),
+                                                 flux_text("FluxSetup.RenderTheThemedUninstallDialogToA"),
                                                  QStringLiteral("path"));
     QCommandLineOption validateOption(QStringLiteral("validate-manifest"),
-                                      QStringLiteral("Validate the bundled manifest and exit."));
+                                      flux_text("FluxSetup.ValidateTheBundledManifestAndExit"));
     QCommandLineOption validateWindowOption(
         QStringLiteral("validate-window-behavior"),
-        QStringLiteral("Validate that the main window is movable and resizable."));
+        flux_text("FluxSetup.ValidateThatTheMainWindowIsMovable"));
     QCommandLineOption verifyOption(QStringLiteral("verify-packages"),
-                                    QStringLiteral("Verify every local package against the manifest and exit."));
+                                    flux_text("FluxSetup.VerifyEveryLocalPackageAgainstTheManifest"));
     QCommandLineOption installProductOption(QStringLiteral("install-product"),
-                                            QStringLiteral("Install one product without opening the dashboard."),
+                                            flux_text("FluxSetup.InstallOneProductWithoutOpeningTheDashboard"),
                                             QStringLiteral("id"));
     QCommandLineOption targetOption(QStringLiteral("target"),
-                                    QStringLiteral("Explicit target for --install-product."),
+                                    flux_text("FluxSetup.ExplicitTargetForInstallProduct"),
                                     QStringLiteral("path"));
     QCommandLineOption applySelfUpdateOption(QStringLiteral("apply-self-update"),
-                                             QStringLiteral("Apply a verified installer self-update."));
+                                             flux_text("FluxSetup.ApplyAVerifiedInstallerSelfUpdate"));
     QCommandLineOption sourceOption(QStringLiteral("source"), QStringLiteral("Self-update source executable."),
                                     QStringLiteral("path"));
     QCommandLineOption targetInstallerOption(QStringLiteral("target-installer"),
-                                             QStringLiteral("Self-update target executable."),
+                                             flux_text("FluxSetup.SelfUpdateTargetExecutable"),
                                              QStringLiteral("path"));
     QCommandLineOption expectedShaOption(QStringLiteral("expected-sha256"),
-                                         QStringLiteral("Expected self-update SHA-256."),
+                                         flux_text("FluxSetup.ExpectedSelfUpdateSHA256"),
                                          QStringLiteral("sha256"));
     QCommandLineOption parentPidOption(QStringLiteral("parent-pid"),
-                                       QStringLiteral("Parent installer process id."),
+                                       flux_text("FluxSetup.ParentInstallerProcessId"),
                                        QStringLiteral("pid"));
     QCommandLineOption selfUpdateCompleteOption(QStringLiteral("self-update-complete"),
-                                                QStringLiteral("Indicate a completed self-update."));
+                                                flux_text("FluxSetup.IndicateACompletedSelfUpdate"));
     QCommandLineOption verifyFeedOption(QStringLiteral("verify-feed"),
-                                        QStringLiteral("Verify a detached signed update feed and exit."),
+                                        flux_text("FluxSetup.VerifyADetachedSignedUpdateFeedAnd"),
                                         QStringLiteral("manifest"));
     parser.addOption(manifestOption);
     parser.addOption(screenshotOption);

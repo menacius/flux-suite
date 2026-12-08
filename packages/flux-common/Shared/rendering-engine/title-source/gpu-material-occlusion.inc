@@ -72,11 +72,13 @@ static QImage gpu_irradiance_tile(const TitleGpuRenderSession *session,
 static const TitleGpuRenderSession::MaterialAtlasGpu *ensure_gpu_material_atlas(
     TitleGpuRenderSession *session, const Layer &layer, bool environment)
 {
-    /* Order: diffuse, specular, roughness, metallic, normal. */
-    const std::array<const std::string *, 5> paths {
+    /* Order: diffuse, specular, roughness, metallic, normal, emission,
+     * emission strength. */
+    const std::array<const std::string *, 7> paths {
         &layer.material_diffuse_map, &layer.material_specular_map,
         &layer.material_roughness_map, &layer.material_metallic_map,
-        &layer.material_normal_map};
+        &layer.material_normal_map, &layer.material_emissive_map,
+        &layer.material_emissive_strength_map};
     if (std::all_of(paths.begin(), paths.end(),
                     [](const std::string *path) { return path->empty(); }))
         return nullptr;
@@ -115,7 +117,7 @@ static const TitleGpuRenderSession::MaterialAtlasGpu *ensure_gpu_material_atlas(
     atlas.state = state;
     atlas.present.fill(false);
 
-    std::array<QImage, 5> images;
+    std::array<QImage, 7> images;
     int largest = 64;
     for (std::size_t i = 0; i < paths.size(); ++i) {
         if (paths[i]->empty())
@@ -145,20 +147,22 @@ static const TitleGpuRenderSession::MaterialAtlasGpu *ensure_gpu_material_atlas(
                     Qt::SmoothTransformation)
             .convertToFormat(QImage::Format_RGBA8888);
     };
-    /* Tiles: diffuse, specular, normal, surface, irradiance. */
-    std::array<QImage, 5> tiles;
+    /* Tiles: diffuse, specular, normal, surface, irradiance, emission. */
+    std::array<QImage, 6> tiles;
     if (atlas.present[0])
         tiles[0] = fitted(images[0]);
     if (atlas.present[1])
         tiles[1] = fitted(images[1]);
     if (atlas.present[4])
         tiles[2] = fitted(images[4]);
-    if (atlas.present[2] || atlas.present[3]) {
+    if (atlas.present[5])
+        tiles[5] = fitted(images[5]);
+    if (atlas.present[2] || atlas.present[3] || atlas.present[6]) {
         tiles[3] = QImage(tile, tile, QImage::Format_RGBA8888);
         tiles[3].fill(Qt::white);
-        /* Green is roughness, blue metallic. */
-        for (int channel = 1; channel < 3; ++channel) {
-            const int source = 1 + channel;
+        /* Red is emission strength, green roughness, blue metallic. */
+        for (int channel = 0; channel < 3; ++channel) {
+            const int source = channel == 0 ? 6 : 1 + channel;
             if (!atlas.present[source])
                 continue;
             const QImage map = fitted(images[source]);

@@ -39,7 +39,7 @@ assert "tabs->setTabPosition(QTabWidget::North);" in window
 # toggle switch, not a checkable visibility icon toolbutton.
 assert "class FxmSwitch;" in effects_h
 assert "FxmSwitch *btn_stack_enabled_ = nullptr;" in effects_h
-assert 'btn_stack_enabled_ = new FxmSwitch(tr("Effect Stack"), button_bar);' in effects_cpp
+assert 'btn_stack_enabled_ = new FxmSwitch(fxm_tr("OBSTitles.EffectStack"), button_bar);' in effects_cpp
 assert "btn_stack_enabled_->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);" in effects_cpp
 assert "button_bar->addWidget(btn_stack_enabled_);" in effects_cpp
 assert "connect(btn_stack_enabled_, &QCheckBox::toggled" in effects_cpp

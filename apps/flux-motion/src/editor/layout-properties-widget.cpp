@@ -1,4 +1,5 @@
 #include "layout-properties-widget.h"
+#include "title-localization.h"
 #include "title-assets.h"
 
 #include "fxm-inspector-widgets.h"
@@ -31,12 +32,12 @@ constexpr double kMaxExtent = 16384.0;
 QString edge_name(LayoutEdge edge)
 {
     switch (edge) {
-    case LayoutEdge::Left: return QStringLiteral("Left");
-    case LayoutEdge::Right: return QStringLiteral("Right");
-    case LayoutEdge::Top: return QStringLiteral("Top");
-    case LayoutEdge::Bottom: return QStringLiteral("Bottom");
-    case LayoutEdge::CenterX: return QStringLiteral("Center X");
-    case LayoutEdge::CenterY: return QStringLiteral("Center Y");
+    case LayoutEdge::Left: return fxm_tr("OBSTitles.Left");
+    case LayoutEdge::Right: return fxm_tr("OBSTitles.Right");
+    case LayoutEdge::Top: return fxm_tr("OBSTitles.PropertiesTabsTop");
+    case LayoutEdge::Bottom: return fxm_tr("OBSTitles.PropertiesTabsBottom");
+    case LayoutEdge::CenterX: return fxm_tr("OBSTitles.CenterX");
+    case LayoutEdge::CenterY: return fxm_tr("OBSTitles.CenterY");
     }
     return QString();
 }
@@ -131,8 +132,8 @@ FxmSegmentedControl *LayoutPropertiesWidget::make_choice(
 {
     auto *control = new FxmSegmentedControl(this);
     for (const LayoutChoice &option : options)
-        control->addOption(QString::fromUtf8(option.text), option.icon,
-                           QString::fromUtf8(option.tooltip));
+        control->addOption(option.text && *option.text ? fxm_tr(option.text) : QString(), option.icon,
+                           option.tooltip && *option.tooltip ? fxm_tr(option.tooltip) : QString());
     connect(control, &FxmSegmentedControl::selected, this,
             [this, apply](int index) {
                 if (loading_ || !layer_)
@@ -154,7 +155,7 @@ LayoutPropertiesWidget::make_insets_editor(std::function<LayoutInsets *()> targe
     grid->setVerticalSpacing(4);
 
     editor.link = fxm_make_tool_button("sides-unlinked.svg", QString(),
-                                       QStringLiteral("Use one value for all four sides"),
+                                       fxm_tr("OBSTitles.UseOneValueForAllFourSides"),
                                        editor.row);
     editor.link->setCheckable(true);
     QToolButton *link = editor.link;
@@ -168,14 +169,14 @@ LayoutPropertiesWidget::make_insets_editor(std::function<LayoutInsets *()> targe
     const std::array<QDoubleSpinBox *, 4> spins = {editor.left, editor.top, editor.right,
                                                    editor.bottom};
     struct Side { const char *letter; const char *name; int row; int column; };
-    const Side sides[] = {{"L", "Left", 0, 0}, {"T", "Top", 1, 0},
-                          {"R", "Right", 0, 2}, {"B", "Bottom", 1, 2}};
+    const Side sides[] = {{"L", "OBSTitles.Left", 0, 0}, {"T", "OBSTitles.PropertiesTabsTop", 1, 0},
+                          {"R", "OBSTitles.Right", 0, 2}, {"B", "OBSTitles.PropertiesTabsBottom", 1, 2}};
     for (int i = 0; i < 4; ++i) {
         QDoubleSpinBox *spin = spins[i];
         spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
-        spin->setToolTip(QString::fromLatin1(sides[i].name));
+        spin->setToolTip(fxm_tr(sides[i].name));
         auto *caption = make_drag_label(QString::fromLatin1(sides[i].letter), spin, editor.row);
-        caption->setToolTip(QString::fromLatin1(sides[i].name));
+        caption->setToolTip(fxm_tr(sides[i].name));
         caption->setFixedWidth(10);
         grid->addWidget(caption, sides[i].row, sides[i].column);
         grid->addWidget(spin, sides[i].row, sides[i].column + 1);
@@ -279,17 +280,17 @@ void LayoutPropertiesWidget::commit()
 
 void LayoutPropertiesWidget::build_container_section(QVBoxLayout *root)
 {
-    container_section_ = new FxmSubsection(QStringLiteral("Arrange children"),
+    container_section_ = new FxmSubsection(fxm_tr("OBSTitles.ArrangeChildren"),
                                            QStringLiteral("layout.container"), this);
     QVBoxLayout *body = container_section_->body();
 
     cmb_mode_ = new FxmSegmentedControl(container_section_);
-    cmb_mode_->addOption(QStringLiteral("Free"), nullptr,
-                         QStringLiteral("Children keep their own positions."));
-    cmb_mode_->addOption(QStringLiteral("Stack"), nullptr,
-                         QStringLiteral("Children line up in a row or a column that resizes with them."));
-    cmb_mode_->addOption(QStringLiteral("Table"), nullptr,
-                         QStringLiteral("Children fill a grid of cells that resizes with them."));
+    cmb_mode_->addOption(fxm_tr("OBSTitles.Free"), nullptr,
+                         fxm_tr("OBSTitles.ChildrenKeepTheirOwnPositions"));
+    cmb_mode_->addOption(fxm_tr("OBSTitles.Stack"), nullptr,
+                         fxm_tr("OBSTitles.ChildrenLineUpInARowOr"));
+    cmb_mode_->addOption(fxm_tr("OBSTitles.ChartTable"), nullptr,
+                         fxm_tr("OBSTitles.ChildrenFillAGridOfCellsThat"));
     body->addWidget(cmb_mode_);
     connect(cmb_mode_, &FxmSegmentedControl::selected, this, [this](int index) {
         if (loading_ || !layer_ || layer_->type != LayerType::Group)
@@ -331,33 +332,33 @@ void LayoutPropertiesWidget::build_container_section(QVBoxLayout *root)
 
     /* Stack */
     cmb_direction_ = make_choice(
-        {{"", "layout-direction-horizontal.svg", "Row: left to right"},
-         {"", "layout-direction-vertical.svg", "Column: top to bottom"}},
+        {{"", "layout-direction-horizontal.svg", "OBSTitles.RowLeftToRight"},
+         {"", "layout-direction-vertical.svg", "OBSTitles.ColumnTopToBottom"}},
         [this](int index) {
             layer_->layout.container.direction = static_cast<LayoutDirection>(index);
             refresh_axis_icons();
         });
-    add_row(container_form_, QStringLiteral("Direction"), cmb_direction_);
+    add_row(container_form_, fxm_tr("OBSTitles.Direction"), cmb_direction_);
 
     cmb_justify_ = make_choice(
-        {{"", "align-left.svg", "Pack at the start"},
-         {"", "align-horizontal-center.svg", "Pack in the center"},
-         {"", "align-right.svg", "Pack at the end"},
-         {"", "distribute-horizontal.svg", "Space between"}},
+        {{"", "align-left.svg", "OBSTitles.PackAtTheStart"},
+         {"", "align-horizontal-center.svg", "OBSTitles.PackInTheCenter"},
+         {"", "align-right.svg", "OBSTitles.PackAtTheEnd"},
+         {"", "distribute-horizontal.svg", "OBSTitles.SpaceBetween"}},
         [this](int index) {
             layer_->layout.container.justify = static_cast<LayoutJustify>(index);
         });
-    add_row(container_form_, QStringLiteral("Distribute"), cmb_justify_);
+    add_row(container_form_, fxm_tr("OBSTitles.Distribute"), cmb_justify_);
 
     cmb_align_ = make_choice(
-        {{"", "align-top.svg", "Align to the start"},
-         {"", "align-vertical-center.svg", "Align to the middle"},
-         {"", "align-bottom.svg", "Align to the end"},
-         {"", "stretch-vertical.svg", "Stretch"}},
+        {{"", "align-top.svg", "OBSTitles.AlignToTheStart"},
+         {"", "align-vertical-center.svg", "OBSTitles.AlignToTheMiddle"},
+         {"", "align-bottom.svg", "OBSTitles.AlignToTheEnd"},
+         {"", "stretch-vertical.svg", "OBSTitles.Stretch"}},
         [this](int index) {
             layer_->layout.container.align = static_cast<LayoutAlign>(index);
         });
-    add_row(container_form_, QStringLiteral("Align"), cmb_align_);
+    add_row(container_form_, fxm_tr("OBSTitles.Align"), cmb_align_);
 
     auto bind_double = [this](QDoubleSpinBox *spin, double LayoutContainer::*field) {
         connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
@@ -374,7 +375,7 @@ void LayoutPropertiesWidget::build_container_section(QVBoxLayout *root)
     };
 
     spn_gap_ = make_pixels(-kMaxExtent);
-    add_row(container_form_, QStringLiteral("Gap"), spn_gap_);
+    add_row(container_form_, fxm_tr("OBSTitles.Gap"), spn_gap_);
     bind_double(spn_gap_, &LayoutContainer::gap);
 
     /* Table */
@@ -384,8 +385,8 @@ void LayoutPropertiesWidget::build_container_section(QVBoxLayout *root)
     spn_rows_ = new QSpinBox(this);
     spn_rows_->setRange(1, 256);
     spn_rows_->setKeyboardTracking(false);
-    add_row(container_form_, QStringLiteral("Columns"), spn_columns_);
-    add_row(container_form_, QStringLiteral("Rows"), spn_rows_);
+    add_row(container_form_, fxm_tr("OBSTitles.Columns"), spn_columns_);
+    add_row(container_form_, fxm_tr("OBSTitles.Rows"), spn_rows_);
     auto resize_tracks = [this](bool columns, int count) {
         if (loading_ || !layer_) return;
         auto &tracks = columns ? layer_->layout.container.columns
@@ -404,53 +405,53 @@ void LayoutPropertiesWidget::build_container_section(QVBoxLayout *root)
 
     spn_column_gap_ = make_pixels(0.0);
     spn_row_gap_ = make_pixels(0.0);
-    add_row(container_form_, QStringLiteral("Column gap"), spn_column_gap_);
-    add_row(container_form_, QStringLiteral("Row gap"), spn_row_gap_);
+    add_row(container_form_, fxm_tr("OBSTitles.ColumnGap"), spn_column_gap_);
+    add_row(container_form_, fxm_tr("OBSTitles.RowGap"), spn_row_gap_);
     bind_double(spn_column_gap_, &LayoutContainer::column_gap);
     bind_double(spn_row_gap_, &LayoutContainer::row_gap);
 
     cmb_cell_align_h_ = make_choice(
-        {{"", "align-left.svg", "Left"}, {"", "align-horizontal-center.svg", "Center"},
-         {"", "align-right.svg", "Right"}, {"", "stretch-horizontal.svg", "Stretch"}},
+        {{"", "align-left.svg", "OBSTitles.Left"}, {"", "align-horizontal-center.svg", "OBSTitles.Center"},
+         {"", "align-right.svg", "OBSTitles.Right"}, {"", "stretch-horizontal.svg", "OBSTitles.Stretch"}},
         [this](int index) {
             layer_->layout.container.cell_align_h = static_cast<LayoutAlign>(index);
         });
     cmb_cell_align_v_ = make_choice(
-        {{"", "align-top.svg", "Top"}, {"", "align-vertical-center.svg", "Middle"},
-         {"", "align-bottom.svg", "Bottom"}, {"", "stretch-vertical.svg", "Stretch"}},
+        {{"", "align-top.svg", "OBSTitles.PropertiesTabsTop"}, {"", "align-vertical-center.svg", "OBSTitles.Middle"},
+         {"", "align-bottom.svg", "OBSTitles.PropertiesTabsBottom"}, {"", "stretch-vertical.svg", "OBSTitles.Stretch"}},
         [this](int index) {
             layer_->layout.container.cell_align_v = static_cast<LayoutAlign>(index);
         });
-    add_row(container_form_, QStringLiteral("Cell align H"), cmb_cell_align_h_);
-    add_row(container_form_, QStringLiteral("Cell align V"), cmb_cell_align_v_);
+    add_row(container_form_, fxm_tr("OBSTitles.CellAlignH"), cmb_cell_align_h_);
+    add_row(container_form_, fxm_tr("OBSTitles.CellAlignV"), cmb_cell_align_v_);
 
     cell_padding_ = make_insets_editor([this]() -> LayoutInsets * {
         return layer_ ? &layer_->layout.container.cell_padding : nullptr;
     });
-    add_row(container_form_, QStringLiteral("Cell padding"), cell_padding_.row);
+    add_row(container_form_, fxm_tr("OBSTitles.CellPadding"), cell_padding_.row);
 
     /* Frame (Stack + Table) */
     padding_ = make_insets_editor([this]() -> LayoutInsets * {
         return layer_ ? &layer_->layout.container.padding : nullptr;
     });
-    add_row(container_form_, QStringLiteral("Padding"), padding_.row);
+    add_row(container_form_, fxm_tr("OBSTitles.Padding"), padding_.row);
 
     const QList<LayoutChoice> frame_sizing = {
-        {"Hug", nullptr, "Follow the size of the content"},
-        {"Fixed", nullptr, "Keep the group's own Size"}};
+        {"OBSTitles.Hug", nullptr, "OBSTitles.FollowTheSizeOfTheContent"},
+        {"OBSTitles.Fixed", nullptr, "OBSTitles.KeepTheGroupSOwnSize"}};
     cmb_width_sizing_ = make_choice(frame_sizing, [this](int index) {
         layer_->layout.container.width_sizing = static_cast<LayoutContainerSizing>(index);
     });
     cmb_height_sizing_ = make_choice(frame_sizing, [this](int index) {
         layer_->layout.container.height_sizing = static_cast<LayoutContainerSizing>(index);
     });
-    add_row(container_form_, QStringLiteral("Width"), cmb_width_sizing_);
-    add_row(container_form_, QStringLiteral("Height"), cmb_height_sizing_);
+    add_row(container_form_, fxm_tr("OBSTitles.Width"), cmb_width_sizing_);
+    add_row(container_form_, fxm_tr("OBSTitles.Height"), cmb_height_sizing_);
 
     spn_min_width_ = make_pixels(0.0);
     spn_min_height_ = make_pixels(0.0);
-    add_row(container_form_, QStringLiteral("Min width"), spn_min_width_);
-    add_row(container_form_, QStringLiteral("Min height"), spn_min_height_);
+    add_row(container_form_, fxm_tr("OBSTitles.MinWidth"), spn_min_width_);
+    add_row(container_form_, fxm_tr("OBSTitles.MinHeight"), spn_min_height_);
     bind_double(spn_min_width_, &LayoutContainer::min_width);
     bind_double(spn_min_height_, &LayoutContainer::min_height);
 
@@ -459,7 +460,7 @@ void LayoutPropertiesWidget::build_container_section(QVBoxLayout *root)
     auto *extras = new QVBoxLayout(table_extras_);
     extras->setContentsMargins(0, 0, 0, 0);
     extras->setSpacing(6);
-    auto *sizes = new FxmSubsection(QStringLiteral("Column and row sizes"),
+    auto *sizes = new FxmSubsection(fxm_tr("OBSTitles.ColumnAndRowSizes"),
                                     QStringLiteral("layout.tracks"), table_extras_, false);
     column_tracks_ = new QWidget(sizes);
     column_tracks_layout_ = new QVBoxLayout(column_tracks_);
@@ -484,18 +485,18 @@ void LayoutPropertiesWidget::build_container_section(QVBoxLayout *root)
                 emit structure_action_requested(action, layer_->id);
         });
     };
-    add_action("add.svg", QStringLiteral("Row"), QStringLiteral("Append a row of text cells."),
+    add_action("add.svg", QStringLiteral("Row"), fxm_tr("OBSTitles.AppendARowOfTextCells"),
                QStringLiteral("table-add-row"));
-    add_action("add.svg", QStringLiteral("Column"), QStringLiteral("Append a column of text cells."),
+    add_action("add.svg", QStringLiteral("Column"), fxm_tr("OBSTitles.AppendAColumnOfTextCells"),
                QStringLiteral("table-add-column"));
-    add_action("text.svg", QStringLiteral("Fill empty cells"),
-               QStringLiteral("Create a text layer in every empty cell."),
+    add_action("text.svg", fxm_tr("OBSTitles.FillEmptyCells"),
+               fxm_tr("OBSTitles.CreateATextLayerInEveryEmpty"),
                QStringLiteral("table-fill-text"));
-    add_action("shape-rectangle.svg", QStringLiteral("Cell backgrounds"),
-               QStringLiteral("Create a rectangle behind every cell. Style them like any shape."),
+    add_action("shape-rectangle.svg", fxm_tr("OBSTitles.CellBackgrounds"),
+               fxm_tr("OBSTitles.CreateARectangleBehindEveryCellStyle"),
                QStringLiteral("table-cell-backgrounds"));
-    add_action("table.svg", QStringLiteral("Row stripes"),
-               QStringLiteral("Create a rectangle behind every second row."),
+    add_action("table.svg", fxm_tr("OBSTitles.RowStripes"),
+               fxm_tr("OBSTitles.CreateARectangleBehindEverySecondRow"),
                QStringLiteral("table-row-backgrounds"));
     extras->addWidget(actions_host);
     body->addWidget(table_extras_);
@@ -515,7 +516,7 @@ void LayoutPropertiesWidget::rebuild_tracks(bool columns)
     if (tracks.empty())
         tracks.push_back(LayoutTrack {});
 
-    const QString name = columns ? QStringLiteral("Column %1") : QStringLiteral("Row %1");
+    const QString name = columns ? fxm_tr("OBSTitles.Column") : fxm_tr("OBSTitles.Row");
     for (int i = 0; i < static_cast<int>(tracks.size()); ++i) {
         auto *entry = new QWidget(host);
         auto *grid = new QGridLayout(entry);
@@ -525,7 +526,7 @@ void LayoutPropertiesWidget::rebuild_tracks(bool columns)
         auto *label = new QLabel(name.arg(i + 1), entry);
         label->setMinimumWidth(62);
         auto *mode = new QComboBox(entry);
-        mode->addItems({QStringLiteral("Auto"), QStringLiteral("Fixed"), QStringLiteral("Fill")});
+        mode->addItems({fxm_tr("OBSTitles.Auto"), fxm_tr("OBSTitles.Fixed"), fxm_tr("OBSTitles.Fill")});
         mode->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         mode->setMinimumContentsLength(4);
         mode->setToolTip(QStringLiteral(
@@ -541,11 +542,11 @@ void LayoutPropertiesWidget::rebuild_tracks(bool columns)
             spin->setMinimumWidth(40);
             return spin;
         };
-        auto *value = make_track_spin(QString(), QStringLiteral("Size or weight"), 1);
-        auto *minimum = make_track_spin(QStringLiteral("min "), QStringLiteral("Minimum size"), 0);
+        auto *value = make_track_spin(QString(), fxm_tr("OBSTitles.SizeOrWeight"), 1);
+        auto *minimum = make_track_spin(QStringLiteral("min "), fxm_tr("OBSTitles.MinimumSize"), 0);
         auto *maximum = make_track_spin(QStringLiteral("max "),
                                         QStringLiteral("Maximum size (0 = unlimited)"), 0);
-        maximum->setSpecialValueText(QStringLiteral("max ∞"));
+        maximum->setSpecialValueText(fxm_tr("OBSTitles.Max"));
 
         const LayoutTrack &track = tracks[i];
         mode->setCurrentIndex(static_cast<int>(track.sizing));
@@ -614,12 +615,12 @@ void LayoutPropertiesWidget::rebuild_tracks(bool columns)
 
 void LayoutPropertiesWidget::build_item_section(QVBoxLayout *root)
 {
-    item_section_ = new FxmSubsection(QStringLiteral("Placement in parent"),
+    item_section_ = new FxmSubsection(fxm_tr("OBSTitles.PlacementInParent"),
                                       QStringLiteral("layout.item"), this);
     QVBoxLayout *body = item_section_->body();
 
     lbl_item_hint_ = fxm_make_inspector_hint(
-        QStringLiteral("Not inside a Stack or Table, so these settings have no effect yet."),
+        fxm_tr("OBSTitles.NotInsideAStackOrTableSo"),
         item_section_);
     body->addWidget(lbl_item_hint_);
 
@@ -627,13 +628,13 @@ void LayoutPropertiesWidget::build_item_section(QVBoxLayout *root)
     item_form_ = fxm_make_inspector_form(item_settings_);
     body->addWidget(item_settings_);
 
-    cmb_role_ = make_combo({QStringLiteral("Flow item"), QStringLiteral("Background (fills container)"),
-                            QStringLiteral("Cell background"), QStringLiteral("Ignore layout")});
+    cmb_role_ = make_combo({fxm_tr("OBSTitles.FlowItem"), fxm_tr("OBSTitles.BackgroundFillsContainer"),
+                            fxm_tr("OBSTitles.CellBackground"), fxm_tr("OBSTitles.IgnoreLayout")});
     cmb_role_->setToolTip(QStringLiteral(
         "Background stretches to the whole container frame. Cell background "
         "fills its table cell including padding. Ignore layout keeps the "
         "layer free (pins still apply)."));
-    add_row(item_form_, QStringLiteral("Role"), cmb_role_);
+    add_row(item_form_, fxm_tr("OBSTitles.Role"), cmb_role_);
     connect(cmb_role_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int index) {
                 if (loading_ || !layer_) return;
@@ -643,40 +644,40 @@ void LayoutPropertiesWidget::build_item_section(QVBoxLayout *root)
             });
 
     const QList<LayoutChoice> sizing = {
-        {"Hug", nullptr, "Follow the size of the content"},
-        {"Fixed", nullptr, "Keep the layer's own Size"},
-        {"Fill", nullptr, "Take the space the container has left"}};
+        {"OBSTitles.Hug", nullptr, "OBSTitles.FollowTheSizeOfTheContent"},
+        {"OBSTitles.Fixed", nullptr, "OBSTitles.KeepTheLayerSOwnSize"},
+        {"OBSTitles.Fill", nullptr, "OBSTitles.TakeTheSpaceTheContainerHasLeft"}};
     cmb_item_width_ = make_choice(sizing, [this](int index) {
         layer_->layout.item.width_sizing = static_cast<LayoutItemSizing>(index);
     });
     cmb_item_height_ = make_choice(sizing, [this](int index) {
         layer_->layout.item.height_sizing = static_cast<LayoutItemSizing>(index);
     });
-    add_row(item_form_, QStringLiteral("Width"), cmb_item_width_);
-    add_row(item_form_, QStringLiteral("Height"), cmb_item_height_);
+    add_row(item_form_, fxm_tr("OBSTitles.Width"), cmb_item_width_);
+    add_row(item_form_, fxm_tr("OBSTitles.Height"), cmb_item_height_);
 
     /* Option 0 inherits the container's alignment (stored as -1). */
     cmb_item_align_h_ = make_choice(
-        {{"Auto", nullptr, "Use the container's alignment"},
-         {"", "align-left.svg", "Left"}, {"", "align-horizontal-center.svg", "Center"},
-         {"", "align-right.svg", "Right"}, {"", "stretch-horizontal.svg", "Stretch"}},
+        {{"OBSTitles.Auto", nullptr, "OBSTitles.UseTheContainerSAlignment"},
+         {"", "align-left.svg", "OBSTitles.Left"}, {"", "align-horizontal-center.svg", "OBSTitles.Center"},
+         {"", "align-right.svg", "OBSTitles.Right"}, {"", "stretch-horizontal.svg", "OBSTitles.Stretch"}},
         [this](int index) {
             layer_->layout.item.align_h = static_cast<LayoutItemAlign>(index - 1);
         });
     cmb_item_align_v_ = make_choice(
-        {{"Auto", nullptr, "Use the container's alignment"},
-         {"", "align-top.svg", "Top"}, {"", "align-vertical-center.svg", "Middle"},
-         {"", "align-bottom.svg", "Bottom"}, {"", "stretch-vertical.svg", "Stretch"}},
+        {{"OBSTitles.Auto", nullptr, "OBSTitles.UseTheContainerSAlignment"},
+         {"", "align-top.svg", "OBSTitles.PropertiesTabsTop"}, {"", "align-vertical-center.svg", "OBSTitles.Middle"},
+         {"", "align-bottom.svg", "OBSTitles.PropertiesTabsBottom"}, {"", "stretch-vertical.svg", "OBSTitles.Stretch"}},
         [this](int index) {
             layer_->layout.item.align_v = static_cast<LayoutItemAlign>(index - 1);
         });
-    add_row(item_form_, QStringLiteral("Align H"), cmb_item_align_h_);
-    add_row(item_form_, QStringLiteral("Align V"), cmb_item_align_v_);
+    add_row(item_form_, fxm_tr("OBSTitles.AlignH"), cmb_item_align_h_);
+    add_row(item_form_, fxm_tr("OBSTitles.AlignV"), cmb_item_align_v_);
 
     margin_ = make_insets_editor([this]() -> LayoutInsets * {
         return layer_ ? &layer_->layout.item.margin : nullptr;
     });
-    add_row(item_form_, QStringLiteral("Margin"), margin_.row);
+    add_row(item_form_, fxm_tr("OBSTitles.Margin"), margin_.row);
 
     cell_row_ = new QWidget(this);
     auto *cell_layout = new QGridLayout(cell_row_);
@@ -693,15 +694,15 @@ void LayoutPropertiesWidget::build_item_section(QVBoxLayout *root)
         spin->setMinimumWidth(40);
         return spin;
     };
-    spn_cell_row_ = make_int(1, 256, QStringLiteral("row "), QStringLiteral("Table row"));
-    spn_cell_column_ = make_int(1, 64, QStringLiteral("col "), QStringLiteral("Table column"));
-    spn_row_span_ = make_int(1, 256, QStringLiteral("tall "), QStringLiteral("Rows covered"));
-    spn_column_span_ = make_int(1, 64, QStringLiteral("wide "), QStringLiteral("Columns covered"));
+    spn_cell_row_ = make_int(1, 256, QStringLiteral("row "), fxm_tr("OBSTitles.TableRow"));
+    spn_cell_column_ = make_int(1, 64, QStringLiteral("col "), fxm_tr("OBSTitles.TableColumn"));
+    spn_row_span_ = make_int(1, 256, QStringLiteral("tall "), fxm_tr("OBSTitles.RowsCovered"));
+    spn_column_span_ = make_int(1, 64, QStringLiteral("wide "), fxm_tr("OBSTitles.ColumnsCovered"));
     cell_layout->addWidget(spn_cell_row_, 0, 0);
     cell_layout->addWidget(spn_cell_column_, 0, 1);
     cell_layout->addWidget(spn_row_span_, 1, 0);
     cell_layout->addWidget(spn_column_span_, 1, 1);
-    add_row(item_form_, QStringLiteral("Cell"), cell_row_);
+    add_row(item_form_, fxm_tr("OBSTitles.Cell"), cell_row_);
     auto bind_cell = [this](QSpinBox *spin, int LayoutItem::*field, int offset) {
         connect(spin, QOverload<int>::of(&QSpinBox::valueChanged), this,
                 [this, field, offset](int value) {
@@ -715,7 +716,7 @@ void LayoutPropertiesWidget::build_item_section(QVBoxLayout *root)
     bind_cell(spn_row_span_, &LayoutItem::row_span, 0);
     bind_cell(spn_column_span_, &LayoutItem::column_span, 0);
 
-    chk_collapse_ = new FxmSwitch(QStringLiteral("Collapse when empty"), item_section_);
+    chk_collapse_ = new FxmSwitch(fxm_tr("OBSTitles.CollapseWhenEmpty"), item_section_);
     chk_collapse_->setToolTip(QStringLiteral(
         "An empty text leaves the flow together with its gap."));
     body->addWidget(chk_collapse_);
@@ -732,10 +733,10 @@ void LayoutPropertiesWidget::build_item_section(QVBoxLayout *root)
 
 void LayoutPropertiesWidget::build_pins_section(QVBoxLayout *root)
 {
-    pins_section_ = new FxmSubsection(QStringLiteral("Pins"), QStringLiteral("layout.pins"), this);
+    pins_section_ = new FxmSubsection(fxm_tr("OBSTitles.Pins"), QStringLiteral("layout.pins"), this);
 
     btn_add_pin_ = fxm_make_tool_button(
-        "add.svg", QStringLiteral("Add pin"),
+        "add.svg", fxm_tr("OBSTitles.AddPin"),
         QStringLiteral("Attach this layer's edges to another layer or to the canvas. The "
                        "layer follows when the target changes size or position."),
         pins_section_);
@@ -743,18 +744,18 @@ void LayoutPropertiesWidget::build_pins_section(QVBoxLayout *root)
     auto *menu = new QMenu(btn_add_pin_);
     struct Preset { const char *text; int id; };
     const Preset presets[] = {
-        {"Match target width (left + right)", 0},
-        {"Match target height (top + bottom)", 1},
-        {"Cover target (all edges)", 2},
-        {"Place below target", 3},
-        {"Place right of target", 4},
-        {"Center on target", 5},
-        {"Single edge…", 6},
+        {"OBSTitles.MatchTargetWidthLeftRight", 0},
+        {"OBSTitles.MatchTargetHeightTopBottom", 1},
+        {"OBSTitles.CoverTargetAllEdges", 2},
+        {"OBSTitles.PlaceBelowTarget", 3},
+        {"OBSTitles.PlaceRightOfTarget", 4},
+        {"OBSTitles.CenterOnTarget", 5},
+        {"OBSTitles.SingleEdge", 6},
     };
     for (const Preset &preset : presets) {
         if (preset.id == 6)
             menu->addSeparator();
-        QAction *action = menu->addAction(QString::fromUtf8(preset.text));
+        QAction *action = menu->addAction(fxm_tr(preset.text));
         const int id = preset.id;
         connect(action, &QAction::triggered, this, [this, id]() { add_pin_preset(id); });
     }
@@ -826,7 +827,7 @@ void LayoutPropertiesWidget::rebuild_pins()
     QStringList target_names;
     std::vector<std::string> target_ids;
     target_names << (layer_->parent_id.empty() ? QStringLiteral("Canvas")
-                                               : QStringLiteral("Parent group"));
+                                               : fxm_tr("OBSTitles.ParentGroup"));
     target_ids.push_back(std::string());
     for (auto it = title_->layers.rbegin(); it != title_->layers.rend(); ++it) {
         const auto &candidate = *it;
@@ -851,9 +852,9 @@ void LayoutPropertiesWidget::rebuild_pins()
         grid->setHorizontalSpacing(6);
         grid->setVerticalSpacing(4);
 
-        auto *enabled = new FxmSwitch(QStringLiteral("Pin %1").arg(index + 1), card);
+        auto *enabled = new FxmSwitch(fxm_tr("OBSTitles.Pin").arg(index + 1), card);
         enabled->setChecked(pin.enabled);
-        enabled->setToolTip(QStringLiteral("Enable or disable this pin"));
+        enabled->setToolTip(fxm_tr("OBSTitles.EnableOrDisableThisPinTooltip"));
         enabled->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
         auto make_pin_combo = [card](const QString &tip) {
             auto *combo = new QComboBox(card);
@@ -862,17 +863,17 @@ void LayoutPropertiesWidget::rebuild_pins()
             combo->setToolTip(tip);
             return combo;
         };
-        auto *edge = make_pin_combo(QStringLiteral("Edge of this layer"));
+        auto *edge = make_pin_combo(fxm_tr("OBSTitles.EdgeOfThisLayer"));
         for (int e = 0; e <= 5; ++e)
             edge->addItem(edge_name(static_cast<LayoutEdge>(e)), e);
         edge->setCurrentIndex(static_cast<int>(pin.edge));
-        auto *target = make_pin_combo(QStringLiteral("Layer to follow"));
+        auto *target = make_pin_combo(fxm_tr("OBSTitles.LayerToFollow"));
         target->addItems(target_names);
         int target_index = 0;
         for (int t = 0; t < static_cast<int>(target_ids.size()); ++t)
             if (target_ids[t] == pin.target_id) target_index = t;
         target->setCurrentIndex(target_index);
-        auto *target_edge = make_pin_combo(QStringLiteral("Edge of the target"));
+        auto *target_edge = make_pin_combo(fxm_tr("OBSTitles.EdgeOfTheTarget"));
         for (int e = 0; e <= 5; ++e) {
             const auto candidate = static_cast<LayoutEdge>(e);
             if (layout_edge_is_horizontal(candidate) == layout_edge_is_horizontal(pin.edge))
@@ -886,7 +887,7 @@ void LayoutPropertiesWidget::rebuild_pins()
         offset->setValue(pin.offset);
         offset->setSuffix(QStringLiteral(" px"));
         offset->setMinimumWidth(40);
-        auto *remove = fxm_make_tool_button("x.svg", QString(), QStringLiteral("Remove pin"), card);
+        auto *remove = fxm_make_tool_button("x.svg", QString(), fxm_tr("OBSTitles.RemovePin"), card);
 
         auto caption = [card](const QString &text) {
             auto *label = new QLabel(text, card);
@@ -896,13 +897,13 @@ void LayoutPropertiesWidget::rebuild_pins()
         };
         grid->addWidget(enabled, 0, 0, 1, 2, Qt::AlignLeft);
         grid->addWidget(remove, 0, 2, Qt::AlignRight);
-        grid->addWidget(caption(QStringLiteral("This edge")), 1, 0);
+        grid->addWidget(caption(fxm_tr("OBSTitles.ThisEdge")), 1, 0);
         grid->addWidget(edge, 1, 1, 1, 2);
-        grid->addWidget(caption(QStringLiteral("Follows")), 2, 0);
+        grid->addWidget(caption(fxm_tr("OBSTitles.Follows")), 2, 0);
         grid->addWidget(target, 2, 1, 1, 2);
-        grid->addWidget(caption(QStringLiteral("Its edge")), 3, 0);
+        grid->addWidget(caption(fxm_tr("OBSTitles.ItsEdge")), 3, 0);
         grid->addWidget(target_edge, 3, 1, 1, 2);
-        grid->addWidget(caption(QStringLiteral("Offset")), 4, 0);
+        grid->addWidget(caption(fxm_tr("OBSTitles.Offset")), 4, 0);
         grid->addWidget(offset, 4, 1, 1, 2);
         grid->setColumnStretch(1, 1);
         fxm_apply_transform_panel_widget_style(card);
@@ -983,22 +984,22 @@ void LayoutPropertiesWidget::refresh_axis_icons()
         return;
     const bool row = layer_->layout.container.direction == LayoutDirection::Horizontal;
     cmb_justify_->setOption(0, row ? "align-left.svg" : "align-top.svg",
-                            QStringLiteral("Pack at the start"));
+                            fxm_tr("OBSTitles.PackAtTheStart"));
     cmb_justify_->setOption(1, row ? "align-horizontal-center.svg" : "align-vertical-center.svg",
-                            QStringLiteral("Pack in the center"));
+                            fxm_tr("OBSTitles.PackInTheCenter"));
     cmb_justify_->setOption(2, row ? "align-right.svg" : "align-bottom.svg",
-                            QStringLiteral("Pack at the end"));
+                            fxm_tr("OBSTitles.PackAtTheEnd"));
     cmb_justify_->setOption(3, row ? "distribute-horizontal.svg" : "distribute-vertical.svg",
-                            QStringLiteral("Space between"));
+                            fxm_tr("OBSTitles.SpaceBetween"));
     cmb_align_->setOption(0, row ? "align-top.svg" : "align-left.svg",
-                          row ? QStringLiteral("Align tops") : QStringLiteral("Align left edges"));
+                          row ? fxm_tr("OBSTitles.AlignTops") : fxm_tr("OBSTitles.AlignLeftEdges"));
     cmb_align_->setOption(1, row ? "align-vertical-center.svg" : "align-horizontal-center.svg",
-                          QStringLiteral("Align centers"));
+                          fxm_tr("OBSTitles.AlignCenters"));
     cmb_align_->setOption(2, row ? "align-bottom.svg" : "align-right.svg",
-                          row ? QStringLiteral("Align bottoms") : QStringLiteral("Align right edges"));
+                          row ? fxm_tr("OBSTitles.AlignBottoms") : fxm_tr("OBSTitles.AlignRightEdges"));
     cmb_align_->setOption(3, row ? "stretch-vertical.svg" : "stretch-horizontal.svg",
-                          row ? QStringLiteral("Stretch to the row height")
-                              : QStringLiteral("Stretch to the column width"));
+                          row ? fxm_tr("OBSTitles.StretchToTheRowHeight")
+                              : fxm_tr("OBSTitles.StretchToTheColumnWidth"));
 }
 
 void LayoutPropertiesWidget::refresh()
@@ -1104,10 +1105,10 @@ void LayoutPropertiesWidget::refresh()
     const bool in_flow = parent_is_container &&
         item.role != LayoutItemRole::Absolute && !layer_->layout.has_enabled_pins();
     const int pin_count = static_cast<int>(layer_->layout.pins.size());
-    pins_section_->setTitle(pin_count ? QStringLiteral("Pins (%1)").arg(pin_count)
+    pins_section_->setTitle(pin_count ? fxm_tr("OBSTitles.Pins2").arg(pin_count)
                                       : QStringLiteral("Pins"));
     lbl_pins_hint_->setText(in_flow
-        ? QStringLiteral("The %1 places this layer. Adding a pin takes it out of the flow.")
+        ? fxm_tr("OBSTitles.ThePlacesThisLayerAddingAPin")
               .arg(parent_is_table ? QStringLiteral("table") : QStringLiteral("stack"))
         : QStringLiteral("Pin an edge so this layer follows another layer or the canvas, "
                          "for example a background that always covers a title."));
@@ -1119,18 +1120,18 @@ void LayoutPropertiesWidget::refresh()
     /* Status: explain what currently drives this layer. */
     QStringList status;
     if (in_flow) {
-        status << QStringLiteral("Position is set by %1 “%2”. Position keyframes move relative to the slot.")
+        status << fxm_tr("OBSTitles.PositionIsSetByPositionKeyframesMove")
                       .arg(parent_is_table ? QStringLiteral("table") : QStringLiteral("stack"),
                            QString::fromStdString(parent->name));
     }
     if (layer_->layout.has_enabled_pins())
-        status << QStringLiteral("Pinned: position follows its pin targets.");
+        status << fxm_tr("OBSTitles.PinnedPositionFollowsItsPinTargets");
     if ((stack || table) &&
         (c.width_sizing == LayoutContainerSizing::Hug ||
          c.height_sizing == LayoutContainerSizing::Hug))
-        status << QStringLiteral("Size hugs the content.");
+        status << fxm_tr("OBSTitles.SizeHugsTheContent");
     if (status.isEmpty())
-        status << QStringLiteral("Free position: set it in Transform.");
+        status << fxm_tr("OBSTitles.FreePositionSetItInTransform");
     lbl_status_->setText(status.join(QLatin1Char(' ')));
     lbl_status_->setVisible(true);
 

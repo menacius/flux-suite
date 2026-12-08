@@ -15,15 +15,20 @@ public:
     ~QueueRunner() override;
     void setJobs(QList<QueueJob> *jobs);
     bool isRunning() const { return running_; }
+    bool isPaused() const { return paused_; }
 
 public slots:
     void start();
     void stopAfterCurrent();
     void cancelCurrent();
+    // Suspends / resumes the whole worker tree (worker, FFmpeg, renderer).
+    void pauseCurrent();
+    void resumeCurrent();
 
 signals:
     void jobChanged(const QString &uuid);
     void runningChanged(bool running);
+    void pausedChanged(bool paused);
     void logMessage(const QString &message);
     void queueFinished();
 
@@ -38,6 +43,7 @@ private:
     void startNext();
     QString workerExecutable() const;
     void terminateWorkerTree();
+    void setWorkerTreeSuspended(bool suspended);
 
     Database *database_ = nullptr;
     QList<QueueJob> *jobs_ = nullptr;
@@ -46,6 +52,7 @@ private:
     int currentIndex_ = -1;
     bool running_ = false;
     bool stopRequested_ = false;
+    bool paused_ = false;
     bool currentReportedSuccess_ = false;
     QString currentJobFile_;
 };

@@ -183,6 +183,11 @@
 
 void TitleEditor::keyPressEvent(QKeyEvent *ev)
 {
+    if (!text_path_pick_layer_id_.empty() && ev->key() == Qt::Key_Escape) {
+        end_text_path_pick();
+        ev->accept();
+        return;
+    }
     QWidget *fw = focusWidget();
     bool editing_value = editor_focus_accepts_text(fw);
 
@@ -905,7 +910,11 @@ void TitleEditor::update_layer_panels(std::shared_ptr<Layer> layer, double playh
             ? fxm_tr("OBSTitles.PropertiesNamed").arg(QString::fromStdString(layer->name))
             : fxm_tr("OBSTitles.PropertiesNoSelection"));
     }
-    if (props_) props_->set_layer(layer, playhead);
+    if (props_) {
+        /* The inspector's Layout section needs the title to resolve parents and pins. */
+        props_->set_title(title_);
+        props_->set_layer(layer, playhead);
+    }
     update_sidebar_color_swatches(layer);
     if (effects_panel_) {
         effects_panel_->set_title(title_);
@@ -935,6 +944,8 @@ void TitleEditor::synchronize_layer_selection(
     const std::vector<std::string> &layer_ids, bool clear_transition_target)
 {
     if (synchronizing_layer_selection_)
+        return;
+    if (handle_text_path_pick_selection(layer_ids))
         return;
 
     std::vector<std::string> normalized;
@@ -972,6 +983,69 @@ void TitleEditor::synchronize_layer_selection(
     if (title_ && normalized.size() == 1)
         panel_layer = title_->find_layer(normalized.back());
     update_layer_panels(panel_layer, playhead_);
+}
+
+void TitleEditor::begin_text_path_pick(const std::string &text_layer_id)
+{
+    if (!title_ || !title_->find_layer(text_layer_id))
+        return;
+    if (text_path_pick_layer_id_.empty())
+        QGuiApplication::setOverrideCursor(Qt::CrossCursor);
+    text_path_pick_layer_id_ = text_layer_id;
+    if (props_)
+        props_->set_text_path_picking(true);
+}
+
+void TitleEditor::end_text_path_pick()
+{
+    if (text_path_pick_layer_id_.empty())
+        return;
+    text_path_pick_layer_id_.clear();
+    QGuiApplication::restoreOverrideCursor();
+    if (props_)
+        props_->set_text_path_picking(false);
+}
+
+/* While picking, a selection change from any view is the user's choice of
+ * target. A Path layer binds the text to it; anything else is ignored and the
+ * text layer stays selected so the pick can continue. */
+bool TitleEditor::handle_text_path_pick_selection(
+    const std::vector<std::string> &layer_ids)
+{
+    if (text_path_pick_layer_id_.empty() || text_path_pick_restoring_)
+        return false;
+    const std::string text_id = text_path_pick_layer_id_;
+    const auto text_layer = title_ ? title_->find_layer(text_id) : nullptr;
+    if (!text_layer) {
+        end_text_path_pick();
+        return false;
+    }
+    std::shared_ptr<Layer> target;
+    if (layer_ids.size() == 1) {
+        const auto candidate = title_->find_layer(layer_ids.front());
+        if (candidate && candidate->id != text_id &&
+            candidate->type == LayerType::Shape &&
+            candidate->shape_type == ShapeType::Path &&
+            candidate->path_points.size() >= 2)
+            target = candidate;
+    }
+    QScopedValueRollback<bool> restoring(text_path_pick_restoring_, true);
+    if (target) {
+        end_text_path_pick();
+        /* The text box takes over the path's area and transform; the path
+         * becomes its hidden child, unless that would create a cycle. */
+        const bool reparent =
+            !text_on_path_in_parent_chain(*title_, *target, text_layer->id);
+        text_on_path_bind(*text_layer, *target, reparent);
+        synchronize_layer_selection({text_id});
+        force_next_title_visual_update();
+        on_title_modified(true);
+        if (layers_) layers_->refresh(); /* path layer eye shows hidden */
+        update_layer_panels(text_layer, playhead_);
+    } else {
+        synchronize_layer_selection({text_id});
+    }
+    return true;
 }
 
 void TitleEditor::on_layer_selected(const std::string &lid)

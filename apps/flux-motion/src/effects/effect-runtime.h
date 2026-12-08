@@ -188,6 +188,13 @@ const std::vector<EffectDescriptor> &builtin_effect_descriptors();
 const EffectDescriptor *effect_descriptor(LayerEffectType type);
 const EffectDescriptor *effect_descriptor(const LayerEffect &effect);
 bool title_requires_destination_compositing(const Title &title);
+/* True when the layer reads the pixels behind it: adjustment layers, blend
+ * modes other than Normal and effects that affect layers behind. */
+bool layer_influences_backdrop(const Layer &layer);
+/* While the prerender cache is enabled, backdrop influence is switched off so
+ * cached frames do not depend on the live background. */
+void set_backdrop_influence_disabled(bool disabled);
+bool backdrop_influence_disabled();
 LayerEffectSpace effect_execution_space(const LayerEffect &effect);
 EffectDirtyScope effect_dirty_scope(const LayerEffect &effect);
 bool effect_is_time_variant(const LayerEffect &effect);

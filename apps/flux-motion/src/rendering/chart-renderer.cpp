@@ -11,6 +11,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
+#include <QPicture>
+#include <QPainterPathStroker>
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +20,104 @@
 
 namespace fxm::chart {
 namespace {
+
+/* Built-in intro animation, set once per render(). */
+struct Intro {
+    ChartAnimationStyle style = ChartAnimationStyle::None;
+    double t = 1.0;       /* 0..1 over the animation duration */
+    double stagger = 0.5; /* share of the duration spent offsetting elements */
+    double labels = 1.0;  /* opacity factor of labels and legend */
+    double grid = 1.0;    /* opacity factor of grid lines and axes */
+};
+thread_local Intro g_intro;
+
+/* While set, solid elements are also added here (see solid_outline()). */
+thread_local QPainterPath *g_outline = nullptr;
+
+double ease_out(double x)
+{
+    const double inv = 1.0 - std::clamp(x, 0.0, 1.0);
+    return 1.0 - inv * inv * inv;
+}
+
+double ease_out_back(double x)
+{
+    x = std::clamp(x, 0.0, 1.0);
+    const double c1 = 1.70158, c3 = c1 + 1.0;
+    const double p = x - 1.0;
+    return 1.0 + c3 * p * p * p + c1 * p * p;
+}
+
+/* Growth of element `index` of `count` for the active intro style. */
+double element_growth(int index, int count)
+{
+    const Intro &intro = g_intro;
+    switch (intro.style) {
+    case ChartAnimationStyle::None:
+    case ChartAnimationStyle::Fade:
+        return 1.0;
+    case ChartAnimationStyle::Stagger: {
+        const double span = std::max(0.05, 1.0 - intro.stagger);
+        const double start = count > 1 ? intro.stagger * index / (count - 1) : 0.0;
+        return ease_out((intro.t - start) / span);
+    }
+    case ChartAnimationStyle::Bounce:
+        return ease_out_back(intro.t);
+    default:
+        return ease_out(intro.t);
+    }
+}
+
+/* Reorders categories, and with them the values, by the value of the first
+ * visible series (the total of all of them when that series has none). Ties
+ * keep their order. */
+void arrange(DataSet &data, ChartArrange mode)
+{
+    if (mode == ChartArrange::None || data.categories.size() < 2)
+        return;
+    std::string lead;
+    for (const ChartSeries &series : data.series) {
+        if (series.visible) {
+            lead = series.id.empty() ? series.name : series.id;
+            break;
+        }
+    }
+    auto key = [&](const std::string &category) {
+        double total = 0.0;
+        for (const Datum &datum : data.values) {
+            if (datum.category != category)
+                continue;
+            if (datum.series_id == lead)
+                return datum.value;
+            total += datum.value;
+        }
+        return total;
+    };
+    std::vector<std::pair<std::string, double>> ranked;
+    for (const std::string &category : data.categories)
+        ranked.emplace_back(category, key(category));
+    std::stable_sort(ranked.begin(), ranked.end(),
+        [mode](const auto &a, const auto &b) {
+            return mode == ChartArrange::Descending ? a.second > b.second
+                                                    : a.second < b.second;
+        });
+    for (std::size_t i = 0; i < ranked.size(); ++i)
+        data.categories[i] = ranked[i].first;
+    std::stable_sort(data.values.begin(), data.values.end(),
+        [&](const Datum &a, const Datum &b) {
+            const auto position = [&](const std::string &category) {
+                return std::find(data.categories.begin(), data.categories.end(),
+                                 category) - data.categories.begin();
+            };
+            return position(a.category) < position(b.category);
+        });
+}
+
+void collect(const QPainterPath &path)
+{
+    if (g_outline)
+        g_outline->addPath(path);
+}
 
 QColor color(uint32_t argb, double opacity = 1.0)
 {
@@ -200,7 +300,8 @@ QString tick_label(const Layer &layer, const Range &range, int tick)
 
 void draw_grid_axes(QPainter &painter, const Layer &layer, const QRectF &content,
                     const QRectF &plot, const Range &range, const DataSet &data,
-                    double label_opacity, bool horizontal)
+                    double label_opacity, bool horizontal,
+                    double grid_opacity)
 {
     const int ticks = range.ticks();
     const auto value_line = [&](double value) {
@@ -212,15 +313,15 @@ void draw_grid_axes(QPainter &painter, const Layer &layer, const QRectF &content
         return QLineF(plot.left(), y, plot.right(), y);
     };
     if (layer.chart_grid_enabled) {
-        painter.setPen(QPen(color(layer.chart_grid_color), 1.0));
+        painter.setPen(QPen(color(layer.chart_grid_color, grid_opacity), 1.0));
         for (int tick = 0; tick <= ticks; ++tick)
             painter.drawLine(value_line(range.minimum + tick * range.step));
         /* The baseline reads stronger than the other lines. */
-        painter.setPen(QPen(color(layer.chart_grid_color, 2.2), 1.25));
+        painter.setPen(QPen(color(layer.chart_grid_color, 2.2 * grid_opacity), 1.25));
         painter.drawLine(value_line(0.0));
     }
     if (layer.chart_axes_enabled) {
-        painter.setPen(QPen(color(layer.chart_axis_color), 1.25));
+        painter.setPen(QPen(color(layer.chart_axis_color, grid_opacity), 1.25));
         painter.drawLine(plot.bottomLeft(), plot.topLeft());
         painter.drawLine(plot.bottomLeft(), plot.bottomRight());
     }
@@ -408,9 +509,10 @@ void draw_bars(QPainter &painter, const Layer &layer, const QRectF &plot,
                 data.categories[category]);
             if (!datum)
                 continue;
+            const double grow = progress * element_growth(category, categories);
             const double target = horizontal ? mapped_x(plot, range, datum->value)
                                              : mapped_y(plot, range, datum->value);
-            const double end = zero + (target - zero) * progress;
+            const double end = zero + (target - zero) * grow;
             const double start = (horizontal ? plot.top() : plot.left()) +
                 category * band + (band - group) * 0.5 + series_index * slot +
                 (slot - thickness) * 0.5;
@@ -425,11 +527,14 @@ void draw_bars(QPainter &painter, const Layer &layer, const QRectF &plot,
             painter.setBrush(datum->fill_enabled && layer.chart_fill_enabled
                 ? chart_fill_brush(layer, rect, datum->fill_color, element_opacity)
                 : QBrush(Qt::NoBrush));
-            painter.drawPath(bar_path(rect, radius,
+            const QPainterPath bar = bar_path(rect, radius,
                 horizontal ? (negative ? Qt::LeftEdge : Qt::RightEdge)
-                           : (negative ? Qt::BottomEdge : Qt::TopEdge)));
+                           : (negative ? Qt::BottomEdge : Qt::TopEdge));
+            painter.drawPath(bar);
+            if (datum->fill_enabled && layer.chart_fill_enabled)
+                collect(bar);
             if (layer.chart_data_labels_enabled && label_opacity > 0.0001) {
-                const QString text = formatted_number(layer, datum->value * progress);
+                const QString text = formatted_number(layer, datum->value * grow);
                 const double width = metrics.horizontalAdvance(text) + 8.0;
                 const double height = metrics.height();
                 const QRectF label = horizontal
@@ -523,6 +628,13 @@ void draw_line_area(QPainter &painter, const Layer &layer, const QRectF &plot,
             fill.lineTo(points.back().x(), baseline);
             fill.lineTo(points.front().x(), baseline);
             fill.closeSubpath();
+            if (g_outline) {
+                QPainterPath clip;
+                clip.addRect(QRectF(plot.left() - reach, plot.top() - reach,
+                                    (plot.width() + reach * 2.0) * progress,
+                                    plot.height() + reach * 2.0));
+                collect(fill.intersected(clip));
+            }
             if (layer.fill_type == 1) {
                 painter.fillPath(fill, chart_fill_brush(
                     layer, fill.boundingRect(), series.fill_color, element_opacity));
@@ -543,6 +655,17 @@ void draw_line_area(QPainter &painter, const Layer &layer, const QRectF &plot,
             return QPen(brush, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
         };
         painter.setBrush(Qt::NoBrush);
+        if (g_outline && !area) {
+            QPainterPathStroker stroker;
+            stroker.setWidth(width);
+            stroker.setCapStyle(Qt::RoundCap);
+            stroker.setJoinStyle(Qt::RoundJoin);
+            QPainterPath clip;
+            clip.addRect(QRectF(plot.left() - reach, plot.top() - reach,
+                                (plot.width() + reach * 2.0) * progress,
+                                plot.height() + reach * 2.0));
+            collect(stroker.createStroke(path).intersected(clip));
+        }
         const bool one_color = std::all_of(
             point_data.begin(), point_data.end(), [&](const Datum *datum) {
                 return datum->color == point_data.front()->color;
@@ -603,24 +726,63 @@ void draw_pie(QPainter &painter, const Layer &layer, const QRectF &plot,
     const double hole = diameter * 0.64;
     const QRectF inner(pie.center().x() - hole * 0.5, pie.center().y() - hole * 0.5,
                        hole, hole);
-    /* The outline switch separates the slices with a small gap. */
-    const double gap = layer.chart_outline_enabled && values.size() > 1 ? 1.2 : 0.0;
+    /* Slices touch each other. Each one runs a hair into the next, which is
+     * painted over it, so antialiasing leaves no seam; the last one does not,
+     * or it would show on the first. */
+    constexpr double kSeamOverlap = 0.12;
+    /* A sub-pixel gap only in the outline of a 3D pie, so that every slice
+     * stays a contour of its own and can carry its own bevel. */
+    const double solid_gap = 0.3 / std::max(1.0, diameter * 0.5) * 180.0 /
+                             3.14159265358979323846;
     double start = 90.0;
+    if (g_intro.style == ChartAnimationStyle::Spin)
+        start += 180.0 * (1.0 - ease_out(g_intro.t));
     for (std::size_t index = 0; index < values.size(); ++index) {
         const Datum *datum = values[index];
-        const double span = 360.0 * datum->value / total * progress;
-        const double drawn = std::max(0.0, span - gap);
-        const double from = start - gap * 0.5;
-        QPainterPath segment;
-        if (donut) {
-            segment.arcMoveTo(pie, from);
-            segment.arcTo(pie, from, -drawn);
-            segment.arcTo(inner, from - drawn, drawn);
-        } else {
-            segment.moveTo(pie.center());
-            segment.arcTo(pie, from, -drawn);
+        const double slice_progress = progress * (
+            g_intro.style == ChartAnimationStyle::Stagger
+                ? element_growth(static_cast<int>(index), static_cast<int>(values.size()))
+                : element_growth(0, 1));
+        const double span = 360.0 * datum->value / total * slice_progress;
+        const double drawn = span > 0.0 && index + 1 < values.size()
+            ? span + kSeamOverlap : span;
+        const double from = start;
+        auto slice_path = [&](double slice_from, double slice_span) {
+            QPainterPath path;
+            if (donut) {
+                path.arcMoveTo(pie, slice_from);
+                path.arcTo(pie, slice_from, -slice_span);
+                path.arcTo(inner, slice_from - slice_span, slice_span);
+            } else {
+                path.moveTo(pie.center());
+                path.arcTo(pie, slice_from, -slice_span);
+            }
+            path.closeSubpath();
+            return path;
+        };
+        const QPainterPath segment = slice_path(from, drawn);
+        if (datum->fill_enabled && layer.chart_fill_enabled) {
+            if (g_outline && layer.chart_pie_bevel_whole) {
+                /* One solid: slices without gaps, so only the outer edge of
+                 * the pie is bevelled. A hair of overlap closes the seams. */
+                const double whole_from = start + 0.05;
+                const double whole_span = span + 0.1;
+                QPainterPath solid;
+                if (donut) {
+                    solid.arcMoveTo(pie, whole_from);
+                    solid.arcTo(pie, whole_from, -whole_span);
+                    solid.arcTo(inner, whole_from - whole_span, whole_span);
+                } else {
+                    solid.moveTo(pie.center());
+                    solid.arcTo(pie, whole_from, -whole_span);
+                }
+                solid.closeSubpath();
+                collect(solid);
+            } else {
+                collect(slice_path(start - solid_gap * 0.5,
+                                   std::max(0.0, span - solid_gap)));
+            }
         }
-        segment.closeSubpath();
         const uint32_t argb = slice_color(*datum, index);
         const bool filled = datum->fill_enabled && layer.chart_fill_enabled;
         painter.setPen(filled ? QPen(Qt::NoPen) : QPen(color(argb, element_opacity), 2.0));
@@ -692,6 +854,11 @@ void draw_scatter(QPainter &painter, const Layer &layer, const QRectF &plot,
             ? chart_fill_brush(layer, marker, datum.fill_color, element_opacity)
             : QBrush(Qt::NoBrush));
         painter.drawEllipse(point, 5.0 * progress, 5.0 * progress);
+        if (datum.fill_enabled && layer.chart_fill_enabled) {
+            QPainterPath dot;
+            dot.addEllipse(point, 5.0 * progress, 5.0 * progress);
+            collect(dot);
+        }
         if (layer.chart_data_labels_enabled && label_opacity > 0.0001) {
             painter.setPen(color(layer.chart_label_color, label_opacity));
             painter.drawText(QRectF(point.x() + 7.0, point.y() - 10.0, 100.0, 20.0),
@@ -701,7 +868,66 @@ void draw_scatter(QPainter &painter, const Layer &layer, const QRectF &plot,
     }
 }
 
+/* Chart In/Out transitions replay the growth animation: In from 0 to 1 at the
+ * start of the layer, Out from 1 back to 0 at its end. */
+void apply_transition_intro(const Layer &layer, double local_time)
+{
+    const double length = std::max(0.0, layer.out_time - layer.in_time);
+    for (const LayerTransition &transition : layer.transitions) {
+        if (!transition.enabled || !layer_transition_type_is_chart(transition.type))
+            continue;
+        const double duration = std::clamp(transition.duration, 1e-3,
+                                           std::max(1e-3, length));
+        const double linear = transition.edge == LayerTransitionEdge::In
+            ? local_time / duration : (length - local_time) / duration;
+        if (linear >= 1.0)
+            continue;
+        ChartAnimationStyle style = ChartAnimationStyle::Grow;
+        switch (transition.type) {
+        case LayerTransitionType::ChartStagger: style = ChartAnimationStyle::Stagger; break;
+        case LayerTransitionType::ChartFade: style = ChartAnimationStyle::Fade; break;
+        case LayerTransitionType::ChartBounce: style = ChartAnimationStyle::Bounce; break;
+        case LayerTransitionType::ChartSpin: style = ChartAnimationStyle::Spin; break;
+        default: break;
+        }
+        g_intro.style = style;
+        g_intro.stagger = std::clamp(transition.stagger, 0.0, 0.95);
+        g_intro.t = layer_transition_ease(std::clamp(linear, 0.0, 1.0),
+                                          transition.easing);
+        const double reveal = ease_out(g_intro.t);
+        g_intro.labels = transition.chart_animate_labels ? reveal : 1.0;
+        g_intro.grid = transition.chart_animate_grid ? reveal : 1.0;
+    }
+}
+
 } // namespace
+
+QPainterPath solid_outline(const Layer &layer, const QRectF &bounds,
+                           double local_time)
+{
+    QPainterPath outline;
+    if (layer.type != LayerType::Chart || bounds.isEmpty())
+        return outline;
+    QPicture sink; /* records, never rasterises */
+    QPainter painter(&sink);
+    g_outline = &outline;
+    render(painter, layer, bounds, local_time);
+    g_outline = nullptr;
+    painter.end();
+    /* Overlapping pieces must add up, not cancel out. */
+    outline.setFillRule(Qt::WindingFill);
+    return outline.simplified();
+}
+
+bool intro_active(const Layer &layer, double local_time)
+{
+    if (layer.type == LayerType::Chart && layer_has_chart_transition(layer.transitions))
+        return true;
+    return layer.type == LayerType::Chart &&
+           layer.chart_animation_style != ChartAnimationStyle::None &&
+           local_time - layer.chart_animation_delay <
+               layer.chart_animation_duration + 0.05;
+}
 
 void render(QPainter &painter, const Layer &layer, const QRectF &bounds,
             double local_time)
@@ -735,15 +961,32 @@ void render(QPainter &painter, const Layer &layer, const QRectF &bounds,
     /* Axis margins mean nothing around a circle. */
     QRectF plot = round_chart ? content : content.adjusted(left, top, -right, -bottom);
 
-    const DataSet data = resolved_layer_data(layer, local_time);
+    g_intro = Intro{};
+    if (layer.chart_animation_style != ChartAnimationStyle::None) {
+        g_intro.style = layer.chart_animation_style;
+        g_intro.stagger = layer.chart_animation_stagger;
+        g_intro.t = std::clamp(
+            (local_time - layer.chart_animation_delay) /
+                std::max(0.05, layer.chart_animation_duration), 0.0, 1.0);
+    }
+    apply_transition_intro(layer, local_time);
+    DataSet data = resolved_layer_data(layer, local_time);
+    arrange(data, layer.chart_auto_arrange);
+    const double intro_fade = g_intro.style == ChartAnimationStyle::Fade
+        ? ease_out(g_intro.t) : 1.0;
     const double overall = std::clamp(
-        layer.chart_animation_progress.evaluate(local_time), 0.0, 1.0);
+        layer.chart_animation_progress.evaluate(local_time), 0.0, 1.0) * intro_fade;
     const double reveal = std::clamp(
         layer.chart_reveal_progress.evaluate(local_time), 0.0, 1.0) * overall;
     const double element_opacity = std::clamp(
         layer.chart_element_opacity.evaluate(local_time), 0.0, 1.0) * overall;
     const double label_opacity = std::clamp(
-        layer.chart_label_opacity.evaluate(local_time), 0.0, 1.0) * overall;
+        layer.chart_label_opacity.evaluate(local_time), 0.0, 1.0) * overall *
+        g_intro.labels;
+    const double grid_opacity = g_intro.grid;
+    /* The solid outline only needs the shapes of bars, slices and lines, not
+     * their grid, axes, labels or legend. */
+    const bool outline_pass = g_outline != nullptr;
 
     const std::vector<LegendEntry> entries = legend_entries(layer, data);
     const double legend_height =
@@ -773,7 +1016,8 @@ void render(QPainter &painter, const Layer &layer, const QRectF &bounds,
         return;
     }
 
-    legend_layout(painter, layer, content, entries, label_opacity, true);
+    if (!outline_pass)
+        legend_layout(painter, layer, content, entries, label_opacity, true);
     if (data.values.empty()) {
         painter.setPen(color(layer.chart_label_color, label_opacity * 0.65));
         painter.drawText(plot, Qt::AlignCenter, QStringLiteral("No chart data"));
@@ -781,29 +1025,30 @@ void render(QPainter &painter, const Layer &layer, const QRectF &bounds,
         return;
     }
 
-    if (!round_chart)
+    const double drawn_label_opacity = outline_pass ? 0.0 : label_opacity;
+    if (!round_chart && !outline_pass)
         draw_grid_axes(painter, layer, content, plot, range, data, label_opacity,
-                       horizontal);
+                       horizontal, grid_opacity);
     switch (layer.chart_type) {
     case ChartType::Bar:
     case ChartType::HorizontalBar:
         draw_bars(painter, layer, plot, range, data, element_opacity,
-                  label_opacity, reveal, local_time, horizontal);
+                  drawn_label_opacity, reveal, local_time, horizontal);
         break;
     case ChartType::Line:
     case ChartType::Area:
         draw_line_area(painter, layer, plot, range, data, element_opacity,
-                       label_opacity, reveal, layer.chart_type == ChartType::Area,
+                       drawn_label_opacity, reveal, layer.chart_type == ChartType::Area,
                        local_time);
         break;
     case ChartType::Pie:
     case ChartType::Donut:
-        draw_pie(painter, layer, plot, data, element_opacity, label_opacity,
+        draw_pie(painter, layer, plot, data, element_opacity, drawn_label_opacity,
                  reveal, layer.chart_type == ChartType::Donut);
         break;
     case ChartType::Scatter:
         draw_scatter(painter, layer, plot, range, data, element_opacity,
-                     label_opacity, reveal);
+                     drawn_label_opacity, reveal);
         break;
     }
     painter.restore();

@@ -1,4 +1,5 @@
 #include "fileassociations.h"
+#include "flux-locale.h"
 
 #include <QBuffer>
 #include <QDataStream>
@@ -34,17 +35,17 @@ QList<Association> associationsFor(const Product &product)
     if (product.id == QStringLiteral("motion-editor")) {
         return {
             {QStringLiteral(".fxmt"), QStringLiteral("FluxMotion.TitleGraphic"),
-             QStringLiteral("Flux Motion Title or Graphic"),
+             flux_text("FluxSetup.FluxMotionTitleOrGraphic"),
              QStringLiteral("application/vnd.omniatv.flux-motion.title+json"),
              QStringLiteral(":/flux/icons/mime-flux-motion-title-graphics.svg"),
              QStringLiteral("flux-motion-title-graphics.ico")},
             {QStringLiteral(".fxmp"), QStringLiteral("FluxMotion.PackedTitleGraphic"),
-             QStringLiteral("Packed Flux Motion Title or Graphic"),
+             flux_text("FluxSetup.PackedFluxMotionTitleOrGraphic"),
              QStringLiteral("application/vnd.omniatv.flux-motion.title-package"),
              QStringLiteral(":/flux/icons/mime-flux-motion-title-graphics.svg"),
              QStringLiteral("flux-motion-title-graphics.ico")},
             {QStringLiteral(".fxmproj"), QStringLiteral("FluxMotion.Project"),
-             QStringLiteral("Flux Motion Project"),
+             flux_text("FluxSetup.FluxMotionProject"),
              QStringLiteral("application/vnd.omniatv.flux-motion.project+json"),
              QStringLiteral(":/flux/icons/mime-flux-motion-project.svg"),
              QStringLiteral("flux-motion-project.ico")}
@@ -53,7 +54,7 @@ QList<Association> associationsFor(const Product &product)
     if (product.id == QStringLiteral("encoder")) {
         return {
             {QStringLiteral(".fxe"), QStringLiteral("FluxEncoder.Queue"),
-             QStringLiteral("Flux Encoder Queue"),
+             flux_text("FluxSetup.FluxEncoderQueue"),
              QStringLiteral("application/vnd.omniatv.flux-encoder.queue+json"),
              QStringLiteral(":/flux/icons/mime-flux-encoder-queue.svg"),
              QStringLiteral("flux-encoder-queue.ico")}
@@ -66,7 +67,7 @@ bool writeIcon(const QString &resource, const QString &destination, QString *err
 {
     QSvgRenderer renderer(resource);
     if (!renderer.isValid()) {
-        if (error) *error = QStringLiteral("The embedded file icon is invalid: %1").arg(resource);
+        if (error) *error = flux_text("FluxSetup.TheEmbeddedFileIconIsInvalid").arg(resource);
         return false;
     }
 
@@ -90,7 +91,7 @@ bool writeIcon(const QString &resource, const QString &destination, QString *err
         QBuffer buffer(&png);
         buffer.open(QIODevice::WriteOnly);
         if (!image.save(&buffer, "PNG")) {
-            if (error) *error = QStringLiteral("Could not encode the Windows file icon.");
+            if (error) *error = flux_text("FluxSetup.CouldNotEncodeTheWindowsFileIcon");
             return false;
         }
         images.append(png);
@@ -112,7 +113,7 @@ bool writeIcon(const QString &resource, const QString &destination, QString *err
 
     QSaveFile output(destination);
     if (!output.open(QIODevice::WriteOnly) || output.write(icon) != icon.size() || !output.commit()) {
-        if (error) *error = QStringLiteral("Could not install the file icon: %1").arg(destination);
+        if (error) *error = flux_text("FluxSetup.CouldNotInstallTheFileIcon").arg(destination);
         return false;
     }
     return true;
@@ -249,12 +250,12 @@ bool registerLinuxAssociations(const Product &product,
 {
     const QString packagePath = mimePackagePath(product);
     if (!QDir().mkpath(QFileInfo(packagePath).absolutePath())) {
-        if (error) *error = QStringLiteral("Could not create the XDG MIME package directory.");
+        if (error) *error = flux_text("FluxSetup.CouldNotCreateTheXDGMIMEPackage");
         return false;
     }
     QSaveFile package(packagePath);
     if (!package.open(QIODevice::WriteOnly)) {
-        if (error) *error = QStringLiteral("Could not write %1.").arg(packagePath);
+        if (error) *error = flux_text("FluxSetup.CouldNotWrite").arg(packagePath);
         return false;
     }
     QXmlStreamWriter xml(&package);
@@ -273,7 +274,7 @@ bool registerLinuxAssociations(const Product &product,
     xml.writeEndElement();
     xml.writeEndDocument();
     if (!package.commit()) {
-        if (error) *error = QStringLiteral("Could not activate %1.").arg(packagePath);
+        if (error) *error = flux_text("FluxSetup.CouldNotActivate").arg(packagePath);
         return false;
     }
 
@@ -303,7 +304,7 @@ bool registerForProduct(const Product &product, const QString &installPath, QStr
 #if defined(Q_OS_WIN)
     const QString iconDir = QDir(installPath).filePath(QStringLiteral(".flux-file-icons"));
     if (!QDir().mkpath(iconDir)) {
-        if (error) *error = QStringLiteral("Could not create the file icon directory.");
+        if (error) *error = flux_text("FluxSetup.CouldNotCreateTheFileIconDirectory");
         return false;
     }
     QSet<QString> writtenIcons;

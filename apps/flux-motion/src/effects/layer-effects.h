@@ -109,6 +109,28 @@ enum class LayerEffectSpace {
     ScreenSpace = 2,
 };
 
+/* Gradient of an effect's stroke, edited with the same gradient selector as
+ * the Appearance panel. Member names mirror the fill gradient on purpose, so
+ * one pattern builder serves both. */
+struct EffectStrokeGradient {
+    int effect_gradient_type = 0; /* 0=linear, 1=radial, 2=conical */
+    int effect_gradient_spread = 0;
+    uint32_t effect_gradient_start_color = 0xFFFFFFFF;
+    uint32_t effect_gradient_end_color = 0xFF000000;
+    float effect_gradient_start_pos = 0.0f;
+    float effect_gradient_end_pos = 1.0f;
+    float effect_gradient_start_opacity = 1.0f;
+    float effect_gradient_end_opacity = 1.0f;
+    float effect_gradient_opacity = 1.0f;
+    float effect_gradient_angle = 0.0f;
+    float effect_gradient_center_x = 0.5f;
+    float effect_gradient_center_y = 0.5f;
+    float effect_gradient_scale = 1.0f;
+    float effect_gradient_focal_x = 0.5f;
+    float effect_gradient_focal_y = 0.5f;
+    std::vector<GradientStop> effect_gradient_stops;
+};
+
 struct LayerEffect {
     OpaqueSerializationPassthrough serialization_passthrough_json;
 
@@ -162,7 +184,7 @@ struct LayerEffect {
     bool affect_layers_behind_invert = false;
     EffectBlendMode blend_mode = EffectBlendMode::Normal;
 
-    /* Cross-layer effect source contract (Development Version 226).
+    /* Cross-layer effect source contract.
      * Source IDs stay independent from visibility: hidden layers can remain
      * render dependencies without being composited into the final frame. */
     std::string effect_source_layer_id;
@@ -209,6 +231,8 @@ struct LayerEffect {
     uint32_t effect_stroke_color = 0x00000000;
     float effect_stroke_width = 0.0f;
     float effect_stroke_opacity = 1.0f;
+    int effect_stroke_fill_type = 0; /* 0=solid, 1=gradient */
+    EffectStrokeGradient effect_stroke_gradient;
     float effect_trim_start = 0.0f;
     float effect_trim_end = 100.0f;
     float effect_trim_offset = 0.0f;

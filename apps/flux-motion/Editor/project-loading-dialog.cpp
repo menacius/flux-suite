@@ -1,4 +1,5 @@
 #include "project-loading-dialog.h"
+#include "title-localization.h"
 
 #include <QCoreApplication>
 #include <QEventLoop>
@@ -7,6 +8,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QVBoxLayout>
+#include <QDialogButtonBox>
 
 #include <algorithm>
 
@@ -14,14 +16,14 @@ namespace fxm::editor {
 
 ProjectLoadingDialog::ProjectLoadingDialog(QWidget *parent) : QDialog(parent)
 {
-    setWindowTitle(QStringLiteral("Opening Flux Motion Project"));
+    setWindowTitle(fxm_tr("OBSTitles.OpeningFluxMotionProject"));
     setWindowModality(Qt::WindowModal);
     setModal(false);
     setMinimumWidth(440);
     setSizeGripEnabled(false);
 
     auto *layout = new QVBoxLayout(this);
-    step_ = new QLabel(QStringLiteral("Reading project"), this);
+    step_ = new QLabel(fxm_tr("OBSTitles.ReadingProject"), this);
     QFont font = step_->font();
     font.setBold(true);
     step_->setFont(font);
@@ -31,17 +33,18 @@ ProjectLoadingDialog::ProjectLoadingDialog(QWidget *parent) : QDialog(parent)
     progress_ = new QProgressBar(this);
     progress_->setRange(0, 100);
     progress_->setValue(0);
-    cancel_ = new QPushButton(QStringLiteral("Cancel"), this);
+    auto *buttons = new QDialogButtonBox(this);
+    cancel_ = buttons->addButton(fxm_tr("OBSTitles.Cancel"), QDialogButtonBox::RejectRole);
     cancel_->setAutoDefault(false);
     connect(cancel_, &QPushButton::clicked, this, [this]() {
         cancelled_ = true;
         cancel_->setEnabled(false);
-        cancel_->setText(QStringLiteral("Cancelling…"));
+        cancel_->setText(fxm_tr("OBSTitles.Cancelling"));
     });
     layout->addWidget(step_);
     layout->addWidget(file_);
     layout->addWidget(progress_);
-    layout->addWidget(cancel_, 0, Qt::AlignRight);
+    layout->addWidget(buttons);
 }
 
 void ProjectLoadingDialog::setCancellable(bool cancellable)

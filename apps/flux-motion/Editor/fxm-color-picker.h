@@ -1,6 +1,11 @@
 #pragma once
 
 #include <QAbstractSpinBox>
+#include "title-localization.h"
+#include <QApplication>
+#include <QEvent>
+#include <QPointer>
+#include <QTimer>
 #include <QButtonGroup>
 #include <QColor>
 #include <QComboBox>
@@ -167,7 +172,7 @@ public:
     {
         setFixedSize(52, 38);
         setCursor(Qt::PointingHandCursor);
-        setToolTip(QStringLiteral("Previous / current colour. Click the left half to revert."));
+        setToolTip(fxm_tr("OBSTitles.PreviousCurrentColourClickTheLeftHalfTooltip"));
     }
     QColor original, current;
     std::function<void()> revert;
@@ -289,6 +294,41 @@ private:
     QPoint offset_;
 };
 
+/* Closes a tool window once it has lost focus completely: neither it nor one
+ * of its own child popups (menus, combo lists) is active any more. `keep_open`
+ * can veto, for example while the user works on another window on purpose. */
+class PopupFocusCloser final : public QObject {
+public:
+    PopupFocusCloser(QWidget *target, std::function<bool()> keep_open = {})
+        : QObject(target), target_(target), keep_open_(std::move(keep_open))
+    {
+        target->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == target_ && event->type() == QEvent::WindowDeactivate) {
+            QTimer::singleShot(60, this, [this]() {
+                if (!target_ || !target_->isVisible() || target_->isActiveWindow() ||
+                    QApplication::activePopupWidget())
+                    return;
+                QWidget *active = QApplication::activeWindow();
+                if (active && target_->isAncestorOf(active))
+                    return;
+                if (keep_open_ && keep_open_())
+                    return;
+                target_->close();
+            });
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QPointer<QWidget> target_;
+    std::function<bool()> keep_open_;
+};
+
 class ColorPicker : public QWidget {
 public:
     /* Called for every user edit; never for set_color(). */
@@ -319,8 +359,8 @@ public:
         strips->setSpacing(4);
         hue_ = new ColorStrip(ColorStrip::Hue, this);
         alpha_ = new ColorStrip(ColorStrip::Alpha, this);
-        hue_->setToolTip(QStringLiteral("Hue"));
-        alpha_->setToolTip(QStringLiteral("Opacity"));
+        hue_->setToolTip(fxm_tr("OBSTitles.HueTooltip"));
+        alpha_->setToolTip(fxm_tr("OBSTitles.Opacity"));
         strips->addWidget(hue_);
         strips->addWidget(alpha_);
         middle->addLayout(strips, 1);
@@ -335,7 +375,7 @@ public:
         hex_ = new HexEdit(this);
         hex_->setMaxLength(9);
         hex_->setFixedWidth(68);
-        hex_->setToolTip(QStringLiteral("Hex: RRGGBB or RRGGBBAA"));
+        hex_->setToolTip(fxm_tr("OBSTitles.HexRRGGBBOrRRGGBBAATooltip"));
         numbers->addWidget(hex_);
         mode_ = new QComboBox(this);
         mode_->addItems({QStringLiteral("RGB"), QStringLiteral("HSB")});
@@ -350,7 +390,7 @@ public:
         opacity_ = make_spin();
         opacity_->setRange(0, 100);
         opacity_->setSuffix(QStringLiteral("%"));
-        opacity_->setToolTip(QStringLiteral("Opacity"));
+        opacity_->setToolTip(fxm_tr("OBSTitles.Opacity"));
         opacity_->setMinimumWidth(46);
         numbers->addWidget(opacity_, 1);
         root->addLayout(numbers);

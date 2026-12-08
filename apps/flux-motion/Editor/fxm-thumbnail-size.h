@@ -1,6 +1,7 @@
 #pragma once
 
 #include "title-assets.h"
+#include "title-localization.h"
 
 #include <QEvent>
 #include <QHBoxLayout>
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <functional>
 #include <utility>
+#include "fxm-theme-style.h"
 
 /* The one thumbnail size control of the library panels: a slim slider row,
  * also driven by Ctrl+wheel over the list. The size is saved per library. */
@@ -41,13 +43,13 @@ inline QSize apply_thumbnail_metrics(QListWidget *list, int extent)
 /* The zoom slider looks the same under the editor theme and inside OBS. */
 inline void style_zoom_slider(QSlider *slider)
 {
-    slider->setStyleSheet(QStringLiteral(
+    slider->setStyleSheet(fxm_themed(QStringLiteral(
         "QSlider{background:transparent;}"
-        "QSlider::groove:horizontal{height:3px;border:none;border-radius:1px;background:#46464e;}"
-        "QSlider::sub-page:horizontal{height:3px;border-radius:1px;background:#7838f5;}"
-        "QSlider::add-page:horizontal{height:3px;border-radius:1px;background:#46464e;}"
+        "QSlider::groove:horizontal{height:3px;border:none;border-radius:1px;background:@border_strong;}"
+        "QSlider::sub-page:horizontal{height:3px;border-radius:1px;background:@accent;}"
+        "QSlider::add-page:horizontal{height:3px;border-radius:1px;background:@border_strong;}"
         "QSlider::handle:horizontal{width:11px;height:11px;margin:-4px 0;border:none;"
-        "border-radius:5px;background:#f2f2f5;}"));
+        "border-radius:5px;background:@bright;}")));
     slider->setMinimumHeight(16);
 }
 
@@ -99,8 +101,8 @@ inline QSlider *add_thumbnail_size_row(QBoxLayout *layout, QListWidget *list,
         QSettings(QStringLiteral("FluxMotion"), QStringLiteral("EditorPanels"))
             .value(key, kThumbnailDefault).toInt(),
         kThumbnailMinimum, kThumbnailMaximum));
-    slider->setToolTip(QStringLiteral("Thumbnail size (Ctrl + mouse wheel over the list)"));
-    slider->setAccessibleName(QStringLiteral("Thumbnail size"));
+    slider->setToolTip(fxm_tr("OBSTitles.ThumbnailSizeCtrlMouseWheelOverTheTooltip"));
+    slider->setAccessibleName(fxm_tr("OBSTitles.TemplateCardSize"));
     slider->setMaximumWidth(160);
     style_zoom_slider(slider);
     row->addStretch(1);

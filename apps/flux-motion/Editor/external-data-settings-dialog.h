@@ -1,8 +1,10 @@
 #pragma once
 
+#include "external-data.h"
 #include "title-data.h"
 
 #include <QDialog>
+#include <QString>
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,7 +35,8 @@ private:
     void clear_form();
     void update_control_visibility();
     void update_runtime_status();
-    void refresh_discovered_fields();
+    void refresh_discovered_fields(const ExternalDataSourceView &view);
+    ExternalDataSourceView settings_view(const ExternalDataSourceDefinition &source) const;
     void add_field_row(const ExternalDataFieldDefinition *field = nullptr,
                        const ExternalDataValue *manual_value = nullptr,
                        bool pinned = true, bool discovered = false,
@@ -55,6 +58,10 @@ private:
     std::vector<PendingBinding> pending_bindings_;
     std::vector<std::string> original_source_ids_;
     int current_row_ = -1;
+    uint64_t seen_revision_ = 0;
+    std::string seen_source_;
+    ExternalDataConnectionState seen_connection_ = ExternalDataConnectionState::Disconnected;
+    QString listed_note_;
     bool loading_ = false;
 
     QListWidget *source_list_ = nullptr;

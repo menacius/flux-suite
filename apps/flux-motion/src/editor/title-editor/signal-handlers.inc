@@ -324,14 +324,12 @@ void TitleEditor::show_about()
     dialog.setModal(true);
     dialog.setWindowFlags(dialog.windowFlags() | Qt::FramelessWindowHint);
     dialog.setAttribute(Qt::WA_TranslucentBackground);
-    dialog.setFixedSize(760, 292);
+    dialog.setFixedSize(flux::brand::kCardSize);
 
     auto *layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-
-    auto *about_graphic = new FluxMotionAboutGraphic(&dialog);
-    layout->addWidget(about_graphic);
+    layout->addWidget(new flux::brand::AboutWidget(fxm_brand_card_spec(), &dialog));
 
     dialog.exec();
 }
@@ -491,6 +489,7 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     tabs->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     tabs->addItem(fxm_tr("OBSTitles.EditorPreferences"));
     tabs->addItem(fxm_tr("OBSTitles.Appearance"));
+    tabs->addItem(QStringLiteral("3D"));
     tabs->addItem(fxm_tr("OBSTitles.Advanced"));
     tabs->addItem(fxm_tr("OBSTitles.Logging"));
     tabs->setStyleSheet(QStringLiteral(
@@ -617,7 +616,7 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
         const QString filter = fxm_tr(
             "OBSTitles.WindowsExecutableFilesFilter");
 #else
-        const QString filter = fxm_tr("OBSTitles.AllFilesFilter");
+        const QString filter = fxm_tr("OBSTitles.AllFiles");
 #endif
         const QString path = QFileDialog::getOpenFileName(
             dialog, fxm_tr("OBSTitles.ChooseFluxEncoderExecutable"),
@@ -682,7 +681,7 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     canvas_group_layout->addLayout(canvas_grid);
 
     const QString group_style = QStringLiteral(
-        "QGroupBox{color:%1;border:1px solid %2;border-radius:5px;margin-top:8px;font-weight:bold;}"
+        "QGroupBox{color:%1;border:1px solid %2;border-radius:4px;margin-top:8px;font-weight:bold;}"
         "QGroupBox::title{subcontrol-origin:margin;left:8px;padding:0 4px;background:%3;}")
         .arg(text.name(QColor::HexRgb), border.name(QColor::HexRgb), window.name(QColor::HexRgb));
     timeline_group->setStyleSheet(group_style);
@@ -717,7 +716,7 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
         const QColor label_color = color.lightness() < 128 ? Qt::white : Qt::black;
         button->setText(color_to_text(color));
         button->setStyleSheet(QStringLiteral(
-            "QPushButton{color:%1;background:%2;border:1px solid %3;border-radius:3px;padding:4px 8px;text-align:left;}"
+            "QPushButton{color:%1;background:%2;border:1px solid %3;border-radius:4px;padding:4px 8px;text-align:left;}"
             "QPushButton:hover{border-color:%4;}")
             .arg(label_color.name(QColor::HexRgb),
                  color.name(QColor::HexArgb),
@@ -792,7 +791,7 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.TextBoundingBoxes"), TitlePreferences::CanvasHelperColorRole::TextBoundingBox);
     add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.CanvasSnapLines"), TitlePreferences::CanvasHelperColorRole::CanvasSnapLines);
     add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.ObjectSnapLines"), TitlePreferences::CanvasHelperColorRole::ObjectSnapLines);
-    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.CanvasBorderColor"), TitlePreferences::CanvasHelperColorRole::CanvasBorder);
+    add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.CanvasBorder"), TitlePreferences::CanvasHelperColorRole::CanvasBorder);
     add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.ActionSafeGuides"), TitlePreferences::CanvasHelperColorRole::ActionSafe);
     add_canvas_color_row(canvas_row++, fxm_tr("OBSTitles.GraphicsSafeGuides"), TitlePreferences::CanvasHelperColorRole::GraphicsSafe);
     add_color_button_row(canvas_grid, canvas_row++, fxm_tr("OBSTitles.SceneMaskObjects"), []() { return TitlePreferences::scene_mask_color(); }, [update_appearance](const QColor &color) {
@@ -800,6 +799,109 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
         update_appearance();
     });
     canvas_grid->setColumnStretch(2, 1);
+
+    auto *three_d_page = new QWidget(pages);
+    auto *three_d_layout = new QVBoxLayout(three_d_page);
+    three_d_layout->setContentsMargins(0, 0, 0, 0);
+    three_d_layout->setSpacing(10);
+    auto *three_d_title = new QLabel(QStringLiteral("3D"), three_d_page);
+    three_d_title->setFont(title_font);
+    three_d_layout->addWidget(three_d_title);
+    auto make_three_d_group = [&](const QString &name) {
+        auto *group = new QGroupBox(name, three_d_page);
+        group->setStyleSheet(group_style);
+        auto *form = new QFormLayout(group);
+        form->setContentsMargins(10, 12, 10, 10);
+        form->setSpacing(8);
+        three_d_layout->addWidget(group);
+        return std::make_pair(group, form);
+    };
+    const auto [quality_group, quality_form] =
+        make_three_d_group(QStringLiteral("Quality"));
+    const auto [occlusion_group, occlusion_form] =
+        make_three_d_group(fxm_tr("OBSTitles.AmbientOcclusion"));
+    const auto [reflection_group, reflection_form] =
+        make_three_d_group(QStringLiteral("Reflections"));
+
+    auto *shadow_map_size = new QComboBox(quality_group);
+    for (int size : {256, 512, 1024, 2048, 4096})
+        shadow_map_size->addItem(fxm_tr("OBSTitles.Px2").arg(size), size);
+    const int shadow_map_index = shadow_map_size->findData(
+        TitlePreferences::shadow_map_size_px());
+    shadow_map_size->setCurrentIndex(shadow_map_index >= 0 ? shadow_map_index : 3);
+    shadow_map_size->setToolTip(QStringLiteral(
+        "Resolution used for 3D shadow maps. Higher values improve shadow detail but use more GPU memory and time. The selected value is saved permanently for future sessions."));
+    quality_form->addRow(fxm_tr("OBSTitles.ShadowmapSize"), shadow_map_size);
+
+    auto *antialiasing_3d = new QComboBox(quality_group);
+    antialiasing_3d->addItem(fxm_tr("OBSTitles.Off"), 1);
+    antialiasing_3d->addItem(fxm_tr("OBSTitles.x2SupersamplingDefault"), 2);
+    antialiasing_3d->addItem(fxm_tr("OBSTitles.x3Supersampling"), 3);
+    antialiasing_3d->addItem(fxm_tr("OBSTitles.x4Supersampling"), 4);
+    antialiasing_3d->setCurrentIndex(std::max(0, antialiasing_3d->findData(
+        TitlePreferences::depth_supersample_factor())));
+    antialiasing_3d->setToolTip(QStringLiteral(
+        "Antialiasing of 3D layers. 3x3 and 4x4 draw 9 and 16 samples per pixel "
+        "and need far more GPU time and memory than 2x2."));
+    quality_form->addRow(fxm_tr("OBSTitles.Antialiasing"), antialiasing_3d);
+
+    auto *mesh_simplification = new QComboBox(quality_group);
+    mesh_simplification->addItem(fxm_tr("OBSTitles.OffFullDetail"), 0);
+    mesh_simplification->addItem(fxm_tr("OBSTitles.BalancedDefault"), 1);
+    mesh_simplification->addItem(fxm_tr("OBSTitles.Strong"), 2);
+    mesh_simplification->setCurrentIndex(std::max(0, mesh_simplification->findData(
+        TitlePreferences::mesh_simplification_level())));
+    mesh_simplification->setToolTip(QStringLiteral(
+        "Polygon count of extruded and bevelled 3D shapes, text and charts. "
+        "Balanced merges flat and evenly sloped areas into larger polygons "
+        "without changing the shape. Strong also samples corners and curves "
+        "more coarsely; the difference is only visible up close at bevel "
+        "corners."));
+    quality_form->addRow(fxm_tr("OBSTitles.MeshSimplification"), mesh_simplification);
+
+    auto *occlusion_enabled = new FxmSwitch(fxm_tr("OBSTitles.AmbientOcclusion"), occlusion_group);
+    occlusion_enabled->setChecked(TitlePreferences::ambient_occlusion_enabled());
+    occlusion_enabled->setToolTip(QStringLiteral(
+        "Darkens creases and the contact areas between 3D layers."));
+    occlusion_form->addRow(QString(), occlusion_enabled);
+    auto *occlusion_intensity = new QSpinBox(occlusion_group);
+    occlusion_intensity->setRange(0, 200);
+    occlusion_intensity->setSuffix(QStringLiteral(" %"));
+    occlusion_intensity->setValue(TitlePreferences::ambient_occlusion_intensity_percent());
+    occlusion_form->addRow(fxm_tr("OBSTitles.OcclusionIntensity"), occlusion_intensity);
+    auto *occlusion_radius = new QSpinBox(occlusion_group);
+    occlusion_radius->setRange(4, 400);
+    occlusion_radius->setSuffix(QStringLiteral(" px"));
+    occlusion_radius->setValue(TitlePreferences::ambient_occlusion_radius_px());
+    occlusion_radius->setToolTip(QStringLiteral(
+        "Distance within which surfaces occlude each other."));
+    occlusion_form->addRow(fxm_tr("OBSTitles.OcclusionRadius"), occlusion_radius);
+
+    auto *planar_reflections = new FxmSwitch(
+        fxm_tr("OBSTitles.PlanarReflections"), reflection_group);
+    planar_reflections->setChecked(
+        TitlePreferences::planar_reflections_enabled());
+    planar_reflections->setToolTip(QStringLiteral(
+        "Exact mirroring on one flat layer. Turn on Planar Reflector in that "
+        "layer's Material Options and give it a Reflection amount."));
+    reflection_form->addRow(QString(), planar_reflections);
+    auto *screen_space_reflections = new FxmSwitch(
+        fxm_tr("OBSTitles.ScreenSpaceReflections"), reflection_group);
+    screen_space_reflections->setChecked(
+        TitlePreferences::screen_space_reflections_enabled());
+    screen_space_reflections->setToolTip(QStringLiteral(
+        "Reflections on every layer with a Reflection amount, including "
+        "extruded sides. Only what the camera sees can be reflected."));
+    reflection_form->addRow(QString(), screen_space_reflections);
+    auto *reflection_hint = new QLabel(QStringLiteral(
+        "Layers reflect according to the Metallic and Roughness values of "
+        "their Material Options. Both need extra GPU time."),
+        reflection_group);
+    reflection_hint->setWordWrap(true);
+    reflection_hint->setStyleSheet(QStringLiteral("color:%1;font-weight:normal;")
+        .arg(disabled_text.name(QColor::HexRgb)));
+    reflection_form->addRow(reflection_hint);
+    three_d_layout->addStretch(1);
 
     auto *advanced_page = new QWidget(pages);
     auto *advanced_layout = new QVBoxLayout(advanced_page);
@@ -829,46 +931,6 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     ram_limit->setToolTip(fxm_tr("OBSTitles.RamCacheLimitTooltip")
         .arg(maximum_ram_cache_mb));
     cache_form->addRow(fxm_tr("OBSTitles.RamCacheLimit"), ram_limit);
-
-    auto *shadow_map_size = new QComboBox(advanced_page);
-    for (int size : {256, 512, 1024, 2048, 4096})
-        shadow_map_size->addItem(QStringLiteral("%1 px").arg(size), size);
-    const int shadow_map_index = shadow_map_size->findData(
-        TitlePreferences::shadow_map_size_px());
-    shadow_map_size->setCurrentIndex(shadow_map_index >= 0 ? shadow_map_index : 3);
-    shadow_map_size->setToolTip(QStringLiteral(
-        "Resolution used for 3D shadow maps. Higher values improve shadow detail but use more GPU memory and time. The selected value is saved permanently for future sessions."));
-    cache_form->addRow(QStringLiteral("Shadowmap Size"), shadow_map_size);
-
-    auto *antialiasing_3d = new QComboBox(advanced_page);
-    antialiasing_3d->addItem(QStringLiteral("Off"), 1);
-    antialiasing_3d->addItem(QStringLiteral("2x2 Supersampling (default)"), 2);
-    antialiasing_3d->addItem(QStringLiteral("3x3 Supersampling"), 3);
-    antialiasing_3d->addItem(QStringLiteral("4x4 Supersampling"), 4);
-    antialiasing_3d->setCurrentIndex(std::max(0, antialiasing_3d->findData(
-        TitlePreferences::depth_supersample_factor())));
-    antialiasing_3d->setToolTip(QStringLiteral(
-        "Antialiasing of 3D layers. 3x3 and 4x4 draw 9 and 16 samples per pixel "
-        "and need far more GPU time and memory than 2x2."));
-    cache_form->addRow(QStringLiteral("3D Antialiasing"), antialiasing_3d);
-
-    auto *occlusion_enabled = new FxmSwitch(QStringLiteral("Ambient Occlusion"), advanced_page);
-    occlusion_enabled->setChecked(TitlePreferences::ambient_occlusion_enabled());
-    occlusion_enabled->setToolTip(QStringLiteral(
-        "Darkens creases and the contact areas between 3D layers."));
-    cache_form->addRow(QString(), occlusion_enabled);
-    auto *occlusion_intensity = new QSpinBox(advanced_page);
-    occlusion_intensity->setRange(0, 200);
-    occlusion_intensity->setSuffix(QStringLiteral(" %"));
-    occlusion_intensity->setValue(TitlePreferences::ambient_occlusion_intensity_percent());
-    cache_form->addRow(QStringLiteral("Occlusion Intensity"), occlusion_intensity);
-    auto *occlusion_radius = new QSpinBox(advanced_page);
-    occlusion_radius->setRange(4, 400);
-    occlusion_radius->setSuffix(QStringLiteral(" px"));
-    occlusion_radius->setValue(TitlePreferences::ambient_occlusion_radius_px());
-    occlusion_radius->setToolTip(QStringLiteral(
-        "Distance within which surfaces occlude each other."));
-    cache_form->addRow(QStringLiteral("Occlusion Radius"), occlusion_radius);
 
     auto *disk_path_row = new QWidget(advanced_page);
     auto *disk_path_layout = new QHBoxLayout(disk_path_row);
@@ -904,24 +966,24 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
 
     advanced_layout->addLayout(cache_form);
 
-    auto *danger_box = new QGroupBox(QStringLiteral("Reset Flux Motion"), advanced_page);
+    auto *danger_box = new QGroupBox(fxm_tr("OBSTitles.ResetFluxMotion"), advanced_page);
     auto *danger_layout = new QVBoxLayout(danger_box);
     danger_layout->setContentsMargins(10, 10, 10, 10);
     danger_layout->setSpacing(8);
     auto *danger_description = new QLabel(
-        QStringLiteral("Permanently delete all settings, registry entries and user files."),
+        fxm_tr("OBSTitles.PermanentlyDeleteAllSettingsRegistryEntriesAnd"),
         danger_box);
     danger_description->setWordWrap(true);
     auto *reset_all_settings = new QPushButton(
-        QStringLiteral("Reset All Flux Motion Settings…"), danger_box);
+        fxm_tr("OBSTitles.ResetAllFluxMotionSettings"), danger_box);
     reset_all_settings->setObjectName(QStringLiteral("FxmDangerResetButton"));
     reset_all_settings->setCursor(Qt::PointingHandCursor);
-    reset_all_settings->setStyleSheet(QStringLiteral(
-        "QPushButton#FxmDangerResetButton{background:#b42318;color:white;border:1px solid #7a271a;"
+    reset_all_settings->setStyleSheet(fxm_themed(QStringLiteral(
+        "QPushButton#FxmDangerResetButton{background:@danger;color:white;border:1px solid @danger_border;"
         "border-radius:4px;padding:7px 12px;font-weight:600;}"
-        "QPushButton#FxmDangerResetButton:hover{background:#d92d20;}"
-        "QPushButton#FxmDangerResetButton:pressed{background:#912018;}"
-        "QPushButton#FxmDangerResetButton:disabled{background:#7f1d1d;color:#d1d5db;}"));
+        "QPushButton#FxmDangerResetButton:hover{background:@danger_hover;}"
+        "QPushButton#FxmDangerResetButton:pressed{background:@danger_pressed;}"
+        "QPushButton#FxmDangerResetButton:disabled{background:@danger_disabled;color:@text;}")));
     danger_layout->addWidget(danger_description);
     danger_layout->addWidget(reset_all_settings, 0, Qt::AlignLeft);
     advanced_layout->addWidget(danger_box);
@@ -936,7 +998,7 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     logging_title->setFont(title_font);
     logging_layout->addWidget(logging_title);
     auto *logging_scope_hint = new QLabel(
-        QStringLiteral("Plugin, editor, rendering, cache and media logs. OBS source diagnostics are configured only in the OBS plugin preferences."),
+        fxm_tr("OBSTitles.PluginEditorRenderingCacheAndMediaLogs"),
         logging_page);
     logging_scope_hint->setWordWrap(true);
     logging_scope_hint->setStyleSheet(QStringLiteral("color:%1;")
@@ -1033,6 +1095,7 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
 
     pages->addWidget(editor_page);
     pages->addWidget(colors_page);
+    pages->addWidget(three_d_page);
     pages->addWidget(advanced_page);
     pages->addWidget(logging_page);
     content_layout->addWidget(tabs);
@@ -1130,6 +1193,13 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
                 FXM_LOG_INFO("Preferences", QStringLiteral("Set 3D supersampling=%1").arg(factor));
                 refresh_previews();
             });
+    connect(mesh_simplification, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            dialog, [mesh_simplification, refresh_previews]() {
+                const int level = mesh_simplification->currentData().toInt();
+                TitlePreferences::set_mesh_simplification_level(level);
+                FXM_LOG_INFO("Preferences", QStringLiteral("Set 3D mesh simplification=%1").arg(level));
+                refresh_previews();
+            });
     connect(occlusion_enabled, &QCheckBox::toggled, dialog,
             [refresh_previews](bool enabled) {
                 TitlePreferences::set_ambient_occlusion_enabled(enabled);
@@ -1144,6 +1214,18 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     connect(occlusion_radius, QOverload<int>::of(&QSpinBox::valueChanged),
             dialog, [refresh_previews](int value) {
                 TitlePreferences::set_ambient_occlusion_radius_px(value);
+                refresh_previews();
+            });
+    connect(planar_reflections, &QCheckBox::toggled, dialog,
+            [refresh_previews](bool enabled) {
+                TitlePreferences::set_planar_reflections_enabled(enabled);
+                FXM_LOG_INFO("Preferences", QStringLiteral("Set planar reflections=%1").arg(enabled ? 1 : 0));
+                refresh_previews();
+            });
+    connect(screen_space_reflections, &QCheckBox::toggled, dialog,
+            [refresh_previews](bool enabled) {
+                TitlePreferences::set_screen_space_reflections_enabled(enabled);
+                FXM_LOG_INFO("Preferences", QStringLiteral("Set screen-space reflections=%1").arg(enabled ? 1 : 0));
                 refresh_previews();
             });
     connect(disk_path, &QLineEdit::editingFinished, dialog, [disk_path]() {
@@ -1169,7 +1251,7 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
     });
     connect(reset_all_settings, &QPushButton::clicked, dialog, [dialog]() {
         const auto answer = QMessageBox::warning(
-            dialog, QStringLiteral("Reset all Flux Motion settings"),
+            dialog, fxm_tr("OBSTitles.ResetAllFluxMotionSettings2"),
             QStringLiteral(
                 "This permanently deletes all Flux Motion settings, Windows registry entries, "
                 "titles, layouts, presets, palettes, installed user effects, cache files and logs.\n\n"
@@ -1179,18 +1261,18 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
             return;
 
         const auto final_answer = QMessageBox::critical(
-            dialog, QStringLiteral("Confirm permanent deletion"),
-            QStringLiteral("Delete all Flux Motion settings, registry entries and files now?"),
+            dialog, fxm_tr("OBSTitles.ConfirmPermanentDeletion"),
+            fxm_tr("OBSTitles.DeleteAllFluxMotionSettingsRegistryEntries"),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (final_answer != QMessageBox::Yes)
             return;
 
         const QStringList failures = fxm_reset_all_user_data();
         QMessageBox::information(
-            dialog, QStringLiteral("Reset complete"),
+            dialog, fxm_tr("OBSTitles.ResetComplete"),
             failures.isEmpty()
-                ? QStringLiteral("All Flux Motion settings, registry entries and files were deleted. Close and restart OBS before using the plugin again.")
-                : QStringLiteral("The reset completed, but some in-use files could not be deleted. Close OBS, remove the remaining Flux Motion files, and restart OBS.\n\nRemaining:\n%1")
+                ? fxm_tr("OBSTitles.AllFluxMotionSettingsRegistryEntriesAnd")
+                : fxm_tr("OBSTitles.TheResetCompletedButSomeInUse")
                       .arg(failures.join(QLatin1Char('\n'))));
         dialog->close();
     });
@@ -1312,6 +1394,38 @@ void TitleEditor::update_display_refresh_pacing()
 
 }
 
+bool TitleEditor::playback_pointer_event_already_passed(const QEvent *event) const
+{
+    /* Qt allocates delivery events on the stack, so the address alone repeats
+     * across unrelated moves. Same address, timestamp and position identify
+     * one event propagating from a child to its parents. */
+    if (!event || event != playback_pointer_passed_event_)
+        return false;
+    const auto *point_event = static_cast<const QSinglePointEvent *>(event);
+    return point_event->timestamp() == playback_pointer_passed_timestamp_ &&
+        point_event->globalPosition() == playback_pointer_passed_global_;
+}
+
+void TitleEditor::deliver_trailing_playback_pointer()
+{
+    QWidget *target = playback_pointer_trailing_target_.data();
+    playback_pointer_trailing_target_.clear();
+    if (shutting_down_ || !target || !target->isVisible() ||
+        QApplication::mouseButtons() != Qt::NoButton)
+        return;
+    const QPointF global = playback_pointer_trailing_global_;
+    const QPointF local = target->mapFromGlobal(global);
+    QMouseEvent move(QEvent::MouseMove, local, global, Qt::NoButton,
+                     Qt::NoButton, playback_pointer_trailing_modifiers_);
+    if (playback_pointer_view_clock_.isValid())
+        playback_pointer_view_clock_.restart();
+    else
+        playback_pointer_view_clock_.start();
+    delivering_coalesced_pointer_ = true;
+    QCoreApplication::sendEvent(target, &move);
+    delivering_coalesced_pointer_ = false;
+}
+
 bool TitleEditor::eventFilter(QObject *watched, QEvent *event)
 {
     if (shutting_down_)
@@ -1362,28 +1476,66 @@ bool TitleEditor::eventFilter(QObject *watched, QEvent *event)
      * for the canvas/timeline and for explicitly opted-in controls, while
      * coalescing passive intermediate movement to at most 30 Hz elsewhere. Press, drag,
      * wheel, tooltip and enter/leave events are unaffected. */
-    if (playing_ && watched_in_editor &&
+    /* The canvas and timeline used to be exempt. Every passive move there ran
+     * the full hit-test chain (layer geometry at the playhead, guides, rulers,
+     * handles, timeline rows) and marked the GPU overlay dirty, so a 1 kHz mouse
+     * competed with the transport tick on the GUI thread. They now get one
+     * delivery per project frame — the canvas only presents at that rate
+     * anyway — plus a trailing delivery so hover and cursor shape settle on the
+     * final pointer position. A move that propagates from a child to its
+     * parent is the same QEvent and is never split. QWindow-level deliveries
+     * (the native canvas) pass through: the widget delivery is coalesced. */
+    if (playing_ && watched_in_editor && watched_widget &&
+        !delivering_coalesced_pointer_ &&
         (type == QEvent::MouseMove || type == QEvent::HoverMove) &&
-        QApplication::mouseButtons() == Qt::NoButton) {
-        const bool canvas_pointer_target = watched_widget && canvas_ &&
+        QApplication::mouseButtons() == Qt::NoButton &&
+        !playback_pointer_event_already_passed(event)) {
+        const bool canvas_pointer_target = canvas_ &&
             (watched_widget == canvas_ || canvas_->isAncestorOf(watched_widget));
-        const bool timeline_pointer_target = watched_widget && timeline_ &&
+        const bool timeline_pointer_target = timeline_ &&
             (watched_widget == timeline_ || timeline_->isAncestorOf(watched_widget));
-        const bool continuous_pointer_target = watched_widget &&
+        const bool continuous_pointer_target =
             watched_widget->property("fxmContinuousPointerDuringPlayback").toBool();
-        if (!canvas_pointer_target && !timeline_pointer_target &&
-            !continuous_pointer_target) {
+        if (!continuous_pointer_target) {
+            const bool view_target = canvas_pointer_target || timeline_pointer_target;
             constexpr qint64 kPassivePointerIntervalMs = 33;
-            if (playback_pointer_ui_clock_.isValid() &&
-                playback_pointer_ui_clock_.elapsed() <
-                    kPassivePointerIntervalMs) {
+            const double frame_rate = title_ ? std::max(1.0, title_->frame_rate) : 30.0;
+            const qint64 view_interval_ms = std::clamp<qint64>(
+                static_cast<qint64>(std::floor(1000.0 / frame_rate)),
+                static_cast<qint64>(std::max(1.0, std::ceil(1000.0 / std::max(1.0, display_refresh_hz_)))),
+                kPassivePointerIntervalMs);
+            const qint64 interval_ms = view_target ? view_interval_ms
+                                                   : kPassivePointerIntervalMs;
+            QElapsedTimer &clock = view_target ? playback_pointer_view_clock_
+                                               : playback_pointer_ui_clock_;
+            if (clock.isValid() && clock.elapsed() < interval_ms) {
+                if (view_target && type == QEvent::MouseMove &&
+                    playback_pointer_trailing_timer_) {
+                    auto *mouse_event = static_cast<QMouseEvent *>(event);
+                    playback_pointer_trailing_target_ = canvas_pointer_target
+                        ? static_cast<QWidget *>(canvas_) : watched_widget;
+                    playback_pointer_trailing_global_ = mouse_event->globalPosition();
+                    playback_pointer_trailing_modifiers_ = mouse_event->modifiers();
+                    if (!playback_pointer_trailing_timer_->isActive())
+                        playback_pointer_trailing_timer_->start(static_cast<int>(
+                            std::max<qint64>(1, interval_ms - clock.elapsed())));
+                }
                 event->accept();
                 return true;
             }
-            if (playback_pointer_ui_clock_.isValid())
-                playback_pointer_ui_clock_.restart();
+            if (clock.isValid())
+                clock.restart();
             else
-                playback_pointer_ui_clock_.start();
+                clock.start();
+            if (view_target && type == QEvent::MouseMove) {
+                playback_pointer_trailing_target_.clear();
+                if (playback_pointer_trailing_timer_)
+                    playback_pointer_trailing_timer_->stop();
+            }
+            auto *point_event = static_cast<QSinglePointEvent *>(event);
+            playback_pointer_passed_event_ = event;
+            playback_pointer_passed_timestamp_ = point_event->timestamp();
+            playback_pointer_passed_global_ = point_event->globalPosition();
         }
     }
 

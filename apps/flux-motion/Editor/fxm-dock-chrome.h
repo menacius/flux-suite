@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QApplication>
+#include "title-localization.h"
 #include <QContextMenuEvent>
 #include <QDockWidget>
 #include <QEvent>
@@ -22,8 +23,7 @@ public:
     {
         setObjectName(QStringLiteral("FxmDockGrip"));
         setCursor(Qt::OpenHandCursor);
-        setToolTip(QObject::tr("Drag to move the panel. Double-click to float it. "
-                               "Right-click for more."));
+        setToolTip(fxm_tr("OBSTitles.DragToMoveThePanelDoubleClickTooltip"));
         setAttribute(Qt::WA_Hover, true);
     }
 
@@ -48,9 +48,9 @@ protected:
     {
         const auto features = dock_->features();
         QMenu menu(this);
-        QAction *float_action = menu.addAction(QObject::tr("Float panel"));
+        QAction *float_action = menu.addAction(fxm_tr("OBSTitles.FloatPanel"));
         float_action->setEnabled(features.testFlag(QDockWidget::DockWidgetFloatable));
-        QAction *close_action = menu.addAction(QObject::tr("Close panel"));
+        QAction *close_action = menu.addAction(fxm_tr("OBSTitles.ClosePanel"));
         close_action->setEnabled(features.testFlag(QDockWidget::DockWidgetClosable));
         QAction *chosen = menu.exec(event->globalPos());
         if (chosen == float_action)

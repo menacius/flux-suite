@@ -3,8 +3,8 @@ void PropertiesPanel::refresh_media_preview(const QString &path)
     if (!media_preview_ || !layer_)
         return;
     const bool video = layer_->type == LayerType::Video;
-    media_preview_->setEmptyText(video ? QStringLiteral("Choose a video")
-                                       : QStringLiteral("Choose an image"));
+    media_preview_->setEmptyText(video ? fxm_tr("OBSTitles.ChooseAVideo")
+                                       : fxm_tr("OBSTitles.ChooseAnImage"));
     media_preview_->setAcceptedSuffixes(
         video ? QStringList{}
               : QStringList{QStringLiteral("png"), QStringLiteral("jpg"),
@@ -39,7 +39,7 @@ void PropertiesPanel::refresh_media_preview(const QString &path)
         detail << QStringLiteral("%1 × %2").arg(frame.image.width()).arg(frame.image.height());
     detail << info.suffix().toUpper() << QLocale().formattedDataSize(info.size());
     media_preview_->setPicture(path, frame.image, detail.join(QStringLiteral("  ·  ")),
-                               QStringLiteral("Loading preview..."));
+                               fxm_tr("OBSTitles.LoadingPreview"));
 }
 
 void PropertiesPanel::reset_panel_defaults(const QString &panel_key)
@@ -72,6 +72,42 @@ void PropertiesPanel::reset_panel_defaults(const QString &panel_key)
     auto begin_text_property_change = [&]() {
         if (active_text_selection)
             emit text_property_change_started(layer_->id);
+    };
+
+    const auto reset_appearance = [&]() {
+        if (text_like) {
+            begin_text_property_change();
+            RichTextCharFormat format = rich_text_char_format_from_layer(defaults);
+            const uint32_t mask = RichTextCharFillColor | RichTextCharStroke;
+            apply_rich_text_format_to_layer_range(
+                *layer_, format, mask, active_text_selection);
+            emit text_char_format_changed(layer_->id, format, mask);
+        } else {
+            layer_->fill_color = defaults.fill_color;
+            layer_->stroke_color = defaults.stroke_color;
+            layer_->stroke_width = defaults.stroke_width;
+            set_animated_value(layer_->stroke_width_prop, t,
+                               defaults.stroke_width);
+            set_animated_value(layer_->fill_color_a, t,
+                               defaults.fill_color_a.evaluate(0.0));
+            set_animated_value(layer_->fill_color_r, t,
+                               defaults.fill_color_r.evaluate(0.0));
+            set_animated_value(layer_->fill_color_g, t,
+                               defaults.fill_color_g.evaluate(0.0));
+            set_animated_value(layer_->fill_color_b, t,
+                               defaults.fill_color_b.evaluate(0.0));
+            set_animated_value(layer_->stroke_color_a, t,
+                               defaults.stroke_color_a.evaluate(0.0));
+            set_animated_value(layer_->stroke_color_r, t,
+                               defaults.stroke_color_r.evaluate(0.0));
+            set_animated_value(layer_->stroke_color_g, t,
+                               defaults.stroke_color_g.evaluate(0.0));
+            set_animated_value(layer_->stroke_color_b, t,
+                               defaults.stroke_color_b.evaluate(0.0));
+        }
+        layer_->stroke_offset = defaults.stroke_offset;
+        set_animated_value(layer_->stroke_offset_prop, t, defaults.stroke_offset);
+        set_animated_value(layer_->opacity, t, defaults.opacity.evaluate(0.0));
     };
 
     if (key.contains(QStringLiteral("character"))) {
@@ -266,19 +302,25 @@ void PropertiesPanel::reset_panel_defaults(const QString &panel_key)
         layer_->material_accepts_lights = defaults.material_accepts_lights;
         layer_->material_casts_shadows = defaults.material_casts_shadows;
         layer_->material_accepts_shadows = defaults.material_accepts_shadows;
-        set_animated_value(layer_->material_ambient, t,
-                           defaults.material_ambient.evaluate(0.0));
-        set_animated_value(layer_->material_diffuse, t,
-                           defaults.material_diffuse.evaluate(0.0));
         set_animated_value(layer_->material_specular, t,
                            defaults.material_specular.evaluate(0.0));
         set_animated_value(layer_->material_metallic, t,
                            defaults.material_metallic.evaluate(0.0));
         set_animated_value(layer_->material_roughness, t,
                            defaults.material_roughness.evaluate(0.0));
-        set_animated_value(layer_->material_reflection_intensity, t,
-                           defaults.material_reflection_intensity.evaluate(0.0));
         layer_->material_shade_type = defaults.material_shade_type;
+        set_animated_value(layer_->material_emissive_color_a, t,
+                           defaults.material_emissive_color_a.evaluate(0.0));
+        set_animated_value(layer_->material_emissive_color_r, t,
+                           defaults.material_emissive_color_r.evaluate(0.0));
+        set_animated_value(layer_->material_emissive_color_g, t,
+                           defaults.material_emissive_color_g.evaluate(0.0));
+        set_animated_value(layer_->material_emissive_color_b, t,
+                           defaults.material_emissive_color_b.evaluate(0.0));
+        mirror_material_emissive_color(*layer_, t);
+        set_animated_value(layer_->material_emissive_intensity, t,
+                           defaults.material_emissive_intensity.evaluate(0.0));
+        reset_appearance();
     } else if (key.contains(QStringLiteral("geometry"))) {
         layer_->geometry_extrusion_enabled = defaults.geometry_extrusion_enabled;
         set_animated_value(layer_->geometry_extrusion_depth, t,
@@ -357,50 +399,7 @@ void PropertiesPanel::reset_panel_defaults(const QString &panel_key)
         layer_->chart_data_transition_seconds =
             defaults.chart_data_transition_seconds;
     } else if (key.contains(QStringLiteral("appearance"))) {
-        if (text_like) {
-            begin_text_property_change();
-            RichTextCharFormat format = rich_text_char_format_from_layer(defaults);
-            const uint32_t mask = RichTextCharFillColor | RichTextCharStroke;
-            apply_rich_text_format_to_layer_range(
-                *layer_, format, mask, active_text_selection);
-            emit text_char_format_changed(layer_->id, format, mask);
-        } else {
-            layer_->fill_color = defaults.fill_color;
-            layer_->stroke_color = defaults.stroke_color;
-            layer_->stroke_width = defaults.stroke_width;
-            set_animated_value(layer_->stroke_width_prop, t,
-                               defaults.stroke_width);
-            set_animated_value(layer_->fill_color_a, t,
-                               defaults.fill_color_a.evaluate(0.0));
-            set_animated_value(layer_->fill_color_r, t,
-                               defaults.fill_color_r.evaluate(0.0));
-            set_animated_value(layer_->fill_color_g, t,
-                               defaults.fill_color_g.evaluate(0.0));
-            set_animated_value(layer_->fill_color_b, t,
-                               defaults.fill_color_b.evaluate(0.0));
-            set_animated_value(layer_->stroke_color_a, t,
-                               defaults.stroke_color_a.evaluate(0.0));
-            set_animated_value(layer_->stroke_color_r, t,
-                               defaults.stroke_color_r.evaluate(0.0));
-            set_animated_value(layer_->stroke_color_g, t,
-                               defaults.stroke_color_g.evaluate(0.0));
-            set_animated_value(layer_->stroke_color_b, t,
-                               defaults.stroke_color_b.evaluate(0.0));
-        }
-        layer_->stroke_offset = defaults.stroke_offset;
-        set_animated_value(layer_->stroke_offset_prop, t, defaults.stroke_offset);
-        set_animated_value(layer_->opacity, t, defaults.opacity.evaluate(0.0));
-        set_animated_value(layer_->material_emissive_color_a, t,
-                           defaults.material_emissive_color_a.evaluate(0.0));
-        set_animated_value(layer_->material_emissive_color_r, t,
-                           defaults.material_emissive_color_r.evaluate(0.0));
-        set_animated_value(layer_->material_emissive_color_g, t,
-                           defaults.material_emissive_color_g.evaluate(0.0));
-        set_animated_value(layer_->material_emissive_color_b, t,
-                           defaults.material_emissive_color_b.evaluate(0.0));
-        mirror_material_emissive_color(*layer_, t);
-        set_animated_value(layer_->material_emissive_intensity, t,
-                           defaults.material_emissive_intensity.evaluate(0.0));
+        reset_appearance();
     } else if (key.contains(QStringLiteral("animator"))) {
         layer_->text_animators = TextAnimatorStack();
     } else {

@@ -1,4 +1,5 @@
 #include "network-utils.h"
+#include "flux-locale.h"
 
 #include "update-security.h"
 
@@ -40,7 +41,7 @@ bool NetworkUtils::downloadBytes(const QUrl &url, qint64 maximumBytes, QByteArra
     const bool success = reply->error() == QNetworkReply::NoError && !tooLarge;
     if (!success && error) {
         *error = tooLarge ? QStringLiteral("The update response exceeded the size limit.")
-                          : QStringLiteral("Secure download failed: %1").arg(reply->errorString());
+                          : flux_text("FluxSetup.SecureDownloadFailed").arg(reply->errorString());
     }
     reply->deleteLater();
     return success;
@@ -53,7 +54,7 @@ bool NetworkUtils::downloadFile(const QUrl &url, const QString &destination,
     if (!UpdateSecurity::isTrustedRemoteUrl(url, error)) return false;
     QSaveFile output(destination);
     if (!output.open(QIODevice::WriteOnly)) {
-        if (error) *error = QStringLiteral("Could not create the downloaded file.");
+        if (error) *error = flux_text("FluxSetup.CouldNotCreateTheDownloadedFile");
         return false;
     }
 
@@ -83,8 +84,8 @@ bool NetworkUtils::downloadFile(const QUrl &url, const QString &destination,
     const bool success = reply->error() == QNetworkReply::NoError && !wasCancelled && !tooLarge;
     if (!success && error) {
         *error = wasCancelled ? QStringLiteral("Download cancelled.")
-            : tooLarge ? QStringLiteral("The download exceeded the allowed size.")
-                       : QStringLiteral("Secure download failed: %1").arg(reply->errorString());
+            : tooLarge ? flux_text("FluxSetup.TheDownloadExceededTheAllowedSize")
+                       : flux_text("FluxSetup.SecureDownloadFailed").arg(reply->errorString());
     }
     reply->deleteLater();
     if (!success) {
@@ -92,7 +93,7 @@ bool NetworkUtils::downloadFile(const QUrl &url, const QString &destination,
         return false;
     }
     if (!output.commit()) {
-        if (error) *error = QStringLiteral("Could not finalize the downloaded file.");
+        if (error) *error = flux_text("FluxSetup.CouldNotFinalizeTheDownloadedFile");
         return false;
     }
     return true;

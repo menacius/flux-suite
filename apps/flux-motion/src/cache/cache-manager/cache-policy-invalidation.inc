@@ -2,12 +2,20 @@
     add_discrete(title.active_camera);
     add(title.lighting_enabled);
     add(title.default_light_enabled);
+    add(title.environment_enabled);
+    add(QString::fromStdString(title.environment_path));
+    add(quant(title.environment_rotation, 0.05));
+    add(title.environment_color);
+    add(quant(title.environment_intensity, 0.001));
     add(quant(title.environment_exposure, 0.001));
     add(TitlePreferences::shadow_map_size_px());
     add(TitlePreferences::depth_supersample_factor());
+    add(TitlePreferences::mesh_simplification_level());
     add(TitlePreferences::ambient_occlusion_enabled());
     add(TitlePreferences::ambient_occlusion_intensity_percent());
     add(TitlePreferences::ambient_occlusion_radius_px());
+    add(TitlePreferences::planar_reflections_enabled());
+    add(TitlePreferences::screen_space_reflections_enabled());
     for (const TitleLight &light : title.lights) {
         add(light.enabled); add((int)light.type); add((int)light.falloff);
         add_vec3(light.position, 0.25); add_vec3(light.target, 0.25);
@@ -24,7 +32,6 @@
         add_anim(light.shadow_darkness, 0.001);
         add_anim(light.shadow_softness, 0.05);
         add_anim(light.shadow_bias, 0.00001);
-        add_anim(light.environment_rotation, 0.05);
     }
     /* Light layers are sampled on the title clock, like the renderer. */
     for (const auto &light_layer : title.layers) {
@@ -45,7 +52,6 @@
         add_anim(light.shadow_darkness, 0.001);
         add_anim(light.shadow_softness, 0.05);
         add_anim(light.shadow_bias, 0.00001);
-        add_anim(light.environment_rotation, 0.05);
     }
     for (const TitleCamera &camera : title.cameras) {
         add_anim(camera.position_x, 0.25); add_anim(camera.position_y, 0.25);
@@ -100,21 +106,21 @@
         add(layer->geometry_extrusion_direction);
         add(quant(layer->geometry_facet_angle, 0.01));
         add(layer->material_self_shadow);
+        add(layer->material_planar_reflector);
         for (const std::string *map : {&layer->material_diffuse_map,
                  &layer->material_specular_map,
                  &layer->material_metallic_map, &layer->material_roughness_map,
-                 &layer->material_normal_map})
+                 &layer->material_normal_map,
+                 &layer->material_emissive_map,
+                 &layer->material_emissive_strength_map})
             add(QString::fromStdString(*map));
         add(quant(layer->material_normal_strength, 0.001));
         add(layer->material_accepts_lights);
         add(layer->material_casts_shadows);
         add(layer->material_accepts_shadows);
-        add_anim(layer->material_ambient, 0.001);
-        add_anim(layer->material_diffuse, 0.001);
         add_anim(layer->material_specular, 0.001);
         add_anim(layer->material_metallic, 0.001);
         add_anim(layer->material_roughness, 0.001);
-        add_anim(layer->material_reflection_intensity, 0.001);
         add_anim(layer->material_emissive_color_a, 1.0 / 255.0);
         add_anim(layer->material_emissive_color_r, 1.0 / 255.0);
         add_anim(layer->material_emissive_color_g, 1.0 / 255.0);
@@ -270,11 +276,10 @@ bool CacheManager::titleHasTimelineChanges(const Title &title) const
             animated(layer->orientation_y) || animated(layer->orientation_z))
             return true;
         if (animated(layer->position) || animated(layer->scale) || animated(layer->rotation) ||
-            animated(layer->opacity) || animated(layer->material_ambient) ||
-            animated(layer->material_diffuse) || animated(layer->material_specular) ||
+            animated(layer->opacity) || 
+            animated(layer->material_specular) ||
             animated(layer->material_metallic) ||
             animated(layer->material_roughness) ||
-            animated(layer->material_reflection_intensity) ||
             animated(layer->material_emissive_color_a) ||
             animated(layer->material_emissive_color_r) ||
             animated(layer->material_emissive_color_g) ||
@@ -293,6 +298,8 @@ bool CacheManager::titleHasTimelineChanges(const Title &title) const
             animated(layer->stroke_width_prop) ||
             animated(layer->stroke_color_a) || animated(layer->stroke_color_r) ||
             animated(layer->stroke_color_g) || animated(layer->stroke_color_b) ||
+            layer->chart_animation_style != ChartAnimationStyle::None ||
+            layer_has_chart_transition(layer->transitions) ||
             animated(layer->chart_animation_progress) ||
             animated(layer->chart_reveal_progress) ||
             animated(layer->chart_value_transition) ||
@@ -916,6 +923,7 @@ void CacheManager::setCacheEnabled(bool enabled)
         cache_epoch_.fetch_add(1);
         queue_.setAcceptingJobs(false);
         cache_enabled_.store(enabled);
+        set_backdrop_influence_disabled(enabled);
         paused_.store(!enabled);
         if (enabled)
             queue_.setAcceptingJobs(true);
