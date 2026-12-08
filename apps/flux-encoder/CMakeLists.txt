@@ -123,7 +123,7 @@ if(FLUX_ENCODER_BUILD_TESTS)
         tests/export-ipc-contract-test.cpp
         src/app/export-ipc-server.cpp)
     target_include_directories(flux-encoder-export-ipc-contract-test PRIVATE src)
-    target_link_libraries(flux-encoder-export-ipc-contract-test PRIVATE Qt6::Core Qt6::Network)
+    target_link_libraries(flux-encoder-export-ipc-contract-test PRIVATE flux-encoder-core Qt6::Core Qt6::Network)
     add_test(NAME flux-encoder-export-ipc-contract-test COMMAND flux-encoder-export-ipc-contract-test)
     add_executable(flux-encoder-startup-ipc-preset-test
         tests/startup-ipc-preset-test.cpp
