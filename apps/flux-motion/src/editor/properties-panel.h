@@ -60,6 +60,7 @@ class TimecodeSpinBox;
 class AutoStylePreviewWidget;
 class LayoutPropertiesWidget;
 class FxmInspectorHeader;
+class QGridLayout;
 class FxmMediaPreview;
 
 class QAction;
@@ -80,7 +81,7 @@ public:
     void set_title(std::shared_ptr<Title> t);
     void set_active_text_edit_layer(const std::string &layer_id);
     void set_text_style_editor_mode(bool enabled);
-    /* Development Version 435: the layout solver changed sizes/positions of
+    /* The layout solver changed sizes/positions of
      * the current layer; reload the affected inspector values. */
     void refresh_layout_driven_values();
 
@@ -92,6 +93,9 @@ public slots:
     void reopen_color_selector();
     void remember_next_color_popup_position(const QPoint &global_pos);
     bool apply_external_picked_color(const QColor &color, bool commit);
+
+    /* Reflects the editor's Add to path picking state on the button. */
+    void set_text_path_picking(bool picking);
 
 signals:
     void undo_requested();
@@ -114,6 +118,10 @@ signals:
     void keyframe_navigation_requested(double timeline_time);
     void layout_structure_action_requested(const QString &action,
                                            const std::string &layer_id);
+    /* Text on Path: Add to path asks the editor to let the user pick a Path
+     * layer on the canvas, Layers or Timeline; pressing it again cancels. */
+    void text_path_pick_requested(const std::string &layer_id);
+    void text_path_pick_cancel_requested();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -141,6 +149,7 @@ private:
     void load_values();
     void apply_text_style_editor_mode_visibility();
     void update_asset_playback_controls_visibility();
+    void update_text_path_controls();
     void update_ticker_runtime_button();
     void update_transform_dimension_ui(bool supports_3d, LayerDimensionMode mode);
     Q_INVOKABLE void reset_panel_defaults(const QString &panel_key);
@@ -271,6 +280,7 @@ private:
     FxmSegmentedControl *seg_chart_type_ = nullptr;
     FxmSegmentedControl *seg_chart_orientation_ = nullptr;
     QCheckBox       *chk_chart_smooth_ = nullptr;
+    QCheckBox       *chk_chart_pie_bevel_whole_ = nullptr;
     QToolButton     *btn_chart_edit_data_ = nullptr;
     QComboBox       *cmb_chart_data_mode_ = nullptr;
     QComboBox       *cmb_chart_source_ = nullptr;
@@ -317,6 +327,11 @@ private:
     fxm::ui::PaintSwatchButton *btn_chart_gradient_ = nullptr;
     QSpinBox        *spn_chart_precision_ = nullptr;
     QDoubleSpinBox  *spn_chart_transition_ = nullptr;
+    QComboBox       *cmb_chart_intro_style_ = nullptr;
+    QComboBox       *cmb_chart_arrange_ = nullptr;
+    QDoubleSpinBox  *spn_chart_intro_duration_ = nullptr;
+    QDoubleSpinBox  *spn_chart_intro_delay_ = nullptr;
+    QDoubleSpinBox  *spn_chart_intro_stagger_ = nullptr;
     QDoubleSpinBox  *spn_chart_animation_ = nullptr;
     QDoubleSpinBox  *spn_chart_reveal_ = nullptr;
     QDoubleSpinBox  *spn_chart_value_transition_ = nullptr;
@@ -339,6 +354,23 @@ private:
     QPushButton     *btn_kf_chart_element_opacity_ = nullptr;
     QGroupBox       *paragraph_box_ = nullptr;
     QGroupBox       *dynamic_text_box_ = nullptr;
+    QGroupBox       *text_path_box_ = nullptr;
+    QLabel          *lbl_text_path_name_ = nullptr;
+    QLabel          *lbl_text_path_hint_ = nullptr;
+    QPushButton     *btn_text_path_add_ = nullptr;
+    QPushButton     *btn_text_path_remove_ = nullptr;
+    QWidget         *text_path_settings_ = nullptr;
+    QDoubleSpinBox  *spn_text_path_offset_ = nullptr;
+    QDoubleSpinBox  *spn_text_path_first_ = nullptr;
+    QDoubleSpinBox  *spn_text_path_last_ = nullptr;
+    QDoubleSpinBox  *spn_text_path_baseline_ = nullptr;
+    QDoubleSpinBox  *spn_text_path_spacing_ = nullptr;
+    QComboBox       *cmb_text_path_effect_ = nullptr;
+    QCheckBox       *chk_text_path_reverse_ = nullptr;
+    QCheckBox       *chk_text_path_below_ = nullptr;
+    QCheckBox       *chk_text_path_loop_ = nullptr;
+    QCheckBox       *chk_text_path_force_ = nullptr;
+    bool             text_path_picking_ = false;
     QGroupBox       *live_edit_box_ = nullptr;
     QGroupBox       *bullets_box_ = nullptr;
     QGroupBox       *rect_box_     = nullptr;
@@ -564,7 +596,6 @@ private:
 
     /* Image controls */
     FxmMediaPreview *media_preview_ = nullptr;
-    FxmMediaPreview *preview_light_environment_ = nullptr;
     std::string      media_poster_id_;
     void refresh_media_preview(const QString &path);
     QLineEdit       *edit_image_path_ = nullptr;
@@ -617,11 +648,6 @@ private:
     QDoubleSpinBox  *spn_light_target_y_ = nullptr;
     QDoubleSpinBox  *spn_light_target_z_ = nullptr;
     QWidget         *row_light_target_ = nullptr;
-    QWidget         *row_light_environment_map_ = nullptr;
-    QLineEdit       *edt_light_environment_path_ = nullptr;
-    QPushButton     *btn_light_environment_browse_ = nullptr;
-    QPushButton     *btn_light_environment_clear_ = nullptr;
-    QDoubleSpinBox  *spn_light_environment_rotation_ = nullptr;
     QCheckBox       *chk_light_casts_shadows_ = nullptr;
     QDoubleSpinBox  *spn_light_shadow_darkness_ = nullptr;
     QDoubleSpinBox  *spn_light_shadow_softness_ = nullptr;
@@ -640,31 +666,30 @@ private:
     QCheckBox       *chk_write_depth_ = nullptr;
     QCheckBox       *chk_double_sided_ = nullptr;
     QCheckBox       *chk_backface_culling_ = nullptr;
-    QCheckBox       *chk_material_accepts_lights_ = nullptr;
+    QCheckBox       *chk_material_shadeless_ = nullptr;
     QCheckBox       *chk_material_casts_shadows_ = nullptr;
     QCheckBox       *chk_material_accepts_shadows_ = nullptr;
     QCheckBox       *chk_material_self_shadow_ = nullptr;
+    QCheckBox       *chk_material_planar_reflector_ = nullptr;
     /* Diffuse, Specular, Shininess, Metallic, Roughness, Normal. */
-    std::array<QToolButton *, 5> btn_material_maps_ {};
+    std::array<QToolButton *, 7> btn_material_maps_ {};
+    /* 3D layers show the Appearance rows inside Material Options. */
+    void place_appearance(bool in_material);
+    QWidget         *appearance_content_ = nullptr;
+    QGridLayout     *appearance_grid_ = nullptr;
+    QWidget         *appearance_fill_label_ = nullptr;
+    QWidget         *material_appearance_slot_ = nullptr;
     QDoubleSpinBox  *spn_material_normal_strength_ = nullptr;
-    QDoubleSpinBox  *spn_material_ambient_ = nullptr;
-    QDoubleSpinBox  *spn_material_diffuse_ = nullptr;
     QDoubleSpinBox  *spn_material_specular_ = nullptr;
     QDoubleSpinBox  *spn_material_metallic_ = nullptr;
     QDoubleSpinBox  *spn_material_roughness_ = nullptr;
-    QDoubleSpinBox  *spn_material_reflection_ = nullptr;
     QPushButton     *btn_material_emissive_color_ = nullptr;
     QDoubleSpinBox  *spn_material_emissive_intensity_ = nullptr;
-    QPushButton     *btn_kf_material_ambient_ = nullptr;
-    QPushButton     *btn_kf_material_diffuse_ = nullptr;
     QPushButton     *btn_kf_material_specular_ = nullptr;
     QPushButton     *btn_kf_material_metallic_ = nullptr;
     QPushButton     *btn_kf_material_roughness_ = nullptr;
-    QPushButton     *btn_kf_material_reflection_ = nullptr;
     QPushButton     *btn_kf_material_emissive_color_ = nullptr;
     QPushButton     *btn_kf_material_emissive_intensity_ = nullptr;
-    QWidget         *appearance_emissive_color_label_ = nullptr;
-    QWidget         *appearance_emissive_intensity_label_ = nullptr;
     QCheckBox       *chk_geometry_extrusion_ = nullptr;
     QDoubleSpinBox  *spn_geometry_extrusion_depth_ = nullptr;
     fxm::ui::MaterialPreview *material_preview_ = nullptr;

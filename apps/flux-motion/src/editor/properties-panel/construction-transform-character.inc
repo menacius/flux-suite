@@ -8,12 +8,12 @@
     edit_image_path_->setStyleSheet(control_style);
     btn_image_external_binding_ = new QToolButton(image_form_widget);
     btn_image_external_binding_->setIcon(fxm_icon("link-data.svg"));
-    btn_image_external_binding_->setAccessibleName(QStringLiteral("External data binding"));
+    btn_image_external_binding_->setAccessibleName(fxm_tr("OBSTitles.ExternalDataBinding"));
     btn_image_external_binding_->setCheckable(true);
     btn_image_external_binding_->setFixedSize(28, 22);
-    btn_image_external_binding_->setToolTip(QStringLiteral("Bind image path to external data"));
+    btn_image_external_binding_->setToolTip(fxm_tr("OBSTitles.BindImagePathToExternalDataTooltip"));
     btn_image_external_binding_->setStyleSheet(QStringLiteral(
-        "QToolButton{border:1px solid palette(mid);border-radius:3px;}"
+        "QToolButton{border:1px solid palette(mid);border-radius:4px;}"
         "QToolButton:checked{border:2px solid palette(highlight);"
         "background:palette(highlight);color:palette(highlighted-text);}"));
     auto *image_path_row = new QWidget(image_form_widget);
@@ -25,7 +25,7 @@
     btn_clear_image_ = new QToolButton(image_form_widget);
     btn_clear_image_->setIcon(fxm_icon("x.svg"));
     btn_clear_image_->setFixedSize(24, 22);
-    btn_clear_image_->setToolTip(QStringLiteral("Clear selected media"));
+    btn_clear_image_->setToolTip(fxm_tr("OBSTitles.ClearSelectedMediaTooltip"));
     btn_clear_image_->setStyleSheet(fxm_transform_panel_button_style(palette()));
     image_path_layout->addWidget(btn_clear_image_);
     btn_pick_image_ = new QPushButton(fxm_tr("OBSTitles.Browse"), image_form_widget);
@@ -118,7 +118,7 @@
         0, 3, Qt::AlignRight | Qt::AlignVCenter);
     image_box_size_layout->addLayout(image_box_size_grid);
     image_box_size_box_->setMinimumWidth(220);
-    add_form_row(image_form, QStringLiteral("Box size"), image_box_size_box_);
+    add_form_row(image_form, fxm_tr("OBSTitles.BoxSize"), image_box_size_box_);
 
     image_content_layout->addWidget(image_form_widget);
     image_layout->addWidget(image_content);
@@ -495,12 +495,9 @@
             times.push_back(key.time);
         return times;
     });
-    install_prop_delete_all(btn_kf_material_ambient_, &Layer::material_ambient);
-    install_prop_delete_all(btn_kf_material_diffuse_, &Layer::material_diffuse);
     install_prop_delete_all(btn_kf_material_specular_, &Layer::material_specular);
     install_prop_delete_all(btn_kf_material_metallic_, &Layer::material_metallic);
     install_prop_delete_all(btn_kf_material_roughness_, &Layer::material_roughness);
-    install_prop_delete_all(btn_kf_material_reflection_, &Layer::material_reflection_intensity);
     install_group_delete_all(btn_kf_material_emissive_color_,
                              {&Layer::material_emissive_color_a,
                               &Layer::material_emissive_color_r,
@@ -711,10 +708,10 @@
                 }
                 emit_change();
             });
-    connect(chk_material_accepts_lights_, &QCheckBox::toggled, this,
+    connect(chk_material_shadeless_, &QCheckBox::toggled, this,
             [this, can_edit, emit_change](bool value) {
                 if (!can_edit()) return;
-                layer_->material_accepts_lights = value;
+                layer_->material_accepts_lights = !value;
                 emit_change();
             });
     connect(chk_material_casts_shadows_, &QCheckBox::toggled, this,
@@ -735,6 +732,12 @@
                 layer_->material_self_shadow = value;
                 emit_change();
             });
+    connect(chk_material_planar_reflector_, &QCheckBox::toggled, this,
+            [this, can_edit, emit_change](bool value) {
+                if (!can_edit()) return;
+                layer_->material_planar_reflector = value;
+                emit_change();
+            });
     connect(spn_material_normal_strength_,
             QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
             [this, can_edit, emit_change](double value) {
@@ -748,12 +751,16 @@
             AnimatedProperty Layer::*amount;
             const char *name;
         };
-        const std::array<MapSlot, 5> slots_ {{
-            {&Layer::material_diffuse_map, &Layer::material_diffuse, "Diffuse"},
-            {&Layer::material_specular_map, &Layer::material_specular, "Specular"},
-            {&Layer::material_metallic_map, &Layer::material_metallic, "Metallic"},
-            {&Layer::material_roughness_map, &Layer::material_roughness, "Roughness"},
-            {&Layer::material_normal_map, nullptr, "Normal"}}};
+        const std::array<MapSlot, 7> slots_ {{
+            {&Layer::material_diffuse_map, nullptr, "OBSTitles.Diffuse"},
+            {&Layer::material_specular_map, &Layer::material_specular, "OBSTitles.Specular"},
+            {&Layer::material_metallic_map, &Layer::material_metallic, "OBSTitles.Metallic"},
+            {&Layer::material_roughness_map, &Layer::material_roughness, "OBSTitles.Roughness"},
+            {&Layer::material_normal_map, nullptr, "OBSTitles.Normal"},
+            {&Layer::material_emissive_map, &Layer::material_emissive_intensity,
+             "Emission"},
+            {&Layer::material_emissive_strength_map,
+             &Layer::material_emissive_intensity, "Emission strength"}}};
         for (std::size_t i = 0; i < slots_.size(); ++i) {
             const MapSlot slot = slots_[i];
             QToolButton *button = btn_material_maps_[i];
@@ -765,8 +772,8 @@
                 const QString current = QString::fromStdString((*layer_).*slot.path);
                 if (!current.isEmpty()) {
                     QMenu menu(this);
-                    QAction *choose = menu.addAction(QStringLiteral("Choose another map…"));
-                    QAction *remove = menu.addAction(QStringLiteral("Remove map"));
+                    QAction *choose = menu.addAction(fxm_tr("OBSTitles.ChooseAnotherMap"));
+                    QAction *remove = menu.addAction(fxm_tr("OBSTitles.RemoveMap"));
                     QAction *picked = menu.exec(button->mapToGlobal(
                         QPoint(0, button->height())));
                     if (picked == remove && can_edit()) {
@@ -778,7 +785,7 @@
                     if (picked != choose) { load_values(); return; }
                 }
                 const QString path = QFileDialog::getOpenFileName(
-                    this, QStringLiteral("Choose %1 map").arg(QString::fromLatin1(slot.name)),
+                    this, fxm_tr("OBSTitles.ChooseMap").arg(fxm_tr(slot.name)),
                     current.isEmpty() ? QString() : QFileInfo(current).absolutePath(),
                     QStringLiteral("Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;All files (*)"));
                 if (path.isEmpty() || !can_edit()) { load_values(); return; }
@@ -829,13 +836,9 @@
                     emit_change();
                 });
     };
-    connect_material_property(spn_material_ambient_, &Layer::material_ambient);
-    connect_material_property(spn_material_diffuse_, &Layer::material_diffuse);
     connect_material_property(spn_material_specular_, &Layer::material_specular);
     connect_material_property(spn_material_metallic_, &Layer::material_metallic);
     connect_material_property(spn_material_roughness_, &Layer::material_roughness);
-    connect_material_property(spn_material_reflection_,
-                              &Layer::material_reflection_intensity);
     connect_material_property(spn_material_emissive_intensity_,
                               &Layer::material_emissive_intensity);
     connect(chk_geometry_extrusion_, &QCheckBox::toggled, this,
@@ -974,7 +977,7 @@
                 const QColor initial = QColor::fromRgba(static_cast<QRgb>(
                     evaluated_material_emissive_color(*layer_, t)));
                 const QColor picked = fxm_pick_color(
-                    initial, this, QStringLiteral("Emissive Color"));
+                    initial, this, fxm_tr("OBSTitles.EmissiveColor"));
                 if (!picked.isValid()) return;
                 const uint32_t rgba = static_cast<uint32_t>(picked.rgba());
                 set_animated_value(layer_->material_emissive_color_a, t, (rgba >> 24) & 0xFF);
@@ -1068,22 +1071,22 @@
                 set_animated_value(layer_->orientation_y, t, 0.0);
                 set_animated_value(layer_->orientation_z, t, 0.0);
                 set_animated_value(layer_->opacity, t, 1.0);
-                layer_->material_accepts_lights = false;
+                layer_->material_accepts_lights = true;
                 layer_->material_casts_shadows = true;
                 layer_->material_accepts_shadows = true;
                 layer_->material_self_shadow = true;
+                layer_->material_planar_reflector = false;
                 layer_->material_diffuse_map.clear();
                 layer_->material_specular_map.clear();
                 layer_->material_metallic_map.clear();
                 layer_->material_roughness_map.clear();
                 layer_->material_normal_map.clear();
+                layer_->material_emissive_map.clear();
+                layer_->material_emissive_strength_map.clear();
                 layer_->material_normal_strength = 1.0;
-                set_animated_value(layer_->material_ambient, t, 0.15);
-                set_animated_value(layer_->material_diffuse, t, 1.0);
-                set_animated_value(layer_->material_specular, t, 0.25);
+                set_animated_value(layer_->material_specular, t, 0.5);
                 set_animated_value(layer_->material_metallic, t, 0.0);
                 set_animated_value(layer_->material_roughness, t, 0.5);
-                set_animated_value(layer_->material_reflection_intensity, t, 0.0);
                 set_animated_value(layer_->material_emissive_color_a, t, 255.0);
                 set_animated_value(layer_->material_emissive_color_r, t, 255.0);
                 set_animated_value(layer_->material_emissive_color_g, t, 255.0);
@@ -1375,6 +1378,43 @@
             this, [this, can_edit, emit_change](int idx) {
                 if (can_edit()) { layer_->text_overflow_mode = cmb_text_overflow_->itemData(idx).toInt(); emit_change(); }
             });
+    connect(btn_text_path_add_, &QPushButton::clicked, this, [this]() {
+        if (!layer_ || loading_values_)
+            return;
+        if (text_path_picking_)
+            emit text_path_pick_cancel_requested();
+        else
+            emit text_path_pick_requested(layer_->id);
+    });
+    connect(btn_text_path_remove_, &QPushButton::clicked, this, [this, emit_change]() {
+        if (!layer_ || loading_values_)
+            return;
+        const std::shared_ptr<Layer> bound_path =
+            title_ ? title_->find_layer(layer_->text_path_layer_id) : nullptr;
+        text_on_path_unbind(*layer_, bound_path.get());
+        update_text_path_controls();
+        emit_change();
+    });
+    connect(spn_text_path_offset_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this, can_edit, emit_change](double v) { if (can_edit()) { layer_->text_path_start_offset = (float)v; emit_change(); } });
+    connect(spn_text_path_first_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this, can_edit, emit_change](double v) { if (can_edit()) { layer_->text_path_first_margin = (float)v; emit_change(); } });
+    connect(spn_text_path_last_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this, can_edit, emit_change](double v) { if (can_edit()) { layer_->text_path_last_margin = (float)v; emit_change(); } });
+    connect(spn_text_path_baseline_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this, can_edit, emit_change](double v) { if (can_edit()) { layer_->text_path_baseline_offset = (float)v; emit_change(); } });
+    connect(spn_text_path_spacing_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this, can_edit, emit_change](double v) { if (can_edit()) { layer_->text_path_glyph_spacing = (float)v; emit_change(); } });
+    connect(cmb_text_path_effect_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this, can_edit, emit_change](int idx) { if (can_edit()) { layer_->text_path_effect = cmb_text_path_effect_->itemData(idx).toInt(); emit_change(); } });
+    connect(chk_text_path_reverse_, &QCheckBox::toggled,
+            this, [this, can_edit, emit_change](bool v) { if (can_edit()) { layer_->text_path_reverse = v; emit_change(); } });
+    connect(chk_text_path_below_, &QCheckBox::toggled,
+            this, [this, can_edit, emit_change](bool v) { if (can_edit()) { layer_->text_path_below = v; emit_change(); } });
+    connect(chk_text_path_loop_, &QCheckBox::toggled,
+            this, [this, can_edit, emit_change](bool v) { if (can_edit()) { layer_->text_path_loop = v; emit_change(); } });
+    connect(chk_text_path_force_, &QCheckBox::toggled,
+            this, [this, can_edit, emit_change](bool v) { if (can_edit()) { layer_->text_path_force_align = v; emit_change(); } });
     connect(spn_text_fit_min_scale_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
             this, [this, can_edit, emit_change](double v) {
                 if (can_edit()) { layer_->text_fit_min_scale = (float)v; emit_change(); }

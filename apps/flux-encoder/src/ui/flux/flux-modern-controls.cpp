@@ -1,4 +1,5 @@
 #include "ui/flux/flux-modern-controls.h"
+#include "flux-locale.h"
 
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -108,4 +109,4 @@ void FluxCollapsiblePanel::paintEvent(QPaintEvent *)
 { QPainter p(this);const QPalette pal=palette();QColor body=pal.color(QPalette::Window);body=body.lightness()<128?body.lighter(112):body.darker(104);QColor border=pal.color(QPalette::Mid);border.setAlpha(165);p.setPen(QPen(border));p.setBrush(body);p.drawRoundedRect(rect().adjusted(0,0,-1,-1),2,2); }
 
 FluxCollapsiblePanel *flux_add_panel_section(QVBoxLayout *layout,QWidget *section,const QString &title,QWidget *headerWidget)
-{ if(!layout||!section)return nullptr;auto *panel=new FluxCollapsiblePanel(title.isEmpty()?QObject::tr("Panel"):title,section,layout->parentWidget());if(headerWidget)panel->addHeaderWidget(headerWidget);layout->addWidget(panel);return panel; }
+{ if(!layout||!section)return nullptr;auto *panel=new FluxCollapsiblePanel(title.isEmpty()?flux_text("FluxEncoder.Panel"):title,section,layout->parentWidget());if(headerWidget)panel->addHeaderWidget(headerWidget);layout->addWidget(panel);return panel; }

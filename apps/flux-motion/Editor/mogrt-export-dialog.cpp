@@ -1,4 +1,5 @@
 #include "mogrt-export-dialog.h"
+#include "title-localization.h"
 
 #include "mogrt-exporter.h"
 #include "title-assets.h"
@@ -29,6 +30,8 @@
 #include <QVBoxLayout>
 #include <QVersionNumber>
 
+#include "fxm-static-regex.h"
+
 #if defined(Q_OS_WIN)
 #include <qt_windows.h>
 #endif
@@ -36,7 +39,7 @@
 namespace fxm::mogrt {
 namespace {
 
-const QString kTitle = QStringLiteral("Export Motion Graphics Template");
+QString mogrt_title() { return fxm_tr("OBSTitles.ExportMotionGraphicsTemplate"); }
 
 /* The newest installed After Effects, if any. */
 QString find_after_effects()
@@ -47,7 +50,7 @@ QString find_after_effects()
     for (const char *variable : {"ProgramW6432", "ProgramFiles"}) {
         const QDir adobe(QDir(qEnvironmentVariable(variable)).filePath(QStringLiteral("Adobe")));
         const QStringList folders = adobe.entryList(
-            {QStringLiteral("Adobe After Effects *")}, QDir::Dirs | QDir::NoDotAndDotDot);
+            {fxm_tr("OBSTitles.AdobeAfterEffects")}, QDir::Dirs | QDir::NoDotAndDotDot);
         for (const QString &folder : folders) {
             const QString candidate = adobe.filePath(folder + QStringLiteral("/Support Files/AfterFX.exe"));
             const QVersionNumber version = QVersionNumber::fromString(folder.section(QLatin1Char(' '), -1));
@@ -68,10 +71,10 @@ QString premiere_templates_folder()
 {
 #if defined(Q_OS_WIN)
     return QDir(qEnvironmentVariable("APPDATA", QDir::homePath()))
-        .filePath(QStringLiteral("Adobe/Common/Motion Graphics Templates"));
+        .filePath(fxm_tr("OBSTitles.AdobeCommonMotionGraphicsTemplates"));
 #else
     return QDir::home().filePath(
-        QStringLiteral("Library/Application Support/Adobe/Common/Motion Graphics Templates"));
+        fxm_tr("OBSTitles.LibraryApplicationSupportAdobeCommonMotionGraphics"));
 #endif
 }
 
@@ -103,8 +106,8 @@ QHBoxLayout *path_row(QDialog &dialog, QLineEdit *edit, bool folder)
     row->addWidget(browse);
     QObject::connect(browse, &QToolButton::clicked, &dialog, [&dialog, edit, folder]() {
         const QString chosen = folder
-            ? QFileDialog::getExistingDirectory(&dialog, kTitle, edit->text())
-            : QFileDialog::getOpenFileName(&dialog, kTitle, edit->text(),
+            ? QFileDialog::getExistingDirectory(&dialog, mogrt_title(), edit->text())
+            : QFileDialog::getOpenFileName(&dialog, mogrt_title(), edit->text(),
                                            QStringLiteral("After Effects (AfterFX.exe);;All Files (*)"));
         if (!chosen.isEmpty())
             edit->setText(QDir::toNativeSeparators(chosen));
@@ -126,8 +129,8 @@ void wait_for_result(QWidget *parent, const Script &script)
     auto *progress = new QProgressDialog(
         QStringLiteral("After Effects is building the template…\n"
                        "This can take a minute while After Effects starts."),
-        QStringLiteral("Stop waiting"), 0, 0, parent);
-    progress->setWindowTitle(kTitle);
+        fxm_tr("OBSTitles.StopWaiting"), 0, 0, parent);
+    progress->setWindowTitle(mogrt_title());
     progress->setAttribute(Qt::WA_DeleteOnClose);
     progress->setMinimumDuration(0);
     auto *timer = new QTimer(progress);
@@ -143,17 +146,17 @@ void wait_for_result(QWidget *parent, const Script &script)
         const QStringList notes = script.warnings + lines.mid(2);
         progress->close();
         if (ok) {
-            QMessageBox box(QMessageBox::Information, kTitle,
-                            QStringLiteral("Template exported:\n%1")
+            QMessageBox box(QMessageBox::Information, mogrt_title(),
+                            fxm_tr("OBSTitles.TemplateExportedN")
                                 .arg(QDir::toNativeSeparators(script.mogrt_path)) +
                                 warning_text(notes),
                             QMessageBox::Ok, parent);
-            QPushButton *open = box.addButton(QStringLiteral("Open Folder"), QMessageBox::ActionRole);
+            QPushButton *open = box.addButton(fxm_tr("OBSTitles.OpenFolder"), QMessageBox::ActionRole);
             box.exec();
             if (box.clickedButton() == open)
                 QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(script.mogrt_path).absolutePath()));
         } else {
-            QMessageBox::warning(parent, kTitle,
+            QMessageBox::warning(parent, mogrt_title(),
                                  lines.mid(1).join(QLatin1Char('\n')) +
                                      QStringLiteral("\n\nScript: %1").arg(QDir::toNativeSeparators(script.script_path)));
         }
@@ -171,7 +174,7 @@ void run_export_dialog(QWidget *parent, const Title &title)
 
     QDialog dialog(parent);
     fxm_apply_brand_icon(&dialog);
-    dialog.setWindowTitle(kTitle);
+    dialog.setWindowTitle(mogrt_title());
     dialog.setMinimumWidth(560);
     auto *layout = new QVBoxLayout(&dialog);
     auto *intro_label = new QLabel(
@@ -183,7 +186,7 @@ void run_export_dialog(QWidget *parent, const Title &title)
 
     auto *form = new QFormLayout;
     auto *name = new QLineEdit(QString::fromStdString(title.name), &dialog);
-    form->addRow(QStringLiteral("Template name"), name);
+    form->addRow(fxm_tr("OBSTitles.TemplateName"), name);
     auto spin = [&dialog, &title](double value) {
         auto *box = new QDoubleSpinBox(&dialog);
         box->setDecimals(2);
@@ -195,29 +198,29 @@ void run_export_dialog(QWidget *parent, const Title &title)
     };
     auto *intro = spin(defaults.intro);
     auto *outro = spin(defaults.outro);
-    form->addRow(QStringLiteral("Intro (protected)"), intro);
-    form->addRow(QStringLiteral("Outro (protected)"), outro);
+    form->addRow(fxm_tr("OBSTitles.IntroProtected"), intro);
+    form->addRow(fxm_tr("OBSTitles.OutroProtected"), outro);
     auto *folder = new QLineEdit(QDir::toNativeSeparators(settings.value(
         QStringLiteral("outputFolder"), premiere_templates_folder()).toString()), &dialog);
-    form->addRow(QStringLiteral("Save to"), path_row(dialog, folder, true));
+    form->addRow(fxm_tr("OBSTitles.SAVETO"), path_row(dialog, folder, true));
     QString saved_host = settings.value(QStringLiteral("afterEffects")).toString();
     if (!QFileInfo::exists(saved_host))
         saved_host = find_after_effects();
     auto *host = new QLineEdit(QDir::toNativeSeparators(saved_host), &dialog);
-    host->setPlaceholderText(QStringLiteral("After Effects is required to build the .mogrt"));
-    form->addRow(QStringLiteral("After Effects"), path_row(dialog, host, false));
+    host->setPlaceholderText(fxm_tr("OBSTitles.AfterEffectsIsRequiredToBuildThePlaceholder"));
+    form->addRow(fxm_tr("OBSTitles.AfterEffects"), path_row(dialog, host, false));
     layout->addLayout(form);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
-    auto *export_button = buttons->addButton(QStringLiteral("Export .mogrt"), QDialogButtonBox::AcceptRole);
-    auto *script_button = buttons->addButton(QStringLiteral("Save Script Only"), QDialogButtonBox::ActionRole);
+    auto *export_button = buttons->addButton(fxm_tr("OBSTitles.ExportMogrt2"), QDialogButtonBox::AcceptRole);
+    auto *script_button = buttons->addButton(fxm_tr("OBSTitles.SaveScriptOnly"), QDialogButtonBox::ActionRole);
     export_button->setDefault(true);
     layout->addWidget(buttons);
 
     bool run_host = true;
     QObject::connect(export_button, &QPushButton::clicked, &dialog, [&]() {
         if (!QFileInfo::exists(host->text())) {
-            QMessageBox::warning(&dialog, kTitle,
+            QMessageBox::warning(&dialog, mogrt_title(),
                 QStringLiteral("Select the After Effects application, or use \"Save Script Only\" "
                                "and run the script on a computer that has After Effects."));
             return;
@@ -238,11 +241,11 @@ void run_export_dialog(QWidget *parent, const Title &title)
     options.output_folder = QDir::fromNativeSeparators(folder->text().trimmed());
     options.timing = {intro->value(), outro->value()};
     QString work_name = options.template_name;
-    work_name.replace(QRegularExpression(QStringLiteral("\\s")), QStringLiteral("_"));
+    work_name.replace(FXM_STATIC_REGEX(QStringLiteral("\\s")), QStringLiteral("_"));
     options.work_folder = QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))
         .filePath(QStringLiteral("FluxMotion/mogrt-export/") + work_name);
     if (options.output_folder.isEmpty()) {
-        QMessageBox::warning(parent, kTitle, QStringLiteral("Choose a destination folder."));
+        QMessageBox::warning(parent, mogrt_title(), fxm_tr("OBSTitles.ChooseADestinationFolder"));
         return;
     }
     settings.setValue(QStringLiteral("outputFolder"), options.output_folder);
@@ -252,11 +255,11 @@ void run_export_dialog(QWidget *parent, const Title &title)
     Script script;
     QString error;
     if (!write_script(title, options, fxm_asset_path("mogrt/mogrt-builder.jsx"), script, &error)) {
-        QMessageBox::warning(parent, kTitle, error);
+        QMessageBox::warning(parent, mogrt_title(), error);
         return;
     }
     if (!run_host) {
-        QMessageBox::information(parent, kTitle,
+        QMessageBox::information(parent, mogrt_title(),
             QStringLiteral("Script saved:\n%1\n\nIn After Effects choose File > Scripts > Run Script File. "
                            "The template is written to:\n%2")
                 .arg(QDir::toNativeSeparators(script.script_path),
@@ -268,8 +271,7 @@ void run_export_dialog(QWidget *parent, const Title &title)
     const QString argument = script_argument(script.script_path);
     if (argument.isEmpty() ||
         !QProcess::startDetached(host->text(), {QStringLiteral("-r"), argument})) {
-        QMessageBox::warning(parent, kTitle, QStringLiteral("After Effects could not be started. Run this script from "
-                                            "File > Scripts > Run Script File:\n%1")
+        QMessageBox::warning(parent, mogrt_title(), fxm_tr("OBSTitles.AfterEffectsCouldNotBeStartedRun")
                                  .arg(QDir::toNativeSeparators(script.script_path)));
         return;
     }

@@ -1,11 +1,17 @@
 #include "title-properties-panel.h"
 #include "fxm-modern-controls.h"
+#include "fxm-color-popup.h"
+#include "fxm-inspector-widgets.h"
 #include "timecode-spinbox.h"
 #include "title-animation-edit-utils.h"
 #include "title-assets.h"
 #include "title-localization.h"
 #include <array>
 #include <QColorDialog>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFrame>
+#include "fxm-theme-style.h"
 
 using fxm::editor::animation_edit::add_or_replace_keyframe;
 using fxm::editor::animation_edit::any_keyframe_at_time;
@@ -14,6 +20,18 @@ using fxm::editor::animation_edit::keyframe_at_time;
 using fxm::editor::animation_edit::remove_keyframe_at;
 using fxm::editor::animation_edit::set_animated_value;
 using fxm::editor::animation_edit::toggle_keyframe;
+
+void TitlePropertiesPanel::set_environment_map(const QString &path)
+{
+    if (!title_ || loading_values_)
+        return;
+    const std::string next = path.toUtf8().toStdString();
+    if (next == title_->environment_path)
+        return;
+    title_->environment_path = next;
+    load_values();
+    emit title_changed(true);
+}
 
 void TitlePropertiesPanel::register_keyframe_times(
     QAbstractButton *button, std::function<std::vector<double>()> provider)
@@ -242,7 +260,7 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     auto make_camera_keyframe_button = [this](const QString &property_name) {
         auto *button = new QToolButton(camera_box_);
         button->setIcon(fxm_keyframe_diamond_icon(false));
-        button->setToolTip(QStringLiteral("Toggle %1 keyframe at current time")
+        button->setToolTip(fxm_tr("OBSTitles.ToggleKeyframeAtCurrentTimeTooltip2")
                                .arg(property_name));
         button->setAccessibleName(button->toolTip());
         button->setProperty("active", false);
@@ -281,14 +299,14 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     btn_camera_actions_->setStyleSheet(QStringLiteral(
         "QToolButton{padding:0;}QToolButton::menu-indicator{image:none;width:0;}"));
     btn_camera_actions_->setPopupMode(QToolButton::InstantPopup);
-    btn_camera_add_->setToolTip(QStringLiteral("Add camera"));
-    btn_camera_delete_->setToolTip(QStringLiteral("Delete selected camera"));
-    btn_camera_actions_->setToolTip(QStringLiteral("Camera actions"));
+    btn_camera_add_->setToolTip(fxm_tr("OBSTitles.AddCameraTooltip"));
+    btn_camera_delete_->setToolTip(fxm_tr("OBSTitles.DeleteSelectedCameraTooltip"));
+    btn_camera_actions_->setToolTip(fxm_tr("OBSTitles.CameraActionsTooltip"));
     auto *camera_actions_menu = new QMenu(btn_camera_actions_);
     act_camera_duplicate_ = camera_actions_menu->addAction(
-        fxm_icon("duplicate.svg"), QStringLiteral("Duplicate Camera"));
-    act_camera_copy_ = camera_actions_menu->addAction(QStringLiteral("Copy Camera"));
-    act_camera_paste_ = camera_actions_menu->addAction(QStringLiteral("Paste Camera"));
+        fxm_icon("duplicate.svg"), fxm_tr("OBSTitles.DuplicateCamera"));
+    act_camera_copy_ = camera_actions_menu->addAction(fxm_tr("OBSTitles.CopyCamera"));
+    act_camera_paste_ = camera_actions_menu->addAction(fxm_tr("OBSTitles.PasteCamera"));
     act_camera_paste_->setEnabled(false);
     btn_camera_actions_->setMenu(camera_actions_menu);
     camera_select_layout->addWidget(cmb_camera_, 1);
@@ -298,13 +316,13 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     add_camera_row(QStringLiteral("Active"), camera_select_row, cmb_camera_);
 
     chk_camera_canvas_default_ = new FxmSwitch(
-        QStringLiteral("Match canvas (legacy 2D view)"), camera_box_);
+        fxm_tr("OBSTitles.MatchCanvasLegacy2DView"), camera_box_);
     chk_camera_canvas_default_->setStyleSheet(QStringLiteral("font-size:11px;"));
     add_camera_row(QString(), chk_camera_canvas_default_);
     cmb_camera_projection_ = new QComboBox(camera_box_);
-    cmb_camera_projection_->addItem(QStringLiteral("Perspective"),
+    cmb_camera_projection_->addItem(fxm_tr("OBSTitles.Perspective"),
                                     static_cast<int>(CameraProjection::Perspective));
-    cmb_camera_projection_->addItem(QStringLiteral("Orthographic"),
+    cmb_camera_projection_->addItem(fxm_tr("OBSTitles.Orthographic"),
                                     static_cast<int>(CameraProjection::Orthographic));
     cmb_camera_projection_->setFixedHeight(24);
     btn_kf_camera_projection_ = make_camera_keyframe_button(
@@ -373,11 +391,11 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
         QStringLiteral("camera near clip"));
     btn_kf_camera_far_ = make_camera_keyframe_button(
         QStringLiteral("camera far clip"));
-    add_camera_row(QStringLiteral("Focal length"),
+    add_camera_row(fxm_tr("OBSTitles.FocalLength2"),
                    make_camera_keyframed_row(spn_camera_focal_,
                                               btn_kf_camera_focal_),
                    spn_camera_focal_);
-    add_camera_row(QStringLiteral("Field of view"),
+    add_camera_row(fxm_tr("OBSTitles.FieldOfView2"),
                    make_camera_keyframed_row(spn_camera_fov_,
                                               btn_kf_camera_fov_),
                    spn_camera_fov_);
@@ -385,16 +403,16 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
                    make_camera_keyframed_row(spn_camera_zoom_,
                                               btn_kf_camera_zoom_),
                    spn_camera_zoom_);
-    add_camera_row(QStringLiteral("Near clip"),
+    add_camera_row(fxm_tr("OBSTitles.NearClip"),
                    make_camera_keyframed_row(spn_camera_near_,
                                               btn_kf_camera_near_),
                    spn_camera_near_);
-    add_camera_row(QStringLiteral("Far clip"),
+    add_camera_row(fxm_tr("OBSTitles.FarClip"),
                    make_camera_keyframed_row(spn_camera_far_,
                                               btn_kf_camera_far_),
                    spn_camera_far_);
 
-    camera_panel_ = new FxmCollapsiblePanel(QStringLiteral("3D Camera"),
+    camera_panel_ = new FxmCollapsiblePanel(fxm_tr("OBSTitles.Camera3D"),
                                             camera_box_, scene_controls_);
     camera_panel_->setPersistenceKey(QStringLiteral("title-properties"),
                                      QStringLiteral("3d-camera"));
@@ -443,17 +461,87 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
         return row;
     };
 
-    chk_lighting_enabled_ = new FxmSwitch(QStringLiteral("Enable 3D Lighting"),
+    chk_lighting_enabled_ = new FxmSwitch(fxm_tr("OBSTitles.Enable3DLighting"),
                                            light_box_);
     chk_default_light_ = new FxmSwitch(
-        QStringLiteral("Use compatibility light when no lights exist"), light_box_);
+        fxm_tr("OBSTitles.UseCompatibilityLightWhenNoLightsExist"), light_box_);
     chk_lighting_enabled_->setStyleSheet(QStringLiteral("font-size:11px;"));
     chk_default_light_->setStyleSheet(QStringLiteral("font-size:11px;"));
     add_light_row(QString(), chk_lighting_enabled_);
     add_light_row(QString(), chk_default_light_);
-    spn_environment_exposure_ = make_light_spin(-16.0, 16.0, 0.1, 2);
-    spn_environment_exposure_->setSuffix(QStringLiteral(" EV"));
-    add_light_row(QStringLiteral("Environment"), spn_environment_exposure_);
+    chk_environment_enabled_ = new FxmSwitch(
+        fxm_tr("OBSTitles.EnableEnvironmentLighting"), light_box_);
+    chk_environment_enabled_->setStyleSheet(QStringLiteral("font-size:11px;"));
+    add_light_row(QString(), chk_environment_enabled_);
+
+    environment_box_ = new QWidget(light_box_);
+    auto *environment_form = new QFormLayout(environment_box_);
+    environment_form->setContentsMargins(0, 0, 0, 0);
+    environment_form->setHorizontalSpacing(4);
+    environment_form->setVerticalSpacing(2);
+    environment_form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+
+    preview_environment_ = new FxmMediaPreview(environment_box_);
+    preview_environment_->setEmptyText(
+        fxm_tr("OBSTitles.ChooseAnEnvironmentMap"));
+    preview_environment_->setAcceptedSuffixes(
+        {QStringLiteral("hdr"), QStringLiteral("png"), QStringLiteral("jpg"),
+         QStringLiteral("jpeg"), QStringLiteral("bmp"), QStringLiteral("tif"),
+         QStringLiteral("tiff"), QStringLiteral("webp")});
+    environment_form->addRow(preview_environment_);
+    auto *map_row = new QWidget(environment_box_);
+    auto *map_layout = new QHBoxLayout(map_row);
+    map_layout->setContentsMargins(0, 0, 0, 0);
+    map_layout->setSpacing(2);
+    edt_environment_path_ = new QLineEdit(map_row);
+    edt_environment_path_->setReadOnly(true);
+    edt_environment_path_->setPlaceholderText(
+        fxm_tr("OBSTitles.NoneUniformEnvironment"));
+    edt_environment_path_->setFixedHeight(24);
+    btn_environment_browse_ = new QPushButton(QStringLiteral("..."), map_row);
+    btn_environment_clear_ = new QPushButton(QStringLiteral("x"), map_row);
+    for (QPushButton *button : {btn_environment_browse_,
+                                btn_environment_clear_}) {
+        button->setFixedSize(22, 20);
+        button->setStyleSheet(QStringLiteral("padding:0;"));
+    }
+    btn_environment_browse_->setToolTip(
+        fxm_tr("OBSTitles.ChooseEnvironmentMap"));
+    btn_environment_clear_->setToolTip(
+        fxm_tr("OBSTitles.RemoveEnvironmentMap"));
+    map_layout->addWidget(edt_environment_path_, 1);
+    map_layout->addWidget(btn_environment_browse_);
+    map_layout->addWidget(btn_environment_clear_);
+    environment_form->addRow(fxm_tr("OBSTitles.Map"), map_row);
+
+    auto make_environment_spin = [&](double minimum, double maximum,
+                                     double step, int decimals,
+                                     const QString &suffix,
+                                     const QString &label) {
+        QDoubleSpinBox *spin =
+            make_light_spin(minimum, maximum, step, decimals);
+        spin->setSuffix(suffix);
+        add_form_row(environment_form, label, spin);
+        return spin;
+    };
+    spn_environment_rotation_ = make_environment_spin(
+        -360.0, 360.0, 1.0, 1, QStringLiteral("°"),
+        fxm_tr("OBSTitles.MapRotation"));
+    btn_environment_color_ = new QPushButton(environment_box_);
+    btn_environment_color_->setFixedHeight(24);
+    environment_form->addRow(fxm_tr("OBSTitles.Color"), btn_environment_color_);
+    spn_environment_intensity_ = make_environment_spin(
+        0.0, 100000.0, 1.0, 2, QStringLiteral(" %"),
+        QStringLiteral("Intensity"));
+    spn_environment_exposure_ = make_environment_spin(
+        -16.0, 16.0, 0.1, 2, QStringLiteral(" EV"),
+        QStringLiteral("Exposure"));
+    light_form->addRow(environment_box_);
+
+    auto *environment_separator = new QFrame(light_box_);
+    environment_separator->setFrameShape(QFrame::HLine);
+    environment_separator->setFrameShadow(QFrame::Sunken);
+    light_form->addRow(environment_separator);
 
     auto *light_select_row = new QWidget(light_box_);
     auto *light_select_layout = new QHBoxLayout(light_select_row);
@@ -469,31 +557,29 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     btn_light_delete_->setStyleSheet(QStringLiteral("padding:0;"));
     btn_light_add_->setFixedSize(22, 20);
     btn_light_delete_->setFixedSize(22, 20);
-    btn_light_add_->setToolTip(QStringLiteral("Add light (maximum four renderer slots)"));
-    btn_light_delete_->setToolTip(QStringLiteral("Delete selected light"));
+    btn_light_add_->setToolTip(fxm_tr("OBSTitles.AddLightMaximumFourRendererSlotsTooltip"));
+    btn_light_delete_->setToolTip(fxm_tr("OBSTitles.DeleteSelectedLightTooltip"));
     light_select_layout->addWidget(cmb_light_, 1);
     light_select_layout->addWidget(btn_light_add_);
     light_select_layout->addWidget(btn_light_delete_);
     add_light_row(QStringLiteral("Light"), light_select_row);
 
-    chk_light_enabled_ = new FxmSwitch(QStringLiteral("Enabled"), light_box_);
+    chk_light_enabled_ = new FxmSwitch(fxm_tr("OBSTitles.Enabled"), light_box_);
     chk_light_enabled_->setStyleSheet(QStringLiteral("font-size:11px;"));
     add_light_row(QString(), chk_light_enabled_);
     cmb_light_type_ = new QComboBox(light_box_);
-    cmb_light_type_->addItem(QStringLiteral("Ambient"),
+    cmb_light_type_->addItem(fxm_tr("OBSTitles.LightAmbient"),
                              static_cast<int>(TitleLightType::Ambient));
-    cmb_light_type_->addItem(QStringLiteral("Point"),
+    cmb_light_type_->addItem(fxm_tr("OBSTitles.LightPoint"),
                              static_cast<int>(TitleLightType::Point));
-    cmb_light_type_->addItem(QStringLiteral("Spot"),
+    cmb_light_type_->addItem(fxm_tr("OBSTitles.LightSpot"),
                              static_cast<int>(TitleLightType::Spot));
-    cmb_light_type_->addItem(QStringLiteral("Parallel"),
+    cmb_light_type_->addItem(fxm_tr("OBSTitles.LightParallel"),
                              static_cast<int>(TitleLightType::Parallel));
-    cmb_light_type_->addItem(QStringLiteral("Environment"),
-                             static_cast<int>(TitleLightType::Environment));
     cmb_light_type_->setFixedHeight(24);
     add_light_row(QStringLiteral("Type"), cmb_light_type_);
 
-    btn_light_color_ = new QPushButton(QStringLiteral("Color"), light_box_);
+    btn_light_color_ = new QPushButton(fxm_tr("OBSTitles.Color"), light_box_);
     btn_light_color_->setFixedHeight(24);
     add_light_row(QStringLiteral("Color"), btn_light_color_);
     spn_light_intensity_ = make_light_spin(0.0, 100000.0, 1.0, 2);
@@ -503,7 +589,7 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     spn_light_source_size_->setSuffix(QStringLiteral(" px"));
     spn_light_source_size_->setToolTip(QStringLiteral(
         "Finite emitter size in scene units; softens lighting and supported shadows."));
-    add_light_row(QStringLiteral("Source Size"), spn_light_source_size_);
+    add_light_row(fxm_tr("OBSTitles.LightSourceSize"), spn_light_source_size_);
 
     spn_light_pos_x_ = make_light_spin(-1000000.0, 1000000.0);
     spn_light_pos_y_ = make_light_spin(-1000000.0, 1000000.0);
@@ -517,11 +603,11 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
         spn_light_target_x_, spn_light_target_y_, spn_light_target_z_));
 
     cmb_light_falloff_ = new QComboBox(light_box_);
-    cmb_light_falloff_->addItem(QStringLiteral("None"),
+    cmb_light_falloff_->addItem(fxm_tr("OBSTitles.None"),
                                 static_cast<int>(TitleLightFalloff::None));
-    cmb_light_falloff_->addItem(QStringLiteral("Linear"),
+    cmb_light_falloff_->addItem(fxm_tr("OBSTitles.Linear"),
                                 static_cast<int>(TitleLightFalloff::Linear));
-    cmb_light_falloff_->addItem(QStringLiteral("Inverse Square"),
+    cmb_light_falloff_->addItem(fxm_tr("OBSTitles.LightFalloffInverseSquare"),
                                 static_cast<int>(TitleLightFalloff::InverseSquare));
     cmb_light_falloff_->setFixedHeight(24);
     add_light_row(QStringLiteral("Falloff"), cmb_light_falloff_);
@@ -529,27 +615,27 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     spn_light_falloff_distance_ = make_light_spin(0.0001, 10000000.0);
     /* Falloff Start is derived from Source Size and is intentionally not shown. */
     spn_light_falloff_start_->hide();
-    add_light_row(QStringLiteral("Falloff Distance"), spn_light_falloff_distance_);
+    add_light_row(fxm_tr("OBSTitles.LightFalloffDistance"), spn_light_falloff_distance_);
     spn_light_cone_angle_ = make_light_spin(0.1, 179.0, 0.5, 2);
     spn_light_cone_angle_->setSuffix(QStringLiteral("°"));
     spn_light_cone_feather_ = make_light_spin(0.0, 100.0, 1.0, 2);
     spn_light_cone_feather_->setSuffix(QStringLiteral(" %"));
-    add_light_row(QStringLiteral("Cone Angle"), spn_light_cone_angle_);
-    add_light_row(QStringLiteral("Cone Feather"), spn_light_cone_feather_);
+    add_light_row(fxm_tr("OBSTitles.LightConeAngle"), spn_light_cone_angle_);
+    add_light_row(fxm_tr("OBSTitles.LightConeFeather"), spn_light_cone_feather_);
 
     chk_light_casts_shadows_ = new FxmSwitch(
-        QStringLiteral("Cast Shadows"), light_box_);
+        fxm_tr("OBSTitles.LightCastsShadows"), light_box_);
     chk_light_casts_shadows_->setStyleSheet(QStringLiteral("font-size:11px;"));
     add_light_row(QString(), chk_light_casts_shadows_);
     spn_light_shadow_darkness_ = make_light_spin(0.0, 100.0, 1.0, 2);
     spn_light_shadow_darkness_->setSuffix(QStringLiteral(" %"));
     spn_light_shadow_softness_ = make_light_spin(0.0, 256.0, 0.5, 2);
     spn_light_shadow_bias_ = make_light_spin(0.0, 10.0, 0.0001, 5);
-    add_light_row(QStringLiteral("Shadow Darkness"), spn_light_shadow_darkness_);
-    add_light_row(QStringLiteral("Shadow Softness"), spn_light_shadow_softness_);
-    add_light_row(QStringLiteral("Shadow Bias"), spn_light_shadow_bias_);
+    add_light_row(fxm_tr("OBSTitles.LightShadowDarkness"), spn_light_shadow_darkness_);
+    add_light_row(fxm_tr("OBSTitles.LightShadowSoftness"), spn_light_shadow_softness_);
+    add_light_row(fxm_tr("OBSTitles.LightShadowBias"), spn_light_shadow_bias_);
 
-    light_panel_ = new FxmCollapsiblePanel(QStringLiteral("3D Lights & Environment"),
+    light_panel_ = new FxmCollapsiblePanel(fxm_tr("OBSTitles.LightsEnvironment3D"),
                                            light_box_, scene_controls_);
     light_panel_->setPersistenceKey(QStringLiteral("title-properties"),
                                     QStringLiteral("3d-lights"));
@@ -987,13 +1073,59 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
         title_->default_light_enabled = enabled;
         emit title_changed(true);
     });
-    connect(spn_environment_exposure_,
-            QOverload<double>::of(&QDoubleSpinBox::valueChanged),
-            this, [this](double value) {
+    connect(chk_environment_enabled_, &QCheckBox::toggled, this,
+            [this](bool enabled) {
                 if (!title_ || loading_values_) return;
-                title_->environment_exposure = std::clamp(value, -16.0, 16.0);
-                emit title_changed(!numeric_label_dragging_);
+                title_->environment_enabled = enabled;
+                environment_box_->setVisible(enabled);
+                emit title_changed(true);
             });
+    auto connect_environment_value = [this](QDoubleSpinBox *spin,
+                                            double Title::*member) {
+        connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                this, [this, member](double value) {
+                    if (!title_ || loading_values_) return;
+                    (*title_).*member = value;
+                    emit title_changed(!numeric_label_dragging_);
+                });
+    };
+    connect_environment_value(spn_environment_rotation_,
+                              &Title::environment_rotation);
+    connect_environment_value(spn_environment_intensity_,
+                              &Title::environment_intensity);
+    connect_environment_value(spn_environment_exposure_,
+                              &Title::environment_exposure);
+    connect(btn_environment_browse_, &QPushButton::clicked, this, [this]() {
+        if (!title_) return;
+        const QString current =
+            QString::fromStdString(title_->environment_path);
+        const QString path = QFileDialog::getOpenFileName(
+            this, fxm_tr("OBSTitles.ChooseEnvironmentMap"),
+            current.isEmpty() ? QString() : QFileInfo(current).absolutePath(),
+            QStringLiteral("Environment maps (*.hdr *.png *.jpg *.jpeg *.bmp "
+                           "*.tif *.tiff *.webp);;All files (*)"));
+        if (!path.isEmpty())
+            set_environment_map(path);
+    });
+    connect(preview_environment_, &FxmMediaPreview::clicked,
+            btn_environment_browse_, &QPushButton::click);
+    connect(preview_environment_, &FxmMediaPreview::fileDropped, this,
+            [this](const QString &path) { set_environment_map(path); });
+    connect(btn_environment_clear_, &QPushButton::clicked, this,
+            [this]() { set_environment_map(QString()); });
+    connect(btn_environment_color_, &QPushButton::clicked, this, [this]() {
+        if (!title_ || loading_values_) return;
+        const QColor initial = QColor::fromRgb(
+            static_cast<QRgb>(title_->environment_color));
+        QColor selected;
+        if (!fxm_pick_color(btn_environment_color_,
+                            fxm_tr("OBSTitles.EnvironmentColor"), initial,
+                            selected))
+            return;
+        title_->environment_color = 0xFF000000u | selected.rgb();
+        load_values();
+        emit title_changed(true);
+    });
     connect(cmb_light_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this](int) {
                 if (loading_values_) return;
@@ -1109,10 +1241,9 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
         if (!light) return;
         const QColor initial = QColor::fromRgba(
             static_cast<QRgb>(evaluated_light_color(*light, playhead_)));
-        const QColor selected = QColorDialog::getColor(
-            initial, this, QStringLiteral("Light Color"),
-            QColorDialog::ShowAlphaChannel);
-        if (!selected.isValid()) return;
+        QColor selected;
+        if (!fxm_pick_color(btn_light_color_, fxm_tr("OBSTitles.LightColorDialog"), initial, selected))
+            return;
         set_animated_value(light->color_a, playhead_, selected.alpha());
         set_animated_value(light->color_r, playhead_, selected.red());
         set_animated_value(light->color_g, playhead_, selected.green());
@@ -1649,9 +1780,35 @@ void TitlePropertiesPanel::load_values()
         chk_lighting_enabled_->setChecked(title_ ? title_->lighting_enabled : true);
     if (chk_default_light_)
         chk_default_light_->setChecked(title_ ? title_->default_light_enabled : true);
-    if (spn_environment_exposure_)
+    if (environment_box_) {
+        const bool environment = title_ && title_->environment_enabled;
+        const QString map = title_
+            ? QString::fromStdString(title_->environment_path) : QString();
+        const QColor color = QColor::fromRgb(static_cast<QRgb>(
+            title_ ? title_->environment_color : 0xFFFFFFFFu));
+        chk_environment_enabled_->setChecked(environment);
+        environment_box_->setVisible(environment);
+        preview_environment_->setImageFile(map);
+        edt_environment_path_->setText(map);
+        edt_environment_path_->setToolTip(map.isEmpty()
+            ? QStringLiteral("Equirectangular panorama (.hdr, .png, .jpg ...). "
+                             "Lights 3D layers and appears in their Reflection.")
+            : map);
+        btn_environment_clear_->setEnabled(!map.isEmpty());
+        spn_environment_rotation_->setValue(
+            title_ ? title_->environment_rotation : 0.0);
+        btn_environment_color_->setText(color.name(QColor::HexRgb).toUpper());
+        btn_environment_color_->setStyleSheet(QStringLiteral(
+            "QPushButton{background:%1;color:%2;border:1px solid palette(mid);"
+            "border-radius:2px;font-size:11px;}")
+            .arg(color.name(QColor::HexRgb),
+                 color.lightnessF() < 0.5 ? QStringLiteral("white")
+                                          : QStringLiteral("black")));
+        spn_environment_intensity_->setValue(
+            title_ ? title_->environment_intensity : 100.0);
         spn_environment_exposure_->setValue(
             title_ ? title_->environment_exposure : 0.0);
+    }
     QString selected_light_id;
     if (cmb_light_)
         selected_light_id = cmb_light_->currentData().toString();
@@ -1825,15 +1982,15 @@ void TitlePropertiesPanel::update_stinger_validation()
     const StingerValidationResult validation = validate_stinger_title(*title_);
     QStringList lines;
     for (const auto &error : validation.errors)
-        lines << QStringLiteral("<span style='color:#e35d6a'>● %1</span>")
+        lines << fxm_themed(QStringLiteral("<span style='color:@error_text'>● %1</span>"))
                      .arg(QString::fromStdString(error).toHtmlEscaped());
     for (const auto &warning : validation.warnings)
-        lines << QStringLiteral("<span style='color:#d6a94d'>▲ %1</span>")
+        lines << fxm_themed(QStringLiteral("<span style='color:@warning_text'>▲ %1</span>"))
                      .arg(QString::fromStdString(warning).toHtmlEscaped());
     if (lines.isEmpty())
-        lines << QStringLiteral("<span style='color:#55b87a'>✓ %1</span>")
+        lines << fxm_themed(QStringLiteral("<span style='color:@success_text'>✓ %1</span>"))
                      .arg(fxm_tr("OBSTitles.StingerValidationOk").toHtmlEscaped());
-    lbl_stinger_validation_->setText(lines.join(QStringLiteral("<br/>")));
+    lbl_stinger_validation_->setText(lines.join(fxm_tr("OBSTitles.Br")));
 }
 
 /* ══════════════════════════════════════════════════════════════════

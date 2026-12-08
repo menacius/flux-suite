@@ -39,6 +39,12 @@ enum class LayerTransitionType {
     Clock = 16,
     Iris = 17,
     GradientWipe = 18,
+    /* Chart reveals: they drive the chart's own growth animation, in and out. */
+    ChartGrow = 19,
+    ChartStagger = 20,
+    ChartFade = 21,
+    ChartBounce = 22,
+    ChartSpin = 23,
 };
 
 enum class LayerTransitionUnit {
@@ -70,6 +76,12 @@ inline bool layer_transition_type_is_text(LayerTransitionType type)
     }
 }
 
+inline bool layer_transition_type_is_chart(LayerTransitionType type)
+{
+    return type >= LayerTransitionType::ChartGrow &&
+           type <= LayerTransitionType::ChartSpin;
+}
+
 struct LayerTransition {
     OpaqueSerializationPassthrough serialization_passthrough_json;
     std::string id;
@@ -93,6 +105,9 @@ struct LayerTransition {
      * unit cropping clips the moving unit to its authored Animate By bounds. */
     bool text_slide_fade = true;
     bool text_slide_crop_to_unit_bounds = false;
+    /* Chart transitions: fade labels / grid and axes along with the reveal. */
+    bool chart_animate_labels = true;
+    bool chart_animate_grid = true;
 
     /* Procedural/matte transition controls. */
     int blocks_columns = 8;
@@ -134,6 +149,15 @@ struct LayerTransitionVisualState {
     int profile = 0;
     bool active = false;
 };
+
+inline bool layer_has_chart_transition(const std::vector<LayerTransition> &transitions)
+{
+    for (const auto &transition : transitions) {
+        if (transition.enabled && layer_transition_type_is_chart(transition.type))
+            return true;
+    }
+    return false;
+}
 
 inline double layer_transition_ease(double x, EasingType easing)
 {

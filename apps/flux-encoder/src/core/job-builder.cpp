@@ -137,6 +137,13 @@ QStringList JobBuilder::ffmpegArguments(const QueueJob &job, const QString &temp
         filters << QStringLiteral("format=nv12,hwupload");
 #endif
     }
+    // Frames kept on the GPU (-hwaccel_output_format cuda) cannot go through
+    // software filters or a software pixel-format conversion.
+    // Only when the profile's own input arguments are used (not for raw frames from a render provider).
+    const bool gpuFrames = inputOverride.isEmpty() &&
+        p.inputArguments.contains(QStringLiteral("-hwaccel_output_format"));
+    if (gpuFrames && !filters.isEmpty())
+        filters.prepend(QStringLiteral("hwdownload,format=nv12"));
     if (!filters.isEmpty()) args << QStringLiteral("-vf") << filters.join(',');
     if (p.frameRate > 0.0) args << QStringLiteral("-r") << QString::number(p.frameRate, 'f', 3);
     if (p.fieldOrder == QStringLiteral("upper")) args << QStringLiteral("-field_order") << QStringLiteral("tt");
@@ -148,7 +155,8 @@ QStringList JobBuilder::ffmpegArguments(const QueueJob &job, const QString &temp
         p.hardwareBackend != QStringLiteral("amf") &&
         p.hardwareBackend != QStringLiteral("vaapi"))
         args << QStringLiteral("-preset") << p.encoderPreset;
-    if (!p.pixelFormat.isEmpty() && p.hardwareBackend != QStringLiteral("vaapi"))
+    if (!p.pixelFormat.isEmpty() && p.hardwareBackend != QStringLiteral("vaapi") &&
+        !(gpuFrames && filters.isEmpty()))
         args << QStringLiteral("-pix_fmt") << p.pixelFormat;
     if (!p.codecProfile.isEmpty()) args << QStringLiteral("-profile:v") << p.codecProfile;
     if (!p.codecLevel.isEmpty()) args << QStringLiteral("-level:v") << p.codecLevel;

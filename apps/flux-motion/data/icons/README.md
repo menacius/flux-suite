@@ -14,6 +14,6 @@ To add or change an icon, take the SVG from the Tabler set (for example through 
 
 Branding assets are intentionally not recolored:
 
-- `flux-motion-about.svg` — supplied Flux Motion About artwork, used byte-for-byte on disk. Only its version text is replaced in memory from the build version.
+- The About dialog and startup splash are painted by `packages/flux-common/Shared/flux-brand-card.h` from `flux-motion-icon.svg` and the build version.
 - `flux-motion-icon.svg` — supplied application/window icon used by the editor and plugin-owned dialogs. The artwork is used as-is.
-- `../fonts/Satoshi-Medium.otf` — bundled font used by the dynamic version text in the About artwork.
+- `../fonts/Satoshi-Medium.otf` — bundled font used by the About dialog and splash text.

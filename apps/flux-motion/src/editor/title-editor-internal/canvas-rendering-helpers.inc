@@ -131,14 +131,6 @@ static bool title_has_dynamic_text_layer(const std::shared_ptr<Title> &title)
            fxm::asset_runtime::title_has_independent_playback(*title);
 }
 
-static QColor color_from_argb(uint32_t argb)
-{
-    return QColor((argb >> 16) & 0xFF,
-                  (argb >> 8) & 0xFF,
-                  argb & 0xFF,
-                  (argb >> 24) & 0xFF);
-}
-
 static uint32_t argb_from_color(const QColor &color)
 {
     return ((uint32_t)color.alpha() << 24) |
@@ -239,7 +231,7 @@ static double natural_text_height(const Layer &layer, double width,
                : 1.0;
 }
 
-/* Development Version 435: responsive layout uses the editor's own text
+/* Responsive layout uses the editor's own text
  * metrics, so the authoring canvas and the OBS output measure identically. */
 static fxm::layout::Measurer editor_layout_measurer()
 {
@@ -267,43 +259,7 @@ static bool apply_editor_title_layout(Title &title)
     return fxm::layout::apply_title_layout(title, editor_layout_measurer());
 }
 
-static double eval_box_width(const Layer &layer, double t)
-{
-    double width = layer.size.is_animated()
-        ? layer.size.evaluate(t).x
-        : static_cast<double>(layer.rect_width);
-    if (layer.text_box_width_to_text && is_text_box_auto_size_layer(layer))
-        width = std::min(natural_text_width(layer, t), std::max(1.0, (double)layer.max_text_box_width));
-    return std::max(0.0, width);
-}
-
-static double eval_box_height(const Layer &layer, double t)
-{
-    double height = layer.size.is_animated()
-        ? layer.size.evaluate(t).y
-        : static_cast<double>(layer.rect_height);
-    if (layer.text_box_height_to_text && is_text_box_auto_size_layer(layer)) {
-        const double width = eval_box_width(layer, t);
-        height = std::min(natural_text_height(layer, width, t), std::max(1.0, (double)layer.max_text_box_height));
-    }
-    return std::max(0.0, height);
-}
-
-static double eval_image_width(const Layer &layer, double t)
-{
-    const double width = layer.image_size.is_animated()
-        ? layer.image_size.evaluate(t).x
-        : static_cast<double>(layer.image_width);
-    return std::max(0.0, width);
-}
-
-static double eval_image_height(const Layer &layer, double t)
-{
-    const double height = layer.image_size.is_animated()
-        ? layer.image_size.evaluate(t).y
-        : static_cast<double>(layer.image_height);
-    return std::max(0.0, height);
-}
+#include "layer-evaluation/box-size.inc"
 
 static int shadow_pass_count(double blur)
 {
@@ -311,178 +267,10 @@ static int shadow_pass_count(double blur)
     return passes < 1 ? 1 : passes;
 }
 
-static double eval_origin_x(const Layer &layer, double t)
-{
-    return std::clamp(layer.origin_prop.is_animated()
-                          ? layer.origin_prop.evaluate(t).x
-                          : (double)layer.origin_x,
-                      0.0, 1.0);
-}
+#include "layer-evaluation/fill-gradient.inc"
 
-static double eval_origin_y(const Layer &layer, double t)
-{
-    return std::clamp(layer.origin_prop.is_animated()
-                          ? layer.origin_prop.evaluate(t).y
-                          : (double)layer.origin_y,
-                      0.0, 1.0);
-}
-
-static int eval_channel(const AnimatedProperty &prop, double fallback, double t)
-{
-    return (int)std::clamp(std::round(prop.is_animated() ? prop.evaluate(t) : fallback),
-                           0.0, 255.0);
-}
-
-static uint32_t eval_text_color(const Layer &layer, double t)
-{
-    const uint32_t authored = !layer.rich_text.empty()
-        ? layer.rich_text.default_format.fill.color
-        : layer.text_color;
-    return ((uint32_t)eval_channel(layer.text_color_a, (authored >> 24) & 0xFF, t) << 24) |
-           ((uint32_t)eval_channel(layer.text_color_r, (authored >> 16) & 0xFF, t) << 16) |
-           ((uint32_t)eval_channel(layer.text_color_g, (authored >> 8) & 0xFF, t) << 8) |
-           (uint32_t)eval_channel(layer.text_color_b, authored & 0xFF, t);
-}
-
-static uint32_t eval_fill_color(const Layer &layer, double t)
-{
-    return ((uint32_t)eval_channel(layer.fill_color_a, (layer.fill_color >> 24) & 0xFF, t) << 24) |
-           ((uint32_t)eval_channel(layer.fill_color_r, (layer.fill_color >> 16) & 0xFF, t) << 16) |
-           ((uint32_t)eval_channel(layer.fill_color_g, (layer.fill_color >> 8) & 0xFF, t) << 8) |
-           (uint32_t)eval_channel(layer.fill_color_b, layer.fill_color & 0xFF, t);
-}
-
-static uint32_t eval_stroke_color(const Layer &layer, double t)
-{
-    return ((uint32_t)eval_channel(layer.stroke_color_a, (layer.stroke_color >> 24) & 0xFF, t) << 24) |
-           ((uint32_t)eval_channel(layer.stroke_color_r, (layer.stroke_color >> 16) & 0xFF, t) << 16) |
-           ((uint32_t)eval_channel(layer.stroke_color_g, (layer.stroke_color >> 8) & 0xFF, t) << 8) |
-           (uint32_t)eval_channel(layer.stroke_color_b, layer.stroke_color & 0xFF, t);
-}
-
-static QColor gradient_color_with_opacity(uint32_t argb, double gradient_opacity, double stop_opacity)
-{
-    QColor color = color_from_argb(argb);
-    color.setAlphaF(std::clamp((double)color.alphaF() * gradient_opacity * stop_opacity, 0.0, 1.0));
-    return color;
-}
-
-
-static void apply_extra_gradient_stops(QGradient &gradient, const std::vector<GradientStop> &stops, double gradient_opacity)
-{
-    for (const auto &stop : stops) {
-        const double pos = std::clamp((double)stop.position, 0.0, 1.0);
-        gradient.setColorAt(pos, gradient_color_with_opacity(stop.color, gradient_opacity, stop.opacity));
-    }
-}
-
-static void apply_base_gradient_stops(QGradient &gradient,
-                                      double start_pos, uint32_t start_color, double start_opacity,
-                                      double end_pos, uint32_t end_color, double end_opacity,
-                                      const std::vector<GradientStop> &extra_stops,
-                                      double opacity)
-{
-    gradient.setColorAt(start_pos, gradient_color_with_opacity(start_color, opacity, start_opacity));
-    gradient.setColorAt(end_pos, gradient_color_with_opacity(end_color, opacity, end_opacity));
-    apply_extra_gradient_stops(gradient, extra_stops, opacity);
-}
-
-static int normalized_gradient_spread(int gradient_spread, int gradient_type)
-{
-    if (gradient_spread == 1 || gradient_spread == 2)
-        return gradient_spread;
-    return std::clamp(gradient_type, 0, 4) == 3 ? 1 : 0;
-}
-
-static QGradient::Spread qt_gradient_spread(int gradient_spread, int gradient_type)
-{
-    switch (normalized_gradient_spread(gradient_spread, gradient_type)) {
-    case 1: return QGradient::ReflectSpread;
-    case 2: return QGradient::RepeatSpread;
-    case 0:
-    default: return QGradient::PadSpread;
-    }
-}
-
-static QBrush make_gradient_brush(int gradient_type,
-                                  int gradient_spread,
-                                  const QRectF &box,
-                                  double opacity,
-                                  double center_x, double center_y,
-                                  double focal_x, double focal_y,
-                                  double scale, double angle_degrees,
-                                  double start_pos, uint32_t start_color, double start_opacity,
-                                  double end_pos, uint32_t end_color, double end_opacity,
-                                  const std::vector<GradientStop> &extra_stops)
-{
-    const int type = normalized_gradient_type(gradient_type);
-    const QGradient::Spread spread = qt_gradient_spread(gradient_spread, gradient_type);
-    const double cx = box.left() + center_x * box.width();
-    const double cy = box.top() + center_y * box.height();
-    const double safe_scale = std::clamp(scale, 0.01, 100.0);
-    const double length = std::max(1.0, std::hypot(box.width(), box.height()) * 0.5 * safe_scale);
-    const double angle = angle_degrees * std::acos(-1.0) / 180.0;
-    const double dx = std::cos(angle) * length;
-    const double dy = std::sin(angle) * length;
-
-    if (type == 1) {
-        const double radius = std::max(box.width(), box.height()) * 0.5 * safe_scale;
-        QRadialGradient gradient(QPointF(cx, cy), std::max(1.0, radius),
-                                 QPointF(box.left() + focal_x * box.width(),
-                                         box.top() + focal_y * box.height()));
-        gradient.setSpread(spread);
-        apply_base_gradient_stops(gradient, start_pos, start_color, start_opacity,
-                                  end_pos, end_color, end_opacity, extra_stops, opacity);
-        return QBrush(gradient);
-    }
-
-    if (type == 2) {
-        QConicalGradient gradient(QPointF(cx, cy), -angle_degrees);
-        apply_base_gradient_stops(gradient, start_pos, start_color, start_opacity,
-                                  end_pos, end_color, end_opacity, extra_stops, opacity);
-        return QBrush(gradient);
-    }
-
-    QLinearGradient gradient(QPointF(cx - dx, cy - dy), QPointF(cx + dx, cy + dy));
-    gradient.setSpread(spread);
-    apply_base_gradient_stops(gradient, start_pos, start_color, start_opacity,
-                              end_pos, end_color, end_opacity, extra_stops, opacity);
-    return QBrush(gradient);
-}
-
-static QBrush gradient_fill_brush(const Layer &layer, const QRectF &box, double layer_opacity = 1.0)
-{
-    return make_gradient_brush(layer.gradient_type, layer.gradient_spread, box,
-                               std::clamp((double)layer.gradient_opacity * layer_opacity, 0.0, 1.0),
-                               layer.gradient_center_x, layer.gradient_center_y,
-                               layer.gradient_focal_x, layer.gradient_focal_y,
-                               std::clamp((double)layer.gradient_scale, 0.01, 100.0),
-                               layer.gradient_angle,
-                               std::clamp((double)layer.gradient_start_pos, 0.0, 1.0),
-                               layer.gradient_start_color, layer.gradient_start_opacity,
-                               std::clamp((double)layer.gradient_end_pos, 0.0, 1.0),
-                               layer.gradient_end_color, layer.gradient_end_opacity,
-                               layer.gradient_stops);
-}
 
 static const LayerEffect *find_layer_effect(const Layer &layer, LayerEffectType type);
-
-static QBrush background_gradient_fill_brush(const Layer &layer, const QRectF &box, double layer_opacity = 1.0)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    if (!effect) return QBrush(Qt::NoBrush);
-    return make_gradient_brush(effect->effect_gradient_type, effect->effect_gradient_spread, box,
-                               std::clamp((double)effect->effect_gradient_opacity * layer_opacity, 0.0, 1.0),
-                               effect->effect_gradient_center_x, effect->effect_gradient_center_y,
-                               effect->effect_gradient_focal_x, effect->effect_gradient_focal_y,
-                               std::clamp((double)effect->effect_gradient_scale, 0.01, 100.0),
-                               effect->effect_gradient_angle,
-                               std::clamp((double)effect->effect_gradient_start_pos, 0.0, 1.0),
-                               effect->effect_gradient_start_color, effect->effect_gradient_start_opacity,
-                               std::clamp((double)effect->effect_gradient_end_pos, 0.0, 1.0),
-                               effect->effect_gradient_end_color, effect->effect_gradient_end_opacity,
-                               effect->effect_gradient_stops);
-}
 
 static QString effect_type_name(LayerEffectType type)
 {
@@ -504,39 +292,39 @@ static QString effect_type_name(LayerEffectType type)
     case LayerEffectType::LensFlare: return fxm_tr("OBSTitles.LensFlare");
     case LayerEffectType::Vignette: return fxm_tr("OBSTitles.Vignette");
     case LayerEffectType::Noise: return fxm_tr("OBSTitles.Noise");
-    case LayerEffectType::Grain: return QStringLiteral("Grain");
-    case LayerEffectType::FilmDistortion: return QStringLiteral("Film Distortion");
-    case LayerEffectType::AnalogDistortion: return QStringLiteral("Analog Distortion");
-    case LayerEffectType::DigitalDistortion: return QStringLiteral("Digital Distortion");
-    case LayerEffectType::TrimPaths: return QStringLiteral("Trim Paths");
+    case LayerEffectType::Grain: return fxm_tr("OBSTitles.Grain");
+    case LayerEffectType::FilmDistortion: return fxm_tr("OBSTitles.FilmDistortion");
+    case LayerEffectType::AnalogDistortion: return fxm_tr("OBSTitles.AnalogDistortion");
+    case LayerEffectType::DigitalDistortion: return fxm_tr("OBSTitles.DigitalDistortion");
+    case LayerEffectType::TrimPaths: return fxm_tr("OBSTitles.TrimPaths");
     case LayerEffectType::RoughenEdges: return fxm_tr("OBSTitles.RoughenEdges");
     case LayerEffectType::FourColorGradient: return QStringLiteral("4-Color Gradient");
-    case LayerEffectType::Sharpen: return QStringLiteral("Sharpen");
-    case LayerEffectType::UnsharpMask: return QStringLiteral("Unsharp Mask");
-    case LayerEffectType::HighPass: return QStringLiteral("High Pass");
-    case LayerEffectType::Clarity: return QStringLiteral("Clarity / Local Contrast");
-    case LayerEffectType::BilateralSharpen: return QStringLiteral("Bilateral Sharpen");
-    case LayerEffectType::Glare: return QStringLiteral("Real Glare");
-    case LayerEffectType::Halation: return QStringLiteral("Halation");
-    case LayerEffectType::LensDistortion: return QStringLiteral("Lens Distortion");
-    case LayerEffectType::ChromaticAberration: return QStringLiteral("Chromatic Aberration");
-    case LayerEffectType::DirectionalBlur: return QStringLiteral("Directional Blur");
-    case LayerEffectType::ZoomBlur: return QStringLiteral("Zoom Blur");
-    case LayerEffectType::RadialBlur: return QStringLiteral("Radial Blur");
-    case LayerEffectType::Ripple: return QStringLiteral("Ripple");
-    case LayerEffectType::WaveWarp: return QStringLiteral("Wave Warp");
-    case LayerEffectType::Pixelate: return QStringLiteral("Pixelate / Mosaic");
-    case LayerEffectType::EdgeDetect: return QStringLiteral("Edge Detect");
-    case LayerEffectType::Posterize: return QStringLiteral("Posterize");
-    case LayerEffectType::Threshold: return QStringLiteral("Threshold");
-    case LayerEffectType::Scanlines: return QStringLiteral("Scanlines");
-    case LayerEffectType::ChromaKey: return QStringLiteral("Chroma Key");
-    case LayerEffectType::LumaKey: return QStringLiteral("Luma Key");
-    case LayerEffectType::ColorRange: return QStringLiteral("Color Range");
-    case LayerEffectType::SpillSuppression: return QStringLiteral("Spill Suppression");
-    case LayerEffectType::MatteChoker: return QStringLiteral("Matte Choker");
-    case LayerEffectType::LightWrap: return QStringLiteral("Light Wrap");
-    case LayerEffectType::DisplacementMap: return QStringLiteral("Displacement Map");
+    case LayerEffectType::Sharpen: return fxm_tr("OBSTitles.Sharpen");
+    case LayerEffectType::UnsharpMask: return fxm_tr("OBSTitles.UnsharpMask");
+    case LayerEffectType::HighPass: return fxm_tr("OBSTitles.HighPass");
+    case LayerEffectType::Clarity: return fxm_tr("OBSTitles.ClarityLocalContrast");
+    case LayerEffectType::BilateralSharpen: return fxm_tr("OBSTitles.BilateralSharpen");
+    case LayerEffectType::Glare: return fxm_tr("OBSTitles.RealGlare");
+    case LayerEffectType::Halation: return fxm_tr("OBSTitles.Halation");
+    case LayerEffectType::LensDistortion: return fxm_tr("OBSTitles.LensDistortion");
+    case LayerEffectType::ChromaticAberration: return fxm_tr("OBSTitles.ChromaticAberration");
+    case LayerEffectType::DirectionalBlur: return fxm_tr("OBSTitles.DirectionalBlur");
+    case LayerEffectType::ZoomBlur: return fxm_tr("OBSTitles.ZoomBlur");
+    case LayerEffectType::RadialBlur: return fxm_tr("OBSTitles.RadialBlur");
+    case LayerEffectType::Ripple: return fxm_tr("OBSTitles.Ripple");
+    case LayerEffectType::WaveWarp: return fxm_tr("OBSTitles.WaveWarp");
+    case LayerEffectType::Pixelate: return fxm_tr("OBSTitles.PixelateMosaic");
+    case LayerEffectType::EdgeDetect: return fxm_tr("OBSTitles.EdgeDetect");
+    case LayerEffectType::Posterize: return fxm_tr("OBSTitles.Posterize");
+    case LayerEffectType::Threshold: return fxm_tr("OBSTitles.Threshold");
+    case LayerEffectType::Scanlines: return fxm_tr("OBSTitles.Scanlines");
+    case LayerEffectType::ChromaKey: return fxm_tr("OBSTitles.ChromaKey");
+    case LayerEffectType::LumaKey: return fxm_tr("OBSTitles.LumaKey");
+    case LayerEffectType::ColorRange: return fxm_tr("OBSTitles.ColorRange");
+    case LayerEffectType::SpillSuppression: return fxm_tr("OBSTitles.SpillSuppression");
+    case LayerEffectType::MatteChoker: return fxm_tr("OBSTitles.MatteChoker");
+    case LayerEffectType::LightWrap: return fxm_tr("OBSTitles.LightWrap");
+    case LayerEffectType::DisplacementMap: return fxm_tr("OBSTitles.DisplacementMap");
     }
     return fxm_tr("OBSTitles.Effect");
 }
@@ -555,7 +343,7 @@ static void add_shadow_blur_items(QComboBox *combo)
 static void add_blend_mode_items(QComboBox *combo)
 {
     if (!combo) return;
-    combo->addItem(fxm_tr("OBSTitles.BlendModeNormal"), (int)EffectBlendMode::Normal);
+    combo->addItem(fxm_tr("OBSTitles.Normal"), (int)EffectBlendMode::Normal);
     combo->addItem(fxm_tr("OBSTitles.BlendModeMultiply"), (int)EffectBlendMode::Multiply);
     combo->addItem(fxm_tr("OBSTitles.BlendModeAdditive"), (int)EffectBlendMode::Additive);
     combo->addItem(fxm_tr("OBSTitles.BlendModeScreen"), (int)EffectBlendMode::Screen);
@@ -682,47 +470,7 @@ static Qt::PenJoinStyle outline_pen_join_style(const Layer &layer)
     }
 }
 
-static bool eval_shadow_enabled(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect && eval_effect_enabled(*effect, t);
-}
-
-static double eval_shadow_opacity(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? std::clamp(effect->opacity_prop.is_animated() ? effect->opacity_prop.evaluate(t) : (double)effect->effect_opacity, 0.0, 1.0) : 0.0;
-}
-
-static double eval_shadow_distance(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? std::max(0.0, effect->distance_prop.is_animated() ? effect->distance_prop.evaluate(t) : (double)effect->effect_distance) : 0.0;
-}
-
-static double eval_shadow_angle(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? (effect->angle_prop.is_animated() ? effect->angle_prop.evaluate(t) : (double)effect->effect_angle) : 0.0;
-}
-
-static double eval_shadow_blur(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? std::max(0.0, effect->size_prop.is_animated() ? effect->size_prop.evaluate(t) : (double)effect->effect_size) : 0.0;
-}
-
-static double eval_shadow_spread(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? std::max(0.0, effect->spread_prop.is_animated() ? effect->spread_prop.evaluate(t) : (double)effect->effect_spread) : 0.0;
-}
-
-static uint32_t eval_shadow_color(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::DropShadow);
-    return effect ? eval_effect_color(*effect, t) : 0x00000000;
-}
+#include "layer-evaluation/shadow.inc"
 
 static QPointF shadow_offset(const Layer &layer, double t)
 {
@@ -731,111 +479,7 @@ static QPointF shadow_offset(const Layer &layer, double t)
     return QPointF(std::cos(radians) * distance, std::sin(radians) * distance);
 }
 
-static bool eval_background_enabled(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect && eval_effect_enabled(*effect, t);
-}
-
-static double eval_background_opacity(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? std::clamp(effect->opacity_prop.is_animated() ? effect->opacity_prop.evaluate(t) : (double)effect->effect_opacity, 0.0, 1.0) : 0.0;
-}
-
-static double eval_background_padding_x(const Layer &layer, double t)
-{
-    return 0.0;
-}
-
-static double eval_background_padding_y(const Layer &layer, double t)
-{
-    return 0.0;
-}
-
-static double eval_background_padding_left(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? (effect->padding_left_prop.is_animated() ? effect->padding_left_prop.evaluate(t) : (double)effect->effect_padding_left) : 0.0;
-}
-
-static double eval_background_padding_right(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? (effect->padding_right_prop.is_animated() ? effect->padding_right_prop.evaluate(t) : (double)effect->effect_padding_right) : 0.0;
-}
-
-static double eval_background_padding_top(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? (effect->padding_top_prop.is_animated() ? effect->padding_top_prop.evaluate(t) : (double)effect->effect_padding_top) : 0.0;
-}
-
-static double eval_background_padding_bottom(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? (effect->padding_bottom_prop.is_animated() ? effect->padding_bottom_prop.evaluate(t) : (double)effect->effect_padding_bottom) : 0.0;
-}
-
-static double eval_background_corner_radius(const Layer &layer, double t)
-{
-    return 0.0;
-}
-
-static double eval_background_corner_radius_tl(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? std::max(0.0, effect->corner_radius_tl_prop.is_animated() ? effect->corner_radius_tl_prop.evaluate(t) : (double)effect->effect_corner_radius_tl) : 0.0;
-}
-
-static double eval_background_corner_radius_tr(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? std::max(0.0, effect->corner_radius_tr_prop.is_animated() ? effect->corner_radius_tr_prop.evaluate(t) : (double)effect->effect_corner_radius_tr) : 0.0;
-}
-
-static double eval_background_corner_radius_br(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? std::max(0.0, effect->corner_radius_br_prop.is_animated() ? effect->corner_radius_br_prop.evaluate(t) : (double)effect->effect_corner_radius_br) : 0.0;
-}
-
-static double eval_background_corner_radius_bl(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? std::max(0.0, effect->corner_radius_bl_prop.is_animated() ? effect->corner_radius_bl_prop.evaluate(t) : (double)effect->effect_corner_radius_bl) : 0.0;
-}
-
-static double eval_background_stroke_width(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? std::max(0.0, effect->stroke_width_prop.is_animated() ? effect->stroke_width_prop.evaluate(t) : (double)effect->effect_stroke_width) : 0.0;
-}
-
-static double eval_background_stroke_opacity(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? std::clamp(effect->stroke_opacity_prop.is_animated() ? effect->stroke_opacity_prop.evaluate(t) : (double)effect->effect_stroke_opacity, 0.0, 1.0) : 1.0;
-}
-
-static uint32_t eval_background_color(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? eval_effect_color(*effect, t) : 0x00000000;
-}
-
-static uint32_t eval_background_stroke_color(const Layer &layer, double t)
-{
-    const auto *effect = find_layer_effect(layer, LayerEffectType::BackgroundColor);
-    return effect ? eval_effect_stroke_color(*effect, t) : 0x00000000;
-}
-
-static QColor evaluated_background_color(const Layer &layer, double t)
-{
-    QColor color = color_from_argb(eval_background_color(layer, t));
-    color.setAlphaF(std::clamp((double)color.alphaF() * eval_background_opacity(layer, t), 0.0, 1.0));
-    return color;
-}
+#include "layer-evaluation/background.inc"
 
 static void set_channel_statics(Layer &layer, bool text, uint32_t argb)
 {

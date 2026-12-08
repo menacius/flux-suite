@@ -14,6 +14,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include "fxm-static-regex.h"
 
 #include <algorithm>
 #include <atomic>
@@ -74,7 +75,7 @@ static QString fxm_video_proxy_root()
 static QString stable_id_component(const std::string &value)
 {
     QString out = QString::fromStdString(value).left(64);
-    out.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]")), QStringLiteral("_"));
+    out.replace(FXM_STATIC_REGEX(QStringLiteral("[^A-Za-z0-9_.-]")), QStringLiteral("_"));
     if (out.isEmpty()) out = QStringLiteral("layer");
     return out;
 }
@@ -217,7 +218,7 @@ static DecodePrefetchPlan prefetch_plan_for_client(VideoDecodeClient client,
 {
     DecodePrefetchPlan plan;
     if (client == VideoDecodeClient::Editor) {
-        /* Development Version 248: seeking a single frame is already reliable;
+        /* Seeking a single frame is already reliable;
          * stutter during editor playback comes from the decoder chasing each new
          * playhead frame and aborting prefetch before a usable queue is built.
          * Keep scrubs conservative, but maintain a real forward buffer during
@@ -1644,7 +1645,7 @@ struct FrameRuntime::Impl {
         entry.decoded_frame_cache[frame_number] = image;
         touch_decoded_frame_locked(entry, frame_number);
         /* Legacy Revision 234 contract token: kMaxCachedDecodedFrames = 240.
-         * Development Version 242: decoded video frames are budgeted by client.
+         * Decoded video frames are budgeted by client.
          * The editor keeps a wider window around the playhead for cache-aware
          * scrubbing, while live output keeps a tighter low-latency budget. */
         while (entry.decoded_frame_lru.size() > max_cached_frames) {
@@ -1797,7 +1798,7 @@ struct FrameRuntime::Impl {
                 requeue = entry->requested_generation > generation;
             }
 
-            /* Development Version 237: decode a short forward window on the
+            /* Decode a short forward window on the
              * same worker turn.  Playback asks for frames one at a time; if the
              * decoder only publishes the exact requested frame, the render loop
              * wakes FFmpeg for every tick and frequently falls behind.  A small

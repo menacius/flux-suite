@@ -170,12 +170,23 @@ QList<RenderProfile> ProfileCatalog::builtInProfiles(const FfmpegCapabilities &c
     av1.quality = 30;
     av1.encoderPreset = QStringLiteral("6");
     av1.fallbackVideoEncoder = QStringLiteral("libsvtav1");
+    if (!caps.hasEncoder(QStringLiteral("libsvtav1")) && caps.hasEncoder(QStringLiteral("libaom-av1"))) {
+        // FFmpeg "essentials" builds ship libaom instead of SVT-AV1.
+        av1.name = QStringLiteral("Match Source — AV1 High Quality");
+        av1.videoEncoder = QStringLiteral("libaom-av1");
+        av1.fallbackVideoEncoder = QStringLiteral("libaom-av1");
+        av1.encoderPreset.clear();
+        av1.videoArguments = {QStringLiteral("-b:v"), QStringLiteral("0"), QStringLiteral("-cpu-used"), QStringLiteral("6"),
+                              QStringLiteral("-row-mt"), QStringLiteral("1"), QStringLiteral("-tiles"), QStringLiteral("2x2")};
+    }
     addProfile(out, av1, caps);
 
     RenderProfile vp9 = base(QStringLiteral("builtin-vp9-webm-1080"), QStringLiteral("WebM VP9 1080p"),
                              kWeb, QStringLiteral("libvpx-vp9"), QStringLiteral("software"), QStringLiteral("webm"));
     vp9.width = 1920; vp9.height = 1080; vp9.videoBitrateKbps = 6000; vp9.quality = -1;
     vp9.audioEncoder = QStringLiteral("libopus"); vp9.audioBitrateKbps = 160; vp9.encoderPreset.clear();
+    vp9.videoArguments = {QStringLiteral("-row-mt"), QStringLiteral("1"), QStringLiteral("-deadline"), QStringLiteral("good"),
+                          QStringLiteral("-cpu-used"), QStringLiteral("2")};
     addProfile(out, vp9, caps);
 
     // Apple ProRes
@@ -186,7 +197,7 @@ QList<RenderProfile> ProfileCatalog::builtInProfiles(const FfmpegCapabilities &c
              {"builtin-prores-422", "Apple ProRes 422", "2", "yuv422p10le"},
              {"builtin-prores-hq", "Apple ProRes 422 HQ", "3", "yuv422p10le"},
              {"builtin-prores-4444", "Apple ProRes 4444", "4", "yuva444p10le"}}) {
-        RenderProfile p = base(QString::fromLatin1(uuid), QString::fromLatin1(name),
+        RenderProfile p = base(QString::fromLatin1(uuid), QString::fromUtf8(name),
                                QString::fromLatin1(profileNumber) == QStringLiteral("0") ? kProxy : kEditing,
                                QStringLiteral("prores_ks"), QStringLiteral("software"), QStringLiteral("mov"));
         p.audioEncoder = QStringLiteral("pcm_s24le");
@@ -205,7 +216,7 @@ QList<RenderProfile> ProfileCatalog::builtInProfiles(const FfmpegCapabilities &c
              {"builtin-dnxhr-sq", "Avid DNxHR SQ", "dnxhr_sq", "yuv422p"},
              {"builtin-dnxhr-hq", "Avid DNxHR HQ", "dnxhr_hq", "yuv422p"},
              {"builtin-dnxhr-hqx", "Avid DNxHR HQX 10-bit", "dnxhr_hqx", "yuv422p10le"}}) {
-        RenderProfile p = base(QString::fromLatin1(uuid), QString::fromLatin1(name), kEditing,
+        RenderProfile p = base(QString::fromLatin1(uuid), QString::fromUtf8(name), kEditing,
                                QStringLiteral("dnxhd"), QStringLiteral("software"), QStringLiteral("mov"));
         p.audioEncoder = QStringLiteral("pcm_s24le");
         p.audioBitrateKbps = 0;
@@ -223,6 +234,7 @@ QList<RenderProfile> ProfileCatalog::builtInProfiles(const FfmpegCapabilities &c
     mpeg2.width = 1920; mpeg2.height = 1080; mpeg2.frameRate = 25.0; mpeg2.videoBitrateKbps = 50000;
     mpeg2.quality = -1; mpeg2.pixelFormat = QStringLiteral("yuv422p"); mpeg2.encoderPreset.clear();
     mpeg2.audioEncoder = QStringLiteral("pcm_s24le"); mpeg2.audioBitrateKbps = 0;
+    mpeg2.sampleRate = 48000; // MXF only accepts 48 kHz PCM
     mpeg2.videoArguments = {QStringLiteral("-minrate"), QStringLiteral("50000k"),
                             QStringLiteral("-maxrate"), QStringLiteral("50000k"),
                             QStringLiteral("-bufsize"), QStringLiteral("17825792")};
@@ -256,7 +268,7 @@ QList<RenderProfile> ProfileCatalog::builtInProfiles(const FfmpegCapabilities &c
              {"builtin-vaapi-h264", "VAAPI H.264 — Match Source", "h264_vaapi", 21, &kVaapi, "vaapi"},
              {"builtin-vaapi-hevc", "VAAPI HEVC — Match Source", "hevc_vaapi", 23, &kVaapi, "vaapi"},
              {"builtin-vaapi-av1", "VAAPI AV1 — Match Source", "av1_vaapi", 25, &kVaapi, "vaapi"}}) {
-        RenderProfile p = base(QString::fromLatin1(uuid), QString::fromLatin1(name), *category,
+        RenderProfile p = base(QString::fromLatin1(uuid), QString::fromUtf8(name), *category,
                                QString::fromLatin1(encoder), QString::fromLatin1(backend));
         p.encoderPreset = QString::fromLatin1(backend) == QStringLiteral("nvenc") ? QStringLiteral("p5") : QStringLiteral("medium");
         if (QString::fromLatin1(backend) == QStringLiteral("amf")) p.encoderPreset = QStringLiteral("balanced");

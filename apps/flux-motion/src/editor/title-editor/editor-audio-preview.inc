@@ -37,7 +37,7 @@ public:
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
         setFocusPolicy(Qt::NoFocus);
         setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Expanding);
-        setToolTip(QStringLiteral("Editor audio level"));
+        setToolTip(fxm_tr("OBSTitles.EditorAudioLevelTooltip"));
 
         resetLevels();
         refreshObsConfiguration(true);
@@ -706,8 +706,8 @@ void TitleEditor::update_editor_audio_monitor_button()
         editor_audio_monitor_enabled_
             ? (play_every_frame
                    ? QStringLiteral("Editor audio monitoring is on; Play Every Frame varispeeds audio to visual cadence")
-                   : QStringLiteral("Editor audio monitoring is on"))
-            : QStringLiteral("Editor audio monitoring is muted"));
+                   : fxm_tr("OBSTitles.EditorAudioMonitoringIsOn"))
+            : fxm_tr("OBSTitles.EditorAudioMonitoringIsMuted"));
 }
 
 void TitleEditor::update_editor_audio_meter()
@@ -982,11 +982,11 @@ void TitleEditor::update_footer_diagnostics()
     QStringList parts;
     if (waveform_percent < 100) {
         if (!active_waveform_label.isEmpty())
-            parts << QStringLiteral("Waveform %1% — %2")
+            parts << fxm_tr("OBSTitles.Waveform")
                          .arg(waveform_percent)
                          .arg(active_waveform_label.toHtmlEscaped());
         else
-            parts << QStringLiteral("Waveform %1%").arg(waveform_percent);
+            parts << fxm_tr("OBSTitles.Waveform2").arg(waveform_percent);
     }
     parts << QStringLiteral("Render: <span style=\"color:%1\">%2 ms</span>")
                  .arg(render_color).arg(render_ms, 0, 'f', 1);
@@ -996,7 +996,7 @@ void TitleEditor::update_footer_diagnostics()
                  .arg(fps_color).arg(live_fps, 0, 'f', 1);
     if (diagnostics.render_target_width > 0 &&
         diagnostics.render_target_height > 0) {
-        parts << QStringLiteral("Preview: %1×%2 (%3%)")
+        parts << fxm_tr("OBSTitles.Preview2")
                      .arg(diagnostics.render_target_width)
                      .arg(diagnostics.render_target_height)
                      .arg(qRound(diagnostics.preview_scale * 100.0));

@@ -1,4 +1,5 @@
 #include "providers/provider-process.h"
+#include "flux-locale.h"
 #include "flux-encoder-provider-version.h"
 #include <QJsonDocument>
 #include <QUuid>
@@ -9,6 +10,6 @@ QString ProviderProcess::sendRequest(const QString &method,const QJsonObject &pa
 void ProviderProcess::cancelSession(const QString &sessionId){sendRequest(QStringLiteral("cancel"),{{"sessionId",sessionId}});}
 void ProviderProcess::stop(){heartbeatTimer_.stop();ready_=false;if(process_.state()!=QProcess::NotRunning){process_.terminate();if(!process_.waitForFinished(1500)){process_.kill();process_.waitForFinished();}}}
 void ProviderProcess::sendObject(const QJsonObject &object){if(process_.state()!=QProcess::Running)return;process_.write(QJsonDocument(object).toJson(QJsonDocument::Compact));process_.write("\n");}
-void ProviderProcess::readOutput(){inputBuffer_+=process_.readAllStandardOutput();for(;;){const qsizetype end=inputBuffer_.indexOf('\n');if(end<0)break;const QByteArray line=inputBuffer_.left(end).trimmed();inputBuffer_.remove(0,end+1);QJsonParseError error;const auto doc=QJsonDocument::fromJson(line,&error);if(error.error!=QJsonParseError::NoError||!doc.isObject()){emit providerError(tr("Provider returned invalid JSON: %1").arg(error.errorString()));continue;}const auto object=doc.object();emit responseReceived(object.value("requestId").toString(),object);}}
+void ProviderProcess::readOutput(){inputBuffer_+=process_.readAllStandardOutput();for(;;){const qsizetype end=inputBuffer_.indexOf('\n');if(end<0)break;const QByteArray line=inputBuffer_.left(end).trimmed();inputBuffer_.remove(0,end+1);QJsonParseError error;const auto doc=QJsonDocument::fromJson(line,&error);if(error.error!=QJsonParseError::NoError||!doc.isObject()){emit providerError(flux_text("FluxEncoder.ProviderReturnedInvalidJSON").arg(error.errorString()));continue;}const auto object=doc.object();emit responseReceived(object.value("requestId").toString(),object);}}
 void ProviderProcess::heartbeat(){if(ready_)sendRequest(QStringLiteral("heartbeat"));}
 }

@@ -241,7 +241,7 @@ static QStringList editor_template_library_category_paths(const QString &root_pa
 static QString editor_sanitized_template_category_path(const QString &category)
 {
     QString cleaned = QDir::cleanPath(category.trimmed());
-    cleaned.replace(QRegularExpression(QStringLiteral("[\\\\:*?\"<>|]")), QStringLiteral("_"));
+    cleaned.replace(FXM_STATIC_REGEX(QStringLiteral("[\\\\:*?\"<>|]")), QStringLiteral("_"));
     while (cleaned.startsWith(QStringLiteral("../")))
         cleaned.remove(0, 3);
     if (cleaned == QStringLiteral(".") || cleaned == QStringLiteral(".."))
@@ -388,7 +388,7 @@ static bool prompt_editor_template_metadata(QWidget *parent, const Title &title,
 
     form->addRow(fxm_tr("OBSTitles.TemplateExportTitleLabel"), title_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateExportDescriptionLabel"), description_edit);
-    form->addRow(fxm_tr("OBSTitles.TemplateExportCreatorLabel"), creator_edit);
+    form->addRow(fxm_tr("OBSTitles.TemplateCreatorLabel"), creator_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateCreationDateLabel"), date_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateCategoryLabel"), category_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateSubcategoryLabel"), subcategory_edit);
@@ -495,7 +495,7 @@ bool fxm::editor::prompt_standalone_new_title_settings(
 
     auto *root = new QVBoxLayout(&dialog);
     auto *intro = new QLabel(
-        QStringLiteral("Set the format for the new title or graphic."),
+        fxm_tr("OBSTitles.SetTheFormatForTheNewTitle"),
         &dialog);
     intro->setWordWrap(true);
     root->addWidget(intro);
@@ -809,7 +809,7 @@ void TitleEditor::rename_project_title(const std::string &title_id)
     if (!title) return;
     bool accepted = false;
     const QString name = QInputDialog::getText(
-        this, QStringLiteral("Rename Title"), QStringLiteral("Name:"),
+        this, fxm_tr("OBSTitles.RenameTitle"), fxm_tr("OBSTitles.Name2"),
         QLineEdit::Normal, QString::fromStdString(title->name), &accepted).trimmed();
     if (!accepted || name.isEmpty())
         return;
@@ -828,10 +828,10 @@ void TitleEditor::delete_project_titles(
     if (title_ids.empty() || project_title_ids_.size() <= 1)
         return;
     if (QMessageBox::question(
-            this, QStringLiteral("Delete Project Items"),
+            this, fxm_tr("OBSTitles.DeleteProjectItems"),
             title_ids.size() == 1
-                ? QStringLiteral("Delete the selected title or graphic?")
-                : QStringLiteral("Delete %1 selected project items?")
+                ? fxm_tr("OBSTitles.DeleteTheSelectedTitleOrGraphic")
+                : fxm_tr("OBSTitles.DeleteSelectedProjectItems")
                       .arg(title_ids.size())) != QMessageBox::Yes)
         return;
     const std::set<std::string> deleting(title_ids.begin(), title_ids.end());
@@ -856,7 +856,7 @@ void TitleEditor::delete_project_titles(
 void TitleEditor::import_project_titles()
 {
     const QStringList paths = QFileDialog::getOpenFileNames(
-        this, QStringLiteral("Import Title or Graphic"), QString(),
+        this, fxm_tr("OBSTitles.ImportTitleOrGraphic"), QString(),
         QStringLiteral("Flux Motion Files (*.fxmt *.fxmp *.fxmproj);;All Files (*)"));
     if (paths.isEmpty()) return;
     std::string last_id;
@@ -872,7 +872,7 @@ void TitleEditor::import_project_titles()
         loading.close();
         if (!ok) {
             if (error != "Project loading was cancelled.")
-                QMessageBox::warning(this, QStringLiteral("Import Title"),
+                QMessageBox::warning(this, fxm_tr("OBSTitles.ImportTitle2"),
                                      QString::fromStdString(error));
             continue;
         }
@@ -898,15 +898,15 @@ void TitleEditor::export_project_titles(
         auto title = TitleDataStore::instance().get_title_snapshot(title_ids.front());
         if (!title) return;
         QString path = QFileDialog::getSaveFileName(
-            this, QStringLiteral("Export Title"),
+            this, fxm_tr("OBSTitles.ExportTitle2"),
             QString::fromStdString(title->name) + QStringLiteral(".fxmt"),
-            QStringLiteral("Flux Motion Title (*.fxmt)"));
+            fxm_tr("OBSTitles.FluxMotionTitleFxmt"));
         if (path.isEmpty()) return;
         if (QFileInfo(path).suffix().isEmpty()) path += QStringLiteral(".fxmt");
         std::string error;
         if (!TitleDataStore::instance().export_title(
                 title->id, path.toStdString(), &error))
-            QMessageBox::warning(this, QStringLiteral("Export Title"),
+            QMessageBox::warning(this, fxm_tr("OBSTitles.ExportTitle2"),
                                  QString::fromStdString(error));
         return;
     }
@@ -921,15 +921,15 @@ void TitleEditor::export_project_titles(
     if (selection.titles.empty()) return;
     selection.active_title_id = selection.titles.front()->id;
     QString path = QFileDialog::getSaveFileName(
-        this, QStringLiteral("Export Project Items"),
-        QStringLiteral("Exported Titles.fxmproj"),
-        QStringLiteral("Flux Motion Project (*.fxmproj)"));
+        this, fxm_tr("OBSTitles.ExportProjectItems"),
+        fxm_tr("OBSTitles.ExportedTitlesFxmproj"),
+        fxm_tr("OBSTitles.SaveProjectFileFilter"));
     if (path.isEmpty()) return;
     if (QFileInfo(path).suffix().isEmpty()) path += QStringLiteral(".fxmproj");
     std::string error;
     if (!TitleDataStore::instance().export_project(
             selection, path.toStdString(), &error))
-        QMessageBox::warning(this, QStringLiteral("Export Project Items"),
+        QMessageBox::warning(this, fxm_tr("OBSTitles.ExportProjectItems"),
                              QString::fromStdString(error));
 }
 
@@ -1022,8 +1022,7 @@ bool TitleEditor::save_title_as()
         if (base.isEmpty() || base.compare(QStringLiteral("Untitled"),
                                            Qt::CaseInsensitive) == 0)
             base = QStringLiteral("Untitled");
-        base.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")),
-                     QStringLiteral("_"));
+        base = fxm_safe_file_name(base);
         suggested_name = QDir(
             QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
                              .filePath(base + QStringLiteral(".fxmproj"));
@@ -1312,7 +1311,7 @@ void TitleEditor::save_title_as_asset()
     stored->asset_category = category->text().trimmed().isEmpty()
         ? std::string("Default") : category->text().trimmed().toStdString();
     const QStringList entered_tags = tags->text().split(
-        QRegularExpression(QStringLiteral("[,;]")), Qt::SkipEmptyParts);
+        FXM_STATIC_REGEX(QStringLiteral("[,;]")), Qt::SkipEmptyParts);
     QSet<QString> unique_tags;
     for (const QString &entered : entered_tags) {
         const QString tag = entered.trimmed();
@@ -1346,7 +1345,7 @@ void TitleEditor::export_title_template(bool save_in_library)
 
     QString safe_name = QString::fromStdString(metadata.title).trimmed();
     if (safe_name.isEmpty()) safe_name = fxm_tr("OBSTitles.TemplateFileDialogTitle");
-    safe_name.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|]")), QStringLiteral("_"));
+    safe_name = fxm_safe_file_name(safe_name);
 
     QString path;
     QString selected_filter;
@@ -1423,10 +1422,10 @@ void TitleEditor::open_title(const std::string &tid)
         editor_loading =
             std::make_unique<fxm::editor::ProjectLoadingDialog>(this);
         editor_loading->setWindowTitle(
-            QStringLiteral("Preparing Flux Motion Editor"));
+            fxm_tr("OBSTitles.PreparingFluxMotionEditor"));
         editor_loading->setCancellable(false);
         editor_loading->updateEditorProgress(
-            QStringLiteral("Loading title"), 10);
+            fxm_tr("OBSTitles.LoadingTitle"), 10);
     }
     const auto report_editor_progress =
         [&editor_loading](const QString &step, int percent) {
@@ -1457,7 +1456,7 @@ void TitleEditor::open_title(const std::string &tid)
         show_editor_activity(fxm_tr("OBSTitles.LoadTitleFailedStatus"));
         return;
     }
-    report_editor_progress(QStringLiteral("Preparing title data"), 28);
+    report_editor_progress(fxm_tr("OBSTitles.PreparingTitleData"), 28);
     CacheManager::instance().setEditorPrerenderFocus(QString::fromStdString(tid), true);
     if (execution_context_.host == fxm::editor::EditorHostKind::Standalone &&
         project_title_ids_.empty())
@@ -1497,7 +1496,7 @@ void TitleEditor::open_title(const std::string &tid)
         CacheManager::instance().contentHashForTitle(*title_);
     load_new_layer_defaults();
 
-    report_editor_progress(QStringLiteral("Populating editor panels"), 52);
+    report_editor_progress(fxm_tr("OBSTitles.PopulatingEditorPanels"), 52);
     update_title_bar();
     canvas_->set_title(title_);
     layers_->set_title(title_);
@@ -1514,7 +1513,7 @@ void TitleEditor::open_title(const std::string &tid)
     // non-urgent live-cue/background jobs while this editor focus is active.
     CacheManager::instance().queueWholeTimeline(title_);
 
-    report_editor_progress(QStringLiteral("Preparing timeline and preview"), 78);
+    report_editor_progress(fxm_tr("OBSTitles.PreparingTimelineAndPreview"), 78);
     if (!title_->layers.empty())
         on_layer_selected(title_->layers.back()->id);
     else
@@ -1554,7 +1553,7 @@ void TitleEditor::open_title(const std::string &tid)
         if (layout())
             layout()->activate();
         editor_loading->updateEditorProgress(
-            QStringLiteral("Editor ready"), 100);
+            fxm_tr("OBSTitles.EditorReady"), 100);
         editor_loading->close();
     }
     show_editor_activity(

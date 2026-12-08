@@ -83,7 +83,7 @@ signals:
     void group_layers_requested();
     void ungroup_layers_requested();
     void add_to_group_requested(const std::string &group_id);
-    /* Development Version 435: responsive layout commands. */
+    /* Responsive layout commands. */
     void insert_table_requested(int rows, int columns);
     void layout_stack_requested(int direction);
     void remove_from_group_requested();
@@ -138,7 +138,6 @@ private slots:
     void on_add_point_light();
     void on_add_spot_light();
     void on_add_parallel_light();
-    void on_add_environment_light();
     void on_move_up();
     void on_move_down();
     void on_delete();

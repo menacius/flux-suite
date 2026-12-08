@@ -50,7 +50,7 @@ float4 PSMotionBlur(VertDataOut v_in) : TARGET
     float mix_amount = clamp(opacity, 0.0, 1.0);
     float4 result = lerp(center, blurred, mix_amount);
 
-    // Development Version 250: preserve the current pixel alpha so applying
+    // Preserve the current pixel alpha so applying
     // Motion Blur does not make the object itself semi-transparent.  Pixels
     // outside the original coverage can still receive the blurred trail.
     result.a = max(center.a, result.a);

@@ -172,7 +172,7 @@ int main(int argc, char **argv)
     QApplication::sendEvent(field->viewport(), &context);
     QApplication::processEvents();
     require(entries.contains(QStringLiteral("Insert Variable")), "Insert Variable is offered");
-    require(entries.contains(QStringLiteral("New Variable...")), "New Variable is offered");
+    require(entries.contains(fxm_tr("OBSTitles.NewVariable")), "New Variable is offered");
     require(entries.contains(QStringLiteral("Bind external data")), "The owner's action is offered");
     require(owner_ran, "The owner's action runs");
     field->extend_context_menu = {};
@@ -221,7 +221,7 @@ int main(int argc, char **argv)
         require(menu != nullptr, "The menu opens after a right click");
         bool enabled = false;
         for (QAction *action : menu->actions())
-            if (action->text() == QStringLiteral("New Variable..."))
+            if (action->text() == fxm_tr("OBSTitles.NewVariable"))
                 enabled = action->isEnabled();
         require(enabled, "Variable actions are enabled");
         menu->close();

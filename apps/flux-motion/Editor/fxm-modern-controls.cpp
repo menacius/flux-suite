@@ -268,7 +268,7 @@ QString inferred_panel_title(QWidget *section, const QString &requested)
         if (auto *group = qobject_cast<QGroupBox *>(section); group && !group->title().isEmpty())
             return group->title();
     }
-    return QObject::tr("Panel");
+    return fxm_tr("OBSTitles.Panel");
 }
 
 void draw_caret(QPainter &painter, const QRectF &rect, int state, const QColor &color)
@@ -502,11 +502,11 @@ public:
         previous_->setEnabled(diamond_enabled && previous_time_.has_value());
         next_->setEnabled(diamond_enabled && next_time_.has_value());
         previous_->setAccessibleDescription(times.empty()
-            ? tr("No keyframes exist for this property")
-            : tr("Moves to the previous keyframe for this property"));
+            ? fxm_tr("OBSTitles.NoKeyframesExistForThisProperty")
+            : fxm_tr("OBSTitles.MovesToThePreviousKeyframeForThis"));
         next_->setAccessibleDescription(times.empty()
-            ? tr("No keyframes exist for this property")
-            : tr("Moves to the next keyframe for this property"));
+            ? fxm_tr("OBSTitles.NoKeyframesExistForThisProperty")
+            : fxm_tr("OBSTitles.MovesToTheNextKeyframeForThis"));
     }
 
 private:
@@ -541,7 +541,7 @@ private:
             "QToolButton:hover{background:palette(button);border:none;}"
             "QToolButton:pressed{background:palette(highlight);border:none;}"
             "QToolButton:disabled{background:transparent;border:none;}"));
-        button->setToolTip(next ? tr("Next keyframe") : tr("Previous keyframe"));
+        button->setToolTip(next ? fxm_tr("OBSTitles.NextKeyframe") : fxm_tr("OBSTitles.PreviousKeyframe"));
         button->setAccessibleName(button->toolTip());
         button->setFocusPolicy(Qt::StrongFocus);
         connect(button, &QToolButton::clicked, this, [this, next]() {
@@ -803,8 +803,8 @@ FxmAngleControl::FxmAngleControl(QWidget *parent)
     setFocusPolicy(Qt::StrongFocus);
     setCursor(Qt::CrossCursor);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    setAccessibleName(tr("Direction"));
-    setToolTip(tr("Drag to set direction; use the numeric field for an exact angle"));
+    setAccessibleName(fxm_tr("OBSTitles.Direction"));
+    setToolTip(fxm_tr("OBSTitles.DragToSetDirectionUseTheNumericTooltip"));
 }
 
 void FxmAngleControl::setRange(double minimum, double maximum)
@@ -985,7 +985,7 @@ public:
         setCursor(Qt::PointingHandCursor);
         setMouseTracking(true);
         setAccessibleName(owner_->title_);
-        setToolTip(tr("Click to collapse or expand. Drag the handle to reorder."));
+        setToolTip(fxm_tr("OBSTitles.ClickToCollapseOrExpandDragTheTooltip"));
         setProperty("fxmPanelAddress",
                     QVariant::fromValue<qulonglong>(reinterpret_cast<quintptr>(owner_)));
 
@@ -1511,7 +1511,7 @@ QString fxm_transform_panel_control_style(const QPalette &palette)
                                                         : button_bg.darker(108);
     return QStringLiteral(
         "QDoubleSpinBox,QSpinBox,QComboBox,QLineEdit,QTextEdit{color:%1;background:%2;"
-        "border:1px solid %3;border-radius:5px;padding:0px 4px;font-size:11px;"
+        "border:1px solid %3;border-radius:4px;padding:0px 4px;font-size:11px;"
         "min-height:20px;max-height:24px;selection-background-color:%4;}"
         "QDoubleSpinBox:hover,QSpinBox:hover,QComboBox:hover,QLineEdit:hover,QTextEdit:hover{border-color:%6;}"
         "QDoubleSpinBox:focus,QSpinBox:focus,QComboBox:focus,QLineEdit:focus,QTextEdit:focus{border-color:%4;}"
@@ -1542,7 +1542,7 @@ QString fxm_transform_panel_button_style(const QPalette &palette)
                                                         : button_bg.darker(108);
     return QStringLiteral(
         "QPushButton,QToolButton{color:%1;background:%2;border:1px solid %3;"
-        "border-radius:5px;font-size:11px;padding:1px 4px;min-height:20px;max-height:24px;}"
+        "border-radius:4px;font-size:11px;padding:1px 4px;min-height:20px;max-height:24px;}"
         "QPushButton:hover,QToolButton:hover{background:%4;border-color:%3;}"
         "QPushButton:focus,QToolButton:focus{border-color:%5;}"
         "QPushButton:pressed,QToolButton:pressed,QToolButton:checked{background:%5;color:%6;border-color:%5;}"
@@ -1787,7 +1787,7 @@ FxmCollapsiblePanel *fxm_add_panel_section(QVBoxLayout *layout, QWidget *section
         defaults_button->setFixedSize(22, 20);
         defaults_button->setIcon(fxm_panel_defaults_icon(panel->palette()));
         defaults_button->setIconSize(QSize(14, 14));
-        defaults_button->setToolTip(QObject::tr("Restore this panel to defaults"));
+        defaults_button->setToolTip(fxm_tr("OBSTitles.RestoreThisPanelToDefaultsTooltip"));
         defaults_button->setStyleSheet(fxm_transform_panel_button_style(panel->palette()));
         QObject::connect(defaults_button, &QToolButton::clicked, panel, [section, defaults_key]() {
             for (QWidget *candidate = section; candidate; candidate = candidate->parentWidget()) {
@@ -1821,16 +1821,16 @@ struct InspectorCategory {
     QRgb tint;
 };
 constexpr InspectorCategory kInspectorCategories[] = {
-    {"", "All properties", "inspector-all.svg", 0xffc9c9cf},
-    {"transform", "Transform & Layout", "free-transform.svg", 0xfff0a04b},
-    {"media", "Media", "image.svg", 0xff57c7d4},
-    {"text", "Text", "text.svg", 0xff7fb4ff},
-    {"chart", "Chart", "layer-type-chart.svg", 0xffc79bff},
-    {"shape", "Shape", "shape.svg", 0xff6fd39a},
-    {"appearance", "Appearance", "inspector-appearance.svg", 0xfff27c8a},
-    {"light", "Light", "layer-type-light.svg", 0xffffd75e},
+    {"", "OBSTitles.AllProperties", "inspector-all.svg", 0xffc9c9cf},
+    {"transform", "OBSTitles.TransformLayout", "free-transform.svg", 0xfff0a04b},
+    {"media", "OBSTitles.Media", "image.svg", 0xff57c7d4},
+    {"text", "OBSTitles.Text", "text.svg", 0xff7fb4ff},
+    {"chart", "OBSTitles.Chart", "layer-type-chart.svg", 0xffc79bff},
+    {"shape", "OBSTitles.Shape", "shape.svg", 0xff6fd39a},
+    {"appearance", "OBSTitles.Appearance", "inspector-appearance.svg", 0xfff27c8a},
+    {"light", "OBSTitles.Light2", "layer-type-light.svg", 0xffffd75e},
     {"3d", "3D Material & Geometry", "inspector-3d.svg", 0xff8fa2ff},
-    {"live", "Live", "lightning.svg", 0xffff9f5a},
+    {"live", "OBSTitles.Live", "lightning.svg", 0xffff9f5a},
 };
 
 constexpr int kTabExtent = 30;
@@ -1842,7 +1842,7 @@ public:
     InspectorTabButton(const InspectorCategory &category, QWidget *parent)
         : QToolButton(parent)
     {
-        const QString label = QString::fromLatin1(category.label);
+        const QString label = fxm_tr(category.label);
         setObjectName(QStringLiteral("FxmInspectorTab"));
         setCheckable(true);
         setCursor(Qt::PointingHandCursor);
@@ -2037,7 +2037,7 @@ FxmInspectorHeader::FxmInspectorHeader(QVBoxLayout *sections, QWidget *parent)
     search_row->setContentsMargins(0, 0, 0, 0);
     search_row->setSpacing(4);
     search_ = new QLineEdit(this);
-    search_->setPlaceholderText(QStringLiteral("Search properties..."));
+    search_->setPlaceholderText(fxm_tr("OBSTitles.SearchPropertiesPlaceholder"));
     search_->setClearButtonEnabled(true);
     search_->setFixedHeight(26);
     search_->setMinimumWidth(0);
@@ -2045,11 +2045,11 @@ FxmInspectorHeader::FxmInspectorHeader(QVBoxLayout *sections, QWidget *parent)
     btn_toggle_all_ = new QToolButton(this);
     btn_toggle_all_->setFixedSize(26, 26);
     btn_toggle_all_->setIcon(fxm_icon("toggle-all.svg"));
-    btn_toggle_all_->setToolTip(QStringLiteral("Collapse or expand all sections"));
+    btn_toggle_all_->setToolTip(fxm_tr("OBSTitles.CollapseOrExpandAllSectionsTooltip"));
     search_row->addWidget(btn_toggle_all_);
     root->addLayout(search_row);
 
-    empty_ = new QLabel(QStringLiteral("No matching properties."), this);
+    empty_ = new QLabel(fxm_tr("OBSTitles.NoMatchingProperties"), this);
     empty_->setObjectName(QStringLiteral("FxmInspectorEmpty"));
     empty_->hide();
     root->addWidget(empty_);

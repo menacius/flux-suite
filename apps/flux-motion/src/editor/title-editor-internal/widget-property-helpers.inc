@@ -43,7 +43,7 @@ static QString fxm_color_dialog_style()
         "QLineEdit,QSpinBox{color:@text@;background:@base@;border:1px solid @mid@;border-radius:2px;padding:2px 4px;selection-background-color:@highlight@;selection-color:@highlightedText@;}"
         "QLineEdit:focus,QSpinBox:focus{border-color:@highlight@;}"
         "QLineEdit:disabled,QSpinBox:disabled{color:@disabled@;background:@window@;}"
-        "QPushButton{color:@buttonText@;background:@button@;border:1px solid @mid@;border-radius:3px;padding:3px 8px;}"
+        "QPushButton{color:@buttonText@;background:@button@;border:1px solid @mid@;border-radius:4px;padding:3px 8px;}"
         "QPushButton:hover{background:@hover@;border-color:@mid@;}"
         "QPushButton:pressed{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
         "QPushButton:disabled{color:@disabled@;background:@window@;}"
@@ -119,8 +119,8 @@ static QString fxm_color_swatch_tooltip(const QString &name, const QColor &color
         "<div style='width:72px;height:72px;background:%3;border:1px solid %4;'></div>"
         "</td>"
         "<td style='vertical-align:middle;padding:8px 12px 8px 0;color:%2;'>"
-        "<div style='font-size:13pt;font-weight:600;white-space:nowrap;'>%5</div>"
-        "<div style='font-size:10pt;color:%6;white-space:nowrap;margin-top:4px;'>%7</div>"
+        "<div style='font-size:17px;font-weight:600;white-space:nowrap;'>%5</div>"
+        "<div style='font-size:13px;color:%6;white-space:nowrap;margin-top:4px;'>%7</div>"
         "</td>"
         "</tr>"
         "</table>")
@@ -427,13 +427,7 @@ static bool gradient_editor_parse_hex(QString text, QColor &color)
     return color.isValid();
 }
 
-static QColor gradient_editor_color_from_argb(uint32_t argb)
-{
-    return QColor((argb >> 16) & 0xFF,
-                  (argb >> 8) & 0xFF,
-                  argb & 0xFF,
-                  (argb >> 24) & 0xFF);
-}
+#include "layer-evaluation/gradient-type.inc"
 
 static uint32_t gradient_editor_argb_from_color(const QColor &color)
 {
@@ -441,18 +435,6 @@ static uint32_t gradient_editor_argb_from_color(const QColor &color)
            ((uint32_t)color.red() << 16) |
            ((uint32_t)color.green() << 8) |
            (uint32_t)color.blue();
-}
-
-static int normalized_gradient_type(int gradient_type)
-{
-    switch (std::clamp(gradient_type, 0, 4)) {
-    case 1: return 1;
-    case 2: return 2;
-    case 4: return 1;
-    case 0:
-    case 3:
-    default: return 0;
-    }
 }
 
 class GradientEditorPreview : public QWidget {
@@ -469,7 +451,7 @@ public:
                       double opacity, double angle, double center_x, double center_y, double scale)
     {
         type_ = normalized_gradient_type(type);
-        colors_.assign({gradient_editor_color_from_argb(start_color), gradient_editor_color_from_argb(end_color)});
+        colors_.assign({color_from_argb(start_color), color_from_argb(end_color)});
         for (auto &color : colors_) color.setAlpha(255);
         positions_.assign({std::clamp(start_pos, 0.0, 1.0), std::clamp(end_pos, 0.0, 1.0)});
         stop_opacities_.assign({std::clamp(start_opacity, 0.0, 1.0), std::clamp(end_opacity, 0.0, 1.0)});
@@ -493,7 +475,7 @@ public:
             stop_opacities_.pop_back();
         }
         for (const auto &stop : stops) {
-            QColor c = gradient_editor_color_from_argb(stop.color);
+            QColor c = color_from_argb(stop.color);
             c.setAlpha(255);
             colors_.push_back(c);
             positions_.push_back(std::clamp((double)stop.position, 0.0, 1.0));

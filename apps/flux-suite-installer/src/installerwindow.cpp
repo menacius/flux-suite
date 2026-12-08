@@ -1,5 +1,8 @@
 #include "installerwindow.h"
+#include "flux-theme-tokens.h"
+#include "flux-locale.h"
 #include "update-security.h"
+#include "flux-brand-card.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -37,6 +40,7 @@
 #include <QTextBrowser>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QDialogButtonBox>
 
 #include <algorithm>
 
@@ -62,71 +66,6 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         QSvgRenderer renderer(QStringLiteral(":/flux/icons/flux-suite.svg"));
         renderer.render(&painter, QRectF(rect()));
-    }
-};
-
-class SuiteAboutGraphic final : public QWidget {
-public:
-    explicit SuiteAboutGraphic(QWidget *parent = nullptr)
-        : QWidget(parent)
-    {
-        setFixedSize(760, 292);
-        setCursor(Qt::PointingHandCursor);
-    }
-
-protected:
-    void mouseReleaseEvent(QMouseEvent *event) override
-    {
-        if (event && event->button() == Qt::LeftButton && rect().contains(event->pos())) {
-            if (QWidget *topLevel = window())
-                topLevel->close();
-            return;
-        }
-        QWidget::mouseReleaseEvent(event);
-    }
-
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-
-        QPainterPath background;
-        background.addRoundedRect(QRectF(rect()), 30, 30);
-        QRadialGradient gradient(QPointF(250, 82), 760);
-        gradient.setColorAt(0.0, QColor(QStringLiteral("#30275d")));
-        gradient.setColorAt(0.46, QColor(QStringLiteral("#1d1932")));
-        gradient.setColorAt(1.0, QColor(QStringLiteral("#08070b")));
-        painter.fillPath(background, gradient);
-
-        QSvgRenderer renderer(QStringLiteral(":/flux/icons/flux-suite.svg"));
-        renderer.render(&painter, QRectF(70, 74, 144, 144));
-
-        QFont heading = QApplication::font();
-        heading.setPointSize(31);
-        heading.setWeight(QFont::DemiBold);
-        heading.setLetterSpacing(QFont::PercentageSpacing, 118);
-        painter.setFont(heading);
-        painter.setPen(QColor(QStringLiteral("#f4f3f8")));
-        painter.drawText(QPointF(255, 119), QStringLiteral("FLUX"));
-        painter.setPen(QColor(QStringLiteral("#7757ff")));
-        painter.drawText(QPointF(255, 169), QStringLiteral("SUITE"));
-
-        QFont version = QApplication::font();
-        version.setPointSize(15);
-        version.setWeight(QFont::Medium);
-        version.setLetterSpacing(QFont::PercentageSpacing, 112);
-        painter.setFont(version);
-        painter.setPen(QColor(244, 243, 248, 220));
-        painter.drawText(QPointF(255, 215), QCoreApplication::applicationVersion().toUpper());
-
-        QFont copyrightFont = QApplication::font();
-        copyrightFont.setPointSize(8);
-        copyrightFont.setWeight(QFont::Medium);
-        copyrightFont.setLetterSpacing(QFont::PercentageSpacing, 108);
-        painter.setFont(copyrightFont);
-        painter.setPen(QColor(244, 243, 248, 150));
-        painter.drawText(QPointF(255, 246),
-                         QStringLiteral("© 2026 OMNIATV. ALL RIGHTS RESERVED."));
     }
 };
 
@@ -158,7 +97,7 @@ protected:
         painter.setPen(QPen(QColor(255, 255, 255, 38), 1));
         painter.drawPath(glow);
         painter.setPen(Qt::white);
-        painter.setFont(QFont(QStringLiteral("Segoe UI"), 17, QFont::Bold));
+        painter.setFont(QFont(flux_text("FluxSetup.SegoeUI"), 17, QFont::Bold));
         painter.drawText(rect(), Qt::AlignCenter, m_glyph);
     }
 
@@ -174,7 +113,7 @@ public:
         : QDialog(parent)
     {
         setObjectName(QStringLiteral("uninstallDialog"));
-        setWindowTitle(QStringLiteral("Uninstall %1").arg(product.name));
+        setWindowTitle(flux_text("FluxSetup.Uninstall").arg(product.name));
         setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
         setModal(true);
         setFixedWidth(500);
@@ -182,48 +121,44 @@ public:
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(28, 26, 28, 24);
         layout->setSpacing(12);
-        auto *eyebrow = new QLabel(QStringLiteral("REMOVE APPLICATION"), this);
+        auto *eyebrow = new QLabel(flux_text("FluxSetup.REMOVEAPPLICATION"), this);
         eyebrow->setObjectName(QStringLiteral("dialogEyebrow"));
         layout->addWidget(eyebrow);
-        auto *title = new QLabel(QStringLiteral("Uninstall %1?").arg(product.name), this);
+        auto *title = new QLabel(flux_text("FluxSetup.Uninstall2").arg(product.name), this);
         title->setObjectName(QStringLiteral("dialogTitle"));
         layout->addWidget(title);
         auto *message = new QLabel(
-            QStringLiteral("The installed application files, file associations and Start Menu shortcut will be removed."), this);
+            flux_text("FluxSetup.TheInstalledApplicationFilesFileAssociationsAnd"), this);
         message->setObjectName(QStringLiteral("dialogMessage"));
         message->setWordWrap(true);
         layout->addWidget(message);
 
         layout->addSpacing(6);
 
-        auto *buttons = new QHBoxLayout;
-        buttons->setSpacing(9);
-        auto *cancel = new QPushButton(QStringLiteral("Cancel"), this);
-        cancel->setObjectName(QStringLiteral("dialogCancel"));
-        buttons->addWidget(cancel);
-        buttons->addStretch();
-        auto *uninstall = new QPushButton(QStringLiteral("Uninstall"), this);
+        auto *buttons = new QDialogButtonBox(this);
+        auto *uninstall = buttons->addButton(flux_text("FluxSetup.Uninstall3"), QDialogButtonBox::AcceptRole);
         uninstall->setObjectName(QStringLiteral("dialogDanger"));
         uninstall->setDefault(true);
-        buttons->addWidget(uninstall);
-        layout->addLayout(buttons);
+        auto *cancel = buttons->addButton(flux_text("FluxSetup.Cancel"), QDialogButtonBox::RejectRole);
+        cancel->setObjectName(QStringLiteral("dialogCancel"));
+        layout->addWidget(buttons);
 
         connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
         connect(uninstall, &QPushButton::clicked, this, &QDialog::accept);
 
-        setStyleSheet(QStringLiteral(R"CSS(
-            QDialog#uninstallDialog { background: #1d1c20; border: 1px solid #494550; border-radius: 14px; }
-            #dialogEyebrow { color: #a895ff; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; }
-            #dialogTitle { color: #f4f3f8; font-size: 22px; font-weight: 700; }
-            #dialogMessage { color: #c0bcc7; font-size: 12px; }
+        setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(R"CSS(
+            QDialog#uninstallDialog { background: @l_panel; border: 1px solid @l_border_dialog; border-radius: 14px; }
+            #dialogEyebrow { color: @l_accent_text; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; }
+            #dialogTitle { color: @l_text; font-size: 22px; font-weight: 700; }
+            #dialogMessage { color: @l_secondary; font-size: 12px; }
             #dialogCancel, #dialogPrimary, #dialogDanger { min-height: 34px; border-radius: 8px; padding: 0 14px; font-weight: 700; }
-            #dialogCancel { color: #d1cdd7; background: transparent; border: 1px solid #494550; }
-            #dialogCancel:hover { background: #302e35; color: white; }
-            #dialogPrimary { color: #17151a; background: #f1eff6; border: 0; }
+            #dialogCancel { color: @l_soft; background: transparent; border: 1px solid @l_border_dialog; }
+            #dialogCancel:hover { background: @l_hover; color: white; }
+            #dialogPrimary { color: @l_base; background: @l_text; border: 0; }
             #dialogPrimary:hover { background: white; }
-            #dialogDanger { color: #ffd9df; background: #4a252d; border: 1px solid #7d3544; }
-            #dialogDanger:hover { background: #67303b; }
-        )CSS"));
+            #dialogDanger { color: @l_danger_soft; background: @l_danger_bg; border: 1px solid @l_danger_border; }
+            #dialogDanger:hover { background: @l_danger_bg_hover; }
+        )CSS")));
     }
 
 };
@@ -231,7 +166,7 @@ public:
 QString humanSize(qint64 bytes)
 {
     if (bytes <= 0) {
-        return QStringLiteral("Package size unavailable");
+        return flux_text("FluxSetup.PackageSizeUnavailable");
     }
     return QStringLiteral("%1 MB").arg(QString::number(bytes / 1024.0 / 1024.0, 'f', 1));
 }
@@ -252,7 +187,7 @@ QString powerShellQuote(QString value)
 InstallerWindow::InstallerWindow(const QString &manifestSource, QWidget *parent)
     : QMainWindow(parent), m_manifestSource(manifestSource), m_engine(this), m_selfUpdater(this)
 {
-    setWindowTitle(QStringLiteral("Flux Suite"));
+    setWindowTitle(flux_text("FluxSetup.FluxSuite"));
 #if defined(Q_OS_WIN)
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground);
@@ -269,7 +204,7 @@ InstallerWindow::InstallerWindow(const QString &manifestSource, QWidget *parent)
     QSettings settings;
 #if defined(Q_OS_WIN)
     const QString defaultRoot = QDir(appDataEnvironment("LOCALAPPDATA", QStandardPaths::AppLocalDataLocation))
-                                    .filePath(QStringLiteral("Flux Suite"));
+                                    .filePath(flux_text("FluxSetup.FluxSuite"));
 #else
     const QString defaultRoot = QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))
                                     .filePath(QStringLiteral("flux-suite"));
@@ -331,8 +266,8 @@ InstallerWindow::InstallerWindow(const QString &manifestSource, QWidget *parent)
     connect(&m_selfUpdater, &SelfUpdater::progressChanged, this,
             [this](qint64 received, qint64 total) {
                 setGlobalMessage(total > 0
-                    ? QStringLiteral("Downloading installer update · %1%").arg((received * 100) / total)
-                    : QStringLiteral("Downloading installer update…"));
+                    ? flux_text("FluxSetup.DownloadingInstallerUpdate").arg((received * 100) / total)
+                    : flux_text("FluxSetup.DownloadingInstallerUpdate2"));
             });
     connect(&m_selfUpdater, &SelfUpdater::finished, this,
             [this](bool success, const QString &path, const QString &sha256, const QString &message) {
@@ -344,7 +279,7 @@ InstallerWindow::InstallerWindow(const QString &manifestSource, QWidget *parent)
                     setGlobalMessage(error, true);
                     return;
                 }
-                setGlobalMessage(QStringLiteral("Opening the verified Flux Suite Setup update…"));
+                setGlobalMessage(flux_text("FluxSetup.OpeningTheVerifiedFluxSuiteSetupUpdate"));
                 close();
             });
 }
@@ -366,7 +301,7 @@ void InstallerWindow::buildUi()
     titleLayout->setContentsMargins(24, 0, 14, 0);
     titleLayout->setSpacing(12);
     titleLayout->addWidget(new BrandMark(titleBar));
-    auto *brand = new QLabel(QStringLiteral("Flux Suite"), titleBar);
+    auto *brand = new QLabel(flux_text("FluxSetup.FluxSuite"), titleBar);
     brand->setObjectName(QStringLiteral("brand"));
     titleLayout->addWidget(brand);
     auto *channel = new QLabel(QStringLiteral("DESKTOP"), titleBar);
@@ -376,12 +311,12 @@ void InstallerWindow::buildUi()
 
     auto *settingsButton = new QPushButton(QStringLiteral("⚙"), titleBar);
     settingsButton->setObjectName(QStringLiteral("windowButton"));
-    settingsButton->setToolTip(QStringLiteral("Installation location"));
+    settingsButton->setToolTip(flux_text("FluxSetup.InstallationLocationTooltip"));
     connect(settingsButton, &QPushButton::clicked, this, &InstallerWindow::chooseInstallLocation);
     titleLayout->addWidget(settingsButton);
     auto *aboutButton = new QPushButton(QStringLiteral("?"), titleBar);
     aboutButton->setObjectName(QStringLiteral("windowButton"));
-    aboutButton->setToolTip(QStringLiteral("About Flux Suite"));
+    aboutButton->setToolTip(flux_text("FluxSetup.AboutFluxSuiteTooltip"));
     connect(aboutButton, &QPushButton::clicked, this, &InstallerWindow::showAbout);
     titleLayout->addWidget(aboutButton);
     auto *minimizeButton = new QPushButton(QStringLiteral("−"), titleBar);
@@ -416,20 +351,20 @@ void InstallerWindow::buildUi()
     heroLayout->setContentsMargins(34, 26, 24, 26);
     auto *heroText = new QVBoxLayout;
     heroText->setSpacing(7);
-    auto *eyebrow = new QLabel(QStringLiteral("YOUR CREATIVE WORKSPACE"), hero);
+    auto *eyebrow = new QLabel(flux_text("FluxSetup.YOURCREATIVEWORKSPACE"), hero);
     eyebrow->setObjectName(QStringLiteral("eyebrow"));
     heroText->addWidget(eyebrow);
-    auto *headline = new QLabel(QStringLiteral("Create. Encode. Go live."), hero);
+    auto *headline = new QLabel(flux_text("FluxSetup.CreateEncodeGoLive"), hero);
     headline->setObjectName(QStringLiteral("headline"));
     heroText->addWidget(headline);
-    auto *subhead = new QLabel(QStringLiteral("Install and keep every Flux app up to date from one place."), hero);
+    auto *subhead = new QLabel(flux_text("FluxSetup.InstallAndKeepEveryFluxAppUp"), hero);
     subhead->setObjectName(QStringLiteral("subhead"));
     subhead->setWordWrap(true);
     heroText->addWidget(subhead);
     heroText->addStretch();
     auto *heroActions = new QHBoxLayout;
     heroActions->setSpacing(12);
-    m_installAll = new QPushButton(QStringLiteral("Install all"), hero);
+    m_installAll = new QPushButton(flux_text("FluxSetup.InstallAll"), hero);
     m_installAll->setObjectName(QStringLiteral("primaryButton"));
     connect(m_installAll, &QPushButton::clicked, this, [this] {
         bool hasUpdates = false;
@@ -452,7 +387,7 @@ void InstallerWindow::buildUi()
         startNextQueuedProduct();
     });
     heroActions->addWidget(m_installAll);
-    m_suiteVersion = new QLabel(QStringLiteral("Flux Suite"), hero);
+    m_suiteVersion = new QLabel(flux_text("FluxSetup.FluxSuite"), hero);
     m_suiteVersion->setObjectName(QStringLiteral("heroVersion"));
     heroActions->addWidget(m_suiteVersion);
     heroActions->addStretch();
@@ -461,19 +396,19 @@ void InstallerWindow::buildUi()
     pageLayout->addWidget(hero);
 
     auto *sectionHeader = new QHBoxLayout;
-    auto *appsTitle = new QLabel(QStringLiteral("Apps"), page);
+    auto *appsTitle = new QLabel(flux_text("FluxSetup.Apps"), page);
     appsTitle->setObjectName(QStringLiteral("sectionTitle"));
     sectionHeader->addWidget(appsTitle);
     m_updateSummary = new QLabel(page);
     m_updateSummary->setObjectName(QStringLiteral("updateSummary"));
     sectionHeader->addWidget(m_updateSummary);
     sectionHeader->addStretch();
-    m_selfUpdate = new QPushButton(QStringLiteral("Update Flux Suite Installer"), page);
+    m_selfUpdate = new QPushButton(flux_text("FluxSetup.UpdateFluxSuiteInstaller"), page);
     m_selfUpdate->setObjectName(QStringLiteral("secondaryButton"));
     m_selfUpdate->hide();
     connect(m_selfUpdate, &QPushButton::clicked, this, &InstallerWindow::beginSelfUpdate);
     sectionHeader->addWidget(m_selfUpdate);
-    m_refreshUpdates = new QPushButton(QStringLiteral("↻  Check for updates"), page);
+    m_refreshUpdates = new QPushButton(flux_text("FluxSetup.CheckForUpdates"), page);
     m_refreshUpdates->setObjectName(QStringLiteral("textButton"));
     connect(m_refreshUpdates, &QPushButton::clicked, this, &InstallerWindow::checkRemoteUpdates);
     sectionHeader->addWidget(m_refreshUpdates);
@@ -494,90 +429,87 @@ void InstallerWindow::buildUi()
     auto *onlineDot = new QLabel(QStringLiteral("●"), statusBar);
     onlineDot->setObjectName(QStringLiteral("onlineDot"));
     statusLayout->addWidget(onlineDot);
-    m_globalStatus = new QLabel(QStringLiteral("Ready"), statusBar);
+    m_globalStatus = new QLabel(flux_text("FluxSetup.Ready"), statusBar);
     m_globalStatus->setObjectName(QStringLiteral("globalStatus"));
     statusLayout->addWidget(m_globalStatus);
     statusLayout->addStretch();
-    auto *build = new QLabel(QStringLiteral("Installer %1").arg(QCoreApplication::applicationVersion()), statusBar);
+    auto *build = new QLabel(flux_text("FluxSetup.Installer").arg(QCoreApplication::applicationVersion()), statusBar);
     build->setObjectName(QStringLiteral("buildLabel"));
     statusLayout->addWidget(build);
     root->addWidget(statusBar);
 
-    setStyleSheet(QStringLiteral(R"CSS(
-        * { color: #f4f3f8; }
-        #surface { background: #141316; border: 1px solid #343239; border-radius: 13px; }
-        #titleBar { background: #1a191d; border-bottom: 1px solid #2b2930; border-top-left-radius: 13px; border-top-right-radius: 13px; }
+    setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(R"CSS(
+        * { color: @l_text; }
+        #surface { background: @l_base; border: 1px solid @l_border_mid; border-radius: 13px; }
+        #titleBar { background: @l_chrome; border-bottom: 1px solid @l_border; border-top-left-radius: 13px; border-top-right-radius: 13px; }
         #brand { font-size: 15px; font-weight: 700; letter-spacing: .3px; }
-        #channelPill { color: #aaa6b3; background: #29272e; border-radius: 8px; padding: 3px 8px; font-size: 9px; font-weight: 700; }
-        #windowButton, #closeButton { border: 0; background: transparent; border-radius: 8px; min-width: 34px; min-height: 34px; font-size: 17px; color: #bbb8c2; }
-        #windowButton:hover { background: #302e35; color: white; }
-        #closeButton:hover { background: #d7445b; color: white; }
-        #scroll, #page { background: #141316; }
+        #channelPill { color: @l_muted; background: @l_raised; border-radius: 8px; padding: 3px 8px; font-size: 9px; font-weight: 700; }
+        #windowButton, #closeButton { border: 0; background: transparent; border-radius: 8px; min-width: 34px; min-height: 34px; font-size: 17px; color: @l_secondary; }
+        #windowButton:hover { background: @l_hover; color: white; }
+        #closeButton:hover { background: @l_danger; color: white; }
+        #scroll, #page { background: @l_base; }
         QScrollBar:vertical { background: transparent; width: 9px; margin: 3px; }
-        QScrollBar::handle:vertical { background: #3d3a43; border-radius: 3px; min-height: 40px; }
+        QScrollBar::handle:vertical { background: @l_border_strong; border-radius: 3px; min-height: 40px; }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-        #hero { background: #201e25; border: 1px solid #37333f; border-radius: 17px; }
-        #eyebrow { color: #9d8cff; font-size: 10px; font-weight: 800; letter-spacing: 1.8px; }
+        #hero { background: @l_hero; border: 1px solid @l_hover_strong; border-radius: 17px; }
+        #eyebrow { color: @l_accent_text; font-size: 10px; font-weight: 800; letter-spacing: 1.8px; }
         #headline { font-size: 31px; font-weight: 700; }
-        #subhead { color: #aaa6b3; font-size: 13px; }
-        #primaryButton { background: #7255f5; border: 0; border-radius: 9px; padding: 9px 19px; font-weight: 700; }
-        #primaryButton:hover { background: #8369f8; }
-        #primaryButton:disabled { background: #37333f; color: #77727f; }
-        #heroVersion { color: #817c89; padding-left: 4px; }
+        #subhead { color: @l_muted; font-size: 13px; }
+        #primaryButton { background: @l_accent; border: 0; border-radius: 9px; padding: 9px 19px; font-weight: 700; }
+        #primaryButton:hover { background: @l_accent_hover; }
+        #primaryButton:disabled { background: @l_hover_strong; color: @l_disabled; }
+        #heroVersion { color: @l_dim; padding-left: 4px; }
         #sectionTitle { font-size: 22px; font-weight: 700; }
-        #updateSummary { color: #9c97a5; background: #252329; border-radius: 9px; padding: 4px 10px; }
-        #textButton { border: 0; color: #aaa6b3; background: transparent; padding: 7px 10px; }
+        #updateSummary { color: @l_subtle; background: @l_card; border-radius: 9px; padding: 4px 10px; }
+        #textButton { border: 0; color: @l_muted; background: transparent; padding: 7px 10px; }
         #textButton:hover { color: white; }
-        #secondaryButton { background: #292633; border: 1px solid #554a87; border-radius: 8px; padding: 7px 12px; color: #d8d1ff; font-weight: 700; }
-        #secondaryButton:hover { background: #373149; }
-        #productCard { background: #1d1c20; border: 1px solid #302e35; border-radius: 14px; }
-        #productCard:hover { border-color: #494550; background: #211f24; }
+        #secondaryButton { background: @l_accent_fill; border: 1px solid @l_accent_border; border-radius: 8px; padding: 7px 12px; color: @l_accent_soft; font-weight: 700; }
+        #secondaryButton:hover { background: @l_accent_selected; }
+        #productCard { background: @l_panel; border: 1px solid @l_hover; border-radius: 14px; }
+        #productCard:hover { border-color: @l_border_dialog; background: @l_hero; }
         #productName { font-size: 17px; font-weight: 700; }
-        #tagline { color: #c0bcc7; font-size: 12px; }
-        #description { color: #85818d; font-size: 11px; }
-        #productVersion { color: #77727f; font-size: 10px; }
-        #changelogLink { color: #a895ff; background: transparent; border: 0; padding: 0; font-size: 10px; text-decoration: underline; }
-        #changelogLink:hover { color: #d8d1ff; }
-        #stateReady { color: #58d7b2; font-size: 11px; font-weight: 600; }
-        #stateUpdate { color: #d3caff; font-size: 11px; font-weight: 600; }
-        #stateQueued { color: #f0c96b; font-size: 11px; font-weight: 600; }
-        #stateFailed { color: #ff7188; font-size: 11px; font-weight: 600; }
-        #stateMissing { color: #8b8792; font-size: 11px; font-weight: 600; }
-        #actionButton { background: #f1eff6; color: #1a181e; border: 0; border-radius: 9px; padding: 8px 17px; min-width: 76px; font-weight: 700; }
+        #tagline { color: @l_secondary; font-size: 12px; }
+        #description { color: @l_dim; font-size: 11px; }
+        #productVersion { color: @l_disabled; font-size: 10px; }
+        #changelogLink { color: @l_accent_text; background: transparent; border: 0; padding: 0; font-size: 10px; text-decoration: underline; }
+        #changelogLink:hover { color: @l_accent_soft; }
+        #stateReady { color: @l_success_text; font-size: 11px; font-weight: 600; }
+        #stateUpdate { color: @l_accent_soft; font-size: 11px; font-weight: 600; }
+        #stateQueued { color: @l_warning; font-size: 11px; font-weight: 600; }
+        #stateFailed { color: @l_danger_text; font-size: 11px; font-weight: 600; }
+        #stateMissing { color: @l_dim; font-size: 11px; font-weight: 600; }
+        #actionButton { background: @l_text; color: @l_chrome; border: 0; border-radius: 9px; padding: 8px 17px; min-width: 76px; font-weight: 700; }
         #actionButton:hover { background: white; }
-        #actionButton:disabled { background: #3b3840; color: #8a8590; }
-        #moreButton { background: transparent; border: 1px solid #403d46; border-radius: 9px; min-width: 34px; min-height: 32px; font-size: 18px; }
-        #moreButton:hover { background: #302e35; }
-        #cardProgress { background: #302d35; border: 0; border-radius: 2px; max-height: 3px; }
-        #cardProgress::chunk { background: #7757ff; border-radius: 2px; }
-        #statusBar { background: #19181b; border-top: 1px solid #29272d; border-bottom-left-radius: 13px; border-bottom-right-radius: 13px; }
-        #onlineDot { color: #28c797; font-size: 10px; }
-        #globalStatus { color: #9b97a2; font-size: 10px; }
-        #buildLabel { color: #625e68; font-size: 10px; }
-        QMenu { background: #27252b; border: 1px solid #44414a; border-radius: 8px; padding: 6px; }
+        #actionButton:disabled { background: @l_border_strong; color: @l_dim; }
+        #moreButton { background: transparent; border: 1px solid @l_border_button; border-radius: 9px; min-width: 34px; min-height: 32px; font-size: 18px; }
+        #moreButton:hover { background: @l_hover; }
+        #cardProgress { background: @l_hover; border: 0; border-radius: 2px; max-height: 3px; }
+        #cardProgress::chunk { background: @l_accent; border-radius: 2px; }
+        #statusBar { background: @l_chrome; border-top: 1px solid @l_raised; border-bottom-left-radius: 13px; border-bottom-right-radius: 13px; }
+        #onlineDot { color: @l_success; font-size: 10px; }
+        #globalStatus { color: @l_subtle; font-size: 10px; }
+        #buildLabel { color: @l_faint; font-size: 10px; }
+        QMenu { background: @l_card; border: 1px solid @l_border_button; border-radius: 8px; padding: 6px; }
         QMenu::item { padding: 7px 25px 7px 12px; border-radius: 5px; }
-        QMenu::item:selected { background: #7457e8; }
-        QMessageBox { background: #1d1c20; }
-        QMessageBox QLabel { color: #f4f3f8; min-width: 320px; }
-        QMessageBox QPushButton { background: #302d35; color: #f4f3f8; border: 1px solid #494550; border-radius: 8px; min-width: 82px; min-height: 32px; padding: 0 10px; }
-        QMessageBox QPushButton:hover { background: #413d48; }
-    )CSS"));
+        QMenu::item:selected { background: @l_accent; }
+        QMessageBox { background: @l_panel; }
+        QMessageBox QLabel { color: @l_text; min-width: 320px; }
+        QMessageBox QPushButton { background: @l_hover; color: @l_text; border: 1px solid @l_border_dialog; border-radius: 8px; min-width: 82px; min-height: 32px; padding: 0 10px; }
+        QMessageBox QPushButton:hover { background: @l_border_button; }
+    )CSS")));
 }
 
 void InstallerWindow::showAbout()
 {
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("About Flux Suite"));
-    dialog.setWindowFlags(dialog.windowFlags() | Qt::FramelessWindowHint);
-    dialog.setAttribute(Qt::WA_TranslucentBackground);
-    dialog.setModal(true);
-    dialog.setFixedSize(760, 292);
-
-    auto *layout = new QVBoxLayout(&dialog);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
-    layout->addWidget(new SuiteAboutGraphic(&dialog));
-    dialog.exec();
+    flux::brand::CardSpec spec;
+    spec.product = flux_text("FluxSetup.FluxSuite");
+    spec.tagline = flux_text("FluxSetup.InstallUpdateAndManageFluxApps");
+    spec.version = QCoreApplication::applicationVersion();
+    spec.copyright = QStringLiteral("© 2026 OMNIATV. All rights reserved.");
+    spec.aboutTitle = flux_text("FluxSetup.AboutTitle");
+    spec.iconPath = QStringLiteral(":/flux/icons/flux-suite.svg");
+    spec.accent = QColor(0xff, 0x6b, 0x5f);
+    flux::brand::showAbout(this, spec, windowIcon());
 }
 
 bool InstallerWindow::saveUninstallDialogScreenshot(const QString &destination)
@@ -603,13 +535,13 @@ void InstallerWindow::loadManifest(const QString &source)
     Manifest manifest = Manifest::load(resolved, &error);
     const bool remoteRequest = QUrl(resolved).scheme() == QStringLiteral("https");
     if (!manifest.isValid() && remoteRequest && m_manifest.isValid()) {
-        setGlobalMessage(QStringLiteral("Secure update feed unavailable; keeping the verified local catalog. %1")
+        setGlobalMessage(flux_text("FluxSetup.SecureUpdateFeedUnavailableKeepingTheVerified")
                              .arg(error), true);
         return;
     }
     if (!manifest.isValid() && resolved != QStringLiteral(":/flux/manifest.json")) {
         manifest = Manifest::load(QStringLiteral(":/flux/manifest.json"), &error);
-        setGlobalMessage(QStringLiteral("Update feed unavailable; using bundled catalog."), true);
+        setGlobalMessage(flux_text("FluxSetup.UpdateFeedUnavailableUsingBundledCatalog"), true);
     }
     if (!manifest.isValid()) {
         setGlobalMessage(error, true);
@@ -620,14 +552,14 @@ void InstallerWindow::loadManifest(const QString &source)
         const QDateTime lastTrusted = QDateTime::fromString(
             settings.value(QStringLiteral("updates/latestPublishedAt")).toString(), Qt::ISODate);
         if (lastTrusted.isValid() && manifest.publishedAt < lastTrusted) {
-            setGlobalMessage(QStringLiteral("The update catalog was rejected because it is older than the last trusted catalog."), true);
+            setGlobalMessage(flux_text("FluxSetup.TheUpdateCatalogWasRejectedBecauseIt"), true);
             return;
         }
         settings.setValue(QStringLiteral("updates/latestPublishedAt"),
                           manifest.publishedAt.toUTC().toString(Qt::ISODate));
     }
     m_manifest = std::move(manifest);
-    m_suiteVersion->setText(QStringLiteral("%1 channel · %2").arg(m_manifest.channel, m_manifest.suiteVersion));
+    m_suiteVersion->setText(flux_text("FluxSetup.Channel").arg(m_manifest.channel, m_manifest.suiteVersion));
     const QString currentInstallerVersion = QCoreApplication::applicationVersion();
     const QString currentApplicationHash =
         m_manifest.installer.applicationSha256.size() == 64
@@ -651,15 +583,15 @@ void InstallerWindow::loadManifest(const QString &source)
         });
     }
     setGlobalMessage(m_manifest.trustedRemote
-        ? QStringLiteral("Signed catalog verified · %1").arg(m_manifest.suiteVersion)
-        : QStringLiteral("Offline catalog ready · %1").arg(m_manifest.suiteVersion));
+        ? flux_text("FluxSetup.SignedCatalogVerified").arg(m_manifest.suiteVersion)
+        : flux_text("FluxSetup.OfflineCatalogReady").arg(m_manifest.suiteVersion));
 }
 
 void InstallerWindow::checkRemoteUpdates()
 {
     if (m_refreshUpdates)
         m_refreshUpdates->setEnabled(false);
-    setGlobalMessage(QStringLiteral("Checking the signed update catalog…"));
+    setGlobalMessage(flux_text("FluxSetup.CheckingTheSignedUpdateCatalog"));
     loadManifest(m_manifestSource.isEmpty() ? UpdateSecurity::defaultFeedUrl() : m_manifestSource);
     if (m_refreshUpdates)
         m_refreshUpdates->setEnabled(true);
@@ -685,15 +617,15 @@ void InstallerWindow::populateProducts()
     const int actionable = updates + missing;
     if (m_installerUpdateAvailable) {
         m_updateSummary->setText(actionable == 0
-            ? QStringLiteral("Installer update available")
-            : QStringLiteral("Installer + %1 app update(s)").arg(actionable));
+            ? flux_text("FluxSetup.InstallerUpdateAvailable")
+            : flux_text("FluxSetup.InstallerAppUpdateS").arg(actionable));
     } else {
         m_updateSummary->setText(actionable == 0
-            ? QStringLiteral("All apps are current")
+            ? flux_text("FluxSetup.AllAppsAreCurrent")
             : QStringLiteral("%1 available").arg(actionable));
     }
-    m_installAll->setText(actionable == 0 ? QStringLiteral("Everything is up to date")
-        : updates > 0 ? QStringLiteral("Update All") : QStringLiteral("Install All"));
+    m_installAll->setText(actionable == 0 ? flux_text("FluxSetup.EverythingIsUpToDate")
+        : updates > 0 ? flux_text("FluxSetup.UpdateAll") : flux_text("FluxSetup.InstallAll2"));
     m_installAll->setEnabled(actionable > 0 && !m_engine.isBusy());
 }
 
@@ -726,7 +658,7 @@ QWidget *InstallerWindow::createProductCard(const Product &product)
     auto *version = new QLabel(card);
     version->setObjectName(QStringLiteral("productVersion"));
     versionRow->addWidget(version);
-    auto *changelog = new QPushButton(QStringLiteral("Latest changelog"), card);
+    auto *changelog = new QPushButton(flux_text("FluxSetup.LatestChangelog"), card);
     changelog->setObjectName(QStringLiteral("changelogLink"));
     changelog->setFlat(true);
     versionRow->addWidget(changelog);
@@ -893,9 +825,11 @@ QString InstallerWindow::installedVersion(const Product &product) const
     }
     QFile versionFile(QDir(root).filePath(QStringLiteral("VERSION.txt")));
     if (versionFile.open(QIODevice::ReadOnly)) {
-        return QString::fromUtf8(versionFile.readAll()).trimmed();
+        /* Line 1 is the release label; later lines (Development Version)
+         * are build bookkeeping. */
+        return QString::fromUtf8(versionFile.readLine()).trimmed();
     }
-    return QStringLiteral("Unknown version");
+    return flux_text("FluxSetup.UnknownVersion");
 }
 
 QString InstallerWindow::installedPackageHash(const Product &product) const
@@ -945,47 +879,47 @@ void InstallerWindow::refreshCard(const Product &product)
     const QString current = installedVersion(product);
     if (state == ProductState::Installed) {
         card.status->setObjectName(QStringLiteral("stateReady"));
-        card.status->setText(QStringLiteral("●  Installed"));
-        card.action->setText(product.kind == QStringLiteral("application") ? QStringLiteral("Open")
+        card.status->setText(flux_text("FluxSetup.Installed"));
+        card.action->setText(product.kind == QStringLiteral("application") ? flux_text("FluxSetup.Open")
                                                                            : QStringLiteral("Installed"));
         card.action->setEnabled(product.kind == QStringLiteral("application"));
-        card.version->setText(QStringLiteral("Version %1 · %2").arg(product.version, humanSize(product.size)));
+        card.version->setText(flux_text("FluxSetup.Version").arg(product.version, humanSize(product.size)));
     } else if (state == ProductState::UpdateAvailable) {
         card.status->setObjectName(QStringLiteral("stateUpdate"));
-        card.status->setText(QStringLiteral("↑  Update available"));
-        card.action->setText(QStringLiteral("Update"));
+        card.status->setText(flux_text("FluxSetup.UpdateAvailable"));
+        card.action->setText(flux_text("FluxSetup.Update"));
         card.version->setText(current == product.version
             ? QStringLiteral("A newer %1 build is available").arg(product.version)
-            : QStringLiteral("Installed %1  →  %2").arg(current, product.version));
+            : flux_text("FluxSetup.Installed2").arg(current, product.version));
     } else if (state == ProductState::Queued) {
         card.status->setObjectName(QStringLiteral("stateQueued"));
-        card.status->setText(QStringLiteral("○  Queued to update"));
-        card.action->setText(QStringLiteral("Queued"));
+        card.status->setText(flux_text("FluxSetup.QueuedToUpdate"));
+        card.action->setText(flux_text("FluxSetup.Queued"));
         card.action->setEnabled(false);
-        card.version->setText(QStringLiteral("Waiting for %1").arg(product.version));
+        card.version->setText(flux_text("FluxSetup.WaitingFor").arg(product.version));
     } else if (state == ProductState::Working) {
         card.status->setObjectName(QStringLiteral("stateUpdate"));
         card.status->setText(m_updateAllOperation
             ? QStringLiteral("●  Currently updating") : QStringLiteral("Installing…"));
-        card.action->setText(QStringLiteral("Working"));
-        card.version->setText(QStringLiteral("Version %1 · %2").arg(product.version, humanSize(product.size)));
+        card.action->setText(flux_text("FluxSetup.Working"));
+        card.version->setText(flux_text("FluxSetup.Version").arg(product.version, humanSize(product.size)));
     } else if (state == ProductState::Succeeded) {
         card.status->setObjectName(QStringLiteral("stateReady"));
-        card.status->setText(QStringLiteral("✓  Successfully updated"));
+        card.status->setText(flux_text("FluxSetup.SuccessfullyUpdated"));
         card.action->setText(product.kind == QStringLiteral("application")
             ? QStringLiteral("Open") : QStringLiteral("Installed"));
         card.action->setEnabled(product.kind == QStringLiteral("application"));
-        card.version->setText(QStringLiteral("Version %1").arg(product.version));
+        card.version->setText(flux_text("FluxSetup.Version2").arg(product.version));
     } else if (state == ProductState::Failed) {
         card.status->setObjectName(QStringLiteral("stateFailed"));
-        card.status->setText(QStringLiteral("×  Failed to update"));
-        card.action->setText(QStringLiteral("Retry"));
-        card.version->setText(QStringLiteral("Update to %1 failed").arg(product.version));
+        card.status->setText(flux_text("FluxSetup.FailedToUpdate"));
+        card.action->setText(flux_text("FluxSetup.Retry"));
+        card.version->setText(flux_text("FluxSetup.UpdateToFailed").arg(product.version));
     } else {
         card.status->setObjectName(QStringLiteral("stateMissing"));
-        card.status->setText(QStringLiteral("Not installed"));
-        card.action->setText(QStringLiteral("Install"));
-        card.version->setText(QStringLiteral("Version %1 · %2").arg(product.version, humanSize(product.size)));
+        card.status->setText(flux_text("FluxSetup.NotInstalled"));
+        card.action->setText(flux_text("FluxSetup.Install"));
+        card.version->setText(flux_text("FluxSetup.Version").arg(product.version, humanSize(product.size)));
     }
     card.status->style()->unpolish(card.status);
     card.status->style()->polish(card.status);
@@ -1002,7 +936,7 @@ void InstallerWindow::startProduct(const QString &productId)
     if (m_engine.isBusy()) {
         if (!m_queue.contains(productId)) {
             m_queue.append(productId);
-            setGlobalMessage(QStringLiteral("%1 added to the install queue.").arg(product->name));
+            setGlobalMessage(flux_text("FluxSetup.AddedToTheInstallQueue").arg(product->name));
         }
         return;
     }
@@ -1066,8 +1000,8 @@ void InstallerWindow::startElevatedProductInstall(const Product &product)
         }
         if (const Product *installed = findProduct(id)) refreshCard(*installed);
         setGlobalMessage(status == QProcess::NormalExit && exitCode == 0
-            ? QStringLiteral("System-wide installation completed.")
-            : QStringLiteral("System-wide installation was cancelled or failed."),
+            ? flux_text("FluxSetup.SystemWideInstallationCompleted")
+            : flux_text("FluxSetup.SystemWideInstallationWasCancelledOrFailed"),
             status != QProcess::NormalExit || exitCode != 0);
         QTimer::singleShot(100, this, &InstallerWindow::startNextQueuedProduct);
     });
@@ -1097,7 +1031,7 @@ void InstallerWindow::launchProduct(const Product &product)
 {
     const QString executable = QDir(installedPathFor(product)).filePath(product.executable);
     if (!QProcess::startDetached(executable, {}, QFileInfo(executable).absolutePath())) {
-        setGlobalMessage(QStringLiteral("Could not open %1.").arg(product.name), true);
+        setGlobalMessage(flux_text("FluxSetup.CouldNotOpen").arg(product.name), true);
     }
 }
 
@@ -1106,14 +1040,14 @@ void InstallerWindow::showChangelog(const Product &product)
     if (product.changelog.isEmpty()) return;
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("changelogDialog"));
-    dialog.setWindowTitle(QStringLiteral("%1 Changelog").arg(product.name));
+    dialog.setWindowTitle(flux_text("FluxSetup.Changelog").arg(product.name));
     dialog.setModal(true);
     dialog.resize(650, 460);
 
     auto *layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(26, 24, 26, 22);
     layout->setSpacing(12);
-    auto *title = new QLabel(QStringLiteral("%1 — Changelog").arg(product.name), &dialog);
+    auto *title = new QLabel(flux_text("FluxSetup.Changelog2").arg(product.name), &dialog);
     title->setObjectName(QStringLiteral("dialogTitle"));
     layout->addWidget(title);
     const QString from = product.changelog.fromVersion.isEmpty()
@@ -1131,43 +1065,41 @@ void InstallerWindow::showChangelog(const Product &product)
     html += QStringLiteral("</ul>");
     body->setHtml(html);
     layout->addWidget(body, 1);
-    auto *close = new QPushButton(QStringLiteral("Close"), &dialog);
+    auto *buttons = new QDialogButtonBox(&dialog);
+    auto *close = buttons->addButton(flux_text("FluxSetup.Close"), QDialogButtonBox::AcceptRole);
     close->setObjectName(QStringLiteral("dialogPrimary"));
     connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
-    auto *buttons = new QHBoxLayout;
-    buttons->addStretch();
-    buttons->addWidget(close);
-    layout->addLayout(buttons);
-    dialog.setStyleSheet(QStringLiteral(R"CSS(
-        QDialog#changelogDialog { background:#1d1c20; color:#f4f3f8; }
-        #dialogTitle { color:#f4f3f8; font-size:22px; font-weight:700; }
-        #changelogRange { color:#a895ff; font-size:11px; font-weight:700; }
-        #changelogBody { color:#d8d5dd; background:#171619; border:1px solid #3b3840; border-radius:9px; padding:12px; font-size:12px; }
-        #dialogPrimary { color:#17151a; background:#f1eff6; border:0; border-radius:8px; min-height:34px; padding:0 18px; font-weight:700; }
-    )CSS"));
+    layout->addWidget(buttons);
+    dialog.setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(R"CSS(
+        QDialog#changelogDialog { background:@l_panel; color:@l_text; }
+        #dialogTitle { color:@l_text; font-size:22px; font-weight:700; }
+        #changelogRange { color:@l_accent_text; font-size:11px; font-weight:700; }
+        #changelogBody { color:@l_soft; background:@l_base; border:1px solid @l_border_strong; border-radius:9px; padding:12px; font-size:12px; }
+        #dialogPrimary { color:@l_base; background:@l_text; border:0; border-radius:8px; min-height:34px; padding:0 18px; font-weight:700; }
+    )CSS")));
     dialog.exec();
 }
 
 void InstallerWindow::showProductMenu(const Product &product, QPushButton *anchor)
 {
     QMenu menu(this);
-    QAction *folder = menu.addAction(QStringLiteral("Open installation folder"));
-    QAction *reinstall = menu.addAction(QStringLiteral("Repair / reinstall"));
+    QAction *folder = menu.addAction(flux_text("FluxSetup.OpenInstallationFolder"));
+    QAction *reinstall = menu.addAction(flux_text("FluxSetup.RepairReinstall"));
     const bool installed = !installedVersion(product).isEmpty();
     folder->setEnabled(installed);
     reinstall->setEnabled(installed);
 
     QHash<QAction *, ArchivedRelease> releaseActions;
     if (!product.archives.isEmpty()) {
-        QMenu *older = menu.addMenu(QStringLiteral("Install older release"));
+        QMenu *older = menu.addMenu(flux_text("FluxSetup.InstallOlderRelease"));
         for (const ArchivedRelease &release : product.archives) {
             QAction *action = older->addAction(release.version);
             releaseActions.insert(action, release);
         }
     }
-    QAction *uninstall = installed ? menu.addAction(QStringLiteral("Uninstall…")) : nullptr;
+    QAction *uninstall = installed ? menu.addAction(flux_text("FluxSetup.Uninstall4")) : nullptr;
     menu.addSeparator();
-    QAction *copyVersion = menu.addAction(QStringLiteral("Copy version"));
+    QAction *copyVersion = menu.addAction(flux_text("FluxSetup.CopyVersion"));
     QAction *selected = menu.exec(anchor->mapToGlobal(QPoint(0, anchor->height() + 5)));
     if (selected == folder) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(installedPathFor(product)));
@@ -1187,7 +1119,7 @@ void InstallerWindow::showProductMenu(const Product &product, QPushButton *ancho
         startProductRelease(archivedProduct);
     } else if (selected == copyVersion) {
         QApplication::clipboard()->setText(product.version);
-        setGlobalMessage(QStringLiteral("Version copied to clipboard."));
+        setGlobalMessage(flux_text("FluxSetup.VersionCopiedToClipboard"));
     }
 }
 
@@ -1204,7 +1136,7 @@ void InstallerWindow::beginSelfUpdate()
 {
     if (!m_manifest.trustedRemote || !m_manifest.installer.isValid() || m_selfUpdater.isBusy()) return;
     m_selfUpdate->setEnabled(false);
-    setGlobalMessage(QStringLiteral("Downloading the signed Flux Suite Setup update…"));
+    setGlobalMessage(flux_text("FluxSetup.DownloadingTheSignedFluxSuiteSetupUpdate"));
     m_selfUpdater.download(m_manifest.installer);
 }
 
@@ -1228,7 +1160,7 @@ bool InstallerWindow::confirmInstallerUpdate(const QString &version)
 
     auto *header = new QHBoxLayout;
     header->addWidget(new BrandMark(surface));
-    auto *brand = new QLabel(QStringLiteral("FLUX SUITE UPDATE"), surface);
+    auto *brand = new QLabel(flux_text("FluxSetup.FLUXSUITEUPDATE"), surface);
     brand->setObjectName(QStringLiteral("updateEyebrow"));
     header->addWidget(brand);
     header->addStretch();
@@ -1238,47 +1170,47 @@ bool InstallerWindow::confirmInstallerUpdate(const QString &version)
     header->addWidget(close);
     layout->addLayout(header);
 
-    auto *title = new QLabel(QStringLiteral("A new Flux Suite installer is ready"), surface);
+    auto *title = new QLabel(flux_text("FluxSetup.ANewFluxSuiteInstallerIsReady"), surface);
     title->setObjectName(QStringLiteral("updateTitle"));
     layout->addWidget(title);
     auto *description = new QLabel(
-        QStringLiteral("Flux Suite will download the signed, self-contained Setup package and open it here. All required Qt components are included."),
+        flux_text("FluxSetup.FluxSuiteWillDownloadTheSignedSelf"),
         surface);
     description->setObjectName(QStringLiteral("updateDescription"));
     description->setWordWrap(true);
     layout->addWidget(description);
-    auto *versionLabel = new QLabel(QStringLiteral("VERSION  %1").arg(version), surface);
+    auto *versionLabel = new QLabel(flux_text("FluxSetup.VERSION").arg(version), surface);
     versionLabel->setObjectName(QStringLiteral("updateVersion"));
     layout->addWidget(versionLabel, 0, Qt::AlignLeft);
     layout->addStretch();
 
     auto *actions = new QHBoxLayout;
     actions->addStretch();
-    auto *later = new QPushButton(QStringLiteral("Later"), surface);
+    auto *later = new QPushButton(flux_text("FluxSetup.Later"), surface);
     later->setObjectName(QStringLiteral("updateLater"));
     connect(later, &QPushButton::clicked, &dialog, &QDialog::reject);
     actions->addWidget(later);
-    auto *install = new QPushButton(QStringLiteral("Download and update"), surface);
+    auto *install = new QPushButton(flux_text("FluxSetup.DownloadAndUpdate"), surface);
     install->setObjectName(QStringLiteral("updateInstall"));
     install->setDefault(true);
     connect(install, &QPushButton::clicked, &dialog, &QDialog::accept);
     actions->addWidget(install);
     layout->addLayout(actions);
 
-    dialog.setStyleSheet(QStringLiteral(R"CSS(
-        #updateSurface { background:#1d1c20; border:1px solid #494550; border-radius:15px; }
-        #updateEyebrow { color:#a895ff; font-size:10px; font-weight:800; letter-spacing:1.5px; }
-        #updateTitle { color:#f4f3f8; font-size:23px; font-weight:700; }
-        #updateDescription { color:#aaa6b3; font-size:12px; }
-        #updateVersion { color:#d8d1ff; background:#292633; border:1px solid #554a87; border-radius:8px; padding:6px 10px; font-size:10px; font-weight:700; }
-        #updateClose { color:#bbb8c2; background:transparent; border:0; border-radius:7px; min-width:32px; min-height:32px; font-size:18px; }
-        #updateClose:hover { color:white; background:#d7445b; }
+    dialog.setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(R"CSS(
+        #updateSurface { background:@l_panel; border:1px solid @l_border_dialog; border-radius:15px; }
+        #updateEyebrow { color:@l_accent_text; font-size:10px; font-weight:800; letter-spacing:1.5px; }
+        #updateTitle { color:@l_text; font-size:23px; font-weight:700; }
+        #updateDescription { color:@l_muted; font-size:12px; }
+        #updateVersion { color:@l_accent_soft; background:@l_accent_fill; border:1px solid @l_accent_border; border-radius:8px; padding:6px 10px; font-size:10px; font-weight:700; }
+        #updateClose { color:@l_secondary; background:transparent; border:0; border-radius:7px; min-width:32px; min-height:32px; font-size:18px; }
+        #updateClose:hover { color:white; background:@l_danger; }
         #updateLater, #updateInstall { min-height:38px; border-radius:9px; padding:0 17px; font-weight:700; }
-        #updateLater { color:#d1cdd7; background:transparent; border:1px solid #494550; }
-        #updateLater:hover { color:white; background:#302e35; }
-        #updateInstall { color:white; background:#7255f5; border:0; }
-        #updateInstall:hover { background:#8369f8; }
-    )CSS"));
+        #updateLater { color:@l_soft; background:transparent; border:1px solid @l_border_dialog; }
+        #updateLater:hover { color:white; background:@l_hover; }
+        #updateInstall { color:white; background:@l_accent; border:0; }
+        #updateInstall:hover { background:@l_accent_hover; }
+    )CSS")));
     return dialog.exec() == QDialog::Accepted;
 }
 
@@ -1286,28 +1218,28 @@ void InstallerWindow::chooseInstallLocation()
 {
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("scopeDialog"));
-    dialog.setWindowTitle(QStringLiteral("Installation scope"));
+    dialog.setWindowTitle(flux_text("FluxSetup.InstallationScope"));
     dialog.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     dialog.setModal(true);
     dialog.setFixedWidth(540);
     auto *layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(28, 26, 28, 24);
     layout->setSpacing(12);
-    auto *eyebrow = new QLabel(QStringLiteral("INSTALLATION SETTINGS"), &dialog);
+    auto *eyebrow = new QLabel(flux_text("FluxSetup.INSTALLATIONSETTINGS"), &dialog);
     eyebrow->setObjectName(QStringLiteral("scopeEyebrow"));
     layout->addWidget(eyebrow);
-    auto *title = new QLabel(QStringLiteral("Choose installation scope"), &dialog);
+    auto *title = new QLabel(flux_text("FluxSetup.ChooseInstallationScope"), &dialog);
     title->setObjectName(QStringLiteral("scopeTitle"));
     layout->addWidget(title);
     auto *description = new QLabel(
-        QStringLiteral("Choose where Flux applications will be installed. This setting applies to new installations and updates."),
+        flux_text("FluxSetup.ChooseWhereFluxApplicationsWillBeInstalled"),
         &dialog);
     description->setObjectName(QStringLiteral("scopeMessage"));
     description->setWordWrap(true);
     layout->addWidget(description);
     layout->addSpacing(4);
-    auto *currentUser = new QRadioButton(QStringLiteral("Install apps for the current user"), &dialog);
-    auto *allUsers = new QRadioButton(QStringLiteral("Install apps system-wide (requires administrator approval)"), &dialog);
+    auto *currentUser = new QRadioButton(flux_text("FluxSetup.InstallAppsForTheCurrentUser"), &dialog);
+    auto *allUsers = new QRadioButton(flux_text("FluxSetup.InstallAppsSystemWideRequiresAdministratorApproval"), &dialog);
     currentUser->setObjectName(QStringLiteral("scopeOption"));
     allUsers->setObjectName(QStringLiteral("scopeOption"));
     currentUser->setChecked(!m_systemWideInstall);
@@ -1317,7 +1249,7 @@ void InstallerWindow::chooseInstallLocation()
     // Linux packages and this dashboard use per-user prefixes; distro package
     // maintainers can use CMake's install prefix for system-wide deployment.
     allUsers->setEnabled(false);
-    allUsers->setToolTip(QStringLiteral("Use cmake --install with an administrator-selected prefix for a system-wide installation."));
+    allUsers->setToolTip(flux_text("FluxSetup.UseCmakeInstallWithAnAdministratorSelectedTooltip"));
 #endif
     layout->addWidget(currentUser);
     layout->addWidget(allUsers);
@@ -1325,13 +1257,13 @@ void InstallerWindow::chooseInstallLocation()
 #if defined(Q_OS_WIN)
         QStringLiteral("The OBS plugin uses OBS Studio's recommended C:\\ProgramData\\obs-studio\\plugins location and always requires administrator approval."),
 #else
-        QStringLiteral("The OBS plugin is installed for the current user under ~/.config/obs-studio/plugins."),
+        flux_text("FluxSetup.TheOBSPluginIsInstalledForThe"),
 #endif
         &dialog);
     note->setObjectName(QStringLiteral("scopeNote"));
     note->setWordWrap(true);
     layout->addWidget(note);
-    auto *location = new QPushButton(QStringLiteral("Choose current-user apps folder…"), &dialog);
+    auto *location = new QPushButton(flux_text("FluxSetup.ChooseCurrentUserAppsFolder"), &dialog);
     location->setObjectName(QStringLiteral("scopeLocation"));
     location->setEnabled(currentUser->isChecked());
     layout->addWidget(location, 0, Qt::AlignLeft);
@@ -1340,20 +1272,17 @@ void InstallerWindow::chooseInstallLocation()
     pathLabel->setWordWrap(true);
     layout->addWidget(pathLabel);
     layout->addSpacing(6);
-    auto *buttons = new QHBoxLayout;
-    buttons->addStretch();
-    auto *cancel = new QPushButton(QStringLiteral("Cancel"), &dialog);
-    cancel->setObjectName(QStringLiteral("scopeCancel"));
-    buttons->addWidget(cancel);
-    auto *apply = new QPushButton(QStringLiteral("Apply"), &dialog);
+    auto *buttons = new QDialogButtonBox(&dialog);
+    auto *apply = buttons->addButton(flux_text("FluxSetup.Apply"), QDialogButtonBox::AcceptRole);
     apply->setObjectName(QStringLiteral("scopeApply"));
     apply->setDefault(true);
-    buttons->addWidget(apply);
-    layout->addLayout(buttons);
+    auto *cancel = buttons->addButton(flux_text("FluxSetup.Cancel"), QDialogButtonBox::RejectRole);
+    cancel->setObjectName(QStringLiteral("scopeCancel"));
+    layout->addWidget(buttons);
     connect(currentUser, &QRadioButton::toggled, location, &QWidget::setEnabled);
     connect(location, &QPushButton::clicked, &dialog, [&] {
         const QString selected = QFileDialog::getExistingDirectory(
-            &dialog, QStringLiteral("Choose Flux apps location"), m_applicationInstallRoot);
+            &dialog, flux_text("FluxSetup.ChooseFluxAppsLocation"), m_applicationInstallRoot);
         if (!selected.isEmpty()) {
             m_applicationInstallRoot = QDir::cleanPath(selected);
             pathLabel->setText(QDir::toNativeSeparators(m_applicationInstallRoot));
@@ -1361,26 +1290,26 @@ void InstallerWindow::chooseInstallLocation()
     });
     connect(apply, &QPushButton::clicked, &dialog, &QDialog::accept);
     connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
-    dialog.setStyleSheet(QStringLiteral(R"CSS(
-        QDialog#scopeDialog { background: #1d1c20; border: 1px solid #494550; border-radius: 14px; }
-        #scopeEyebrow { color: #a895ff; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; }
-        #scopeTitle { color: #f4f3f8; font-size: 22px; font-weight: 700; }
-        #scopeMessage { color: #c0bcc7; font-size: 12px; }
-        QRadioButton#scopeOption { color: #e7e3ec; background: #27242b; border: 1px solid #3a353f; border-radius: 9px; padding: 13px; spacing: 10px; font-weight: 600; }
-        QRadioButton#scopeOption:hover { border-color: #62558e; background: #2c2832; }
-        QRadioButton#scopeOption:checked { border-color: #7757ff; background: #30294a; }
+    dialog.setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(R"CSS(
+        QDialog#scopeDialog { background: @l_panel; border: 1px solid @l_border_dialog; border-radius: 14px; }
+        #scopeEyebrow { color: @l_accent_text; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; }
+        #scopeTitle { color: @l_text; font-size: 22px; font-weight: 700; }
+        #scopeMessage { color: @l_secondary; font-size: 12px; }
+        QRadioButton#scopeOption { color: @l_light; background: @l_card; border: 1px solid @l_hover_strong; border-radius: 9px; padding: 13px; spacing: 10px; font-weight: 600; }
+        QRadioButton#scopeOption:hover { border-color: @l_accent_border; background: @l_raised; }
+        QRadioButton#scopeOption:checked { border-color: @l_accent; background: @l_accent_selected; }
         QRadioButton#scopeOption::indicator { width: 16px; height: 16px; }
-        #scopeNote { color: #aaa6b3; background: #27242b; border: 1px solid #3a353f; border-radius: 8px; padding: 10px; font-size: 11px; }
-        #scopePath { color: #77727f; font-size: 10px; padding-left: 2px; }
-        #scopeLocation { color: #d8d1ff; background: #292633; border: 1px solid #554a87; border-radius: 8px; min-height: 32px; padding: 0 12px; font-weight: 700; }
-        #scopeLocation:hover { background: #373149; }
-        #scopeLocation:disabled { color: #696471; background: #242228; border-color: #38343e; }
+        #scopeNote { color: @l_muted; background: @l_card; border: 1px solid @l_hover_strong; border-radius: 8px; padding: 10px; font-size: 11px; }
+        #scopePath { color: @l_disabled; font-size: 10px; padding-left: 2px; }
+        #scopeLocation { color: @l_accent_soft; background: @l_accent_fill; border: 1px solid @l_accent_border; border-radius: 8px; min-height: 32px; padding: 0 12px; font-weight: 700; }
+        #scopeLocation:hover { background: @l_accent_selected; }
+        #scopeLocation:disabled { color: @l_faint; background: @l_card; border-color: @l_hover_strong; }
         #scopeCancel, #scopeApply { min-height: 34px; border-radius: 8px; padding: 0 16px; font-weight: 700; }
-        #scopeCancel { color: #d1cdd7; background: transparent; border: 1px solid #494550; }
-        #scopeCancel:hover { background: #302e35; color: white; }
-        #scopeApply { color: #17151a; background: #f1eff6; border: 0; }
+        #scopeCancel { color: @l_soft; background: transparent; border: 1px solid @l_border_dialog; }
+        #scopeCancel:hover { background: @l_hover; color: white; }
+        #scopeApply { color: @l_base; background: @l_text; border: 0; }
         #scopeApply:hover { background: white; }
-    )CSS"));
+    )CSS")));
     if (dialog.exec() != QDialog::Accepted) return;
     m_systemWideInstall = allUsers->isChecked();
     QSettings settings;
@@ -1389,17 +1318,17 @@ void InstallerWindow::chooseInstallLocation()
     populateProducts();
     setGlobalMessage(m_systemWideInstall
 #if defined(Q_OS_WIN)
-        ? QStringLiteral("New apps will install system-wide under Program Files.")
+        ? flux_text("FluxSetup.NewAppsWillInstallSystemWideUnder")
 #else
-        ? QStringLiteral("New apps will install system-wide under /opt/flux-suite.")
+        ? flux_text("FluxSetup.NewAppsWillInstallSystemWideUnder2")
 #endif
-        : QStringLiteral("New apps will install to %1").arg(QDir::toNativeSeparators(m_applicationInstallRoot)));
+        : flux_text("FluxSetup.NewAppsWillInstallTo").arg(QDir::toNativeSeparators(m_applicationInstallRoot)));
 }
 
 void InstallerWindow::setGlobalMessage(const QString &message, bool error)
 {
     m_globalStatus->setText(message);
-    m_globalStatus->setStyleSheet(error ? QStringLiteral("color:#ff7188;") : QString());
+    m_globalStatus->setStyleSheet(error ? flux::theme::apply_launcher_tokens(QStringLiteral("color: @l_danger_text;")) : QString());
 }
 
 const Product *InstallerWindow::findProduct(const QString &id) const
@@ -1478,8 +1407,8 @@ void InstallerWindow::closeEvent(QCloseEvent *event)
         return;
     }
     const QMessageBox::StandardButton answer = QMessageBox::question(
-        this, QStringLiteral("Cancel installation?"),
-        QStringLiteral("Flux Suite is still installing files. Do you want to cancel and close?"),
+        this, flux_text("FluxSetup.CancelInstallation"),
+        flux_text("FluxSetup.FluxSuiteIsStillInstallingFilesDo"),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer == QMessageBox::Yes) {
         m_engine.cancel();

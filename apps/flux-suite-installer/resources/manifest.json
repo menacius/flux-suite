@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "suiteVersion": "2026 - v.0.8.45-alpha",
+  "suiteVersion": "2027 - v.0.8.50-alpha",
   "channel": "Alpha",
   "products": [
     {
@@ -36,11 +36,11 @@
       "name": "Flux Motion",
       "tagline": "Real-time graphics authoring",
       "description": "Design broadcast graphics, titles and motion scenes in one focused workspace.",
-      "version": "2026 - v.0.8.45-alpha",
+      "version": "2027 - v.0.8.50-alpha",
       "accent": "#ff416c",
       "glyph": "FM",
       "icon": ":/flux/icons/flux-motion.svg",
-      "package": "../Flux Motion/Flux_Motion_2026_-_v.0.8.45-alpha_windows-x64.zip",
+      "package": "../Flux Motion/Flux_Motion_2027_-_v.0.8.50-alpha_windows-x64.zip",
       "url": "",
       "sha256": "3724fa4f1a551cd2d33d97537a7bc54c1b0ead8a81b3b0917bba8d78dcff0438",
       "size": 59286805,
@@ -52,7 +52,7 @@
       "archiveLimit": 3,
       "changelog": {
         "fromVersion": "2026 - v0.8.40-alpha",
-        "version": "2026 - v.0.8.45-alpha",
+        "version": "2027 - v.0.8.50-alpha",
         "entries": [
           "Added extrusion direction, custom bevel profiles, indexed solid meshes and improved glyph geometry reuse.",
           "Added material image and normal maps, Self Shadow, Shade Type and a resizable material preview; Roughness also controls highlights.",
@@ -68,11 +68,11 @@
       "name": "Flux Motion Plugin for OBS",
       "tagline": "Native OBS graphics integration",
       "description": "Cue and render Flux Motion projects directly inside OBS Studio.",
-      "version": "2026 - v.0.8.45-alpha",
+      "version": "2027 - v.0.8.50-alpha",
       "accent": "#14c9b3",
       "glyph": "FX",
       "icon": ":/flux/icons/flux-motion-obs.svg",
-      "package": "../Flux Motion Plugin for OBS/Flux_Motion_Plugin_for_OBS_2026_-_v.0.8.45-alpha_windows-x64.zip",
+      "package": "../Flux Motion Plugin for OBS/Flux_Motion_Plugin_for_OBS_2027_-_v.0.8.50-alpha_windows-x64.zip",
       "url": "",
       "sha256": "1d536b1505b64cd360b3a059ae232679fe7008e90db3496848e08b8396798a89",
       "size": 20848747,
@@ -84,7 +84,7 @@
       "archiveLimit": 3,
       "changelog": {
         "fromVersion": "2026 - v0.8.40-alpha",
-        "version": "2026 - v.0.8.45-alpha",
+        "version": "2027 - v.0.8.50-alpha",
         "entries": [
           "Added extrusion direction, custom bevel profiles, indexed solid meshes and improved glyph geometry reuse.",
           "Added material image and normal maps, Self Shadow, Shade Type and a resizable material preview; Roughness also controls highlights.",

@@ -2,6 +2,7 @@
 
 #include "title-data.h"
 #include "title-rich-text.h"
+#include "text-on-path-flow.h"
 
 #include <QWidget>
 #include <QGroupBox>
@@ -637,6 +638,9 @@ private:
     QRectF inline_text_document_local_rect(const Layer &layer) const;
     std::vector<QPolygonF> inline_text_selection_view_polygons() const;
     bool inline_text_caret_view_polygon(QPolygonF &polygon) const;
+    /* Flow of the edited text layer along its path, in layer-local space. */
+    bool inline_text_path_flow(const Layer &layer, fxm::text_path::Flow &flow,
+                               ImmutableTextLayout &layout) const;
     std::shared_ptr<Layer> layer_at_view_pos(const QPointF &view_pt) const;
     std::shared_ptr<Layer> text_layer_at_view_pos(const QPointF &view_pt) const;
     void update_hover_layer(const QPointF &view_pt);
@@ -699,6 +703,7 @@ private:
     QString gpu_underlay_key_;
     QString gpu_shader_compile_overlay_key_;
     mutable bool gpu_overlay_dirty_ = true;
+    bool gpu_selection_mask_has_content_ = false;
     QImage gpu_overlay_cache_;
     QPoint frame_image_canvas_offset_;
     QSize frame_image_canvas_size_;

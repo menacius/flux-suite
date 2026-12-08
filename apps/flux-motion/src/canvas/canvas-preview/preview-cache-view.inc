@@ -591,6 +591,7 @@ void CanvasPreview::destroy_gpu_display()
             gpu_display_->underlay = nullptr;
             gpu_display_->overlay = nullptr;
             gpu_display_->selection_mask = nullptr;
+            gpu_selection_mask_has_content_ = false;
             if (gpu_display_->swapchain)
                 gs_swapchain_destroy(gpu_display_->swapchain);
             gpu_display_->swapchain = nullptr;
@@ -1972,7 +1973,7 @@ void CanvasPreview::set_adaptive_quality_mode(AdaptiveQualityMode mode)
 QString CanvasPreview::adaptive_quality_label() const
 {
     switch (adaptive_quality_mode_) {
-    case AdaptiveQualityMode::Full: return QStringLiteral("Full");
+    case AdaptiveQualityMode::Full: return fxm_tr("OBSTitles.Full");
     case AdaptiveQualityMode::Percent75: return QStringLiteral("75%");
     case AdaptiveQualityMode::Percent50: return QStringLiteral("50%");
     case AdaptiveQualityMode::Percent37_5: return QStringLiteral("37,5%");

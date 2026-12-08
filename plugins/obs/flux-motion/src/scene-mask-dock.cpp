@@ -1,4 +1,5 @@
 #include "scene-mask-dock.h"
+#include "title-localization.h"
 #include "scene-mask-panel.h"
 #include "obs-dock-style.h"
 
@@ -400,7 +401,7 @@ void open_scene_mask_source_controls(obs_source_t *source,
 
     auto *parent = static_cast<QWidget *>(obs_frontend_get_main_window());
     QDialog dialog(parent);
-    dialog.setWindowTitle(QStringLiteral("Scene Mask Controls — %1")
+    dialog.setWindowTitle(fxm_tr("OBSTitles.SceneMaskControls")
                               .arg(layer_name));
     dialog.setModal(true);
     dialog.setMinimumWidth(390);
@@ -415,16 +416,16 @@ void open_scene_mask_source_controls(obs_source_t *source,
 
     auto *controls = new QHBoxLayout();
     auto *position_column = new QVBoxLayout();
-    auto *position_label = new QLabel(QStringLiteral("POSITION"), &dialog);
+    auto *position_label = new QLabel(fxm_tr("OBSTitles.Position").toUpper(), &dialog);
     position_label->setAlignment(Qt::AlignCenter);
     auto *joystick = new SceneMaskJoystick(&dialog);
-    auto *center = new QPushButton(QStringLiteral("Center"), &dialog);
+    auto *center = new QPushButton(fxm_tr("OBSTitles.Center"), &dialog);
     position_column->addWidget(position_label);
     position_column->addWidget(joystick, 0, Qt::AlignCenter);
     position_column->addWidget(center);
 
     auto *zoom_column = new QVBoxLayout();
-    auto *zoom_label = new QLabel(QStringLiteral("ZOOM"), &dialog);
+    auto *zoom_label = new QLabel(fxm_tr("OBSTitles.Zoom").toUpper(), &dialog);
     zoom_label->setAlignment(Qt::AlignCenter);
     auto *dial = new QDial(&dialog);
     dial->setRange(1, 800);
@@ -434,7 +435,7 @@ void open_scene_mask_source_controls(obs_source_t *source,
     wide_tele->addWidget(new QLabel(QStringLiteral("W"), &dialog));
     wide_tele->addStretch(1);
     wide_tele->addWidget(new QLabel(QStringLiteral("T"), &dialog));
-    auto *reset_zoom = new QPushButton(QStringLiteral("Reset 100%"), &dialog);
+    auto *reset_zoom = new QPushButton(fxm_tr("OBSTitles.Reset100"), &dialog);
     zoom_column->addWidget(zoom_label);
     zoom_column->addWidget(dial, 0, Qt::AlignCenter);
     zoom_column->addLayout(wide_tele);
@@ -461,7 +462,7 @@ void open_scene_mask_source_controls(obs_source_t *source,
     numeric->addWidget(x_spin, 0, 1);
     numeric->addWidget(new QLabel(QStringLiteral("Y"), &dialog), 0, 2);
     numeric->addWidget(y_spin, 0, 3);
-    numeric->addWidget(new QLabel(QStringLiteral("Zoom"), &dialog), 1, 0);
+    numeric->addWidget(new QLabel(fxm_tr("OBSTitles.Zoom"), &dialog), 1, 0);
     numeric->addWidget(zoom_spin, 1, 1, 1, 3);
     outer->addLayout(numeric);
 
@@ -762,7 +763,7 @@ static std::vector<SceneMaskDock::MaskEntry> collect_mask_entries()
 SceneMaskDock::SceneMaskDock(QWidget *parent) : QDockWidget(parent)
 {
     setObjectName(QStringLiteral("FluxMotionSceneMasksDock"));
-    setWindowTitle(QStringLiteral("Flux Motion — Scene Masks"));
+    setWindowTitle(fxm_tr("OBSTitles.FluxMotionSceneMasks"));
     setAllowedAreas(Qt::AllDockWidgetAreas);
 
     scroll_ = new QScrollArea(this);
@@ -773,7 +774,7 @@ SceneMaskDock::SceneMaskDock(QWidget *parent) : QDockWidget(parent)
     cards_layout_->setContentsMargins(6, 6, 6, 6);
     cards_layout_->setSpacing(5);
     empty_label_ = new QLabel(
-        QStringLiteral("No Scene Masks are visible in Preview or Monitor."),
+        fxm_tr("OBSTitles.NoSceneMasksAreVisibleInPreview"),
         container_);
     empty_label_->setAlignment(Qt::AlignCenter);
     empty_label_->setWordWrap(true);
@@ -829,7 +830,7 @@ void SceneMaskDock::rebuild_cards(const std::vector<MaskEntry> &entries)
     cards_.clear();
 
     empty_label_ = new QLabel(
-        QStringLiteral("No Scene Masks are visible in Preview or Monitor."),
+        fxm_tr("OBSTitles.NoSceneMasksAreVisibleInPreview"),
         container_);
     empty_label_->setAlignment(Qt::AlignCenter);
     empty_label_->setWordWrap(true);
@@ -885,19 +886,19 @@ void SceneMaskDock::rebuild_cards(const std::vector<MaskEntry> &entries)
         auto *controls = new QHBoxLayout();
         controls->setSpacing(8);
         auto *position_box = new QVBoxLayout();
-        auto *position_caption = new QLabel(QStringLiteral("POSITION"), card->root);
+        auto *position_caption = new QLabel(fxm_tr("OBSTitles.Position").toUpper(), card->root);
         position_caption->setAlignment(Qt::AlignCenter);
         card->joystick = new SceneMaskJoystick(card->root);
         card->position = new QLabel(card->root);
         card->position->setAlignment(Qt::AlignCenter);
-        auto *reset = new QPushButton(QStringLiteral("Center"), card->root);
+        auto *reset = new QPushButton(fxm_tr("OBSTitles.Center"), card->root);
         position_box->addWidget(position_caption);
         position_box->addWidget(card->joystick, 0, Qt::AlignCenter);
         position_box->addWidget(card->position);
         position_box->addWidget(reset);
 
         auto *zoom_box = new QVBoxLayout();
-        auto *zoom_caption = new QLabel(QStringLiteral("ZOOM"), card->root);
+        auto *zoom_caption = new QLabel(fxm_tr("OBSTitles.Zoom").toUpper(), card->root);
         zoom_caption->setAlignment(Qt::AlignCenter);
         card->zoom = new QDial(card->root);
         card->zoom->setRange(1, 800);
@@ -910,7 +911,7 @@ void SceneMaskDock::rebuild_cards(const std::vector<MaskEntry> &entries)
         wide_tele->addWidget(new QLabel(QStringLiteral("T"), card->root));
         card->zoom_value = new QLabel(card->root);
         card->zoom_value->setAlignment(Qt::AlignCenter);
-        auto *zoom_reset = new QPushButton(QStringLiteral("Reset 100%"), card->root);
+        auto *zoom_reset = new QPushButton(fxm_tr("OBSTitles.Reset100"), card->root);
         zoom_box->addWidget(zoom_caption);
         zoom_box->addWidget(card->zoom, 0, Qt::AlignCenter);
         zoom_box->addLayout(wide_tele);
@@ -921,7 +922,7 @@ void SceneMaskDock::rebuild_cards(const std::vector<MaskEntry> &entries)
         controls->addLayout(zoom_box, 1);
         outer->addLayout(controls);
 
-        card->smooth = new QCheckBox(QStringLiteral("Smooth motion"), card->root);
+        card->smooth = new QCheckBox(fxm_tr("OBSTitles.SmoothMotion"), card->root);
         card->smooth->setChecked(entry.smooth_motion);
         card->smooth->setToolTip(QStringLiteral(
             "Ease position and zoom changes, including Center and Reset."));
@@ -1004,8 +1005,8 @@ void SceneMaskDock::update_cards(const std::vector<MaskEntry> &entries)
         auto &card = *cards_[i];
         card.status->setText(status_text(entry.preview, entry.program));
         card.target->setText(entry.target_scene.isEmpty()
-            ? QStringLiteral("Target scene: Not assigned")
-            : QStringLiteral("Target scene: %1").arg(entry.target_scene));
+            ? fxm_tr("OBSTitles.TargetSceneNotAssigned")
+            : fxm_tr("OBSTitles.TargetScene").arg(entry.target_scene));
         {
             const QSignalBlocker blocker(card.smooth);
             card.smooth->setChecked(entry.smooth_motion);

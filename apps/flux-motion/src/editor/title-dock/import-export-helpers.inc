@@ -272,7 +272,7 @@ private:
 
         // Some external apps expose file paths as plain text rather than text/uri-list.
         if (paths.isEmpty() && mime->hasText()) {
-            const QStringList lines = mime->text().split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
+            const QStringList lines = mime->text().split(FXM_STATIC_REGEX(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
             for (const QString &line : lines) {
                 QString candidate = line.trimmed();
                 if (candidate.startsWith(QStringLiteral("file:///"))) {
@@ -450,11 +450,7 @@ static bool title_has_external_data_connection(const Title &title)
 {
     if (!title.external_data_enabled)
         return false;
-    for (const auto &source : title.external_data_sources) {
-        if (source.provider.enabled)
-            return true;
-    }
-    return !title.external_data_sources.empty();
+    return fxm::data_library::title_uses_data_sources(title);
 }
 
 static QIcon title_list_status_icon(const Title &title, bool, bool)
@@ -559,7 +555,7 @@ static QIcon title_icon_view_icon(const Title &title, const QSize &tile, qreal r
     if (title_has_external_data_connection(title))
         badge(obs_icon("globe.svg", QColor(Qt::white)));
     if (show_cache)
-        badge(obs_icon(live_cue_cache_icon_name(cache_status.state, cache_status.progress_percent),
+        badge(obs_icon(aggregate_cache_icon_name(cache_status),
                        live_cue_cache_color(cache_status.state)));
     if (playlist_active) {
         const QRect rect(frame.right() - fxm::ui::kTitleTileBadge - 2,

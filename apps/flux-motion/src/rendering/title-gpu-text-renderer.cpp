@@ -952,28 +952,7 @@ static void set_float(gs_effect_t *effect, const char *name, float value)
         gs_effect_set_float(param, value);
 }
 
-static int normalized_gradient_type(int gradient_type)
-{
-    switch (std::clamp(gradient_type, 0, 4)) {
-    case 1:
-        return 1;
-    case 2:
-        return 2;
-    case 4:
-        return 1;
-    case 0:
-    case 3:
-    default:
-        return 0;
-    }
-}
-
-static int normalized_gradient_spread(int gradient_spread, int gradient_type)
-{
-    if (gradient_spread == 1 || gradient_spread == 2)
-        return gradient_spread;
-    return std::clamp(gradient_type, 0, 4) == 3 ? 1 : 0;
-}
+#include "layer-evaluation/gradient-type.inc"
 
 struct GradientLutStop {
     float position = 0.0f;

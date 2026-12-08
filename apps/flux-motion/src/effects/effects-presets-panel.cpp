@@ -38,18 +38,20 @@ enum class PresetKind { None = 0, Effect = 1, Transition = 2, AudioEffect = 3 };
 
 QString category_display_name(const QString &segment, const QString &category_key)
 {
-    if (segment.compare(QStringLiteral("Animation Presets"), Qt::CaseInsensitive) == 0)
+    if (segment.compare(fxm_tr("OBSTitles.AnimationPresets"), Qt::CaseInsensitive) == 0)
         return fxm_tr("OBSTitles.AnimationPresets");
     if (segment.compare(QStringLiteral("Transitions"), Qt::CaseInsensitive) == 0)
         return fxm_tr("OBSTitles.Transitions");
     if (segment.compare(QStringLiteral("Effects"), Qt::CaseInsensitive) == 0)
         return fxm_tr("OBSTitles.Effects");
-    if (segment.compare(QStringLiteral("Audio Effects"), Qt::CaseInsensitive) == 0)
+    if (segment.compare(fxm_tr("OBSTitles.AudioEffects"), Qt::CaseInsensitive) == 0)
         return fxm_tr("OBSTitles.AudioEffects");
     if (category_key == QStringLiteral("transitions/text"))
-        return fxm_tr("OBSTitles.TextTransitions");
+        return fxm_tr("OBSTitles.Text");
     if (category_key == QStringLiteral("transitions/general"))
         return fxm_tr("OBSTitles.GeneralTransitions");
+    if (category_key == QStringLiteral("transitions/chart"))
+        return fxm_tr("OBSTitles.Chart");
     return segment;
 }
 
@@ -106,7 +108,7 @@ QString panel_style()
 
     return QStringLiteral(
         "QWidget#FluxMotionEffectsPresetsPanel{background:%1;color:%2;}"
-        "QLineEdit{background:%3;color:%2;border:1px solid %4;border-radius:3px;padding:5px 7px;}"
+        "QLineEdit{background:%3;color:%2;border:1px solid %4;border-radius:4px;padding:5px 7px;}"
         "QLineEdit:focus{border-color:%5;}"
         "QTreeWidget{background:%3;color:%2;border:1px solid %4;outline:0;}"
         "QTreeWidget::item{height:23px;padding:1px 3px;}"
@@ -203,7 +205,7 @@ void EffectsPresetsPanel::reload()
     const QStringList root_categories = {
         QStringLiteral("Transitions"),
         QStringLiteral("Effects"),
-        QStringLiteral("Audio Effects"),
+        fxm_tr("OBSTitles.AudioEffects"),
     };
 
     struct PresetEntry {
@@ -256,10 +258,10 @@ void EffectsPresetsPanel::reload()
                                                         Qt::CaseInsensitive) == 0)
                     continue;
                 for (QString &part : entry.category_path) {
-                    if (part.compare(QStringLiteral("Light and Optical"), Qt::CaseInsensitive) == 0)
-                        part = QStringLiteral("Light & Optical");
-                    else if (part.compare(QStringLiteral("Noise & Grain"), Qt::CaseInsensitive) == 0)
-                        part = QStringLiteral("Noise and Grain");
+                    if (part.compare(fxm_tr("OBSTitles.LightAndOptical"), Qt::CaseInsensitive) == 0)
+                        part = fxm_tr("OBSTitles.LightOptical");
+                    else if (part.compare(fxm_tr("OBSTitles.NoiseGrain"), Qt::CaseInsensitive) == 0)
+                        part = fxm_tr("OBSTitles.NoiseAndGrain");
                 }
                 QStringList normalized_category = entry.category_path;
                 for (QString &part : normalized_category) {
@@ -322,7 +324,7 @@ void EffectsPresetsPanel::reload()
     }
 
     {
-        QTreeWidgetItem *audio_root = ensure_category({QStringLiteral("Audio Effects")});
+        QTreeWidgetItem *audio_root = ensure_category({fxm_tr("OBSTitles.AudioEffects")});
         struct BuiltinAudioEffect { const char *name_key; AudioEffectType type; };
         const BuiltinAudioEffect builtins[] = {
             {"OBSTitles.AudioEffectGain", AudioEffectType::Gain},

@@ -17,6 +17,8 @@ int main(int argc, char **argv)
     QCoreApplication::setOrganizationName(QStringLiteral("Flux"));
     QCoreApplication::setApplicationName(QStringLiteral("Flux Encoder"));
     QCoreApplication::setApplicationVersion(QStringLiteral(FLUX_ENCODER_VERSION));
+    QCoreApplication::instance()->setProperty("fluxDevelopmentVersion",
+                                              QStringLiteral(FLUX_ENCODER_DEVELOPMENT_VERSION));
 
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Flux Encoder"));
@@ -61,9 +63,7 @@ int main(int argc, char **argv)
     flux::ui::applyFluxEncoderTheme(app);
     app.setWindowIcon(flux::ui::fluxEncoderIcon());
 
-    const qreal dpr = app.primaryScreen() ? app.primaryScreen()->devicePixelRatio() : 1.0;
-    flux::ui::FluxEncoderSplash splash(
-        flux::ui::fluxEncoderArtwork(QSize(760, 292), dpr));
+    flux::ui::FluxEncoderSplash splash;
     splash.show();
     splash.setProgress(20, QStringLiteral("Loading encoder configuration..."));
 

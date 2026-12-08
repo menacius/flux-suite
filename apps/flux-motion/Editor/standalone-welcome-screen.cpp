@@ -1,4 +1,6 @@
 #include "standalone-welcome-screen.h"
+#include "flux-theme-tokens.h"
+#include "title-localization.h"
 
 #include "build-info.h"
 
@@ -74,32 +76,32 @@ StandaloneWelcomeScreen::StandaloneWelcomeScreen(QWidget *parent)
     brand_logo->setObjectName(QStringLiteral("welcomeBrandLogo"));
     brand_logo->setFixedSize(48, 48);
     brand_logo->setAlignment(Qt::AlignCenter);
-    brand_logo->setAccessibleName(QStringLiteral("Flux Motion logo"));
+    brand_logo->setAccessibleName(fxm_tr("OBSTitles.FluxMotionLogo"));
     brand_logo->setPixmap(fxm_brand_icon().pixmap(QSize(48, 48)));
-    auto *brand = new QLabel(QStringLiteral("FLUX MOTION"), sidebar);
+    auto *brand = new QLabel(fxm_tr("OBSTitles.DockName"), sidebar);
     brand->setObjectName(QStringLiteral("welcomeBrand"));
     brand_row->addWidget(brand_logo);
     brand_row->addWidget(brand);
     brand_row->addStretch(1);
-    auto *home_label = new QLabel(QStringLiteral("Home"), sidebar);
+    auto *home_label = new QLabel(fxm_tr("OBSTitles.Home"), sidebar);
     home_label->setObjectName(QStringLiteral("welcomeNavigation"));
-    auto *welcome = new QLabel(QStringLiteral("Welcome"), sidebar);
+    auto *welcome = new QLabel(fxm_tr("OBSTitles.Welcome"), sidebar);
     welcome->setObjectName(QStringLiteral("welcomeTitle"));
     auto *subtitle = new QLabel(
-        QStringLiteral("Create a motion graphic or continue where you left off."),
+        fxm_tr("OBSTitles.CreateAMotionGraphicOrContinueWhere"),
         sidebar);
     subtitle->setWordWrap(true);
     subtitle->setObjectName(QStringLiteral("welcomeSubtitle"));
 
     auto *create_button = make_action_button(
-        QStringLiteral("Create New Project"), sidebar);
+        fxm_tr("OBSTitles.CreateNewProject"), sidebar);
     create_button->setObjectName(QStringLiteral("welcomePrimaryButton"));
-    open_project_button_ = make_action_button(QStringLiteral("Open Project"),
+    open_project_button_ = make_action_button(fxm_tr("OBSTitles.OpenProject"),
                                               sidebar);
-    open_recent_button_ = make_action_button(QStringLiteral("Open Recent"),
+    open_recent_button_ = make_action_button(fxm_tr("OBSTitles.OpenRecent"),
                                              sidebar);
     auto *import_button = make_action_button(
-        QStringLiteral("Import Project  (Coming Soon)"), sidebar);
+        fxm_tr("OBSTitles.ImportProjectComingSoon"), sidebar);
     import_button->setEnabled(false);
     import_button->setToolTip(QStringLiteral(
         "Project import is reserved for a future Flux Motion release."));
@@ -122,10 +124,10 @@ StandaloneWelcomeScreen::StandaloneWelcomeScreen(QWidget *parent)
     auto *projects = new QVBoxLayout(project_area);
     projects->setContentsMargins(52, 46, 52, 46);
     projects->setSpacing(12);
-    list_heading_ = new QLabel(QStringLiteral("Recent Projects"), project_area);
+    list_heading_ = new QLabel(fxm_tr("OBSTitles.RecentProjects"), project_area);
     list_heading_->setObjectName(QStringLiteral("welcomeSectionTitle"));
     search_edit_ = new QLineEdit(project_area);
-    search_edit_->setPlaceholderText(QStringLiteral("Search projects"));
+    search_edit_->setPlaceholderText(fxm_tr("OBSTitles.SearchProjectsPlaceholder"));
     search_edit_->setClearButtonEnabled(true);
     search_edit_->setMinimumHeight(36);
     project_list_ = new QListWidget(project_area);
@@ -146,46 +148,46 @@ StandaloneWelcomeScreen::StandaloneWelcomeScreen(QWidget *parent)
     root->addWidget(sidebar);
     root->addWidget(project_area, 1);
 
-    setStyleSheet(QStringLiteral(
-        "#FluxMotionWelcomePopup { background: #141316; color: #f4f3f8; "
-        "border: 1px solid #3b3840; border-radius: 16px; }"
-        "#welcomeSidebar { background: #1a191d; "
-        "border-right: 1px solid #2b2930; "
+    setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(
+        "#FluxMotionWelcomePopup { background: @l_base; color: @l_text; "
+        "border: 1px solid @l_border_strong; border-radius: 16px; }"
+        "#welcomeSidebar { background: @l_chrome; "
+        "border-right: 1px solid @l_border; "
         "border-top-left-radius: 15px; border-bottom-left-radius: 15px; }"
-        "#welcomeContent { background: #141316; "
+        "#welcomeContent { background: @l_base; "
         "border-top-right-radius: 15px; border-bottom-right-radius: 15px; }"
         "#welcomeBrandLogo { background: transparent; }"
-        "#welcomeBrand { color: #9d8cff; font-size: 12px; font-weight: 800; "
+        "#welcomeBrand { color: @l_accent_text; font-size: 12px; font-weight: 800; "
         "letter-spacing: 2px; }"
-        "#welcomeNavigation { color: #f4f3f8; font-size: 14px; font-weight: 700; "
-        "padding: 10px 12px; border-left: 3px solid #7838f5; "
-        "background: #292633; border-radius: 7px; }"
-        "#welcomeTitle { color: #f4f3f8; font-size: 30px; font-weight: 700; }"
-        "#welcomeSubtitle { color: #aaa6b3; font-size: 13px; }"
-        "#welcomeEmptyState { color: #85818d; "
+        "#welcomeNavigation { color: @l_text; font-size: 14px; font-weight: 700; "
+        "padding: 10px 12px; border-left: 3px solid @l_accent; "
+        "background: @l_accent_fill; border-radius: 8px; }"
+        "#welcomeTitle { color: @l_text; font-size: 30px; font-weight: 700; }"
+        "#welcomeSubtitle { color: @l_muted; font-size: 13px; }"
+        "#welcomeEmptyState { color: @l_dim; "
         "font-size: 13px; }"
-        "#welcomeSectionTitle { color: #f4f3f8; font-size: 21px; font-weight: 700; }"
-        "QLineEdit { color: #f4f3f8; background: #1d1c20; "
-        "border: 1px solid #3b3840; border-radius: 9px; padding: 0 12px; }"
-        "QLineEdit:focus { border-color: #7757ff; }"
-        "QPushButton { color: #d1cdd7; background: #29272e; "
-        "border: 1px solid #403d46; border-radius: 9px; padding: 8px 14px; "
+        "#welcomeSectionTitle { color: @l_text; font-size: 21px; font-weight: 700; }"
+        "QLineEdit { color: @l_text; background: @l_panel; "
+        "border: 1px solid @l_border_strong; border-radius: 8px; padding: 0 12px; }"
+        "QLineEdit:focus { border-color: @l_accent; }"
+        "QPushButton { color: @l_soft; background: @l_raised; "
+        "border: 1px solid @l_border_button; border-radius: 8px; padding: 8px 14px; "
         "font-weight: 650; }"
-        "QPushButton:hover { color: white; background: #37333f; "
-        "border-color: #554a87; }"
-        "QPushButton:disabled { color: #77727f; background: #242228; "
-        "border-color: #302e35; }"
-        "#welcomePrimaryButton { background: #7255f5; color: white; "
+        "QPushButton:hover { color: white; background: @l_hover_strong; "
+        "border-color: @l_accent_border; }"
+        "QPushButton:disabled { color: @l_disabled; background: @l_card; "
+        "border-color: @l_hover; }"
+        "#welcomePrimaryButton { background: @l_accent; color: white; "
         "border: 0; font-weight: 700; }"
-        "#welcomePrimaryButton:hover { background: #8369f8; }"
-        "#welcomeProjectList { color: #f4f3f8; background: #1d1c20; "
-        "border: 1px solid #302e35; border-radius: 12px; padding: 6px; "
+        "#welcomePrimaryButton:hover { background: @l_accent_hover; }"
+        "#welcomeProjectList { color: @l_text; background: @l_panel; "
+        "border: 1px solid @l_hover; border-radius: 12px; padding: 6px; "
         "outline: 0; }"
         "#welcomeProjectList::item { padding: 11px 10px; "
         "border-radius: 8px; }"
-        "#welcomeProjectList::item:hover { background: #29272e; }"
-        "#welcomeProjectList::item:selected { background: #373149; "
-        "color: white; border: 1px solid #554a87; }"));
+        "#welcomeProjectList::item:hover { background: @l_raised; }"
+        "#welcomeProjectList::item:selected { background: @l_accent_selected; "
+        "color: white; border: 1px solid @l_accent_border; }")));
 
     connect(create_button, &QPushButton::clicked, this, [this]() {
         if (create_project_handler_)
@@ -221,14 +223,14 @@ StandaloneApplicationWindow::StandaloneApplicationWindow(QWidget *parent)
 {
     fxm_apply_brand_icon(this);
     setObjectName(QStringLiteral("FluxMotionStandaloneMainWindow"));
-    setWindowTitle(QStringLiteral("Flux Motion") + QStringLiteral(" — " FXM_TITLEBAR_DISPLAY));
+    setWindowTitle(fxm_tr("OBSTitles.DockName") + QStringLiteral(" — " FXM_TITLEBAR_DISPLAY));
     resize(1280, 760);
     setMinimumSize(900, 600);
     pages_->setContentsMargins(0, 0, 0, 0);
     home_backdrop_ = new QWidget(pages_);
     home_backdrop_->setObjectName(QStringLiteral("FluxMotionWelcomeBackdrop"));
-    home_backdrop_->setStyleSheet(QStringLiteral(
-        "#FluxMotionWelcomeBackdrop { background: #0d0c0f; }"));
+    home_backdrop_->setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(
+        "#FluxMotionWelcomeBackdrop { background: @l_sunken; }")));
     pages_->addWidget(home_backdrop_);
     setCentralWidget(pages_);
     restoreWindowPlacement();
@@ -248,7 +250,7 @@ void StandaloneApplicationWindow::showHome(QWidget *home)
     home_->show();
     home_->raise();
     home_->setFocus(Qt::OtherFocusReason);
-    setWindowTitle(QStringLiteral("Flux Motion — Home") + QStringLiteral(" — " FXM_TITLEBAR_DISPLAY));
+    setWindowTitle(fxm_tr("OBSTitles.FluxMotionHome") + QStringLiteral(" — " FXM_TITLEBAR_DISPLAY));
 }
 
 void StandaloneApplicationWindow::showEditor(QWidget *editor,
@@ -264,7 +266,7 @@ void StandaloneApplicationWindow::showEditor(QWidget *editor,
     pages_->setCurrentWidget(editor);
     editor->show();
     setWindowTitle(project_name.trimmed().isEmpty()
-        ? QStringLiteral("Flux Motion") + QStringLiteral(" — " FXM_TITLEBAR_DISPLAY)
+        ? fxm_tr("OBSTitles.DockName") + QStringLiteral(" — " FXM_TITLEBAR_DISPLAY)
         : QStringLiteral("%1 — Flux Motion").arg(project_name) + QStringLiteral(" — " FXM_TITLEBAR_DISPLAY));
 }
 
@@ -434,9 +436,9 @@ QStringList StandaloneWelcomeScreen::recentProjectPaths() const
 void StandaloneWelcomeScreen::showAllProjects()
 {
     project_view_ = ProjectView::All;
-    list_heading_->setText(QStringLiteral("All Projects"));
-    open_project_button_->setText(QStringLiteral("Open Selected"));
-    open_recent_button_->setText(QStringLiteral("Show Recent"));
+    list_heading_->setText(fxm_tr("OBSTitles.AllProjects"));
+    open_project_button_->setText(fxm_tr("OBSTitles.OpenSelected"));
+    open_recent_button_->setText(fxm_tr("OBSTitles.ShowRecent"));
     rebuildProjectList();
     search_edit_->setFocus();
 }
@@ -444,9 +446,9 @@ void StandaloneWelcomeScreen::showAllProjects()
 void StandaloneWelcomeScreen::showRecentProjects()
 {
     project_view_ = ProjectView::Recent;
-    list_heading_->setText(QStringLiteral("Recent Projects"));
-    open_project_button_->setText(QStringLiteral("Open Project"));
-    open_recent_button_->setText(QStringLiteral("Open Recent"));
+    list_heading_->setText(fxm_tr("OBSTitles.RecentProjects"));
+    open_project_button_->setText(fxm_tr("OBSTitles.OpenProject"));
+    open_recent_button_->setText(fxm_tr("OBSTitles.OpenRecent"));
     rebuildProjectList();
 }
 
@@ -510,8 +512,8 @@ void StandaloneWelcomeScreen::rebuildProjectList()
     project_list_->setVisible(!empty);
     empty_label_->setVisible(empty);
     empty_label_->setText(project_view_ == ProjectView::Recent
-        ? QStringLiteral("No recent projects yet.\nCreate a project or choose Open Project to browse all projects.")
-        : QStringLiteral("No projects match your search."));
+        ? fxm_tr("OBSTitles.NoRecentProjectsYetNCreateAProject")
+        : fxm_tr("OBSTitles.NoProjectsMatchYourSearch"));
     if (!empty && !project_list_->currentItem())
         project_list_->setCurrentRow(0);
 

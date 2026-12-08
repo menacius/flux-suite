@@ -1,6 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
 
-project(flux-suite-installer VERSION 0.8.21 LANGUAGES CXX)
 
 if(NOT DEFINED FLUX_REPOSITORY_ROOT)
     get_filename_component(FLUX_REPOSITORY_ROOT
@@ -11,6 +10,10 @@ set(FLUX_SUITE_COMMON_DIR "${FLUX_REPOSITORY_ROOT}/packages/flux-common"
 include("${FLUX_REPOSITORY_ROOT}/cmake/FluxVersion.cmake")
 flux_read_version("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
                   FLUX_INSTALLER_VERSION_LABEL)
+flux_extract_numeric_version("${FLUX_INSTALLER_VERSION_LABEL}" FLUX_INSTALLER_NUMERIC_VERSION)
+project(flux-suite-installer VERSION ${FLUX_INSTALLER_NUMERIC_VERSION} LANGUAGES CXX)
+flux_generate_rc_version_header("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +42,9 @@ qt_add_executable(flux-suite-installer WIN32
     resources/resources.qrc
     $<$<PLATFORM_ID:Windows>:${CMAKE_CURRENT_SOURCE_DIR}/resources/flux-installer.rc>
 )
+
+target_include_directories(flux-suite-installer PRIVATE "${FLUX_SUITE_COMMON_DIR}/Shared"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 target_link_libraries(flux-suite-installer PRIVATE
     Qt6::Core

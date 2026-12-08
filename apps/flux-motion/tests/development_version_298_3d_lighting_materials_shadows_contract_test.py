@@ -35,7 +35,7 @@ def test_title_light_model_supports_ae_style_light_families_and_animation():
         'AnimatedProperty cone_feather', 'AnimatedProperty falloff_start',
         'AnimatedProperty falloff_distance', 'AnimatedProperty shadow_darkness',
         'AnimatedProperty shadow_softness', 'AnimatedProperty shadow_bias',
-        'AnimatedProperty environment_rotation',
+        'double environment_rotation',
         'title_light_has_authored_keyframes'):
         assert token in model
     assert 'std::vector<TitleLight> lights;' in model
@@ -49,9 +49,9 @@ def test_material_model_is_opt_in_and_backward_compatible():
     assert 'bool material_casts_shadows = true;' in model
     assert 'bool material_accepts_shadows = true;' in model
     for token in (
-        'material_ambient', 'material_diffuse', 'material_specular',
+        'material_specular',
         'material_metallic', 'material_roughness',
-        'material_reflection_intensity', 'material_emissive_color',
+        'material_emissive_color',
         'material_emissive_intensity'):
         assert token in model
     serialization = read('src/core/title-data.cpp')
@@ -104,7 +104,7 @@ def test_renderer_binds_world_geometry_camera_material_and_four_light_slots():
         assert token in renderer
     assert 'layer.material_accepts_lights' in renderer
     assert 'layer.material_accepts_shadows' in renderer
-    assert 'layer.material_reflection_intensity' in renderer
+    assert 'environment_brdf' in renderer
 
 
 def test_shadow_pass_is_depth_tested_alpha_aware_and_fail_open():
@@ -158,7 +158,7 @@ def test_animation_and_cache_dependencies_include_all_new_pixel_inputs():
     disk_cache = read('src/cache/cache-manager/disk-cache-storage.inc')
     visual_hash = read('src/cache/cache-manager/cache-policy-invalidation.inc')
     for token in (
-        'material_ambient.is_animated()', 'material_diffuse.is_animated()',
+        'material_specular.is_animated()',
         'material_specular.is_animated()', 'material_metallic.is_animated()',
         'material_roughness.is_animated()',
         'material_emissive_intensity.is_animated()'):
@@ -171,7 +171,7 @@ def test_animation_and_cache_dependencies_include_all_new_pixel_inputs():
         assert token in disk_cache
     assert 'title.lights' in visual_hash
     assert 'layer->material_emissive_intensity' in visual_hash
-    assert disk_cache.count('add_anim(layer->material_ambient)') >= 2
+    assert disk_cache.count('add_anim(layer->material_specular)') >= 2
 
 
 def test_documentation_states_scope_and_known_renderer_limits():

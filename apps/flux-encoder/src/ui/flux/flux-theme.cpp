@@ -1,124 +1,202 @@
 #include "ui/flux/flux-theme.h"
+#include "flux-theme-tokens.h"
 
 #include <QApplication>
+#include <QGuiApplication>
 #include <QPalette>
 #include <QStyleFactory>
+#include <QStyleHints>
 
 namespace flux::ui {
+namespace {
+
+// Same layered dark workspace as Flux Motion; only the accent differs.
+// Panels sit on a darker gutter, inputs are recessed, and the accent is kept
+// for focus, the current selection and the primary action.
+QPalette fluxEncoderPalette()
+{
+    return flux::theme::workspace_palette(flux::theme::kEncoderAccent);
+}
+
+QString fluxEncoderStylesheet()
+{
+    QString style = QStringLiteral(R"(
+QMainWindow, QDialog { background: @window; }
+QMainWindow::separator { background: @gutter; width: 4px; height: 4px; }
+QMainWindow::separator:hover { background: @accent; }
+QSplitter::handle { background: @gutter; }
+QSplitter::handle:hover { background: @accent; }
+
+QMenuBar { background: @gutter; border: none; padding: 0 4px; }
+QMenuBar::item { background: transparent; padding: 3px 9px; border-radius: 4px; }
+QMenuBar::item:selected { background: @hover; color: @bright; }
+QMenu { background: @raised; border: 1px solid @border_strong; padding: 4px; }
+QMenu::item { padding: 5px 24px; border-radius: 4px; }
+QMenu::item:selected { background: @accent; color: white; }
+QMenu::item:disabled { color: @disabled; }
+QMenu::separator { height: 1px; background: @border_strong; margin: 4px 8px; }
+
+QDockWidget { font-weight: 600; border: none; }
+QDockWidget::title { background: @window; border-bottom: 1px solid @border; padding: 5px 8px; text-align: left; }
+
+QTabWidget::pane { border: none; border-top: 1px solid @border; }
+QTabBar { background: transparent; }
+QTabBar::tab { background: transparent; color: @muted; border: none; border-bottom: 2px solid transparent; padding: 5px 11px; }
+QTabBar::tab:hover { color: @bright; background: @raised; }
+QTabBar::tab:selected { color: @bright; border-bottom-color: @accent; }
+QTabBar::scroller { width: 18px; }
+QTabBar QToolButton { background: @raised; border: none; border-radius: 0; padding: 0; }
+QTabBar QToolButton:hover { background: @hover; }
+
+QToolBar { background: @window; border: none; spacing: 2px; padding: 2px 4px; }
+QToolBar::separator:horizontal { background: @border_strong; width: 1px; margin: 6px 4px; }
+
+QPushButton, QToolButton { background: @button; border: 1px solid @border; border-radius: 4px; padding: 3px 10px; }
+QToolButton { padding: 2px 6px; }
+QPushButton:hover, QToolButton:hover { background: @hover; border-color: @border_strong; }
+QPushButton:pressed, QToolButton:pressed { background: @gutter; }
+QPushButton:checked, QToolButton:checked { background: @selection; border-color: @accent; color: white; }
+QPushButton:default { border-color: @accent; }
+QPushButton:focus, QToolButton:focus { border-color: @accent; }
+QPushButton:disabled, QToolButton:disabled { color: @disabled; border-color: @border; background: transparent; }
+QPushButton[fluxRole="primary"] { background: @accent; border-color: @accent; color: white; font-weight: 600; padding: 4px 16px; }
+QPushButton[fluxRole="primary"]:hover { background: @accent_hover; border-color: @accent_hover; }
+QPushButton[fluxRole="primary"]:pressed { background: @accent_pressed; border-color: @accent_pressed; }
+QPushButton[fluxRole="primary"]:disabled { background: @selection_dim; border-color: @selection_dim; color: @disabled; }
+
+QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+    background: @input; border: 1px solid @border; border-radius: 4px; padding: 3px 6px;
+    selection-background-color: @accent; selection-color: white;
+}
+QLineEdit:hover, QPlainTextEdit:hover, QTextEdit:hover, QComboBox:hover,
+QSpinBox:hover, QDoubleSpinBox:hover { border-color: @border_strong; }
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus,
+QSpinBox:focus, QDoubleSpinBox:focus { border-color: @accent; }
+QComboBox QAbstractItemView {
+    background: @raised; border: 1px solid @border_strong; outline: none;
+    selection-background-color: @accent; selection-color: white;
+}
+
+QListView, QTreeView, QTableView, QTreeWidget, QTableWidget {
+    background: @input; alternate-background-color: @input_alt; border: 1px solid @border;
+    border-radius: 4px; outline: none;
+}
+QListView::item, QTreeView::item { min-height: 22px; }
+QListView::item:hover, QTreeView::item:hover { background: @raised; }
+QListView::item:selected, QTreeView::item:selected, QTableView::item:selected,
+QTreeWidget::item:selected, QTableWidget::item:selected { background: @selection; color: white; }
+QHeaderView::section {
+    background: @window; color: @muted; border: none;
+    border-right: 1px solid @border; border-bottom: 1px solid @border; padding: 5px 8px;
+}
+
+QCheckBox, QRadioButton { spacing: 7px; background: transparent; }
+QCheckBox::indicator, QRadioButton::indicator { width: 14px; height: 14px; border: 1px solid @border_strong; background: @input; }
+QCheckBox::indicator { border-radius: 4px; }
+QRadioButton::indicator { border-radius: 8px; }
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: @accent; }
+QCheckBox::indicator:checked, QRadioButton::indicator:checked { background: @accent; border-color: @accent; }
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { background: transparent; border-color: @border; }
+
+QGroupBox { border: 1px solid @border; border-radius: 6px; margin-top: 14px; padding-top: 6px; }
+QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 3px; color: @muted; }
+
+QSlider::groove:horizontal { height: 3px; background: @border_strong; border-radius: 1px; }
+QSlider::sub-page:horizontal { height: 3px; background: @accent; border-radius: 1px; }
+QSlider::handle:horizontal { width: 11px; margin: -4px 0; background: @bright; border-radius: 5px; }
+
+QProgressBar { background: @input; border: 1px solid @border; border-radius: 4px; text-align: center; }
+QProgressBar::chunk { background: @accent; border-radius: 3px; }
+
+QScrollBar:vertical { background: transparent; border: none; width: 7px; margin: 0; }
+QScrollBar:horizontal { background: transparent; border: none; height: 7px; margin: 0; }
+QScrollBar::handle:vertical { background: @border_strong; min-height: 28px; border-radius: 3px; }
+QScrollBar::handle:horizontal { background: @border_strong; min-width: 28px; border-radius: 3px; }
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: @scroll_hover; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+
+QStatusBar { background: @gutter; color: @muted; border-top: 1px solid @border; }
+QStatusBar::item { border: none; }
+QToolTip { color: @bright; background: @raised; border: 1px solid @border_strong; padding: 4px 6px; }
+
+/* Encoder workspace chrome. */
+QToolBar#FluxEncoderWorkspaceToolbar { background: @window; border: 0; border-bottom: 1px solid @border; padding: 2px 8px; spacing: 4px; }
+QComboBox#FluxEncoderWorkspaceSelector { min-height: 20px; border-radius: 6px; padding: 2px 10px; }
+QToolButton#FluxEncoderWorkspaceMenuButton { min-height: 24px; max-height: 24px; min-width: 26px; border: 1px solid transparent; border-radius: 6px; background: transparent; padding: 0; }
+QToolButton#FluxEncoderWorkspaceMenuButton:hover { background: @hover; }
+QWidget#FluxEncoderDockTitleBar { background: @window; border-bottom: 1px solid @border; }
+QLabel#FluxEncoderDockTitle { color: @bright; font-weight: 600; }
+QToolButton#FluxEncoderDockMenuButton { min-width: 22px; max-width: 22px; min-height: 22px; max-height: 22px; border: 1px solid transparent; border-radius: 6px; background: transparent; padding: 0; }
+QToolButton#FluxEncoderDockMenuButton:hover { background: @hover; }
+QLabel#PanelTitle { background: @window; border-bottom: 1px solid @border; color: @muted; letter-spacing: 1px; }
+QLabel#EncodingPreview, QLabel#ExportPreview { background: @gutter; border: 1px solid @border; border-radius: 6px; color: @muted; }
+QLabel#ExportOutputLink { color: @accent_text; text-decoration: underline; }
+QLabel#ExportSummary { background: @input; border: 1px solid @border; border-radius: 6px; padding: 8px; color: @text; }
+QLabel#EstimatedFileSize { font-weight: 600; padding: 6px; }
+QLabel#ExportSettingsHint { color: @muted; }
+QLabel#QueueSelectionSummary { color: @muted; }
+QToolButton#QueueToolButton { background: transparent; border: 1px solid transparent; border-radius: 6px; min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px; padding: 0; }
+QToolButton#QueueToolButton:hover { background: @hover; }
+QToolButton#QueueToolButton:pressed { background: @gutter; }
+QToolButton#QueueToolButton:disabled { background: transparent; }
+QPushButton#QueueStartButton { border-radius: 15px; padding: 0; min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; }
+QTabBar#EncodingPreviewTabs::tab { padding: 4px 14px; }
+QLabel#OutputSummaryPanel { background: @gutter; border: 1px solid @border; border-radius: 6px; color: @text; }
+QListWidget { background: @input; alternate-background-color: @input_alt; border: 1px solid @border; border-radius: 4px; outline: none; }
+QListWidget::item { min-height: 24px; padding: 0 4px; }
+QListWidget::item:hover { background: @raised; }
+QListWidget::item:selected { background: @selection; color: white; }
+QWidget#PresetBrowserBar { background: @window; border-bottom: 1px solid @border; }
+QPushButton#ApplyPresetButton { padding: 3px 12px; }
+QLineEdit#PresetSearch { border-radius: 12px; padding: 3px 10px; }
+
+QDialog#FluxEncoderExportSettings { background: @window; }
+QDialog#FluxEncoderExportSettings QSplitter::handle { background: @gutter; width: 3px; }
+QWidget#ExportPreviewWorkspace { background: @gutter; }
+QWidget#ExportPreviewToolbar, QWidget#ExportSettingsHeader, QWidget#ExportSettingsFooter { background: @window; }
+QWidget#ExportPreviewToolbar { border-bottom: 1px solid @border; }
+QWidget#ExportSettingsFooter { border-top: 1px solid @border; }
+QWidget#ExportTimelinePanel { background: @input; border-top: 1px solid @border; }
+QWidget#ExportSettingsInspector { background: @window; border-left: 1px solid @border; }
+QScrollArea#ExportSettingsHeaderScroll { background: @window; border: 0; }
+QLabel#ExportInspectorTitle { font-weight: 700; color: @bright; padding: 2px 0 5px 0; }
+QLabel#ExportCurrentTimecode { color: @accent_text; font-weight: 700; }
+QLabel#ExportDurationTimecode { color: @text; }
+QDialog#FluxEncoderExportSettings QTabBar::tab { padding: 7px 10px; }
+QDialog#FluxEncoderExportSettings QScrollArea, QDialog#FluxEncoderExportSettings QScrollArea > QWidget > QWidget { background: transparent; }
+QDialog#FluxEncoderExportSettings QComboBox, QDialog#FluxEncoderExportSettings QLineEdit,
+QDialog#FluxEncoderExportSettings QSpinBox, QDialog#FluxEncoderExportSettings QDoubleSpinBox { min-height: 22px; }
+QDialog#FluxEncoderExportSettings QPushButton, QDialog#FluxEncoderExportSettings QToolButton { min-height: 22px; }
+QDialog#FluxEncoderExportSettings QDialogButtonBox QPushButton { min-width: 70px; }
+QDialog#FluxEncoderExportSettings QDialogButtonBox QPushButton:default { background: @accent; border-color: @accent; color: white; font-weight: 600; }
+QDialog#FluxEncoderExportSettings QDialogButtonBox QPushButton:default:hover { background: @accent_hover; border-color: @accent_hover; }
+QWidget#FluxEncoderResolutionControl { background: transparent; }
+QWidget#FluxEncoderResolutionControl QSpinBox { min-width: 120px; }
+QPushButton#FluxEncoderMatchSourceButton { min-width: 110px; font-weight: 600; }
+QToolButton#FluxEncoderDimensionLink { min-width: 28px; max-width: 28px; border: 0; background: transparent; font-size: 17px; }
+QToolButton#FluxEncoderDimensionLink:checked { color: @accent_text; }
+QDialog#MetadataExportDialog { background: @window; }
+QDialog#MetadataExportDialog QGroupBox { font-weight: 600; padding: 12px 10px 10px 10px; }
+QDialog#MetadataExportDialog QGroupBox::title { color: @bright; }
+QDialog#MetadataExportDialog QTreeWidget::item { min-height: 25px; border-bottom: 1px solid @border; }
+)");
+
+    return flux::theme::apply_workspace_tokens(style, flux::theme::kEncoderAccent);
+}
+
+} // namespace
 
 void applyFluxEncoderTheme(QApplication &app)
 {
     if (QStyle *fusion = QStyleFactory::create(QStringLiteral("Fusion")))
         app.setStyle(fusion);
-
-    // Flux Motion palette with Flux Encoder's green brand accent.
-    QPalette palette;
-    palette.setColor(QPalette::Window, QColor(0x23, 0x23, 0x23));
-    palette.setColor(QPalette::WindowText, QColor(0xd6, 0xd6, 0xd6));
-    palette.setColor(QPalette::Base, QColor(0x1b, 0x1b, 0x1b));
-    palette.setColor(QPalette::AlternateBase, QColor(0x2b, 0x2b, 0x2b));
-    palette.setColor(QPalette::ToolTipBase, QColor(0x32, 0x32, 0x32));
-    palette.setColor(QPalette::ToolTipText, QColor(0xf0, 0xf0, 0xf0));
-    palette.setColor(QPalette::Text, QColor(0xd6, 0xd6, 0xd6));
-    palette.setColor(QPalette::Button, QColor(0x33, 0x33, 0x33));
-    palette.setColor(QPalette::ButtonText, QColor(0xd6, 0xd6, 0xd6));
-    palette.setColor(QPalette::BrightText, Qt::white);
-    palette.setColor(QPalette::Link, QColor(0x42, 0xa2, 0x74));
-    palette.setColor(QPalette::Highlight, QColor(0x42, 0xa2, 0x74));
-    palette.setColor(QPalette::HighlightedText, Qt::white);
-    palette.setColor(QPalette::Light, QColor(0x4a, 0x4a, 0x4a));
-    palette.setColor(QPalette::Midlight, QColor(0x3d, 0x3d, 0x3d));
-    palette.setColor(QPalette::Mid, QColor(0x47, 0x47, 0x47));
-    palette.setColor(QPalette::Dark, QColor(0x18, 0x18, 0x18));
-    palette.setColor(QPalette::Shadow, QColor(0x0f, 0x0f, 0x0f));
-    palette.setColor(QPalette::PlaceholderText, QColor(0x8a, 0x8a, 0x8a));
-    palette.setColor(QPalette::Disabled, QPalette::WindowText, QColor(0x78, 0x78, 0x78));
-    palette.setColor(QPalette::Disabled, QPalette::Text, QColor(0x78, 0x78, 0x78));
-    palette.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(0x78, 0x78, 0x78));
-    palette.setColor(QPalette::Disabled, QPalette::Highlight, QColor(0x31, 0x5e, 0x48));
-    palette.setColor(QPalette::Disabled, QPalette::HighlightedText, QColor(0xa0, 0xa0, 0xa0));
-    app.setPalette(palette);
-
-    app.setStyleSheet(QStringLiteral(R"(
-QMainWindow, QDialog { background: #232323; }
-QMenuBar, QMenu, QToolBar { background: #292929; border-color: #474747; }
-QMenuBar::item:selected, QMenu::item:selected { background: #42a274; color: white; }
-QDockWidget { titlebar-close-icon: none; titlebar-normal-icon: none; border: 1px solid #474747; }
-QDockWidget::title { background: #2b2b2b; padding: 5px 7px; }
-QTabWidget::pane { border: 1px solid #474747; }
-QTabBar::tab { background: #2b2b2b; border: 1px solid #474747; padding: 4px 9px; }
-QTabBar::tab:selected { background: #3a3a3a; border-top: 2px solid #42a274; }
-QPushButton, QToolButton { background: #333333; border: 1px solid #505050; padding: 4px 8px; }
-QPushButton:hover, QToolButton:hover { background: #404040; border-color: #686868; }
-QPushButton:pressed, QToolButton:pressed { background: #1f1f1f; }
-QLineEdit, QPlainTextEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {
-    background: #1b1b1b; border: 1px solid #505050; padding: 3px 5px;
-}
-QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus,
-QSpinBox:focus, QDoubleSpinBox:focus { border-color: #42a274; }
-QHeaderView::section { background: #303030; border: 0; border-right: 1px solid #474747; padding: 4px; }
-QTreeWidget, QTableWidget, QPlainTextEdit { background: #1b1b1b; alternate-background-color: #2b2b2b; }
-QTreeWidget::item:selected, QTableWidget::item:selected { background: #42a274; color: white; }
-QScrollBar:vertical { background: #242424; border: 0; width: 7px; margin: 0; }
-QScrollBar:horizontal { background: #242424; border: 0; height: 7px; margin: 0; }
-QScrollBar::handle:vertical { background: #555555; min-height: 24px; border-radius: 3px; }
-QScrollBar::handle:horizontal { background: #555555; min-width: 24px; border-radius: 3px; }
-QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { background: #686868; }
-QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
-QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
-QToolTip { color: #f0f0f0; background: #323232; border: 1px solid #606060; }
-QStatusBar { border-top: 1px solid #474747; }
-QMainWindow::separator, QDockWidget::separator { background: #181818; width: 3px; height: 3px; }
-QMainWindow::separator:hover { background: #42a274; }
-
-QToolBar#FluxEncoderWorkspaceToolbar { background: #292929; border: 0; border-bottom: 1px solid #474747; padding: 0; spacing: 2px; }
-QComboBox#FluxEncoderWorkspaceSelector { min-height: 22px; max-height: 22px; background: #292929; border: 0; padding-left: 8px; }
-QToolButton#FluxEncoderWorkspaceMenuButton { min-height: 22px; max-height: 22px; min-width: 24px; border: 0; background: transparent; padding: 0; }
-QToolButton#FluxEncoderWorkspaceMenuButton:hover { background: #404040; }
-QWidget#FluxEncoderDockTitleBar { background: #2b2b2b; border-bottom: 1px solid #474747; }
-QLabel#FluxEncoderDockTitle { color: #d6d6d6; font-weight: 600; }
-QToolButton#FluxEncoderDockMenuButton { min-width: 20px; max-width: 20px; min-height: 20px; max-height: 20px; border: 0; background: transparent; padding: 0; }
-QToolButton#FluxEncoderDockMenuButton:hover { background: #404040; }
-QLabel#PanelTitle { background: #2b2b2b; border-bottom: 1px solid #474747; color: #d6d6d6; }
-QLabel#EncodingPreview, QLabel#ExportPreview { background: #181818; border: 1px solid #474747; color: #8a8a8a; }
-QSplitter::handle { background: #181818; width: 4px; height: 4px; }
-QLabel#ExportOutputLink { color: #42a274; text-decoration: underline; }
-QLabel#ExportSummary { background: #1b1b1b; border: 1px solid #474747; padding: 8px; color: #d6d6d6; }
-QLabel#EstimatedFileSize { font-weight: 600; padding: 6px; }
-QLabel#ExportSettingsHint { color: #8a8a8a; }
-QDialog#FluxEncoderExportSettings { background: #232323; }
-QDialog#FluxEncoderExportSettings QSplitter::handle { background: #181818; width: 3px; }
-QWidget#ExportPreviewWorkspace { background: #1b1b1b; }
-QWidget#ExportPreviewToolbar, QWidget#ExportSettingsHeader, QWidget#ExportSettingsFooter { background: #292929; }
-QWidget#ExportPreviewToolbar { border-bottom: 1px solid #474747; }
-QWidget#ExportTimelinePanel { background: #1b1b1b; border-top: 1px solid #474747; }
-QWidget#ExportSettingsInspector { background: #292929; border-left: 1px solid #474747; }
-QScrollArea#ExportSettingsHeaderScroll { background: #292929; border: 0; }
-QLabel#ExportInspectorTitle { font-weight: 700; color: #f0f0f0; padding: 2px 0 5px 0; }
-QLabel#ExportCurrentTimecode { color: #42a274; font-weight: 700; }
-QLabel#ExportDurationTimecode { color: #d6d6d6; }
-QDialog#FluxEncoderExportSettings QTabWidget::pane { border: 0; border-top: 1px solid #474747; }
-QDialog#FluxEncoderExportSettings QTabBar::tab { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 7px 9px; }
-QDialog#FluxEncoderExportSettings QTabBar::tab:selected { color: white; border-bottom-color: #42a274; background: #333333; }
-QDialog#FluxEncoderExportSettings QTabBar::tab:hover { background: #404040; }
-QDialog#FluxEncoderExportSettings QScrollArea, QDialog#FluxEncoderExportSettings QScrollArea > QWidget > QWidget { background: transparent; }
-QDialog#FluxEncoderExportSettings QComboBox, QDialog#FluxEncoderExportSettings QLineEdit,
-QDialog#FluxEncoderExportSettings QSpinBox, QDialog#FluxEncoderExportSettings QDoubleSpinBox { min-height: 22px; background: #1b1b1b; border-color: #505050; }
-QDialog#FluxEncoderExportSettings QPushButton, QDialog#FluxEncoderExportSettings QToolButton { min-height: 22px; }
-QDialog#FluxEncoderExportSettings QDialogButtonBox QPushButton { min-width: 62px; }
-QDialog#FluxEncoderExportSettings QDialogButtonBox QPushButton:default { background: #42a274; border-color: #65bd92; color: white; }
-QWidget#FluxEncoderResolutionControl { background: transparent; }
-QWidget#FluxEncoderResolutionControl QSpinBox { min-width: 120px; }
-QPushButton#FluxEncoderMatchSourceButton { min-width: 110px; font-weight: 600; }
-QToolButton#FluxEncoderDimensionLink { min-width: 28px; max-width: 28px; border: 0; background: transparent; font-size: 17px; }
-QToolButton#FluxEncoderDimensionLink:checked { color: #42a274; }
-QDialog#MetadataExportDialog { background: #292929; }
-QDialog#MetadataExportDialog QGroupBox { border: 1px solid #505050; border-radius: 2px; margin-top: 12px; padding: 12px 10px 10px 10px; font-weight: 600; }
-QDialog#MetadataExportDialog QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; color: #f0f0f0; }
-QDialog#MetadataExportDialog QTreeWidget { background: #1b1b1b; border: 1px solid #505050; }
-QDialog#MetadataExportDialog QTreeWidget::item { min-height: 25px; border-bottom: 1px solid #3d3d3d; }
-QDialog#MetadataExportDialog QTreeWidget::item:selected { background: #42a274; color: white; }
-)"));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    // Keeps native window frames and system dialogs in step with the theme.
+    QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+#endif
+    app.setPalette(fluxEncoderPalette());
+    app.setStyleSheet(fluxEncoderStylesheet());
 }
 
 } // namespace flux::ui

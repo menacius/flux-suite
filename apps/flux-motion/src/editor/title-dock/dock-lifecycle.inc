@@ -84,6 +84,8 @@ TitleDock::TitleDock(QWidget *parent)
                 [external_table_guard, update]() {
                     if (!external_table_guard)
                         return;
+                    /* Coalesced: the refresh timer reads linked variables. */
+                    external_table_guard->linked_variables_dirty_ = true;
                     bool selected_changed = false;
                     bool preview_changed = false;
                     for (const auto &title : TitleDataStore::instance().titles()) {
@@ -154,6 +156,7 @@ TitleDock::TitleDock(QWidget *parent)
             }
         }
         update_live_cue_timer_label();
+        process_variable_changes();
         if (isPreviewReady())
             sync_live_cue_preview_output_route();
         uint64_t revision = TitleDataStore::instance().revision();
@@ -988,8 +991,8 @@ void TitleDock::build_ui()
     const int build_label_spacing = obs_layout_spacing(container_);
     build_label->setContentsMargins(build_label_spacing, 0,
                                     build_label_spacing, 0);
-    build_label->setToolTip(QStringLiteral("Current Flux Motion version"));
-    build_label->setAccessibleName(QStringLiteral("Flux Motion current version"));
+    build_label->setToolTip(fxm_tr("OBSTitles.CurrentFluxMotionVersionTooltip"));
+    build_label->setAccessibleName(fxm_tr("OBSTitles.FluxMotionCurrentVersion"));
     QFont build_font = build_label->font();
     build_font.setPointSize(std::max(1, build_font.pointSize() - 1));
     build_label->setFont(build_font);
@@ -1105,6 +1108,8 @@ void TitleDock::build_ui()
         menu.addAction(obs_icon("rename.svg"), fxm_tr("OBSTitles.EditDetails"), this, &TitleDock::on_rename);
         menu.addAction(obs_icon("export.svg"), fxm_tr("OBSTitles.Export"), this, &TitleDock::on_export);
         menu.addAction(obs_icon("export.svg"), fxm_tr("OBSTitles.ExportMogrt"), this, &TitleDock::on_export_mogrt);
+        menu.addAction(obs_icon("image.svg"), fxm_tr("OBSTitles.ExportImage"), this, &TitleDock::on_export_image);
+        menu.addAction(obs_icon("video.svg"), fxm_tr("OBSTitles.ExportKdenlive"), this, &TitleDock::on_export_kdenlive);
         menu.addSeparator();
         menu.addAction(obs_icon("delete.svg"), fxm_tr("OBSTitles.Delete"), this, &TitleDock::on_delete);
         menu.exec(list_->viewport()->mapToGlobal(pos));
@@ -1214,11 +1219,11 @@ void TitleDock::build_ui()
                                  this, &TitleDock::on_export_live_text_data);
     data_sources_menu->addSeparator();
     data_sources_menu->addAction(obs_icon("import.svg"),
-                                 QStringLiteral("Populate from external table…"),
+                                 fxm_tr("OBSTitles.PopulateFromExternalTable"),
                                  this, &TitleDock::on_map_external_table);
     data_sources_menu->addSeparator();
     data_sources_menu->addAction(obs_icon("edit.svg"),
-                                 QStringLiteral("Variables…"),
+                                 fxm_tr("OBSTitles.Variables2"),
                                  this, &TitleDock::on_edit_variables);
     btn_data_sources_->setMenu(data_sources_menu);
     btn_data_sources_->setPopupMode(QToolButton::InstantPopup);
@@ -1303,7 +1308,7 @@ void TitleDock::build_ui()
     btn_live_cue_cancel_preview_ = new QPushButton(
         fxm_tr("OBSTitles.CancelPreview"), live_cue_preview_panel_);
     btn_live_cue_take_ = new QPushButton(
-        fxm_tr("OBSTitles.TakePreviewToProgram"), live_cue_preview_panel_);
+        fxm_tr("OBSTitles.CueToProgramHotkey"), live_cue_preview_panel_);
     btn_live_cue_take_->setDefault(true);
     for (QPushButton *button : {btn_live_cue_cancel_preview_, btn_live_cue_take_}) {
         button->setMinimumWidth(40);

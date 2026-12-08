@@ -1809,7 +1809,7 @@ void TitleEditor::open_asset_overrides_dialog(
     loop_count->setRange(1, 1000000);
     loop_count->setSuffix(fxm_tr("OBSTitles.AssetLoopTimesSuffix"));
     loop_count->setValue(std::max(1, asset_layer->asset_loop_count));
-    form->addRow(fxm_tr("OBSTitles.AssetLoopCount"), loop_count);
+    form->addRow(fxm_tr("OBSTitles.Loop"), loop_count);
 
     auto *loop = new FxmSwitch(fxm_tr("OBSTitles.AssetLoop"), &dialog);
     loop->setChecked(asset_layer->asset_loop);

@@ -40,6 +40,7 @@
 #include <QFormLayout>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QPushButton>
 #include <QLineEdit>
 #include <QTextEdit>
@@ -149,9 +150,9 @@ void apply_standalone_new_title_settings(
 
 } // namespace fxm::editor
 
-/* Render the same version-aware artwork used by About for startup surfaces. */
-QPixmap fxm_about_graphic_pixmap(const QSize &logical_size,
-                                 qreal device_pixel_ratio = 1.0);
+/* Product identity shared by the About dialog and the startup splash. */
+namespace flux::brand { struct CardSpec; }
+flux::brand::CardSpec fxm_brand_card_spec();
 
 /* ══════════════════════════════════════════════════════════════════
  *  TitleEditor  – main editor window
@@ -300,7 +301,7 @@ private:
     void duplicate_selected_layers();
     void group_selected_layers();
     void ungroup_selected_layers();
-    /* Development Version 435: responsive layout (responsive-layout.inc). */
+    /* Responsive layout (responsive-layout.inc). */
     void insert_table_layer(int rows, int columns);
     /* An invalid frame inserts a content-sized table at the canvas centre; an
      * empty one centres it on the frame's position. */
@@ -310,6 +311,11 @@ private:
                                       const QPointF &canvas_pt, bool has_size);
     void create_layout_stack_from_selection(LayoutDirection direction);
     void handle_layout_structure_action(const QString &action, const std::string &layer_id);
+    /* Text on Path: Add to path switches the canvas, Layers and Timeline to a
+     * pick mode where selecting a Path layer binds the text layer to it. */
+    void begin_text_path_pick(const std::string &text_layer_id);
+    void end_text_path_pick();
+    bool handle_text_path_pick_selection(const std::vector<std::string> &layer_ids);
     void reconcile_new_table_children(bool reset);
     std::shared_ptr<Layer> make_table_text_cell(const Layer &table, const std::string &text,
                                                 int row, int column);
@@ -423,6 +429,8 @@ private:
     std::shared_ptr<Title> title_;
     std::string            editing_title_id_;
     std::string            sel_layer_id_;
+    std::string            text_path_pick_layer_id_;
+    bool                   text_path_pick_restoring_ = false;
     std::vector<std::string> synchronized_layer_selection_;
     bool                   synchronizing_layer_selection_ = false;
     std::string            active_text_edit_layer_id_;
@@ -458,6 +466,20 @@ private:
     QElapsedTimer          playback_inspector_ui_clock_;
     QElapsedTimer          playback_diagnostics_clock_;
     QElapsedTimer          playback_pointer_ui_clock_;
+    /* Transport-time coalescing of passive canvas/timeline pointer moves:
+     * at most one delivery per project frame, with a trailing delivery so the
+     * final pointer position is never lost. */
+    QElapsedTimer          playback_pointer_view_clock_;
+    QTimer                *playback_pointer_trailing_timer_ = nullptr;
+    QPointer<QWidget>      playback_pointer_trailing_target_;
+    QPointF                playback_pointer_trailing_global_;
+    Qt::KeyboardModifiers  playback_pointer_trailing_modifiers_;
+    const QEvent          *playback_pointer_passed_event_ = nullptr;
+    quint64                playback_pointer_passed_timestamp_ = 0;
+    QPointF                playback_pointer_passed_global_;
+    bool                   delivering_coalesced_pointer_ = false;
+    void deliver_trailing_playback_pointer();
+    bool playback_pointer_event_already_passed(const QEvent *event) const;
     double                 playback_timer_frame_duration_ms_ = 0.0;
     /* Absolute tick deadlines (start + n frames) so dispatch latency of one
      * tick is not added to every following one. */

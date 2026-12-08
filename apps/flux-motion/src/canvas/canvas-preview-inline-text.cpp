@@ -1,4 +1,5 @@
 #include "title-editor-internal.h"
+#include "title-localization.h"
 #include "title-logger.h"
 
 #include <algorithm>
@@ -46,7 +47,7 @@ static QString scale_rich_text_font_sizes(const QString &html, double scale)
         return html;
 
     QString scaled = html;
-    QRegularExpression re(
+    static const QRegularExpression re(
         QStringLiteral("((?:font-size|margin-left|margin-right|margin-top|margin-bottom|text-indent)\\s*:\\s*)(-?[0-9]+(?:\\.[0-9]+)?)(px|pt)"),
         QRegularExpression::CaseInsensitiveOption);
     qsizetype offset = 0;
@@ -170,9 +171,10 @@ void CanvasPreview::configure_inline_text_editor(const Layer &layer)
     doc->setDocumentMargin(0.0);
     doc->setDefaultFont(font);
 
+    const bool on_text_path = !layer.text_path_layer_id.empty();
     QTextOption option = doc->defaultTextOption();
     option.setUseDesignMetrics(true);
-    option.setWrapMode(layer.text_overflow_mode == 0
+    option.setWrapMode(layer.text_overflow_mode == 0 && !on_text_path
                            ? (layer.paragraph_hyphenate ? QTextOption::WrapAnywhere
                                                          : QTextOption::WrapAtWordBoundaryOrAnywhere)
                            : QTextOption::NoWrap);
@@ -186,11 +188,11 @@ void CanvasPreview::configure_inline_text_editor(const Layer &layer)
     const QRectF local = layer_local_rect(layer);
     const QRectF text_rect = text_rect_for_style(local, layer);
     const int wrap_width_px = std::max(1, (int)std::ceil(text_rect.width() * visual_scale));
-    doc->setTextWidth(layer.text_overflow_mode == 2 ? -1.0 : (qreal)wrap_width_px);
-    doc->setPageSize(layer.text_overflow_mode == 2
+    doc->setTextWidth(layer.text_overflow_mode == 2 || on_text_path ? -1.0 : (qreal)wrap_width_px);
+    doc->setPageSize(layer.text_overflow_mode == 2 || on_text_path
                          ? QSizeF(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX)
                          : QSizeF(wrap_width_px, QWIDGETSIZE_MAX));
-    inline_text_editor_->setLineWrapMode(layer.text_overflow_mode == 0 ? QTextEdit::FixedPixelWidth : QTextEdit::NoWrap);
+    inline_text_editor_->setLineWrapMode(layer.text_overflow_mode == 0 && !on_text_path ? QTextEdit::FixedPixelWidth : QTextEdit::NoWrap);
     inline_text_editor_->setLineWrapColumnOrWidth(wrap_width_px);
     inline_text_editor_->setWordWrapMode(option.wrapMode());
 
@@ -682,6 +684,31 @@ std::vector<QPolygonF> CanvasPreview::inline_text_selection_view_polygons() cons
                       layer->rich_text.selection.head)
         return polygons;
 
+    {
+        fxm::text_path::Flow flow;
+        ImmutableTextLayout path_layout;
+        if (inline_text_path_flow(*layer, flow, path_layout)) {
+            const size_t path_start = std::min(layer->rich_text.selection.anchor,
+                                               layer->rich_text.selection.head);
+            const size_t path_end = std::max(layer->rich_text.selection.anchor,
+                                             layer->rich_text.selection.head);
+            for (const TextLayoutRect &geometry :
+                 text_layout_selection_rects(*path_layout, path_start, path_end)) {
+                const TextLayoutLine &line = path_layout->lines[std::min<size_t>(
+                    geometry.line_index, path_layout->lines.size() - 1)];
+                const QPolygonF band = fxm::text_path::band_polygon(
+                    flow, *layer, *path_layout, geometry.line_index, geometry.x,
+                    geometry.x + geometry.width, line.ascent, line.descent);
+                QPolygonF polygon;
+                for (const QPointF &point : band)
+                    polygon << canvas_to_view(layer_to_canvas(*layer, point));
+                if (polygon.size() >= 3)
+                    polygons.push_back(std::move(polygon));
+            }
+            return polygons;
+        }
+    }
+
     const QRectF text_rect = text_rect_for_style(layer_local_rect(*layer), *layer);
     const double local_time = std::max(0.0, playhead_ - layer->in_time);
     const ImmutableTextLayout layout = editor_text_layout_for_metrics(
@@ -711,6 +738,45 @@ std::vector<QPolygonF> CanvasPreview::inline_text_selection_view_polygons() cons
     return polygons;
 }
 
+bool CanvasPreview::inline_text_path_flow(const Layer &layer,
+                                          fxm::text_path::Flow &flow,
+                                          ImmutableTextLayout &layout) const
+{
+    if (!title_ || layer.text_path_layer_id.empty())
+        return false;
+    const auto path_layer = title_->find_layer(layer.text_path_layer_id);
+    if (!path_layer || path_layer->type != LayerType::Shape ||
+        path_layer->shape_type != ShapeType::Path ||
+        path_layer->path_points.size() < 2)
+        return false;
+
+    /* Path geometry mapped from the path layer's space into this layer's. */
+    const QRectF path_rect = layer_local_rect(*path_layer);
+    QPainterPath path = fxm::layer_shape_path(
+        *path_layer, QRectF(0.0, 0.0, path_rect.width(), path_rect.height()));
+    path.translate(path_rect.topLeft());
+    QPainterPath mapped;
+    for (const QPolygonF &polygon : path.toSubpathPolygons()) {
+        for (int i = 0; i < polygon.size(); ++i) {
+            const QPointF point = canvas_to_layer(
+                layer, layer_to_canvas(*path_layer, polygon[i]));
+            if (i == 0)
+                mapped.moveTo(point);
+            else
+                mapped.lineTo(point);
+        }
+        if (polygon.isClosed())
+            mapped.closeSubpath();
+    }
+
+    const double local_time = std::max(0.0, playhead_ - layer.in_time);
+    layout = editor_text_layout_for_metrics(layer, local_time, 0.0, 1, 0.0);
+    if (!layout || !layout->valid)
+        return false;
+    flow = fxm::text_path::build_flow(layer, mapped, *layout);
+    return flow.valid;
+}
+
 bool CanvasPreview::inline_text_caret_view_polygon(QPolygonF &polygon) const
 {
     polygon.clear();
@@ -721,6 +787,27 @@ bool CanvasPreview::inline_text_caret_view_polygon(QPolygonF &polygon) const
     if (!layer || layer->rich_text.selection.anchor !=
                       layer->rich_text.selection.head)
         return false;
+
+    {
+        fxm::text_path::Flow flow;
+        ImmutableTextLayout path_layout;
+        if (inline_text_path_flow(*layer, flow, path_layout)) {
+            TextLayoutRect caret;
+            const float caret_width = static_cast<float>(
+                std::max(0.75, 1.5 / std::max(0.01, view_scale())));
+            if (!text_layout_caret_rect(*path_layout, layer->rich_text.selection.head,
+                                        caret_width, caret))
+                return false;
+            const TextLayoutLine &line = path_layout->lines[std::min<size_t>(
+                caret.line_index, path_layout->lines.size() - 1)];
+            const QPolygonF band = fxm::text_path::band_polygon(
+                flow, *layer, *path_layout, caret.line_index, caret.x, caret.x,
+                line.ascent, line.descent, caret_width * 0.5);
+            for (const QPointF &point : band)
+                polygon << canvas_to_view(layer_to_canvas(*layer, point));
+            return polygon.size() >= 3;
+        }
+    }
 
     const QRectF text_rect = text_rect_for_style(layer_local_rect(*layer), *layer);
     const double local_time = std::max(0.0, playhead_ - layer->in_time);
@@ -832,6 +919,18 @@ bool CanvasPreview::inline_text_view_point_hits_document(
     const auto layer = title_->find_layer(inline_text_layer_id_);
     if (!layer)
         return false;
+    {
+        fxm::text_path::Flow flow;
+        ImmutableTextLayout path_layout;
+        if (inline_text_path_flow(*layer, flow, path_layout)) {
+            double distance = 0.0;
+            fxm::text_path::closest_distance(
+                flow.line, canvas_to_layer(*layer, view_to_canvas(view_point)),
+                &distance);
+            const double reach = std::max(12.0, static_cast<double>(layer->font_size));
+            return distance <= reach;
+        }
+    }
     const QRectF document_rect = inline_text_document_local_rect(*layer);
     return document_rect.contains(
         canvas_to_layer(*layer, view_to_canvas(view_point)));
@@ -857,9 +956,23 @@ bool CanvasPreview::set_inline_text_cursor_from_view(
     const QPointF layer_point =
         canvas_to_layer(*layer, view_to_canvas(view_point));
     const double visual_scale = inline_text_visual_scale(*layer);
-    const QPointF document_point(
+    QPointF document_point(
         (layer_point.x() - document_rect.left()) * visual_scale,
         (layer_point.y() - document_rect.top()) * visual_scale);
+    {
+        fxm::text_path::Flow flow;
+        ImmutableTextLayout path_layout;
+        if (inline_text_path_flow(*layer, flow, path_layout)) {
+            /* Project the click onto the path, then hit-test the straight
+             * single-line document at the matching position. */
+            const double arc = fxm::text_path::closest_distance(flow.line, layer_point);
+            const double x = fxm::text_path::x_for_distance(flow, arc);
+            const double line_middle = path_layout->lines.empty()
+                ? 0.0
+                : path_layout->lines.front().y + path_layout->lines.front().height * 0.5;
+            document_point = QPointF(x * visual_scale, line_middle * visual_scale);
+        }
+    }
     int position = layout->hitTest(document_point, Qt::FuzzyHit);
     if (position < 0)
         return false;

@@ -1,3 +1,71 @@
+# 2027 - v.0.8.50-alpha — Development Version 535
+
+- The built-in 3D object styles now use physically based materials: plastics,
+  rubber, clay and stone keep a standard 4% reflectance and differ only in
+  roughness, and Gold, Silver, Copper, Chrome and Gold Coin are fully metallic
+  with measured metal colours. Library thumbnails light them with a key light
+  from the upper left and a neutral environment, brighter for metals. Metals need an environment or ambient light in the title to
+  show their colour.
+- Underline, strikethrough and manual kerning now show in the Editor preview the
+  same way they render in OBS. The Editor and the OBS source share one copy of
+  the text, gradient, background, shadow and size code.
+- Cue hotkeys use the same code path as cueing from the dock.
+- Every label, tooltip, menu and message in the Editor and the dock is now in
+  the language file, including the layout, text animator, auto-styling and data
+  windows. Labels use Title Case and "…" consistently. File-type filters keep
+  lowercase extensions so files show on Linux too.
+- The interface colours come from one shared set of theme tokens. Corner radii
+  and font sizes follow one scale, the welcome screen matches the installer, and
+  export and progress dialogs use standard button boxes (Enter and Esc work, and
+  button order follows the platform).
+- Removed 19 unused icons.
+- Faster regular-expression handling: constant patterns are compiled once.
+
+# 2026 - v.0.8.45-alpha — Development Version 500
+
+- Fixed the freeze with large external data sources (tens of thousands of
+  values, such as a multi-megabyte JSON list). A refresh is now one
+  notification, and windows no longer copy or list the whole source.
+- Field lists show up to 500 values and previews up to 200 rows. The new
+  **Find a field** box in the Data window reaches any other value, and a field
+  path can still be typed in the other pickers.
+- A table creates at most 500 cue rows. Use its start row, or a variable linked
+  to a table row, for the rest.
+
+# 2026 - v.0.8.45-alpha — Development Version 499
+
+- New **Data** window in the dock: drop a CSV, JSON or text file or paste a web
+  or WebSocket address, preview the data, and link fields to layers by dragging
+  or choosing them, with one-click format presets. All previous options remain
+  under **Advanced**.
+- Variables can read their value from a data source, either a field or a table
+  column whose row another variable chooses. The authored value is the fallback.
+- When a variable changes while its title is on air, it can wait for the next
+  cue, uncue and cue again automatically, or change immediately. The behaviour is
+  set globally and can be overridden per variable.
+
+# 2026 - v.0.8.45-alpha — Development Version 498
+
+- External data sources are now shared by every title of a scene collection.
+  Existing titles are migrated on first load; identical sources are merged and
+  the previous title store is kept as `.pre-shared-sources.bak`.
+- API tokens and request headers are no longer written into titles, projects or
+  exported files. They are stored per user on this computer and must be entered
+  again after moving a title to another one.
+- Exported titles and projects carry only the sources they use.
+- Removing a source that other titles use asks for confirmation.
+
+# 2026 - v.0.8.45-alpha — Development Version 497
+
+- External data file sources that refresh continuously now follow file changes
+  without a polling interval.
+- CSV files separated by semicolons, tabs or pipes are detected automatically;
+  byte order marks, UTF-16 and system code page files are read correctly, and
+  decimal commas convert to numeric fields in semicolon files.
+- Unchanged files, HTTP responses (including ETag revalidation) and WebSocket
+  messages are no longer reparsed, and unchanged sources are no longer
+  reconnected when titles are saved.
+
 # 2026 - v.0.8.45-alpha — Development Version 480
 
 - Added extrusion direction, a separate Bevel switch, five bevel profiles and

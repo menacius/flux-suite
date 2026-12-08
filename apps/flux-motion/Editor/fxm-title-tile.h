@@ -180,9 +180,9 @@ inline void paint_scene_windows_badge(QPainter &painter, const QRect &frame, int
 inline QString title_tile_type_label(const Title &title)
 {
     switch (title_display_graphic_type(title)) {
-    case TitleGraphicType::Graphic: return QStringLiteral("Graphic");
-    case TitleGraphicType::Mask: return QStringLiteral("Mask");
-    case TitleGraphicType::Stinger: return QStringLiteral("Stinger");
+    case TitleGraphicType::Graphic: return fxm_tr("OBSTitles.GraphicTypeGraphic");
+    case TitleGraphicType::Mask: return fxm_tr("OBSTitles.GraphicTypeMask");
+    case TitleGraphicType::Stinger: return fxm_tr("OBSTitles.GraphicTypeStinger");
     default: return QStringLiteral("Title");
     }
 }

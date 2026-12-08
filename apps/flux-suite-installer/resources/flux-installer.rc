@@ -1,10 +1,11 @@
 #include <windows.h>
+#include "flux-rc-version.h"
 
 IDI_ICON1 ICON "icons\\flux-suite.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,8,21,0
- PRODUCTVERSION 0,8,21,0
+ FILEVERSION FLUX_RC_VERSION_NUMBER
+ PRODUCTVERSION FLUX_RC_VERSION_NUMBER
  FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
  FILEFLAGS VS_FF_DEBUG
@@ -21,11 +22,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Flux Motion"
             VALUE "FileDescription", "Flux Suite Installer, Downloader and Updater"
-            VALUE "FileVersion", "2026 - v0.8.21-alpha"
+            VALUE "FileVersion", FLUX_RC_VERSION_LABEL
             VALUE "InternalName", "flux-suite-installer"
             VALUE "OriginalFilename", "Flux Suite.exe"
             VALUE "ProductName", "Flux Suite"
-            VALUE "ProductVersion", "2026 - v0.8.21-alpha"
+            VALUE "ProductVersion", FLUX_RC_VERSION_LABEL
         END
     END
     BLOCK "VarFileInfo"

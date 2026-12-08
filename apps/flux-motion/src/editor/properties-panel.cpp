@@ -1,5 +1,7 @@
 #include "title-editor-internal.h"
+#include "fxm-static-regex.h"
 #include "fxm-color-popup.h"
+#include "fxm-corner-glyphs.h"
 #include "fxm-gradient-popup.h"
 #include "fxm-font-popup.h"
 #include <QShortcut>
@@ -163,6 +165,7 @@ protected:
 }
 
 /* Ordered implementation modules. Keep this list in source order. */
+#include "text-on-path-binding.h"
 #include "properties-panel/auto-style-preview.inc"
 #include "properties-panel/popup-state.inc"
 #include "properties-panel/construction-gradient-image-signals.inc"

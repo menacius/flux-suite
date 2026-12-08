@@ -1,3 +1,4 @@
+#include "external-data-library.h"
 #include "mogrt-exporter.h"
 
 #include "layer-transition.h"
@@ -24,6 +25,7 @@
 #include <map>
 #include <set>
 #include <vector>
+#include "fxm-static-regex.h"
 
 namespace fxm::mogrt {
 namespace {
@@ -874,8 +876,7 @@ static QString rasterize_svg(const QString &source, double box_width,
 QString safe_template_name(const QString &name)
 {
     QString safe = name.trimmed();
-    safe.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|\\x00-\\x1F]")),
-                 QStringLiteral("_"));
+    safe = fxm_safe_file_name(safe);
     while (safe.endsWith(QLatin1Char('.')))
         safe.chop(1);
     return safe.isEmpty() ? QStringLiteral("Flux Motion Template") : safe.left(100);
@@ -1113,7 +1114,7 @@ QJsonObject describe_title(const Title &title, const Options &options,
         }
         layers.append(item);
     }
-    if (!title.external_data_sources.empty())
+    if (fxm::data_library::title_uses_data_sources(title))
         warnings << QStringLiteral("Live external data is exported with the authored values.");
     warnings.removeDuplicates();
 
@@ -1148,7 +1149,7 @@ bool write_script(const Title &title, const Options &options,
     const QDir work(options.work_folder);
     /* After Effects takes the script path unquoted: keep spaces out of it. */
     QString script_name = name;
-    script_name.replace(QRegularExpression(QStringLiteral("\\s")), QStringLiteral("_"));
+    script_name.replace(FXM_STATIC_REGEX(QStringLiteral("\\s")), QStringLiteral("_"));
     result.script_path = work.filePath(script_name + QStringLiteral(".jsx"));
     result.project_path = work.filePath(name + QStringLiteral(".aep"));
     result.result_path = work.filePath(name + QStringLiteral(".result.txt"));

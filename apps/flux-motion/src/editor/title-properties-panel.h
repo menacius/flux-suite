@@ -48,6 +48,7 @@ class QPaintEvent;
 class QPainter;
 class QScrollBar;
 class FxmCollapsiblePanel;
+class FxmMediaPreview;
 /* ══════════════════════════════════════════════════════════════════
  *  TitlePropertiesPanel – global title inspector
  * ══════════════════════════════════════════════════════════════════ */
@@ -74,6 +75,7 @@ protected:
 private:
     void apply_theme_style();
     void load_values();
+    void set_environment_map(const QString &path);
     void update_stinger_validation();
     TitleCamera *current_camera();
     const TitleCamera *current_camera() const;
@@ -153,6 +155,15 @@ private:
     FxmCollapsiblePanel *light_panel_ = nullptr;
     QCheckBox      *chk_lighting_enabled_ = nullptr;
     QCheckBox      *chk_default_light_ = nullptr;
+    QCheckBox      *chk_environment_enabled_ = nullptr;
+    QWidget        *environment_box_ = nullptr;
+    FxmMediaPreview *preview_environment_ = nullptr;
+    QLineEdit      *edt_environment_path_ = nullptr;
+    QPushButton    *btn_environment_browse_ = nullptr;
+    QPushButton    *btn_environment_clear_ = nullptr;
+    QDoubleSpinBox *spn_environment_rotation_ = nullptr;
+    QPushButton    *btn_environment_color_ = nullptr;
+    QDoubleSpinBox *spn_environment_intensity_ = nullptr;
     QDoubleSpinBox *spn_environment_exposure_ = nullptr;
     QComboBox      *cmb_light_ = nullptr;
     QPushButton    *btn_light_add_ = nullptr;

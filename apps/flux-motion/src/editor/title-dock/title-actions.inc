@@ -141,7 +141,7 @@ void TitleDock::on_export()
 
     QString safe_name = QString::fromStdString(metadata.title).trimmed();
     if (safe_name.isEmpty()) safe_name = fxm_tr("OBSTitles.TemplateFileDialogTitle");
-    safe_name.replace(QRegularExpression(QStringLiteral(R"([\\/:*?"<>|])")), QStringLiteral("_"));
+    safe_name = fxm_safe_file_name(safe_name);
 
     QString path;
     QString selected_filter;
@@ -197,6 +197,22 @@ void TitleDock::on_export_mogrt()
     fxm::mogrt::run_export_dialog(this, *title);
 }
 
+/* Outside the editor there is no playhead: start on the middle frame, where
+ * entry transitions have usually finished. */
+void TitleDock::on_export_image()
+{
+    auto title = TitleDataStore::instance().get_title_snapshot(selected_id());
+    if (!title) return;
+    fxm::image_export::run_export_dialog(this, *title, title->duration * 0.5);
+}
+
+void TitleDock::on_export_kdenlive()
+{
+    auto title = TitleDataStore::instance().get_title_snapshot(selected_id());
+    if (!title) return;
+    fxm::kdenlive::run_export_dialog(this, *title, title->duration * 0.5);
+}
+
 static QString project_import_graphic_type_name(TitleGraphicType type)
 {
     switch (type) {
@@ -208,7 +224,7 @@ static QString project_import_graphic_type_name(TitleGraphicType type)
         return fxm_tr("OBSTitles.GraphicTypeStinger");
     case TitleGraphicType::Title:
     default:
-        return fxm_tr("OBSTitles.GraphicTypeTitle");
+        return fxm_tr("OBSTitles.Title");
     }
 }
 
@@ -267,9 +283,9 @@ static bool select_project_titles_for_import(
 
     auto *selection_actions = new QHBoxLayout();
     auto *select_all = new QPushButton(
-        fxm_tr("OBSTitles.ImportProjectSelectAll"), &dialog);
+        fxm_tr("OBSTitles.SelectAll"), &dialog);
     auto *select_none = new QPushButton(
-        fxm_tr("OBSTitles.ImportProjectSelectNone"), &dialog);
+        fxm_tr("OBSTitles.SelectNone"), &dialog);
     selection_actions->addWidget(select_all);
     selection_actions->addWidget(select_none);
     selection_actions->addStretch();
@@ -505,7 +521,7 @@ void TitleDock::on_edit()
         QMessageBox::warning(
             this, fxm_tr("OBSTitles.EditorWindowTitle"),
             error.empty()
-                ? QStringLiteral("Flux Motion is unavailable.")
+                ? fxm_tr("OBSTitles.FluxMotionIsUnavailable")
                 : QString::fromStdString(error));
         return;
     }

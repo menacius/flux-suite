@@ -158,8 +158,8 @@
     if (is_image) {
         if (auto *panel = fxm_panel_for_content(image_box_)) {
             panel->setTitle(layer_->type == LayerType::Video
-                ? QStringLiteral("Video Source")
-                : QStringLiteral("Image Source"));
+                ? fxm_tr("OBSTitles.VideoSource")
+                : fxm_tr("OBSTitles.ImageSource"));
         }
         /* Box size now lives inside Image Source/Video Source, so there is no
          * separate collapsible panel title to update here. */
@@ -167,20 +167,20 @@
             const bool video_labels = layer_->type == LayerType::Video;
             if (auto *label = qobject_cast<QLabel *>(image_form->labelForField(cmb_image_box_mode_)))
                 label->setText(video_labels
-                    ? QStringLiteral("Video Box Mode")
+                    ? fxm_tr("OBSTitles.VideoBoxMode")
                     : fxm_tr("OBSTitles.ImageBoxMode"));
             if (auto *label = qobject_cast<QLabel *>(image_form->labelForField(btn_image_anchor_grid_)))
                 label->setText(video_labels
-                    ? QStringLiteral("Video Anchor")
+                    ? fxm_tr("OBSTitles.VideoAnchor")
                     : fxm_tr("OBSTitles.ImageBoxAnchor"));
             if (auto *label = qobject_cast<QLabel *>(image_form->labelForField(cmb_image_scale_filter_)))
                 label->setText(video_labels
-                    ? QStringLiteral("Video Filtering")
+                    ? fxm_tr("OBSTitles.VideoFiltering")
                     : fxm_tr("OBSTitles.Filtering"));
         }
         if (btn_pick_image_)
             btn_pick_image_->setText(layer_->type == LayerType::Video
-                ? QStringLiteral("Replace Video")
+                ? fxm_tr("OBSTitles.ReplaceVideo")
                 : fxm_tr("OBSTitles.Browse"));
     }
     if (shadow_box_) shadow_box_->setVisible(false);
@@ -221,7 +221,7 @@
     if (cmb_layer_camera_) {
         QSignalBlocker blocker(cmb_layer_camera_);
         cmb_layer_camera_->clear();
-        cmb_layer_camera_->addItem(QStringLiteral("Active Camera"), QString());
+        cmb_layer_camera_->addItem(fxm_tr("OBSTitles.ActiveCamera"), QString());
         if (title_) {
             for (const TitleCamera &camera : title_->cameras) {
                 if (!camera.asset_space_owner_id.empty())
@@ -258,23 +258,28 @@
     if (chk_write_depth_) chk_write_depth_->setEnabled(uses_scene_depth);
     if (chk_double_sided_) chk_double_sided_->setChecked(layer_->double_sided);
     if (chk_backface_culling_) chk_backface_culling_->setChecked(layer_->backface_culling);
-    if (chk_material_accepts_lights_)
-        chk_material_accepts_lights_->setChecked(layer_->material_accepts_lights);
+    if (chk_material_shadeless_)
+        chk_material_shadeless_->setChecked(!layer_->material_accepts_lights);
     if (chk_material_casts_shadows_)
         chk_material_casts_shadows_->setChecked(layer_->material_casts_shadows);
     if (chk_material_accepts_shadows_)
         chk_material_accepts_shadows_->setChecked(layer_->material_accepts_shadows);
     if (chk_material_self_shadow_)
         chk_material_self_shadow_->setChecked(layer_->material_self_shadow);
+    if (chk_material_planar_reflector_)
+        chk_material_planar_reflector_->setChecked(
+            layer_->material_planar_reflector);
     if (spn_material_normal_strength_)
         spn_material_normal_strength_->setValue(layer_->material_normal_strength * 100.0);
     {
-        const std::array<std::pair<const char *, const std::string *>, 5> maps {{
+        const std::array<std::pair<const char *, const std::string *>, 7> maps {{
             {"Diffuse", &layer_->material_diffuse_map},
             {"Specular", &layer_->material_specular_map},
             {"Metallic", &layer_->material_metallic_map},
             {"Roughness", &layer_->material_roughness_map},
-            {"Normal", &layer_->material_normal_map}}};
+            {"Normal", &layer_->material_normal_map},
+            {"Emission", &layer_->material_emissive_map},
+            {"Emission strength", &layer_->material_emissive_strength_map}}};
         for (std::size_t i = 0; i < maps.size(); ++i) {
             QToolButton *button = btn_material_maps_[i];
             if (!button)
@@ -286,19 +291,12 @@
                 : QStringLiteral("%1 map: %2").arg(QString::fromLatin1(maps[i].first), path));
         }
     }
-    if (spn_material_ambient_)
-        spn_material_ambient_->setValue(layer_->material_ambient.evaluate(lt));
-    if (spn_material_diffuse_)
-        spn_material_diffuse_->setValue(layer_->material_diffuse.evaluate(lt));
     if (spn_material_specular_)
         spn_material_specular_->setValue(layer_->material_specular.evaluate(lt));
     if (spn_material_metallic_)
         spn_material_metallic_->setValue(layer_->material_metallic.evaluate(lt));
     if (spn_material_roughness_)
         spn_material_roughness_->setValue(layer_->material_roughness.evaluate(lt));
-    if (spn_material_reflection_)
-        spn_material_reflection_->setValue(
-            layer_->material_reflection_intensity.evaluate(lt));
     if (spn_material_emissive_intensity_)
         spn_material_emissive_intensity_->setValue(
             layer_->material_emissive_intensity.evaluate(lt));
@@ -309,6 +307,14 @@
         material_options_box_->setVisible(material_supported);
         if (auto *panel = fxm_panel_for_content(material_options_box_))
             panel->setVisible(material_supported);
+    }
+    const bool appearance_in_material = material_supported &&
+        !text_style_editor_mode_ && layer_->type != LayerType::Adjustment;
+    place_appearance(appearance_in_material);
+    if (appearance_in_material) {
+        appearance_box_->setVisible(false);
+        if (auto *panel = fxm_panel_for_content(appearance_box_))
+            panel->setVisible(false);
     }
     if (material_supported)
         refresh_material_preview();
@@ -363,22 +369,6 @@
         set_form_row_visible(spn_light_cone_angle_, spot);
         set_form_row_visible(spn_light_cone_feather_, spot);
         set_form_row_visible(row_light_target_, targeted);
-        const bool environment = light.type == TitleLightType::Environment;
-        preview_light_environment_->setImageFile(
-            QString::fromStdString(light.environment_path));
-        edt_light_environment_path_->setText(
-            QString::fromStdString(light.environment_path));
-        edt_light_environment_path_->setToolTip(
-            light.environment_path.empty()
-                ? QStringLiteral("Equirectangular panorama (.hdr, .png, .jpg ...). "
-                                 "Lights 3D layers and appears in their Reflection.")
-                : QString::fromStdString(light.environment_path));
-        btn_light_environment_clear_->setEnabled(
-            !light.environment_path.empty());
-        spn_light_environment_rotation_->setValue(
-            light.environment_rotation.evaluate(playhead_));
-        set_form_row_visible(row_light_environment_map_, environment);
-        set_form_row_visible(spn_light_environment_rotation_, environment);
         set_form_row_visible(chk_light_casts_shadows_, shadow_capable);
         set_form_row_visible(spn_light_shadow_darkness_, shadow_capable);
         set_form_row_visible(spn_light_shadow_softness_, shadow_capable);
@@ -391,18 +381,7 @@
         style_color_button(btn_material_emissive_color_,
                            evaluated_material_emissive_color(*layer_, lt));
         btn_material_emissive_color_->setText(QString());
-        btn_material_emissive_color_->setVisible(material_supported);
     }
-    if (btn_kf_material_emissive_color_)
-        btn_kf_material_emissive_color_->setVisible(material_supported);
-    if (btn_kf_material_emissive_intensity_)
-        btn_kf_material_emissive_intensity_->setVisible(material_supported);
-    if (spn_material_emissive_intensity_)
-        spn_material_emissive_intensity_->setVisible(material_supported);
-    if (appearance_emissive_color_label_)
-        appearance_emissive_color_label_->setVisible(material_supported);
-    if (appearance_emissive_intensity_label_)
-        appearance_emissive_intensity_label_->setVisible(material_supported);
 
     if (geometry_options_box_) {
         const bool extrudable_shape =
@@ -411,10 +390,12 @@
              (layer_->shape_type != ShapeType::Path || layer_->path_closed)) ||
             layer_->type == LayerType::Text ||
             layer_->type == LayerType::Clock ||
-            layer_->type == LayerType::Ticker;
-        geometry_options_box_->setVisible(extrudable_shape);
+            layer_->type == LayerType::Ticker ||
+            layer_->type == LayerType::Chart;
+        const bool geometry_visible = material_supported && extrudable_shape;
+        geometry_options_box_->setVisible(geometry_visible);
         if (auto *panel = fxm_panel_for_content(geometry_options_box_))
-            panel->setVisible(extrudable_shape);
+            panel->setVisible(geometry_visible);
     }
     if (chk_geometry_extrusion_) chk_geometry_extrusion_->setChecked(layer_->geometry_extrusion_enabled);
     if (spn_geometry_extrusion_depth_) spn_geometry_extrusion_depth_->setValue(layer_->geometry_extrusion_depth.evaluate(lt));
@@ -538,10 +519,10 @@
         btn_text_external_binding_->setChecked(binding != nullptr);
         btn_text_external_binding_->setProperty("externalDataBound", binding != nullptr);
         btn_text_external_binding_->setToolTip(binding
-            ? QStringLiteral("External data: %1 · %2")
+            ? fxm_tr("OBSTitles.ExternalData2")
                 .arg(QString::fromStdString(binding->source_id),
                      QString::fromStdString(binding->field_path))
-            : QStringLiteral("Bind text content to external data"));
+            : fxm_tr("OBSTitles.BindTextContentToExternalDataTooltip"));
     }
     if (btn_image_external_binding_) {
         const auto *binding = external_binding_for_property(*layer_, ExternalPropertyPaths::ImagePath);
@@ -549,10 +530,10 @@
         btn_image_external_binding_->setChecked(binding != nullptr);
         btn_image_external_binding_->setProperty("externalDataBound", binding != nullptr);
         btn_image_external_binding_->setToolTip(binding
-            ? QStringLiteral("External data: %1 · %2")
+            ? fxm_tr("OBSTitles.ExternalData2")
                 .arg(QString::fromStdString(binding->source_id),
                      QString::fromStdString(binding->field_path))
-            : QStringLiteral("Bind image path to external data"));
+            : fxm_tr("OBSTitles.BindImagePathToExternalDataTooltip"));
     }
 
     const QString visual_media_path = QString::fromStdString(
@@ -705,12 +686,9 @@
     set_prop_kf_icon(btn_kf_orientation_y_, layer_->orientation_y);
     set_prop_kf_icon(btn_kf_orientation_z_, layer_->orientation_z);
     set_prop_kf_icon(btn_kf_opacity_, layer_->opacity);
-    set_prop_kf_icon(btn_kf_material_ambient_, layer_->material_ambient);
-    set_prop_kf_icon(btn_kf_material_diffuse_, layer_->material_diffuse);
     set_prop_kf_icon(btn_kf_material_specular_, layer_->material_specular);
     set_prop_kf_icon(btn_kf_material_metallic_, layer_->material_metallic);
     set_prop_kf_icon(btn_kf_material_roughness_, layer_->material_roughness);
-    set_prop_kf_icon(btn_kf_material_reflection_, layer_->material_reflection_intensity);
     set_group_kf_icon(btn_kf_material_emissive_color_,
                       {&layer_->material_emissive_color_a,
                        &layer_->material_emissive_color_r,
@@ -1043,6 +1021,7 @@
         int style_idx = cmb_text_style_->findData(layer_->text_style);
         cmb_text_style_->setCurrentIndex(style_idx >= 0 ? style_idx : 0);
     }
+    update_text_path_controls();
     int overflow_idx = cmb_text_overflow_->findData(layer_->text_overflow_mode);
     cmb_text_overflow_->setCurrentIndex(overflow_idx >= 0 ? overflow_idx : 0);
     spn_text_fit_min_scale_->setValue(layer_->text_fit_min_scale);
@@ -1395,3 +1374,53 @@ void PropertiesPanel::refresh_none_swatches()
     if (btn_appearance_stroke_color_ && paint_mode_of(true) == 0)
         fxm::ui::set_swatch_brush(btn_appearance_stroke_color_, QBrush(QColor(0, 0, 0, 0)));
 }
+
+void PropertiesPanel::set_text_path_picking(bool picking)
+{
+    text_path_picking_ = picking;
+    if (btn_text_path_add_)
+        btn_text_path_add_->setText(picking ? fxm_tr("OBSTitles.CancelEscPickAPath")
+                                            : fxm_tr("OBSTitles.AddToPath2"));
+}
+
+void PropertiesPanel::update_text_path_controls()
+{
+    if (!text_path_box_ || !layer_)
+        return;
+    const bool supported = layer_->type == LayerType::Text ||
+                           layer_->type == LayerType::Clock ||
+                           layer_->type == LayerType::Ticker;
+    const bool bound = supported && !layer_->text_path_layer_id.empty();
+    std::shared_ptr<Layer> path_layer;
+    if (bound && title_)
+        path_layer = title_->find_layer(layer_->text_path_layer_id);
+    const bool path_missing = bound && !path_layer;
+
+    const QSignalBlocker b0(spn_text_path_offset_), b1(spn_text_path_first_),
+        b2(spn_text_path_last_), b3(spn_text_path_baseline_),
+        b4(spn_text_path_spacing_), b5(cmb_text_path_effect_),
+        b6(chk_text_path_reverse_), b7(chk_text_path_below_),
+        b8(chk_text_path_loop_), b9(chk_text_path_force_);
+    spn_text_path_offset_->setValue(layer_->text_path_start_offset);
+    spn_text_path_first_->setValue(layer_->text_path_first_margin);
+    spn_text_path_last_->setValue(layer_->text_path_last_margin);
+    spn_text_path_baseline_->setValue(layer_->text_path_baseline_offset);
+    spn_text_path_spacing_->setValue(layer_->text_path_glyph_spacing);
+    const int effect_idx = cmb_text_path_effect_->findData(layer_->text_path_effect);
+    cmb_text_path_effect_->setCurrentIndex(effect_idx >= 0 ? effect_idx : 0);
+    chk_text_path_reverse_->setChecked(layer_->text_path_reverse);
+    chk_text_path_below_->setChecked(layer_->text_path_below);
+    chk_text_path_loop_->setChecked(layer_->text_path_loop);
+    chk_text_path_force_->setChecked(layer_->text_path_force_align);
+
+    lbl_text_path_name_->setVisible(bound);
+    lbl_text_path_name_->setText(path_missing
+        ? fxm_tr("OBSTitles.PathLayerNotFound")
+        : fxm_tr("OBSTitles.OnPath").arg(
+              path_layer ? QString::fromStdString(path_layer->name) : QString()));
+    btn_text_path_add_->setVisible(!bound);
+    btn_text_path_remove_->setVisible(bound);
+    text_path_settings_->setVisible(bound);
+    lbl_text_path_hint_->setVisible(bound);
+}
+

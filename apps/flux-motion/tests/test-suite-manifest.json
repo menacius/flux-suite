@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "development_version": 496,
+  "development_version": 500,
   "default_timeout_seconds": 90,
   "required_areas": [
     "editor_gui",
@@ -410,7 +410,11 @@
         "external_data_core_contract_test",
         "external_data_providers_contract_test",
         "external_data_runtime_test",
-        "external_data_logging_test"
+        "external_data_logging_test",
+        "external_data_provider_engine_test",
+        "external_data_large_source_test",
+        "external_data_library_test",
+        "external_variable_link_test"
       ]
     },
     "shutdown_lifetime": {

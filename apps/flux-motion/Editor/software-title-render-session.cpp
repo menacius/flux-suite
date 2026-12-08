@@ -337,7 +337,16 @@ std::vector<SoftwareLight> software_lights(const Title &title, double time)
         if (light.enabled && result.size() < 4)
             result.push_back(evaluated_software_light(light, time));
     }
-    if (authored_count == 0 && title.default_light_enabled) {
+    if (title.environment_enabled) {
+        /* No map sampling here: the environment is a uniform ambient fill.
+         * It is not one of the four authored light slots. */
+        const std::array<float, 3> radiance =
+            title_environment_radiance(title);
+        SoftwareLight light;
+        light.color = QVector3D(radiance[0], radiance[1], radiance[2]);
+        light.intensity = 1.0f;
+        result.push_back(light);
+    } else if (authored_count == 0 && title.default_light_enabled) {
         SoftwareLight light;
         light.type = TitleLightType::Parallel;
         light.direction = QVector3D(0.0f, 0.0f, 1.0f);
@@ -374,13 +383,8 @@ QVector3D software_lighting_factor(const Title &title, const Layer &layer,
     for (const SoftwareLight &light : lights) {
         if (light.intensity <= 0.000001f)
             continue;
-        if (light.type == TitleLightType::Ambient ||
-            light.type == TitleLightType::Environment) {
-            const float exposure = light.type == TitleLightType::Environment
-                ? static_cast<float>(std::pow(2.0, std::clamp(
-                      title.environment_exposure, -16.0, 16.0)))
-                : 1.0f;
-            ambient += light.color * light.intensity * exposure;
+        if (light.type == TitleLightType::Ambient) {
+            ambient += light.color * light.intensity;
             continue;
         }
         QVector3D direction;
@@ -523,13 +527,8 @@ SoftwareLightingSample sample_software_lighting(
     for (const SoftwareLight &light : lights) {
         if (light.intensity <= 0.000001f)
             continue;
-        if (light.type == TitleLightType::Ambient ||
-            light.type == TitleLightType::Environment) {
-            const float exposure = light.type == TitleLightType::Environment
-                ? static_cast<float>(std::pow(2.0, std::clamp(
-                      title.environment_exposure, -16.0, 16.0)))
-                : 1.0f;
-            ambient += light.color * light.intensity * exposure;
+        if (light.type == TitleLightType::Ambient) {
+            ambient += light.color * light.intensity;
             continue;
         }
         QVector3D direction;
@@ -1522,9 +1521,12 @@ SoftwareLayerRaster software_layer_raster(const Layer &layer,
     paint_software_layer_content(
         painter, layer, bounds, local_time, title_time);
     painter.end();
-    for (const ResolvedLayerEffect &effect : effects)
+    for (const ResolvedLayerEffect &effect : effects) {
+        if (effect.affect_layers_behind && backdrop_influence_disabled())
+            continue;
         apply_software_effect(raster.image, effect, bounds,
                               raster.local_bounds, title_time);
+    }
     return raster;
 }
 
@@ -1789,8 +1791,7 @@ bool software_shadow_parameters(const Title &title, const Layer &layer,
     const SoftwareLight *shadow_light = nullptr;
     for (const SoftwareLight &candidate : lights) {
         if (candidate.casts_shadows && candidate.intensity > 0.000001f &&
-            candidate.type != TitleLightType::Ambient &&
-            candidate.type != TitleLightType::Environment) {
+            candidate.type != TitleLightType::Ambient) {
             shadow_light = &candidate;
             break;
         }
@@ -1950,6 +1951,8 @@ QImage render_software_title(const Title &title, double time,
         const double resolved_time = resolved_layer_time(title, *layer, time);
         const double local_time = layer_local_time(*layer, resolved_time);
         if (layer->type == LayerType::Adjustment) {
+            if (backdrop_influence_disabled())
+                continue;
             const QRectF canvas_bounds(0.0, 0.0, image.width(), image.height());
             for (const LayerEffect &effect : layer->effects) {
                 const ResolvedLayerEffect resolved = resolve_layer_effect(
@@ -1996,7 +1999,9 @@ QImage render_software_title(const Title &title, double time,
 
         painter.save();
         painter.setOpacity(opacity);
-        painter.setCompositionMode(software_blend_mode(layer->blend_mode));
+        painter.setCompositionMode(software_blend_mode(
+            backdrop_influence_disabled() ? EffectBlendMode::Normal
+                                          : layer->blend_mode));
         painter.setWorldTransform(local_to_canvas, true);
         painter.drawImage(raster.local_bounds, raster.image);
         painter.restore();

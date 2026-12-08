@@ -1014,7 +1014,7 @@ void TitleEditor::create_docked_panel_menu(QMenuBar *menu_bar)
         set_editor_dock_visible(graphic_props_dock_, visible);
     });
 
-    act_three_d_scene_visible_ = windows_menu->addAction(QStringLiteral("3D Camera, Lights & Environment"));
+    act_three_d_scene_visible_ = windows_menu->addAction(fxm_tr("OBSTitles.DCameraLightsEnvironment"));
     act_three_d_scene_visible_->setCheckable(true);
     act_three_d_scene_visible_->setChecked(true);
     connect(act_three_d_scene_visible_, &QAction::triggered, this, [this](bool visible) {

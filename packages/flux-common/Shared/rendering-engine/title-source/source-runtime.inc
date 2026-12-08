@@ -507,6 +507,7 @@ struct TitleSourceData {
     std::shared_ptr<Title> retained_cued_title;
     uint64_t retained_cued_title_generation = 0;
     TitleProgramSnapshot program_state;
+    uint64_t seen_on_air_sequence = 0;
     std::shared_ptr<Title> program_render_title;
     std::atomic<bool> pending_program_changes {false};
     uint64_t program_title_generation = 0;
@@ -672,7 +673,30 @@ static uint64_t source_model_revision(const TitleSourceData *data)
         : store;
 }
 
-static void apply_live_text_row(const std::shared_ptr<Title> &title, int row);
+static void apply_live_text_row(const std::shared_ptr<Title> &title, int row,
+                                const std::vector<std::string> *only_variables = nullptr);
+
+/* Applies on-air variable requests to the document on program. Only the cells
+ * showing a requested variable are replaced; other pending edits stay held. */
+static bool apply_on_air_variable_requests(TitleSourceData *data)
+{
+    const auto &requests = fxm::variables::OnAirRequests::instance();
+    if (requests.sequence() == data->seen_on_air_sequence)
+        return false;
+    const auto program = data->program_state.title;
+    if (!program) {
+        data->seen_on_air_sequence = requests.sequence();
+        return false;
+    }
+    const auto names = requests.take(program->id, &data->seen_on_air_sequence);
+    if (names.empty() || data->waiting_for_cue || program->current_cue_row < 0)
+        return false;
+    apply_live_text_row(program, program->current_cue_row, &names);
+    data->program_identity_revision = std::numeric_limits<uint64_t>::max();
+    data->program_render_dirty = true;
+    data->dirty = true;
+    return true;
+}
 
 static std::string program_cue_identity(const std::shared_ptr<Title> &title,
                                         int row, const std::string &row_id)
@@ -710,6 +734,7 @@ static std::shared_ptr<Title> source_program_playback_title(
         data->program_title_generation = generation;
         data->program_identity_revision = std::numeric_limits<uint64_t>::max();
     }
+    const bool variables_applied = apply_on_air_variable_requests(data);
     const uint64_t revision = source_model_revision(data);
     const int cue_row = authored->current_cue_row;
     std::string cue_id;
@@ -753,7 +778,7 @@ static std::shared_ptr<Title> source_program_playback_title(
         data->program_state.pending_changes = data->program_authored_identity !=
             data->program_state.authored_identity;
     }
-    data->program_render_dirty |= captured || runtime_changed;
+    data->program_render_dirty |= captured || runtime_changed || variables_applied;
     data->pending_program_changes.store(data->program_state.pending_changes,
                                         std::memory_order_release);
     return data->program_state.title;
@@ -1356,6 +1381,13 @@ static bool layer_non_transform_animation_changes_during_interval(
             return true;
     }
     if (layer.type == LayerType::Chart) {
+        if (layer_has_chart_transition(layer.transitions))
+            return true;
+        if (layer.chart_animation_style != ChartAnimationStyle::None &&
+            start_local_time <
+                layer.chart_animation_delay + layer.chart_animation_duration + 0.05 &&
+            end_local_time >= layer.chart_animation_delay)
+            return true;
         for (const AnimatedProperty *property : chart_properties) {
             if (animated_property_changes_during_interval(
                     *property, start_local_time, end_local_time))
@@ -1387,12 +1419,9 @@ static bool layer_has_animation(const Layer &layer)
            layer.orientation_z.is_animated() ||
            layer.camera_assignment.is_animated() ||
            layer.opacity.is_animated() ||
-           layer.material_ambient.is_animated() ||
-           layer.material_diffuse.is_animated() ||
            layer.material_specular.is_animated() ||
            layer.material_metallic.is_animated() ||
            layer.material_roughness.is_animated() ||
-           layer.material_reflection_intensity.is_animated() ||
            layer.material_emissive_color_a.is_animated() ||
            layer.material_emissive_color_r.is_animated() ||
            layer.material_emissive_color_g.is_animated() ||
@@ -1486,12 +1515,9 @@ static bool layer_animation_keyframe_bounds(const Layer &layer, double &first_ti
     has_bounds |= include_property_bounds(layer, layer.scale, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.rotation, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.opacity, first_time, last_time);
-    has_bounds |= include_property_bounds(layer, layer.material_ambient, first_time, last_time);
-    has_bounds |= include_property_bounds(layer, layer.material_diffuse, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_specular, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_metallic, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_roughness, first_time, last_time);
-    has_bounds |= include_property_bounds(layer, layer.material_reflection_intensity, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_emissive_color_a, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_emissive_color_r, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_emissive_color_g, first_time, last_time);
@@ -1961,7 +1987,7 @@ static void replace_layer_text_preserving_rich_rules(
 
 static void apply_live_cue_layer_value(
     Title &title, const std::shared_ptr<Layer> &layer, int cue_row,
-    const std::string &value)
+    const std::string &value, const fxm::live_text::CueSlot &slot = {})
 {
     if (!layer)
         return;
@@ -1972,7 +1998,10 @@ static void apply_live_cue_layer_value(
         return;
     }
     if (layer->type == LayerType::Chart) {
-        fxm::live_text::apply_chart_cue_value(*layer, value);
+        if (slot.valid())
+            fxm::live_text::apply_chart_cue_slot(*layer, slot, value);
+        else
+            fxm::live_text::apply_chart_cue_value(*layer, value);
         return;
     }
     if (!layer->expose_text)
@@ -1982,7 +2011,8 @@ static void apply_live_cue_layer_value(
 
 static void resolve_runtime_title_layout(Title &title);
 
-static void apply_live_text_row(const std::shared_ptr<Title> &title, int row)
+static void apply_live_text_row(const std::shared_ptr<Title> &title, int row,
+                                const std::vector<std::string> *only_variables)
 {
     if (!title || row < 0 || row >= (int)title->live_text_rows.size())
         return;
@@ -1999,6 +2029,12 @@ static void apply_live_text_row(const std::shared_ptr<Title> &title, int row)
         const int value_row = target->exposed_single_value ? 0 : row;
         if (value_row < 0 || value_row >= (int)title->live_text_rows.size() ||
             col >= (int)title->live_text_rows[value_row].size())
+            continue;
+        if (only_variables &&
+            !fxm::variables::references_any(
+                effective_live_text_cue_value(*title, value_row, *target,
+                                              title->live_text_rows[value_row][col]),
+                *only_variables))
             continue;
 
         /* Cue-to-cue changes in Loop/Pause are committed by the source after
@@ -2035,12 +2071,18 @@ static void apply_live_text_row(const std::shared_ptr<Title> &title, int row)
                               ExternalDataValue::string(cue_value));
                 return stream.str();
             });
-        apply_live_cue_layer_value(*title, target, row, cue_value);
+        apply_live_cue_layer_value(*title, target, row, cue_value,
+                                   fxm::live_text::cue_slot_at(exposed, col));
         /* Title-variable token positions for position-based auto-style rules;
          * set after the text replace, which clears them. */
         if (target->type == LayerType::Text && target->expose_text)
             target->rich_text.variable_spans = std::move(variable_spans);
     }
+}
+
+void title_source_apply_cue_row(const std::shared_ptr<Title> &title, int row)
+{
+    apply_live_text_row(title, row);
 }
 
 /* ══════════════════════════════════════════════════════════════════
@@ -2123,7 +2165,7 @@ static double natural_text_height(const Layer &layer, double width,
                : 1.0;
 }
 
-/* Development Version 435: cue rows and external data replace text inside
+/* Cue rows and external data replace text inside
  * the OBS source without an editor. Re-resolve responsive layout with the
  * renderer's own text metrics so backgrounds, stacks and tables follow the
  * live content exactly as they do while authoring. */
@@ -2153,43 +2195,7 @@ static void resolve_runtime_title_layout(Title &title)
     fxm::layout::apply_title_layout(title, source_layout_measurer());
 }
 
-static double eval_box_width(const Layer &layer, double t)
-{
-    double width = layer.size.is_animated()
-        ? layer.size.evaluate(t).x
-        : static_cast<double>(layer.rect_width);
-    if (layer.text_box_width_to_text && is_text_box_auto_size_layer(layer))
-        width = std::min(natural_text_width(layer, t), std::max(1.0, (double)layer.max_text_box_width));
-    return std::max(0.0, width);
-}
-
-static double eval_box_height(const Layer &layer, double t)
-{
-    double height = layer.size.is_animated()
-        ? layer.size.evaluate(t).y
-        : static_cast<double>(layer.rect_height);
-    if (layer.text_box_height_to_text && is_text_box_auto_size_layer(layer)) {
-        const double width = eval_box_width(layer, t);
-        height = std::min(natural_text_height(layer, width, t), std::max(1.0, (double)layer.max_text_box_height));
-    }
-    return std::max(0.0, height);
-}
-
-static double eval_image_width(const Layer &layer, double t)
-{
-    const double width = layer.image_size.is_animated()
-        ? layer.image_size.evaluate(t).x
-        : static_cast<double>(layer.image_width);
-    return std::max(0.0, width);
-}
-
-static double eval_image_height(const Layer &layer, double t)
-{
-    const double height = layer.image_size.is_animated()
-        ? layer.image_size.evaluate(t).y
-        : static_cast<double>(layer.image_height);
-    return std::max(0.0, height);
-}
+#include "layer-evaluation/box-size.inc"
 
 
 static const Layer *find_layer_by_id(const Title &title, const std::string &id)

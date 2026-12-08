@@ -93,7 +93,9 @@ public:
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
-    bool hasHeightForWidth() const override { return true; }
+    /* The card fixes its own height from its width (applyHeight). Reporting
+     * height-for-width as well made the enclosing form layout count its
+     * hidden rows and left empty bands inside inspector sections. */
     int heightForWidth(int width) const override;
 
 signals:

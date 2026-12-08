@@ -468,33 +468,7 @@ std::shared_ptr<Title> CacheManager::titleWithCueApplied(const std::shared_ptr<T
     if (!cue_title)
         return nullptr;
 
-    std::vector<std::shared_ptr<Layer>> exposed;
-    for (const auto &layer : cue_title->layers) {
-        if (!layer) continue;
-        if (fxm::live_text::is_exposed_cue_layer(layer))
-            exposed.push_back(layer);
-    }
-    if (!cue_title->live_text_column_order.empty()) {
-        std::vector<std::shared_ptr<Layer>> ordered;
-        ordered.reserve(exposed.size());
-        for (const auto &layer_id : cue_title->live_text_column_order) {
-            auto it = std::find_if(exposed.begin(), exposed.end(),
-                                   [&](const std::shared_ptr<Layer> &layer) {
-                                       return layer && layer->id == layer_id;
-                                   });
-            if (it != exposed.end())
-                ordered.push_back(*it);
-        }
-        for (const auto &layer : exposed) {
-            auto it = std::find_if(ordered.begin(), ordered.end(),
-                                   [&](const std::shared_ptr<Layer> &candidate) {
-                                       return candidate && layer && candidate->id == layer->id;
-                                   });
-            if (it == ordered.end())
-                ordered.push_back(layer);
-        }
-        exposed = std::move(ordered);
-    }
+    auto exposed = fxm::live_text::exposed_text_layers(*cue_title);
 
     for (int col = 0; col < static_cast<int>(exposed.size()) &&
          col < static_cast<int>(cue_title->live_text_rows[row].size()); ++col) {
@@ -515,7 +489,8 @@ std::shared_ptr<Title> CacheManager::titleWithCueApplied(const std::shared_ptr<T
             continue;
         }
         if (target->type == LayerType::Chart) {
-            fxm::live_text::apply_chart_cue_value(*target, cue_value);
+            fxm::live_text::apply_chart_cue_slot(
+                *target, fxm::live_text::cue_slot_at(exposed, col), cue_value);
             continue;
         }
         target->text_content = cue_value;
@@ -578,32 +553,7 @@ QVector<std::shared_ptr<Title>> CacheManager::liveCueTransitionVariants(
         std::vector<bool> result;
         if (!candidate || !candidate->cue_text_persistence)
             return result;
-        std::vector<std::shared_ptr<Layer>> exposed;
-        for (const auto &layer : candidate->layers) {
-            if (fxm::live_text::is_exposed_cue_layer(layer))
-                exposed.push_back(layer);
-        }
-        if (!candidate->live_text_column_order.empty()) {
-            std::vector<std::shared_ptr<Layer>> ordered;
-            ordered.reserve(exposed.size());
-            for (const auto &layer_id : candidate->live_text_column_order) {
-                auto it = std::find_if(exposed.begin(), exposed.end(),
-                                       [&](const std::shared_ptr<Layer> &layer) {
-                                           return layer && layer->id == layer_id;
-                                       });
-                if (it != exposed.end())
-                    ordered.push_back(*it);
-            }
-            for (const auto &layer : exposed) {
-                auto it = std::find_if(ordered.begin(), ordered.end(),
-                                       [&](const std::shared_ptr<Layer> &candidate_layer) {
-                                           return candidate_layer && layer && candidate_layer->id == layer->id;
-                                       });
-                if (it == ordered.end())
-                    ordered.push_back(layer);
-            }
-            exposed = std::move(ordered);
-        }
+        const auto exposed = fxm::live_text::exposed_text_layers(*candidate);
         result.assign(exposed.size(), false);
         for (size_t col = 0; col < result.size(); ++col) {
             const auto &layer = exposed[col];

@@ -1,4 +1,5 @@
 #include "app/metadata-export-dialog.h"
+#include "flux-locale.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -30,7 +31,7 @@ constexpr MetadataField kFields[] = {
 MetadataExportDialog::MetadataExportDialog(const RenderProfile &profile, QWidget *parent)
     : QDialog(parent)
 {
-    setWindowTitle(tr("Metadata Export"));
+    setWindowTitle(flux_text("FluxEncoder.MetadataExport"));
     resize(780, 690);
     setMinimumSize(620, 520);
     setWindowFlag(Qt::WindowMaximizeButtonHint, true);
@@ -42,46 +43,46 @@ MetadataExportDialog::MetadataExportDialog(const RenderProfile &profile, QWidget
 
     auto *top = new QFormLayout();
     exportMode_ = new QComboBox(this);
-    exportMode_->addItem(tr("Embed in Output File"), QStringLiteral("embed"));
-    exportMode_->addItem(tr("Do Not Export Metadata"), QStringLiteral("none"));
+    exportMode_->addItem(flux_text("FluxEncoder.EmbedInOutputFile"), QStringLiteral("embed"));
+    exportMode_->addItem(flux_text("FluxEncoder.DoNotExportMetadata"), QStringLiteral("none"));
     exportMode_->setCurrentIndex(qMax(0, exportMode_->findData(profile.metadataMode)));
-    top->addRow(tr("Export Options:"), exportMode_);
+    top->addRow(flux_text("FluxEncoder.ExportOptions"), exportMode_);
     root->addLayout(top);
 
-    auto *sourceGroup = new QGroupBox(tr("Source Metadata"), this);
+    auto *sourceGroup = new QGroupBox(flux_text("FluxEncoder.SourceMetadata"), this);
     auto *sourceLayout = new QVBoxLayout(sourceGroup);
     auto *sourceForm = new QFormLayout();
     preservation_ = new QComboBox(sourceGroup);
-    preservation_->addItem(tr("Preserve All"), QStringLiteral("all"));
-    preservation_->addItem(tr("Preserve Common Metadata"), QStringLiteral("common"));
-    preservation_->addItem(tr("Discard Source Metadata"), QStringLiteral("none"));
+    preservation_->addItem(flux_text("FluxEncoder.PreserveAll"), QStringLiteral("all"));
+    preservation_->addItem(flux_text("FluxEncoder.PreserveCommonMetadata"), QStringLiteral("common"));
+    preservation_->addItem(flux_text("FluxEncoder.DiscardSourceMetadata"), QStringLiteral("none"));
     preservation_->setCurrentIndex(qMax(0, preservation_->findData(profile.metadataPreservation)));
-    sourceForm->addRow(tr("Preservation Rules:"), preservation_);
+    sourceForm->addRow(flux_text("FluxEncoder.PreservationRules"), preservation_);
     sourceLayout->addLayout(sourceForm);
-    includeMarkers_ = new QCheckBox(tr("Include markers / chapters"), sourceGroup);
+    includeMarkers_ = new QCheckBox(flux_text("FluxEncoder.IncludeMarkersChapters"), sourceGroup);
     includeMarkers_->setChecked(profile.metadataIncludeMarkers);
     sourceLayout->addWidget(includeMarkers_);
     root->addWidget(sourceGroup);
 
-    auto *outputGroup = new QGroupBox(tr("Output File Metadata"), this);
+    auto *outputGroup = new QGroupBox(flux_text("FluxEncoder.OutputFileMetadata"), this);
     auto *outputLayout = new QVBoxLayout(outputGroup);
     auto *templateForm = new QFormLayout();
     template_ = new QComboBox(outputGroup);
-    template_->addItem(tr("All Metadata"), QStringLiteral("all"));
-    template_->addItem(tr("Copyright and Contact"), QStringLiteral("rights"));
-    template_->addItem(tr("Basic Descriptive Metadata"), QStringLiteral("basic"));
+    template_->addItem(flux_text("FluxEncoder.AllMetadata"), QStringLiteral("all"));
+    template_->addItem(flux_text("FluxEncoder.CopyrightAndContact"), QStringLiteral("rights"));
+    template_->addItem(flux_text("FluxEncoder.BasicDescriptiveMetadata"), QStringLiteral("basic"));
     template_->setCurrentIndex(qMax(0, template_->findData(profile.metadataTemplate)));
-    templateForm->addRow(tr("Export Template:"), template_);
+    templateForm->addRow(flux_text("FluxEncoder.ExportTemplate"), template_);
     outputLayout->addLayout(templateForm);
 
     search_ = new QLineEdit(outputGroup);
-    search_->setPlaceholderText(tr("Search metadata fields"));
+    search_->setPlaceholderText(flux_text("FluxEncoder.SearchMetadataFields"));
     search_->setClearButtonEnabled(true);
     outputLayout->addWidget(search_);
 
     fields_ = new QTreeWidget(outputGroup);
     fields_->setColumnCount(2);
-    fields_->setHeaderLabels({tr("Metadata Field"), tr("Value")});
+    fields_->setHeaderLabels({flux_text("FluxEncoder.MetadataField"), flux_text("FluxEncoder.Value")});
     fields_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     fields_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
     fields_->setAlternatingRowColors(true);

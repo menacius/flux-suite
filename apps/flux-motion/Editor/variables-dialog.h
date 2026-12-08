@@ -1,11 +1,15 @@
 #pragma once
 
 #include "obs-dock-style.h"
+#include "title-localization.h"
 #include "title-variables-settings.h"
 
 #include <QAbstractItemView>
 #include <QButtonGroup>
 #include <QClipboard>
+#include <QColor>
+#include <QColorDialog>
+#include <QFileInfo>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -28,8 +32,10 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cstdio>
 #include <functional>
 #include <set>
+#include "fxm-theme-style.h"
 
 /* Editor for the title variables of the current scene collection and the global
  * ones. It works on a copy: nothing changes until the dialog is accepted, after
@@ -38,24 +44,39 @@ class VariablesDialog : public QDialog {
 public:
     using Variable = fxm::variables::Variable;
     using Scope = fxm::variables::Scope;
+    using Type = fxm::variables::Type;
     using IconProvider = std::function<QIcon(const char *)>;
     enum class Filter { All, Collection, Global };
-    enum Column { NameColumn, ValueColumn, ScopeColumn, ColumnCount };
+    enum Column { NameColumn, TypeColumn, ValueColumn, SourceColumn, OnAirColumn, ScopeColumn, ColumnCount };
+    using Link = fxm::variables::Link;
+    using OnAir = fxm::variables::OnAir;
+
+    /* What a variable can be linked to, as currently known to the owner. */
+    struct LinkTable {
+        std::string path;
+        std::vector<std::string> columns;
+    };
+    struct LinkSource {
+        std::string id;
+        QString name;
+        std::vector<std::pair<std::string, QString>> fields; /* path, sample */
+        std::vector<LinkTable> tables;
+    };
 
     VariablesDialog(const std::vector<Variable> &variables, const QString &collection_name,
                     IconProvider icons = {}, QWidget *parent = nullptr)
         : QDialog(parent), rows_(variables), icons_(std::move(icons))
     {
         setObjectName(QStringLiteral("FxmVariablesDialog"));
-        setWindowTitle(QStringLiteral("Variables"));
-        resize(760, 520);
-        setMinimumSize(600, 380);
+        setWindowTitle(fxm_tr("OBSTitles.Variables"));
+        resize(1040, 560);
+        setMinimumSize(760, 400);
 
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(16, 14, 16, 14);
         layout->setSpacing(10);
 
-        auto *heading = new QLabel(QStringLiteral("Variables"), this);
+        auto *heading = new QLabel(fxm_tr("OBSTitles.Variables"), this);
         heading->setObjectName(QStringLiteral("FxmVariablesHeading"));
         layout->addWidget(heading);
         auto *hint = new QLabel(
@@ -70,16 +91,16 @@ public:
         filter_row->setSpacing(4);
         filters_ = new QButtonGroup(this);
         QString collection_caption = collection_name.isEmpty()
-            ? QStringLiteral("This collection") : collection_name;
+            ? fxm_tr("OBSTitles.ThisCollection") : collection_name;
         const QString collection_tip =
-            QStringLiteral("Variables saved with the scene collection \"%1\"")
+            fxm_tr("OBSTitles.VariablesSavedWithTheSceneCollection")
                 .arg(collection_caption);
         if (collection_caption.size() > 28)
             collection_caption = collection_caption.left(27) + QChar(0x2026);
         const QString captions[] = {QStringLiteral("All"), collection_caption,
                                     QStringLiteral("Global")};
-        const QString tips[] = {QStringLiteral("Every variable"), collection_tip,
-                                QStringLiteral("Variables shared by all scene collections")};
+        const QString tips[] = {fxm_tr("OBSTitles.EveryVariable"), collection_tip,
+                                fxm_tr("OBSTitles.VariablesSharedByAllSceneCollections")};
         const char *filter_icons[] = {nullptr, "folder.svg", "globe.svg"};
         for (int id = 0; id < 3; ++id) {
             filter_captions_[id] = captions[id];
@@ -94,7 +115,7 @@ public:
         filter_buttons_[0]->setChecked(true);
         filter_row->addStretch(1);
         search_ = new QLineEdit(this);
-        search_->setPlaceholderText(QStringLiteral("Search name or value"));
+        search_->setPlaceholderText(fxm_tr("OBSTitles.SearchNameOrValuePlaceholder"));
         search_->setClearButtonEnabled(true);
         search_->setMinimumWidth(200);
         filter_row->addWidget(search_);
@@ -102,19 +123,19 @@ public:
 
         auto *actions = new QHBoxLayout();
         actions->setSpacing(6);
-        auto *add = tool_button("add.svg", QStringLiteral("New variable"),
-                                QStringLiteral("Add a variable (Ctrl+N)"));
+        auto *add = tool_button("add.svg", fxm_tr("OBSTitles.NewVariable3"),
+                                fxm_tr("OBSTitles.AddAVariableCtrlN"));
         duplicate_ = tool_button("duplicate.svg", QStringLiteral("Duplicate"),
-                                 QStringLiteral("Duplicate the selected variables"));
-        move_ = tool_button("swap.svg", QStringLiteral("Change scope"),
+                                 fxm_tr("OBSTitles.DuplicateTheSelectedVariables"));
+        move_ = tool_button("swap.svg", fxm_tr("OBSTitles.ChangeScope"),
                             QStringLiteral("Move the selected variables between this scene "
                                            "collection and global"));
         remove_ = tool_button("delete.svg", QStringLiteral("Delete"),
-                              QStringLiteral("Delete the selected variables (Del)"));
+                              fxm_tr("OBSTitles.DeleteTheSelectedVariablesDel"));
         auto *import_button = tool_button("import.svg", QStringLiteral("Import"),
-                                          QStringLiteral("Import variables from a file"));
+                                          fxm_tr("OBSTitles.ImportVariablesFromAFile"));
         auto *export_button = tool_button("export.svg", QStringLiteral("Export"),
-                                          QStringLiteral("Export variables to a file"));
+                                          fxm_tr("OBSTitles.ExportVariablesToAFile"));
         actions->addWidget(add);
         actions->addWidget(duplicate_);
         actions->addWidget(move_);
@@ -130,14 +151,14 @@ public:
         move_->setPopupMode(QToolButton::InstantPopup);
 
         auto *export_menu = new QMenu(export_button);
-        export_menu->addAction(QStringLiteral("All variables..."), this,
+        export_menu->addAction(fxm_tr("OBSTitles.AllVariables"), this,
                                [this]() { export_to_file(Filter::All, false); });
-        export_menu->addAction(QStringLiteral("This scene collection..."), this,
+        export_menu->addAction(fxm_tr("OBSTitles.ThisSceneCollection2"), this,
                                [this]() { export_to_file(Filter::Collection, false); });
-        export_menu->addAction(QStringLiteral("Global variables..."), this,
+        export_menu->addAction(fxm_tr("OBSTitles.GlobalVariables"), this,
                                [this]() { export_to_file(Filter::Global, false); });
         QAction *export_selected = export_menu->addAction(
-            QStringLiteral("Selected variables..."), this,
+            fxm_tr("OBSTitles.SelectedVariables"), this,
             [this]() { export_to_file(Filter::All, true); });
         connect(export_menu, &QMenu::aboutToShow, this, [this, export_selected]() {
             export_selected->setEnabled(!selected_indexes().empty());
@@ -147,15 +168,23 @@ public:
 
         pages_ = new QStackedWidget(this);
         table_ = new QTableWidget(0, ColumnCount, pages_);
-        table_->setHorizontalHeaderLabels({QStringLiteral("Name"), QStringLiteral("Value"),
+        table_->setHorizontalHeaderLabels({fxm_tr("OBSTitles.Name"), fxm_tr("OBSTitles.Type"),
+                                           QStringLiteral("Value"),
+                                           QStringLiteral("Source"), fxm_tr("OBSTitles.OnAir"),
                                            QStringLiteral("Scope")});
+        table_->horizontalHeader()->setSectionResizeMode(SourceColumn, QHeaderView::Interactive);
+        table_->horizontalHeader()->setSectionResizeMode(OnAirColumn, QHeaderView::Fixed);
         table_->horizontalHeader()->setSectionResizeMode(NameColumn, QHeaderView::Interactive);
         table_->horizontalHeader()->setSectionResizeMode(ValueColumn, QHeaderView::Stretch);
         table_->horizontalHeader()->setSectionResizeMode(ScopeColumn, QHeaderView::Fixed);
         table_->horizontalHeader()->setHighlightSections(false);
         table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        table_->setColumnWidth(NameColumn, 200);
-        table_->setColumnWidth(ScopeColumn, 160);
+        table_->horizontalHeader()->setSectionResizeMode(TypeColumn, QHeaderView::Fixed);
+        table_->setColumnWidth(TypeColumn, 120);
+        table_->setColumnWidth(NameColumn, 170);
+        table_->setColumnWidth(SourceColumn, 220);
+        table_->setColumnWidth(OnAirColumn, 190);
+        table_->setColumnWidth(ScopeColumn, 150);
         table_->verticalHeader()->setVisible(false);
         table_->verticalHeader()->setDefaultSectionSize(38);
         table_->setShowGrid(false);
@@ -170,6 +199,20 @@ public:
         empty_->setWordWrap(true);
         pages_->addWidget(empty_);
         layout->addWidget(pages_, 1);
+
+        auto *on_air_row = new QHBoxLayout();
+        on_air_row->addWidget(new QLabel(
+            fxm_tr("OBSTitles.WhenAVariableChangesWhileItsTitle"), this));
+        default_on_air_ = new QComboBox(this);
+        for (const OnAir mode : {OnAir::Manual, OnAir::Recue, OnAir::Immediate})
+            default_on_air_->addItem(on_air_label(mode), static_cast<int>(mode));
+        default_on_air_->setToolTip(QStringLiteral(
+            "Applies to every variable whose On air setting is Default"));
+        on_air_row->addWidget(default_on_air_);
+        on_air_row->addStretch(1);
+        layout->addLayout(on_air_row);
+        connect(default_on_air_, qOverload<int>(&QComboBox::activated), this,
+                [this](int) { rebuild(); });
 
         auto *footer = new QHBoxLayout();
         status_ = new QLabel(this);
@@ -208,7 +251,8 @@ public:
                 "$ QTableWidget QLineEdit{border-radius:0;padding:0 4px;}"
                 "$ QHeaderView::section{background:transparent;border:none;"
                 "border-bottom:1px solid %1;padding:7px 6px;font-weight:bold;}"
-                "$ QTableWidget QComboBox{margin:5px 8px;padding:1px 8px;}");
+                "$ QTableWidget QComboBox{margin:5px 8px;padding:1px 8px;}"
+                "$ QTableWidget QToolButton{margin:5px 8px;padding:1px 8px;}");
             style.replace(QLatin1Char('$'), selector);
             return style.arg(fxm::ui::obs_border_color().name(),
                              fxm::ui::obs_hover_border_color().name());
@@ -228,9 +272,16 @@ public:
                 return;
             if (item->column() == NameColumn)
                 rows_[index].name = item->text().toStdString();
-            else if (item->column() == ValueColumn)
+            else if (item->column() == ValueColumn && rows_[index].type == Type::Text)
                 rows_[index].value = item->text().toStdString();
             refresh_state();
+        });
+        /* Image, colour and sound values are picked, not typed. */
+        connect(table_, &QTableWidget::cellDoubleClicked, this, [this](int row, int column) {
+            const int index = row_index(row);
+            if (index < 0 || column != ValueColumn || rows_[index].type == Type::Text)
+                return;
+            pick_value(index);
         });
         connect(table_, &QTableWidget::itemSelectionChanged, this,
                 [this]() { update_actions(); });
@@ -250,10 +301,41 @@ public:
     {
         std::vector<Variable> result;
         for (const Variable &row : rows_) {
-            if (!blank(row))
-                result.push_back({fxm::variables::trim(row.name), row.value, row.scope});
+            if (blank(row))
+                continue;
+            Variable item = row;
+            item.name = fxm::variables::trim(item.name);
+            result.push_back(std::move(item));
         }
         return result;
+    }
+
+    void set_link_sources(std::vector<LinkSource> sources)
+    {
+        sources_ = std::move(sources);
+        rebuild();
+    }
+
+    void set_default_on_air(OnAir mode)
+    {
+        default_on_air_->setCurrentIndex(
+            std::max(0, default_on_air_->findData(static_cast<int>(mode))));
+        rebuild();
+    }
+
+    OnAir default_on_air() const
+    {
+        return static_cast<OnAir>(default_on_air_->currentData().toInt());
+    }
+
+    void set_link(int index, const Link &link)
+    {
+        if (index < 0 || index >= static_cast<int>(rows_.size()))
+            return;
+        rows_[index].link = link;
+        rows_[index].has_resolved = false;
+        rows_[index].resolved.clear();
+        rebuild();
     }
 
     bool can_save() const { return save_->isEnabled(); }
@@ -347,7 +429,185 @@ public:
 private:
     static bool blank(const Variable &row)
     {
-        return fxm::variables::trim(row.name).empty() && row.value.empty();
+        return fxm::variables::trim(row.name).empty() && row.value.empty() &&
+               !row.link.active();
+    }
+
+    static QString on_air_label(OnAir mode)
+    {
+        switch (mode) {
+        case OnAir::Recue: return fxm_tr("OBSTitles.AutoUncueU2192Cue");
+        case OnAir::Immediate: return fxm_tr("OBSTitles.ChangeImmediately");
+        default: return fxm_tr("OBSTitles.ManualNextCue");
+        }
+    }
+
+    const LinkSource *link_source(const std::string &id) const
+    {
+        for (const LinkSource &source : sources_) {
+            if (source.id == id)
+                return &source;
+        }
+        return nullptr;
+    }
+
+    QString link_summary(const Link &link) const
+    {
+        if (!link.active())
+            return fxm_tr("OBSTitles.FixedValue2");
+        const LinkSource *source = link_source(link.source_id);
+        QString text = (source ? source->name : fxm_tr("OBSTitles.MissingSource2")) +
+                       QStringLiteral(" \u00b7 ") + QString::fromStdString(link.field_path);
+        if (link.by_row())
+            text += QStringLiteral("  [row: %1]").arg(QString::fromStdString(link.row_variable));
+        return text;
+    }
+
+    /* Chooses where one variable reads its value. */
+    void edit_link(int index)
+    {
+        if (index < 0 || index >= static_cast<int>(rows_.size()))
+            return;
+        const Link current = rows_[index].link;
+        QDialog dialog(this);
+        dialog.setWindowTitle(fxm_tr("OBSTitles.VariableSource"));
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *form = new QFormLayout();
+        auto *source = new QComboBox(&dialog);
+        source->addItem(fxm_tr("OBSTitles.FixedValue"), QString());
+        for (const LinkSource &item : sources_)
+            source->addItem(item.name, QString::fromStdString(item.id));
+        if (current.active() && !link_source(current.source_id))
+            source->addItem(fxm_tr("OBSTitles.MissingSource"),
+                            QString::fromStdString(current.source_id));
+        source->setCurrentIndex(std::max(
+            0, source->findData(QString::fromStdString(current.source_id))));
+        auto *mode = new QComboBox(&dialog);
+        mode->addItem(fxm_tr("OBSTitles.OneFieldOfTheSource"));
+        mode->addItem(fxm_tr("OBSTitles.ATableColumnRowChosenByA"));
+        mode->setCurrentIndex(current.by_row() ? 1 : 0);
+        auto *table = new QComboBox(&dialog);
+        auto *field = new QComboBox(&dialog);
+        field->setEditable(true);
+        auto *selector = new QComboBox(&dialog);
+        for (int other = 0; other < static_cast<int>(rows_.size()); ++other) {
+            const std::string name = fxm::variables::trim(rows_[other].name);
+            if (other != index && !name.empty() && !rows_[other].link.by_row())
+                selector->addItem(QString::fromStdString(name));
+        }
+        selector->setCurrentIndex(std::max(
+            0, selector->findText(QString::fromStdString(current.row_variable))));
+        auto *key = new QComboBox(&dialog);
+        form->addRow(fxm_tr("OBSTitles.ValueFrom"), source);
+        form->addRow(fxm_tr("OBSTitles.Read"), mode);
+        form->addRow(fxm_tr("OBSTitles.ChartTable"), table);
+        form->addRow(fxm_tr("OBSTitles.Field"), field);
+        form->addRow(fxm_tr("OBSTitles.RowVariable"), selector);
+        form->addRow(fxm_tr("OBSTitles.ItsValueMatches"), key);
+        layout->addLayout(form);
+        auto *hint = new QLabel(QStringLiteral(
+            "The Value column stays as the fallback while the source has no data."), &dialog);
+        hint->setWordWrap(true);
+        layout->addWidget(hint);
+        auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
+                                         &dialog);
+        layout->addWidget(box);
+        connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+        auto selected_source = [this, source]() {
+            return link_source(source->currentData().toString().toStdString());
+        };
+        auto fill_columns = [selected_source, mode, table, field, key, current]() {
+            const LinkSource *item = selected_source();
+            const QString wanted = field->currentText().isEmpty()
+                ? QString::fromStdString(current.field_path) : field->currentData().toString();
+            field->clear();
+            key->clear();
+            key->addItem(fxm_tr("OBSTitles.RowNumber123"), QString());
+            if (item && mode->currentIndex() == 0) {
+                for (const auto &entry : item->fields) {
+                    const QString path = QString::fromStdString(entry.first);
+                    field->addItem(entry.second.isEmpty()
+                        ? path : QStringLiteral("%1   (%2)").arg(path, entry.second), path);
+                }
+            } else if (item) {
+                for (const LinkTable &candidate : item->tables) {
+                    if (candidate.path != table->currentData().toString().toStdString())
+                        continue;
+                    for (const std::string &column : candidate.columns) {
+                        const QString name = QString::fromStdString(column);
+                        field->addItem(name, name);
+                        key->addItem(name, name);
+                    }
+                }
+            }
+            const int found = field->findData(wanted);
+            if (found >= 0)
+                field->setCurrentIndex(found);
+            else if (!wanted.isEmpty()) {
+                field->addItem(wanted, wanted);
+                field->setCurrentIndex(field->count() - 1);
+            }
+            key->setCurrentIndex(std::max(
+                0, key->findData(QString::fromStdString(current.key_column))));
+        };
+        auto fill_tables = [selected_source, table, current, fill_columns]() {
+            {
+                const QSignalBlocker blocker(table);
+                table->clear();
+                if (const LinkSource *item = selected_source()) {
+                    for (const LinkTable &candidate : item->tables)
+                        table->addItem(QString::fromStdString(candidate.path),
+                                       QString::fromStdString(candidate.path));
+                }
+                table->setCurrentIndex(std::max(
+                    0, table->findData(QString::fromStdString(current.table_path))));
+            }
+            fill_columns();
+        };
+        auto show_rows = [source, mode, table, field, selector, key, form]() {
+            const bool linked = !source->currentData().toString().isEmpty();
+            const bool by_row = linked && mode->currentIndex() == 1;
+            auto show = [form](QWidget *widget, bool visible) {
+                widget->setVisible(visible);
+                if (QWidget *label = form->labelForField(widget))
+                    label->setVisible(visible);
+            };
+            show(mode, linked);
+            show(field, linked);
+            show(table, by_row && table->count() > 1);
+            show(selector, by_row);
+            show(key, by_row);
+        };
+        connect(source, qOverload<int>(&QComboBox::currentIndexChanged), &dialog,
+                [fill_tables, show_rows](int) { fill_tables(); show_rows(); });
+        connect(mode, qOverload<int>(&QComboBox::currentIndexChanged), &dialog,
+                [fill_columns, show_rows](int) { fill_columns(); show_rows(); });
+        connect(table, qOverload<int>(&QComboBox::currentIndexChanged), &dialog,
+                [fill_columns](int) { fill_columns(); });
+        fill_tables();
+        show_rows();
+        dialog.resize(460, dialog.sizeHint().height());
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+
+        Link next;
+        next.source_id = source->currentData().toString().toStdString();
+        if (!next.source_id.empty()) {
+            const int found = field->findText(field->currentText());
+            next.field_path = (found >= 0 ? field->itemData(found).toString()
+                                          : field->currentText().trimmed()).toStdString();
+            if (mode->currentIndex() == 1) {
+                next.row_variable = selector->currentText().toStdString();
+                next.table_path = table->currentData().toString().toStdString();
+                next.key_column = key->currentData().toString().toStdString();
+            }
+        }
+        if (!next.active())
+            next = Link();
+        if (next != current)
+            set_link(index, next);
     }
 
     static bool in_scope(const Variable &row, Filter which)
@@ -373,11 +633,49 @@ private:
         return button;
     }
 
+    void add_link_widgets(int row, int index)
+    {
+        const Variable &variable = rows_[index];
+        for (const int column : {SourceColumn, OnAirColumn}) {
+            auto *item = new QTableWidgetItem();
+            item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+            table_->setItem(row, column, item);
+        }
+        auto *source = new QToolButton(table_);
+        QString summary = link_summary(variable.link);
+        source->setText(summary.replace(QLatin1Char('&'), QStringLiteral("&&")));
+        source->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        source->setToolTip(variable.link.active()
+            ? fxm_tr("OBSTitles.CurrentValue2")
+                  .arg(QString::fromStdString(variable.current()))
+            : fxm_tr("OBSTitles.LinkThisVariableToADataSource"));
+        source->setCursor(Qt::PointingHandCursor);
+        connect(source, &QToolButton::clicked, this, [this, index]() {
+            /* The button is destroyed by the rebuild that follows an edit. */
+            QMetaObject::invokeMethod(this, [this, index]() { edit_link(index); },
+                                      Qt::QueuedConnection);
+        });
+        table_->setCellWidget(row, SourceColumn, source);
+
+        auto *on_air = new QComboBox(table_);
+        on_air->addItem(fxm_tr("OBSTitles.Default"), static_cast<int>(OnAir::Default));
+        for (const OnAir mode : {OnAir::Manual, OnAir::Recue, OnAir::Immediate})
+            on_air->addItem(on_air_label(mode), static_cast<int>(mode));
+        on_air->setCurrentIndex(on_air->findData(static_cast<int>(variable.on_air)));
+        on_air->setToolTip(fxm_tr("OBSTitles.DefaultTooltip").arg(on_air_label(default_on_air())));
+        on_air->setFocusPolicy(Qt::TabFocus);
+        connect(on_air, qOverload<int>(&QComboBox::activated), this,
+                [this, index, on_air](int) {
+            rows_[index].on_air = static_cast<OnAir>(on_air->currentData().toInt());
+        });
+        table_->setCellWidget(row, OnAirColumn, on_air);
+    }
+
     void add_scope_actions(QMenu &menu)
     {
-        menu.addAction(icon("folder.svg"), QStringLiteral("Move to this scene collection"),
+        menu.addAction(icon("folder.svg"), fxm_tr("OBSTitles.MoveToThisSceneCollection"),
                        this, [this]() { set_selected_scope(Scope::Collection); });
-        menu.addAction(icon("globe.svg"), QStringLiteral("Make global"),
+        menu.addAction(icon("globe.svg"), fxm_tr("OBSTitles.MakeGlobal"),
                        this, [this]() { set_selected_scope(Scope::Global); });
     }
 
@@ -450,13 +748,55 @@ private:
                 auto *name_item = new QTableWidgetItem(name);
                 name_item->setData(Qt::UserRole, index);
                 table_->setItem(row, NameColumn, name_item);
-                table_->setItem(row, ValueColumn, new QTableWidgetItem(value));
+                auto *value_item = new QTableWidgetItem(value);
+                if (variable.type != Type::Text) {
+                    value_item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+                    if (variable.type == Type::Color) {
+                        uint32_t argb = 0;
+                        if (fxm::variables::parse_color_text(variable.value, &argb)) {
+                            const QColor swatch = QColor::fromRgba(argb);
+                            value_item->setBackground(swatch);
+                            value_item->setForeground(swatch.lightness() > 140 ? Qt::black
+                                                                                : Qt::white);
+                        }
+                    } else if (!variable.value.empty()) {
+                        value_item->setText(QFileInfo(value).fileName());
+                    }
+                    value_item->setToolTip(value);
+                }
+                table_->setItem(row, ValueColumn, value_item);
+                auto *type_item = new QTableWidgetItem();
+                type_item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+                table_->setItem(row, TypeColumn, type_item);
+                auto *type = new QComboBox(table_);
+                for (const char *label : {"Text", "Image", "Color", "Sound"})
+                    type->addItem(QString::fromLatin1(label));
+                type->setCurrentIndex(static_cast<int>(variable.type));
+                type->setFocusPolicy(Qt::TabFocus);
+                connect(type, qOverload<int>(&QComboBox::activated), this,
+                        [this, index](int choice) {
+                    const Type next = static_cast<Type>(choice);
+                    if (rows_[index].type != next) {
+                        rows_[index].type = next;
+                        /* A value of another kind is meaningless. */
+                        if (next == Type::Color &&
+                            !fxm::variables::parse_color_text(rows_[index].value))
+                            rows_[index].value.clear();
+                        else if ((next == Type::Image || next == Type::Sound) &&
+                                 !QFileInfo::exists(QString::fromStdString(rows_[index].value)))
+                            rows_[index].value.clear();
+                    }
+                    QMetaObject::invokeMethod(this, [this]() { rebuild(); },
+                                              Qt::QueuedConnection);
+                });
+                table_->setCellWidget(row, TypeColumn, type);
+                add_link_widgets(row, index);
                 auto *scope_item = new QTableWidgetItem();
                 scope_item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
                 table_->setItem(row, ScopeColumn, scope_item);
                 auto *scope = new QComboBox(table_);
-                scope->addItem(icon("folder.svg"), QStringLiteral("Collection"));
-                scope->addItem(icon("globe.svg"), QStringLiteral("Global"));
+                scope->addItem(icon("folder.svg"), fxm_tr("OBSTitles.Collection"));
+                scope->addItem(icon("globe.svg"), fxm_tr("OBSTitles.Global"));
                 scope->setCurrentIndex(variable.scope == Scope::Global ? 1 : 0);
                 scope->setFocusPolicy(Qt::TabFocus);
                 connect(scope, qOverload<int>(&QComboBox::activated), this,
@@ -471,14 +811,45 @@ private:
         }
         if (table_->rowCount() == 0) {
             empty_->setText(rows_.empty()
-                ? QStringLiteral("No variables yet.\nAdd a new variable or import a file.")
-                : QStringLiteral("No variable matches the current view."));
+                ? fxm_tr("OBSTitles.NoVariablesYetNAddANewVariable")
+                : fxm_tr("OBSTitles.NoVariableMatchesTheCurrentView"));
             pages_->setCurrentWidget(empty_);
         } else {
             pages_->setCurrentWidget(table_);
         }
         refresh_state();
         update_actions();
+    }
+
+    /* Opens the picker that fits the type of the variable. */
+    void pick_value(int index)
+    {
+        Variable &variable = rows_[index];
+        if (variable.type == Type::Color) {
+            uint32_t argb = 0xFFFFFFFFu;
+            fxm::variables::parse_color_text(variable.value, &argb);
+            const QColor chosen = QColorDialog::getColor(
+                QColor::fromRgba(argb), this, fxm_tr("OBSTitles.ColorVariable"),
+                QColorDialog::ShowAlphaChannel);
+            if (!chosen.isValid())
+                return;
+            char text[10];
+            std::snprintf(text, sizeof(text), chosen.alpha() == 255 ? "#%06X" : "#%08X",
+                          chosen.alpha() == 255 ? chosen.rgb() & 0xFFFFFFu : chosen.rgba());
+            variable.value = text;
+        } else {
+            const bool image = variable.type == Type::Image;
+            const QString start = QFileInfo(QString::fromStdString(variable.value)).absolutePath();
+            const QString path = QFileDialog::getOpenFileName(
+                this, image ? fxm_tr("OBSTitles.ImageVariable") : fxm_tr("OBSTitles.SoundVariable"),
+                start,
+                image ? QStringLiteral("Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp *.svg *.tga *.tif *.tiff);;All files (*)")
+                      : QStringLiteral("Audio (*.wav *.mp3 *.ogg *.flac *.aac *.m4a *.opus);;All files (*)"));
+            if (path.isEmpty())
+                return;
+            variable.value = path.toStdString();
+        }
+        rebuild();
     }
 
     /* Marks problems and overridden globals, and updates the counters. */
@@ -501,6 +872,10 @@ private:
                                                    "scope.").arg(QString::fromStdString(name));
                 }
             }
+            if (errors[i].isEmpty() && rows_[i].type == Type::Color &&
+                !rows_[i].value.empty() &&
+                !fxm::variables::parse_color_text(rows_[i].value))
+                errors[i] = QStringLiteral("A color is written #RRGGBB or #AARRGGBB.");
             if (problem.isEmpty())
                 problem = errors[i];
         }
@@ -525,8 +900,16 @@ private:
                 font.setItalic(overridden);
                 font.setStrikeOut(overridden);
                 item->setFont(font);
-                item->setData(Qt::BackgroundRole, errors[index].isEmpty()
-                    ? QVariant() : QVariant(QBrush(QColor(220, 60, 60, 90))));
+                uint32_t swatch = 0;
+                const bool color_cell = column == ValueColumn && variable.type == Type::Color &&
+                    fxm::variables::parse_color_text(variable.value, &swatch);
+                item->setData(Qt::BackgroundRole, !errors[index].isEmpty()
+                    ? QVariant(QBrush(QColor(220, 60, 60, 90)))
+                    : color_cell ? QVariant(QBrush(QColor::fromRgba(swatch)))
+                                 : QVariant());
+                if (color_cell)
+                    item->setForeground(QColor::fromRgba(swatch).lightness() > 140
+                                            ? Qt::black : Qt::white);
                 item->setToolTip(tip);
             }
         }
@@ -542,7 +925,7 @@ private:
 
         status_->setText(problem);
         status_->setStyleSheet(problem.isEmpty() ? QString()
-                                                 : QStringLiteral("color:#e5534b;"));
+                                                 : fxm_themed(QStringLiteral("color:@error_text;")));
         save_->setEnabled(problem.isEmpty());
     }
 
@@ -563,23 +946,23 @@ private:
             table_->selectRow(clicked.row());
         const int index = row_index(clicked.row());
         QMenu menu(this);
-        menu.addAction(QStringLiteral("Copy token"), this, [this, index]() {
+        menu.addAction(fxm_tr("OBSTitles.CopyToken"), this, [this, index]() {
             QGuiApplication::clipboard()->setText(QStringLiteral("{!%1!}").arg(
                 QString::fromStdString(fxm::variables::trim(rows_[index].name))));
         });
         menu.addSeparator();
         add_scope_actions(menu);
         menu.addSeparator();
-        menu.addAction(icon("duplicate.svg"), QStringLiteral("Duplicate"),
+        menu.addAction(icon("duplicate.svg"), fxm_tr("OBSTitles.Duplicate"),
                        this, [this]() { duplicate_selected(); });
-        menu.addAction(icon("delete.svg"), QStringLiteral("Delete"),
+        menu.addAction(icon("delete.svg"), fxm_tr("OBSTitles.Delete"),
                        this, [this]() { remove_selected(); });
         menu.exec(table_->viewport()->mapToGlobal(point));
     }
 
     void export_to_file(Filter which, bool selected_only)
     {
-        const QString title = QStringLiteral("Export variables");
+        const QString title = fxm_tr("OBSTitles.ExportVariables");
         QString path = QFileDialog::getSaveFileName(
             this, title, QStringLiteral("variables.json"),
             QStringLiteral("JSON files (*.json)"));
@@ -595,19 +978,19 @@ private:
             return;
         }
         if (can_save())
-            status_->setText(QStringLiteral("Exported to %1").arg(QFileInfo(path).fileName()));
+            status_->setText(fxm_tr("OBSTitles.ExportedTo").arg(QFileInfo(path).fileName()));
     }
 
     void import_from_file()
     {
-        const QString title = QStringLiteral("Import variables");
+        const QString title = fxm_tr("OBSTitles.ImportVariables");
         const QString path = QFileDialog::getOpenFileName(
             this, title, QString(), QStringLiteral("JSON files (*.json)"));
         if (path.isEmpty())
             return;
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024) {
-            QMessageBox::warning(this, title, QStringLiteral("The file could not be read."));
+            QMessageBox::warning(this, title, fxm_tr("OBSTitles.TheFileCouldNotBeRead"));
             return;
         }
         std::vector<Variable> incoming;
@@ -627,14 +1010,14 @@ private:
                 .arg(incoming.size()).arg(QFileInfo(path).fileName()), &options));
         auto *form = new QFormLayout();
         auto *destination = new QComboBox(&options);
-        destination->addItem(QStringLiteral("The scope saved in the file"));
-        destination->addItem(QStringLiteral("This scene collection"));
-        destination->addItem(QStringLiteral("Global"));
+        destination->addItem(fxm_tr("OBSTitles.TheScopeSavedInTheFile"));
+        destination->addItem(fxm_tr("OBSTitles.ThisSceneCollection"));
+        destination->addItem(fxm_tr("OBSTitles.Global"));
         auto *conflicts = new QComboBox(&options);
-        conflicts->addItem(QStringLiteral("Replace their values"));
-        conflicts->addItem(QStringLiteral("Keep the current values"));
-        form->addRow(QStringLiteral("Import into"), destination);
-        form->addRow(QStringLiteral("Existing names"), conflicts);
+        conflicts->addItem(fxm_tr("OBSTitles.ReplaceTheirValues"));
+        conflicts->addItem(fxm_tr("OBSTitles.KeepTheCurrentValues"));
+        form->addRow(fxm_tr("OBSTitles.ImportInto"), destination);
+        form->addRow(fxm_tr("OBSTitles.ExistingNames"), conflicts);
         layout->addLayout(form);
         auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel,
                                          &options);
@@ -656,6 +1039,8 @@ private:
     }
 
     std::vector<Variable> rows_;
+    std::vector<LinkSource> sources_;
+    QComboBox *default_on_air_ = nullptr;
     IconProvider icons_;
     QButtonGroup *filters_ = nullptr;
     QToolButton *filter_buttons_[3] = {};

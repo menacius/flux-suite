@@ -293,7 +293,8 @@ static bool layer_uses_image_cue_value(const std::shared_ptr<Layer> &layer)
 static void apply_live_cue_layer_value(
     Title &title, const std::shared_ptr<Layer> &target, int cue_row,
     const std::string &value,
-    const std::vector<fxm::variables::Span> *variable_spans = nullptr)
+    const std::vector<fxm::variables::Span> *variable_spans = nullptr,
+    const fxm::live_text::CueSlot &slot = {})
 {
     if (!target)
         return;
@@ -304,7 +305,10 @@ static void apply_live_cue_layer_value(
         return;
     }
     if (target->type == LayerType::Chart) {
-        fxm::live_text::apply_chart_cue_value(*target, value);
+        if (slot.valid())
+            fxm::live_text::apply_chart_cue_slot(*target, slot, value);
+        else
+            fxm::live_text::apply_chart_cue_value(*target, value);
         return;
     }
     if (!target->expose_text)
@@ -340,7 +344,8 @@ static void apply_live_cue_layer_value(
 }
 
 static void refresh_active_live_text_row_without_recue(
-    const std::shared_ptr<Title> &title)
+    const std::shared_ptr<Title> &title,
+    const std::vector<std::string> *only_variables = nullptr)
 {
     if (!title || title->current_cue_row < 0)
         return;
@@ -358,13 +363,20 @@ static void refresh_active_live_text_row_without_recue(
             value_row >= static_cast<int>(title->live_text_rows.size()) ||
             col >= static_cast<int>(title->live_text_rows[value_row].size()))
             continue;
+        if (only_variables &&
+            !fxm::variables::references_any(
+                effective_live_text_cue_value(*title, value_row, *target,
+                                              title->live_text_rows[value_row][col]),
+                *only_variables))
+            continue;
         apply_live_text_runtime_binding(*title, value_row, *target);
         std::vector<fxm::variables::Span> variable_spans;
         const std::string cue_value = render_live_text_cue_value(
             *title, value_row, *target,
             title->live_text_rows[value_row][col], nullptr, nullptr, &variable_spans);
         apply_live_cue_layer_value(*title, target, cue_row, cue_value,
-                                   &variable_spans);
+                                   &variable_spans,
+                                   fxm::live_text::cue_slot_at(exposed, col));
     }
 }
 
@@ -402,6 +414,24 @@ static QString live_text_layer_header(const std::shared_ptr<Layer> &layer)
     }
     name = QString::fromStdString(layer->text_content).trimmed();
     return name.isEmpty() ? fxm_tr("OBSTitles.Text") : name;
+}
+
+/* Header of live-cue column `col`: charts get one column per exposed item,
+ * labelled with the row number shown in the chart's Data table. */
+static QString live_text_column_header(
+    const std::vector<std::shared_ptr<Layer>> &exposed, int col, bool with_layer_name = false)
+{
+    if (col < 0 || col >= static_cast<int>(exposed.size()))
+        return QString();
+    const auto &layer = exposed[static_cast<size_t>(col)];
+    const fxm::live_text::CueSlot slot =
+        fxm::live_text::cue_slot_at(exposed, static_cast<size_t>(col));
+    if (!slot.valid())
+        return live_text_layer_header(layer);
+    const QString part = QStringLiteral("[%1] %2").arg(slot.value + 1).arg(
+        QString::fromUtf8(fxm::live_text::chart_slot_part_name(slot.part)));
+    return with_layer_name
+        ? QStringLiteral("%1 · %2").arg(live_text_layer_header(layer), part) : part;
 }
 
 static QString live_cue_cache_text(FrameCacheState state)
@@ -501,9 +531,11 @@ struct LiveCueAggregateCacheStatus {
     int progress_percent = 0;
     int ready_rows = 0;
     int total_rows = 0;
+    bool backdrop_disabled = false;
 };
 
-static LiveCueAggregateCacheStatus aggregate_live_cue_cache_status(const std::shared_ptr<Title> &title)
+static QString aggregate_live_cue_cache_tooltip_base(const LiveCueAggregateCacheStatus &status);
+static LiveCueAggregateCacheStatus aggregate_live_cue_cache_status_base(const std::shared_ptr<Title> &title)
 {
     LiveCueAggregateCacheStatus status;
     if (!title || title->live_text_rows.empty()) {
@@ -535,7 +567,38 @@ static LiveCueAggregateCacheStatus aggregate_live_cue_cache_status(const std::sh
 }
 
 
+static LiveCueAggregateCacheStatus aggregate_live_cue_cache_status(const std::shared_ptr<Title> &title)
+{
+    LiveCueAggregateCacheStatus status = aggregate_live_cue_cache_status_base(title);
+    status.backdrop_disabled = title && status.state != FrameCacheState::Disabled &&
+                               CacheManager::instance().cacheEnabled() &&
+                               std::any_of(title->layers.begin(), title->layers.end(),
+                                           [](const std::shared_ptr<Layer> &layer) {
+                                               return layer && layer->visible &&
+                                                      layer_influences_backdrop(*layer);
+                                           });
+    return status;
+}
+
+/* A cached title with backdrop-influencing layers shows an exclamation mark in
+ * the centre of the cache circle once its frames are ready. */
+static const char *aggregate_cache_icon_name(const LiveCueAggregateCacheStatus &status)
+{
+    if (status.backdrop_disabled && (status.state == FrameCacheState::CachedRam ||
+                                     status.state == FrameCacheState::CachedDisk))
+        return "cache-backdrop-disabled.svg";
+    return live_cue_cache_icon_name(status.state, status.progress_percent);
+}
+
 static QString aggregate_live_cue_cache_tooltip(const LiveCueAggregateCacheStatus &status)
+{
+    QString text = aggregate_live_cue_cache_tooltip_base(status);
+    if (status.backdrop_disabled)
+        text += QStringLiteral("\n") + fxm_tr("OBSTitles.BackdropDisabledByCacheTooltip");
+    return text;
+}
+
+static QString aggregate_live_cue_cache_tooltip_base(const LiveCueAggregateCacheStatus &status)
 {
     if (status.total_rows <= 0)
         return fxm_tr("OBSTitles.LiveCueNotCachedTooltip");
@@ -570,7 +633,7 @@ static QIcon title_list_combined_status_icon(const Title &title, bool has_expose
     x += kTitleListIconExtent + gap;
     if (show_cache) {
         const QPixmap cache_pixmap = obs_icon(
-            live_cue_cache_icon_name(cache_status.state, cache_status.progress_percent),
+            aggregate_cache_icon_name(cache_status),
             live_cue_cache_color(cache_status.state)).pixmap(kTitleListIconExtent, kTitleListIconExtent);
         painter.drawPixmap(x, 0, cache_pixmap);
     }
@@ -984,8 +1047,8 @@ public:
         clear_button_->setCursor(Qt::ArrowCursor);
         clear_button_->setIcon(obs_action_icon("delete.svg"));
         apply_obs_icon_style_class(clear_button_, "delete.svg");
-        clear_button_->setToolTip(QStringLiteral("Clear image"));
-        clear_button_->setAccessibleName(QStringLiteral("Clear image"));
+        clear_button_->setToolTip(fxm_tr("OBSTitles.ClearImageTooltip"));
+        clear_button_->setAccessibleName(fxm_tr("OBSTitles.ClearImageTooltip"));
         clear_button_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
         layout->addWidget(label_, 1);

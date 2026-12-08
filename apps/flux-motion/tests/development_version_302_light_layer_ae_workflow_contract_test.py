@@ -9,7 +9,7 @@ def test_light_layers_are_created_from_add_layer_menu():
     cpp = read("src/layers/layer-stack-widget.cpp")
     cmd = read("src/editor/title-editor/commands-docks.inc")
     assert "add_light_requested(TitleLightType type)" in h
-    for name in ["Ambient Light", "Point Light", "Spot Light", "Parallel Light", "Environment Light"]:
+    for name in ["Ambient Light", "Point Light", "Spot Light", "Parallel Light"]:
         assert name in cpp
     assert "layer->type = LayerType::Light" in cmd
     assert "title_->add_layer(layer)" in cmd

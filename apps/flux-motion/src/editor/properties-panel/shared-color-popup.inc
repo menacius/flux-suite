@@ -2,7 +2,8 @@
 /* Solid page of the Appearance colour selector, offered to other inspectors so
  * every colour in the editor is edited with the same window. */
 bool fxm_edit_color_popup(QWidget *anchor, const QString &title, const QColor &initial,
-                          std::function<void(const QColor &)> changed)
+                          std::function<void(const QColor &)> changed,
+                          FxmPaintModeSwitch *mode_switch)
 {
     const QPalette pal = qApp->palette();
     const QColor panel = pal.color(QPalette::Window);
@@ -14,6 +15,9 @@ bool fxm_edit_color_popup(QWidget *anchor, const QString &title, const QColor &i
     QDialog popup(anchor, Qt::Popup | Qt::FramelessWindowHint);
     QString css = QStringLiteral(
         "QDialog{background:@panel@;border:1px solid @border@;}"
+        "QToolButton#FxmSegment{color:@text@;background:@button@;border:1px solid @border@;border-radius:2px;padding:4px 10px;}"
+        "QToolButton#FxmSegment:hover{background:@hover@;}"
+        "QToolButton#FxmSegment:checked{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
         "QLabel{color:@text@;font-size:11px;background:transparent;}"
         "QPushButton{color:@buttonText@;background:@button@;border:1px solid @border@;border-radius:2px;padding:3px 8px;font-size:11px;}"
         "QPushButton:hover{background:@hover@;}"
@@ -28,6 +32,7 @@ bool fxm_edit_color_popup(QWidget *anchor, const QString &title, const QColor &i
     css.replace(QStringLiteral("@controlText@"), pal.color(QPalette::Text).name(QColor::HexRgb));
     css.replace(QStringLiteral("@controlBg@"), pal.color(QPalette::Base).name(QColor::HexRgb));
     css.replace(QStringLiteral("@highlight@"), highlight.name(QColor::HexRgb));
+    css.replace(QStringLiteral("@highlightedText@"), pal.color(QPalette::HighlightedText).name(QColor::HexRgb));
     popup.setStyleSheet(css);
 
     auto *root = new QVBoxLayout(&popup);
@@ -35,17 +40,16 @@ bool fxm_edit_color_popup(QWidget *anchor, const QString &title, const QColor &i
     root->setSpacing(6);
     root->setSizeConstraint(QLayout::SetFixedSize);
 
-    auto *header = new QHBoxLayout();
-    header->addWidget(new QLabel(title, &popup));
-    header->addStretch(1);
-    auto *close = new QToolButton(&popup);
-    close->setIcon(fxm_icon("x.svg"));
-    close->setToolTip(fxm_tr("OBSTitles.Close"));
-    close->setAutoRaise(true);
-    close->setFixedSize(22, 22);
-    QObject::connect(close, &QToolButton::clicked, &popup, &QDialog::accept);
-    header->addWidget(close);
-    root->addLayout(header);
+    if (mode_switch) {
+        root->addWidget(fxm::ui::make_segmented(&popup, mode_switch->labels, mode_switch->current,
+            [&popup, mode_switch](int id) {
+                if (id == mode_switch->current)
+                    return;
+                mode_switch->requested = id;
+                mode_switch->position = popup.pos();
+                popup.accept();
+            }));
+    }
 
     const QColor start = initial.isValid() ? initial : QColor(Qt::white);
     auto *picker = new fxm::ui::ColorPicker(&popup, 170);
@@ -130,6 +134,8 @@ bool fxm_edit_color_popup(QWidget *anchor, const QString &title, const QColor &i
     QPoint desired = QCursor::pos() + QPoint(14, -popup.height() / 2);
     if (anchor)
         desired = anchor->mapToGlobal(QPoint(-popup.width() - 12, -popup.height() / 3));
+    if (mode_switch && mode_switch->use_position)
+        desired = mode_switch->position;
     popup.move(clamp_popup_position_to_screen(desired, popup.size(), anchor));
     popup.exec();
 
@@ -145,5 +151,54 @@ bool fxm_edit_color_popup(QWidget *anchor, const QString &title, const QColor &i
             recent.removeLast();
         fxm_save_recent_color_hexes(recent);
     }
+    return true;
+}
+
+bool fxm_edit_none_popup(QWidget *anchor, FxmPaintModeSwitch *mode_switch)
+{
+    const QPalette pal = qApp->palette();
+    const QColor button = pal.color(QPalette::Button);
+    const QColor hover = button.lightness() < 128 ? button.lighter(122) : button.darker(108);
+    QDialog popup(anchor, Qt::Popup | Qt::FramelessWindowHint);
+    QString css = QStringLiteral(
+        "QDialog{background:@panel@;border:1px solid @border@;}"
+        "QToolButton#FxmSegment{color:@text@;background:@button@;border:1px solid @border@;border-radius:2px;padding:4px 10px;}"
+        "QToolButton#FxmSegment:hover{background:@hover@;}"
+        "QToolButton#FxmSegment:checked{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
+        "QLabel{color:@text@;font-size:11px;background:transparent;}");
+    css.replace(QStringLiteral("@panel@"), pal.color(QPalette::Window).name(QColor::HexRgb));
+    css.replace(QStringLiteral("@border@"), pal.color(QPalette::Mid).name(QColor::HexRgb));
+    css.replace(QStringLiteral("@text@"), pal.color(QPalette::WindowText).name(QColor::HexRgb));
+    css.replace(QStringLiteral("@button@"), button.name(QColor::HexRgb));
+    css.replace(QStringLiteral("@hover@"), hover.name(QColor::HexRgb));
+    css.replace(QStringLiteral("@highlight@"), pal.color(QPalette::Highlight).name(QColor::HexRgb));
+    css.replace(QStringLiteral("@highlightedText@"), pal.color(QPalette::HighlightedText).name(QColor::HexRgb));
+    popup.setStyleSheet(css);
+    auto *root = new QVBoxLayout(&popup);
+    root->setContentsMargins(8, 8, 8, 8);
+    root->setSpacing(6);
+    root->setSizeConstraint(QLayout::SetFixedSize);
+    if (mode_switch) {
+        root->addWidget(fxm::ui::make_segmented(&popup, mode_switch->labels, mode_switch->current,
+            [&popup, mode_switch](int id) {
+                if (id == mode_switch->current)
+                    return;
+                mode_switch->requested = id;
+                mode_switch->position = popup.pos();
+                popup.accept();
+            }));
+    }
+    auto *note = new QLabel(fxm_tr("OBSTitles.NoColor"), &popup);
+    note->setAlignment(Qt::AlignCenter);
+    note->setFixedSize(320, 72);
+    root->addWidget(note);
+    popup.adjustSize();
+    QPoint desired = QCursor::pos() + QPoint(14, -popup.height() / 2);
+    if (anchor)
+        desired = anchor->mapToGlobal(QPoint(-popup.width() - 12, -popup.height() / 3));
+    if (mode_switch && mode_switch->use_position)
+        desired = mode_switch->position;
+    popup.move(clamp_popup_position_to_screen(desired, popup.size(), anchor));
+    popup.exec();
     return true;
 }

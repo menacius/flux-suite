@@ -343,12 +343,9 @@ bool layer_has_timeline_animation(const Layer &layer)
            layer.orientation_y.is_animated() ||
            layer.orientation_z.is_animated() ||
            layer.opacity.is_animated() ||
-           layer.material_ambient.is_animated() ||
-           layer.material_diffuse.is_animated() ||
            layer.material_specular.is_animated() ||
            layer.material_metallic.is_animated() ||
            layer.material_roughness.is_animated() ||
-           layer.material_reflection_intensity.is_animated() ||
            layer.material_emissive_color_a.is_animated() ||
            layer.material_emissive_color_r.is_animated() ||
            layer.material_emissive_color_g.is_animated() ||
@@ -386,6 +383,7 @@ bool layer_has_timeline_animation(const Layer &layer)
            layer.stroke_color_b.is_animated() ||
            layer.stroke_width_prop.is_animated() ||
            layer.stroke_offset_prop.is_animated() ||
+           layer.chart_animation_style != ChartAnimationStyle::None ||
            layer.chart_animation_progress.is_animated() ||
            layer.chart_reveal_progress.is_animated() ||
            layer.chart_value_transition.is_animated() ||
@@ -446,6 +444,7 @@ bool layer_has_raster_animation(const Layer &layer)
            layer.stroke_color_b.is_animated() ||
            layer.stroke_width_prop.is_animated() ||
            layer.stroke_offset_prop.is_animated() ||
+           layer.chart_animation_style != ChartAnimationStyle::None ||
            layer.chart_animation_progress.is_animated() ||
            layer.chart_reveal_progress.is_animated() ||
            layer.chart_value_transition.is_animated() ||

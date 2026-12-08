@@ -56,6 +56,11 @@ void set_shadow_map_size_px(int pixels);
 /* 3D antialiasing: supersampling factor per axis, 1 (off) to 4. */
 int depth_supersample_factor();
 void set_depth_supersample_factor(int factor);
+/* 3D mesh simplification: 0 off (full grid), 1 balanced (default; joins
+ * pieces with the same surface, the shape is unchanged), 2 strong (also a
+ * coarser grid near corners and curves). Read often: cached for a second. */
+int mesh_simplification_level();
+void set_mesh_simplification_level(int level);
 /* Screen-space ambient occlusion of 3D layers. */
 bool ambient_occlusion_enabled();
 void set_ambient_occlusion_enabled(bool enabled);
@@ -63,6 +68,12 @@ int ambient_occlusion_intensity_percent(); /* 0..200 */
 void set_ambient_occlusion_intensity_percent(int percent);
 int ambient_occlusion_radius_px(); /* 4..400 scene pixels */
 void set_ambient_occlusion_radius_px(int pixels);
+
+/* Real-time reflections of 3D layers; each technique is optional. */
+bool planar_reflections_enabled();
+void set_planar_reflections_enabled(bool enabled);
+bool screen_space_reflections_enabled();
+void set_screen_space_reflections_enabled(bool enabled);
 QString cache_disk_location();
 void set_cache_disk_location(const QString &path);
 bool clear_cache_on_exit();

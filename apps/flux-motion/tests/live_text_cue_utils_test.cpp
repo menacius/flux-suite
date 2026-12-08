@@ -58,6 +58,37 @@ int main()
     assert(title->live_text_rows[1][1] == title->live_text_rows[0][1]);
     assert(fxm::live_text::live_cue_layer_value(image) == "image-default.png");
 
+    /* One column per exposed chart item: [row] Category | [row] Value | [row] Color. */
+    {
+        auto chart_title = std::make_shared<Title>();
+        auto chart = std::make_shared<Layer>();
+        chart->id = "chart";
+        chart->type = LayerType::Chart;
+        ChartValue a, b;
+        a.category = "Athens"; a.value = 12; a.color = 0xFF112233;
+        b.category = "Patras"; b.value = 7;  b.color = 0xFF445566;
+        a.expose_label = a.expose_in_dock = a.expose_color = true;
+        b.expose_in_dock = true;
+        chart->chart_values = {a, b};
+        chart_title->layers = {chart};
+
+        auto columns = fxm::live_text::exposed_text_layers(*chart_title);
+        assert(columns.size() == 4);
+        assert(fxm::live_text::cue_column_id(columns, 0) == "chart#0.0");
+        assert(fxm::live_text::cue_column_id(columns, 3) == "chart#1.1");
+        fxm::live_text::normalize_live_text_rows(chart_title, columns);
+        assert(chart_title->live_text_rows[0] ==
+               std::vector<std::string>({"Athens", "12", "#112233", "7"}));
+
+        const auto value_slot = fxm::live_text::cue_slot_at(columns, 1);
+        assert(fxm::live_text::apply_chart_cue_slot(*chart, value_slot, "40"));
+        const auto color_slot = fxm::live_text::cue_slot_at(columns, 2);
+        assert(fxm::live_text::apply_chart_cue_slot(*chart, color_slot, "#ABCDEF"));
+        assert(chart->chart_values[0].value == 40.0);
+        assert((chart->chart_values[0].color & 0x00FFFFFFu) == 0xABCDEFu);
+        assert(chart->chart_values[1].value == 7.0);
+    }
+
     std::cout << "shared live-text cue ordering and row normalization passed\n";
     return 0;
 }

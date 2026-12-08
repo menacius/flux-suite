@@ -248,16 +248,16 @@ TitleCamera CanvasPreview::build_editor_view_camera() const
 QString CanvasPreview::editor_3d_view_name() const
 {
     switch (editor_3d_view_) {
-    case Editor3DView::ActiveCamera: return QStringLiteral("Active Camera");
-    case Editor3DView::Front: return QStringLiteral("Front");
-    case Editor3DView::Back: return QStringLiteral("Back");
-    case Editor3DView::Left: return QStringLiteral("Left");
-    case Editor3DView::Right: return QStringLiteral("Right");
-    case Editor3DView::Top: return QStringLiteral("Top");
-    case Editor3DView::Bottom: return QStringLiteral("Bottom");
-    case Editor3DView::CustomPerspective: return QStringLiteral("Custom Perspective");
+    case Editor3DView::ActiveCamera: return fxm_tr("OBSTitles.ActiveCamera");
+    case Editor3DView::Front: return fxm_tr("OBSTitles.Front");
+    case Editor3DView::Back: return fxm_tr("OBSTitles.Back");
+    case Editor3DView::Left: return fxm_tr("OBSTitles.Left");
+    case Editor3DView::Right: return fxm_tr("OBSTitles.Right");
+    case Editor3DView::Top: return fxm_tr("OBSTitles.PropertiesTabsTop");
+    case Editor3DView::Bottom: return fxm_tr("OBSTitles.PropertiesTabsBottom");
+    case Editor3DView::CustomPerspective: return fxm_tr("OBSTitles.CustomPerspective");
     }
-    return QStringLiteral("Active Camera");
+    return fxm_tr("OBSTitles.ActiveCamera");
 }
 
 void CanvasPreview::set_editor_3d_view(Editor3DView view)
@@ -1139,7 +1139,7 @@ void CanvasPreview::draw_light_layer_overlays(QPainter &p)
             p.setBrush(QColor(color.red(), color.green(), color.blue(), 90));
         }
 
-        if (light.type == TitleLightType::Ambient || light.type == TitleLightType::Environment) {
+        if (light.type == TitleLightType::Ambient) {
             p.drawEllipse(view_pos, 9.0, 9.0);
             p.drawEllipse(view_pos, 4.0, 4.0);
         } else if (light.type == TitleLightType::Point) {
@@ -1420,13 +1420,13 @@ void CanvasPreview::draw_3d_material_debug_overlay(QPainter &p)
 
             QString state;
             if (layer.depth_test && layer.write_to_depth)
-                state = QStringLiteral("Test + Write");
+                state = fxm_tr("OBSTitles.TestWrite");
             else if (layer.depth_test)
-                state = QStringLiteral("Test / Read-only");
+                state = fxm_tr("OBSTitles.TestReadOnly");
             else if (layer.write_to_depth)
-                state = QStringLiteral("Always + Write");
+                state = fxm_tr("OBSTitles.AlwaysWrite");
             else
-                state = QStringLiteral("Depth Off");
+                state = fxm_tr("OBSTitles.DepthOff");
             state += evaluated.front_facing
                 ? QStringLiteral(" · Front") : QStringLiteral(" · Back");
             state += QStringLiteral(" · z=%1").arg(average_depth, 0, 'f', 3);

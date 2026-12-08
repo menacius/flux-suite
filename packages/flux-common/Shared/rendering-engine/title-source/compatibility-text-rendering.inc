@@ -134,6 +134,7 @@ struct ExactRichTextRaster {
     std::vector<TextLayoutPaintRun> paint_runs;
     std::vector<ExactRichTextGlyphPiece> pieces;
     bool valid = false;
+    bool on_path = false; /* decorations are not laid out along a path */
 };
 
 /* Vector outline of one text raster, in layer-local units. Extrusion walls are
@@ -248,8 +249,15 @@ static QRawFont exact_rich_text_raw_font(const TextLayoutRun &run)
     return raw;
 }
 
+/* Glyph placement along a Path layer, in the same coordinate space as the
+ * text rectangle handed to exact_rich_text_raster_for_layer(). */
+struct TextOnPathRaster {
+    QPainterPath path;
+};
+
 static ExactRichTextRaster exact_rich_text_raster_for_layer(
-    const Layer &layer, const QRectF &text_rect, double local_time)
+    const Layer &layer, const QRectF &text_rect, double local_time,
+    const TextOnPathRaster *on_path = nullptr)
 {
     ExactRichTextRaster out;
     out.model = rich_text_model_for_source_time(layer, local_time);
@@ -271,10 +279,25 @@ static ExactRichTextRaster exact_rich_text_raster_for_layer(
     request.minimum_horizontal_fit =
         std::clamp(layer.text_fit_min_scale, 0.05f, 1.0f);
     request.overflow_mode = layer.text_overflow_mode;
+    if (on_path) {
+        /* Path text is a single unwrapped run; alignment is applied along
+         * the path instead of inside the text box. */
+        request.max_width = 0.0f; /* no wrapping, no in-box alignment */
+        request.overflow_mode = 1;
+    }
     out.layout = cached_text_layout(request);
     if (!out.layout || !out.layout->valid)
         return out;
-
+    fxm::text_path::Flow path_flow;
+    if (on_path)
+        path_flow = fxm::text_path::build_flow(layer, on_path->path, *out.layout);
+    const bool path_mode = path_flow.valid;
+    const fxm::text_path::Polyline &path_line = path_flow.line;
+    const std::vector<double> &line_origin_x = path_flow.line_origin_x;
+    const std::vector<double> &line_shift = path_flow.line_shift;
+    const double path_base = path_flow.base;
+    const double path_stretch = path_flow.stretch;
+    const double path_ascent = path_flow.ascent;
     out.paint_runs = text_layout_paint_runs_canonical(out.model);
     if (out.paint_runs.empty()) {
         TextLayoutPaintRun fallback;
@@ -297,6 +320,7 @@ static ExactRichTextRaster exact_rich_text_raster_for_layer(
         cluster_slices.push_back(std::move(slices));
     }
 
+    size_t path_glyph_counter = 0;
     for (const TextLayoutGlyph &glyph : out.layout->glyphs) {
         if (glyph.run_index >= out.layout->runs.size() ||
             glyph.cluster_index >= out.layout->clusters.size())
@@ -312,12 +336,49 @@ static ExactRichTextRaster exact_rich_text_raster_for_layer(
                 return ExactRichTextRaster{};
             continue;
         }
+        if (path_mode) {
+            const TextLayoutCluster &glyph_cluster =
+                out.layout->clusters[glyph.cluster_index];
+            const size_t line_index = std::min<size_t>(
+                glyph_cluster.line_index, line_origin_x.size() - 1);
+            const double sx = std::clamp(glyph.scale_x, 0.01f, 100.0f);
+            const double sy = std::clamp(glyph.scale_y, 0.01f, 100.0f);
+            /* advance_x already includes the glyph's horizontal scale. */
+            const double advance = static_cast<double>(glyph.advance_x);
+            /* Scale the baseline-origin outline, then centre it on its
+             * advance so rotation happens about the glyph centre. */
+            QTransform centred;
+            centred.scale(sx, sy);
+            QPainterPath centred_path = centred.map(path);
+            centred_path.translate(-advance * 0.5, 0.0);
+            const double along = line_shift[line_index] +
+                (static_cast<double>(glyph.x) - line_origin_x[line_index]) +
+                advance * 0.5 +
+                static_cast<double>(layer.text_path_glyph_spacing) *
+                    static_cast<double>(path_glyph_counter);
+            ++path_glyph_counter;
+            fxm::text_path::Placement placement;
+            placement.distance = path_base + along * path_stretch;
+            placement.baseline_offset =
+                static_cast<double>(layer.text_path_baseline_offset) -
+                (layer.text_path_below ? path_ascent : 0.0);
+            placement.effect = static_cast<fxm::text_path::Effect>(
+                std::clamp(layer.text_path_effect, 0, 3));
+            placement.loop = layer.text_path_loop;
+            QPainterPath placed;
+            const bool was_placed = fxm::text_path::place_glyph(
+                path_line, centred_path, placement, placed);
+            if (!was_placed)
+                continue;
+            path = placed;
+        } else {
         QTransform transform;
         transform.translate(text_rect.left() + glyph.x,
                             text_rect.top() + glyph.y);
         transform.scale(std::clamp(glyph.scale_x, 0.01f, 100.0f),
                         std::clamp(glyph.scale_y, 0.01f, 100.0f));
         path = transform.map(path);
+        }
 
         QRectF run_clip(-1000000.0, -1000000.0, 2000000.0, 2000000.0);
         if (run.split_ligature && run.clip_width > 0.0f &&
@@ -352,6 +413,7 @@ static ExactRichTextRaster exact_rich_text_raster_for_layer(
         }
     }
     out.valid = true;
+    out.on_path = path_mode;
     return out;
 }
 
@@ -388,7 +450,7 @@ static void draw_exact_rich_text_fill(QPainter &painter,
         painter.restore();
     }
 
-    if (alpha_mask_only)
+    if (alpha_mask_only || raster.on_path)
         return;
     /* Decorations share the canonical paint slices and immutable line geometry.
      * Their thickness is intentionally independent from H/V glyph scale, like

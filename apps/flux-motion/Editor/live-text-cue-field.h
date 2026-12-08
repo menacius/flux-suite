@@ -1,6 +1,7 @@
 #pragma once
 
 #include "title-variables.h"
+#include "title-localization.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -266,20 +267,20 @@ protected:
         if (!menu)
             return;
         menu->addSeparator();
-        QMenu *insert_menu = menu->addMenu(QStringLiteral("Insert Variable"));
+        QMenu *insert_menu = menu->addMenu(fxm_tr("OBSTitles.InsertVariable"));
         const auto variables = fxm::variables::Store::instance().effective();
         if (variables.empty())
-            insert_menu->addAction(QStringLiteral("No variables defined"))->setEnabled(false);
+            insert_menu->addAction(fxm_tr("OBSTitles.NoVariablesDefined"))->setEnabled(false);
         for (const auto &variable : variables) {
             QString label = variable_label(variable);
             label.replace(QLatin1Char('&'), QStringLiteral("&&"));
             QAction *action = insert_menu->addAction(label);
             action->setData(QString::fromStdString(variable.name));
-            action->setToolTip(QString::fromStdString(variable.value));
+            action->setToolTip(QString::fromStdString(variable.current()));
         }
         insert_menu->setToolTipsVisible(true);
         insert_menu->setEnabled(editable);
-        QAction *new_action = menu->addAction(QStringLiteral("New Variable..."));
+        QAction *new_action = menu->addAction(fxm_tr("OBSTitles.NewVariable"));
         new_action->setEnabled(editable);
 
         ContextActionHandler owner_handler;
@@ -368,7 +369,7 @@ private:
 
     static QString variable_label(const fxm::variables::Variable &variable)
     {
-        QString value = QString::fromStdString(variable.value);
+        QString value = QString::fromStdString(variable.current());
         value.replace(QLatin1Char('\r'), QLatin1Char(' '));
         value.replace(QLatin1Char('\n'), QLatin1Char(' '));
         if (value.size() > 48)
@@ -413,22 +414,22 @@ private:
     void create_variable_interactively()
     {
         QDialog dialog(this);
-        dialog.setWindowTitle(QStringLiteral("New Variable"));
+        dialog.setWindowTitle(fxm_tr("OBSTitles.NewVariable2"));
         auto *layout = new QVBoxLayout(&dialog);
         auto *form = new QFormLayout();
         auto *name_edit = new QLineEdit(&dialog);
         auto *value_edit = new QLineEdit(&dialog);
-        name_edit->setPlaceholderText(QStringLiteral("e.g. GUEST"));
+        name_edit->setPlaceholderText(fxm_tr("OBSTitles.EGGUESTPlaceholder"));
         // Selected text becomes the value; the token then replaces it.
         QString selected = textCursor().selectedText();
         selected.replace(QChar::ParagraphSeparator, QLatin1Char(' '));
         value_edit->setText(selected);
-        form->addRow(QStringLiteral("Name"), name_edit);
-        form->addRow(QStringLiteral("Value"), value_edit);
+        form->addRow(fxm_tr("OBSTitles.Name"), name_edit);
+        form->addRow(fxm_tr("OBSTitles.ChartValue"), value_edit);
         auto *scope_combo = new QComboBox(&dialog);
-        scope_combo->addItem(QStringLiteral("This scene collection"));
-        scope_combo->addItem(QStringLiteral("Global (all scene collections)"));
-        form->addRow(QStringLiteral("Scope"), scope_combo);
+        scope_combo->addItem(fxm_tr("OBSTitles.ThisSceneCollection"));
+        scope_combo->addItem(fxm_tr("OBSTitles.GlobalAllSceneCollections"));
+        form->addRow(fxm_tr("OBSTitles.Scope"), scope_combo);
         layout->addLayout(form);
         auto *status = new QLabel(&dialog);
         status->setWordWrap(true);
@@ -447,12 +448,12 @@ private:
             const std::string name = fxm::variables::trim(name_edit->text().toStdString());
             if (name.empty()) {
                 status->setText(QString());
-                ok->setText(QStringLiteral("Add"));
+                ok->setText(fxm_tr("OBSTitles.Add"));
                 ok->setEnabled(false);
                 return;
             }
             if (!fxm::variables::valid_name(name)) {
-                status->setText(QStringLiteral("A name cannot contain ! { } or line breaks."));
+                status->setText(fxm_tr("OBSTitles.VariableNameInvalidMessage"));
                 ok->setEnabled(false);
                 return;
             }
@@ -474,7 +475,7 @@ private:
                 notes << QStringLiteral("This scene collection has its own variable with "
                                         "this name, which overrides the global one here.");
             status->setText(notes.join(QLatin1Char(' ')));
-            ok->setText(exists ? QStringLiteral("Update") : QStringLiteral("Add"));
+            ok->setText(exists ? fxm_tr("OBSTitles.Update") : fxm_tr("OBSTitles.Add"));
             ok->setEnabled(true);
         };
         /* Typing an existing name selects the scope it currently resolves to. */

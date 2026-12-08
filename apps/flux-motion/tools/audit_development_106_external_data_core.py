@@ -80,7 +80,7 @@ check(
     "render queue is thread-safe, bounded, and coalescing",
     "std::lock_guard<std::mutex> lock(mutex_)" in manager_cpp
     and "render_queue_index_" in manager_h
-    and "render_queue_[queued->second] = update" in manager_cpp
+    and "pending = std::move(next)" in manager_cpp
     and "take_render_updates" in manager_cpp,
 )
 check(

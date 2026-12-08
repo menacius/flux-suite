@@ -1,5 +1,5 @@
 /* ══════════════════════════════════════════════════════════════════
- *  Responsive layout commands (Development Version 435)
+ *  Responsive layout commands
  *
  *  Stack and Table containers are Group layers with an active
  *  LayerLayout::container. These commands create them, add cells and

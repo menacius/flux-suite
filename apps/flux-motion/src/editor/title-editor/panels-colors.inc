@@ -12,7 +12,7 @@
         set_editor_dock_visible(prerender_dock_, visible);
     });
 
-    act_editor_audio_visible_ = windows_menu->addAction(QStringLiteral("Editor Audio"));
+    act_editor_audio_visible_ = windows_menu->addAction(fxm_tr("OBSTitles.EditorAudio"));
     act_editor_audio_visible_->setCheckable(true);
     act_editor_audio_visible_->setChecked(true);
     connect(act_editor_audio_visible_, &QAction::triggered, this, [this](bool visible) {
@@ -504,7 +504,7 @@ void TitleEditor::update_panel_lock_state()
      * allowedAreas to NoDockWidgetArea or freezing min/max dimensions can make
      * tabified docks disappear, collapse splitters, or restore off-screen on
      * the next editor session. Preserve each dock's legal area and geometry. */
-    for (auto *dock : {tools_dock_, graphic_props_dock_, three_d_scene_dock_,
+    for (auto *dock : {tools_dock_, project_dock_, graphic_props_dock_, three_d_scene_dock_,
                        layer_props_dock_, effects_dock_, effects_presets_dock_,
                        styles_dock_, timeline_dock_, prerender_dock_,
                        editor_audio_dock_}) {
@@ -556,7 +556,9 @@ void TitleEditor::update_panel_lock_state()
                                       ? 46
                                       : (dock == editor_audio_dock_
                                              ? 56
-                                             : (dock->widget() ? dock->widget()->minimumWidth() : 220)));
+                                             : (dock == project_dock_
+                                                    ? 230
+                                                    : (dock->widget() ? dock->widget()->minimumWidth() : 220))));
             dock->setMaximumWidth(dock == tools_dock_
                                       ? 64
                                       : (dock == editor_audio_dock_ ? 96 : QWIDGETSIZE_MAX));
@@ -708,7 +710,7 @@ std::shared_ptr<Layer> TitleEditor::create_basic_layer(LayerType type, const QSt
         l->chart_data_mode = ChartDataMode::StaticData;
         ChartSeries series;
         series.id = "value";
-        series.name = editor_text_std("OBSTitles.ChartValueSeries");
+        series.name = editor_text_std("OBSTitles.ChartValue");
         series.value_field = "value";
         series.color = 0xFF6366F1u;
         series.fill_color = 0xFF6366F1u;
@@ -1133,6 +1135,14 @@ void TitleEditor::build_file_menu(QMenuBar *menu_bar)
                           this, [this]() {
         if (title_) fxm::mogrt::run_export_dialog(this, *title_);
     });
+    file_menu_->addAction(obs_icon("image.svg"), fxm_tr("OBSTitles.ExportImage"),
+                          this, [this]() {
+        if (title_) fxm::image_export::run_export_dialog(this, *title_, playhead_);
+    });
+    file_menu_->addAction(obs_icon("video.svg"), fxm_tr("OBSTitles.ExportKdenlive"),
+                          this, [this]() {
+        if (title_) fxm::kdenlive::run_export_dialog(this, *title_, playhead_);
+    });
     register_file_command(file_menu_, FileCommand::ProjectSettings,
                           fxm_tr("OBSTitles.ProjectSettingsEllipsis"),
                           obs_icon("settings.svg"));
@@ -1260,7 +1270,7 @@ void TitleEditor::build_ui()
     };
     build_file_menu(menu_bar);
 
-    auto *edit_menu = menu_bar->addMenu(fxm_tr("OBSTitles.EditMenu"));
+    auto *edit_menu = menu_bar->addMenu(fxm_tr("OBSTitles.Edit"));
     edit_menu->addAction(act_undo_ = new QAction(obs_icon("undo.svg"), fxm_tr("OBSTitles.Undo"), this));
     register_editor_shortcut(act_undo_, {QKeySequence(QKeySequence::Undo)});
     connect(act_undo_, &QAction::triggered, this, [this]() {

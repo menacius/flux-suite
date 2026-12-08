@@ -482,9 +482,9 @@ public:
             "QTreeWidget{background:%1;border:none;outline:0;}"
             "QLabel{color:%3;background:transparent;}"
             "QComboBox{color:%3;background:%1;border:1px solid %2;"
-            "border-radius:3px;padding:1px 6px;}"
+            "border-radius:4px;padding:1px 6px;}"
             "QToolButton{background:transparent;border:1px solid transparent;"
-            "border-radius:3px;}"
+            "border-radius:4px;}"
             "QToolButton:hover{border-color:%2;}"
             "QToolButton:checked{background:%4;border-color:%4;}")
             .arg(pal.color(QPalette::Base).name(),

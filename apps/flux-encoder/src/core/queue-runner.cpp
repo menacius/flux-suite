@@ -7,7 +7,15 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QStandardPaths>
+#include <algorithm>
 #include <limits>
+#include <QSet>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <tlhelp32.h>
+#else
+#include <csignal>
+#endif
 
 namespace flux {
 
@@ -68,6 +76,7 @@ void QueueRunner::cancelCurrent()
         return;
 
     QueueJob &job = (*jobs_)[currentIndex_];
+    if (paused_) { paused_ = false; emit pausedChanged(false); }
     job.status = JobStatus::Cancelled;
     job.errorMessage = QStringLiteral("Cancelled by user");
     job.updatedAt = QDateTime::currentDateTimeUtc();
@@ -78,6 +87,68 @@ void QueueRunner::cancelCurrent()
     // especially on Windows. Always terminate the complete process tree.
     terminateWorkerTree();
     QFile::remove(JobBuilder::temporaryOutputPath(job.outputPath));
+}
+
+void QueueRunner::setWorkerTreeSuspended(bool suspended)
+{
+    const qint64 workerPid = worker_.processId();
+    if (workerPid <= 0) return;
+#ifdef Q_OS_WIN
+    using NtProcessFn = LONG (NTAPI *)(HANDLE);
+    static const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    static const auto suspendProcess = reinterpret_cast<NtProcessFn>(GetProcAddress(ntdll, "NtSuspendProcess"));
+    static const auto resumeProcess = reinterpret_cast<NtProcessFn>(GetProcAddress(ntdll, "NtResumeProcess"));
+    const auto apply = suspended ? suspendProcess : resumeProcess;
+    if (!apply) return;
+    // Collect the worker and every descendant (FFmpeg, renderer, probes).
+    QList<DWORD> pids{static_cast<DWORD>(workerPid)};
+    QList<QPair<DWORD, DWORD>> all; // pid, parent
+    if (HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); snapshot != INVALID_HANDLE_VALUE) {
+        PROCESSENTRY32W entry{}; entry.dwSize = sizeof(entry);
+        for (BOOL ok = Process32FirstW(snapshot, &entry); ok; ok = Process32NextW(snapshot, &entry))
+            all.append({entry.th32ProcessID, entry.th32ParentProcessID});
+        CloseHandle(snapshot);
+    }
+    for (int i = 0; i < pids.size(); ++i)
+        for (const auto &p : all)
+            if (p.second == pids[i] && !pids.contains(p.first)) pids.append(p.first);
+    // Suspend parents first (so they cannot spawn more), resume children first.
+    if (!suspended) std::reverse(pids.begin(), pids.end());
+    for (DWORD pid : pids) {
+        if (HANDLE h = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, pid)) { apply(h); CloseHandle(h); }
+    }
+#else
+    const int signal = suspended ? SIGSTOP : SIGCONT;
+    QProcess children;
+    children.start(QStringLiteral("pkill"), {suspended ? QStringLiteral("-STOP") : QStringLiteral("-CONT"),
+                                              QStringLiteral("-P"), QString::number(workerPid)});
+    children.waitForFinished(1500);
+    ::kill(static_cast<pid_t>(workerPid), signal);
+#endif
+}
+
+void QueueRunner::pauseCurrent()
+{
+    if (paused_ || currentIndex_ < 0 || !jobs_ || worker_.state() == QProcess::NotRunning) return;
+    setWorkerTreeSuspended(true);
+    paused_ = true;
+    QueueJob &job = (*jobs_)[currentIndex_];
+    job.status = JobStatus::Paused; job.speed.clear(); job.etaSeconds = -1;
+    job.updatedAt = QDateTime::currentDateTimeUtc(); database_->saveJob(job);
+    emit pausedChanged(true); emit jobChanged(job.uuid);
+}
+
+void QueueRunner::resumeCurrent()
+{
+    if (!paused_) return;
+    paused_ = false;
+    if (currentIndex_ >= 0 && jobs_) {
+        QueueJob &job = (*jobs_)[currentIndex_];
+        job.status = JobStatus::Encoding; job.updatedAt = QDateTime::currentDateTimeUtc();
+        database_->saveJob(job); emit jobChanged(job.uuid);
+    }
+    setWorkerTreeSuspended(false);
+    emit pausedChanged(false);
 }
 
 void QueueRunner::terminateWorkerTree()
@@ -173,8 +244,10 @@ void QueueRunner::readWorkerOutput()
         const QJsonObject message = doc.object();
         QueueJob &job = (*jobs_)[currentIndex_];
         const QString type = message.value("type").toString();
+        // A cancelled job must stay cancelled even if late worker output arrives.
+        if (job.status == JobStatus::Cancelled) continue;
         if (type == QStringLiteral("progress")) {
-            job.status = JobStatus::Encoding;
+            if (!paused_) job.status = JobStatus::Encoding;
             job.progress = message.value("percent").toDouble(job.progress);
             job.durationMs = static_cast<qint64>(message.value("durationMs").toDouble(job.durationMs));
             job.currentTimeMs = static_cast<qint64>(message.value("outTimeMs").toDouble(job.currentTimeMs));
@@ -203,6 +276,7 @@ void QueueRunner::workerFinished(int exitCode, QProcess::ExitStatus status)
 
 void QueueRunner::finishCurrent(bool success, const QString &error)
 {
+    if (paused_) { paused_ = false; emit pausedChanged(false); }
     if (currentIndex_ < 0 || !jobs_) return;
     QueueJob &job = (*jobs_)[currentIndex_];
     if (job.status != JobStatus::Cancelled) {

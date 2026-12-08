@@ -166,7 +166,7 @@ bool Database::markRunningJobsInterrupted()
     for (QueueJob job : jobs) {
         if (job.status == JobStatus::Validating || job.status == JobStatus::Preparing ||
             job.status == JobStatus::Rendering || job.status == JobStatus::Encoding ||
-            job.status == JobStatus::Multiplexing) {
+            job.status == JobStatus::Multiplexing || job.status == JobStatus::Paused) {
             job.status = JobStatus::Interrupted;
             job.errorMessage = QStringLiteral("The previous application session ended while this job was active.");
             job.updatedAt = QDateTime::currentDateTimeUtc();

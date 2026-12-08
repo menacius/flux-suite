@@ -1,6 +1,7 @@
 #pragma once
 
 #include "translation-provider.h"
+#include "title-localization.h"
 
 #include <QString>
 

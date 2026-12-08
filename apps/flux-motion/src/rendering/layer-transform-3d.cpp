@@ -672,6 +672,8 @@ bool layer_has_extrusion(const Title &title, const Layer &layer,
                             return animator.enabled;
                         }))
             return false;
+    } else if (layer.type == LayerType::Chart) {
+        /* Bars, slices, areas and lines become solids. */
     } else {
         return false;
     }

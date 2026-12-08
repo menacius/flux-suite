@@ -1040,7 +1040,7 @@ void TitleEditor::build_toolbar()
     transform_toolbar_keyframe_ = new QToolButton(transform_toolbar_widget_);
     transform_toolbar_keyframe_->setIcon(fxm_keyframe_diamond_icon(false));
     transform_toolbar_keyframe_->setCheckable(true);
-    transform_toolbar_keyframe_->setToolTip(QStringLiteral("Toggle Free Transform keyframe"));
+    transform_toolbar_keyframe_->setToolTip(fxm_tr("OBSTitles.ToggleFreeTransformKeyframeTooltip"));
     fxm_style_keyframe_button(transform_toolbar_keyframe_);
     auto *transform_keyframe_controls = fxm_make_keyframe_controls(
         transform_toolbar_keyframe_, transform_toolbar_widget_,
@@ -1075,7 +1075,7 @@ void TitleEditor::build_toolbar()
     transform_toolbar_reset_ = new QToolButton(transform_toolbar_widget_);
     transform_toolbar_reset_->setIcon(obs_icon("reset.svg"));
     transform_toolbar_reset_->setAutoRaise(true);
-    transform_toolbar_reset_->setToolTip(QStringLiteral("Reset Free Transform"));
+    transform_toolbar_reset_->setToolTip(fxm_tr("OBSTitles.ResetFreeTransformTooltip"));
     transform_toolbar_layout->addWidget(transform_toolbar_mode_);
     transform_toolbar_layout->addWidget(transform_toolbar_reset_);
     transform_toolbar_layout->addWidget(transform_keyframe_controls);
@@ -1184,7 +1184,7 @@ void TitleEditor::build_toolbar()
     corner_toolbar_roundness_->setSingleStep(1.0);
     corner_toolbar_roundness_->setSuffix(QStringLiteral("%"));
     corner_toolbar_roundness_->setSpecialValueText(fxm_tr("OBSTitles.MixedValues"));
-    corner_toolbar_roundness_->setToolTip(QStringLiteral("100 = round, 0 = flat bevel, -100 = inverted round"));
+    corner_toolbar_roundness_->setToolTip(fxm_tr("OBSTitles.Round0FlatBevel100InvertedTooltip"));
     corner_toolbar_roundness_->setFixedWidth(82);
     corner_toolbar_radius_ = new QDoubleSpinBox(corner_toolbar_widget_);
     corner_toolbar_radius_->setRange(-1.0, 9999.0);

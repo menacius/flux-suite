@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-/* Development Version 435: responsive layout.
+/* Responsive layout.
  *
  * Layout is a document-level constraint system (similar to design-tool
  * "auto layout"). The solver in layout-engine.cpp writes the resolved box size

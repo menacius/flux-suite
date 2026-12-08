@@ -35,37 +35,6 @@
         root->setSpacing(4);
         root->setSizeConstraint(QLayout::SetFixedSize);
         bool switch_target = false;
-        auto *header = new fxm::ui::WindowDragHandle(&popup);
-        header->setCursor(Qt::SizeAllCursor);
-        auto *popup_header = new QHBoxLayout(header);
-        popup_header->setContentsMargins(0, 0, 0, 0);
-        popup_header->setSpacing(6);
-        QList<QToolButton *> target_buttons;
-        auto *target_switch = fxm::ui::make_segmented(
-            header, {fxm_tr("OBSTitles.Fill"), fxm_tr("OBSTitles.Stroke")}, stroke ? 1 : 0,
-            [this, stroke, &popup, &switch_target](int target) {
-                if ((target == 1) == stroke) return;
-                switch_target = true;
-                remember_next_color_popup_position(popup.pos());
-                popup.close();
-            },
-            &target_buttons);
-        target_switch->setCursor(Qt::ArrowCursor);
-        target_buttons[0]->setEnabled(btn_appearance_fill_color_ &&
-                                      btn_appearance_fill_color_->isEnabled());
-        target_buttons[1]->setEnabled(btn_appearance_stroke_color_ &&
-                                      btn_appearance_stroke_color_->isEnabled() &&
-                                      !btn_appearance_stroke_color_->isHidden());
-        popup_header->addWidget(target_switch);
-        popup_header->addStretch();
-        auto *close_popup = new QToolButton(header);
-        close_popup->setIcon(fxm_icon("x.svg"));
-        close_popup->setToolTip(fxm_tr("OBSTitles.Close"));
-        close_popup->setAutoRaise(true);
-        close_popup->setCursor(Qt::ArrowCursor);
-        close_popup->setFixedSize(22, 22);
-        popup_header->addWidget(close_popup);
-        root->addWidget(header);
 
         const int initial_paint_mode = paint_mode_of(stroke);
         int paint_mode = initial_paint_mode;
@@ -220,7 +189,7 @@
         auto swatch_style = [border_name, highlight_name](const QColor &color, int size,
                                                           bool current = false) {
             return QStringLiteral(
-                "QPushButton{background:%1;border:%4px solid %2;border-radius:3px;"
+                "QPushButton{background:%1;border:%4px solid %2;border-radius:4px;"
                 "min-width:%3px;min-height:%3px;max-width:%3px;max-height:%3px;padding:0;}")
                 .arg(color.name(QColor::HexArgb), current ? highlight_name : border_name)
                 .arg(size - (current ? 4 : 2))
@@ -274,7 +243,7 @@
                 } else {
                     button->setEnabled(false);
                     button->setStyleSheet(QStringLiteral(
-                        "QPushButton{background:%1;border:1px solid %2;border-radius:3px;"
+                        "QPushButton{background:%1;border:1px solid %2;border-radius:4px;"
                         "min-width:18px;min-height:18px;max-width:18px;max-height:18px;padding:0;}")
                         .arg(section_bg_name, border_name));
                     button->setToolTip(QString());
@@ -436,7 +405,7 @@
         // Keep presets compact: only the quick preset strip is shown.
         preset_folders->hide();
         auto *preset_category = new QComboBox(preset_box);
-        preset_category->setAccessibleName(fxm_tr("OBSTitles.StylePresetCategory"));
+        preset_category->setAccessibleName(fxm_tr("OBSTitles.Category"));
         preset_layout->addWidget(preset_category);
         /* The library is long: show a few rows and scroll the rest. */
         auto *preset_scroll = new QScrollArea(preset_box);
@@ -471,8 +440,8 @@
         name_edit->setStyleSheet(control_style);
         auto *type = new QComboBox(gradient_form);
         type->addItem(fxm_tr("OBSTitles.Linear"), 0);
-        type->addItem(fxm_tr("OBSTitles.RadialGradient"), 1);
-        type->addItem(fxm_tr("OBSTitles.ConicalGradient"), 2);
+        type->addItem(fxm_tr("OBSTitles.Radial"), 1);
+        type->addItem(fxm_tr("OBSTitles.Conical"), 2);
         type->setStyleSheet(control_style);
         preset_category->setStyleSheet(control_style);
         auto *repeat_mode = new QComboBox(gradient_form);

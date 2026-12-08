@@ -9,7 +9,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 
 namespace fxm::extrusion {
@@ -151,6 +153,9 @@ struct Segment {
     QPointF facet;
     QPointF sample_a;
     QPointF sample_b;
+    /* The outline edge this piece of it was cut from: pieces of one edge lie
+     * on the same straight line. */
+    int line = -1;
 };
 
 /* Coordinates are snapped to this lattice, so shared points match exactly. */
@@ -318,19 +323,23 @@ void emit_bevel_solid(const std::vector<Contour> &contours,
                 half_thickness,
                 std::abs(signed_area(contour.points)) / length);
     }
-    constexpr double kMaximumCells = 6000.0;
+    /* The strongest simplification samples corners and curves more coarsely. */
+    const bool coarse = bevel.simplify >= 2;
+    const double maximum_cells = coarse ? 3500.0 : 6000.0;
     const double cell = std::max(
-        std::clamp(std::min(width, half_thickness) / 2.5, 1.5, 7.0),
-        std::sqrt(area / kMaximumCells));
+        coarse ? std::clamp(std::min(width, half_thickness) / 2.0, 1.5, 9.0)
+               : std::clamp(std::min(width, half_thickness) / 2.5, 1.5, 7.0),
+        std::sqrt(area / maximum_cells));
 
     /* No segment crosses a column line: it is cut there, on the exact line,
      * so both columns see the same point. */
     std::vector<Segment> segments;
     double left = 1.0e300, right = -1.0e300;
     double top = 1.0e300, bottom = -1.0e300;
+    int line = 0;
     for (const Contour &contour : contours) {
         const std::size_t count = contour.points.size();
-        for (std::size_t i = 0; i < count; ++i) {
+        for (std::size_t i = 0; i < count; ++i, ++line) {
             const std::size_t j = (i + 1) % count;
             const QPointF a = snapped(contour.points[i]);
             const QPointF b = snapped(contour.points[j]);
@@ -375,6 +384,7 @@ void emit_bevel_solid(const std::vector<Contour> &contours,
                 s.facet = contour.facet_normals[i];
                 s.sample_a = sample(t0);
                 s.sample_b = sample(t1);
+                s.line = line;
                 left = std::min({left, s.a.x(), s.b.x()});
                 right = std::max({right, s.a.x(), s.b.x()});
                 top = std::min({top, s.a.y(), s.b.y()});
@@ -388,8 +398,47 @@ void emit_bevel_solid(const std::vector<Contour> &contours,
     const double reach = std::max(width, cell) + 2.0 * cell;
     const SegmentBins bins(segments, reach);
 
+    struct Reach {
+        double distance = 0.0;
+        int segment = -1; /* set when the foot lies on its straight edge */
+    };
+    std::unordered_map<PointKey, Reach, PointHash> distances;
+    /* Distance to the line of a segment, positive inside. */
+    auto line_distance = [&](int segment, const QPointF &p) {
+        const Segment &s = segments[static_cast<std::size_t>(segment)];
+        return dot(s.a - p, s.normal);
+    };
+    auto reach_at = [&](const QPointF &p) {
+        const PointKey key {lattice(p.x()), lattice(p.y())};
+        const auto found = distances.find(key);
+        if (found != distances.end())
+            return found->second;
+        std::size_t segment = segments.size();
+        double t = 0.0;
+        Reach result;
+        result.distance = bins.nearest(p, segment, t);
+        if (result.distance < 2.0 * kSnap)
+            result.distance = 0.0;
+        if (segment < segments.size() &&
+            std::abs(line_distance(static_cast<int>(segment), p) -
+                     result.distance) < 0.02)
+            result.segment = static_cast<int>(segment);
+        distances.emplace(key, result);
+        return result;
+    };
+
     /* ---- Cut the inside into trapezoids. ---- */
     std::vector<std::vector<Corner>> pieces;
+    /* Where each piece lies: its column, its slab, and what bounds it on the
+     * left and right (an outline segment, or -1 for the column line). */
+    struct PieceInfo {
+        std::int64_t column;
+        std::int64_t y0;
+        std::int64_t y1;
+        int left;
+        int right;
+    };
+    std::vector<PieceInfo> piece_info;
     const std::int64_t first_column =
         static_cast<std::int64_t>(std::floor(left / cell));
     const std::int64_t last_column =
@@ -397,13 +446,30 @@ void emit_bevel_solid(const std::vector<Contour> &contours,
     const std::size_t columns =
         static_cast<std::size_t>(last_column - first_column + 1);
     std::vector<std::vector<std::size_t>> in_column(columns);
+    std::vector<std::size_t> column_of(segments.size());
+    /* Segments by horizontal band of one cell, so the inside parity of a slab
+     * only visits the segments that can cross it. */
+    const std::int64_t first_band =
+        static_cast<std::int64_t>(std::floor(top / cell));
+    const std::int64_t last_band =
+        static_cast<std::int64_t>(std::floor(bottom / cell));
+    std::vector<std::vector<std::size_t>> in_band(
+        static_cast<std::size_t>(last_band - first_band + 1));
     for (std::size_t i = 0; i < segments.size(); ++i) {
         const Segment &s = segments[i];
         const std::int64_t c = static_cast<std::int64_t>(
             std::floor((s.a.x() + s.b.x()) * 0.5 / cell + 1.0e-6));
-        in_column[static_cast<std::size_t>(std::clamp<std::int64_t>(
-            c - first_column, 0,
-            static_cast<std::int64_t>(columns) - 1))].push_back(i);
+        column_of[i] = static_cast<std::size_t>(std::clamp<std::int64_t>(
+            c - first_column, 0, static_cast<std::int64_t>(columns) - 1));
+        in_column[column_of[i]].push_back(i);
+        const std::int64_t from = std::clamp<std::int64_t>(
+            static_cast<std::int64_t>(std::floor(std::min(s.a.y(), s.b.y()) / cell)),
+            first_band, last_band);
+        const std::int64_t to = std::clamp<std::int64_t>(
+            static_cast<std::int64_t>(std::floor(std::max(s.a.y(), s.b.y()) / cell)),
+            first_band, last_band);
+        for (std::int64_t b = from; b <= to; ++b)
+            in_band[static_cast<std::size_t>(b - first_band)].push_back(i);
     }
     auto x_at = [&](const Segment &s, double y) {
         if (lattice(y) == lattice(s.a.y()))
@@ -443,16 +509,21 @@ void emit_bevel_solid(const std::vector<Contour> &contours,
             struct Cross { double x; std::size_t segment; };
             std::vector<Cross> inner;
             bool inside = false;
-            for (std::size_t c = 0; c <= column; ++c) {
-                for (const std::size_t i : in_column[c]) {
-                    const Segment &s = segments[i];
-                    if ((s.a.y() > middle) == (s.b.y() > middle))
-                        continue;
-                    if (c < column)
-                        inside = !inside;
-                    else
-                        inner.push_back({x_at(s, middle), i});
-                }
+            const std::int64_t band = std::clamp<std::int64_t>(
+                static_cast<std::int64_t>(std::floor(middle / cell)),
+                first_band, last_band);
+            for (const std::size_t i :
+                 in_band[static_cast<std::size_t>(band - first_band)]) {
+                const std::size_t c = column_of[i];
+                if (c > column)
+                    continue;
+                const Segment &s = segments[i];
+                if ((s.a.y() > middle) == (s.b.y() > middle))
+                    continue;
+                if (c < column)
+                    inside = !inside;
+                else
+                    inner.push_back({x_at(s, middle), i});
             }
             std::sort(inner.begin(), inner.end(),
                       [](const Cross &a, const Cross &b) { return a.x < b.x; });
@@ -484,8 +555,135 @@ void emit_bevel_solid(const std::vector<Contour> &contours,
                     continue;
                 pieces.push_back({side(k, y0), side(k + 1, y0),
                                   side(k + 1, y1), side(k, y1)});
+                piece_info.push_back(
+                    {static_cast<std::int64_t>(column), events[e],
+                     events[e + 1],
+                     k < 0 ? -1 : static_cast<int>(inner[k].segment),
+                     k + 1 >= count
+                         ? -1 : static_cast<int>(inner[k + 1].segment)});
             }
         }
+    }
+
+    /* ---- Join pieces that carry the very same surface. ----
+     * Where the height field is the flat face, or the slope of one straight
+     * edge, it is a single plane, so neighbouring pieces there become one and
+     * the shape does not change. Every corner of the original pieces is
+     * tested, so nothing is assumed between them that the full grid did not
+     * assume. The neighbours' points on shared lines are still collected
+     * below, so the surface stays closed. */
+    if (bevel.simplify >= 1 && pieces.size() > 1) {
+        constexpr int kMixed = -3;
+        constexpr int kPlateau = -2;
+        std::vector<int> kind(pieces.size(), kMixed);
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            bool plateau = true;
+            int shared = -1;
+            bool one_line = true;
+            for (const Corner &corner : pieces[i]) {
+                const Reach r = reach_at(corner.position);
+                plateau = plateau && r.distance >= width;
+                const int line_id =
+                    r.segment >= 0 ? segments[r.segment].line : -1;
+                if (line_id < 0 || (shared >= 0 && line_id != shared))
+                    one_line = false;
+                shared = line_id;
+            }
+            kind[i] = plateau ? kPlateau : one_line ? shared : kMixed;
+        }
+        auto same = [](const Corner &a, const Corner &b) {
+            return lattice(a.position.x()) == lattice(b.position.x()) &&
+                lattice(a.position.y()) == lattice(b.position.y());
+        };
+        std::vector<char> alive(pieces.size(), 1);
+        std::vector<std::size_t> order(pieces.size());
+        for (std::size_t i = 0; i < order.size(); ++i)
+            order[i] = i;
+        std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+            return piece_info[a].column != piece_info[b].column
+                ? piece_info[a].column < piece_info[b].column
+                : piece_info[a].y0 < piece_info[b].y0;
+        });
+
+        /* Down each column: the same two sides, slab after slab. */
+        struct VerticalKey {
+            std::int64_t column, y0;
+            int left, right;
+            bool operator<(const VerticalKey &o) const
+            {
+                return std::tie(column, y0, left, right) <
+                    std::tie(o.column, o.y0, o.left, o.right);
+            }
+        };
+        std::map<VerticalKey, std::size_t> below;
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            const PieceInfo &p = piece_info[i];
+            below[{p.column, p.y0, p.left, p.right}] = i;
+        }
+        for (const std::size_t i : order) {
+            if (!alive[i] || kind[i] == kMixed)
+                continue;
+            for (;;) {
+                PieceInfo &p = piece_info[i];
+                const auto next = below.find({p.column, p.y1, p.left, p.right});
+                if (next == below.end())
+                    break;
+                const std::size_t j = next->second;
+                if (j == i || !alive[j] || kind[j] != kind[i] ||
+                    !same(pieces[i][3], pieces[j][0]) ||
+                    !same(pieces[i][2], pieces[j][1]))
+                    break;
+                pieces[i][2] = pieces[j][2];
+                pieces[i][3] = pieces[j][3];
+                p.y1 = piece_info[j].y1;
+                alive[j] = 0;
+            }
+        }
+
+        /* Across columns: the same slab on both sides of a column line. */
+        struct AcrossKey {
+            std::int64_t column, y0, y1;
+            bool operator<(const AcrossKey &o) const
+            {
+                return std::tie(column, y0, y1) <
+                    std::tie(o.column, o.y0, o.y1);
+            }
+        };
+        std::map<AcrossKey, std::size_t> starting;
+        for (std::size_t i = 0; i < pieces.size(); ++i) {
+            const PieceInfo &p = piece_info[i];
+            if (alive[i] && p.left < 0)
+                starting[{p.column, p.y0, p.y1}] = i;
+        }
+        for (const std::size_t i : order) {
+            if (!alive[i] || kind[i] == kMixed)
+                continue;
+            for (;;) {
+                PieceInfo &p = piece_info[i];
+                if (p.right >= 0)
+                    break;
+                const auto next = starting.find({p.column + 1, p.y0, p.y1});
+                if (next == starting.end())
+                    break;
+                const std::size_t j = next->second;
+                if (j == i || !alive[j] || kind[j] != kind[i] ||
+                    !same(pieces[i][1], pieces[j][0]) ||
+                    !same(pieces[i][2], pieces[j][3]))
+                    break;
+                pieces[i][1] = pieces[j][1];
+                pieces[i][2] = pieces[j][2];
+                p.column = piece_info[j].column;
+                p.right = piece_info[j].right;
+                alive[j] = 0;
+            }
+        }
+
+        std::vector<std::vector<Corner>> joined;
+        joined.reserve(pieces.size());
+        for (std::size_t i = 0; i < pieces.size(); ++i)
+            if (alive[i])
+                joined.push_back(std::move(pieces[i]));
+        pieces = std::move(joined);
     }
 
     /* ---- Join neighbours: collect the points of every shared line. ---- */
@@ -573,34 +771,6 @@ void emit_bevel_solid(const std::vector<Contour> &contours,
     }
 
     /* ---- Slopes and flat faces. ---- */
-    struct Reach {
-        double distance = 0.0;
-        int segment = -1; /* set when the foot lies on its straight edge */
-    };
-    std::unordered_map<PointKey, Reach, PointHash> distances;
-    /* Distance to the line of a segment, positive inside. */
-    auto line_distance = [&](int segment, const QPointF &p) {
-        const Segment &s = segments[static_cast<std::size_t>(segment)];
-        return dot(s.a - p, s.normal);
-    };
-    auto reach_at = [&](const QPointF &p) {
-        const PointKey key {lattice(p.x()), lattice(p.y())};
-        const auto found = distances.find(key);
-        if (found != distances.end())
-            return found->second;
-        std::size_t segment = segments.size();
-        double t = 0.0;
-        Reach result;
-        result.distance = bins.nearest(p, segment, t);
-        if (result.distance < 2.0 * kSnap)
-            result.distance = 0.0;
-        if (segment < segments.size() &&
-            std::abs(line_distance(static_cast<int>(segment), p) -
-                     result.distance) < 0.02)
-            result.segment = static_cast<int>(segment);
-        distances.emplace(key, result);
-        return result;
-    };
     auto corner_at = [&](const QPointF &p) {
         const Reach r = reach_at(p);
         Corner corner;
@@ -957,7 +1127,8 @@ std::string BevelProfile::key() const
     if (!active())
         return stream.str();
     stream << ',' << height << ',' << width << ',' << curvature << ','
-           << segments << ',' << (front ? 1 : 0) << ',' << (back ? 1 : 0);
+           << segments << ',' << (front ? 1 : 0) << ',' << (back ? 1 : 0)
+           << ",s" << simplify;
     if (!chisel && !curve.empty()) {
         stream << ',' << (sample_straight ? 1 : 0) << (sample_even ? 1 : 0);
         for (const BevelCurvePoint &point : curve)

@@ -3,6 +3,8 @@
 #include <QList>
 #include <QStringList>
 namespace flux {
+// Path of the Flux Motion renderer shared by the whole suite, or empty.
+QString sharedFluxMotionRenderer();
 struct ProviderManifest {
     QString id,name,version,vendor,executionMode,executable,executablePath,manifestPath;
     int abiVersion=0, protocolVersion=0;

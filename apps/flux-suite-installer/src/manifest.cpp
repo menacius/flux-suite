@@ -1,4 +1,5 @@
 #include "manifest.h"
+#include "flux-locale.h"
 
 #include "network-utils.h"
 #include "update-security.h"
@@ -50,7 +51,7 @@ Manifest Manifest::load(const QString &source, QString *error)
         if (!result.publishedAt.isValid() || !result.expiresAt.isValid()
             || result.expiresAt <= QDateTime::currentDateTimeUtc()
             || result.publishedAt > QDateTime::currentDateTimeUtc().addSecs(300)) {
-            if (error) *error = QStringLiteral("The signed update catalog is expired or has invalid dates.");
+            if (error) *error = flux_text("FluxSetup.TheSignedUpdateCatalogIsExpiredOr");
             return {};
         }
         for (Product &product : result.products) {
@@ -78,7 +79,7 @@ Manifest Manifest::load(const QString &source, QString *error)
     }
     if (!sourceUrl.scheme().isEmpty() && !QFileInfo(source).isAbsolute()
         && !source.startsWith(QStringLiteral(":"))) {
-        if (error) *error = QStringLiteral("Unsupported manifest source: %1").arg(source);
+        if (error) *error = flux_text("FluxSetup.UnsupportedManifestSource").arg(source);
         return {};
     }
 
@@ -206,7 +207,7 @@ Manifest Manifest::fromJson(const QByteArray &json, QString *error)
     result.installer.size = static_cast<qint64>(installer.value(QStringLiteral("size")).toDouble());
     if (!result.installer.applicationSha256.isEmpty() &&
         !isSha256(result.installer.applicationSha256)) {
-        if (error) *error = QStringLiteral("Installer application hash is invalid.");
+        if (error) *error = flux_text("FluxSetup.InstallerApplicationHashIsInvalid");
         return {};
     }
 

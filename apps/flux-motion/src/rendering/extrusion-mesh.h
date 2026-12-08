@@ -63,6 +63,11 @@ struct BevelProfile {
     enum Shade { Smooth = 0, AutoSmooth = 1, Flat = 2 };
     int shade = AutoSmooth;
     double facet_angle = 0.5235987755982988;
+    /* Mesh simplification: 0 keeps one piece per grid cell, 1 joins
+     * neighbouring cells where the surface is the same plane or the same
+     * slope of one straight edge (the shape does not change), 2 also uses a
+     * coarser grid near corners and curves. */
+    int simplify = 1;
 
     bool active() const
     {

@@ -54,7 +54,7 @@ static QColor svg_color(QString value, const QColor &fallback, bool *none = null
         lower.startsWith(QStringLiteral("rgba("))) {
         const int begin = value.indexOf('(');
         QStringList c = value.mid(begin + 1, value.size() - begin - 2)
-                            .split(QRegularExpression(QStringLiteral("\\s*[,/]\\s*")),
+                            .split(FXM_STATIC_REGEX(QStringLiteral("\\s*[,/]\\s*")),
                                    Qt::SkipEmptyParts);
         if (c.size() >= 3) {
             auto component = [](QString s) {
@@ -75,7 +75,7 @@ static QColor svg_color(QString value, const QColor &fallback, bool *none = null
         lower.startsWith(QStringLiteral("hsla("))) {
         const int begin = value.indexOf('(');
         const QStringList c = value.mid(begin + 1, value.size() - begin - 2)
-                                  .split(QRegularExpression(QStringLiteral("\\s*[,/]\\s*")),
+                                  .split(FXM_STATIC_REGEX(QStringLiteral("\\s*[,/]\\s*")),
                                          Qt::SkipEmptyParts);
         if (c.size() >= 3) {
             const double hue = std::fmod(c[0].toDouble(), 360.0) / 360.0;
@@ -139,7 +139,7 @@ struct SvgStyle {
     double stroke_gradient_focal_x = 0.5;
     double stroke_gradient_focal_y = 0.5;
     QVector<QPair<double, QColor>> stroke_gradient_stops;
-    QString font_family = QStringLiteral("Sans Serif");
+    QString font_family = fxm_tr("OBSTitles.SansSerif");
     double font_size = 16.0;
     int font_weight = QFont::Normal;
     bool font_italic = false;
@@ -206,13 +206,13 @@ static SvgStyle svg_style(const SvgStyle &parent, const QMap<QString, QString> &
         out.current_color = svg_color(values.value(QStringLiteral("color")), out.current_color);
     if (values.contains(QStringLiteral("fill"))) {
         const QString fill=values.value(QStringLiteral("fill")).trimmed();
-        const QRegularExpressionMatch reference=QRegularExpression(QStringLiteral("^url\\(\\s*#([^\\s)]+)\\s*\\)$")).match(fill);
+        const QRegularExpressionMatch reference=FXM_STATIC_REGEX(QStringLiteral("^url\\(\\s*#([^\\s)]+)\\s*\\)$")).match(fill);
         if(reference.hasMatch()){out.fill_gradient_id=reference.captured(1);out.fill_none=false;}
         else{out.fill_gradient_id.clear();out.fill_gradient_stops.clear();out.fill=fill.compare(QStringLiteral("currentColor"),Qt::CaseInsensitive)==0?out.current_color:svg_color(fill,out.fill,&out.fill_none);}
     }
     if (values.contains(QStringLiteral("stroke"))) {
         const QString stroke=values.value(QStringLiteral("stroke")).trimmed();
-        const auto reference=QRegularExpression(QStringLiteral("^url\\(\\s*#([^\\s)]+)\\s*\\)$")).match(stroke);
+        const auto reference=FXM_STATIC_REGEX(QStringLiteral("^url\\(\\s*#([^\\s)]+)\\s*\\)$")).match(stroke);
         if(reference.hasMatch()){out.stroke_gradient_id=reference.captured(1);out.stroke_none=false;}
         else{out.stroke_gradient_id.clear();out.stroke_gradient_stops.clear();out.stroke=stroke.compare(QStringLiteral("currentColor"),Qt::CaseInsensitive)==0?out.current_color:svg_color(stroke,out.stroke,&out.stroke_none);}
     }
@@ -266,14 +266,14 @@ static QVector<SvgCssRule> svg_css_rules(const QByteArray &data)
 {
     QVector<SvgCssRule> rules;
     QString source = QString::fromUtf8(data);
-    source.remove(QRegularExpression(QStringLiteral("/\\*[\\s\\S]*?\\*/")));
-    const QRegularExpression style_re(
+    source.remove(FXM_STATIC_REGEX(QStringLiteral("/\\*[\\s\\S]*?\\*/")));
+    static const QRegularExpression style_re(
         QStringLiteral("<style(?:\\s[^>]*)?>([\\s\\S]*?)</style>"),
         QRegularExpression::CaseInsensitiveOption);
     auto style_matches = style_re.globalMatch(source);
     while (style_matches.hasNext()) {
         const QString sheet = style_matches.next().captured(1);
-        const QRegularExpression rule_re(QStringLiteral("([^{}]+)\\{([^{}]*)\\}"));
+        static const QRegularExpression rule_re(QStringLiteral("([^{}]+)\\{([^{}]*)\\}"));
         auto matches = rule_re.globalMatch(sheet);
         while (matches.hasNext()) {
             const auto match = matches.next();
@@ -299,13 +299,13 @@ static void svg_register_embedded_fonts(const QByteArray &data,
                                         const QString &svg_path)
 {
     const QString source = QString::fromUtf8(data);
-    const QRegularExpression face_re(
+    static const QRegularExpression face_re(
         QStringLiteral("@font-face\\s*\\{([\\s\\S]*?)\\}"),
         QRegularExpression::CaseInsensitiveOption);
     auto faces = face_re.globalMatch(source);
     while (faces.hasNext()) {
         const QString body = faces.next().captured(1);
-        const auto src_match = QRegularExpression(
+        const auto src_match = FXM_STATIC_REGEX(
             QStringLiteral("src\\s*:[^;]*url\\(\\s*['\"]?([^'\")]+)"),
             QRegularExpression::CaseInsensitiveOption).match(body);
         if (!src_match.hasMatch()) continue;
@@ -360,7 +360,7 @@ static QMap<QString, QString> svg_style_values(
         if (name == QStringLiteral("id")) id = attr.value().toString();
         if (name == QStringLiteral("class")) {
             const QStringList names = attr.value().toString().split(
-                QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+                FXM_STATIC_REGEX(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
             for (const QString &class_name : names) classes.insert(class_name);
         }
     }
@@ -767,7 +767,7 @@ static bool read_svg(const QString &path, QVector<SvgShape> &shapes, QRectF &vie
                 p = context.transform.map(p);
                 if (!p.isEmpty()) {
                     QString name = map.value(QStringLiteral("id"));
-                    if (name.isEmpty()) name = QStringLiteral("Shape %1").arg(unnamed++);
+                    if (name.isEmpty()) name = fxm_tr("OBSTitles.Shape2").arg(unnamed++);
                     SvgShape shape;shape.name=name;shape.path=p;shape.style=context.style;shape.closed=closed;
                     if (context.renderable) shapes.push_back(shape);
                     else if (!map.value(QStringLiteral("id")).isEmpty()) definitions.insert(map.value(QStringLiteral("id")), shape);
@@ -1295,7 +1295,7 @@ static QByteArray psd_text_engine_data(const QByteArray &block)
 static QVector<double> psd_engine_numbers(const QString &source)
 {
     QVector<double> values;
-    auto cursor = QRegularExpression(
+    auto cursor = FXM_STATIC_REGEX(
         QStringLiteral("[-+]?(?:\\d*\\.\\d+|\\d+\\.?)(?:[eE][-+]?\\d+)?"))
         .globalMatch(source);
     while (cursor.hasNext()) values.push_back(cursor.next().captured().toDouble());
@@ -1455,7 +1455,7 @@ static QVector<QString> psd_engine_dictionaries(const QString &engine,
 
 static QVector<double> psd_engine_run_lengths(const QString &section)
 {
-    const auto match = QRegularExpression(
+    const auto match = FXM_STATIC_REGEX(
         QStringLiteral("/RunLengthArray\\s*\\[([^\\]]*)\\]"))
         .match(section);
     return match.hasMatch() ? psd_engine_numbers(match.captured(1))
@@ -1489,7 +1489,7 @@ static RichTextDocument psd_rich_text(const QByteArray &block,
     }
     const QString engine = QString::fromLatin1(engine_bytes);
     QStringList fonts;
-    auto font_matches = QRegularExpression(
+    auto font_matches = FXM_STATIC_REGEX(
         QStringLiteral("/Name\\s*\\(([^)]*)\\)"))
         .globalMatch(engine);
     while (font_matches.hasNext()) {
@@ -1642,7 +1642,7 @@ static ImportedDocument read_psd(const QString &path)
                     else if(key=="brit"||key=="levl"||key=="curv"||key=="expA"||key=="vibA"||key=="hue2"||key=="blnc"||key=="blwh"||key=="phfl"||key=="mixr"||key=="clrL"||key=="nvrt"||key=="post"||key=="thrs"||key=="grdm"||key=="selc")rec.layer.kind=Kind::Adjustment;
                     else if(key=="lsct"&&block.size()>=4){BeReader br(block);rec.section=int(br.u32());rec.layer.kind=rec.section==3?Kind::GroupEnd:Kind::Group;}
                 }
-                r.seek(extra_end); if(rec.layer.name.isEmpty())rec.layer.name=QStringLiteral("Layer %1").arg(n+1); records.push_back(rec);
+                r.seek(extra_end); if(rec.layer.name.isEmpty())rec.layer.name=fxm_tr("OBSTitles.Layer2").arg(n+1); records.push_back(rec);
             }
             for(PsdRecord &rec:records){QMap<int,QByteArray> planes;const int w=rec.layer.rect.width(),h=rec.layer.rect.height();for(const auto &channel:rec.channels){const QByteArray block=r.bytes(channel.second);const QByteArray decoded=decode_psd_channel(block,w,h);if(!decoded.isEmpty())planes.insert(channel.first,decoded);}
                 if(w>0&&h>0&&!planes.isEmpty()){rec.layer.pixels=QImage(w,h,QImage::Format_ARGB32);for(int y=0;y<h;++y)for(int x=0;x<w;++x){const int p=y*w+x;const int a=planes.contains(-1)?quint8(planes[-1][p]):255;int red=0,green=0,blue=0;if(color_mode==1){red=green=blue=planes.contains(0)?quint8(planes[0][p]):0;}else if(color_mode==4){const int c=planes.contains(0)?quint8(planes[0][p]):255,m=planes.contains(1)?quint8(planes[1][p]):255,yellow=planes.contains(2)?quint8(planes[2][p]):255,k=planes.contains(3)?quint8(planes[3][p]):255;red=c*k/255;green=m*k/255;blue=yellow*k/255;}else{red=planes.contains(0)?quint8(planes[0][p]):0;green=planes.contains(1)?quint8(planes[1][p]):0;blue=planes.contains(2)?quint8(planes[2][p]):0;}rec.layer.pixels.setPixel(x,y,qRgba(red,green,blue,a));}}
@@ -1691,7 +1691,7 @@ static QString parse_gimp_text_parasite(const QByteArray &data, QString *font, d
     auto quoted=[&](const QString &key){QRegularExpression re(QStringLiteral("(?:^|[\\s(])%1\\s+\"((?:\\\\.|[^\"])*)\"").arg(QRegularExpression::escape(key)));auto m=re.match(source);return m.hasMatch()?unescape_gimp_string(m.captured(1)):QString();};
     QString text=quoted(QStringLiteral("text"));if(text.isEmpty())text=quoted(QStringLiteral("markup"));
     if(font){QString found=quoted(QStringLiteral("font"));if(!found.isEmpty())*font=found;}
-    if(font_size){QRegularExpression re(QStringLiteral("font-size\\s+([0-9.]+)"));auto m=re.match(source);if(m.hasMatch())*font_size=m.captured(1).toDouble();}
+    if(font_size){static const QRegularExpression re(QStringLiteral("font-size\\s+([0-9.]+)"));auto m=re.match(source);if(m.hasMatch())*font_size=m.captured(1).toDouble();}
     return text;
 }
 
@@ -1706,7 +1706,7 @@ static ImportedDocument read_xcf(const QString &path)
 {
     ImportedDocument doc;QFile file(path);if(!file.open(QIODevice::ReadOnly)){doc.error=file.errorString();return doc;}if(file.size()>512ll*1024ll*1024ll){doc.error=fxm_tr("OBSTitles.ImportDocumentTooLarge");return doc;}const QByteArray data=file.readAll();BeReader r(data);
     const QByteArray header=r.bytes(14);if(!header.startsWith("gimp xcf ")){doc.error=fxm_tr("OBSTitles.ImportInvalidXcf");return doc;}
-    int version=0;const QRegularExpressionMatch vm=QRegularExpression(QStringLiteral("v(\\d+)"),QRegularExpression::CaseInsensitiveOption).match(QString::fromLatin1(header));if(vm.hasMatch())version=vm.captured(1).toInt();
+    int version=0;const QRegularExpressionMatch vm=FXM_STATIC_REGEX(QStringLiteral("v(\\d+)"),QRegularExpression::CaseInsensitiveOption).match(QString::fromLatin1(header));if(vm.hasMatch())version=vm.captured(1).toInt();
     const bool wide_offsets=version>=11;auto offset=[&](BeReader &reader)->quint64{return wide_offsets?reader.u64():reader.u32();};
     const int width=int(r.u32()),height=int(r.u32()),base_type=int(r.u32());Q_UNUSED(base_type);if(version>=4)r.u32();
     if(width<=0||height<=0||width>30000||height>30000||quint64(width)*quint64(height)>100000000ULL){doc.error=fxm_tr("OBSTitles.ImportDocumentTooLarge");return doc;}doc.size=QSize(width,height);int compression=1;QVector<QRgb> palette;
@@ -1714,7 +1714,7 @@ static ImportedDocument read_xcf(const QString &path)
     if(compression>2){doc.error=fxm_tr("OBSTitles.ImportUnsupportedXcfCompression");return doc;}
     QVector<quint64> layer_offsets;while(r.ok(wide_offsets?8:4)){const quint64 value=offset(r);if(!value)break;layer_offsets.push_back(value);}while(r.ok(wide_offsets?8:4)){if(!offset(r))break;}
     struct XcfPending{ImportedLayer layer;quint64 hierarchy=0;bool group=false;QVector<int>path;};QVector<XcfPending> pending;
-    for(int index=0;index<layer_offsets.size();++index){r.seek(layer_offsets[index]);if(!r.ok(12))continue;XcfPending item;const int lw=int(r.u32()),lh=int(r.u32()),layer_type=int(r.u32());item.layer.rect=QRect(0,0,lw,lh);item.layer.name=xcf_string(r);if(item.layer.name.isEmpty())item.layer.name=QStringLiteral("Layer %1").arg(index+1);
+    for(int index=0;index<layer_offsets.size();++index){r.seek(layer_offsets[index]);if(!r.ok(12))continue;XcfPending item;const int lw=int(r.u32()),lh=int(r.u32()),layer_type=int(r.u32());item.layer.rect=QRect(0,0,lw,lh);item.layer.name=xcf_string(r);if(item.layer.name.isEmpty())item.layer.name=fxm_tr("OBSTitles.Layer2").arg(index+1);
         while(r.ok(8)){const quint32 type=r.u32(),length=r.u32();const QByteArray property=r.bytes(length);if(type==0)break;BeReader pr(property);
             if(type==6&&property.size()>=4)item.layer.opacity=qBound(0.0,double(pr.u32())/255.0,1.0);
             else if(type==7&&property.size()>=4)item.layer.blend=xcf_blend(int(pr.u32()));

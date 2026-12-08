@@ -7,97 +7,97 @@ constexpr int kTextAnimatorTreeKindSelector = 2;
 QString text_animator_unit_label(TextAnimatorUnit unit)
 {
     switch (unit) {
-    case TextAnimatorUnit::Grapheme: return QStringLiteral("Grapheme clusters");
-    case TextAnimatorUnit::Character: return QStringLiteral("Characters");
-    case TextAnimatorUnit::CharacterExcludingSpaces: return QStringLiteral("Characters excluding spaces");
-    case TextAnimatorUnit::Word: return QStringLiteral("Words");
-    case TextAnimatorUnit::Line: return QStringLiteral("Lines");
-    case TextAnimatorUnit::Paragraph: return QStringLiteral("Paragraphs");
-    case TextAnimatorUnit::RichTextRun: return QStringLiteral("Rich-text runs");
-    case TextAnimatorUnit::WholeLayer: return QStringLiteral("Whole text layer");
-    case TextAnimatorUnit::Sentence: return QStringLiteral("Sentences");
+    case TextAnimatorUnit::Grapheme: return fxm_tr("OBSTitles.GraphemeClusters");
+    case TextAnimatorUnit::Character: return fxm_tr("OBSTitles.Characters");
+    case TextAnimatorUnit::CharacterExcludingSpaces: return fxm_tr("OBSTitles.CharactersExcludingSpaces");
+    case TextAnimatorUnit::Word: return fxm_tr("OBSTitles.Words");
+    case TextAnimatorUnit::Line: return fxm_tr("OBSTitles.Lines");
+    case TextAnimatorUnit::Paragraph: return fxm_tr("OBSTitles.Paragraphs");
+    case TextAnimatorUnit::RichTextRun: return fxm_tr("OBSTitles.RichTextRuns");
+    case TextAnimatorUnit::WholeLayer: return fxm_tr("OBSTitles.WholeTextLayer");
+    case TextAnimatorUnit::Sentence: return fxm_tr("OBSTitles.Sentences");
     }
-    return QStringLiteral("Grapheme clusters");
+    return fxm_tr("OBSTitles.GraphemeClusters");
 }
 
 QString text_animator_property_label(TextAnimatorPropertyType type)
 {
     switch (type) {
-    case TextAnimatorPropertyType::Position: return QStringLiteral("Position");
-    case TextAnimatorPropertyType::AnchorPoint: return QStringLiteral("Anchor Point");
-    case TextAnimatorPropertyType::Scale: return QStringLiteral("Scale");
-    case TextAnimatorPropertyType::Rotation: return QStringLiteral("Rotation");
-    case TextAnimatorPropertyType::CharacterRotation: return QStringLiteral("Character Rotation");
-    case TextAnimatorPropertyType::Skew: return QStringLiteral("Skew");
-    case TextAnimatorPropertyType::SkewAxis: return QStringLiteral("Skew Axis");
-    case TextAnimatorPropertyType::Opacity: return QStringLiteral("Opacity");
-    case TextAnimatorPropertyType::FontSize: return QStringLiteral("Font Size");
-    case TextAnimatorPropertyType::HorizontalScale: return QStringLiteral("Horizontal Scale");
-    case TextAnimatorPropertyType::VerticalScale: return QStringLiteral("Vertical Scale");
-    case TextAnimatorPropertyType::Tracking: return QStringLiteral("Tracking");
-    case TextAnimatorPropertyType::BaselineShift: return QStringLiteral("Baseline Shift");
-    case TextAnimatorPropertyType::FillColor: return QStringLiteral("Fill Color");
-    case TextAnimatorPropertyType::FillOpacity: return QStringLiteral("Fill Opacity");
-    case TextAnimatorPropertyType::StrokeColor: return QStringLiteral("Stroke Color");
-    case TextAnimatorPropertyType::StrokeWidth: return QStringLiteral("Stroke Width");
-    case TextAnimatorPropertyType::StrokeOpacity: return QStringLiteral("Stroke Opacity");
-    case TextAnimatorPropertyType::LineSpacing: return QStringLiteral("Line Spacing");
-    case TextAnimatorPropertyType::SpaceBeforeParagraph: return QStringLiteral("Space Before Paragraph");
-    case TextAnimatorPropertyType::SpaceAfterParagraph: return QStringLiteral("Space After Paragraph");
-    case TextAnimatorPropertyType::WordSpacing: return QStringLiteral("Word Spacing");
-    case TextAnimatorPropertyType::TextBoxPositionOffset: return QStringLiteral("Text Box Position Offset");
-    case TextAnimatorPropertyType::TextBoxScale: return QStringLiteral("Text Box Scale");
-    case TextAnimatorPropertyType::LineAlignmentOffset: return QStringLiteral("Per-line Alignment Offset");
-    case TextAnimatorPropertyType::Blur: return QStringLiteral("Blur");
-    case TextAnimatorPropertyType::GlowIntensity: return QStringLiteral("Glow Intensity");
-    case TextAnimatorPropertyType::ShadowOffset: return QStringLiteral("Shadow Offset");
-    case TextAnimatorPropertyType::ShadowOpacity: return QStringLiteral("Shadow Opacity");
-    case TextAnimatorPropertyType::CharacterVisibility: return QStringLiteral("Character Visibility");
-    case TextAnimatorPropertyType::CharacterReveal: return QStringLiteral("Character Reveal");
-    case TextAnimatorPropertyType::CharacterReplacement: return QStringLiteral("Character Replacement");
-    case TextAnimatorPropertyType::ScrambleAmount: return QStringLiteral("Scramble Amount");
+    case TextAnimatorPropertyType::Position: return fxm_tr("OBSTitles.Position");
+    case TextAnimatorPropertyType::AnchorPoint: return fxm_tr("OBSTitles.AnchorPoint");
+    case TextAnimatorPropertyType::Scale: return fxm_tr("OBSTitles.Scale");
+    case TextAnimatorPropertyType::Rotation: return fxm_tr("OBSTitles.Rotation");
+    case TextAnimatorPropertyType::CharacterRotation: return fxm_tr("OBSTitles.CharacterRotation");
+    case TextAnimatorPropertyType::Skew: return fxm_tr("OBSTitles.Skew");
+    case TextAnimatorPropertyType::SkewAxis: return fxm_tr("OBSTitles.SkewAxis");
+    case TextAnimatorPropertyType::Opacity: return fxm_tr("OBSTitles.Opacity");
+    case TextAnimatorPropertyType::FontSize: return fxm_tr("OBSTitles.FontSize");
+    case TextAnimatorPropertyType::HorizontalScale: return fxm_tr("OBSTitles.HorizontalScale");
+    case TextAnimatorPropertyType::VerticalScale: return fxm_tr("OBSTitles.VerticalScale");
+    case TextAnimatorPropertyType::Tracking: return fxm_tr("OBSTitles.Tracking2");
+    case TextAnimatorPropertyType::BaselineShift: return fxm_tr("OBSTitles.BaselineShift");
+    case TextAnimatorPropertyType::FillColor: return fxm_tr("OBSTitles.FillColor");
+    case TextAnimatorPropertyType::FillOpacity: return fxm_tr("OBSTitles.FillOpacity");
+    case TextAnimatorPropertyType::StrokeColor: return fxm_tr("OBSTitles.StrokeColor");
+    case TextAnimatorPropertyType::StrokeWidth: return fxm_tr("OBSTitles.StrokeWidth");
+    case TextAnimatorPropertyType::StrokeOpacity: return fxm_tr("OBSTitles.StrokeOpacity");
+    case TextAnimatorPropertyType::LineSpacing: return fxm_tr("OBSTitles.LineSpacing");
+    case TextAnimatorPropertyType::SpaceBeforeParagraph: return fxm_tr("OBSTitles.ParagraphSpaceBefore");
+    case TextAnimatorPropertyType::SpaceAfterParagraph: return fxm_tr("OBSTitles.ParagraphSpaceAfter");
+    case TextAnimatorPropertyType::WordSpacing: return fxm_tr("OBSTitles.WordSpacing");
+    case TextAnimatorPropertyType::TextBoxPositionOffset: return fxm_tr("OBSTitles.TextBoxPositionOffset");
+    case TextAnimatorPropertyType::TextBoxScale: return fxm_tr("OBSTitles.TextBoxScale");
+    case TextAnimatorPropertyType::LineAlignmentOffset: return fxm_tr("OBSTitles.PerLineAlignmentOffset");
+    case TextAnimatorPropertyType::Blur: return fxm_tr("OBSTitles.Blur");
+    case TextAnimatorPropertyType::GlowIntensity: return fxm_tr("OBSTitles.GlowIntensity");
+    case TextAnimatorPropertyType::ShadowOffset: return fxm_tr("OBSTitles.ShadowOffset");
+    case TextAnimatorPropertyType::ShadowOpacity: return fxm_tr("OBSTitles.ShadowOpacity");
+    case TextAnimatorPropertyType::CharacterVisibility: return fxm_tr("OBSTitles.CharacterVisibility");
+    case TextAnimatorPropertyType::CharacterReveal: return fxm_tr("OBSTitles.CharacterReveal");
+    case TextAnimatorPropertyType::CharacterReplacement: return fxm_tr("OBSTitles.CharacterReplacement");
+    case TextAnimatorPropertyType::ScrambleAmount: return fxm_tr("OBSTitles.ScrambleAmount");
     }
-    return QStringLiteral("Property");
+    return fxm_tr("OBSTitles.Property");
 }
 
 QString text_selector_type_label(TextSelectorType type)
 {
     switch (type) {
-    case TextSelectorType::Range: return QStringLiteral("Range Selector");
-    case TextSelectorType::Procedural: return QStringLiteral("Procedural Selector");
-    case TextSelectorType::TextBased: return QStringLiteral("Text-based Selector");
-    case TextSelectorType::Wiggly: return QStringLiteral("Wiggly Selector");
-    case TextSelectorType::Staggered: return QStringLiteral("Staggered Selector");
+    case TextSelectorType::Range: return fxm_tr("OBSTitles.RangeSelector");
+    case TextSelectorType::Procedural: return fxm_tr("OBSTitles.ProceduralSelector");
+    case TextSelectorType::TextBased: return fxm_tr("OBSTitles.TextBasedSelector");
+    case TextSelectorType::Wiggly: return fxm_tr("OBSTitles.WigglySelector");
+    case TextSelectorType::Staggered: return fxm_tr("OBSTitles.StaggeredSelector");
     }
-    return QStringLiteral("Selector");
+    return fxm_tr("OBSTitles.Selector");
 }
 
 QString text_selector_combination_label(TextSelectorCombinationMode mode)
 {
     switch (mode) {
-    case TextSelectorCombinationMode::Add: return QStringLiteral("Add");
-    case TextSelectorCombinationMode::Subtract: return QStringLiteral("Subtract");
-    case TextSelectorCombinationMode::Intersect: return QStringLiteral("Intersect");
-    case TextSelectorCombinationMode::Difference: return QStringLiteral("Difference");
-    case TextSelectorCombinationMode::Minimum: return QStringLiteral("Minimum");
-    case TextSelectorCombinationMode::Maximum: return QStringLiteral("Maximum");
-    case TextSelectorCombinationMode::Multiply: return QStringLiteral("Multiply");
+    case TextSelectorCombinationMode::Add: return fxm_tr("OBSTitles.Add");
+    case TextSelectorCombinationMode::Subtract: return fxm_tr("OBSTitles.Subtract");
+    case TextSelectorCombinationMode::Intersect: return fxm_tr("OBSTitles.BooleanIntersect");
+    case TextSelectorCombinationMode::Difference: return fxm_tr("OBSTitles.Difference");
+    case TextSelectorCombinationMode::Minimum: return fxm_tr("OBSTitles.Minimum");
+    case TextSelectorCombinationMode::Maximum: return fxm_tr("OBSTitles.Maximum");
+    case TextSelectorCombinationMode::Multiply: return fxm_tr("OBSTitles.BlendModeMultiply");
     }
-    return QStringLiteral("Intersect");
+    return fxm_tr("OBSTitles.BooleanIntersect");
 }
 
 QString text_change_behaviour_label(TextChangeBehaviour value)
 {
     switch (value) {
-    case TextChangeBehaviour::Restart: return QStringLiteral("Restart when text changes");
-    case TextChangeBehaviour::ContinueLocalTime: return QStringLiteral("Continue current local time");
-    case TextChangeBehaviour::PreserveCompletion: return QStringLiteral("Preserve completion percentage");
-    case TextChangeBehaviour::AnimateNewOnly: return QStringLiteral("Animate only newly added text");
-    case TextChangeBehaviour::AnimateRemovedOnly: return QStringLiteral("Animate only removed text");
-    case TextChangeBehaviour::AnimateChangedOnly: return QStringLiteral("Animate only changed text");
-    case TextChangeBehaviour::ReevaluateFullText: return QStringLiteral("Re-evaluate full text");
+    case TextChangeBehaviour::Restart: return fxm_tr("OBSTitles.RestartWhenTextChanges");
+    case TextChangeBehaviour::ContinueLocalTime: return fxm_tr("OBSTitles.ContinueCurrentLocalTime");
+    case TextChangeBehaviour::PreserveCompletion: return fxm_tr("OBSTitles.PreserveCompletionPercentage");
+    case TextChangeBehaviour::AnimateNewOnly: return fxm_tr("OBSTitles.AnimateOnlyNewlyAddedText");
+    case TextChangeBehaviour::AnimateRemovedOnly: return fxm_tr("OBSTitles.AnimateOnlyRemovedText");
+    case TextChangeBehaviour::AnimateChangedOnly: return fxm_tr("OBSTitles.AnimateOnlyChangedText");
+    case TextChangeBehaviour::ReevaluateFullText: return fxm_tr("OBSTitles.ReEvaluateFullText");
     }
-    return QStringLiteral("Re-evaluate full text");
+    return fxm_tr("OBSTitles.ReEvaluateFullText");
 }
 
 TextAnimatorProperty make_default_text_animator_property(TextAnimatorPropertyType type,
@@ -193,18 +193,18 @@ const std::vector<TextAnimatorPropertyGroup> &text_animator_property_groups()
 {
     using T = TextAnimatorPropertyType;
     static const std::vector<TextAnimatorPropertyGroup> groups = {
-        {"Transform", {T::Position, T::AnchorPoint, T::Scale, T::HorizontalScale,
+        {"OBSTitles.Transform", {T::Position, T::AnchorPoint, T::Scale, T::HorizontalScale,
                        T::VerticalScale, T::Rotation, T::CharacterRotation, T::Skew,
                        T::SkewAxis}},
-        {"Appearance", {T::Opacity, T::FillColor, T::FillOpacity, T::StrokeColor,
+        {"OBSTitles.Appearance", {T::Opacity, T::FillColor, T::FillOpacity, T::StrokeColor,
                         T::StrokeWidth, T::StrokeOpacity, T::Blur, T::GlowIntensity,
                         T::ShadowOffset, T::ShadowOpacity}},
-        {"Typography and spacing", {T::FontSize, T::Tracking, T::WordSpacing,
+        {"OBSTitles.TypographyAndSpacing", {T::FontSize, T::Tracking, T::WordSpacing,
                                     T::BaselineShift, T::LineSpacing,
                                     T::SpaceBeforeParagraph, T::SpaceAfterParagraph,
                                     T::LineAlignmentOffset, T::TextBoxPositionOffset,
                                     T::TextBoxScale}},
-        {"Reveal", {T::CharacterVisibility, T::CharacterReveal, T::CharacterReplacement,
+        {"OBSTitles.Reveal", {T::CharacterVisibility, T::CharacterReveal, T::CharacterReplacement,
                     T::ScrambleAmount}},
     };
     return groups;
@@ -213,12 +213,12 @@ const std::vector<TextAnimatorPropertyGroup> &text_animator_property_groups()
 QString text_animator_component_label(TextAnimatorPropertyType type, int component)
 {
     if (text_animator_property_is_color(type)) {
-        static const char *labels[] = {"Alpha", "Red", "Green", "Blue"};
-        return QString::fromLatin1(labels[std::clamp(component, 0, 3)]);
+        static const char *labels[] = {"OBSTitles.Alpha", "OBSTitles.Red", "OBSTitles.Green", "OBSTitles.Blue"};
+        return fxm_tr(labels[std::clamp(component, 0, 3)]);
     }
     if (text_animator_property_component_count(type) == 2)
         return component == 0 ? QStringLiteral("X") : QStringLiteral("Y");
-    return QStringLiteral("Value");
+    return fxm_tr("OBSTitles.ChartValue");
 }
 }
 
@@ -231,7 +231,7 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
     const QColor section_bg = palette.color(QPalette::Window).lightness() < 128
         ? palette.color(QPalette::Window).lighter(112)
         : palette.color(QPalette::Window).darker(104);
-    text_animators_box_ = new QGroupBox(QStringLiteral("Text Animators"), parent);
+    text_animators_box_ = new QGroupBox(fxm_tr("OBSTitles.TextAnimators"), parent);
     text_animators_box_->setStyleSheet(QStringLiteral(
         "QGroupBox{background:%1;border:none;margin:0;padding:0;font-size:11px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:14px;top:8px;padding:0;background:transparent;}"
@@ -242,7 +242,7 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
     layout->setSpacing(6);
 
     /* ── Add ── */
-    btn_text_animator_add_ = new QPushButton(QStringLiteral("Add animator"), text_animators_box_);
+    btn_text_animator_add_ = new QPushButton(fxm_tr("OBSTitles.AddAnimator"), text_animators_box_);
     btn_text_animator_add_->setIcon(fxm_icon("add.svg", palette.color(QPalette::HighlightedText)));
     btn_text_animator_add_->setToolTip(QStringLiteral(
         "Add a blank animator, a ready-made entrance or exit, or import a preset file."));
@@ -271,15 +271,15 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
     auto *animator_actions = new QHBoxLayout();
     animator_actions->setSpacing(3);
     btn_text_animator_duplicate_ = fxm_make_tool_button("duplicate.svg", QString(),
-        QStringLiteral("Duplicate animator"), text_animator_detail_);
+        fxm_tr("OBSTitles.DuplicateAnimator"), text_animator_detail_);
     btn_text_animator_up_ = fxm_make_tool_button("move-up.svg", QString(),
-        QStringLiteral("Move animator up"), text_animator_detail_);
+        fxm_tr("OBSTitles.MoveAnimatorUp"), text_animator_detail_);
     btn_text_animator_down_ = fxm_make_tool_button("move-down.svg", QString(),
-        QStringLiteral("Move animator down"), text_animator_detail_);
+        fxm_tr("OBSTitles.MoveAnimatorDown"), text_animator_detail_);
     btn_text_animator_save_preset_ = fxm_make_tool_button("save.svg", QString(),
-        QStringLiteral("Save animator as a reusable preset…"), text_animator_detail_);
+        fxm_tr("OBSTitles.SaveAnimatorAsAReusablePreset"), text_animator_detail_);
     btn_text_animator_delete_ = fxm_make_tool_button("delete.svg", QString(),
-        QStringLiteral("Delete animator"), text_animator_detail_);
+        fxm_tr("OBSTitles.DeleteAnimator"), text_animator_detail_);
     animator_actions->addWidget(btn_text_animator_duplicate_);
     animator_actions->addWidget(btn_text_animator_up_);
     animator_actions->addWidget(btn_text_animator_down_);
@@ -289,7 +289,7 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
     detail->addLayout(animator_actions);
 
     /* ── Settings of the selected animator ── */
-    auto *settings = new FxmSubsection(QStringLiteral("Animator settings"),
+    auto *settings = new FxmSubsection(fxm_tr("OBSTitles.AnimatorSettings"),
                                        QStringLiteral("textanimator.settings"),
                                        text_animator_detail_);
     auto *settings_host = new QWidget(settings);
@@ -302,12 +302,12 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
     cmb_text_animator_granularity_->setToolTip(QStringLiteral(
         "The unit this animator treats as one piece."));
     seg_text_animator_blend_ = new FxmSegmentedControl(settings_host);
-    seg_text_animator_blend_->addOption(QStringLiteral("Add"), nullptr,
-        QStringLiteral("Add to the result of the animators above."));
-    seg_text_animator_blend_->addOption(QStringLiteral("Replace"), nullptr,
-        QStringLiteral("Replace the result of the animators above."));
-    seg_text_animator_blend_->addOption(QStringLiteral("Multiply"), nullptr,
-        QStringLiteral("Multiply with the result of the animators above."));
+    seg_text_animator_blend_->addOption(fxm_tr("OBSTitles.Add"), nullptr,
+        fxm_tr("OBSTitles.AddToTheResultOfTheAnimators"));
+    seg_text_animator_blend_->addOption(fxm_tr("OBSTitles.Replace"), nullptr,
+        fxm_tr("OBSTitles.ReplaceTheResultOfTheAnimatorsAbove"));
+    seg_text_animator_blend_->addOption(fxm_tr("OBSTitles.BlendModeMultiply"), nullptr,
+        fxm_tr("OBSTitles.MultiplyWithTheResultOfTheAnimators"));
     cmb_text_animator_change_behaviour_ = new QComboBox(settings_host);
     for (int i = (int)TextChangeBehaviour::Restart;
          i <= (int)TextChangeBehaviour::ReevaluateFullText; ++i)
@@ -319,13 +319,13 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
         combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         combo->setMinimumContentsLength(4);
     }
-    fxm_add_inspector_row(animator_form, QStringLiteral("Name"), edt_text_animator_name_);
-    fxm_add_inspector_row(animator_form, QStringLiteral("Animate by"), cmb_text_animator_granularity_);
-    fxm_add_inspector_row(animator_form, QStringLiteral("Blend"), seg_text_animator_blend_);
-    fxm_add_inspector_row(animator_form, QStringLiteral("On new text"), cmb_text_animator_change_behaviour_);
+    fxm_add_inspector_row(animator_form, fxm_tr("OBSTitles.Name"), edt_text_animator_name_);
+    fxm_add_inspector_row(animator_form, fxm_tr("OBSTitles.AnimateBy"), cmb_text_animator_granularity_);
+    fxm_add_inspector_row(animator_form, fxm_tr("OBSTitles.Blend"), seg_text_animator_blend_);
+    fxm_add_inspector_row(animator_form, fxm_tr("OBSTitles.OnNewText"), cmb_text_animator_change_behaviour_);
     settings->body()->addWidget(settings_host);
     chk_text_animator_transform_as_unit_ = new FxmSwitch(
-        QStringLiteral("Transform each unit as one piece"), settings);
+        fxm_tr("OBSTitles.TransformEachUnitAsOnePiece"), settings);
     chk_text_animator_transform_as_unit_->setToolTip(QStringLiteral(
         "Use one shared transform origin for every glyph in the selected word, "
         "line, sentence, paragraph, or rich-text run."));
@@ -352,15 +352,15 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
     };
     sec_text_animator_properties_ = make_item_block(
         QStringLiteral("Properties"), QStringLiteral("textanimator.properties"),
-        QStringLiteral("Add a property to animate."),
-        QStringLiteral("What changes. Tick to switch a property on or off."),
-        QStringLiteral("Nothing changes yet. Add a property such as Position or Opacity."),
+        fxm_tr("OBSTitles.AddAPropertyToAnimate"),
+        fxm_tr("OBSTitles.WhatChangesTickToSwitchAProperty"),
+        fxm_tr("OBSTitles.NothingChangesYetAddAPropertySuch"),
         &btn_text_animator_add_property_, &lbl_text_animator_properties_empty_,
         &lst_text_animator_properties_);
     sec_text_animator_selectors_ = make_item_block(
         QStringLiteral("Selectors"), QStringLiteral("textanimator.selectors"),
-        QStringLiteral("Add a selector."),
-        QStringLiteral("Which text is affected. Tick to switch a selector on or off."),
+        fxm_tr("OBSTitles.AddASelector"),
+        fxm_tr("OBSTitles.WhichTextIsAffectedTickToSwitch"),
         QStringLiteral("The properties affect all of the text. Add a selector to sweep "
                        "across it or to pick parts of it."),
         &btn_text_animator_add_selector_, &lbl_text_animator_selectors_empty_,
@@ -370,9 +370,9 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
     sec_text_animator_item_ = new FxmSubsection(QString(), QStringLiteral("textanimator.item"),
                                                 text_animator_detail_);
     btn_text_animator_item_up_ = fxm_make_tool_button("move-up.svg", QString(),
-        QStringLiteral("Move up"), sec_text_animator_item_);
+        fxm_tr("OBSTitles.MoveUp2"), sec_text_animator_item_);
     btn_text_animator_item_down_ = fxm_make_tool_button("move-down.svg", QString(),
-        QStringLiteral("Move down"), sec_text_animator_item_);
+        fxm_tr("OBSTitles.MoveDown2"), sec_text_animator_item_);
     btn_text_animator_delete_item_ = fxm_make_tool_button("delete.svg", QString(),
         QStringLiteral("Delete"), sec_text_animator_item_);
     sec_text_animator_item_->addHeaderWidget(btn_text_animator_item_up_);
@@ -524,7 +524,7 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
         if (!selected_text_animator() || loading_values_) return;
         QMenu menu(btn_text_animator_add_property_);
         for (const TextAnimatorPropertyGroup &group : text_animator_property_groups()) {
-            QMenu *sub = menu.addMenu(QString::fromLatin1(group.title));
+            QMenu *sub = menu.addMenu(fxm_tr(group.title));
             for (TextAnimatorPropertyType type : group.types)
                 sub->addAction(text_animator_property_label(type))->setData((int)type);
         }
@@ -601,26 +601,26 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
     connect(btn_text_animator_add_, &QPushButton::clicked, this, [this]() {
         if (!layer_ || loading_values_) return;
         QMenu menu(btn_text_animator_add_);
-        menu.addAction(QStringLiteral("Blank animator"))->setData(-2);
+        menu.addAction(fxm_tr("OBSTitles.BlankAnimator"))->setData(-2);
         menu.addSeparator();
         struct Builtin { const char *id; const char *name; bool exit_animation; };
         const Builtin builtins[] = {
-            {"text.fade", "Fade In", false}, {"text.slide-in", "Slide In", false},
-            {"text.scale", "Scale In", false}, {"text.blur", "Blur In", false},
-            {"text.wipe", "Character Reveal", false},
-            {"text.blur-slide-in", "Blur Slide In", false},
-            {"text.fade", "Fade Out", true}, {"text.slide-in", "Slide Out", true},
-            {"text.scale", "Scale Out", true}, {"text.blur", "Blur Out", true},
-            {"text.wipe", "Character Disappear", true},
-            {"text.blur-slide-in", "Blur Slide Out", true}
+            {"text.fade", "OBSTitles.FadeIn2", false}, {"text.slide-in", "OBSTitles.SlideIn", false},
+            {"text.scale", "OBSTitles.ScaleIn", false}, {"text.blur", "OBSTitles.BlurIn", false},
+            {"text.wipe", "OBSTitles.CharacterReveal", false},
+            {"text.blur-slide-in", "OBSTitles.BlurSlideIn", false},
+            {"text.fade", "OBSTitles.FadeOut2", true}, {"text.slide-in", "OBSTitles.SlideOut", true},
+            {"text.scale", "OBSTitles.ScaleOut", true}, {"text.blur", "OBSTitles.BlurOut", true},
+            {"text.wipe", "OBSTitles.CharacterDisappear", true},
+            {"text.blur-slide-in", "OBSTitles.BlurSlideOut", true}
         };
-        QMenu *entrances = menu.addMenu(QStringLiteral("Entrance presets"));
-        QMenu *exits = menu.addMenu(QStringLiteral("Exit presets"));
+        QMenu *entrances = menu.addMenu(fxm_tr("OBSTitles.EntrancePresets"));
+        QMenu *exits = menu.addMenu(fxm_tr("OBSTitles.ExitPresets"));
         for (int i = 0; i < (int)(sizeof(builtins) / sizeof(builtins[0])); ++i)
             (builtins[i].exit_animation ? exits : entrances)
-                ->addAction(QString::fromUtf8(builtins[i].name))->setData(i);
+                ->addAction(fxm_tr(builtins[i].name))->setData(i);
         menu.addSeparator();
-        menu.addAction(QStringLiteral("Import preset file…"))->setData(-1);
+        menu.addAction(fxm_tr("OBSTitles.ImportPresetFile"))->setData(-1);
         QAction *selected = menu.exec(btn_text_animator_add_->mapToGlobal(
             QPoint(0, btn_text_animator_add_->height())));
         if (!selected || !layer_) return;
@@ -634,14 +634,14 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
             animator.id = make_text_animator_id("animator", layer_->id, ordinal);
         } else if (selected_index == -1) {
             const QString path = QFileDialog::getOpenFileName(
-                this, QStringLiteral("Import Text Animator Preset"), QString(),
+                this, fxm_tr("OBSTitles.ImportTextAnimatorPreset"), QString(),
                 QStringLiteral("FXM Text Animator Preset (*.fxmtextanim *.json)"));
             if (path.isEmpty()) return;
             TextAnimatorPresetMetadata metadata;
             std::string error;
             if (!load_text_animator_preset_file(path.toStdString(), &metadata,
                                                 &animator, &error)) {
-                QMessageBox::warning(this, QStringLiteral("Import Text Animator Preset"),
+                QMessageBox::warning(this, fxm_tr("OBSTitles.ImportTextAnimatorPreset"),
                                      QString::fromStdString(error));
                 return;
             }
@@ -653,7 +653,7 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
             animator = make_builtin_text_animator_preset(
                 preset.id, std::min(0.75, layer_duration),
                 preset.exit_animation, layer_duration);
-            animator.name = preset.name;
+            animator.name = fxm_tr(preset.name).toStdString();
         }
         if (selected_index != -2)
             reseed_text_animator_ids(animator, layer_->id, ordinal);
@@ -666,10 +666,10 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
         TextAnimator *animator = selected_text_animator();
         if (!animator || loading_values_) return;
         QString suggested = QString::fromStdString(animator->name).trimmed();
-        if (suggested.isEmpty()) suggested = QStringLiteral("Text Animator");
-        suggested.replace(QRegularExpression(QStringLiteral("[\\/:*?\"<>|]")), QStringLiteral("-"));
+        if (suggested.isEmpty()) suggested = fxm_tr("OBSTitles.TextAnimator");
+        suggested = fxm_safe_file_name(suggested, QStringLiteral("-"));
         QString path = QFileDialog::getSaveFileName(
-            this, QStringLiteral("Save Text Animator Preset"),
+            this, fxm_tr("OBSTitles.SaveTextAnimatorPreset"),
             suggested + QStringLiteral(".fxmtextanim"),
             QStringLiteral("FXM Text Animator Preset (*.fxmtextanim)"));
         if (path.isEmpty()) return;
@@ -685,7 +685,7 @@ void PropertiesPanel::build_text_animator_section(QWidget *parent,
         std::string error;
         if (!save_text_animator_preset_file(path.toStdString(), metadata,
                                             *animator, &error)) {
-            QMessageBox::warning(this, QStringLiteral("Save Text Animator Preset"),
+            QMessageBox::warning(this, fxm_tr("OBSTitles.SaveTextAnimatorPreset"),
                                  QString::fromStdString(error));
         }
     });
@@ -791,7 +791,7 @@ void PropertiesPanel::refresh_text_animator_controls()
                 item->setCheckState(animator.enabled ? Qt::Checked : Qt::Unchecked);
                 item->setData(Qt::UserRole, QString::fromStdString(animator.id));
                 if (!animator.preset_id.empty())
-                    item->setToolTip(QStringLiteral("Preset: %1").arg(
+                    item->setToolTip(fxm_tr("OBSTitles.PresetTooltip").arg(
                         QString::fromStdString(animator.preset_id)));
             }
         }
@@ -858,10 +858,10 @@ void PropertiesPanel::load_text_animator_details()
     lbl_text_animator_properties_empty_->setVisible(animator && animator->properties.empty());
     lbl_text_animator_selectors_empty_->setVisible(animator && animator->selectors.empty());
     sec_text_animator_properties_->setTitle(animator && !animator->properties.empty()
-        ? QStringLiteral("Properties (%1)").arg(animator->properties.size())
+        ? fxm_tr("OBSTitles.Properties2").arg(animator->properties.size())
         : QStringLiteral("Properties"));
     sec_text_animator_selectors_->setTitle(animator && !animator->selectors.empty()
-        ? QStringLiteral("Selectors (%1)").arg(animator->selectors.size())
+        ? fxm_tr("OBSTitles.Selectors").arg(animator->selectors.size())
         : QStringLiteral("Selectors"));
     loading_values_ = previous_loading;
     rebuild_text_animator_item_editor();
@@ -911,7 +911,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
     QFormLayout *advanced = nullptr;
     QVBoxLayout *advanced_body = nullptr;
     if (selector) {
-        auto *section = new FxmSubsection(QStringLiteral("Advanced"),
+        auto *section = new FxmSubsection(fxm_tr("OBSTitles.Advanced"),
                                           QStringLiteral("textanimator.advanced"),
                                           text_animator_item_editor_, false);
         auto *advanced_host = new QWidget(section);
@@ -1039,7 +1039,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                     AnimatedProperty *target = resolve();
                     if (!target) return;
                     QMenu menu(key_button);
-                    QAction *remove_all = menu.addAction(QStringLiteral("Delete All Keyframes"));
+                    QAction *remove_all = menu.addAction(fxm_tr("OBSTitles.DeleteAllKeyframes"));
                     remove_all->setEnabled(!target->keyframes.empty());
                     if (menu.exec(key_button->mapToGlobal(position)) == remove_all &&
                         !target->keyframes.empty()) {
@@ -1087,7 +1087,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
     };
     auto *name = new QLineEdit(QString::fromStdString(selector->name),
                                text_animator_item_editor_);
-    form->addRow(QStringLiteral("Name"), name);
+    form->addRow(fxm_tr("OBSTitles.Name"), name);
     connect(name, &QLineEdit::editingFinished, this,
             [this, name, resolve_selector]() {
                 if (loading_values_) return;
@@ -1103,7 +1103,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
     for (int i = (int)TextSelectorType::Range; i <= (int)TextSelectorType::Staggered; ++i)
         type_combo->addItem(text_selector_type_label((TextSelectorType)i), i);
     type_combo->setCurrentIndex(type_combo->findData((int)selector->type));
-    form->addRow(QStringLiteral("Type"), type_combo);
+    form->addRow(fxm_tr("OBSTitles.Type"), type_combo);
     connect(type_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this, type_combo, resolve_selector](int) {
                 if (loading_values_) return;
@@ -1116,7 +1116,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
     for (int i = (int)TextAnimatorUnit::Grapheme; i <= (int)TextAnimatorUnit::Sentence; ++i)
         based_on->addItem(text_animator_unit_label((TextAnimatorUnit)i), i);
     based_on->setCurrentIndex(based_on->findData((int)selector->based_on));
-    form->addRow(QStringLiteral("Based on"), based_on);
+    form->addRow(fxm_tr("OBSTitles.BasedOn"), based_on);
     connect(based_on, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this, based_on, resolve_selector](int) {
                 if (loading_values_) return;
@@ -1130,7 +1130,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
          i <= (int)TextSelectorCombinationMode::Multiply; ++i)
         combination->addItem(text_selector_combination_label((TextSelectorCombinationMode)i), i);
     combination->setCurrentIndex(combination->findData((int)selector->combination));
-    advanced->addRow(QStringLiteral("Combine"), combination);
+    advanced->addRow(fxm_tr("OBSTitles.Combine"), combination);
     connect(combination, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this, combination, resolve_selector](int) {
                 if (loading_values_) return;
@@ -1140,11 +1140,11 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                 }
             });
     auto *direction = new QComboBox(text_animator_item_editor_);
-    direction->addItem(QStringLiteral("Forward"), (int)TextSelectorDirection::Forward);
-    direction->addItem(QStringLiteral("Reverse"), (int)TextSelectorDirection::Reverse);
-    direction->addItem(QStringLiteral("Bidirectional"), (int)TextSelectorDirection::Bidirectional);
+    direction->addItem(fxm_tr("OBSTitles.Forward"), (int)TextSelectorDirection::Forward);
+    direction->addItem(fxm_tr("OBSTitles.Reverse"), (int)TextSelectorDirection::Reverse);
+    direction->addItem(fxm_tr("OBSTitles.Bidirectional"), (int)TextSelectorDirection::Bidirectional);
     direction->setCurrentIndex(direction->findData((int)selector->direction));
-    advanced->addRow(QStringLiteral("Direction"), direction);
+    advanced->addRow(fxm_tr("OBSTitles.Direction"), direction);
     connect(direction, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this, direction, resolve_selector](int) {
                 if (loading_values_) return;
@@ -1153,7 +1153,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                     emit property_changed(true);
                 }
             });
-    auto *invert = new FxmSwitch(QStringLiteral("Invert selection"), text_animator_item_editor_);
+    auto *invert = new FxmSwitch(fxm_tr("OBSTitles.InvertSelection"), text_animator_item_editor_);
     invert->setChecked(selector->invert);
     advanced_body->addWidget(invert);
     connect(invert, &QCheckBox::toggled, this,
@@ -1167,10 +1167,10 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
 
     if (selector->type == TextSelectorType::Range) {
         auto *units = new QComboBox(text_animator_item_editor_);
-        units->addItem(QStringLiteral("Percentage"), (int)TextRangeUnits::Percentage);
-        units->addItem(QStringLiteral("Index"), (int)TextRangeUnits::Index);
+        units->addItem(fxm_tr("OBSTitles.Percentage"), (int)TextRangeUnits::Percentage);
+        units->addItem(fxm_tr("OBSTitles.Index"), (int)TextRangeUnits::Index);
         units->setCurrentIndex(units->findData((int)selector->range_units));
-        form->addRow(QStringLiteral("Units"), units);
+        form->addRow(fxm_tr("OBSTitles.Units"), units);
         connect(units, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                 [this, units, resolve_selector](int) {
                     if (loading_values_) return;
@@ -1180,11 +1180,11 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                     }
                 });
         auto *shape = new QComboBox(text_animator_item_editor_);
-        const char *shape_names[] = {"Square", "Ramp Up", "Ramp Down", "Triangle", "Round", "Smooth"};
+        const char *shape_names[] = {"OBSTitles.Square", "OBSTitles.RampUp", "OBSTitles.RampDown", "OBSTitles.Triangle2", "OBSTitles.Round", "OBSTitles.Smooth"};
         for (int i = 0; i <= (int)TextRangeShape::Smooth; ++i)
-            shape->addItem(QString::fromLatin1(shape_names[i]), i);
+            shape->addItem(fxm_tr(shape_names[i]), i);
         shape->setCurrentIndex(shape->findData((int)selector->range_shape));
-        form->addRow(QStringLiteral("Shape"), shape);
+        form->addRow(fxm_tr("OBSTitles.Shape"), shape);
         connect(shape, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                 [this, shape, resolve_selector](int) {
                     if (loading_values_) return;
@@ -1197,16 +1197,16 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
         add_animated_row(form, QStringLiteral("End"), selector_id, true, nullptr, &TextSelector::end);
         add_animated_row(form, QStringLiteral("Offset"), selector_id, true, nullptr, &TextSelector::offset);
         add_animated_row(form, QStringLiteral("Amount"), selector_id, true, nullptr, &TextSelector::amount);
-        add_animated_row(advanced, QStringLiteral("Ease high"), selector_id, true, nullptr, &TextSelector::ease_high, -100.0, 100.0);
-        add_animated_row(advanced, QStringLiteral("Ease low"), selector_id, true, nullptr, &TextSelector::ease_low, -100.0, 100.0);
+        add_animated_row(advanced, fxm_tr("OBSTitles.EaseHigh"), selector_id, true, nullptr, &TextSelector::ease_high, -100.0, 100.0);
+        add_animated_row(advanced, fxm_tr("OBSTitles.EaseLow"), selector_id, true, nullptr, &TextSelector::ease_low, -100.0, 100.0);
         add_animated_row(advanced, QStringLiteral("Smoothness"), selector_id, true, nullptr, &TextSelector::smoothness, 0.0, 100.0);
-        auto *randomize = new FxmSwitch(QStringLiteral("Randomize order"), text_animator_item_editor_);
+        auto *randomize = new FxmSwitch(fxm_tr("OBSTitles.RandomizeOrder"), text_animator_item_editor_);
         randomize->setChecked(selector->randomize_order);
         auto *seed = new QSpinBox(text_animator_item_editor_);
         seed->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
         seed->setValue(selector->random_seed);
         advanced_body->addWidget(randomize);
-        advanced->addRow(QStringLiteral("Random seed"), seed);
+        advanced->addRow(fxm_tr("OBSTitles.RandomSeed"), seed);
         connect(randomize, &QCheckBox::toggled, this,
                 [this, resolve_selector](bool checked) {
                     if (TextSelector *resolved = resolve_selector()) {
@@ -1228,10 +1228,10 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
         add_animated_row(form, QStringLiteral("Stagger"), selector_id, true, nullptr,
                          &TextSelector::stagger_percent, 0.0, 95.0);
         auto *mode = new QComboBox(text_animator_item_editor_);
-        mode->addItem(QStringLiteral("Entrance"), (int)TextStaggerMode::Entrance);
-        mode->addItem(QStringLiteral("Exit"), (int)TextStaggerMode::Exit);
+        mode->addItem(fxm_tr("OBSTitles.Entrance"), (int)TextStaggerMode::Entrance);
+        mode->addItem(fxm_tr("OBSTitles.Exit"), (int)TextStaggerMode::Exit);
         mode->setCurrentIndex(mode->findData((int)selector->stagger_mode));
-        form->addRow(QStringLiteral("Mode"), mode);
+        form->addRow(fxm_tr("OBSTitles.Mode"), mode);
         connect(mode, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                 [this, mode, resolve_selector](int) {
                     if (loading_values_) return;
@@ -1241,14 +1241,14 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                     }
                 });
         auto *easing = new QComboBox(text_animator_item_editor_);
-        easing->addItem(QStringLiteral("Linear"), (int)EasingType::Linear);
-        easing->addItem(QStringLiteral("Ease In"), (int)EasingType::EaseIn);
-        easing->addItem(QStringLiteral("Ease Out"), (int)EasingType::EaseOut);
-        easing->addItem(QStringLiteral("Ease In/Out"), (int)EasingType::EaseInOut);
-        easing->addItem(QStringLiteral("Bezier"), (int)EasingType::Bezier);
-        easing->addItem(QStringLiteral("Hold"), (int)EasingType::Hold);
+        easing->addItem(fxm_tr("OBSTitles.Linear"), (int)EasingType::Linear);
+        easing->addItem(fxm_tr("OBSTitles.EaseIn"), (int)EasingType::EaseIn);
+        easing->addItem(fxm_tr("OBSTitles.EaseOut"), (int)EasingType::EaseOut);
+        easing->addItem(fxm_tr("OBSTitles.EaseInOut2"), (int)EasingType::EaseInOut);
+        easing->addItem(fxm_tr("OBSTitles.Bezier"), (int)EasingType::Bezier);
+        easing->addItem(fxm_tr("OBSTitles.Hold"), (int)EasingType::Hold);
         easing->setCurrentIndex(easing->findData((int)selector->unit_easing));
-        form->addRow(QStringLiteral("Unit easing"), easing);
+        form->addRow(fxm_tr("OBSTitles.UnitEasing"), easing);
         connect(easing, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                 [this, easing, resolve_selector](int) {
                     if (loading_values_) return;
@@ -1257,7 +1257,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                         emit property_changed(true);
                     }
                 });
-        auto *exclude_spaces = new FxmSwitch(QStringLiteral("Exclude whitespace"),
+        auto *exclude_spaces = new FxmSwitch(fxm_tr("OBSTitles.ExcludeWhitespace"),
                                              text_animator_item_editor_);
         exclude_spaces->setChecked(selector->exclude_whitespace);
         advanced_body->addWidget(exclude_spaces);
@@ -1269,7 +1269,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                         emit property_changed(true);
                     }
                 });
-        auto *randomize = new FxmSwitch(QStringLiteral("Randomize order"),
+        auto *randomize = new FxmSwitch(fxm_tr("OBSTitles.RandomizeOrder"),
                                         text_animator_item_editor_);
         randomize->setChecked(selector->randomize_order);
         auto *seed = new QSpinBox(text_animator_item_editor_);
@@ -1277,7 +1277,7 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                        std::numeric_limits<int>::max());
         seed->setValue(selector->random_seed);
         advanced_body->addWidget(randomize);
-        advanced->addRow(QStringLiteral("Random seed"), seed);
+        advanced->addRow(fxm_tr("OBSTitles.RandomSeed"), seed);
         connect(randomize, &QCheckBox::toggled, this,
                 [this, resolve_selector](bool checked) {
                     if (loading_values_) return;
@@ -1296,11 +1296,11 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
                 });
     } else if (selector->type == TextSelectorType::Procedural) {
         auto *mode = new QComboBox(text_animator_item_editor_);
-        const char *names[] = {"Random", "Noise", "Wave", "Sine", "Sawtooth", "Pulse", "Alternating", "Distance from start", "Distance from end", "Distance from centre", "Distance from custom index"};
+        const char *names[] = {"OBSTitles.Random", "OBSTitles.Noise", "OBSTitles.Wave", "OBSTitles.Sine", "OBSTitles.Sawtooth", "OBSTitles.Pulse", "OBSTitles.Alternating", "OBSTitles.DistanceFromStart", "OBSTitles.DistanceFromEnd", "OBSTitles.DistanceFromCentre", "OBSTitles.DistanceFromCustomIndex"};
         for (int i = 0; i <= (int)TextProceduralMode::DistanceFromCustomIndex; ++i)
-            mode->addItem(QString::fromLatin1(names[i]), i);
+            mode->addItem(fxm_tr(names[i]), i);
         mode->setCurrentIndex(mode->findData((int)selector->procedural_mode));
-        form->addRow(QStringLiteral("Mode"), mode);
+        form->addRow(fxm_tr("OBSTitles.Mode"), mode);
         connect(mode, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                 [this, mode, resolve_selector](int) {
                     if (loading_values_) return;
@@ -1316,14 +1316,14 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
         add_animated_row(advanced, QStringLiteral("Falloff"), selector_id, true, nullptr, &TextSelector::falloff, 0.0, 1000.0);
         add_animated_row(advanced, QStringLiteral("Minimum"), selector_id, true, nullptr, &TextSelector::minimum);
         add_animated_row(advanced, QStringLiteral("Maximum"), selector_id, true, nullptr, &TextSelector::maximum);
-        add_animated_row(advanced, QStringLiteral("Custom index"), selector_id, true, nullptr, &TextSelector::custom_index);
+        add_animated_row(advanced, fxm_tr("OBSTitles.CustomIndex"), selector_id, true, nullptr, &TextSelector::custom_index);
     } else if (selector->type == TextSelectorType::TextBased) {
         auto *mode = new QComboBox(text_animator_item_editor_);
-        const char *names[] = {"Character range", "Word range", "Line range", "Paragraph range", "Exact text", "Regular expression", "Whitespace", "Numbers", "Uppercase", "Lowercase", "Punctuation", "Rich-text style run", "External-data range", "Newly added text", "Changed text"};
+        const char *names[] = {"OBSTitles.CharacterRange", "OBSTitles.WordRange", "OBSTitles.LineRange", "OBSTitles.ParagraphRange", "OBSTitles.ExactText", "OBSTitles.RegularExpression", "OBSTitles.Whitespace", "OBSTitles.Numbers", "OBSTitles.Uppercase", "OBSTitles.Lowercase", "OBSTitles.Punctuation", "OBSTitles.RichTextStyleRun", "OBSTitles.ExternalDataRange", "OBSTitles.NewlyAddedText", "OBSTitles.ChangedText"};
         for (int i = 0; i <= (int)TextMatchMode::ChangedText; ++i)
-            mode->addItem(QString::fromLatin1(names[i]), i);
+            mode->addItem(fxm_tr(names[i]), i);
         mode->setCurrentIndex(mode->findData((int)selector->match_mode));
-        form->addRow(QStringLiteral("Match"), mode);
+        form->addRow(fxm_tr("OBSTitles.Match"), mode);
         auto *match = new QLineEdit(QString::fromStdString(
             selector->match_mode == TextMatchMode::RegularExpression
                 ? selector->regular_expression : selector->match_text),
@@ -1338,9 +1338,9 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
         start->setRange(0, 1000000); end->setRange(0, 1000000);
         start->setValue((int)std::min<size_t>(selector->range_start, 1000000));
         end->setValue((int)std::min<size_t>(selector->range_end, 1000000));
-        form->addRow(QStringLiteral("From"), start);
-        form->addRow(QStringLiteral("To (before)"), end);
-        auto *case_sensitive = new FxmSwitch(QStringLiteral("Case sensitive"), text_animator_item_editor_);
+        form->addRow(fxm_tr("OBSTitles.From"), start);
+        form->addRow(fxm_tr("OBSTitles.ToBefore"), end);
+        auto *case_sensitive = new FxmSwitch(fxm_tr("OBSTitles.CaseSensitive"), text_animator_item_editor_);
         case_sensitive->setChecked(selector->case_sensitive);
         advanced_body->addWidget(case_sensitive);
         auto show_row = [form](QWidget *field, bool visible) {
@@ -1397,18 +1397,18 @@ void PropertiesPanel::rebuild_text_animator_item_editor()
         add_animated_row(form, QStringLiteral("Amount"), selector_id, true, nullptr, &TextSelector::wiggly_amount);
         add_animated_row(form, QStringLiteral("Frequency"), selector_id, true, nullptr, &TextSelector::wiggly_frequency);
         add_animated_row(form, QStringLiteral("Correlation"), selector_id, true, nullptr, &TextSelector::correlation, 0.0, 100.0);
-        add_animated_row(advanced, QStringLiteral("Temporal phase"), selector_id, true, nullptr, &TextSelector::temporal_phase);
-        add_animated_row(advanced, QStringLiteral("Spatial phase"), selector_id, true, nullptr, &TextSelector::spatial_phase);
+        add_animated_row(advanced, fxm_tr("OBSTitles.TemporalPhase"), selector_id, true, nullptr, &TextSelector::temporal_phase);
+        add_animated_row(advanced, fxm_tr("OBSTitles.SpatialPhase"), selector_id, true, nullptr, &TextSelector::spatial_phase);
         add_animated_row(advanced, QStringLiteral("Minimum"), selector_id, true, nullptr, &TextSelector::minimum_influence);
         add_animated_row(advanced, QStringLiteral("Maximum"), selector_id, true, nullptr, &TextSelector::maximum_influence);
         auto *seed = new QSpinBox(text_animator_item_editor_);
         seed->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
         seed->setValue(selector->wiggly_seed);
-        auto *lock = new FxmSwitch(QStringLiteral("Lock dimensions"), text_animator_item_editor_);
+        auto *lock = new FxmSwitch(fxm_tr("OBSTitles.LockDimensions"), text_animator_item_editor_);
         lock->setChecked(selector->lock_dimensions);
-        auto *per_character = new FxmSwitch(QStringLiteral("Random per character"), text_animator_item_editor_);
+        auto *per_character = new FxmSwitch(fxm_tr("OBSTitles.RandomPerCharacter"), text_animator_item_editor_);
         per_character->setChecked(selector->per_character_random);
-        advanced->addRow(QStringLiteral("Random seed"), seed);
+        advanced->addRow(fxm_tr("OBSTitles.RandomSeed"), seed);
         advanced_body->addWidget(lock);
         advanced_body->addWidget(per_character);
         connect(seed, QOverload<int>::of(&QSpinBox::valueChanged), this,

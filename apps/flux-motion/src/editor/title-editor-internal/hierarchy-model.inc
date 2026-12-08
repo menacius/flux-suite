@@ -176,9 +176,9 @@ static void style_color_button(QPushButton *button, uint32_t argb)
     }
     button->setText(c.name(QColor::HexArgb));
     button->setToolTip(QString());
-    button->setStyleSheet(QString(
-        "QPushButton{color:%1;background:%2;border:1px solid #555;"
-        "border-radius:3px;padding:3px 8px;}")
+    button->setStyleSheet(fxm_themed(QString(
+        "QPushButton{color:%1;background:%2;border:1px solid @border_strong;"
+        "border-radius:4px;padding:3px 8px;}"))
         .arg(c.lightness() < 128 ? "#fff" : "#000")
         .arg(c.name(QColor::HexArgb)));
 }
@@ -198,7 +198,7 @@ static void style_scene_mask_placeholder_button(QPushButton *button)
         "stop:0.25 #242424,stop:0.49 #242424,"
         "stop:0.50 #ff00c8,stop:0.74 #ff00c8,"
         "stop:0.75 #242424,stop:1 #242424);"
-        "border:1px dashed #ff66d9;border-radius:3px;padding:3px 8px;}"));
+        "border:1px dashed #ff66d9;border-radius:4px;padding:3px 8px;}"));
     button->setProperty("buttonFillKind", QStringLiteral("scene-mask-placeholder"));
 }
 
@@ -232,9 +232,9 @@ static void style_gradient_button(fxm::ui::PaintSwatchButton *button,
 {
     if (!button) return;
     const int type = normalized_gradient_type(fill.gradient_type);
-    QString type_name = fxm_tr("OBSTitles.LinearGradient");
-    if (type == 1) type_name = fxm_tr("OBSTitles.RadialGradient");
-    else if (type == 2) type_name = fxm_tr("OBSTitles.ConicalGradient");
+    QString type_name = fxm_tr("OBSTitles.Linear");
+    if (type == 1) type_name = fxm_tr("OBSTitles.Radial");
+    else if (type == 2) type_name = fxm_tr("OBSTitles.Conical");
     button->setText(QString());
     button->setToolTip(type_name);
     button->setProperty("buttonFillKind", QStringLiteral("gradient"));
@@ -250,9 +250,9 @@ static void style_color_button_mixed(QPushButton *button)
         fxm::ui::clear_swatch_brush(swatch);
     button->setText(fxm_tr("OBSTitles.M"));
     button->setToolTip(fxm_tr("OBSTitles.MixedValues"));
-    button->setStyleSheet(
-        "QPushButton{color:#f2c94c;background:#252525;border:1px dashed #8a7635;"
-        "border-radius:3px;padding:3px 8px;font-weight:700;}");
+    button->setStyleSheet(fxm_themed(QString::fromLatin1(
+        "QPushButton{color:@mixed;background:@raised;border:1px dashed @mixed_border;"
+        "border-radius:4px;padding:3px 8px;font-weight:700;}")));
 }
 
 static void remember_mixed_tooltip(QWidget *widget)
@@ -285,7 +285,7 @@ static QIcon mixed_tinted_icon(const QIcon &source)
 {
     if (source.isNull()) return source;
     QIcon result;
-    const QColor mixed_color(QStringLiteral("#f2c94c"));
+    const QColor mixed_color = fxm_theme_color("@mixed");
     const QList<QSize> sizes{QSize(12, 12), QSize(14, 14), QSize(16, 16),
                              QSize(20, 20), QSize(24, 24), QSize(32, 32)};
     for (const QSize &size : sizes) {
@@ -314,7 +314,7 @@ static void set_spin_mixed(QAbstractSpinBox *spin, bool mixed)
                 "_fxm_mixed_original_alignment").toInt());
         }
         set_mixed_style_suffix(edit, mixed,
-            QStringLiteral("QLineEdit{color:#f2c94c;font-weight:700;}"));
+            fxm_themed(QStringLiteral("QLineEdit{color:@mixed;font-weight:700;}")));
     }
     set_mixed_tooltip(spin, mixed);
 }
@@ -344,8 +344,8 @@ static void set_combo_mixed(QComboBox *combo, bool mixed)
                 "_fxm_mixed_original_alignment").toInt());
     }
     set_mixed_style_suffix(combo, mixed,
-        QStringLiteral("QComboBox{color:#f2c94c;font-weight:700;}"
-                       "QComboBox QLineEdit{color:#f2c94c;font-weight:700;}"));
+        fxm_themed(QStringLiteral("QComboBox{color:@mixed;font-weight:700;}"
+                       "QComboBox QLineEdit{color:@mixed;font-weight:700;}")));
     set_mixed_tooltip(combo, mixed);
 }
 
@@ -363,7 +363,7 @@ static void set_button_mixed(QAbstractButton *button, bool mixed)
         button->setIcon(button->property("_fxm_mixed_original_icon").value<QIcon>());
     }
     set_mixed_style_suffix(button, mixed,
-        QStringLiteral("QAbstractButton{color:#f2c94c;font-weight:700;}"));
+        fxm_themed(QStringLiteral("QAbstractButton{color:@mixed;font-weight:700;}")));
     set_mixed_tooltip(button, mixed);
 }
 
@@ -471,14 +471,14 @@ struct TimelinePropertyRef {
     EasingType extension_default_easing = EasingType::Linear;
     std::vector<AnimatedProperty *> scalar_group;
     AnimatedDiscreteProperty *discrete = nullptr;
-    /* Development Version 208: a single authored XYZ spatial track can be
+    /* A single authored XYZ spatial track can be
      * exposed as three independent Graph Editor channels without duplicating
      * keyframes or losing the shared 3D Bezier metadata. Appended fields keep
      * all pre-208 aggregate initializers source-compatible. */
     AnimatedVec3Property *vector3 = nullptr;
     int vector3_component = -1;
     bool *vector3_enabled = nullptr;
-    /* Development Version 212.1: the legacy-named AnimatedVec2Property now
+    /* The legacy-named AnimatedVec2Property now
      * stores XYZ as well.  Keep its graph-channel selection separate from the
      * dedicated spatial Vector3 track so old aggregate initializers remain
      * source-compatible and 2D rendering continues to ignore Z. */
@@ -1386,12 +1386,9 @@ static std::vector<TimelinePropertyRef> timeline_properties(Layer &layer)
         props.push_back(scalar_group_timeline_property(
             "orientation", {&layer.orientation_x, &layer.orientation_y,
                               &layer.orientation_z}));
-        props.push_back({&layer.material_ambient, nullptr});
-        props.push_back({&layer.material_diffuse, nullptr});
         props.push_back({&layer.material_specular, nullptr});
         props.push_back({&layer.material_metallic, nullptr});
         props.push_back({&layer.material_roughness, nullptr});
-        props.push_back({&layer.material_reflection_intensity, nullptr});
         props.push_back(scalar_group_timeline_property(
             "material_emissive_color", {&layer.material_emissive_color_a,
                                          &layer.material_emissive_color_r,
@@ -1469,7 +1466,7 @@ static std::vector<TimelinePropertyRef> timeline_properties(Layer &layer)
             props.push_back({property, nullptr});
     }
     if (layer.type == LayerType::Video) {
-        /* Development Version 243: source-time is a first-class scalar
+        /* Source-time is a first-class scalar
          * animation track. Selecting it opens the same Graph Editor in
          * source-time value view or speed view, where negative speed is the
          * clear authoring indication for reverse sections. */
@@ -2043,8 +2040,7 @@ static std::vector<TimelinePropertyRef> timeline_light_properties(
         {&light.cone_feather, nullptr},
         {&light.shadow_darkness, nullptr},
         {&light.shadow_softness, nullptr},
-        {&light.shadow_bias, nullptr},
-        {&light.environment_rotation, nullptr}
+        {&light.shadow_bias, nullptr}
     };
 }
 
@@ -2131,56 +2127,52 @@ static std::shared_ptr<Layer> timeline_owner_proxy(const Title &title,
 
 static QString property_label(const std::string &name)
 {
-    if (name == "active_camera") return QStringLiteral("Active Camera");
-    if (name == "camera_assignment") return QStringLiteral("Camera Assignment");
-    if (name == "light_position") return QStringLiteral("Position");
-    if (name == "light_target") return QStringLiteral("Point of Interest");
-    if (name == "light_color") return QStringLiteral("Color");
-    if (name == "light_intensity") return QStringLiteral("Intensity");
-    if (name == "light_source_size") return QStringLiteral("Source Size");
-    if (name == "light_falloff_distance") return QStringLiteral("Falloff Distance");
-    if (name == "light_cone_angle") return QStringLiteral("Cone Angle");
-    if (name == "light_cone_feather") return QStringLiteral("Cone Feather");
-    if (name == "light_shadow_darkness") return QStringLiteral("Shadow Darkness");
-    if (name == "light_shadow_softness") return QStringLiteral("Shadow Softness");
-    if (name == "light_shadow_bias") return QStringLiteral("Shadow Bias");
-    if (name == "light_environment_rotation") return QStringLiteral("Environment Rotation");
-    if (name == "material_ambient") return QStringLiteral("Material Ambient");
-    if (name == "material_diffuse") return QStringLiteral("Material Diffuse");
-    if (name == "material_specular") return QStringLiteral("Material Specular");
-    if (name == "material_metallic") return QStringLiteral("Material Metallic");
-    if (name == "material_roughness") return QStringLiteral("Material Roughness");
-    if (name == "material_reflection_intensity") return QStringLiteral("Reflection Intensity");
-    if (name == "material_emissive_color") return QStringLiteral("Emissive Color");
-    if (name == "material_emissive_intensity") return QStringLiteral("Emission Intensity");
-    if (name == "geometry_extrusion_depth") return QStringLiteral("Extrusion Depth");
-    if (name == "geometry_bevel_depth") return QStringLiteral("Bevel Depth");
-    if (name == "position_x") return QStringLiteral("Position X");
-    if (name == "position_y") return QStringLiteral("Position Y");
-    if (name == "orientation") return QStringLiteral("Orientation");
-    if (name == "camera_position") return QStringLiteral("Position");
-    if (name == "camera_target") return QStringLiteral("Point of Interest");
-    if (name == "camera_orientation") return QStringLiteral("Orientation");
-    if (name == "camera_rotation") return QStringLiteral("Rotation");
-    if (name == "position_z") return QStringLiteral("Position Z");
-    if (name == "camera_position_x") return QStringLiteral("Camera Position X");
-    if (name == "camera_position_y") return QStringLiteral("Camera Position Y");
-    if (name == "camera_position_z") return QStringLiteral("Camera Position Z");
-    if (name == "camera_target_x") return QStringLiteral("Point of Interest X");
-    if (name == "camera_target_y") return QStringLiteral("Point of Interest Y");
-    if (name == "camera_target_z") return QStringLiteral("Point of Interest Z");
-    if (name == "camera_orientation_x") return QStringLiteral("Camera Orientation X");
-    if (name == "camera_orientation_y") return QStringLiteral("Camera Orientation Y");
-    if (name == "camera_orientation_z") return QStringLiteral("Camera Orientation Z");
-    if (name == "camera_rotation_x") return QStringLiteral("Camera Rotation X");
-    if (name == "camera_rotation_y") return QStringLiteral("Camera Rotation Y");
-    if (name == "camera_rotation_z") return QStringLiteral("Camera Rotation Z");
-    if (name == "camera_focal_length") return QStringLiteral("Focal Length");
-    if (name == "camera_field_of_view") return QStringLiteral("Field of View");
-    if (name == "camera_zoom") return QStringLiteral("Camera Zoom");
-    if (name == "camera_near_clip") return QStringLiteral("Near Clipping Plane");
-    if (name == "camera_far_clip") return QStringLiteral("Far Clipping Plane");
-    if (name == "camera_projection") return QStringLiteral("Projection Mode");
+    if (name == "active_camera") return fxm_tr("OBSTitles.ActiveCamera");
+    if (name == "camera_assignment") return fxm_tr("OBSTitles.CameraAssignment");
+    if (name == "light_position") return fxm_tr("OBSTitles.Position");
+    if (name == "light_target") return fxm_tr("OBSTitles.LightTarget");
+    if (name == "light_color") return fxm_tr("OBSTitles.Color");
+    if (name == "light_intensity") return fxm_tr("OBSTitles.Intensity");
+    if (name == "light_source_size") return fxm_tr("OBSTitles.LightSourceSize");
+    if (name == "light_falloff_distance") return fxm_tr("OBSTitles.LightFalloffDistance");
+    if (name == "light_cone_angle") return fxm_tr("OBSTitles.LightConeAngle");
+    if (name == "light_cone_feather") return fxm_tr("OBSTitles.LightConeFeather");
+    if (name == "light_shadow_darkness") return fxm_tr("OBSTitles.LightShadowDarkness");
+    if (name == "light_shadow_softness") return fxm_tr("OBSTitles.LightShadowSoftness");
+    if (name == "light_shadow_bias") return fxm_tr("OBSTitles.LightShadowBias");
+    if (name == "material_specular") return fxm_tr("OBSTitles.MaterialSpecular");
+    if (name == "material_metallic") return fxm_tr("OBSTitles.MaterialMetallic");
+    if (name == "material_roughness") return fxm_tr("OBSTitles.MaterialRoughness");
+    if (name == "material_emissive_color") return fxm_tr("OBSTitles.EmissiveColor");
+    if (name == "material_emissive_intensity") return fxm_tr("OBSTitles.EmissionIntensity");
+    if (name == "geometry_extrusion_depth") return fxm_tr("OBSTitles.ExtrusionDepth");
+    if (name == "geometry_bevel_depth") return fxm_tr("OBSTitles.BevelDepth");
+    if (name == "position_x") return fxm_tr("OBSTitles.PositionX");
+    if (name == "position_y") return fxm_tr("OBSTitles.PositionY");
+    if (name == "orientation") return fxm_tr("OBSTitles.ChartOrientation");
+    if (name == "camera_position") return fxm_tr("OBSTitles.Position");
+    if (name == "camera_target") return fxm_tr("OBSTitles.LightTarget");
+    if (name == "camera_orientation") return fxm_tr("OBSTitles.ChartOrientation");
+    if (name == "camera_rotation") return fxm_tr("OBSTitles.Rotation");
+    if (name == "position_z") return fxm_tr("OBSTitles.PositionZ");
+    if (name == "camera_position_x") return fxm_tr("OBSTitles.CameraPositionX");
+    if (name == "camera_position_y") return fxm_tr("OBSTitles.CameraPositionY");
+    if (name == "camera_position_z") return fxm_tr("OBSTitles.CameraPositionZ");
+    if (name == "camera_target_x") return fxm_tr("OBSTitles.PointOfInterestX");
+    if (name == "camera_target_y") return fxm_tr("OBSTitles.PointOfInterestY");
+    if (name == "camera_target_z") return fxm_tr("OBSTitles.PointOfInterestZ");
+    if (name == "camera_orientation_x") return fxm_tr("OBSTitles.CameraOrientationX");
+    if (name == "camera_orientation_y") return fxm_tr("OBSTitles.CameraOrientationY");
+    if (name == "camera_orientation_z") return fxm_tr("OBSTitles.CameraOrientationZ");
+    if (name == "camera_rotation_x") return fxm_tr("OBSTitles.CameraRotationX");
+    if (name == "camera_rotation_y") return fxm_tr("OBSTitles.CameraRotationY");
+    if (name == "camera_rotation_z") return fxm_tr("OBSTitles.CameraRotationZ");
+    if (name == "camera_focal_length") return fxm_tr("OBSTitles.FocalLength");
+    if (name == "camera_field_of_view") return fxm_tr("OBSTitles.FieldOfView");
+    if (name == "camera_zoom") return fxm_tr("OBSTitles.CameraZoom");
+    if (name == "camera_near_clip") return fxm_tr("OBSTitles.NearClippingPlane");
+    if (name == "camera_far_clip") return fxm_tr("OBSTitles.FarClippingPlane");
+    if (name == "camera_projection") return fxm_tr("OBSTitles.ProjectionMode");
     QString qname = QString::fromStdString(name);
     QString encoded_effect_slug;
     QString encoded_effect_suffix;
@@ -2197,7 +2189,7 @@ static QString property_label(const std::string &name)
                 component.clear();
             else if (!component.isEmpty())
                 component[0] = component.at(0).toUpper();
-            return QStringLiteral("Text › %1 › %2%3")
+            return fxm_tr("OBSTitles.Text2")
                 .arg(animator_name, item_name,
                      component.isEmpty() ? QString()
                          : QStringLiteral(" › ") + component);
@@ -2290,14 +2282,14 @@ static QString property_label(const std::string &name)
     if (name == "shadow_angle") return fxm_tr("OBSTitles.ShadowAngle");
     if (name == "shadow_blur") return fxm_tr("OBSTitles.ShadowBlur");
     if (name == "shadow_spread") return fxm_tr("OBSTitles.ShadowSpread");
-    if (name == "position_z") return QStringLiteral("Position Z");
-    if (name == "rotation_x") return QStringLiteral("Rotation X");
-    if (name == "rotation_y") return QStringLiteral("Rotation Y");
-    if (name == "scale_z") return QStringLiteral("Scale Z");
-    if (name == "anchor_z") return QStringLiteral("Anchor Z");
-    if (name == "orientation_x") return QStringLiteral("Orientation X");
-    if (name == "orientation_y") return QStringLiteral("Orientation Y");
-    if (name == "orientation_z") return QStringLiteral("Orientation Z");
+    if (name == "position_z") return fxm_tr("OBSTitles.PositionZ");
+    if (name == "rotation_x") return fxm_tr("OBSTitles.RotationX");
+    if (name == "rotation_y") return fxm_tr("OBSTitles.RotationY");
+    if (name == "scale_z") return fxm_tr("OBSTitles.ScaleZ");
+    if (name == "anchor_z") return fxm_tr("OBSTitles.AnchorZ");
+    if (name == "orientation_x") return fxm_tr("OBSTitles.OrientationX");
+    if (name == "orientation_y") return fxm_tr("OBSTitles.OrientationY");
+    if (name == "orientation_z") return fxm_tr("OBSTitles.OrientationZ");
     if (name == "rotation") return fxm_tr("OBSTitles.Rotation");
     if (name == "opacity") return fxm_tr("OBSTitles.Opacity");
     if (!encoded_effect_slug.isEmpty()) {
@@ -2305,7 +2297,7 @@ static QString property_label(const std::string &name)
         if (suffix.startsWith(QStringLiteral("elements."))) {
             const QStringList element_parts = suffix.split(QLatin1Char('.'));
             if (element_parts.size() == 3)
-                suffix = QStringLiteral("Element %1 %2")
+                suffix = fxm_tr("OBSTitles.Element")
                     .arg(element_parts.at(1).toInt() + 1)
                     .arg(element_parts.at(2));
         }
@@ -2541,7 +2533,7 @@ static QString timeline_property_channel_label(
         return QString::fromLatin1(argb_names[std::clamp(component, 0, 3)]);
     }
     if (property_name == QStringLiteral("video_source_time"))
-        return component == 0 ? QStringLiteral("Source Time") : QStringLiteral("Speed");
+        return component == 0 ? fxm_tr("OBSTitles.SourceTime") : QStringLiteral("Speed");
     static const char *axis_names[] = {"X", "Y", "Z", "W"};
     return QString::fromLatin1(axis_names[std::clamp(component, 0, 3)]);
 }
@@ -2600,7 +2592,7 @@ static std::vector<TimelineRow> timeline_rows(const std::shared_ptr<Title> &titl
     if (show_camera_switches) {
         TimelinePropertyRef camera_switch;
         camera_switch.discrete = &title->active_camera;
-        const QString switch_label = QStringLiteral("Camera Switches");
+        const QString switch_label = fxm_tr("OBSTitles.CameraSwitches");
         auto switch_proxy = timeline_owner_proxy(*title, kTitleCameraSwitchOwner,
                                                  switch_label);
         rows.push_back({switch_proxy, {}, false, kTitleCameraSwitchOwner,
@@ -2621,7 +2613,7 @@ static std::vector<TimelineRow> timeline_rows(const std::shared_ptr<Title> &titl
         if (default_camera && !title_camera_has_authored_keyframes(camera))
             continue;
         const std::string owner_id = camera_timeline_owner_id(camera.id);
-        const QString camera_label = QStringLiteral("Camera: %1")
+        const QString camera_label = fxm_tr("OBSTitles.Camera2")
             .arg(QString::fromStdString(camera.name));
         auto camera_proxy = timeline_owner_proxy(*title, owner_id, camera_label);
         rows.push_back({camera_proxy, {}, false, owner_id,
@@ -2642,7 +2634,7 @@ static std::vector<TimelineRow> timeline_rows(const std::shared_ptr<Title> &titl
         const std::vector<TimelinePropertyRef> light_properties =
             timeline_light_properties(light);
         const std::string owner_id = light_timeline_owner_id(light.id);
-        const QString light_label = QStringLiteral("Light: %1")
+        const QString light_label = fxm_tr("OBSTitles.Light")
             .arg(QString::fromStdString(light.name));
         auto light_proxy = timeline_owner_proxy(*title, owner_id, light_label);
         /* Title-owned 3D rows share the camera-row plumbing so the Layer List

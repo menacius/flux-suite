@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cstdlib>
 #include <mutex>
@@ -33,9 +34,12 @@ constexpr const char *kCacheEnabledKey = "cacheEnabled";
 constexpr const char *kCacheRamLimitMbKey = "cacheRamLimitMb";
 constexpr const char *kShadowMapSizePxKey = "shadowMapSizePx";
 constexpr const char *kDepthSupersampleKey = "depthSupersampleFactor";
+constexpr const char *kMeshSimplificationKey = "meshSimplificationLevel";
 constexpr const char *kAmbientOcclusionKey = "ambientOcclusionEnabled";
 constexpr const char *kAmbientOcclusionIntensityKey = "ambientOcclusionIntensity";
 constexpr const char *kAmbientOcclusionRadiusKey = "ambientOcclusionRadiusPx";
+constexpr const char *kPlanarReflectionsKey = "planar_reflections";
+constexpr const char *kScreenSpaceReflectionsKey = "screen_space_reflections";
 constexpr const char *kCacheDiskLocationKey = "cacheDiskLocation";
 constexpr const char *kClearCacheOnExitKey = "clearCacheOnExit";
 constexpr const char *kLoggingEnabledKey = "enabled";
@@ -290,6 +294,33 @@ void set_depth_supersample_factor(int factor)
     set_rendering_value(kDepthSupersampleKey, std::clamp(factor, 1, 4));
 }
 
+/* The renderer asks for this on every mesh build, several times a frame; the
+ * editor that changes it may be another process, so the cache only lasts a
+ * second. */
+static std::atomic<int> g_mesh_simplification {-1};
+static std::atomic<long long> g_mesh_simplification_read_ms {0};
+
+int mesh_simplification_level()
+{
+    const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    int level = g_mesh_simplification.load(std::memory_order_relaxed);
+    if (level < 0 ||
+        now - g_mesh_simplification_read_ms.load(std::memory_order_relaxed) > 1000) {
+        level = std::clamp(rendering_value(kMeshSimplificationKey, 1), 0, 2);
+        g_mesh_simplification.store(level, std::memory_order_relaxed);
+        g_mesh_simplification_read_ms.store(now, std::memory_order_relaxed);
+    }
+    return level;
+}
+
+void set_mesh_simplification_level(int level)
+{
+    level = std::clamp(level, 0, 2);
+    g_mesh_simplification.store(level, std::memory_order_relaxed);
+    set_rendering_value(kMeshSimplificationKey, level);
+}
+
 bool ambient_occlusion_enabled()
 {
     return rendering_value(kAmbientOcclusionKey, 0) != 0;
@@ -318,6 +349,26 @@ int ambient_occlusion_radius_px()
 void set_ambient_occlusion_radius_px(int pixels)
 {
     set_rendering_value(kAmbientOcclusionRadiusKey, std::clamp(pixels, 4, 400));
+}
+
+bool planar_reflections_enabled()
+{
+    return rendering_value(kPlanarReflectionsKey, 0) != 0;
+}
+
+void set_planar_reflections_enabled(bool enabled)
+{
+    set_rendering_value(kPlanarReflectionsKey, enabled ? 1 : 0);
+}
+
+bool screen_space_reflections_enabled()
+{
+    return rendering_value(kScreenSpaceReflectionsKey, 0) != 0;
+}
+
+void set_screen_space_reflections_enabled(bool enabled)
+{
+    set_rendering_value(kScreenSpaceReflectionsKey, enabled ? 1 : 0);
 }
 
 QString cache_disk_location()

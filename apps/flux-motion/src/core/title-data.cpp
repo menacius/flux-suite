@@ -16,6 +16,7 @@
 #include "asset-runtime.h"
 #include "linked-asset.h"
 #include "external-data.h"
+#include "external-data-library.h"
 #include "external-data-provider.h"
 #include "text-animator-presets.h"
 #include "host-context-provider.h"
@@ -71,6 +72,8 @@ constexpr size_t kMaxKeyframesPerProperty = 2048;
 constexpr size_t kMaxLiveTextRows = 256;
 constexpr size_t kMaxLiveTextColumns = 32;
 constexpr size_t kMaxExternalDataSources = 64;
+/* Shared by all titles of a scene collection. */
+constexpr size_t kMaxSharedExternalDataSources = 1024;
 constexpr size_t kMaxExternalDataFieldsPerSource = 256;
 constexpr size_t kMaxExternalBindingsPerLayer = 128;
 constexpr size_t kMaxNameLength = 256;
@@ -513,8 +516,6 @@ static json external_provider_to_json(const ExternalDataProviderConfig &provider
         {"keep_last_value", provider.keep_last_value},
         {"stale_after_ms", provider.stale_after_ms},
         {"root_path", provider.root_path},
-        {"headers", external_string_map_to_json(provider.headers)},
-        {"authentication_token", provider.authentication_token},
         {"timeout_ms", provider.timeout_ms},
         {"retry_count", provider.retry_count},
         {"retry_backoff_ms", provider.retry_backoff_ms},
@@ -535,7 +536,10 @@ static json external_provider_to_json(const ExternalDataProviderConfig &provider
     } else {
         result.erase("manual_values");
     }
-    return merge_surviving_passthrough(passthrough, result);
+    json merged = merge_surviving_passthrough(passthrough, result);
+    merged.erase("authentication_token");
+    merged.erase("headers");
+    return merged;
 }
 
 static ExternalDataProviderConfig external_provider_from_json(const json &j)
@@ -793,7 +797,12 @@ static json external_source_to_json(const ExternalDataSourceDefinition &source,
     result.update(json{{"id", source.id}, {"name", source.name},
                        {"fields", std::move(fields)},
                        {"provider", external_provider_to_json(source.provider, provider_passthrough)}});
-    return merge_surviving_passthrough(passthrough, result);
+    json merged = merge_surviving_passthrough(passthrough, result);
+    if (merged.contains("provider") && merged["provider"].is_object()) {
+        merged["provider"].erase("authentication_token");
+        merged["provider"].erase("headers");
+    }
+    return merged;
 }
 
 static ExternalDataSourceDefinition external_source_from_json(const json &j)
@@ -1087,6 +1096,215 @@ static bool read_json_file(const std::string &path, json &out, std::string *erro
     }
     return true;
 }
+
+/* ---- shared external data sources ---- */
+
+static json external_sources_to_json(const fxm::data_library::Sources &sources,
+                                     const json &passthrough = json())
+{
+    json result = json::array();
+    for (const auto &source : sources) {
+        json known = json::object();
+        if (passthrough.is_array()) {
+            for (const json &item : passthrough) {
+                if (item.is_object() && item.contains("id") && item["id"] == source.id) {
+                    known = item;
+                    break;
+                }
+            }
+        }
+        result.push_back(external_source_to_json(source, known));
+    }
+    return result;
+}
+
+static fxm::data_library::Sources external_sources_from_json(const json &array)
+{
+    fxm::data_library::Sources sources;
+    if (!array.is_array())
+        return sources;
+    const size_t count = std::min(array.size(), kMaxSharedExternalDataSources);
+    for (size_t i = 0; i < count; ++i) {
+        ExternalDataSourceDefinition source = external_source_from_json(array[i]);
+        if (!source.id.empty())
+            sources.push_back(std::move(source));
+    }
+    return sources;
+}
+
+namespace {
+
+struct DataLibraryFile {
+    std::mutex mutex;
+    std::string path;
+    /* The file exists but could not be understood; keep a copy before the next
+     * save replaces it. */
+    bool damaged = false;
+    std::uint64_t saved_revision = 0;
+};
+
+DataLibraryFile &data_library_file()
+{
+    static DataLibraryFile file;
+    return file;
+}
+
+std::string data_secrets_path()
+{
+    return title_data_dir() + "/data-source-secrets.json";
+}
+
+bool write_json_atomic(const std::string &path, const json &document)
+{
+    const QString destination = QString::fromStdString(path);
+    QDir().mkpath(QFileInfo(destination).absolutePath());
+    const std::string payload = document.dump(2, ' ', false, json::error_handler_t::replace);
+    QSaveFile file(destination);
+    file.setDirectWriteFallback(false);
+    return file.open(QIODevice::WriteOnly) &&
+           file.write(payload.data(), static_cast<qint64>(payload.size())) ==
+               static_cast<qint64>(payload.size()) &&
+           file.commit();
+}
+
+} // namespace
+
+static json read_data_secrets()
+{
+    json document;
+    if (!QFileInfo::exists(QString::fromStdString(data_secrets_path())) ||
+        !read_json_file(data_secrets_path(), document, nullptr) || !document.is_object() ||
+        !document.contains("sources") || !document["sources"].is_object())
+        return json::object();
+    return document["sources"];
+}
+
+static void attach_data_secrets(fxm::data_library::Sources &sources)
+{
+    const json secrets = read_data_secrets();
+    for (auto &source : sources) {
+        const auto entry = secrets.find(source.id);
+        if (entry == secrets.end() || !entry->is_object() ||
+            bounded_string(*entry, "origin", "", kMaxTextLength) !=
+                fxm::data_library::location_origin(source.provider.location))
+            continue;
+        source.provider.authentication_token =
+            bounded_string(*entry, "authentication_token", "", kMaxTextLength);
+        if (entry->contains("headers"))
+            source.provider.headers = external_string_map_from_json((*entry)["headers"], 128);
+    }
+}
+
+static bool save_data_secrets(const fxm::data_library::Sources &sources)
+{
+    json secrets = read_data_secrets();
+    const json previous = secrets;
+    for (const auto &source : sources) {
+        const std::string origin =
+            fxm::data_library::location_origin(source.provider.location);
+        if (fxm::data_library::has_secrets(source.provider)) {
+            secrets[source.id] = {
+                {"origin", origin},
+                {"authentication_token", source.provider.authentication_token},
+                {"headers", external_string_map_to_json(source.provider.headers)},
+            };
+        } else if (secrets.contains(source.id) && secrets[source.id].is_object() &&
+                   bounded_string(secrets[source.id], "origin", "", kMaxTextLength) == origin) {
+            secrets.erase(source.id);
+        }
+    }
+    if (secrets == previous)
+        return true;
+    if (!write_json_atomic(data_secrets_path(), {{"version", 1}, {"sources", secrets}}))
+        return false;
+    QFile::setPermissions(QString::fromStdString(data_secrets_path()),
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    return true;
+}
+
+/* Makes path the active library file. A reload of the same file that fails
+ * keeps what is in memory; another collection never inherits it. */
+static void load_data_library(const std::string &path)
+{
+    DataLibraryFile &state = data_library_file();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    auto &library = fxm::data_library::Library::instance();
+    const bool same_file = state.path == path;
+    state.path = path;
+    state.damaged = false;
+    if (!QFileInfo::exists(QString::fromStdString(path))) {
+        library.replace({});
+    } else {
+        json document;
+        std::string error;
+        if (read_json_file(path, document, &error) && document.is_object() &&
+            document.contains("sources") && document["sources"].is_array()) {
+            auto sources = external_sources_from_json(document["sources"]);
+            attach_data_secrets(sources);
+            library.replace(std::move(sources));
+        } else {
+            state.damaged = true;
+            FXM_LOG_ERROR("TitleStore", QStringLiteral("Could not read data sources path=%1")
+                                            .arg(QString::fromStdString(path)));
+            if (!same_file)
+                library.replace({});
+        }
+    }
+    state.saved_revision = library.revision();
+}
+
+static bool save_data_library()
+{
+    DataLibraryFile &state = data_library_file();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    auto &library = fxm::data_library::Library::instance();
+    const std::uint64_t revision = library.revision();
+    if (state.path.empty() || revision == state.saved_revision)
+        return true;
+    const auto sources = library.sources();
+    const QString path = QString::fromStdString(state.path);
+    if (sources.empty() && !QFileInfo::exists(path)) {
+        state.saved_revision = revision;
+        return true;
+    }
+    if (state.damaged && QFileInfo::exists(path) &&
+        !QFile::copy(path, path + QStringLiteral(".damaged-") +
+                               QString::number(QDateTime::currentMSecsSinceEpoch())))
+        return false;
+    if (!save_data_secrets(sources) ||
+        !write_json_atomic(state.path, {{"format", "Flux Motion data sources"},
+                                        {"version", 1},
+                                        {"sources", external_sources_to_json(sources)}})) {
+        FXM_LOG_ERROR("TitleStore", QStringLiteral("Failed to save data sources path=%1")
+                                        .arg(path));
+        return false;
+    }
+    state.damaged = false;
+    state.saved_revision = revision;
+    return true;
+}
+
+/* Moves the sources that titles arrived with into the shared library, then
+ * gives each title the library's view. Only for titles not yet published. */
+static void adopt_title_sources(const std::vector<std::shared_ptr<Title>> &titles,
+                                bool incoming_wins,
+                                const fxm::data_library::Sources &project_sources = {})
+{
+    auto &library = fxm::data_library::Library::instance();
+    std::set<std::string> claimed;
+    library.adopt(project_sources, incoming_wins, claimed);
+    for (const auto &title : titles) {
+        if (title)
+            fxm::data_library::remap_source_ids(
+                *title, library.adopt(title->external_data_sources, incoming_wins, claimed));
+    }
+    const auto sources = library.sources();
+    for (const auto &title : titles) {
+        if (title)
+            title->external_data_sources = sources;
+    }
+}
+
 
 static void ensure_unique_title_id(const std::shared_ptr<Title> &title,
                                    std::unordered_set<std::string> &seen)
@@ -1516,8 +1734,21 @@ void TitleDataStore::remove_change_callback(uint64_t callback_id)
     change_cbs_.erase(it, change_cbs_.end());
 }
 
+void TitleDataStore::mirror_shared_sources() const
+{
+    const auto sources = fxm::data_library::Library::instance().sources();
+    for (const auto &record : title_access_records()) {
+        if (!record.title || !record.mutex)
+            continue;
+        std::unique_lock<TitleMutex> title_lock(*record.mutex, std::try_to_lock);
+        if (title_lock.owns_lock())
+            record.title->external_data_sources = sources;
+    }
+}
+
 void TitleDataStore::notify_change()
 {
+    mirror_shared_sources();
     const auto updated_snapshots = snapshot_authoritative_titles();
     publish_title_snapshots(updated_snapshots);
     revision_.fetch_add(1, std::memory_order_release);
@@ -1531,15 +1762,9 @@ void TitleDataStore::notify_change()
             callbacks.push_back(observer.callback);
     }
 
-    std::vector<ExternalDataSourceDefinition> provider_definitions;
-    for (const auto &title : title_snapshot) {
-        if (!title)
-            continue;
-        ExternalDataManager::instance().register_title_sources(*title);
-        provider_definitions.insert(provider_definitions.end(),
-                                    title->external_data_sources.begin(),
-                                    title->external_data_sources.end());
-    }
+    const auto provider_definitions = fxm::data_library::Library::instance().sources();
+    for (const auto &definition : provider_definitions)
+        ExternalDataManager::instance().register_source(definition);
     ExternalDataProviderService::instance().synchronize(provider_definitions);
     for (auto &cb : callbacks) cb();
 }
@@ -1959,7 +2184,7 @@ StingerValidationResult validate_stinger_title(const Title &title)
 
     bool has_audio = false;
     bool has_live_content = title.external_data_enabled ||
-                            !title.external_data_sources.empty();
+                            fxm::data_library::title_uses_data_sources(title);
     for (const auto &layer : title.layers) {
         if (!layer)
             continue;
@@ -2200,7 +2425,8 @@ bool TitleDataStore::adopt_collection_store(const std::string &source_name,
     if (source_name.empty() || source_name == name)
         return false;
     std::vector<fxm::collection_store::FilePair> pairs;
-    for (const char *directory : {"scene-collection-titles", "scene-collection-variables"})
+    for (const char *directory : {"scene-collection-titles", "scene-collection-variables",
+                                  "scene-collection-data-sources"})
         pairs.push_back(
             {QString::fromStdString(collection_file_path(directory, source_name, ".json")),
              QString::fromStdString(collection_file_path(directory, name, ".json"))});
@@ -2228,7 +2454,9 @@ void TitleDataStore::retire_collection_store(const std::string &name)
         {QString::fromStdString(
              collection_file_path("scene-collection-titles", name, ".json")),
          QString::fromStdString(
-             collection_file_path("scene-collection-variables", name, ".json"))});
+             collection_file_path("scene-collection-variables", name, ".json")),
+         QString::fromStdString(
+             collection_file_path("scene-collection-data-sources", name, ".json"))});
 }
 
 /* ---- JSON serialisation helpers (flat, no macros) ---- */
@@ -2729,7 +2957,7 @@ static void copy_scalar_temporal_metadata(const Keyframe &source,
     destination.temporal_velocity_explicit = source.temporal_velocity_explicit;
 }
 
-/* Development Version 212 migration: older 3D layers stored Z in an adjacent
+/* Migration: Older 3D layers stored Z in an adjacent
  * scalar track. Promote the union of XY and Z key times into the unified XYZ
  * vector while retaining the scalar as a compatibility mirror. 2D documents
  * simply receive their constructor-default Z and remain on the affine path. */
@@ -2923,6 +3151,49 @@ static std::vector<GradientStop> gradient_stops_from_json(const json &j)
         return a.position < b.position;
     });
     return stops;
+}
+
+static json effect_stroke_gradient_to_json(const EffectStrokeGradient &g)
+{
+    return {{"type", g.effect_gradient_type}, {"spread", g.effect_gradient_spread},
+            {"start_color", g.effect_gradient_start_color}, {"end_color", g.effect_gradient_end_color},
+            {"start_pos", g.effect_gradient_start_pos}, {"end_pos", g.effect_gradient_end_pos},
+            {"start_opacity", g.effect_gradient_start_opacity}, {"end_opacity", g.effect_gradient_end_opacity},
+            {"opacity", g.effect_gradient_opacity}, {"angle", g.effect_gradient_angle},
+            {"center_x", g.effect_gradient_center_x}, {"center_y", g.effect_gradient_center_y},
+            {"scale", g.effect_gradient_scale}, {"focal_x", g.effect_gradient_focal_x},
+            {"focal_y", g.effect_gradient_focal_y},
+            {"stops", gradient_stops_to_json(g.effect_gradient_stops)}};
+}
+
+static EffectStrokeGradient effect_stroke_gradient_from_json(const json &j)
+{
+    EffectStrokeGradient g;
+    if (!j.is_object()) return g;
+    auto unit = [&](const char *key, float fallback) {
+        return (float)std::clamp(finite_or(json_double(j, key, fallback), fallback), 0.0, 1.0);
+    };
+    auto any = [&](const char *key, float fallback, double lo, double hi) {
+        return (float)std::clamp(finite_or(json_double(j, key, fallback), fallback), lo, hi);
+    };
+    g.effect_gradient_type = normalize_gradient_type(json_int(j, "type", 0));
+    g.effect_gradient_spread = std::clamp(json_int(j, "spread", 0), 0, 2);
+    g.effect_gradient_start_color = json_color(j, "start_color", g.effect_gradient_start_color);
+    g.effect_gradient_end_color = json_color(j, "end_color", g.effect_gradient_end_color);
+    g.effect_gradient_start_pos = unit("start_pos", 0.0f);
+    g.effect_gradient_end_pos = unit("end_pos", 1.0f);
+    g.effect_gradient_start_opacity = unit("start_opacity", 1.0f);
+    g.effect_gradient_end_opacity = unit("end_opacity", 1.0f);
+    g.effect_gradient_opacity = unit("opacity", 1.0f);
+    g.effect_gradient_angle = any("angle", 0.0f, -100000.0, 100000.0);
+    g.effect_gradient_center_x = any("center_x", 0.5f, -100.0, 100.0);
+    g.effect_gradient_center_y = any("center_y", 0.5f, -100.0, 100.0);
+    g.effect_gradient_scale = any("scale", 1.0f, 0.01, 100.0);
+    g.effect_gradient_focal_x = any("focal_x", 0.5f, -100.0, 100.0);
+    g.effect_gradient_focal_y = any("focal_y", 0.5f, -100.0, 100.0);
+    if (j.contains("stops"))
+        g.effect_gradient_stops = gradient_stops_from_json(j["stops"]);
+    return g;
 }
 
 static json bezier_path_points_to_json(const std::vector<BezierPathPoint> &points)
@@ -3301,7 +3572,7 @@ static RichTextDocument rich_doc_from_json(const json &j, const Layer &layer)
 static json light_to_json(const TitleLight &light);
 static TitleLight light_from_json(const json &j, size_t index);
 
-/* ── Development Version 435: responsive layout ────────────────────── */
+/* ── Responsive layout ────────────────────── */
 
 static json layout_insets_to_json(const LayoutInsets &insets)
 {
@@ -3720,6 +3991,12 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
             {"thousands_separator", l.chart_thousands_separator},
             {"decimal_precision", l.chart_decimal_precision},
             {"data_transition_seconds", l.chart_data_transition_seconds},
+            {"pie_bevel_whole", l.chart_pie_bevel_whole},
+            {"auto_arrange", (int)l.chart_auto_arrange},
+            {"animation_style", (int)l.chart_animation_style},
+            {"animation_duration", l.chart_animation_duration},
+            {"animation_delay", l.chart_animation_delay},
+            {"animation_stagger", l.chart_animation_stagger},
             {"animation_progress", aprop_to_json(l.chart_animation_progress)},
             {"reveal_progress", aprop_to_json(l.chart_reveal_progress)},
             {"value_transition", aprop_to_json(l.chart_value_transition)},
@@ -3767,7 +4044,9 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
                 {"metadata", item.metadata},
                 {"color_override", item.color_override},
                 {"color", item.color},
-                {"expose_in_dock", item.expose_in_dock}
+                {"expose_in_dock", item.expose_in_dock},
+                {"expose_label", item.expose_label},
+                {"expose_color", item.expose_color}
             };
             values.push_back(merge_surviving_passthrough(
                 passthrough_json_object(item.serialization_passthrough_json), authored));
@@ -3881,6 +4160,8 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
                            {"effect_gradient_focal_x", effect.effect_gradient_focal_x},
                            {"effect_gradient_focal_y", effect.effect_gradient_focal_y},
                            {"effect_gradient_stops", gradient_stops_to_json(effect.effect_gradient_stops)},
+                           {"effect_stroke_fill_type", effect.effect_stroke_fill_type},
+                           {"effect_stroke_gradient", effect_stroke_gradient_to_json(effect.effect_stroke_gradient)},
                            {"enabled_prop", aprop_to_json(effect.enabled_prop)},
                            {"brightness_prop", aprop_to_json(effect.brightness_prop)},
                            {"contrast_prop", aprop_to_json(effect.contrast_prop)},
@@ -3968,6 +4249,8 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
             {"stagger", transition.stagger},
             {"softness", transition.softness},
             {"reverse_order", transition.reverse_order},
+            {"chart_animate_labels", transition.chart_animate_labels},
+            {"chart_animate_grid", transition.chart_animate_grid},
             {"text_slide_fade", transition.text_slide_fade},
             {"text_slide_crop_to_unit_bounds",
              transition.text_slide_crop_to_unit_bounds},
@@ -4031,12 +4314,9 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["material_accepts_lights"] = l.material_accepts_lights;
     j["material_casts_shadows"] = l.material_casts_shadows;
     j["material_accepts_shadows"] = l.material_accepts_shadows;
-    j["material_ambient"] = aprop_to_json(l.material_ambient);
-    j["material_diffuse"] = aprop_to_json(l.material_diffuse);
     j["material_specular"] = aprop_to_json(l.material_specular);
     j["material_metallic"] = aprop_to_json(l.material_metallic);
     j["material_roughness"] = aprop_to_json(l.material_roughness);
-    j["material_reflection_intensity"] = aprop_to_json(l.material_reflection_intensity);
     j["material_emissive_color"] = l.material_emissive_color;
     j["material_emissive_color_a"] = aprop_to_json(l.material_emissive_color_a);
     j["material_emissive_color_r"] = aprop_to_json(l.material_emissive_color_r);
@@ -4044,11 +4324,14 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["material_emissive_color_b"] = aprop_to_json(l.material_emissive_color_b);
     j["material_emissive_intensity"] = aprop_to_json(l.material_emissive_intensity);
     j["material_self_shadow"] = l.material_self_shadow;
+    j["material_planar_reflector"] = l.material_planar_reflector;
     j["material_diffuse_map"] = l.material_diffuse_map;
     j["material_specular_map"] = l.material_specular_map;
     j["material_metallic_map"] = l.material_metallic_map;
     j["material_roughness_map"] = l.material_roughness_map;
     j["material_normal_map"] = l.material_normal_map;
+    j["material_emissive_map"] = l.material_emissive_map;
+    j["material_emissive_strength_map"] = l.material_emissive_strength_map;
     j["material_normal_strength"] = l.material_normal_strength;
     j["geometry_extrusion_enabled"] = l.geometry_extrusion_enabled;
     j["geometry_extrusion_depth"] = aprop_to_json(l.geometry_extrusion_depth);
@@ -4116,6 +4399,54 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["text_opentype_features"] = l.text_opentype_features;
     j["text_language"] = l.text_language;
     j["text_overflow_mode"] = l.text_overflow_mode;
+    j["text_path_layer_id"] = l.text_path_layer_id;
+    if (l.text_path_restore.valid) {
+        const TextPathRestoreState &r = l.text_path_restore;
+        json restore = json::object();
+        restore["position"] = vec2_aprop_to_json(r.position);
+        restore["scale"] = vec2_aprop_to_json(r.scale);
+        restore["size"] = vec2_aprop_to_json(r.size);
+        restore["origin"] = vec2_aprop_to_json(r.origin_prop);
+        restore["rotation"] = aprop_to_json(r.rotation);
+        restore["origin_x"] = r.origin_x;
+        restore["origin_y"] = r.origin_y;
+        restore["rect_width"] = r.rect_width;
+        restore["rect_height"] = r.rect_height;
+        restore["text_box_width_to_text"] = r.text_box_width_to_text;
+        restore["text_box_height_to_text"] = r.text_box_height_to_text;
+        restore["transform_parent_id"] = r.transform_parent_id;
+        restore["parent_bind_enabled"] = r.parent_bind_enabled;
+        json bind = json::array();
+        for (double value : r.parent_bind_matrix)
+            bind.push_back(std::isfinite(value) ? value : 0.0);
+        restore["parent_bind_matrix"] = std::move(bind);
+        if (r.path_side.valid) {
+            const auto &side = r.path_side;
+            json path_side = json::object();
+            path_side["visible"] = side.visible;
+            path_side["position"] = vec2_aprop_to_json(side.position);
+            path_side["scale"] = vec2_aprop_to_json(side.scale);
+            path_side["rotation"] = aprop_to_json(side.rotation);
+            path_side["transform_parent_id"] = side.transform_parent_id;
+            path_side["parent_bind_enabled"] = side.parent_bind_enabled;
+            json side_bind = json::array();
+            for (double value : side.parent_bind_matrix)
+                side_bind.push_back(std::isfinite(value) ? value : 0.0);
+            path_side["parent_bind_matrix"] = std::move(side_bind);
+            restore["path_side"] = std::move(path_side);
+        }
+        j["text_path_restore"] = std::move(restore);
+    }
+    j["text_path_start_offset"] = l.text_path_start_offset;
+    j["text_path_first_margin"] = l.text_path_first_margin;
+    j["text_path_last_margin"] = l.text_path_last_margin;
+    j["text_path_baseline_offset"] = l.text_path_baseline_offset;
+    j["text_path_glyph_spacing"] = l.text_path_glyph_spacing;
+    j["text_path_reverse"] = l.text_path_reverse;
+    j["text_path_below"] = l.text_path_below;
+    j["text_path_loop"] = l.text_path_loop;
+    j["text_path_force_align"] = l.text_path_force_align;
+    j["text_path_effect"] = l.text_path_effect;
     j["text_fit_min_scale"] = l.text_fit_min_scale;
     j["text_box_width_to_text"] = l.text_box_width_to_text;
     j["text_box_height_to_text"] = l.text_box_height_to_text;
@@ -4398,7 +4729,7 @@ static void migrate_and_validate_extension_state(
         catalog.reload();
     const auto *definition = catalog.find(QString::fromStdString(effect.extension_id));
     if (!definition) {
-        /* Development Version 244: a missing external plugin is represented as
+        /* A missing external plugin is represented as
          * an inert placeholder. The effect id, parameters, keyframes, preset id
          * and binary state remain serialized so reinstalling the plugin can
          * restore the effect without data loss. */
@@ -4782,6 +5113,17 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
         l->chart_data_transition_seconds = std::clamp(finite_or(
             json_double(chart, "data_transition_seconds", 0.35), 0.35),
             0.0, 60.0);
+        l->chart_pie_bevel_whole = json_bool(chart, "pie_bevel_whole", false);
+        l->chart_auto_arrange = (ChartArrange)std::clamp(
+            json_int(chart, "auto_arrange", 0), 0, 2);
+        l->chart_animation_style = (ChartAnimationStyle)std::clamp(
+            json_int(chart, "animation_style", 0), 0, 5);
+        l->chart_animation_duration = std::clamp(finite_or(
+            json_double(chart, "animation_duration", 1.0), 1.0), 0.05, 60.0);
+        l->chart_animation_delay = std::clamp(finite_or(
+            json_double(chart, "animation_delay", 0.0), 0.0), 0.0, 600.0);
+        l->chart_animation_stagger = std::clamp(finite_or(
+            json_double(chart, "animation_stagger", 0.5), 0.5), 0.0, 1.0);
         auto load_chart_property = [&](const char *key, AnimatedProperty &property,
                                        double minimum, double maximum) {
             if (chart.contains(key))
@@ -4857,6 +5199,8 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
                     item_json, "color_override", false);
                 item.color = json_color(item_json, "color", 0xFF4C8DFFu);
                 item.expose_in_dock = json_bool(item_json, "expose_in_dock", false);
+                item.expose_label = json_bool(item_json, "expose_label", false);
+                item.expose_color = json_bool(item_json, "expose_color", false);
                 if (item.id.empty())
                     item.id = "value-" + std::to_string(index + 1);
                 l->chart_values.push_back(std::move(item));
@@ -5086,6 +5430,9 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
             effect.effect_gradient_focal_y = (float)std::clamp(finite_or(json_double(effect_json, "effect_gradient_focal_y", effect.effect_gradient_focal_y), effect.effect_gradient_focal_y), -100.0, 100.0);
             if (effect_json.contains("effect_gradient_stops"))
                 effect.effect_gradient_stops = gradient_stops_from_json(effect_json["effect_gradient_stops"]);
+            effect.effect_stroke_fill_type = std::clamp(json_int(effect_json, "effect_stroke_fill_type", 0), 0, 1);
+            if (effect_json.contains("effect_stroke_gradient"))
+                effect.effect_stroke_gradient = effect_stroke_gradient_from_json(effect_json["effect_stroke_gradient"]);
             effect.enabled_prop.static_value = effect.enabled ? 1.0 : 0.0;
             effect.opacity_prop.static_value = effect.effect_opacity;
             effect.size_prop.static_value = effect.effect_size;
@@ -5207,7 +5554,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
                 effect.tint_color = effect.effect_color;
                 effect.tint_amount = effect.effect_opacity;
             }
-            /* Development Version 244 migration audit: built-in effect schema
+            /* Migration audit: Built-in effect schema
              * upgrades are preserve-by-default. Older Glow/Noise/etc. instances
              * keep their authored parameter/keyframe envelope and are rendered
              * through the compatibility contract unless an explicit migration
@@ -5248,7 +5595,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
             transition.kind = (LayerTransitionKind)std::clamp(json_int(transition_json, "kind", 0),
                 (int)LayerTransitionKind::General, (int)LayerTransitionKind::Text);
             transition.type = (LayerTransitionType)std::clamp(json_int(transition_json, "type", 0),
-                (int)LayerTransitionType::Dissolve, (int)LayerTransitionType::GradientWipe);
+                (int)LayerTransitionType::Dissolve, (int)LayerTransitionType::ChartSpin);
             transition.edge = (LayerTransitionEdge)std::clamp(json_int(transition_json, "edge", 0),
                 (int)LayerTransitionEdge::In, (int)LayerTransitionEdge::Out);
             transition.unit = (LayerTransitionUnit)std::clamp(json_int(transition_json, "unit", 0),
@@ -5266,6 +5613,8 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
             transition.stagger = std::clamp(finite_or(json_double(transition_json, "stagger", 0.35), 0.35), 0.0, 0.95);
             transition.softness = std::clamp(finite_or(json_double(transition_json, "softness", 0.0), 0.0), 0.0, 1.0);
             transition.reverse_order = json_bool(transition_json, "reverse_order", false);
+            transition.chart_animate_labels = json_bool(transition_json, "chart_animate_labels", true);
+            transition.chart_animate_grid = json_bool(transition_json, "chart_animate_grid", true);
             transition.text_slide_fade = json_bool(
                 transition_json, "text_slide_fade", true);
             transition.text_slide_crop_to_unit_bounds = json_bool(
@@ -5379,18 +5728,9 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
             keyframe.value = std::clamp(
                 finite_or(keyframe.value, property.static_value), minimum, maximum);
     };
-    read_material_property("material_ambient", l->material_ambient, 0.0, 4.0);
-    read_material_property("material_diffuse", l->material_diffuse, 0.0, 4.0);
-    read_material_property("material_specular", l->material_specular, 0.0, 4.0);
+    read_material_property("material_specular", l->material_specular, 0.0, 1.0);
     read_material_property("material_metallic", l->material_metallic, 0.0, 1.0);
     read_material_property("material_roughness", l->material_roughness, 0.02, 1.0);
-    read_material_property("material_reflection_intensity",
-                           l->material_reflection_intensity, 0.0, 4.0);
-    /* Older titles had a switch that only muted the layer's own reflections. */
-    if (!json_bool(j, "material_appears_in_reflections", true)) {
-        l->material_reflection_intensity.static_value = 0.0;
-        l->material_reflection_intensity.keyframes.clear();
-    }
     /* Older titles had a Shininess exponent that capped the highlight of the
      * roughness. An authored one becomes the roughness with that highlight. */
     if (j.contains("material_shininess") && !l->material_roughness.is_animated()) {
@@ -5424,6 +5764,8 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     read_material_property("material_emissive_intensity",
                            l->material_emissive_intensity, 0.0, 16.0);
     l->material_self_shadow = json_bool(j, "material_self_shadow", true);
+    l->material_planar_reflector =
+        json_bool(j, "material_planar_reflector", false);
     l->material_diffuse_map = bounded_string(
         j, "material_diffuse_map", "", kMaxPathLength);
     l->material_specular_map = bounded_string(
@@ -5434,6 +5776,10 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
         j, "material_roughness_map", "", kMaxPathLength);
     l->material_normal_map = bounded_string(
         j, "material_normal_map", "", kMaxPathLength);
+    l->material_emissive_map = bounded_string(
+        j, "material_emissive_map", "", kMaxPathLength);
+    l->material_emissive_strength_map = bounded_string(
+        j, "material_emissive_strength_map", "", kMaxPathLength);
     l->material_normal_strength = std::clamp(
         finite_or(json_double(j, "material_normal_strength", 1.0), 1.0),
         0.0, 4.0);
@@ -5443,7 +5789,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     l->geometry_extrusion_depth.static_value = std::clamp(l->geometry_extrusion_depth.static_value, 0.0, 100000.0);
     l->geometry_bevel_depth.static_value = std::clamp(l->geometry_bevel_depth.static_value, 0.0, 100000.0);
     l->geometry_extrusion_direction = std::clamp(json_int(j, "geometry_extrusion_direction", 0), 0, 2);
-    l->geometry_bevel_segments = std::clamp(json_int(j, "geometry_bevel_segments", 6), 1, 16);
+    l->geometry_bevel_segments = std::clamp(json_int(j, "geometry_bevel_segments", 3), 1, 16);
     l->geometry_extrusion_segments = std::clamp(json_int(j, "geometry_extrusion_segments", 12), 1, 64);
     l->geometry_bevel_front = json_bool(j, "geometry_bevel_front", true);
     l->geometry_bevel_back = json_bool(j, "geometry_bevel_back", true);
@@ -5550,6 +5896,62 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     l->text_opentype_features = json_bool(j, "text_opentype_features", false);
     l->text_language = bounded_string(j, "text_language", "English", kMaxNameLength);
     l->text_overflow_mode = std::clamp(json_int(j, "text_overflow_mode", 0), 0, 2);
+    l->text_path_layer_id = bounded_string(j, "text_path_layer_id", "", kMaxNameLength);
+    if (j.contains("text_path_restore") && j["text_path_restore"].is_object()) {
+        const json &restore = j["text_path_restore"];
+        TextPathRestoreState &r = l->text_path_restore;
+        if (restore.contains("position")) vec2_aprop_from_json(restore["position"], r.position);
+        if (restore.contains("scale")) vec2_aprop_from_json(restore["scale"], r.scale);
+        if (restore.contains("size")) vec2_aprop_from_json(restore["size"], r.size);
+        if (restore.contains("origin")) vec2_aprop_from_json(restore["origin"], r.origin_prop);
+        if (restore.contains("rotation")) r.rotation = aprop_from_json(restore["rotation"], "rotation");
+        r.origin_x = (float)finite_or(json_double(restore, "origin_x", 0.5), 0.5);
+        r.origin_y = (float)finite_or(json_double(restore, "origin_y", 0.5), 0.5);
+        r.rect_width = (float)finite_or(json_double(restore, "rect_width", 1920.0), 1920.0);
+        r.rect_height = (float)finite_or(json_double(restore, "rect_height", 100.0), 100.0);
+        r.text_box_width_to_text = json_bool(restore, "text_box_width_to_text", false);
+        r.text_box_height_to_text = json_bool(restore, "text_box_height_to_text", false);
+        r.transform_parent_id = bounded_string(restore, "transform_parent_id", "", kMaxNameLength);
+        r.parent_bind_enabled = json_bool(restore, "parent_bind_enabled", false);
+        if (restore.contains("parent_bind_matrix") && restore["parent_bind_matrix"].is_array() &&
+            restore["parent_bind_matrix"].size() == r.parent_bind_matrix.size()) {
+            for (std::size_t index = 0; index < r.parent_bind_matrix.size(); ++index) {
+                const auto &item = restore["parent_bind_matrix"][index];
+                if (item.is_number() && std::isfinite(item.get<double>()))
+                    r.parent_bind_matrix[index] = item.get<double>();
+            }
+        }
+        if (restore.contains("path_side") && restore["path_side"].is_object()) {
+            const json &ps = restore["path_side"];
+            auto &side = r.path_side;
+            side.visible = json_bool(ps, "visible", true);
+            if (ps.contains("position")) vec2_aprop_from_json(ps["position"], side.position);
+            if (ps.contains("scale")) vec2_aprop_from_json(ps["scale"], side.scale);
+            if (ps.contains("rotation")) side.rotation = aprop_from_json(ps["rotation"], "rotation");
+            side.transform_parent_id = bounded_string(ps, "transform_parent_id", "", kMaxNameLength);
+            side.parent_bind_enabled = json_bool(ps, "parent_bind_enabled", false);
+            if (ps.contains("parent_bind_matrix") && ps["parent_bind_matrix"].is_array() &&
+                ps["parent_bind_matrix"].size() == side.parent_bind_matrix.size()) {
+                for (std::size_t index = 0; index < side.parent_bind_matrix.size(); ++index) {
+                    const auto &item = ps["parent_bind_matrix"][index];
+                    if (item.is_number() && std::isfinite(item.get<double>()))
+                        side.parent_bind_matrix[index] = item.get<double>();
+                }
+            }
+            side.valid = true;
+        }
+        r.valid = true;
+    }
+    l->text_path_start_offset = (float)std::clamp(finite_or(json_double(j, "text_path_start_offset", 0.0), 0.0), -100.0, 100.0);
+    l->text_path_first_margin = (float)std::clamp(finite_or(json_double(j, "text_path_first_margin", 0.0), 0.0), -100000.0, 100000.0);
+    l->text_path_last_margin = (float)std::clamp(finite_or(json_double(j, "text_path_last_margin", 0.0), 0.0), -100000.0, 100000.0);
+    l->text_path_baseline_offset = (float)std::clamp(finite_or(json_double(j, "text_path_baseline_offset", 0.0), 0.0), -100000.0, 100000.0);
+    l->text_path_glyph_spacing = (float)std::clamp(finite_or(json_double(j, "text_path_glyph_spacing", 0.0), 0.0), -1000.0, 1000.0);
+    l->text_path_reverse = json_bool(j, "text_path_reverse", false);
+    l->text_path_below = json_bool(j, "text_path_below", false);
+    l->text_path_loop = json_bool(j, "text_path_loop", false);
+    l->text_path_force_align = json_bool(j, "text_path_force_align", false);
+    l->text_path_effect = std::clamp(json_int(j, "text_path_effect", 0), 0, 3);
     l->text_fit_min_scale = (float)std::clamp(finite_or(json_double(j, "text_fit_min_scale", 0.5), 0.5), 0.05, 1.0);
     l->text_box_width_to_text = json_bool(j, "text_box_width_to_text", false);
     l->text_box_height_to_text = json_bool(j, "text_box_height_to_text", false);
@@ -5587,7 +5989,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     if (!l->stroke_offset_prop.is_animated())
         l->stroke_offset = static_cast<float>(l->stroke_offset_prop.static_value);
 
-    /* Development Version 283 migration: Development Version 282 stored
+    /* Migration: Development Version 282 stored
      * Stroke Offset inside each Trim Paths effect. Promote the legacy value to
      * the layer-level stroke setting and clear the deprecated effect state so
      * it cannot be applied twice. */
@@ -6245,12 +6647,9 @@ static void copy_object_style_fields(Layer &to, const Layer &from)
     to.material_accepts_lights = from.material_accepts_lights;
     to.material_casts_shadows = from.material_casts_shadows;
     to.material_accepts_shadows = from.material_accepts_shadows;
-    to.material_ambient = from.material_ambient;
-    to.material_diffuse = from.material_diffuse;
     to.material_specular = from.material_specular;
     to.material_metallic = from.material_metallic;
     to.material_roughness = from.material_roughness;
-    to.material_reflection_intensity = from.material_reflection_intensity;
     to.material_emissive_color = from.material_emissive_color;
     to.material_emissive_color_a = from.material_emissive_color_a;
     to.material_emissive_color_r = from.material_emissive_color_r;
@@ -6258,11 +6657,14 @@ static void copy_object_style_fields(Layer &to, const Layer &from)
     to.material_emissive_color_b = from.material_emissive_color_b;
     to.material_emissive_intensity = from.material_emissive_intensity;
     to.material_self_shadow = from.material_self_shadow;
+    to.material_planar_reflector = from.material_planar_reflector;
     to.material_diffuse_map = from.material_diffuse_map;
     to.material_specular_map = from.material_specular_map;
     to.material_metallic_map = from.material_metallic_map;
     to.material_roughness_map = from.material_roughness_map;
     to.material_normal_map = from.material_normal_map;
+    to.material_emissive_map = from.material_emissive_map;
+    to.material_emissive_strength_map = from.material_emissive_strength_map;
     to.material_normal_strength = from.material_normal_strength;
     to.material_shade_type = from.material_shade_type;
     to.geometry_extrusion_enabled = from.geometry_extrusion_enabled;
@@ -6373,9 +6775,8 @@ std::string serialize_layer_object_style_json(const Layer &layer, double local_t
     carrier.stroke_width_prop = AnimatedProperty("stroke_width", carrier.stroke_width);
     carrier.stroke_offset_prop = AnimatedProperty("stroke_offset", carrier.stroke_offset);
     for (AnimatedProperty *property : {
-             &carrier.material_ambient, &carrier.material_diffuse,
              &carrier.material_specular, &carrier.material_metallic,
-             &carrier.material_roughness, &carrier.material_reflection_intensity,
+             &carrier.material_roughness,
              &carrier.material_emissive_intensity,
              &carrier.geometry_extrusion_depth, &carrier.geometry_bevel_depth})
         freeze_property(*property, local_time);
@@ -6645,9 +7046,6 @@ static json light_to_json(const TitleLight &light)
         {"shadow_darkness", aprop_to_json(light.shadow_darkness)},
         {"shadow_softness", aprop_to_json(light.shadow_softness)},
         {"shadow_bias", aprop_to_json(light.shadow_bias)},
-        {"environment_path", light.environment_path},
-        {"environment_rotation", aprop_to_json(light.environment_rotation)},
-        {"environment_visible", light.environment_visible},
         {"timeline_expanded", light.timeline_expanded},
     });
     return merge_surviving_passthrough(source_passthrough, result);
@@ -6667,7 +7065,7 @@ static TitleLight light_from_json(const json &j, size_t index)
     light.type = static_cast<TitleLightType>(std::clamp(
         json_int(j, "type", static_cast<int>(TitleLightType::Parallel)),
         static_cast<int>(TitleLightType::Ambient),
-        static_cast<int>(TitleLightType::Environment)));
+        static_cast<int>(TitleLightType::Parallel)));
     if (j.contains("position"))
         vec3_aprop_from_json(j["position"], light.position);
     if (j.contains("target"))
@@ -6700,17 +7098,13 @@ static TitleLight light_from_json(const json &j, size_t index)
     read_prop("shadow_darkness", light.shadow_darkness, 0.0, 100.0);
     read_prop("shadow_softness", light.shadow_softness, 0.0, 64.0);
     read_prop("shadow_bias", light.shadow_bias, 0.000001, 0.1);
-    light.environment_path = bounded_string(
-        j, "environment_path", "", kMaxPathLength);
-    read_prop("environment_rotation", light.environment_rotation,
-              -360000.0, 360000.0);
-    light.environment_visible = json_bool(j, "environment_visible", false);
     light.timeline_expanded = json_bool(j, "timeline_expanded", false);
     return light;
 }
 
 static json title_to_json(const Title &t, bool include_embedded_assets = true,
-                          bool require_embedded_assets = false, std::string *error = nullptr)
+                          bool require_embedded_assets = false, std::string *error = nullptr,
+                          bool sources_stored_separately = false)
 {
     json jt = passthrough_json_object(t.serialization_passthrough_json);
     const json source_passthrough = jt;
@@ -6755,6 +7149,11 @@ static json title_to_json(const Title &t, bool include_embedded_assets = true,
     jt["default_light_enabled"] = t.default_light_enabled;
     jt["light_timing_version"] = 1;
     jt["lighting_enabled"] = t.lighting_enabled;
+    jt["environment_enabled"] = t.environment_enabled;
+    jt["environment_path"] = t.environment_path;
+    jt["environment_rotation"] = t.environment_rotation;
+    jt["environment_color"] = t.environment_color;
+    jt["environment_intensity"] = t.environment_intensity;
     jt["environment_exposure"] = t.environment_exposure;
     if (t.graphic_type == TitleGraphicType::Stinger) {
         jt["stinger_transition_point"] = t.stinger_transition_point;
@@ -6886,14 +7285,14 @@ static json title_to_json(const Title &t, bool include_embedded_assets = true,
         jt.erase("live_text_table_bindings");
     }
     jt["live_text_header_state"] = t.live_text_header_state;
-    if (!t.external_data_sources.empty()) {
-        json external_sources = json::array();
-        for (size_t index = 0; index < t.external_data_sources.size(); ++index) {
-            const auto &source = t.external_data_sources[index];
-            external_sources.push_back(external_source_to_json(
-                source, passthrough_array_item(source_passthrough, "external_data_sources", index)));
-        }
-        jt["external_data_sources"] = std::move(external_sources);
+    /* The title store leaves shared sources to the library file. Anything that
+     * travels carries the sources the title reads. */
+    const fxm::data_library::Sources travelling_sources = sources_stored_separately
+        ? fxm::data_library::Sources{} : fxm::data_library::referenced_sources(t);
+    if (!travelling_sources.empty()) {
+        jt["external_data_sources"] = external_sources_to_json(
+            travelling_sources, source_passthrough.is_object()
+                ? source_passthrough.value("external_data_sources", json()) : json());
     } else {
         jt.erase("external_data_sources");
     }
@@ -6913,6 +7312,8 @@ static json title_to_json(const Title &t, bool include_embedded_assets = true,
     merged["lights"] = jt["lights"];
     if (jt.contains("external_data_sources"))
         merged["external_data_sources"] = jt["external_data_sources"];
+    else
+        merged.erase("external_data_sources");
     return merged;
 }
 
@@ -7019,7 +7420,7 @@ static std::shared_ptr<Title> title_from_json(const json &input, bool regenerate
             t->lights.push_back(std::move(light));
         }
     }
-    /* Development Version 300 migration: legacy title-level lights become
+    /* Migration: Legacy title-level lights become
      * ordinary non-raster layers exactly once. */
     bool has_light_layers = std::any_of(t->layers.begin(), t->layers.end(), [](const auto &layer) { return layer && layer->type == LayerType::Light; });
     if (!has_light_layers && !t->lights.empty()) {
@@ -7048,6 +7449,19 @@ static std::shared_ptr<Title> title_from_json(const json &input, bool regenerate
     }
     t->default_light_enabled = json_bool(jt, "default_light_enabled", true);
     t->lighting_enabled = json_bool(jt, "lighting_enabled", true);
+    t->environment_enabled = json_bool(jt, "environment_enabled", false);
+    t->environment_path = bounded_string(
+        jt, "environment_path", "", kMaxPathLength);
+    t->environment_rotation = std::clamp(
+        finite_or(json_double(jt, "environment_rotation", 0.0), 0.0),
+        -360.0, 360.0);
+    t->environment_color = 0xFF000000u | static_cast<uint32_t>(
+        std::clamp(finite_or(json_double(jt, "environment_color",
+                                         4294967295.0), 4294967295.0),
+                   0.0, 4294967295.0));
+    t->environment_intensity = std::clamp(
+        finite_or(json_double(jt, "environment_intensity", 100.0), 100.0),
+        0.0, 100000.0);
     t->environment_exposure = std::clamp(
         finite_or(json_double(jt, "environment_exposure", 0.0), 0.0),
         -16.0, 16.0);
@@ -7187,7 +7601,7 @@ static std::shared_ptr<Title> title_from_json(const json &input, bool regenerate
                 return t;
         }
     }
-    /* Development Version 218: repair identity/reference damage after the
+    /* Repair identity/reference damage after the
      * bounded model load. Unknown JSON remains in each object's passthrough
      * payload, while known hierarchy links are made safe for runtime use. */
     {
@@ -7613,7 +8027,7 @@ bool TitleDataStore::write_snapshot_atomic(
     try {
         for (const auto &title : snapshot) {
             if (title)
-                root.push_back(title_to_json(*title));
+                root.push_back(title_to_json(*title, true, false, nullptr, true));
         }
     } catch (const std::exception &e) {
         host_log(fxm::LogLevel::Warning,
@@ -7785,6 +8199,8 @@ bool TitleDataStore::read_project(const std::string &path,
             project_metadata, "name",
             QFileInfo(input_path).completeBaseName().toStdString());
         project->description = project_string(project_metadata, "description");
+        if (root.is_object() && root.contains("data_sources"))
+            project->data_sources = external_sources_from_json(root["data_sources"]);
         project->created_at = project_string(project_metadata, "created_at");
         project->modified_at = project_string(project_metadata, "modified_at");
         project->active_title_id = project_string(
@@ -7879,6 +8295,11 @@ bool TitleDataStore::export_project(const TitleProject &project,
                                     : project.active_title_id},
         };
         root["titles"] = std::move(titles);
+        /* A project keeps every shared source, bound yet or not. */
+        const fxm::data_library::Sources data_sources = project.data_sources.empty()
+            ? fxm::data_library::Library::instance().sources() : project.data_sources;
+        if (!data_sources.empty())
+            root["data_sources"] = external_sources_to_json(data_sources);
 
         const std::string payload = root.dump(
             2, ' ', false, json::error_handler_t::replace);
@@ -7922,6 +8343,7 @@ bool TitleDataStore::activate_project(const TitleProject &project)
     }
     if (activated.empty())
         return false;
+    adopt_title_sources(activated, true, project.data_sources);
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         clear_title_publications_locked();
@@ -7971,6 +8393,7 @@ std::vector<std::string> TitleDataStore::append_project(
         }
     }
 
+    adopt_title_sources(copies, false);
     std::vector<std::string> added_ids;
     {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -8045,6 +8468,8 @@ void TitleDataStore::save() const
         }
         path = loaded_path_.empty() ? data_path() : loaded_path_;
     }
+    save_data_library();
+    mirror_shared_sources();
     publish_title_snapshots(snapshot_authoritative_titles());
     const auto snapshot = title_snapshots();
 
@@ -8118,6 +8543,8 @@ void TitleDataStore::save_async() const
         }
         request->path = loaded_path_.empty() ? data_path() : loaded_path_;
     }
+    save_data_library();
+    mirror_shared_sources();
     publish_title_snapshots(snapshot_authoritative_titles());
     request->snapshot = title_snapshots();
 
@@ -8351,6 +8778,8 @@ static bool packed_resource_path_key(const std::string &key)
            key == "material_diffuse_map" || key == "material_specular_map" ||
            key == "material_metallic_map" ||
            key == "material_roughness_map" || key == "material_normal_map" ||
+           key == "material_emissive_map" ||
+           key == "material_emissive_strength_map" ||
            key == "packed_font_files";
 }
 
@@ -8542,15 +8971,10 @@ bool TitleDataStore::export_packed_title(
     };
 
     if (options.pack_images) {
-        for (TitleLight &light : copy.lights) {
-            if (!pack_path(light.environment_path, QStringLiteral("image"),
-                           QStringLiteral("images"), image_index))
-                return false;
-        }
+        if (!pack_path(copy.environment_path, QStringLiteral("image"),
+                       QStringLiteral("images"), image_index))
+            return false;
         if (!pack_path(copy.editor_default_layer_style.image_path,
-                       QStringLiteral("image"), QStringLiteral("images"),
-                       image_index) ||
-            !pack_path(copy.editor_default_layer_style.light.environment_path,
                        QStringLiteral("image"), QStringLiteral("images"),
                        image_index))
             return false;
@@ -8564,14 +8988,13 @@ bool TitleDataStore::export_packed_title(
                 !pack_path(layer->image_path, QStringLiteral("image"),
                            QStringLiteral("images"), image_index))
                 return false;
-            if (!pack_path(layer->light.environment_path, QStringLiteral("image"),
-                           QStringLiteral("images"), image_index))
-                return false;
             for (std::string *map : {&layer->material_diffuse_map,
                                      &layer->material_specular_map,
                                      &layer->material_metallic_map,
                                      &layer->material_roughness_map,
-                                     &layer->material_normal_map}) {
+                                     &layer->material_normal_map,
+                                     &layer->material_emissive_map,
+                                     &layer->material_emissive_strength_map}) {
                 if (!pack_path(*map, QStringLiteral("image"),
                                QStringLiteral("images"), image_index))
                     return false;
@@ -8785,6 +9208,7 @@ std::shared_ptr<Title> TitleDataStore::import_title(const std::string &path, std
             throw std::runtime_error("Template data was empty.");
         std::unordered_set<std::string> seen_ids;
         ensure_unique_title_id(imported, seen_ids);
+        adopt_title_sources({imported}, false);
 
         {
             std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -8824,6 +9248,8 @@ void TitleDataStore::load()
         title_data_dir() + "/scene-collection-variables/" +
         safe_scene_collection_file_stem(current_scene_collection_name()) +
         ".json"));
+    load_data_library(collection_file_path("scene-collection-data-sources",
+                                           current_scene_collection_name(), ".json"));
     json root;
     std::string error;
     if (!read_json_file(path, root, &error)) {
@@ -8904,6 +9330,24 @@ void TitleDataStore::load()
                     .arg(QString::fromUtf8(entry_error.what())));
             }
         }
+        /* Stores written before sources were shared embed them in each title.
+         * The original file is kept before the first rewrite. */
+        const bool embeds_sources = std::any_of(loaded.begin(), loaded.end(),
+            [](const std::shared_ptr<Title> &title) {
+                return title && !title->external_data_sources.empty();
+            });
+        bool migrated = false;
+        if (embeds_sources) {
+            const QString original = QString::fromStdString(path);
+            const QString backup = original + QStringLiteral(".pre-shared-sources.bak");
+            migrated = QFileInfo::exists(backup) || QFile::copy(original, backup);
+            if (!migrated)
+                FXM_LOG_ERROR("TitleStore", QStringLiteral(
+                    "Could not back up the title store before moving its data sources path=%1")
+                        .arg(original));
+        }
+        adopt_title_sources(loaded, false);
+
         size_t loaded_count = 0;
         bool same_collection = false;
         {
@@ -8936,6 +9380,8 @@ void TitleDataStore::load()
             fxm::asset_runtime::clear_all();
         }
         notify_change();
+        if (migrated)
+            save();
         host_log(fxm::LogLevel::Info, QStringLiteral(
             "Loaded %1 title(s) for this scene collection.")
                 .arg(static_cast<qulonglong>(loaded_count)));

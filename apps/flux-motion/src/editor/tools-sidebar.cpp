@@ -18,6 +18,7 @@
 #include <QPen>
 
 #include <algorithm>
+#include "fxm-theme-style.h"
 
 using fxm::editor::tool_icons::cursor_tool_icon;
 using fxm::editor::tool_icons::direct_selection_tool_icon;
@@ -151,7 +152,7 @@ void ForegroundBackgroundSwatch::paintEvent(QPaintEvent *)
             mixed_font.setPixelSize(13);
             mixed_font.setBold(true);
             p.setFont(mixed_font);
-            p.setPen(QColor(QStringLiteral("#f2c94c")));
+            p.setPen(fxm_theme_color("@mixed"));
             p.drawText(inner, Qt::AlignCenter, fxm_tr("OBSTitles.M"));
         }
         p.restore();
@@ -262,11 +263,11 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
         return button;
     };
     auto *video_button = make_insert_button("layer-type-video.svg", fxm_tr("OBSTitles.Video"),
-        QStringLiteral("Add a video layer from a file."));
+        fxm_tr("OBSTitles.AddAVideoLayerFromAFile"));
     connect(video_button, &QToolButton::clicked, this,
             [this]() { emit add_layer_requested(LayerType::Video); });
     auto *audio_button = make_insert_button("layer-type-audio.svg", fxm_tr("OBSTitles.Audio"),
-        QStringLiteral("Add an audio layer from a file."));
+        fxm_tr("OBSTitles.AddAnAudioLayerFromAFile"));
     connect(audio_button, &QToolButton::clicked, this,
             [this]() { emit add_layer_requested(LayerType::Audio); });
     canvas_layer_button_ = make_insert_button("layer-type-color-solid.svg",
@@ -327,7 +328,7 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
     gradient_action->setCheckable(true);
     auto *chart_action = new QAction(fxm_icon("chart-type-bar.svg"), fxm_tr("OBSTitles.Chart"), this);
     chart_action->setCheckable(true);
-    auto *table_action = new QAction(fxm_icon("table.svg"), QStringLiteral("Table"), this);
+    auto *table_action = new QAction(fxm_icon("table.svg"), fxm_tr("OBSTitles.ChartTable"), this);
     table_action->setCheckable(true);
     tool_group_->addAction(selection_action);
     tool_group_->addAction(direct_selection_action);
@@ -532,8 +533,8 @@ void ToolsSidebar::rebuild_chart_menu()
 {
     const struct { ChartType type; const char *icon; QString name; } entries[] = {
         {ChartType::Bar, "chart-type-bar.svg", fxm_tr("OBSTitles.ChartBar")},
-        {ChartType::HorizontalBar, "chart-type-hbar.svg", QStringLiteral("Horizontal bar")},
-        {ChartType::Line, "chart-type-line.svg", fxm_tr("OBSTitles.ChartLine")},
+        {ChartType::HorizontalBar, "chart-type-hbar.svg", fxm_tr("OBSTitles.HorizontalBar")},
+        {ChartType::Line, "chart-type-line.svg", fxm_tr("OBSTitles.Line")},
         {ChartType::Area, "chart-type-area.svg", fxm_tr("OBSTitles.ChartArea")},
         {ChartType::Pie, "chart-type-pie.svg", fxm_tr("OBSTitles.ChartPie")},
         {ChartType::Donut, "chart-type-donut.svg", fxm_tr("OBSTitles.ChartDonut")},
@@ -575,13 +576,13 @@ void ToolsSidebar::rebuild_table_menu()
                 });
     }
     table_menu_->addSeparator();
-    connect(table_menu_->addAction(QStringLiteral("Custom…")), &QAction::triggered,
+    connect(table_menu_->addAction(fxm_tr("OBSTitles.Custom2")), &QAction::triggered,
             this, [this]() {
                 bool ok = false;
-                const int rows = QInputDialog::getInt(this, QStringLiteral("Table"),
+                const int rows = QInputDialog::getInt(this, fxm_tr("OBSTitles.ChartTable"),
                     QStringLiteral("Rows"), table_rows_, 1, 64, 1, &ok);
                 if (!ok) return;
-                const int columns = QInputDialog::getInt(this, QStringLiteral("Table"),
+                const int columns = QInputDialog::getInt(this, fxm_tr("OBSTitles.ChartTable"),
                     QStringLiteral("Columns"), table_columns_, 1, 16, 1, &ok);
                 if (!ok) return;
                 set_selected_table_size(rows, columns);
@@ -598,7 +599,7 @@ void ToolsSidebar::set_selected_canvas_layer_type(LayerType type)
     const bool empty = type == LayerType::Empty;
     canvas_layer_button_->setIcon(fxm_icon(adjustment ? "layer-type-adjustment.svg" :
         empty ? "layer-type-empty.svg" : "layer-type-color-solid.svg"));
-    canvas_layer_button_->setToolTip(QStringLiteral("Add %1. Hold for Color Solid, Adjustment or Empty.")
+    canvas_layer_button_->setToolTip(fxm_tr("OBSTitles.AddHoldForColorSolidAdjustmentOrTooltip")
         .arg(fxm_tr(adjustment ? "OBSTitles.AdjustmentLayer" :
                     empty ? "OBSTitles.Empty" : "OBSTitles.ColorSolid")));
 }

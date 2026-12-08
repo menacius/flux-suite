@@ -202,6 +202,46 @@ static void set_gpu_background_geometry_params(
     set_effect_float_param(effect, "strokeWidth",
                            resolved.effect_stroke_width * geometry_scale);
     set_effect_float_param(effect, "strokeOpacity", resolved.effect_stroke_opacity);
+
+    /* Stroke gradient; every slot is written because uniforms persist. */
+    const EffectStrokeGradient fallback_gradient;
+    const bool stroke_gradient = resolved.source &&
+                                 resolved.source->effect_stroke_fill_type == 1;
+    const EffectStrokeGradient &sg = resolved.source
+        ? resolved.source->effect_stroke_gradient : fallback_gradient;
+    set_effect_int_param(effect, "strokeFillType", stroke_gradient ? 1 : 0);
+    set_effect_int_param(effect, "strokeGradientType", sg.effect_gradient_type);
+    set_effect_int_param(effect, "strokeGradientSpread", sg.effect_gradient_spread);
+    set_effect_color_param(effect, "strokeGradientStartColor", sg.effect_gradient_start_color);
+    set_effect_color_param(effect, "strokeGradientEndColor", sg.effect_gradient_end_color);
+    set_effect_float_param(effect, "strokeGradientStartPos", sg.effect_gradient_start_pos);
+    set_effect_float_param(effect, "strokeGradientEndPos", sg.effect_gradient_end_pos);
+    set_effect_float_param(effect, "strokeGradientStartOpacity", sg.effect_gradient_start_opacity);
+    set_effect_float_param(effect, "strokeGradientEndOpacity", sg.effect_gradient_end_opacity);
+    set_effect_float_param(effect, "strokeGradientOpacity", sg.effect_gradient_opacity);
+    set_effect_float_param(effect, "strokeGradientAngle", sg.effect_gradient_angle);
+    set_effect_vec2_param(effect, "strokeGradientCenter", sg.effect_gradient_center_x,
+                          sg.effect_gradient_center_y);
+    set_effect_vec2_param(effect, "strokeGradientFocal", sg.effect_gradient_focal_x,
+                          sg.effect_gradient_focal_y);
+    set_effect_float_param(effect, "strokeGradientScale", sg.effect_gradient_scale);
+    const int stroke_stop_count = std::min<int>(kMaxExtraStops, static_cast<int>(sg.effect_gradient_stops.size()));
+    set_effect_int_param(effect, "strokeGradientStopCount", stroke_stop_count);
+    float stroke_positions[kMaxExtraStops] = {};
+    for (int i = 0; i < kMaxExtraStops; ++i) {
+        uint32_t argb = 0;
+        if (i < stroke_stop_count) {
+            const GradientStop &stop = sg.effect_gradient_stops[static_cast<size_t>(i)];
+            argb = argb_with_multiplied_alpha(stop.color, stop.opacity);
+            stroke_positions[i] = std::clamp(stop.position, 0.0f, 1.0f);
+        }
+        const std::string name = "strokeGradientStopColor" + std::to_string(i);
+        set_effect_color_param(effect, name.c_str(), argb);
+    }
+    set_effect_vec4_param(effect, "strokeGradientStopPosA",
+                          stroke_positions[0], stroke_positions[1], stroke_positions[2], stroke_positions[3]);
+    set_effect_vec4_param(effect, "strokeGradientStopPosB",
+                          stroke_positions[4], stroke_positions[5], stroke_positions[6], stroke_positions[7]);
 }
 
 enum class GpuMaskGraphPurpose {
@@ -232,7 +272,8 @@ static bool gpu_effect_is_provable_noop(const ResolvedLayerEffect &effect)
         return effect.effect_opacity <= kEpsilon &&
                (effect.effect_stroke_width <= kEpsilon ||
                 effect.effect_stroke_opacity <= kEpsilon ||
-                color_alpha(effect.effect_stroke_color) <= kEpsilon);
+                (color_alpha(effect.effect_stroke_color) <= kEpsilon &&
+                 !(effect.source && effect.source->effect_stroke_fill_type == 1)));
     case LayerEffectType::Outline:
         /* The current Outline shader intentionally clamps zero width to a
          * one-pixel sample radius, so width==0 is not an identity state. */
@@ -314,7 +355,7 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
     struct vec4 clear;
     vec4_zero(&clear);
 
-    /* Development Version 396 effect-cache preflight: the old order resolved
+    /* Effect-cache preflight: The old order resolved
      * every animated property and entered the shader registry before checking an
      * already valid static effect output. That CPU work
      * occurred on every OBS draw even though no GPU pass was required. Determine
@@ -1403,7 +1444,7 @@ static bool set_gpu_layer_lighting_params(
     gs_eparam_t *material_primary = param("materialPrimary");
     gs_eparam_t *material_pbr = param("materialPbr");
     gs_eparam_t *material_emissive = param("materialEmissive");
-    gs_eparam_t *environment_exposure = param("environmentExposure");
+    gs_eparam_t *environment_uniform = param("environmentUniform");
     gs_eparam_t *environment_radiance = param("environmentRadiance");
     gs_eparam_t *material_atlas = param("materialAtlas");
     gs_eparam_t *material_atlas_info = param("materialAtlasInfo");
@@ -1420,7 +1461,7 @@ static bool set_gpu_layer_lighting_params(
         return false;
     if (!lighting_enabled || !plane_origin || !plane_axis_u || !plane_axis_v ||
         !world_normal || !camera_world_position || !material_primary ||
-        !material_pbr || !material_emissive || !environment_exposure)
+        !material_pbr || !material_emissive || !environment_uniform)
         return false;
 
     const bool enabled = title.lighting_enabled &&
@@ -1428,6 +1469,10 @@ static bool set_gpu_layer_lighting_params(
         fxm::transform3d::layer_supports_3d(layer) &&
         fxm::transform3d::layer_or_ancestor_uses_3d(title, layer);
     gs_effect_set_int(lighting_enabled, enabled ? 1 : 0);
+    /* Shadeless 3D layers still show their diffuse map. */
+    const bool shadeless = !layer.material_accepts_lights &&
+        fxm::transform3d::layer_supports_3d(layer) &&
+        fxm::transform3d::layer_or_ancestor_uses_3d(title, layer);
 
     const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(
         title, layer, transform_time);
@@ -1457,24 +1502,24 @@ static bool set_gpu_layer_lighting_params(
     set_vec3(plane_axis_u, p10 - p00);
     set_vec3(plane_axis_v, p01 - p00);
     set_vec3(world_normal, evaluated.world_normal);
-    set_vec3(camera_world_position, evaluated.camera_position);
+    set_vec3(camera_world_position, session->mirror_active
+        ? session->mirror_matrix.map(evaluated.camera_position)
+        : evaluated.camera_position);
+    if (gs_eparam_t *clip_plane = param("mirrorClip"))
+        set_vec4(clip_plane, session->mirror_clip.x(),
+                 session->mirror_clip.y(), session->mirror_clip.z(),
+                 session->mirror_clip.w());
 
     set_vec4(material_primary,
              static_cast<float>(std::clamp(
-                 layer.material_ambient.evaluate(local_time), 0.0, 4.0)),
-             static_cast<float>(std::clamp(
-                 layer.material_diffuse.evaluate(local_time), 0.0, 4.0)),
-             static_cast<float>(std::clamp(
-                 layer.material_specular.evaluate(local_time), 0.0, 4.0)),
-             0.0f);
+                 layer.material_specular.evaluate(local_time), 0.0, 1.0)),
+             shadeless ? 1.0f : 0.0f, 0.0f, 0.0f);
     set_vec4(material_pbr,
              static_cast<float>(std::clamp(
                  layer.material_metallic.evaluate(local_time), 0.0, 1.0)),
              static_cast<float>(std::clamp(
                  layer.material_roughness.evaluate(local_time), 0.02, 1.0)),
-             static_cast<float>(std::clamp(
-                 layer.material_reflection_intensity.evaluate(local_time),
-                 0.0, 4.0)),
+             0.0f,
              static_cast<float>(std::clamp(
                  layer.material_emissive_intensity.evaluate(local_time),
                  0.0, 16.0)));
@@ -1484,10 +1529,6 @@ static bool set_gpu_layer_lighting_params(
              static_cast<float>((emissive >> 8) & 0xFFu) / 255.0f,
              static_cast<float>(emissive & 0xFFu) / 255.0f,
              static_cast<float>((emissive >> 24) & 0xFFu) / 255.0f);
-    gs_effect_set_float(environment_exposure,
-        static_cast<float>(std::pow(2.0,
-            std::clamp(title.environment_exposure, -16.0, 16.0))));
-
     struct EvaluatedLightSlot {
         TitleLightType type = TitleLightType::Ambient;
         TitleLightFalloff falloff = TitleLightFalloff::None;
@@ -1504,12 +1545,6 @@ static bool set_gpu_layer_lighting_params(
     };
     std::array<EvaluatedLightSlot, 4> light_slots {};
     std::size_t slot_count = 0;
-    /* The first enabled Environment light with a loadable map lights the scene
-     * from that map instead of a uniform colour; it needs no light slot. */
-    bool environment_map_active = false;
-    QVector3D environment_map_color(0.0f, 0.0f, 0.0f);
-    float environment_map_rotation = 0.0f;
-
     auto append_light = [&](const TitleLight &light) {
         if (!light.enabled || slot_count >= light_slots.size())
             return;
@@ -1556,24 +1591,6 @@ static bool set_gpu_layer_lighting_params(
         slot.enabled = slot.intensity > 0.000001f;
     };
 
-    auto append_light_or_map = [&](const TitleLight &light) {
-        const std::size_t before = slot_count;
-        append_light(light);
-        if (light.type != TitleLightType::Environment || !light.enabled ||
-            light.environment_path.empty() || environment_map_active ||
-            slot_count == before ||
-            !ensure_gpu_environment_map(session, light.environment_path))
-            return;
-        const EvaluatedLightSlot &slot = light_slots[before];
-        environment_map_active = true;
-        environment_map_color = slot.color *
-            (slot.enabled ? slot.intensity : 0.0f);
-        environment_map_rotation = static_cast<float>(
-            light.environment_rotation.evaluate(title_time) / 360.0);
-        light_slots[before] = EvaluatedLightSlot {};
-        slot_count = before;
-    };
-
     std::size_t authored_light_count = 0;
     for (const auto &light_layer : title.layers) {
         if (!light_layer || light_layer->type != LayerType::Light ||
@@ -1589,10 +1606,11 @@ static bool set_gpu_layer_lighting_params(
         evaluated.position.keyframes.clear();
         evaluated.target.static_value = {world_target.x(), world_target.y(), world_target.z()};
         evaluated.target.keyframes.clear();
-        append_light_or_map(evaluated); ++authored_light_count;
+        append_light(evaluated); ++authored_light_count;
     }
-    for (const TitleLight &light : title.lights) { append_light_or_map(light); ++authored_light_count; }
-    if (authored_light_count == 0 && title.default_light_enabled &&
+    for (const TitleLight &light : title.lights) { append_light(light); ++authored_light_count; }
+    if (authored_light_count == 0 && !title.environment_enabled &&
+        title.default_light_enabled &&
         slot_count < light_slots.size()) {
         EvaluatedLightSlot &slot = light_slots[slot_count++];
         slot.type = TitleLightType::Parallel;
@@ -1600,22 +1618,32 @@ static bool set_gpu_layer_lighting_params(
         slot.position = QVector3D(static_cast<float>(title.width) * 0.5f,
                                   static_cast<float>(title.height) * 0.5f,
                                   -1000.0f);
-        slot.direction = QVector3D(0.0f, 0.0f, 1.0f);
+        /* From the upper left, so a surface facing the camera keeps its
+         * colour without a mirror highlight washing it out. The intensity
+         * makes up for the angle. */
+        slot.direction = QVector3D(0.35f, 0.45f, 0.82f).normalized();
         slot.color = QVector3D(1.0f, 1.0f, 1.0f);
-        slot.intensity = 1.0f;
+        slot.intensity = 1.0f / slot.direction.z();
         slot.enabled = true;
     }
 
     {
+        /* A loadable map lights the scene; without one the environment adds
+         * a uniform colour. Neither takes a light slot. */
         const auto &map = session->environment_map;
-        const bool map_ready = environment_map_active && map.radiance &&
-            map.irradiance;
-        const float exposure = static_cast<float>(std::pow(2.0,
-            std::clamp(title.environment_exposure, -16.0, 16.0)));
+        const bool map_ready = title.environment_enabled &&
+            !title.environment_path.empty() &&
+            ensure_gpu_environment_map(session, title.environment_path) &&
+            map.radiance && map.irradiance;
+        const std::array<float, 3> radiance =
+            title_environment_radiance(title);
+        const QVector3D environment(radiance[0], radiance[1], radiance[2]);
+        set_vec3(environment_uniform, map_ready ? QVector3D() : environment);
         gs_effect_set_texture(environment_radiance,
             map_ready ? map.radiance : fallback_texture);
         const TitleGpuRenderSession::MaterialAtlasGpu *atlas =
-            enabled ? ensure_gpu_material_atlas(session, layer, map_ready)
+            enabled || shadeless
+                    ? ensure_gpu_material_atlas(session, layer, map_ready)
                     : nullptr;
         gs_effect_set_texture(material_atlas,
             atlas ? atlas->texture
@@ -1627,10 +1655,10 @@ static bool set_gpu_layer_lighting_params(
             return atlas && atlas->present[index] ? 1.0f : 0.0f;
         };
         set_vec4(material_map_flags, has(0), has(1), has(2), has(3));
-        set_vec4(material_map_flags2, has(4), 0.0f,
+        set_vec4(material_map_flags2, has(4), has(5),
                  static_cast<float>(std::clamp(
                      layer.material_normal_strength, 0.0, 4.0)),
-                 0.0f);
+                 has(6));
         const double box_width =
             std::max(0.0001, eval_box_width(layer, local_time));
         const double box_height =
@@ -1654,9 +1682,10 @@ static bool set_gpu_layer_lighting_params(
             gs_effect_set_float(self_shadow, layer.material_self_shadow
                 ? 0.0f : gpu_shadow_caster_id(title, layer));
         gs_effect_set_int(environment_map_enabled, map_ready ? 1 : 0);
-        set_vec4(environment_map_params, environment_map_rotation,
+        set_vec4(environment_map_params,
+                 static_cast<float>(title.environment_rotation / 360.0),
                  map_ready ? map.max_lod : 0.0f, 0.0f, 0.0f);
-        set_vec3(environment_map_tint, environment_map_color * exposure);
+        set_vec3(environment_map_tint, map_ready ? environment : QVector3D());
     }
 
     for (std::size_t index = 0; index < light_slots.size(); ++index) {
@@ -1808,10 +1837,12 @@ static bool set_gpu_layer_lighting_params(
 static void release_gpu_extrusion_mesh(GpuExtrusionBuffers &mesh,
                                        std::string &key)
 {
-    if (mesh.vertices)
-        gs_vertexbuffer_destroy(mesh.vertices);
-    if (mesh.indices)
-        gs_indexbuffer_destroy(mesh.indices);
+    if (!mesh.borrowed) {
+        if (mesh.vertices)
+            gs_vertexbuffer_destroy(mesh.vertices);
+        if (mesh.indices)
+            gs_indexbuffer_destroy(mesh.indices);
+    }
     mesh = {};
     key.clear();
 }
@@ -1902,6 +1933,22 @@ static fxm::extrusion::BevelProfile gpu_extrusion_bevel(
     bevel.shade = std::clamp(layer.material_shade_type, 0, 2);
     bevel.facet_angle = std::clamp(layer.geometry_facet_angle, 5.0, 90.0) *
         3.14159265358979323846 / 180.0;
+    if (layer.type == LayerType::Chart && !bevel.active()) {
+        /* The faces of a chart's solids come from the mesh, because its flat
+         * artwork (grid, axes, labels) sits elsewhere. An invisible chamfer
+         * makes the mesh carry both caps. */
+        bevel.height = 0.02;
+        bevel.width = 0.02;
+        bevel.curvature = 0.0;
+        bevel.segments = 1;
+        bevel.front = true;
+        bevel.back = true;
+        bevel.chisel = false;
+        bevel.curve.clear();
+    }
+    /* One level for every solid, so the bevel looks the same whether it
+     * moves or not. */
+    bevel.simplify = TitlePreferences::mesh_simplification_level();
     return bevel;
 }
 
@@ -2047,6 +2094,424 @@ static fxm::extrusion::IndexedMesh gpu_text_extrusion_walls(
     return walls;
 }
 
+/* ---- Prebuilt chart solids (see ChartMeshPrebuild) ---- */
+
+/* A prebuilt frame is used only within this distance of the drawn time; a
+ * tenth of a millisecond moves a growing bar by well under a pixel. */
+constexpr double kChartMeshTimeTolerance = 1.0e-4;
+/* Frames are planned this far ahead of the drawn time. */
+constexpr double kChartMeshHorizon = 4.0;
+/* Memory held by prebuilt frames: CPU copies per chart, GPU copies per
+ * session. Past the GPU budget a frame is still prebuilt but uploaded when
+ * drawn. */
+constexpr std::size_t kChartMeshCpuBudget = 384u * 1024u * 1024u;
+constexpr std::size_t kChartMeshGpuBudget = 256u * 1024u * 1024u;
+constexpr std::size_t kChartMeshMaxFrames = 2400;
+/* A chart not drawn for this long gives its frames back. */
+constexpr std::chrono::seconds kChartMeshIdle {30};
+
+static std::int64_t chart_mesh_quantum(double time)
+{
+    return static_cast<std::int64_t>(std::llround(time / kChartMeshTimeTolerance));
+}
+
+/* Times at which the chart's solid changes shape on its own: chart
+ * transitions and the built-in intro, in layer-local seconds. */
+static std::vector<std::pair<double, double>> chart_motion_windows(
+    const Layer &layer)
+{
+    std::vector<std::pair<double, double>> windows;
+    if (layer.type != LayerType::Chart)
+        return windows;
+    const double length = std::max(0.0, layer.out_time - layer.in_time);
+    for (const LayerTransition &t : layer.transitions) {
+        if (!t.enabled || !layer_transition_type_is_chart(t.type))
+            continue;
+        const double duration =
+            std::clamp(t.duration, 1e-3, std::max(1e-3, length));
+        if (t.edge == LayerTransitionEdge::In)
+            windows.emplace_back(0.0, duration);
+        else
+            windows.emplace_back(std::max(0.0, length - duration), length);
+    }
+    if (layer.chart_animation_style != ChartAnimationStyle::None) {
+        const double start = std::max(0.0, layer.chart_animation_delay);
+        windows.emplace_back(
+            start, start + std::max(0.05, layer.chart_animation_duration));
+    }
+    return windows;
+}
+
+/* The solid of a chart at one time: the same steps as the chart branch of
+ * ensure_gpu_extrusion_mesh(), with the live data taken as settled (it is
+ * only used while no data transition runs). Safe on any thread. */
+static std::shared_ptr<const fxm::extrusion::IndexedMesh>
+build_chart_solid_mesh(const Layer &layer, double local_time, int simplify,
+                       double &depth)
+{
+    fxm::chart::ScopedDeterministicDataResolution settled;
+    depth = layer.geometry_extrusion_depth.evaluate(local_time);
+    if (!(depth > 0.0))
+        return nullptr;
+    fxm::extrusion::BevelProfile bevel = gpu_extrusion_bevel(layer, local_time);
+    bevel.simplify = simplify;
+    const double front_z =
+        fxm::transform3d::layer_extrusion_front_z(layer, depth);
+    const double box_width =
+        std::max(0.0001, eval_box_width(layer, local_time));
+    const double box_height =
+        std::max(0.0001, eval_box_height(layer, local_time));
+    const QPainterPath fill =
+        fxm::chart::solid_outline(
+            layer, QRectF(0.0, 0.0, box_width, box_height), local_time)
+            .translated(-eval_origin_x(layer, local_time) * box_width,
+                        -eval_origin_y(layer, local_time) * box_height);
+    auto mesh = std::make_shared<fxm::extrusion::IndexedMesh>(
+        fxm::extrusion::index_mesh(
+            fxm::extrusion::build_side_walls(fill, depth, 1.5, bevel)));
+    for (fxm::extrusion::SideVertex &vertex : mesh->vertices)
+        vertex.z += static_cast<float>(front_z);
+    return mesh;
+}
+
+static std::size_t chart_mesh_cpu_bytes(const fxm::extrusion::IndexedMesh &mesh)
+{
+    return mesh.vertices.size() * sizeof(fxm::extrusion::SideVertex) +
+           mesh.indices.size() * sizeof(std::uint32_t);
+}
+
+static std::size_t chart_mesh_gpu_size(const fxm::extrusion::IndexedMesh &mesh)
+{
+    /* Position, normal (vec3 are 16 bytes) and one vec2 per vertex. */
+    return mesh.vertices.size() * 40u +
+           mesh.indices.size() * sizeof(std::uint32_t);
+}
+
+static void chart_mesh_worker(std::shared_ptr<ChartMeshWorkerPool> pool)
+{
+    for (;;) {
+        ChartMeshJob job;
+        {
+            std::unique_lock<std::mutex> lock(pool->mutex);
+            pool->wake.wait(lock, [&] { return pool->stop || !pool->jobs.empty(); });
+            if (pool->stop)
+                return;
+            job = std::move(pool->jobs.front());
+            pool->jobs.pop_front();
+        }
+        const std::shared_ptr<ChartMeshPrebuild> target = job.target.lock();
+        if (!target)
+            continue;
+        auto finish = [&]() {
+            std::lock_guard<std::mutex> lock(target->mutex);
+            target->pending.erase(job.quantum);
+        };
+        /* Cancelled, or playback has already passed this frame. */
+        if (target->cancelled.load() ||
+            job.time < target->latest_time.load() - kChartMeshTimeTolerance) {
+            finish();
+            continue;
+        }
+        double depth = 0.0;
+        std::shared_ptr<const fxm::extrusion::IndexedMesh> mesh;
+        try {
+            mesh = build_chart_solid_mesh(*target->layer, job.time,
+                                          target->simplify, depth);
+        } catch (...) {
+            mesh = nullptr;
+        }
+        std::lock_guard<std::mutex> lock(target->mutex);
+        target->pending.erase(job.quantum);
+        if (!mesh || target->cancelled.load())
+            continue;
+        ChartMeshFrame frame;
+        frame.time = job.time;
+        frame.depth = depth;
+        frame.bytes = chart_mesh_cpu_bytes(*mesh);
+        frame.mesh = std::move(mesh);
+        target->bytes += frame.bytes;
+        target->frames.emplace(job.quantum, std::move(frame));
+    }
+}
+
+static void stop_chart_mesh_workers(TitleGpuRenderSession *session)
+{
+    const std::shared_ptr<ChartMeshWorkerPool> pool = session->chart_mesh_pool;
+    if (!pool)
+        return;
+    {
+        std::lock_guard<std::mutex> lock(pool->mutex);
+        pool->stop = true;
+        pool->jobs.clear();
+    }
+    pool->wake.notify_all();
+    for (std::thread &thread : pool->threads)
+        if (thread.joinable())
+            thread.join();
+    pool->threads.clear();
+}
+
+static void release_chart_mesh_prebuild(TitleGpuRenderSession *session,
+                                        ChartMeshPrebuild &prebuild)
+{
+    prebuild.cancelled.store(true);
+    std::lock_guard<std::mutex> lock(prebuild.mutex);
+    for (auto &entry : prebuild.frames) {
+        ChartMeshFrame &frame = entry.second;
+        if (frame.gpu) {
+            std::string unused;
+            release_gpu_extrusion_mesh(frame.gpu, unused);
+            session->chart_mesh_gpu_bytes -=
+                std::min(session->chart_mesh_gpu_bytes, frame.gpu_bytes);
+            frame.gpu_bytes = 0;
+        }
+    }
+    prebuild.frames.clear();
+    prebuild.pending.clear();
+    prebuild.bytes = 0;
+}
+
+/* Graphics thread, at session teardown. */
+static void release_chart_mesh_prebuilds(TitleGpuRenderSession *session)
+{
+    for (auto &entry : session->chart_mesh_prebuilds)
+        release_chart_mesh_prebuild(session, *entry.second);
+    session->chart_mesh_prebuilds.clear();
+    session->chart_mesh_gpu_bytes = 0;
+}
+
+static void queue_chart_mesh_jobs(TitleGpuRenderSession *session,
+                                  std::vector<ChartMeshJob> jobs)
+{
+    if (jobs.empty())
+        return;
+    if (!session->chart_mesh_pool) {
+        auto pool = std::make_shared<ChartMeshWorkerPool>();
+        /* Leave cores to OBS and the encoder. */
+        const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+        const unsigned count = std::clamp(cores / 2u, 1u, 6u);
+        for (unsigned i = 0; i < count; ++i)
+            pool->threads.emplace_back(chart_mesh_worker, pool);
+        session->chart_mesh_pool = pool;
+    }
+    {
+        std::lock_guard<std::mutex> lock(session->chart_mesh_pool->mutex);
+        for (ChartMeshJob &job : jobs)
+            session->chart_mesh_pool->jobs.push_back(std::move(job));
+    }
+    session->chart_mesh_pool->wake.notify_all();
+}
+
+/* Gives back the frames of charts that have not been drawn for a while. */
+static void trim_chart_mesh_prebuilds(TitleGpuRenderSession *session,
+                                      std::chrono::steady_clock::time_point now)
+{
+    for (auto it = session->chart_mesh_prebuilds.begin();
+         it != session->chart_mesh_prebuilds.end();) {
+        if (now - it->second->last_used > kChartMeshIdle) {
+            release_chart_mesh_prebuild(session, *it->second);
+            it = session->chart_mesh_prebuilds.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+/* Draws a chart's solid from a prebuilt frame when one matches this time, and
+ * plans the coming frames. Returns true when raster.extrusion_mesh now holds
+ * the frame; false leaves the frame to be built on the spot. */
+static bool use_prebuilt_chart_mesh(
+    TitleGpuRenderSession *session, TitleGpuRenderSession::LayerRaster &raster,
+    const Layer &layer, double local_time, double depth,
+    const QRectF &raster_rect)
+{
+    if (layer.type != LayerType::Chart || layer.id.empty() ||
+        raster.content_fingerprint.empty())
+        return false;
+    const std::vector<std::pair<double, double>> windows =
+        chart_motion_windows(layer);
+    if (windows.empty())
+        return false;
+    /* Live data in the middle of a value transition follows the wall clock,
+     * not the layer time. */
+    if (fxm::chart::transition_active(layer))
+        return false;
+
+    const auto now = std::chrono::steady_clock::now();
+    trim_chart_mesh_prebuilds(session, now);
+
+    const int simplify = TitlePreferences::mesh_simplification_level();
+    std::ostringstream identity_stream;
+    identity_stream << raster.content_fingerprint << "|s" << simplify;
+    const std::string identity = identity_stream.str();
+    std::shared_ptr<ChartMeshPrebuild> &slot =
+        session->chart_mesh_prebuilds[layer.id];
+    if (!slot || slot->identity != identity) {
+        if (slot) {
+            /* Nothing may keep drawing the old frames. */
+            if (raster.extrusion_mesh.borrowed)
+                release_gpu_extrusion_mesh(raster.extrusion_mesh,
+                                           raster.extrusion_mesh_key);
+            release_chart_mesh_prebuild(session, *slot);
+        }
+        slot = std::make_shared<ChartMeshPrebuild>();
+        slot->identity = identity;
+        slot->simplify = simplify;
+        slot->layer = std::make_shared<const Layer>(layer);
+    }
+    const std::shared_ptr<ChartMeshPrebuild> prebuild = slot;
+    prebuild->last_used = now;
+
+    /* The playback cadence: the step between the last two drawn times, or
+     * the output frame duration until there is one. */
+    if (prebuild->last_time >= 0.0) {
+        const double delta = local_time - prebuild->last_time;
+        if (delta > 0.001 && delta < 0.1)
+            prebuild->step = delta;
+    }
+    const bool moved = std::abs(local_time - prebuild->last_time) >
+        kChartMeshTimeTolerance * 0.5;
+    prebuild->last_time = local_time;
+    prebuild->latest_time.store(local_time);
+    const double step = prebuild->step > 0.0 ? prebuild->step
+                                             : obs_output_sample_duration();
+
+    auto in_window = [&](double time) {
+        for (const auto &window : windows)
+            if (time >= window.first - step && time <= window.second + step)
+                return true;
+        return false;
+    };
+
+    /* Plan the frames ahead on this cadence. */
+    if (moved) {
+        std::vector<ChartMeshJob> jobs;
+        double last_end = 0.0;
+        for (const auto &window : windows)
+            last_end = std::max(last_end, window.second + step);
+        const double horizon =
+            std::min(local_time + kChartMeshHorizon, last_end);
+        {
+        std::lock_guard<std::mutex> lock(prebuild->mutex);
+        for (int j = 1; prebuild->frames.size() + prebuild->pending.size() <
+                            kChartMeshMaxFrames &&
+                        prebuild->bytes < kChartMeshCpuBudget;
+             ++j) {
+            const double time = local_time + step * j;
+            if (time > horizon)
+                break;
+            if (!in_window(time))
+                continue;
+            const std::int64_t quantum = chart_mesh_quantum(time);
+            bool known = prebuild->pending.count(quantum) > 0;
+            for (std::int64_t q = quantum - 1; !known && q <= quantum + 1; ++q) {
+                const auto found = prebuild->frames.find(q);
+                known = found != prebuild->frames.end() &&
+                    std::abs(found->second.time - time) <= kChartMeshTimeTolerance;
+            }
+            if (known)
+                continue;
+            prebuild->pending.insert(quantum);
+            jobs.push_back({prebuild, time, quantum});
+        }
+        }
+        queue_chart_mesh_jobs(session, std::move(jobs));
+    }
+
+    /* A frame for this very time? */
+    std::lock_guard<std::mutex> lock(prebuild->mutex);
+    const std::int64_t quantum = chart_mesh_quantum(local_time);
+    ChartMeshFrame *frame = nullptr;
+    for (std::int64_t q = quantum - 1; !frame && q <= quantum + 1; ++q) {
+        const auto found = prebuild->frames.find(q);
+        if (found != prebuild->frames.end() &&
+            std::abs(found->second.time - local_time) <= kChartMeshTimeTolerance &&
+            std::abs(found->second.depth - depth) <= 1.0e-9)
+            frame = &found->second;
+    }
+    if (!frame || !frame->mesh)
+        return false;
+
+    std::ostringstream key_stream;
+    key_stream << "prebuilt|" << identity << '|' << quantum << '|'
+               << std::setprecision(9) << raster_rect.x() << '|'
+               << raster_rect.y() << '|' << raster_rect.width() << '|'
+               << raster_rect.height();
+    const std::string key = key_stream.str();
+    if (raster.extrusion_mesh && raster.extrusion_mesh_key == key)
+        return true;
+
+    release_gpu_extrusion_mesh(raster.extrusion_mesh, raster.extrusion_mesh_key);
+    /* A frame's own buffers are never replaced while the chart's frames stay
+     * valid, since another pass may still hold them this frame. A raster of
+     * another size gets an upload of its own. */
+    if (frame->gpu && frame->gpu_rect != raster_rect) {
+        GpuExtrusionBuffers buffers =
+            create_gpu_extrusion_mesh(*frame->mesh, raster_rect);
+        if (!buffers)
+            return false;
+        raster.extrusion_mesh = buffers;
+        raster.extrusion_mesh_key = key;
+        return true;
+    }
+    if (!frame->gpu) {
+        const std::size_t size = chart_mesh_gpu_size(*frame->mesh);
+        GpuExtrusionBuffers buffers =
+            create_gpu_extrusion_mesh(*frame->mesh, raster_rect);
+        if (!buffers)
+            return false;
+        if (session->chart_mesh_gpu_bytes + size <= kChartMeshGpuBudget) {
+            /* Kept with the frame, so replaying costs nothing. */
+            frame->gpu = buffers;
+            frame->gpu_rect = raster_rect;
+            frame->gpu_bytes = size;
+            session->chart_mesh_gpu_bytes += size;
+        } else {
+            /* Over budget: this upload belongs to the raster alone. */
+            raster.extrusion_mesh = buffers;
+            raster.extrusion_mesh_key = key;
+            return true;
+        }
+    }
+    raster.extrusion_mesh = frame->gpu;
+    raster.extrusion_mesh.borrowed = true;
+    raster.extrusion_mesh_key = key;
+    return true;
+}
+
+/* Keeps a frame built on the spot, so a replay of the same times reuses it. */
+static void remember_chart_mesh(TitleGpuRenderSession *session,
+                                const Layer &layer, double local_time,
+                                double depth,
+                                const fxm::extrusion::IndexedMesh &walls)
+{
+    if (layer.type != LayerType::Chart || layer.id.empty())
+        return;
+    const auto found = session->chart_mesh_prebuilds.find(layer.id);
+    if (found == session->chart_mesh_prebuilds.end() || !found->second)
+        return;
+    ChartMeshPrebuild &prebuild = *found->second;
+    bool inside = false;
+    for (const auto &window : chart_motion_windows(layer))
+        inside = inside || (local_time >= window.first && local_time <= window.second);
+    if (!inside)
+        return;
+    std::lock_guard<std::mutex> lock(prebuild.mutex);
+    const std::int64_t quantum = chart_mesh_quantum(local_time);
+    if (prebuild.frames.count(quantum) ||
+        prebuild.frames.size() >= kChartMeshMaxFrames ||
+        prebuild.bytes >= kChartMeshCpuBudget)
+        return;
+    ChartMeshFrame frame;
+    frame.time = local_time;
+    frame.depth = depth;
+    auto copy = std::make_shared<fxm::extrusion::IndexedMesh>(walls);
+    frame.bytes = chart_mesh_cpu_bytes(*copy);
+    frame.mesh = std::move(copy);
+    prebuild.bytes += frame.bytes;
+    prebuild.frames.emplace(quantum, std::move(frame));
+}
+
 /* Builds or refreshes the wall mesh of a solid layer. The shadow pass and the
  * colour pass share it. Returns false when the layer has no walls. */
 static bool ensure_gpu_extrusion_mesh(
@@ -2055,12 +2520,39 @@ static bool ensure_gpu_extrusion_mesh(
     const QPointF &origin, double logical_width, double logical_height,
     double sx, double sy, double depth, double local_time)
 {
+    QElapsedTimer fxm_prof_total; fxm_prof_total.start();
     const QRectF raster_rect(sx * origin.x(), sy * origin.y(),
                              std::max(0.0001, sx * logical_width),
                              std::max(0.0001, sy * logical_height));
     const bool is_shape = layer.type == LayerType::Shape;
-    if (!is_shape && !raster.solid_text)
+    const bool is_chart = layer.type == LayerType::Chart;
+    if (!is_shape && !is_chart && !raster.solid_text)
         return false;
+    if (is_chart) {
+        const bool prebuilt = use_prebuilt_chart_mesh(
+            session, raster, layer, local_time, depth, raster_rect);
+        /* TEMPORARY profiling (Dev 520-522): prebuilt hits per second. */
+        static std::atomic<int> fxm_prof_hits {0}, fxm_prof_misses {0};
+        static std::atomic<long long> fxm_prof_window {0};
+        (prebuilt ? fxm_prof_hits : fxm_prof_misses)++;
+        const long long fxm_prof_now = QDateTime::currentMSecsSinceEpoch();
+        long long fxm_prof_start = fxm_prof_window.load();
+        if (fxm_prof_start == 0)
+            fxm_prof_window.compare_exchange_strong(fxm_prof_start, fxm_prof_now);
+        else if (fxm_prof_now - fxm_prof_start >= 1000 &&
+                 fxm_prof_window.compare_exchange_strong(fxm_prof_start, fxm_prof_now)) {
+            QFile f(QDir::temp().filePath("fxm-mesh-profile.txt"));
+            if (f.open(QIODevice::Append | QIODevice::Text)) {
+                QTextStream o(&f);
+                o << "chart solids last second: prebuilt " << fxm_prof_hits.exchange(0)
+                  << ", built on the spot " << fxm_prof_misses.exchange(0)
+                  << ", prebuilt GPU MB " << (session->chart_mesh_gpu_bytes >> 20)
+                  << Qt::endl;
+            }
+        }
+        if (prebuilt)
+            return true;
+    }
 
     const fxm::extrusion::BevelProfile bevel =
         gpu_extrusion_bevel(layer, local_time);
@@ -2072,40 +2564,83 @@ static bool ensure_gpu_extrusion_mesh(
                << bevel.key() << '|'
                << raster_rect.x() << '|' << raster_rect.y() << '|'
                << raster_rect.width() << '|' << raster_rect.height() << '|';
-    if (is_shape) {
+    if (is_shape || is_chart) {
         const double box_width =
             std::max(0.0001, eval_box_width(layer, local_time));
         const double box_height =
             std::max(0.0001, eval_box_height(layer, local_time));
-        fill = painter_layer_shape_path(layer, box_width, box_height)
-                   .translated(
-                       -eval_origin_x(layer, local_time) * box_width,
-                       -eval_origin_y(layer, local_time) * box_height);
-        key_stream << eval_outline_width(layer, local_time) << '|'
-                   << eval_outline_alignment(layer, local_time);
-        for (int i = 0; i < fill.elementCount(); ++i) {
-            const QPainterPath::Element element = fill.elementAt(i);
-            key_stream << '|' << static_cast<int>(element.type) << ','
-                       << element.x << ',' << element.y;
+        /* A chart's solid is whatever its bars, slices, areas and lines fill
+         * at this moment. */
+        const bool outline_cached = is_chart &&
+            raster.chart_outline_time == local_time &&
+            raster.chart_outline_revision == session->model_revision &&
+            raster.chart_outline_box == QSizeF(box_width, box_height) &&
+            !raster.chart_outline_key.empty();
+        if (outline_cached) {
+            fill = raster.chart_outline;
+            key_stream << raster.chart_outline_key;
+        } else {
+            fill = (is_chart
+                        ? fxm::chart::solid_outline(
+                              layer, QRectF(0.0, 0.0, box_width, box_height),
+                              local_time)
+                        : painter_layer_shape_path(layer, box_width, box_height))
+                       .translated(
+                           -eval_origin_x(layer, local_time) * box_width,
+                           -eval_origin_y(layer, local_time) * box_height);
+            std::ostringstream shape_key;
+            shape_key << std::setprecision(9)
+                      << (is_chart ? 0.0 : eval_outline_width(layer, local_time))
+                      << '|'
+                      << (is_chart ? 2 : eval_outline_alignment(layer, local_time));
+            for (int i = 0; i < fill.elementCount(); ++i) {
+                const QPainterPath::Element element = fill.elementAt(i);
+                shape_key << '|' << static_cast<int>(element.type) << ','
+                          << element.x << ',' << element.y;
+            }
+            key_stream << shape_key.str();
+            if (is_chart) {
+                raster.chart_outline = fill;
+                raster.chart_outline_time = local_time;
+                raster.chart_outline_revision = session->model_revision;
+                raster.chart_outline_box = QSizeF(box_width, box_height);
+                raster.chart_outline_key = shape_key.str();
+            }
         }
     } else {
         key_stream << "text|" << raster.solid_text->content;
     }
     const std::string key = key_stream.str();
+    const double fxm_prof_prep = fxm_prof_total.nsecsElapsed() / 1e6;
     if (!raster.extrusion_mesh || raster.extrusion_mesh_key != key) {
+        QElapsedTimer fxm_prof_build; fxm_prof_build.start();
         release_gpu_extrusion_mesh(raster.extrusion_mesh,
                                    raster.extrusion_mesh_key);
         /* A shape samples 1.5 units inside its outline to clear the
          * antialiased fringe. */
-        fxm::extrusion::IndexedMesh walls = is_shape
+        fxm::extrusion::IndexedMesh walls = (is_shape || is_chart)
             ? fxm::extrusion::index_mesh(fxm::extrusion::build_side_walls(
-                  gpu_extrusion_outline(layer, local_time, fill),
+                  is_chart ? fill
+                           : gpu_extrusion_outline(layer, local_time, fill),
                   depth, 1.5, bevel))
             : gpu_text_extrusion_walls(session, *raster.solid_text,
                                        raster_rect, depth, bevel);
         for (fxm::extrusion::SideVertex &vertex : walls.vertices)
             vertex.z += static_cast<float>(front_z);
+        if (is_chart)
+            remember_chart_mesh(session, layer, local_time, depth, walls);
+        const double fxm_prof_walls = fxm_prof_build.nsecsElapsed() / 1e6;
         raster.extrusion_mesh = create_gpu_extrusion_mesh(walls, raster_rect);
+        {
+            QFile f(QDir::temp().filePath("fxm-mesh-profile.txt"));
+            if (f.open(QIODevice::Append | QIODevice::Text)) {
+                QTextStream o(&f);
+                o << "prep " << fxm_prof_prep << " ms, walls+index " << fxm_prof_walls
+                  << " ms, upload " << (fxm_prof_build.nsecsElapsed() / 1e6 - fxm_prof_walls)
+                  << " ms, verts " << walls.vertices.size() << " idx " << walls.indices.size()
+                  << " seg " << bevel.segments << Qt::endl;
+            }
+        }
         if (!raster.extrusion_mesh)
             return false;
         raster.extrusion_mesh_key = key;
@@ -2264,9 +2799,28 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
         fxm::transform3d::layer_has_extrusion(
             title, layer,
             gpu_layer_transform_time(title, layer, title_time)) &&
-        (layer.type == LayerType::Shape || raster_entry->solid_text);
+        (layer.type == LayerType::Shape || layer.type == LayerType::Chart ||
+         raster_entry->solid_text);
+    /* A chart's solids get both faces from the mesh. The flat artwork (grid,
+     * axes, labels, legend) is drawn once, on the plane the extrusion
+     * direction names: behind the front bevel for Backwards, the layer plane
+     * for Center, and the back face for Forwards. Solids stand in front of it
+     * where they overlap. */
+    const bool chart_solid = solid && layer.type == LayerType::Chart;
+    double chart_plane = 0.0;
+    if (chart_solid) {
+        constexpr double kClear = 0.05; /* keeps the plane off a cap */
+        const fxm::extrusion::BevelProfile bevel =
+            gpu_extrusion_bevel(layer, face_local_time);
+        if (layer.geometry_extrusion_direction == 0)
+            chart_plane = std::max(kClear, bevel.front ? bevel.height : 0.0);
+        else if (layer.geometry_extrusion_direction == 2)
+            chart_plane = kClear;
+    }
     /* Local Z of the face drawn by this call. */
-    const double face_z = solid
+    const double face_z = chart_solid
+        ? chart_plane
+        : solid
         ? fxm::transform3d::layer_extrusion_front_z(
               layer, layer.geometry_extrusion_depth.evaluate(face_local_time)) +
               std::max(0.0, back_cap_depth)
@@ -2280,13 +2834,17 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
             post_projection_mask_mode,
             layer.geometry_extrusion_depth.evaluate(face_local_time)))
         return false;
-    const bool lighting_enabled = title.lighting_enabled &&
-        layer.material_accepts_lights &&
+    /* The material effect: lit layers, and shadeless ones with a diffuse
+     * map to show. */
+    const bool lighting_enabled =
+        (layer.material_accepts_lights
+             ? title.lighting_enabled
+             : !layer.material_diffuse_map.empty()) &&
         fxm::transform3d::layer_supports_3d(layer) &&
         fxm::transform3d::layer_or_ancestor_uses_3d(title, layer);
     /* Slots and shadow validity match set_gpu_layer_lighting_params(). */
     const bool receives_shadow_map = gpu_layer_receives_shadow_map(
-        session, layer, lighting_enabled);
+        session, layer, lighting_enabled && layer.material_accepts_lights);
     gs_effect_t *&effect_slot = receives_shadow_map
         ? session->shadowed_lit_copy_effect
         : (lighting_enabled ? session->lit_copy_effect : session->copy_effect);
@@ -2473,7 +3031,9 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
                            camera_state.near_clip, camera_state.far_clip);
         }
         const QMatrix4x4 model_view = gpu_canvas_camera_model_view(
-            camera_state.view * fxm::transform3d::layer_world_matrix(
+            camera_state.view *
+            (session->mirror_active ? session->mirror_matrix : QMatrix4x4()) *
+            fxm::transform3d::layer_world_matrix(
                 title, layer, transform_time));
         camera_model_view = qmatrix4x4_to_gs(model_view);
         gs_matrix_set(&camera_model_view);
@@ -2550,7 +3110,7 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
             }
         }
     };
-    /* Development Version 330: legacy slice extrusion is deliberately inert.
+    /* Legacy slice extrusion is deliberately inert.
      * Preserve the old code below only as a short-lived migration reference;
      * no production draw can enter it. */
     constexpr bool legacy_slice_extrusion_production_enabled = false;
@@ -2656,8 +3216,8 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
         gs_matrix_translate3f(0.0f, 0.0f, static_cast<float>(face_z));
     /* A face of a solid seen from behind is hidden. Drawing it anyway lets its
      * antialiased rim bleed along the silhouette. */
-    bool face_hidden = false;
-    if (hardware_depth &&
+    bool face_hidden = chart_solid && back_cap_depth > 0.0;
+    if (!face_hidden && hardware_depth &&
         fxm::transform3d::layer_has_extrusion(title, layer, transform_time)) {
         bool invertible = false;
         const QMatrix4x4 to_local = fxm::transform3d::layer_world_matrix(
@@ -2677,7 +3237,8 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
         fxm::transform3d::layer_has_extrusion(title, layer, transform_time)) {
         const fxm::extrusion::BevelProfile bevel =
             gpu_extrusion_bevel(layer, local_time);
-        if (bevel.active() && (back_cap_depth > 0.0 ? bevel.back : bevel.front))
+        if (bevel.active() && (back_cap_depth > 0.0 ? bevel.back : bevel.front) &&
+            (layer.type != LayerType::Chart || back_cap_depth > 0.0))
             face_hidden = true;
     }
     if (face_hidden) {
@@ -3268,7 +3829,9 @@ static bool integrate_gpu_transform_motion(
         fxm::transform3d::layer_or_ancestor_uses_3d(title, layer);
     /* Lighting depends on where each sample sits, which one drawing of the
      * layer cannot represent. */
-    if (projected && title.lighting_enabled && layer.material_accepts_lights)
+    if (projected && (layer.material_accepts_lights
+                          ? title.lighting_enabled
+                          : !layer.material_diffuse_map.empty()))
         return false;
 
     const flux::rendering::MotionBlurIntegrationPlan integration =

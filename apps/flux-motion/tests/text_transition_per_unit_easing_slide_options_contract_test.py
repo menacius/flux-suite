@@ -1,4 +1,7 @@
 from pathlib import Path
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import _localized_source  # noqa: F401  (user-visible text lives in en-US.ini)
 
 
 ROOT = Path(__file__).resolve().parents[1]

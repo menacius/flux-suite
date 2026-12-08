@@ -403,7 +403,7 @@ private:
 
     void draw_text_preview(QPainter &painter, const QRectF &area, double phase)
     {
-        const QString text = QStringLiteral("Abc De");
+        const QString text = fxm_tr("OBSTitles.AbcDe");
         QFont font = painter.font();
         font.setPixelSize(48);
         font.setBold(true);
@@ -715,12 +715,23 @@ TransitionEditorDialog::TransitionEditorDialog(const LayerTransition &transition
     reverse_order_->setChecked(transition.reverse_order);
     form->addRow(QString(), reverse_order_);
 
-    text_slide_fade_ = new FxmSwitch(QStringLiteral("Fade"), this);
+    chart_animate_labels_ = new FxmSwitch(fxm_tr("OBSTitles.AnimateLabels"), this);
+    chart_animate_labels_->setChecked(transition.chart_animate_labels);
+    chart_animate_labels_->setToolTip(QStringLiteral(
+        "Fade data labels, axis labels and the legend in and out with the chart."));
+    form->addRow(QString(), chart_animate_labels_);
+    chart_animate_grid_ = new FxmSwitch(fxm_tr("OBSTitles.AnimateGrid"), this);
+    chart_animate_grid_->setChecked(transition.chart_animate_grid);
+    chart_animate_grid_->setToolTip(QStringLiteral(
+        "Fade grid lines and axes in and out with the chart."));
+    form->addRow(QString(), chart_animate_grid_);
+
+    text_slide_fade_ = new FxmSwitch(fxm_tr("OBSTitles.AudioEffectFade"), this);
     text_slide_fade_->setChecked(transition.text_slide_fade);
     form->addRow(QString(), text_slide_fade_);
 
     text_slide_crop_to_unit_bounds_ =
-        new FxmSwitch(QStringLiteral("Crop in Character Bounds"), this);
+        new FxmSwitch(fxm_tr("OBSTitles.CropInCharacterBounds"), this);
     text_slide_crop_to_unit_bounds_->setChecked(
         transition.text_slide_crop_to_unit_bounds);
     form->addRow(QString(), text_slide_crop_to_unit_bounds_);
@@ -754,16 +765,16 @@ TransitionEditorDialog::TransitionEditorDialog(const LayerTransition &transition
     form->addRow(image_path_label_, image_row);
 
     image_channel_ = make_combo(this);
-    image_channel_->addItem(QStringLiteral("Luma"), 0);
-    image_channel_->addItem(QStringLiteral("Alpha"), 1);
-    image_channel_->addItem(QStringLiteral("Red"), 2);
-    image_channel_->addItem(QStringLiteral("Green"), 3);
-    image_channel_->addItem(QStringLiteral("Blue"), 4);
+    image_channel_->addItem(fxm_tr("OBSTitles.Luma"), 0);
+    image_channel_->addItem(fxm_tr("OBSTitles.Alpha"), 1);
+    image_channel_->addItem(fxm_tr("OBSTitles.Red"), 2);
+    image_channel_->addItem(fxm_tr("OBSTitles.Green"), 3);
+    image_channel_->addItem(fxm_tr("OBSTitles.Blue"), 4);
     image_channel_->setCurrentIndex(std::max(0, image_channel_->findData(transition.image_channel)));
     image_channel_label_ = new QLabel(fxm_tr("OBSTitles.Channel"), this);
     form->addRow(image_channel_label_, image_channel_);
 
-    invert_ = new FxmSwitch(QStringLiteral("Invert"), this);
+    invert_ = new FxmSwitch(fxm_tr("OBSTitles.Invert"), this);
     invert_->setChecked(transition.invert);
     form->addRow(QString(), invert_);
 
@@ -802,13 +813,13 @@ TransitionEditorDialog::TransitionEditorDialog(const LayerTransition &transition
 
     profile_ = make_combo(this);
     if (transition.type == LayerTransitionType::Iris) {
-        profile_->addItem(QStringLiteral("Circle"), 0);
-        profile_->addItem(QStringLiteral("Square"), 1);
-        profile_->addItem(QStringLiteral("Diamond"), 2);
+        profile_->addItem(fxm_tr("OBSTitles.Circle"), 0);
+        profile_->addItem(fxm_tr("OBSTitles.Square"), 1);
+        profile_->addItem(fxm_tr("OBSTitles.Diamond"), 2);
     } else {
-        profile_->addItem(QStringLiteral("Linear"), 0);
-        profile_->addItem(QStringLiteral("Radial"), 1);
-        profile_->addItem(QStringLiteral("Diamond"), 2);
+        profile_->addItem(fxm_tr("OBSTitles.Linear"), 0);
+        profile_->addItem(fxm_tr("OBSTitles.Radial"), 1);
+        profile_->addItem(fxm_tr("OBSTitles.Diamond"), 2);
     }
     profile_->setCurrentIndex(std::max(0, profile_->findData(transition.profile)));
     profile_label_ = new QLabel(fxm_tr("OBSTitles.EffectProfile"), this);
@@ -831,6 +842,8 @@ TransitionEditorDialog::TransitionEditorDialog(const LayerTransition &transition
     connect(offset_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [update](double) { update(); });
     connect(softness_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [update](double) { update(); });
     connect(reverse_order_, &QCheckBox::toggled, this, update);
+    connect(chart_animate_labels_, &QCheckBox::toggled, this, update);
+    connect(chart_animate_grid_, &QCheckBox::toggled, this, update);
     connect(text_slide_fade_, &QCheckBox::toggled, this, update);
     connect(text_slide_crop_to_unit_bounds_, &QCheckBox::toggled, this, update);
     connect(blocks_columns_, qOverload<int>(&QSpinBox::valueChanged), this, [update](int) { update(); });
@@ -880,6 +893,8 @@ void TransitionEditorDialog::update_model_from_controls()
     transition_.offset = offset_->value();
     transition_.softness = softness_->value() / 100.0;
     transition_.reverse_order = reverse_order_->isChecked();
+    transition_.chart_animate_labels = chart_animate_labels_->isChecked();
+    transition_.chart_animate_grid = chart_animate_grid_->isChecked();
     transition_.text_slide_fade = text_slide_fade_->isChecked();
     transition_.text_slide_crop_to_unit_bounds =
         text_slide_crop_to_unit_bounds_->isChecked();
@@ -939,23 +954,27 @@ void TransitionEditorDialog::update_control_visibility()
     const bool has_profile = is_iris || is_gradient;
     const bool procedural = is_blocks || is_image_wipe || is_clock || is_iris || is_gradient;
 
-    for (QWidget *widget : std::initializer_list<QWidget *>{unit_label_, unit_, stagger_label_, stagger_, reverse_order_})
+    for (QWidget *widget : std::initializer_list<QWidget *>{unit_label_, unit_, reverse_order_})
         widget->setVisible(text);
+    for (QWidget *widget : std::initializer_list<QWidget *>{stagger_label_, stagger_})
+        widget->setVisible(text || transition_.type == LayerTransitionType::ChartStagger);
+    chart_animate_labels_->setVisible(layer_transition_type_is_chart(transition_.type));
+    chart_animate_grid_->setVisible(layer_transition_type_is_chart(transition_.type));
     text_slide_fade_->setVisible(is_text_slide);
     text_slide_crop_to_unit_bounds_->setVisible(is_text_slide);
     switch (transition_.unit) {
     case LayerTransitionUnit::Word:
         text_slide_crop_to_unit_bounds_->setText(
-            QStringLiteral("Crop in Word Bounds"));
+            fxm_tr("OBSTitles.CropInWordBounds"));
         break;
     case LayerTransitionUnit::Sentence:
         text_slide_crop_to_unit_bounds_->setText(
-            QStringLiteral("Crop in Sentence Bounds"));
+            fxm_tr("OBSTitles.CropInSentenceBounds"));
         break;
     case LayerTransitionUnit::Character:
     default:
         text_slide_crop_to_unit_bounds_->setText(
-            QStringLiteral("Crop in Character Bounds"));
+            fxm_tr("OBSTitles.CropInCharacterBounds"));
         break;
     }
     for (QWidget *widget : std::initializer_list<QWidget *>{direction_label_, direction_}) widget->setVisible(has_direction);

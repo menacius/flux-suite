@@ -1,4 +1,5 @@
 #include "fxm-inspector-widgets.h"
+#include "title-localization.h"
 
 #include "environment-map.h"
 #include "fxm-modern-controls.h"
@@ -313,7 +314,7 @@ FxmMediaPreview::FxmMediaPreview(QWidget *parent) : QWidget(parent)
     setFocusPolicy(Qt::TabFocus);
     setAttribute(Qt::WA_Hover);
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    empty_text_ = tr("Click to choose a file");
+    empty_text_ = fxm_tr("OBSTitles.ClickToChooseAFile");
     applyHeight();
 }
 
@@ -328,7 +329,7 @@ void FxmMediaPreview::setImageFile(const QString &path)
         const QFileInfo info(path_);
         if (!info.isFile()) {
             missing_ = true;
-            placeholder_ = tr("File not found");
+            placeholder_ = fxm_tr("OBSTitles.FileNotFound");
         } else {
             const Thumbnail thumbnail = load_thumbnail(path_);
             picture_ = thumbnail.image;
@@ -339,7 +340,7 @@ void FxmMediaPreview::setImageFile(const QString &path)
             parts << info.suffix().toUpper() << QLocale().formattedDataSize(info.size());
             detail_ = parts.join(QStringLiteral("  ·  "));
             if (picture_.isNull())
-                placeholder_ = tr("No preview available");
+                placeholder_ = fxm_tr("OBSTitles.NoPreviewAvailable");
         }
     }
     setToolTip(path_);
@@ -354,7 +355,7 @@ void FxmMediaPreview::setPicture(const QString &path, const QImage &picture,
     missing_ = !path_.isEmpty() && !QFileInfo(path_).isFile();
     picture_ = picture;
     detail_ = detail;
-    placeholder_ = missing_ ? tr("File not found") : placeholder;
+    placeholder_ = missing_ ? fxm_tr("OBSTitles.FileNotFound") : placeholder;
     setToolTip(path_);
     applyHeight();
     update();
@@ -435,7 +436,7 @@ void FxmMediaPreview::paintEvent(QPaintEvent *)
                                 : pal.color(QPalette::PlaceholderText));
         const QString text = path_.isEmpty()
             ? empty_text_ + (suffixes_.isEmpty() ? QString()
-                                                 : QStringLiteral("\n") + tr("or drop it here"))
+                                                 : QStringLiteral("\n") + fxm_tr("OBSTitles.OrDropItHere"))
             : placeholder_;
         painter.drawText(picture_area.adjusted(8, 4, -8, -4),
                          Qt::AlignCenter | Qt::TextWordWrap, text);

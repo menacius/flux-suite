@@ -86,7 +86,7 @@ check(
     "stable IDs preserve cue identity and manual cells may override generated bindings",
     "table_managed_row_id" in manager
     and "row_id_field" in manager
-    and "has_user_override" in manager
+    and "overridden.count" in manager
     and "active_row_id" in manager
     and "pending_row_id" in manager,
 )

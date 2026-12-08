@@ -1,4 +1,5 @@
 #include "external-data-provider.h"
+#include "external-csv.h"
 #include "external-json-path.h"
 
 #include "external-data.h"
@@ -17,6 +18,7 @@
 #include <QNetworkRequest>
 #include <QObject>
 #include <QPointer>
+#include <QStringDecoder>
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
@@ -47,6 +49,10 @@ constexpr qint64 kMaxProviderPayloadBytes = 16 * 1024 * 1024;
 constexpr size_t kMaxProviderFields = 65536;
 constexpr size_t kMaxProviderTableRows = 10000;
 constexpr int kMinimumPublishCoalesceMs = 16;
+/* How often a continuously refreshed file source with no explicit polling
+ * interval checks its file for changes. Only metadata is read unless the file
+ * changed. Polling also covers network shares and replace-on-save editors. */
+constexpr int kFileWatchIntervalMs = 500;
 
 static int64_t now_ms()
 {
@@ -88,6 +94,55 @@ static std::string lower_ascii(std::string value)
 using fxm::external_data::JsonPathToken;
 using fxm::external_data::parse_json_path;
 using fxm::external_data::resolve_json_path;
+
+/* UTF-8 text of a data file. Byte order marks are honored and removed; bytes
+ * that are not valid UTF-8 are read in the system code page (for example
+ * Windows-1253 CSV exports on a Greek system). */
+static std::string decode_text_file(const QByteArray &bytes)
+{
+    if (bytes.startsWith("\xFF\xFE") || bytes.startsWith("\xFE\xFF")) {
+        QStringDecoder decoder(bytes.startsWith("\xFF\xFE") ? QStringConverter::Utf16LE
+                                                          : QStringConverter::Utf16BE);
+        const QString text = decoder.decode(bytes.mid(2));
+        return stdstr(text);
+    }
+    const QByteArray body = bytes.startsWith("\xEF\xBB\xBF") ? bytes.mid(3) : bytes;
+    if (body.isValidUtf8())
+        return std::string(body.constData(), static_cast<size_t>(body.size()));
+    QStringDecoder decoder(QStringConverter::System);
+    const QString text = decoder.decode(body);
+    return stdstr(text);
+}
+
+static bool same_definition(const ExternalDataSourceDefinition &a,
+                            const ExternalDataSourceDefinition &b)
+{
+    auto same_field = [](const ExternalDataFieldDefinition &x,
+                         const ExternalDataFieldDefinition &y) {
+        return x.path == y.path && x.name == y.name && x.type == y.type &&
+               x.has_default_value == y.has_default_value &&
+               (!x.has_default_value || x.default_value == y.default_value);
+    };
+    const ExternalDataProviderConfig &p = a.provider;
+    const ExternalDataProviderConfig &q = b.provider;
+    return a.id == b.id && a.name == b.name &&
+           std::equal(a.fields.begin(), a.fields.end(), b.fields.begin(), b.fields.end(),
+                      same_field) &&
+           p.type == q.type && p.enabled == q.enabled && p.location == q.location &&
+           p.polling_interval_ms == q.polling_interval_ms &&
+           p.refresh_mode == q.refresh_mode && p.rate_limit_ms == q.rate_limit_ms &&
+           p.keep_last_value == q.keep_last_value && p.stale_after_ms == q.stale_after_ms &&
+           p.root_path == q.root_path && p.headers == q.headers &&
+           p.authentication_token == q.authentication_token &&
+           p.timeout_ms == q.timeout_ms && p.retry_count == q.retry_count &&
+           p.retry_backoff_ms == q.retry_backoff_ms &&
+           p.reconnect_initial_ms == q.reconnect_initial_ms &&
+           p.reconnect_max_ms == q.reconnect_max_ms &&
+           p.csv_first_row_headers == q.csv_first_row_headers &&
+           p.csv_row_index == q.csv_row_index &&
+           p.csv_column_mapping == q.csv_column_mapping &&
+           p.text_field_path == q.text_field_path && p.manual_values == q.manual_values;
+}
 
 static ExternalDataProviderValidation validate_json_paths(
     const ExternalDataSourceDefinition &definition)
@@ -417,57 +472,6 @@ static bool extract_json_values(
     return true;
 }
 
-static std::vector<std::vector<std::string>> parse_csv(const std::string &input,
-                                                        std::string &error)
-{
-    std::vector<std::vector<std::string>> rows;
-    std::vector<std::string> row;
-    std::string field;
-    bool quoted = false;
-    for (size_t i = 0; i < input.size(); ++i) {
-        const char ch = input[i];
-        if (quoted) {
-            if (ch == '"') {
-                if (i + 1 < input.size() && input[i + 1] == '"') {
-                    field.push_back('"');
-                    ++i;
-                } else {
-                    quoted = false;
-                }
-            } else {
-                field.push_back(ch);
-            }
-            continue;
-        }
-        if (ch == '"' && field.empty()) {
-            quoted = true;
-        } else if (ch == ',') {
-            row.push_back(std::move(field));
-            field.clear();
-        } else if (ch == '\r' || ch == '\n') {
-            if (ch == '\r' && i + 1 < input.size() && input[i + 1] == '\n')
-                ++i;
-            row.push_back(std::move(field));
-            field.clear();
-            rows.push_back(std::move(row));
-            row.clear();
-        } else {
-            field.push_back(ch);
-        }
-    }
-    if (quoted) {
-        error = "CSV contains an unterminated quoted field.";
-        return {};
-    }
-    if (!field.empty() || !row.empty()) {
-        row.push_back(std::move(field));
-        rows.push_back(std::move(row));
-    }
-    while (!rows.empty() && rows.back().size() == 1 && rows.back().front().empty())
-        rows.pop_back();
-    return rows;
-}
-
 static bool string_to_external_value(const std::string &text, ExternalDataType type,
                                      ExternalDataValue &out)
 {
@@ -484,8 +488,9 @@ static bool extract_csv_values(
 {
     values.clear();
     tables.clear();
-    const std::string input(payload.constData(), static_cast<size_t>(payload.size()));
-    auto rows = parse_csv(input, error);
+    const fxm::external_data::CsvDocument document =
+        fxm::external_data::read_csv(decode_text_file(payload), error);
+    const auto &rows = document.rows;
     if (rows.empty()) {
         if (error.empty())
             error = "CSV file has no rows.";
@@ -504,6 +509,16 @@ static bool extract_csv_values(
         return false;
     }
     const auto &selected = rows[row_index];
+
+    /* Semicolon-separated files come from locales that write decimals with a
+     * comma. */
+    auto convert_cell = [&document](const std::string &text, ExternalDataType type,
+                                    ExternalDataValue &out) {
+        return string_to_external_value(
+            type == ExternalDataType::Float && document.delimiter == ';'
+                ? fxm::external_data::normalize_decimal_comma(text) : text,
+            type, out);
+    };
 
     std::map<std::string, size_t> header_indexes;
     for (size_t i = 0; i < headers.size(); ++i)
@@ -562,7 +577,7 @@ static bool extract_csv_values(
                 column >= csv_row.size())
                 continue;
             ExternalDataValue converted;
-            if (!string_to_external_value(csv_row[column], field_definition.type, converted))
+            if (!convert_cell(csv_row[column], field_definition.type, converted))
                 continue;
             const std::string source_path = "$rows[" + std::to_string(logical_row) + "]." +
                                             field_definition.path;
@@ -596,7 +611,7 @@ static bool extract_csv_values(
         if (!resolve_column(field.path, field.name, column) || column >= selected.size())
             continue;
         ExternalDataValue value;
-        if (!string_to_external_value(selected[column], field.type, value)) {
+        if (!convert_cell(selected[column], field.type, value)) {
             error = "CSV value for field '" + field.path + "' cannot be converted.";
             return false;
         }
@@ -620,7 +635,7 @@ public:
         poll_timer_.setSingleShot(false);
         stale_timer_.setSingleShot(false);
         publish_timer_.setSingleShot(true);
-        QObject::connect(&poll_timer_, &QTimer::timeout, this, [this]() { refresh(); });
+        QObject::connect(&poll_timer_, &QTimer::timeout, this, [this]() { poll(); });
         QObject::connect(&stale_timer_, &QTimer::timeout, this, [this]() { check_stale(); });
         QObject::connect(&publish_timer_, &QTimer::timeout, this, [this]() { publish_pending(); });
         configure_timers();
@@ -691,11 +706,16 @@ public:
         pending_tables_.clear();
         pending_tables_complete_ = false;
         on_disconnect();
+        forget_payload();
         set_state(ExternalDataConnectionState::Disconnected, {});
     }
 
     void reconfigure(const ExternalDataSourceDefinition &definition) override
     {
+        /* Every title store change synchronizes all sources. An unchanged one
+         * keeps its timers, sockets and in-flight requests. */
+        if (same_definition(definition_, definition))
+            return;
         const bool was_active = active_;
         ExternalDataLog::write_lazy(
             ExternalDataLogLevel::Info, "Provider", [&]() {
@@ -708,6 +728,7 @@ public:
                 return stream.str();
             });
         definition_ = definition;
+        forget_payload();
         ExternalDataManager::instance().register_source(definition_);
         configure_timers();
         if (!definition_.provider.enabled) {
@@ -724,6 +745,39 @@ protected:
     virtual ExternalDataProviderValidation validate_configuration() const = 0;
     virtual void on_disconnect() {}
     virtual void on_reconfigured() {}
+    /* Timer-driven refresh. */
+    virtual void poll() { refresh(); }
+    /* Polling interval of a continuous source that does not configure one;
+     * zero leaves it unpolled. */
+    virtual int automatic_poll_interval_ms() const { return 0; }
+
+    /* The last payload that parsed successfully, so identical data is neither
+     * parsed nor published again. */
+    bool payload_unchanged(const QByteArray &payload) const
+    {
+        return has_last_payload_ && payload == last_payload_;
+    }
+    bool has_payload() const { return has_last_payload_; }
+    void remember_payload(const QByteArray &payload)
+    {
+        last_payload_ = payload;
+        has_last_payload_ = true;
+    }
+    void forget_payload()
+    {
+        last_payload_.clear();
+        has_last_payload_ = false;
+    }
+
+    /* A successful check that found the same data. */
+    void confirm_unchanged()
+    {
+        if (!active_ || publish_timer_.isActive())
+            return;
+        last_success_ms_ = now_ms();
+        if (state_ != ExternalDataConnectionState::Connected)
+            set_state(ExternalDataConnectionState::Connected, {});
+    }
 
     void begin_update()
     {
@@ -803,8 +857,12 @@ protected:
          * already parsed values may still become the retained last-known data,
          * but the provider remains in Error until a later refresh succeeds. */
         pending_success_ = false;
+        forget_payload();
         const std::string effective_message =
             message.empty() ? "External data provider error." : message;
+        if (state_ == ExternalDataConnectionState::Error &&
+            error_message_ == effective_message)
+            return;
         ExternalDataLog::write_lazy(
             ExternalDataLogLevel::Error, "Provider", [this, &effective_message]() {
                 return std::string("failure source=") +
@@ -832,9 +890,13 @@ protected:
         stale_timer_.stop();
         if (active_ &&
             definition_.provider.refresh_mode ==
-                ExternalDataRefreshMode::RefreshContinuously &&
-            definition_.provider.polling_interval_ms > 0)
-            poll_timer_.start(std::max(100, definition_.provider.polling_interval_ms));
+                ExternalDataRefreshMode::RefreshContinuously) {
+            const int interval = definition_.provider.polling_interval_ms > 0
+                ? std::max(100, definition_.provider.polling_interval_ms)
+                : automatic_poll_interval_ms();
+            if (interval > 0)
+                poll_timer_.start(interval);
+        }
         if (active_ && definition_.provider.stale_after_ms > 0) {
             const int interval = std::clamp(definition_.provider.stale_after_ms / 4, 250, 5000);
             stale_timer_.start(interval);
@@ -879,13 +941,13 @@ private:
         const int64_t timestamp = now_ms();
         const int submitted_values = pending_values_.size();
         const std::size_t submitted_tables = pending_tables_.size();
-        int changed_values = 0;
-        for (auto it = pending_values_.begin(); it != pending_values_.end(); ++it) {
-            if (ExternalDataManager::instance().update_value(
-                    definition_.id, stdstr(it.key()), it.value(), timestamp))
-                ++changed_values;
-        }
+        std::vector<std::pair<std::string, ExternalDataValue>> values;
+        values.reserve(static_cast<size_t>(pending_values_.size()));
+        for (auto it = pending_values_.begin(); it != pending_values_.end(); ++it)
+            values.emplace_back(stdstr(it.key()), std::move(it.value()));
         pending_values_.clear();
+        const std::size_t changed_values = ExternalDataManager::instance().update_values(
+            definition_.id, values, timestamp);
         bool changed_tables = false;
         if (pending_tables_complete_) {
             changed_tables = ExternalDataManager::instance().synchronize_tables(
@@ -922,24 +984,74 @@ private:
     QTimer poll_timer_;
     QTimer stale_timer_;
     QTimer publish_timer_;
+    QByteArray last_payload_;
+    bool has_last_payload_ = false;
 };
 
-class JsonFileProvider final : public ExternalDataProviderBase {
+class FileProviderBase : public ExternalDataProviderBase {
 public:
     using ExternalDataProviderBase::ExternalDataProviderBase;
 
-    ExternalDataProviderValidation validate_configuration() const override
-    {
-        if (definition_.provider.location.empty())
-            return {false, "JSON file path is required."};
-        return validate_json_paths(definition_);
-    }
-
+    /* Explicit refresh: always reads the file. */
     void refresh() override
     {
         if (!active_)
             return;
         begin_update();
+        read_file(current_stamp(), true);
+    }
+
+protected:
+    /* Parses and submits the file contents; reports failures through fail(). */
+    virtual bool apply_payload(const QByteArray &payload) = 0;
+    virtual const char *file_kind() const = 0;
+
+    int automatic_poll_interval_ms() const override { return kFileWatchIntervalMs; }
+
+    void poll() override
+    {
+        if (!active_)
+            return;
+        const FileStamp stamp = current_stamp();
+        if (has_stamp_ && stamp == stamp_) {
+            if (last_read_ok_)
+                confirm_unchanged();
+            return;
+        }
+        read_file(stamp, false);
+    }
+
+    void on_disconnect() override { has_stamp_ = false; }
+    void on_reconfigured() override { has_stamp_ = false; }
+
+private:
+    struct FileStamp {
+        bool exists = false;
+        qint64 size = 0;
+        qint64 modified_ms = 0;
+        bool operator==(const FileStamp &other) const
+        {
+            return exists == other.exists && size == other.size &&
+                   modified_ms == other.modified_ms;
+        }
+    };
+
+    FileStamp current_stamp() const
+    {
+        const QFileInfo info(qstr(definition_.provider.location));
+        if (!info.exists())
+            return {};
+        return {true, info.size(), info.lastModified().toMSecsSinceEpoch()};
+    }
+
+    /* The stamp is taken before reading, so a write that lands during the read
+     * is picked up by the next check. */
+    void read_file(const FileStamp &stamp, bool forced)
+    {
+        stamp_ = stamp;
+        has_stamp_ = true;
+        last_read_ok_ = false;
+        const std::string kind = file_kind();
         ExternalDataLog::write_lazy(
             ExternalDataLogLevel::Debug, "FileProvider", [this]() {
                 return std::string("reading source=") +
@@ -948,32 +1060,69 @@ public:
             });
         QFile file(qstr(definition_.provider.location));
         if (!file.open(QIODevice::ReadOnly)) {
-            fail("Could not open JSON file: " + stdstr(file.errorString()));
+            /* A file that exists but is locked by its writer is retried. */
+            has_stamp_ = !stamp.exists;
+            fail("Could not open " + kind + " file: " + stdstr(file.errorString()));
             return;
         }
+        const std::string too_large =
+            kind + " file exceeds the 16 MiB provider payload limit.";
         if (file.size() > kMaxProviderPayloadBytes) {
-            fail("JSON file exceeds the 16 MiB provider payload limit.");
+            fail(too_large);
             return;
         }
         const QByteArray payload = file.read(kMaxProviderPayloadBytes + 1);
         if (payload.size() > kMaxProviderPayloadBytes) {
-            fail("JSON file exceeds the 16 MiB provider payload limit.");
+            fail(too_large);
             return;
         }
+        if (!forced && payload_unchanged(payload)) {
+            last_read_ok_ = true;
+            confirm_unchanged();
+            return;
+        }
+        if (!apply_payload(payload))
+            return;
+        remember_payload(payload);
+        last_read_ok_ = true;
+    }
+
+    FileStamp stamp_;
+    bool has_stamp_ = false;
+    bool last_read_ok_ = false;
+};
+
+class JsonFileProvider final : public FileProviderBase {
+public:
+    using FileProviderBase::FileProviderBase;
+
+    ExternalDataProviderValidation validate_configuration() const override
+    {
+        if (definition_.provider.location.empty())
+            return {false, "JSON file path is required."};
+        return validate_json_paths(definition_);
+    }
+
+protected:
+    const char *file_kind() const override { return "JSON"; }
+
+    bool apply_payload(const QByteArray &payload) override
+    {
         std::map<std::string, ExternalDataValue> values;
         std::map<std::string, ExternalDataTableSnapshot> tables;
         std::string error;
         if (!extract_json_values(definition_, payload, values, tables, error)) {
             fail(error);
-            return;
+            return false;
         }
         submit_values(std::move(values), std::move(tables));
+        return true;
     }
 };
 
-class CsvFileProvider final : public ExternalDataProviderBase {
+class CsvFileProvider final : public FileProviderBase {
 public:
-    using ExternalDataProviderBase::ExternalDataProviderBase;
+    using FileProviderBase::FileProviderBase;
 
     ExternalDataProviderValidation validate_configuration() const override
     {
@@ -996,45 +1145,26 @@ public:
         return {};
     }
 
-    void refresh() override
+protected:
+    const char *file_kind() const override { return "CSV"; }
+
+    bool apply_payload(const QByteArray &payload) override
     {
-        if (!active_)
-            return;
-        begin_update();
-        ExternalDataLog::write_lazy(
-            ExternalDataLogLevel::Debug, "FileProvider", [this]() {
-                return std::string("reading source=") +
-                       ExternalDataLog::sanitize(definition_.id, 160) +
-                       " location=" + ExternalDataLog::safe_location(definition_.provider.location);
-            });
-        QFile file(qstr(definition_.provider.location));
-        if (!file.open(QIODevice::ReadOnly)) {
-            fail("Could not open CSV file: " + stdstr(file.errorString()));
-            return;
-        }
-        if (file.size() > kMaxProviderPayloadBytes) {
-            fail("CSV file exceeds the 16 MiB provider payload limit.");
-            return;
-        }
-        const QByteArray payload = file.read(kMaxProviderPayloadBytes + 1);
-        if (payload.size() > kMaxProviderPayloadBytes) {
-            fail("CSV file exceeds the 16 MiB provider payload limit.");
-            return;
-        }
         std::map<std::string, ExternalDataValue> values;
         std::map<std::string, ExternalDataTableSnapshot> tables;
         std::string error;
         if (!extract_csv_values(definition_, payload, values, tables, error)) {
             fail(error);
-            return;
+            return false;
         }
         submit_values(std::move(values), std::move(tables));
+        return true;
     }
 };
 
-class LocalTextFileProvider final : public ExternalDataProviderBase {
+class LocalTextFileProvider final : public FileProviderBase {
 public:
-    using ExternalDataProviderBase::ExternalDataProviderBase;
+    using FileProviderBase::FileProviderBase;
 
     ExternalDataProviderValidation validate_configuration() const override
     {
@@ -1045,34 +1175,14 @@ public:
         return {};
     }
 
-    void refresh() override
+protected:
+    const char *file_kind() const override { return "text"; }
+
+    bool apply_payload(const QByteArray &payload) override
     {
-        if (!active_)
-            return;
-        begin_update();
-        ExternalDataLog::write_lazy(
-            ExternalDataLogLevel::Debug, "FileProvider", [this]() {
-                return std::string("reading source=") +
-                       ExternalDataLog::sanitize(definition_.id, 160) +
-                       " location=" + ExternalDataLog::safe_location(definition_.provider.location);
-            });
-        QFile file(qstr(definition_.provider.location));
-        if (!file.open(QIODevice::ReadOnly)) {
-            fail("Could not open text file: " + stdstr(file.errorString()));
-            return;
-        }
-        if (file.size() > kMaxProviderPayloadBytes) {
-            fail("Text file exceeds the 16 MiB provider payload limit.");
-            return;
-        }
-        const QByteArray bytes = file.read(kMaxProviderPayloadBytes + 1);
-        if (bytes.size() > kMaxProviderPayloadBytes) {
-            fail("Text file exceeds the 16 MiB provider payload limit.");
-            return;
-        }
         std::map<std::string, ExternalDataValue> values;
-        values[definition_.provider.text_field_path] = ExternalDataValue::string(
-            std::string(bytes.constData(), static_cast<size_t>(bytes.size())));
+        values[definition_.provider.text_field_path] =
+            ExternalDataValue::string(decode_text_file(payload));
         ExternalDataTableSnapshot table;
         table.path = "$rows";
         table.columns.push_back(definition_.provider.text_field_path);
@@ -1086,6 +1196,7 @@ public:
         std::map<std::string, ExternalDataTableSnapshot> tables;
         tables[table.path] = std::move(table);
         submit_values(std::move(values), std::move(tables));
+        return true;
     }
 };
 
@@ -1200,6 +1311,7 @@ protected:
     {
         retry_timer_.stop();
         timeout_timer_.stop();
+        etag_.clear();
         refresh_pending_ = false;
         timed_out_ = false;
         response_too_large_ = false;
@@ -1230,6 +1342,9 @@ private:
             request.setRawHeader("Authorization",
                 QByteArray("Bearer ") + qstr(definition_.provider.authentication_token).toUtf8());
         }
+        /* Conditional request: only valid while the data it names is held. */
+        if (has_payload() && !etag_.isEmpty())
+            request.setRawHeader("If-None-Match", etag_);
         timed_out_ = false;
         response_too_large_ = false;
         ExternalDataLog::write_lazy(
@@ -1272,6 +1387,7 @@ private:
             const int status = finished->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const QNetworkReply::NetworkError network_error = finished->error();
             const QString network_error_text = finished->errorString();
+            const QByteArray etag = finished->rawHeader("ETag");
             finished->deleteLater();
             const qsizetype payload_size = payload.size();
             ExternalDataLog::write_lazy(
@@ -1298,6 +1414,10 @@ private:
                 retry_or_fail("HTTP request timed out.");
                 return;
             }
+            if (status == 304 && has_payload()) {
+                complete_unchanged_request();
+                return;
+            }
             if (network_error != QNetworkReply::NoError || status >= 400) {
                 const std::string message = status >= 400
                     ? "HTTP endpoint returned status " + std::to_string(status) + "."
@@ -1306,6 +1426,11 @@ private:
                 return;
             }
 
+            if (payload_unchanged(payload)) {
+                etag_ = etag;
+                complete_unchanged_request();
+                return;
+            }
             std::map<std::string, ExternalDataValue> values;
             std::map<std::string, ExternalDataTableSnapshot> tables;
             std::string error;
@@ -1315,12 +1440,26 @@ private:
             }
             attempt_ = 0;
             submit_values(std::move(values), std::move(tables));
-            if (refresh_pending_) {
-                refresh_pending_ = false;
-                QTimer::singleShot(std::max(0, definition_.provider.rate_limit_ms), this,
-                                   [this]() { refresh(); });
-            }
+            remember_payload(payload);
+            etag_ = etag;
+            run_pending_refresh();
         });
+    }
+
+    void complete_unchanged_request()
+    {
+        attempt_ = 0;
+        confirm_unchanged();
+        run_pending_refresh();
+    }
+
+    void run_pending_refresh()
+    {
+        if (!refresh_pending_)
+            return;
+        refresh_pending_ = false;
+        QTimer::singleShot(std::max(0, definition_.provider.rate_limit_ms), this,
+                           [this]() { refresh(); });
     }
 
     void retry_or_fail(const std::string &message)
@@ -1342,17 +1481,15 @@ private:
             retry_timer_.start(delay);
             return;
         }
+        etag_.clear();
         fail(message);
         attempt_ = 0;
-        if (refresh_pending_) {
-            refresh_pending_ = false;
-            QTimer::singleShot(std::max(0, definition_.provider.rate_limit_ms), this,
-                               [this]() { refresh(); });
-        }
+        run_pending_refresh();
     }
 
     QNetworkAccessManager *network_ = nullptr;
     QPointer<QNetworkReply> reply_;
+    QByteArray etag_;
     QTimer timeout_timer_;
     QTimer retry_timer_;
     int attempt_ = 0;
@@ -1507,6 +1644,10 @@ private:
                        ExternalDataLog::sanitize(definition_.id, 160) +
                        " bytes=" + std::to_string(payload.size());
             });
+        if (payload_unchanged(payload)) {
+            confirm_unchanged();
+            return;
+        }
         begin_update();
         std::map<std::string, ExternalDataValue> values;
         std::map<std::string, ExternalDataTableSnapshot> tables;
@@ -1516,6 +1657,7 @@ private:
             return;
         }
         submit_values(std::move(values), std::move(tables));
+        remember_payload(payload);
     }
 
     void handle_socket_error()

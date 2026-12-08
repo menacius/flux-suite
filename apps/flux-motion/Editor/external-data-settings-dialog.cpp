@@ -4,6 +4,7 @@
 #include "external-data-binding-dialog.h"
 
 #include "external-data.h"
+#include "external-data-library.h"
 #include "external-data-provider.h"
 #include "external-data-log.h"
 #include "title-localization.h"
@@ -31,6 +32,7 @@
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTabWidget>
+#include <QSet>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -43,6 +45,8 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <unordered_map>
+#include "fxm-static-regex.h"
 
 namespace {
 
@@ -59,10 +63,10 @@ static QString state_label(ExternalDataConnectionState state)
 static QString type_label(ExternalDataType type)
 {
     switch (type) {
-    case ExternalDataType::Integer: return QStringLiteral("Integer");
-    case ExternalDataType::Float: return QStringLiteral("Float");
-    case ExternalDataType::Boolean: return QStringLiteral("Boolean");
-    case ExternalDataType::Color: return QStringLiteral("Color");
+    case ExternalDataType::Integer: return fxm_tr("OBSTitles.Integer");
+    case ExternalDataType::Float: return fxm_tr("OBSTitles.Float");
+    case ExternalDataType::Boolean: return fxm_tr("OBSTitles.Boolean");
+    case ExternalDataType::Color: return fxm_tr("OBSTitles.Color");
     case ExternalDataType::DateTime: return QStringLiteral("Date/time");
     case ExternalDataType::FilePath: return QStringLiteral("Image/file path");
     case ExternalDataType::Url: return QStringLiteral("URL");
@@ -86,7 +90,7 @@ static QComboBox *make_type_combo(QWidget *parent, ExternalDataType selected)
 static std::map<std::string, std::string> parse_key_value_lines(const QString &text)
 {
     std::map<std::string, std::string> result;
-    const QStringList lines = text.split(QRegularExpression(QStringLiteral("[\\r\\n]+")),
+    const QStringList lines = text.split(FXM_STATIC_REGEX(QStringLiteral("[\\r\\n]+")),
                                          Qt::SkipEmptyParts);
     for (const QString &raw_line : lines) {
         const QString line = raw_line.trimmed();
@@ -197,10 +201,10 @@ static bool layer_supports_external_binding(const Layer &layer)
 static QString layer_type_label(LayerType type)
 {
     switch (type) {
-    case LayerType::Text: return QStringLiteral("Text");
-    case LayerType::Clock: return QStringLiteral("Clock");
-    case LayerType::Ticker: return QStringLiteral("Ticker");
-    case LayerType::Image: return QStringLiteral("Image");
+    case LayerType::Text: return fxm_tr("OBSTitles.Text");
+    case LayerType::Clock: return fxm_tr("OBSTitles.Clock");
+    case LayerType::Ticker: return fxm_tr("OBSTitles.Ticker");
+    case LayerType::Image: return fxm_tr("OBSTitles.Image");
     default: return QStringLiteral("Layer");
     }
 }
@@ -220,7 +224,7 @@ static QString formatter_summary(const ExternalDataFormatterConfig &formatter,
     if (!formatter.suffix.empty()) parts << QStringLiteral("Suffix");
     if (formatter.number_format_enabled) {
         QString number = formatter.decimal_places >= 0
-            ? QStringLiteral("Number (%1 dp)").arg(formatter.decimal_places)
+            ? fxm_tr("OBSTitles.NumberDp").arg(formatter.decimal_places)
             : QStringLiteral("Number");
         if (formatter.thousands_separator) number += QStringLiteral(", grouping");
         parts << number;
@@ -228,7 +232,7 @@ static QString formatter_summary(const ExternalDataFormatterConfig &formatter,
     switch (formatter.text_case) {
     case ExternalDataTextCase::Uppercase: parts << QStringLiteral("UPPERCASE"); break;
     case ExternalDataTextCase::Lowercase: parts << QStringLiteral("lowercase"); break;
-    case ExternalDataTextCase::TitleCase: parts << QStringLiteral("Title Case"); break;
+    case ExternalDataTextCase::TitleCase: parts << fxm_tr("OBSTitles.TitleCase"); break;
     case ExternalDataTextCase::None: default: break;
     }
     if (!formatter.date_time_format.empty()) parts << QStringLiteral("Date/time");
@@ -238,7 +242,7 @@ static QString formatter_summary(const ExternalDataFormatterConfig &formatter,
         parts << QStringLiteral("Empty→fallback");
     else if (formatter.empty_value_mode == ExternalDataEmptyValueMode::Replacement)
         parts << QStringLiteral("Empty→replacement");
-    if (!legacy.empty()) parts << QStringLiteral("Legacy: %1").arg(QString::fromStdString(legacy));
+    if (!legacy.empty()) parts << fxm_tr("OBSTitles.Legacy").arg(QString::fromStdString(legacy));
     return parts.isEmpty() ? QStringLiteral("None") : parts.join(QStringLiteral(" · "));
 }
 
@@ -247,7 +251,7 @@ static QSpinBox *make_millisecond_spin(QWidget *parent, int maximum = 86400000)
     auto *spin = new QSpinBox(parent);
     spin->setRange(0, maximum);
     spin->setSuffix(QStringLiteral(" ms"));
-    spin->setSpecialValueText(QStringLiteral("Off"));
+    spin->setSpecialValueText(fxm_tr("OBSTitles.Off"));
     return spin;
 }
 
@@ -258,7 +262,7 @@ ExternalDataSettingsDialog::ExternalDataSettingsDialog(std::shared_ptr<Title> ti
     : QDialog(parent), title_(std::move(title))
 {
     if (title_) {
-        sources_ = title_->external_data_sources;
+        sources_ = fxm::data_library::Library::instance().sources();
         for (const auto &source : sources_)
             original_source_ids_.push_back(source.id);
         for (const auto &layer : title_->layers) {
@@ -269,7 +273,7 @@ ExternalDataSettingsDialog::ExternalDataSettingsDialog(std::shared_ptr<Title> ti
         }
     }
     fxm_apply_brand_icon(this);
-    setWindowTitle(QStringLiteral("External Data Providers"));
+    setWindowTitle(fxm_tr("OBSTitles.ExternalDataProviders"));
     resize(980, 700);
     build_ui();
     populate_source_list();
@@ -305,23 +309,16 @@ ExternalDataSettingsDialog::~ExternalDataSettingsDialog()
     /* Runtime preview actions in this dialog may temporarily configure a
      * provider before Save. Restore the authoritative title-store set on both
      * Save and Cancel so no orphan provider survives the dialog. */
-    std::vector<ExternalDataSourceDefinition> definitions;
-    for (const auto &candidate : TitleDataStore::instance().title_snapshots()) {
-        if (!candidate)
-            continue;
-        definitions.insert(definitions.end(),
-                           candidate->external_data_sources.begin(),
-                           candidate->external_data_sources.end());
-    }
-    ExternalDataProviderService::instance().synchronize(definitions);
+    ExternalDataProviderService::instance().synchronize(
+        fxm::data_library::Library::instance().sources());
 }
 
 void ExternalDataSettingsDialog::build_ui()
 {
     auto *outer = new QVBoxLayout(this);
     auto *intro = new QLabel(
-        QStringLiteral("Configure provider-backed fields. File and network work runs on the "
-                       "external-data worker thread and never on the OBS render thread."), this);
+        QStringLiteral("Sources are shared by every title of this scene collection. Bindings "
+                       "belong to the current title."), this);
     intro->setWordWrap(true);
     outer->addWidget(intro);
 
@@ -332,9 +329,9 @@ void ExternalDataSettingsDialog::build_ui()
     source_list_ = new QListWidget(left);
     left_layout->addWidget(source_list_, 1);
     auto *source_buttons = new QHBoxLayout();
-    add_source_button_ = new QPushButton(QStringLiteral("Add"), left);
-    duplicate_source_button_ = new QPushButton(QStringLiteral("Duplicate"), left);
-    remove_source_button_ = new QPushButton(QStringLiteral("Remove"), left);
+    add_source_button_ = new QPushButton(fxm_tr("OBSTitles.Add"), left);
+    duplicate_source_button_ = new QPushButton(fxm_tr("OBSTitles.Duplicate"), left);
+    remove_source_button_ = new QPushButton(fxm_tr("OBSTitles.Remove"), left);
     source_buttons->addWidget(add_source_button_);
     source_buttons->addWidget(duplicate_source_button_);
     source_buttons->addWidget(remove_source_button_);
@@ -359,33 +356,33 @@ void ExternalDataSettingsDialog::build_ui()
         const auto type = static_cast<ExternalDataProviderType>(value);
         provider_combo_->addItem(provider_label(type), value);
     }
-    enabled_check_ = new FxmSwitch(QStringLiteral("Connect automatically"), provider_form_widget);
+    enabled_check_ = new FxmSwitch(fxm_tr("OBSTitles.ConnectAutomatically"), provider_form_widget);
 
     auto *location_row = new QWidget(provider_form_widget);
     auto *location_layout = new QHBoxLayout(location_row);
     location_layout->setContentsMargins(0, 0, 0, 0);
     location_edit_ = new QLineEdit(location_row);
-    browse_button_ = new QPushButton(QStringLiteral("Browse…"), location_row);
+    browse_button_ = new QPushButton(fxm_tr("OBSTitles.Browse"), location_row);
     location_layout->addWidget(location_edit_, 1);
     location_layout->addWidget(browse_button_);
 
     refresh_mode_combo_ = new QComboBox(provider_form_widget);
-    refresh_mode_combo_->addItem(QStringLiteral("Refresh on cue"),
+    refresh_mode_combo_->addItem(fxm_tr("OBSTitles.RefreshOnCue"),
                                  static_cast<int>(ExternalDataRefreshMode::RefreshOnCue));
-    refresh_mode_combo_->addItem(QStringLiteral("Refresh continuously"),
+    refresh_mode_combo_->addItem(fxm_tr("OBSTitles.RefreshContinuously"),
                                  static_cast<int>(ExternalDataRefreshMode::RefreshContinuously));
-    refresh_mode_combo_->addItem(QStringLiteral("Refresh manually"),
+    refresh_mode_combo_->addItem(fxm_tr("OBSTitles.RefreshManually"),
                                  static_cast<int>(ExternalDataRefreshMode::RefreshManually));
     polling_spin_ = make_millisecond_spin(provider_form_widget);
     polling_spin_->setMaximum(86400000);
     rate_limit_spin_ = make_millisecond_spin(provider_form_widget, 60000);
-    keep_last_check_ = new FxmSwitch(QStringLiteral("Keep the last valid values during errors/disconnects"),
+    keep_last_check_ = new FxmSwitch(fxm_tr("OBSTitles.KeepTheLastValidValuesDuringErrors"),
                                      provider_form_widget);
     stale_spin_ = make_millisecond_spin(provider_form_widget, 604800000);
     root_path_edit_ = new QLineEdit(provider_form_widget);
-    root_path_edit_->setPlaceholderText(QStringLiteral("Optional JSON root, e.g. data.items[0]"));
+    root_path_edit_->setPlaceholderText(fxm_tr("OBSTitles.OptionalJSONRootEGDataItemsPlaceholder"));
     headers_edit_ = new QPlainTextEdit(provider_form_widget);
-    headers_edit_->setPlaceholderText(QStringLiteral("Header-Name=value\nAnother-Header=value"));
+    headers_edit_->setPlaceholderText(fxm_tr("OBSTitles.HeaderNameValueNAnotherHeaderValuePlaceholder"));
     headers_edit_->setMaximumHeight(90);
     token_edit_ = new QLineEdit(provider_form_widget);
     token_edit_->setEchoMode(QLineEdit::PasswordEchoOnEdit);
@@ -395,40 +392,40 @@ void ExternalDataSettingsDialog::build_ui()
     retry_backoff_spin_ = make_millisecond_spin(provider_form_widget, 300000);
     reconnect_initial_spin_ = make_millisecond_spin(provider_form_widget, 300000);
     reconnect_max_spin_ = make_millisecond_spin(provider_form_widget, 3600000);
-    csv_headers_check_ = new FxmSwitch(QStringLiteral("First row contains column headers"),
+    csv_headers_check_ = new FxmSwitch(fxm_tr("OBSTitles.FirstRowContainsColumnHeaders"),
                                        provider_form_widget);
     csv_row_spin_ = new QSpinBox(provider_form_widget);
     csv_row_spin_->setRange(0, 1000000);
     csv_mapping_edit_ = new QPlainTextEdit(provider_form_widget);
-    csv_mapping_edit_->setPlaceholderText(QStringLiteral("field.path=Column Name\nother.field=2"));
+    csv_mapping_edit_->setPlaceholderText(fxm_tr("OBSTitles.FieldPathColumnNameNotherField2Placeholder"));
     csv_mapping_edit_->setMaximumHeight(90);
     text_field_edit_ = new QLineEdit(provider_form_widget);
 
-    form->addRow(QStringLiteral("Name"), name_edit_);
-    form->addRow(QStringLiteral("Source ID"), id_edit_);
-    form->addRow(QStringLiteral("Provider"), provider_combo_);
+    form->addRow(fxm_tr("OBSTitles.Name"), name_edit_);
+    form->addRow(fxm_tr("OBSTitles.SourceID"), id_edit_);
+    form->addRow(fxm_tr("OBSTitles.Provider"), provider_combo_);
     form->addRow(QString(), enabled_check_);
-    form->addRow(QStringLiteral("Path / URL"), location_row);
-    form->addRow(QStringLiteral("Refresh behavior"), refresh_mode_combo_);
-    form->addRow(QStringLiteral("Polling interval"), polling_spin_);
-    form->addRow(QStringLiteral("Update rate limit"), rate_limit_spin_);
+    form->addRow(fxm_tr("OBSTitles.PathURL"), location_row);
+    form->addRow(fxm_tr("OBSTitles.RefreshBehavior"), refresh_mode_combo_);
+    form->addRow(fxm_tr("OBSTitles.PollingInterval"), polling_spin_);
+    form->addRow(fxm_tr("OBSTitles.UpdateRateLimit"), rate_limit_spin_);
     form->addRow(QString(), keep_last_check_);
-    form->addRow(QStringLiteral("Mark stale after"), stale_spin_);
-    form->addRow(QStringLiteral("JSON root path"), root_path_edit_);
-    form->addRow(QStringLiteral("Request headers"), headers_edit_);
-    form->addRow(QStringLiteral("Authentication token"), token_edit_);
-    form->addRow(QStringLiteral("Network timeout"), timeout_spin_);
-    form->addRow(QStringLiteral("Retry count"), retry_count_spin_);
-    form->addRow(QStringLiteral("Retry backoff"), retry_backoff_spin_);
-    form->addRow(QStringLiteral("Reconnect initial delay"), reconnect_initial_spin_);
-    form->addRow(QStringLiteral("Reconnect maximum delay"), reconnect_max_spin_);
+    form->addRow(fxm_tr("OBSTitles.MarkStaleAfter"), stale_spin_);
+    form->addRow(fxm_tr("OBSTitles.JSONRootPath"), root_path_edit_);
+    form->addRow(fxm_tr("OBSTitles.RequestHeaders"), headers_edit_);
+    form->addRow(fxm_tr("OBSTitles.AuthenticationToken"), token_edit_);
+    form->addRow(fxm_tr("OBSTitles.NetworkTimeout"), timeout_spin_);
+    form->addRow(fxm_tr("OBSTitles.RetryCount"), retry_count_spin_);
+    form->addRow(fxm_tr("OBSTitles.RetryBackoff"), retry_backoff_spin_);
+    form->addRow(fxm_tr("OBSTitles.ReconnectInitialDelay"), reconnect_initial_spin_);
+    form->addRow(fxm_tr("OBSTitles.ReconnectMaximumDelay"), reconnect_max_spin_);
     form->addRow(QString(), csv_headers_check_);
-    form->addRow(QStringLiteral("CSV row"), csv_row_spin_);
-    form->addRow(QStringLiteral("CSV column mapping"), csv_mapping_edit_);
-    form->addRow(QStringLiteral("Text field path"), text_field_edit_);
+    form->addRow(fxm_tr("OBSTitles.CSVRow"), csv_row_spin_);
+    form->addRow(fxm_tr("OBSTitles.CSVColumnMapping"), csv_mapping_edit_);
+    form->addRow(fxm_tr("OBSTitles.TextFieldPath"), text_field_edit_);
     provider_scroll->setWidget(provider_form_widget);
     provider_layout->addWidget(provider_scroll);
-    tabs->addTab(provider_tab, QStringLiteral("Provider"));
+    tabs->addTab(provider_tab, fxm_tr("OBSTitles.Provider"));
 
     auto *fields_tab = new QWidget(tabs);
     auto *fields_layout = new QVBoxLayout(fields_tab);
@@ -440,12 +437,12 @@ void ExternalDataSettingsDialog::build_ui()
     fields_help->setWordWrap(true);
     fields_layout->addWidget(fields_help);
     fields_table_ = new QTableWidget(0, 6, fields_tab);
-    fields_table_->setHorizontalHeaderLabels({QStringLiteral("Pin / override"),
-                                               QStringLiteral("Field path"),
-                                               QStringLiteral("Display name"),
+    fields_table_->setHorizontalHeaderLabels({fxm_tr("OBSTitles.PinOverride"),
+                                               fxm_tr("OBSTitles.FieldPath"),
+                                               fxm_tr("OBSTitles.DisplayName"),
                                                QStringLiteral("Type"),
-                                               QStringLiteral("Manual value"),
-                                               QStringLiteral("Live value")});
+                                               fxm_tr("OBSTitles.ManualValue"),
+                                               fxm_tr("OBSTitles.LiveValue")});
     fields_table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     fields_table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     fields_table_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
@@ -454,13 +451,13 @@ void ExternalDataSettingsDialog::build_ui()
     fields_table_->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
     fields_layout->addWidget(fields_table_, 1);
     auto *field_buttons = new QHBoxLayout();
-    add_field_button_ = new QPushButton(QStringLiteral("Add custom field"), fields_tab);
-    remove_field_button_ = new QPushButton(QStringLiteral("Remove override"), fields_tab);
+    add_field_button_ = new QPushButton(fxm_tr("OBSTitles.AddCustomField"), fields_tab);
+    remove_field_button_ = new QPushButton(fxm_tr("OBSTitles.RemoveOverride"), fields_tab);
     field_buttons->addWidget(add_field_button_);
     field_buttons->addWidget(remove_field_button_);
     field_buttons->addStretch();
     fields_layout->addLayout(field_buttons);
-    tabs->addTab(fields_tab, QStringLiteral("Fields (optional)"));
+    tabs->addTab(fields_tab, fxm_tr("OBSTitles.FieldsOptional"));
 
     auto *bindings_tab = new QWidget(tabs);
     auto *bindings_layout = new QVBoxLayout(bindings_tab);
@@ -470,12 +467,12 @@ void ExternalDataSettingsDialog::build_ui()
     bindings_help->setWordWrap(true);
     bindings_layout->addWidget(bindings_help);
     bindings_table_ = new QTableWidget(0, 7, bindings_tab);
-    bindings_table_->setHorizontalHeaderLabels({QStringLiteral("Layer"),
+    bindings_table_->setHorizontalHeaderLabels({fxm_tr("OBSTitles.Layer"),
                                                  QStringLiteral("Property"),
-                                                 QStringLiteral("Field path"),
+                                                 fxm_tr("OBSTitles.FieldPath"),
                                                  QStringLiteral("Formatter"),
                                                  QStringLiteral("Fallback"),
-                                                 QStringLiteral("Live preview"),
+                                                 fxm_tr("OBSTitles.LivePreview2"),
                                                  QStringLiteral("Edit")});
     bindings_table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     bindings_table_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
@@ -486,37 +483,37 @@ void ExternalDataSettingsDialog::build_ui()
     bindings_table_->horizontalHeader()->setSectionResizeMode(6, QHeaderView::ResizeToContents);
     bindings_layout->addWidget(bindings_table_, 1);
     auto *binding_buttons = new QHBoxLayout();
-    add_binding_button_ = new QPushButton(QStringLiteral("Add binding"), bindings_tab);
-    remove_binding_button_ = new QPushButton(QStringLiteral("Remove selected"), bindings_tab);
+    add_binding_button_ = new QPushButton(fxm_tr("OBSTitles.AddBinding"), bindings_tab);
+    remove_binding_button_ = new QPushButton(fxm_tr("OBSTitles.RemoveSelected"), bindings_tab);
     binding_buttons->addWidget(add_binding_button_);
     binding_buttons->addWidget(remove_binding_button_);
     binding_buttons->addStretch();
     bindings_layout->addLayout(binding_buttons);
-    tabs->addTab(bindings_tab, QStringLiteral("Bindings"));
+    tabs->addTab(bindings_tab, fxm_tr("OBSTitles.Bindings"));
 
     auto *status_tab = new QWidget(tabs);
     auto *status_layout = new QVBoxLayout(status_tab);
-    auto *status_group = new QGroupBox(QStringLiteral("Runtime state"), status_tab);
+    auto *status_group = new QGroupBox(fxm_tr("OBSTitles.RuntimeState"), status_tab);
     auto *status_form = new QFormLayout(status_group);
-    state_value_ = new QLabel(QStringLiteral("Disconnected"), status_group);
+    state_value_ = new QLabel(fxm_tr("OBSTitles.Disconnected"), status_group);
     last_update_value_ = new QLabel(QStringLiteral("—"), status_group);
     error_value_ = new QLabel(QStringLiteral("—"), status_group);
     error_value_->setWordWrap(true);
     error_value_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    status_form->addRow(QStringLiteral("State"), state_value_);
-    status_form->addRow(QStringLiteral("Last update"), last_update_value_);
-    status_form->addRow(QStringLiteral("Error"), error_value_);
+    status_form->addRow(fxm_tr("OBSTitles.State"), state_value_);
+    status_form->addRow(fxm_tr("OBSTitles.LastUpdate"), last_update_value_);
+    status_form->addRow(fxm_tr("OBSTitles.Error"), error_value_);
     status_layout->addWidget(status_group);
 
-    auto *preview_group = new QGroupBox(QStringLiteral("Live field preview"), status_tab);
+    auto *preview_group = new QGroupBox(fxm_tr("OBSTitles.LiveFieldPreview"), status_tab);
     auto *preview_layout = new QVBoxLayout(preview_group);
     live_preview_table_ = new QTableWidget(0, 6, preview_group);
     live_preview_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     live_preview_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    live_preview_table_->setHorizontalHeaderLabels({QStringLiteral("Field"),
+    live_preview_table_->setHorizontalHeaderLabels({fxm_tr("OBSTitles.Field"),
                                                      QStringLiteral("Type"),
-                                                     QStringLiteral("Current value"),
-                                                     QStringLiteral("Last update"),
+                                                     fxm_tr("OBSTitles.CurrentValue"),
+                                                     fxm_tr("OBSTitles.LastUpdate2"),
                                                      QStringLiteral("State"),
                                                      QStringLiteral("Schema")});
     live_preview_table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -528,10 +525,10 @@ void ExternalDataSettingsDialog::build_ui()
     preview_layout->addWidget(live_preview_table_);
     status_layout->addWidget(preview_group, 1);
     auto *runtime_buttons = new QHBoxLayout();
-    test_connection_button_ = new QPushButton(QStringLiteral("Test connection"), status_tab);
-    connect_button_ = new QPushButton(QStringLiteral("Connect"), status_tab);
-    disconnect_button_ = new QPushButton(QStringLiteral("Disconnect"), status_tab);
-    refresh_button_ = new QPushButton(QStringLiteral("Refresh now"), status_tab);
+    test_connection_button_ = new QPushButton(fxm_tr("OBSTitles.TestConnection"), status_tab);
+    connect_button_ = new QPushButton(fxm_tr("OBSTitles.Connect"), status_tab);
+    disconnect_button_ = new QPushButton(fxm_tr("OBSTitles.Disconnect"), status_tab);
+    refresh_button_ = new QPushButton(fxm_tr("OBSTitles.RefreshNow"), status_tab);
     runtime_buttons->addWidget(test_connection_button_);
     runtime_buttons->addWidget(connect_button_);
     runtime_buttons->addWidget(disconnect_button_);
@@ -539,7 +536,7 @@ void ExternalDataSettingsDialog::build_ui()
     runtime_buttons->addStretch();
     status_layout->addLayout(runtime_buttons);
     status_layout->addStretch();
-    tabs->addTab(status_tab, QStringLiteral("Status"));
+    tabs->addTab(status_tab, fxm_tr("OBSTitles.Status"));
 
     splitter->addWidget(tabs);
     splitter->setStretchFactor(0, 0);
@@ -607,6 +604,19 @@ void ExternalDataSettingsDialog::build_ui()
         if (row < 0 || row >= static_cast<int>(sources_.size()))
             return;
         const std::string removed_id = sources_[static_cast<size_t>(row)].id;
+        QStringList other_titles;
+        for (const auto &other : TitleDataStore::instance().title_snapshots()) {
+            if (other && (!title_ || other->id != title_->id) &&
+                fxm::data_library::referenced_source_ids(*other).count(removed_id))
+                other_titles << QString::fromStdString(other->name);
+        }
+        if (!other_titles.isEmpty() &&
+            QMessageBox::question(
+                this, fxm_tr("OBSTitles.ExternalData"),
+                QStringLiteral("Other titles use this source and will show their fallback "
+                               "values without it:\n\n%1\n\nRemove it?")
+                    .arg(other_titles.mid(0, 12).join(QLatin1Char('\n')))) != QMessageBox::Yes)
+            return;
         ExternalDataProviderService::instance().disconnect_source(removed_id);
         pending_bindings_.erase(
             std::remove_if(pending_bindings_.begin(), pending_bindings_.end(),
@@ -640,7 +650,7 @@ void ExternalDataSettingsDialog::build_ui()
             filter = QStringLiteral("CSV files (*.csv);;All files (*.*)");
         else
             filter = QStringLiteral("Text files (*.txt *.log *.md);;All files (*.*)");
-        const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Select data file"),
+        const QString path = QFileDialog::getOpenFileName(this, fxm_tr("OBSTitles.SelectDataFile"),
                                                           location_edit_->text(), filter);
         if (!path.isEmpty())
             location_edit_->setText(path);
@@ -682,7 +692,7 @@ void ExternalDataSettingsDialog::build_ui()
         ExternalDataProviderService::instance().configure_source(source);
         ExternalDataProviderService::instance().connect_source(source.id);
         ExternalDataProviderService::instance().refresh_source(source.id);
-        state_value_->setText(QStringLiteral("Testing…"));
+        state_value_->setText(fxm_tr("OBSTitles.Testing"));
         test_connection_button_->setEnabled(false);
         QTimer::singleShot(1200, this, [this]() {
             update_runtime_status();
@@ -797,8 +807,8 @@ void ExternalDataSettingsDialog::load_source_to_form(int row)
     text_field_edit_->setText(QString::fromStdString(source.provider.text_field_path));
 
     fields_table_->setRowCount(0);
-    const ExternalDataSourceState runtime =
-        ExternalDataManager::instance().source_state(source.id);
+    const ExternalDataSourceView view = settings_view(source);
+    const ExternalDataSourceState &runtime = view.state;
     for (const auto &field : source.fields) {
         const auto manual = source.provider.manual_values.find(field.path);
         const auto live = runtime.fields.find(field.path);
@@ -892,8 +902,8 @@ bool ExternalDataSettingsDialog::save_form_to_source(int row, bool report_errors
         const std::string path = path_text.toStdString();
         if (!seen_paths.insert(path).second) {
             if (report_errors)
-                QMessageBox::warning(this, QStringLiteral("External Data"),
-                    QStringLiteral("Duplicate pinned field path: %1").arg(path_text));
+                QMessageBox::warning(this, fxm_tr("OBSTitles.ExternalData"),
+                    fxm_tr("OBSTitles.DuplicatePinnedFieldPath").arg(path_text));
             return false;
         }
         ExternalDataFieldDefinition field;
@@ -911,8 +921,8 @@ bool ExternalDataSettingsDialog::save_form_to_source(int row, bool report_errors
             ExternalDataValue value;
             if (!parse_value(value_item->text(), field.type, value)) {
                 if (report_errors)
-                    QMessageBox::warning(this, QStringLiteral("External Data"),
-                        QStringLiteral("Manual value for '%1' is not valid for type %2.")
+                    QMessageBox::warning(this, fxm_tr("OBSTitles.ExternalData"),
+                        fxm_tr("OBSTitles.ManualValueForIsNotValidFor")
                             .arg(path_text, type_label(field.type)));
                 return false;
             }
@@ -954,7 +964,7 @@ void ExternalDataSettingsDialog::clear_form()
     binding_formatter_configs_.clear();
     binding_legacy_formatters_.clear();
     if (live_preview_table_) live_preview_table_->setRowCount(0);
-    state_value_->setText(QStringLiteral("Disconnected"));
+    state_value_->setText(fxm_tr("OBSTitles.Disconnected"));
     last_update_value_->setText(QStringLiteral("—"));
     error_value_->setText(QStringLiteral("—"));
     remove_source_button_->setEnabled(false);
@@ -999,6 +1009,9 @@ void ExternalDataSettingsDialog::update_control_visibility()
         type != ExternalDataProviderType::ManualTable &&
         static_cast<ExternalDataRefreshMode>(refresh_mode_combo_->currentData().toInt()) ==
             ExternalDataRefreshMode::RefreshContinuously);
+    /* Without an interval, continuous file sources follow file changes. */
+    polling_spin_->setSpecialValueText(is_file ? fxm_tr("OBSTitles.AutomaticOnFileChange")
+                                              : QStringLiteral("Off"));
     root_path_edit_->setEnabled(is_json);
     headers_edit_->setEnabled(is_network);
     token_edit_->setEnabled(is_network);
@@ -1013,11 +1026,31 @@ void ExternalDataSettingsDialog::update_control_visibility()
     text_field_edit_->setEnabled(is_text);
 }
 
+/* The listed part of a source: authored, manual and bound fields always, then
+ * as many discovered ones as a table can reasonably show. */
+ExternalDataSourceView ExternalDataSettingsDialog::settings_view(
+    const ExternalDataSourceDefinition &source) const
+{
+    ExternalDataViewRequest request;
+    for (const auto &field : source.fields)
+        request.include_paths.push_back(field.path);
+    for (const auto &manual : source.provider.manual_values)
+        request.include_paths.push_back(manual.first);
+    for (const auto &pending : pending_bindings_) {
+        if (pending.binding.source_id == source.id)
+            request.include_paths.push_back(pending.binding.field_path);
+    }
+    return ExternalDataManager::instance().source_view(source.id, request);
+}
+
 void ExternalDataSettingsDialog::update_runtime_status()
 {
     for (int row = 0; row < source_list_->count() && row < static_cast<int>(sources_.size()); ++row) {
         const auto &definition = sources_[static_cast<size_t>(row)];
-        const auto runtime = ExternalDataManager::instance().source_state(definition.id);
+        ExternalDataViewRequest summary;
+        summary.max_fields = 0;
+        const auto runtime =
+            ExternalDataManager::instance().source_view(definition.id, summary).state;
         const QString name = definition.name.empty() ? QString::fromStdString(definition.id)
                                                       : QString::fromStdString(definition.name);
         const QString state = state_label(runtime.connection_state);
@@ -1031,10 +1064,33 @@ void ExternalDataSettingsDialog::update_runtime_status()
 
     if (current_row_ < 0 || current_row_ >= static_cast<int>(sources_.size()))
         return;
-    const auto state = ExternalDataManager::instance().source_state(
-        sources_[static_cast<size_t>(current_row_)].id);
-    refresh_discovered_fields();
-    state_value_->setText(state_label(state.connection_state));
+    const std::string current_id = sources_[static_cast<size_t>(current_row_)].id;
+    const uint64_t revision = ExternalDataManager::instance().revision();
+    /* The tables are rebuilt only when data arrived or another source or a
+     * different connection state is shown. */
+    ExternalDataViewRequest summary;
+    summary.max_fields = 0;
+    const auto connection =
+        ExternalDataManager::instance().source_view(current_id, summary).state.connection_state;
+    const bool rebuild = revision != seen_revision_ || current_id != seen_source_ ||
+                         connection != seen_connection_ ||
+                         (live_preview_table_ && live_preview_table_->rowCount() == 0);
+    seen_revision_ = revision;
+    seen_source_ = current_id;
+    seen_connection_ = connection;
+    const ExternalDataSourceView view = rebuild
+        ? settings_view(sources_[static_cast<size_t>(current_row_)])
+        : ExternalDataManager::instance().source_view(current_id, summary);
+    const ExternalDataSourceState &state = view.state;
+    if (rebuild) {
+        refresh_discovered_fields(view);
+        listed_note_ = view.total_fields > view.state.fields.size()
+            ? QStringLiteral(" \u00b7 %1 of %2 values listed")
+                  .arg(static_cast<qulonglong>(view.state.fields.size()))
+                  .arg(static_cast<qulonglong>(view.total_fields))
+            : QString();
+    }
+    state_value_->setText(state_label(state.connection_state) + listed_note_);
     if (state.last_update_timestamp_ms > 0) {
         last_update_value_->setText(QDateTime::fromMSecsSinceEpoch(
             state.last_update_timestamp_ms).toString(Qt::ISODateWithMs));
@@ -1044,12 +1100,17 @@ void ExternalDataSettingsDialog::update_runtime_status()
     error_value_->setText(state.error_message.empty()
         ? QStringLiteral("—") : QString::fromStdString(state.error_message));
 
-    if (live_preview_table_) {
+    if (live_preview_table_ && rebuild) {
+        live_preview_table_->setUpdatesEnabled(false);
         live_preview_table_->setRowCount(0);
+        live_preview_table_->setRowCount(static_cast<int>(state.fields.size()));
+        const auto &source = sources_[static_cast<size_t>(current_row_)];
+        std::set<std::string> pinned_paths;
+        for (const auto &candidate : source.fields)
+            pinned_paths.insert(candidate.path);
+        int row = 0;
         for (const auto &entry : state.fields) {
             const auto &field = entry.second;
-            const int row = live_preview_table_->rowCount();
-            live_preview_table_->insertRow(row);
             const QString display = field.definition.name.empty()
                 ? QString::fromStdString(entry.first)
                 : QStringLiteral("%1 — %2").arg(QString::fromStdString(field.definition.name),
@@ -1062,17 +1123,13 @@ void ExternalDataSettingsDialog::update_runtime_status()
                 ? QDateTime::fromMSecsSinceEpoch(field.last_update_timestamp_ms).toString(Qt::ISODateWithMs)
                 : QStringLiteral("—")));
             live_preview_table_->setItem(row, 4, new QTableWidgetItem(
-                field.has_current_value ? state_label(state.connection_state) : QStringLiteral("No value")));
-            const auto &source = sources_[static_cast<size_t>(current_row_)];
-            const bool pinned = std::any_of(
-                source.fields.begin(), source.fields.end(),
-                [&entry](const ExternalDataFieldDefinition &candidate) {
-                    return candidate.path == entry.first;
-                });
+                field.has_current_value ? state_label(state.connection_state) : fxm_tr("OBSTitles.NoValue")));
             live_preview_table_->setItem(row, 5, new QTableWidgetItem(
-                pinned ? QStringLiteral("Pinned / override")
-                       : QStringLiteral("Discovered")));
+                pinned_paths.count(entry.first) ? fxm_tr("OBSTitles.PinnedOverride")
+                                                : QStringLiteral("Discovered")));
+            ++row;
         }
+        live_preview_table_->setUpdatesEnabled(true);
     }
 
     for (int row = 0; row < bindings_table_->rowCount(); ++row) {
@@ -1080,15 +1137,17 @@ void ExternalDataSettingsDialog::update_runtime_status()
         if (!field_combo) continue;
         QString path = field_combo->currentData().toString();
         if (path.isEmpty()) path = field_combo->currentText().trimmed();
-        const auto field = state.fields.find(path.toStdString());
+        ExternalDataFieldState field;
+        const bool known = ExternalDataManager::instance().find_field(
+            current_id, path.toStdString(), &field);
         QString preview = QStringLiteral("—");
-        if (field != state.fields.end() && field->second.has_current_value) {
+        if (known && field.has_current_value) {
             const ExternalDataFormatterConfig formatter =
                 row < static_cast<int>(binding_formatter_configs_.size())
                     ? binding_formatter_configs_[static_cast<size_t>(row)]
                     : ExternalDataFormatterConfig{};
             preview = QString::fromStdString(format_external_data_value(
-                field->second.current_value, formatter));
+                field.current_value, formatter));
         }
         auto *item = bindings_table_->item(row, 5);
         if (!item) {
@@ -1114,8 +1173,8 @@ void ExternalDataSettingsDialog::add_field_row(
     pin_item->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     pin_item->setCheckState(pinned ? Qt::Checked : Qt::Unchecked);
     pin_item->setToolTip(discovered
-        ? QStringLiteral("Discovered automatically. Check to preserve this field as a schema override.")
-        : QStringLiteral("Pinned fields stay available when the provider is offline."));
+        ? fxm_tr("OBSTitles.DiscoveredAutomaticallyCheckToPreserveThisField")
+        : fxm_tr("OBSTitles.PinnedFieldsStayAvailableWhenTheProvider"));
     fields_table_->setItem(row, 0, pin_item);
 
     fields_table_->setItem(row, 1, new QTableWidgetItem(
@@ -1132,34 +1191,36 @@ void ExternalDataSettingsDialog::add_field_row(
     fields_table_->setItem(row, 5, live_item);
 }
 
-void ExternalDataSettingsDialog::refresh_discovered_fields()
+void ExternalDataSettingsDialog::refresh_discovered_fields(
+    const ExternalDataSourceView &view)
 {
     if (loading_ || current_row_ < 0 ||
         current_row_ >= static_cast<int>(sources_.size()) || !fields_table_)
         return;
 
-    const auto &source = sources_[static_cast<size_t>(current_row_)];
-    const ExternalDataSourceState runtime =
-        ExternalDataManager::instance().source_state(source.id);
+    const ExternalDataSourceState &runtime = view.state;
+    std::unordered_map<std::string, int> rows_by_path;
+    for (int row = 0; row < fields_table_->rowCount(); ++row) {
+        if (const auto *path_item = fields_table_->item(row, 1))
+            rows_by_path.emplace(path_item->text().trimmed().toStdString(), row);
+    }
+    /* A feed whose paths keep changing must not grow the table without end. */
+    const int row_limit = static_cast<int>(2 * kExternalDataListedFields);
+    fields_table_->setUpdatesEnabled(false);
     for (const auto &entry : runtime.fields) {
-        int existing_row = -1;
-        for (int row = 0; row < fields_table_->rowCount(); ++row) {
-            const auto *path_item = fields_table_->item(row, 1);
-            if (path_item && path_item->text().trimmed().toStdString() == entry.first) {
-                existing_row = row;
-                break;
-            }
-        }
-        if (existing_row < 0) {
-            add_field_row(&entry.second.definition, nullptr, false, true,
-                          entry.second.has_current_value
-                              ? &entry.second.current_value : nullptr);
+        const auto existing = rows_by_path.find(entry.first);
+        if (existing == rows_by_path.end()) {
+            if (fields_table_->rowCount() < row_limit)
+                add_field_row(&entry.second.definition, nullptr, false, true,
+                              entry.second.has_current_value
+                                  ? &entry.second.current_value : nullptr);
             continue;
         }
+        const int existing_row = existing->second;
 
         if (auto *live_item = fields_table_->item(existing_row, 5))
             live_item->setText(entry.second.has_current_value
-                ? value_text(entry.second.current_value) : QStringLiteral("—"));
+                ? value_text(entry.second.current_value) : QStringLiteral("\u2014"));
         const auto *pin_item = fields_table_->item(existing_row, 0);
         const bool pinned = pin_item && pin_item->checkState() == Qt::Checked;
         if (!pinned) {
@@ -1176,6 +1237,7 @@ void ExternalDataSettingsDialog::refresh_discovered_fields()
                 name_item->setText(QString::fromStdString(entry.second.definition.name));
         }
     }
+    fields_table_->setUpdatesEnabled(true);
 
     /* Existing binding rows are updated in place as discovery finds new paths,
      * so the user never has to close/reopen the settings dialog. */
@@ -1184,14 +1246,19 @@ void ExternalDataSettingsDialog::refresh_discovered_fields()
             bindings_table_->cellWidget(binding_row, 2));
         if (!combo)
             continue;
+        QSet<QString> offered;
+        for (int index = 0; index < combo->count(); ++index)
+            offered.insert(combo->itemData(index).toString());
         for (const auto &entry : runtime.fields) {
+            if (combo->count() >= row_limit)
+                break;
             const QString path = QString::fromStdString(entry.first);
-            if (combo->findData(path) >= 0)
+            if (offered.contains(path))
                 continue;
             const QString name = QString::fromStdString(entry.second.definition.name);
             combo->addItem(name.isEmpty() || name == path
                 ? path + QStringLiteral("  [discovered]")
-                : QStringLiteral("%1 — %2  [discovered]").arg(name, path), path);
+                : QStringLiteral("%1 \u2014 %2  [discovered]").arg(name, path), path);
         }
     }
 }
@@ -1282,8 +1349,8 @@ void ExternalDataSettingsDialog::add_binding_row(
     auto *preview_item = new QTableWidgetItem(QStringLiteral("—"));
     preview_item->setFlags(preview_item->flags() & ~Qt::ItemIsEditable);
     bindings_table_->setItem(row, 5, preview_item);
-    auto *edit_button = new QPushButton(QStringLiteral("Edit…"), bindings_table_);
-    edit_button->setToolTip(QStringLiteral("Configure source, field, formatter, fallback and preview"));
+    auto *edit_button = new QPushButton(fxm_tr("OBSTitles.Edit2"), bindings_table_);
+    edit_button->setToolTip(fxm_tr("OBSTitles.ConfigureSourceFieldFormatterFallbackAndPreviewTooltip"));
     bindings_table_->setCellWidget(row, 6, edit_button);
 
     update_binding_property_combo(row);
@@ -1442,8 +1509,8 @@ bool ExternalDataSettingsDialog::save_bindings_for_source(
         if (!occupied_properties.insert(property_key).second) {
             if (report_errors) {
                 QMessageBox::warning(
-                    this, QStringLiteral("External Data"),
-                    QStringLiteral("Layer property '%1' can only have one external-data binding.")
+                    this, fxm_tr("OBSTitles.ExternalData"),
+                    fxm_tr("OBSTitles.LayerPropertyCanOnlyHaveOneExternal")
                         .arg(QString::fromStdString(property_path)));
             }
             return false;
@@ -1470,7 +1537,7 @@ bool ExternalDataSettingsDialog::save_bindings_for_source(
                     continue;
                 if (auto *pin_item = fields_table_->item(field_row, 0)) {
                     pin_item->setCheckState(Qt::Checked);
-                    pin_item->setText(QStringLiteral("Pinned"));
+                    pin_item->setText(fxm_tr("OBSTitles.Pinned"));
                 }
                 break;
             }
@@ -1483,8 +1550,8 @@ bool ExternalDataSettingsDialog::save_bindings_for_source(
                 if (!parse_value(fallback_text, field_type, binding.fallback_value)) {
                     if (report_errors) {
                         QMessageBox::warning(
-                            this, QStringLiteral("External Data"),
-                            QStringLiteral("Fallback for field '%1' is not valid for type %2.")
+                            this, fxm_tr("OBSTitles.ExternalData"),
+                            fxm_tr("OBSTitles.FallbackForFieldIsNotValidFor")
                                 .arg(QString::fromStdString(field_path), type_label(field_type)));
                     }
                     return false;
@@ -1534,8 +1601,9 @@ void ExternalDataSettingsDialog::commit_and_accept()
             (*layer_it)->external_bindings.push_back(pending.binding);
     }
 
+    fxm::data_library::Library::instance().replace(sources_);
     title_->external_data_sources = sources_;
-    title_->external_data_enabled = !sources_.empty();
+    title_->external_data_enabled = fxm::data_library::title_uses_data_sources(*title_);
     ExternalDataLog::write_lazy(
         ExternalDataLogLevel::Info, "SettingsUI", [this]() {
             std::ostringstream stream;

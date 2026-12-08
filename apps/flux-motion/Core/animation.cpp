@@ -1074,7 +1074,7 @@ double AnimatedVec2Property::path_value(double t) const
 
 
 /* ══════════════════════════════════════════════════════════════════
- *  AnimatedVec3Property — Development Version 208 spatial tracks
+ *  AnimatedVec3Property — spatial tracks
  * ══════════════════════════════════════════════════════════════════ */
 Vec3Value AnimatedVec3Property::automatic_tangent(size_t keyframe_index,
                                                    bool incoming) const

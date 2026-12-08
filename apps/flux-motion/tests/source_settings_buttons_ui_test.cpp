@@ -28,7 +28,7 @@ int main(int argc, char **argv)
         QApplication::processEvents(); QApplication::processEvents();
         require(form->rowCount() == 3, "The native buttons must share one form row");
         auto *label = qobject_cast<QLabel *>(form->itemAt(1, QFormLayout::LabelRole)->widget());
-        require(label && label->text() == QStringLiteral("Settings buttons"), "Left-side label");
+        require(label && label->text() == fxm_tr("OBSTitles.SettingsButtons"), "Left-side label");
         require(cue->parentWidget() == uncue->parentWidget(), "Both buttons share a container");
         require(cue->isVisible() && uncue->isVisible(), "Both buttons remain visible");
         require(cue->y() == uncue->y() && cue->x() < uncue->x(), "Cue and Uncue are horizontal");

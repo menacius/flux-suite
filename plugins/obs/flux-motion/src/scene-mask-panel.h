@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fxm-caret-paint.h"
+#include "title-localization.h"
 
 #include <QFrame>
 #include <QHBoxLayout>
@@ -77,8 +78,8 @@ private:
     {
         content_->setVisible(expanded);
         toggle_->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
-        const QString action = (expanded ? QStringLiteral("Collapse %1")
-                                         : QStringLiteral("Expand %1")).arg(title_);
+        const QString action = (expanded ? fxm_tr("OBSTitles.Collapse")
+                                         : fxm_tr("OBSTitles.Expand")).arg(title_);
         toggle_->setAccessibleName(action);
         toggle_->setToolTip(action);
     }

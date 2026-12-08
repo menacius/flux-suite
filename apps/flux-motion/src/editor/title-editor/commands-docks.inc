@@ -85,7 +85,7 @@
     dirty_indicator_ = new QLabel(title_bar);
     dirty_indicator_->setFixedSize(10, 10);
     dirty_indicator_->setStyleSheet(QStringLiteral("background:%1;border-radius:5px;").arg(QColor(0xE3, 0x33, 0x33).name(QColor::HexRgb)));
-    dirty_indicator_->setToolTip(fxm_tr("OBSTitles.UnsavedChangesIndicator"));
+    dirty_indicator_->setToolTip(fxm_tr("OBSTitles.UnsavedChangesTitle"));
     dirty_indicator_->hide();
     title_bar_layout->addWidget(dirty_indicator_, 0, Qt::AlignVCenter);
     title_lbl_ = new QLabel("—", title_bar);
@@ -164,7 +164,7 @@
     canvas_zoom_percent->setFixedWidth(72);
     canvas_zoom_percent->setValue(canvas_->zoom_percent());
     auto *fit_canvas = new LongPressToolButton(canvas_zoom_bar);
-    fit_canvas->setText("Fit");
+    fit_canvas->setText(fxm_tr("OBSTitles.Fit"));
     fit_canvas->setCheckable(true);
     fit_canvas->setChecked(canvas_->fit_zoom_active());
     fit_canvas->setPopupMode(QToolButton::DelayedPopup);
@@ -174,9 +174,9 @@
         action->setData(percent);
         return action;
     };
-    QAction *fit_action = fit_canvas_menu->addAction("Fit");
+    QAction *fit_action = fit_canvas_menu->addAction(fxm_tr("OBSTitles.Fit"));
     fit_action->setData(-1);
-    QAction *fit_100_action = fit_canvas_menu->addAction("Fit up to 100%");
+    QAction *fit_100_action = fit_canvas_menu->addAction(fxm_tr("OBSTitles.FitUpTo100"));
     fit_100_action->setData(-2);
     add_canvas_zoom_action("50%", 50);
     add_canvas_zoom_action("100%", 100);
@@ -194,7 +194,7 @@
     canvas_settings.endGroup();
 
     auto *checkerboard = new QToolButton(canvas_zoom_bar);
-    checkerboard->setText("Background");
+    checkerboard->setText(fxm_tr("OBSTitles.Background"));
     checkerboard->setPopupMode(QToolButton::InstantPopup);
     auto *checkerboard_menu = new QMenu(checkerboard);
     auto *checkerboard_group = new QActionGroup(checkerboard_menu);
@@ -210,13 +210,13 @@
     add_checkerboard_action("Light", 0);
     add_checkerboard_action("Medium", 1);
     add_checkerboard_action("Dark", 2);
-    add_checkerboard_action("Solid white", 3);
-    add_checkerboard_action("Solid black", 4);
-    add_checkerboard_action("Solid grey", 5);
+    add_checkerboard_action(fxm_tr("OBSTitles.SolidWhite"), 3);
+    add_checkerboard_action(fxm_tr("OBSTitles.SolidBlack"), 4);
+    add_checkerboard_action(fxm_tr("OBSTitles.SolidGrey"), 5);
     QAction *stinger_scene_background_action =
-        add_checkerboard_action("Scene A/B", 6);
+        add_checkerboard_action(fxm_tr("OBSTitles.SceneAB"), 6);
     stinger_scene_background_action->setToolTip(
-        "Show Scene A before the transition point and Scene B at/after it.");
+        fxm_tr("OBSTitles.ShowSceneABeforeTheTransitionPoint"));
     stinger_scene_background_action->setVisible(false);
     checkerboard->setMenu(checkerboard_menu);
     canvas_->set_checkerboard_pattern(saved_checkerboard_pattern);
@@ -247,8 +247,8 @@
             if (selected) {
                 QSignalBlocker blocker(checkerboard_group);
                 selected->setChecked(true);
-                checkerboard->setText(QStringLiteral("Background: %1").arg(selected->text()));
-                checkerboard->setToolTip(QStringLiteral("Canvas background: %1").arg(selected->text()));
+                checkerboard->setText(fxm_tr("OBSTitles.Background2").arg(selected->text()));
+                checkerboard->setToolTip(fxm_tr("OBSTitles.CanvasBackgroundTooltip").arg(selected->text()));
             }
         };
     connect(checkerboard_menu, &QMenu::aboutToShow, this,
@@ -343,19 +343,19 @@
     editor_3d_layout->setContentsMargins(10, 0, 10, 0);
     editor_3d_layout->setSpacing(6);
 
-    auto *editor_3d_view_label = new QLabel(QStringLiteral("3D View:"), editor_3d_bar);
+    auto *editor_3d_view_label = new QLabel(fxm_tr("OBSTitles.DView"), editor_3d_bar);
     auto *editor_3d_view = new QComboBox(editor_3d_bar);
     const auto add_editor_view = [editor_3d_view](const QString &label, CanvasPreview::Editor3DView view) {
         editor_3d_view->addItem(label, static_cast<int>(view));
     };
-    add_editor_view(QStringLiteral("Active Camera"), CanvasPreview::Editor3DView::ActiveCamera);
+    add_editor_view(fxm_tr("OBSTitles.ActiveCamera"), CanvasPreview::Editor3DView::ActiveCamera);
     add_editor_view(QStringLiteral("Front"), CanvasPreview::Editor3DView::Front);
     add_editor_view(QStringLiteral("Back"), CanvasPreview::Editor3DView::Back);
     add_editor_view(QStringLiteral("Left"), CanvasPreview::Editor3DView::Left);
     add_editor_view(QStringLiteral("Right"), CanvasPreview::Editor3DView::Right);
     add_editor_view(QStringLiteral("Top"), CanvasPreview::Editor3DView::Top);
     add_editor_view(QStringLiteral("Bottom"), CanvasPreview::Editor3DView::Bottom);
-    add_editor_view(QStringLiteral("Custom Perspective"), CanvasPreview::Editor3DView::CustomPerspective);
+    add_editor_view(fxm_tr("OBSTitles.CustomPerspective"), CanvasPreview::Editor3DView::CustomPerspective);
     editor_3d_view->setCurrentIndex(editor_3d_view->findData(
         static_cast<int>(canvas_->editor_3d_view())));
     editor_3d_view->setMinimumWidth(132);
@@ -375,18 +375,18 @@
         return button;
     };
     auto *gizmo_move = make_gizmo_button("move.svg",
-        QStringLiteral("Move gizmo (W)"), CanvasPreview::GizmoMode::Move);
+        fxm_tr("OBSTitles.MoveGizmoW"), CanvasPreview::GizmoMode::Move);
     auto *gizmo_rotate = make_gizmo_button("rotate.svg",
-        QStringLiteral("Rotate gizmo (E)"), CanvasPreview::GizmoMode::Rotate);
+        fxm_tr("OBSTitles.RotateGizmoE"), CanvasPreview::GizmoMode::Rotate);
     auto *gizmo_scale = make_gizmo_button("scale.svg",
-        QStringLiteral("Scale gizmo (R)"), CanvasPreview::GizmoMode::Scale);
+        fxm_tr("OBSTitles.ScaleGizmoR"), CanvasPreview::GizmoMode::Scale);
     if (auto *current = gizmo_group->button(static_cast<int>(canvas_->gizmo_mode())))
         current->setChecked(true);
 
     auto *gizmo_space = new QComboBox(editor_3d_bar);
-    gizmo_space->addItem(QStringLiteral("Local Axes"), static_cast<int>(TransformAxisSpace::Local));
-    gizmo_space->addItem(QStringLiteral("Parent Axes"), static_cast<int>(TransformAxisSpace::Parent));
-    gizmo_space->addItem(QStringLiteral("World Axes"), static_cast<int>(TransformAxisSpace::World));
+    gizmo_space->addItem(fxm_tr("OBSTitles.LocalAxes"), static_cast<int>(TransformAxisSpace::Local));
+    gizmo_space->addItem(fxm_tr("OBSTitles.ParentAxes"), static_cast<int>(TransformAxisSpace::Parent));
+    gizmo_space->addItem(fxm_tr("OBSTitles.WorldAxes"), static_cast<int>(TransformAxisSpace::World));
     gizmo_space->setCurrentIndex(gizmo_space->findData(
         static_cast<int>(canvas_->gizmo_space())));
     gizmo_space->setMinimumWidth(82);
@@ -395,32 +395,30 @@
     frame_selected_3d->setIcon(obs_icon("frame-selected.svg"));
     frame_selected_3d->setFixedSize(30, 26);
     frame_selected_3d->setStyleSheet(QStringLiteral("padding:0;"));
-    frame_selected_3d->setAccessibleName(QStringLiteral("Frame Selected"));
-    frame_selected_3d->setToolTip(QStringLiteral("Frame selected 3D layers (F)"));
+    frame_selected_3d->setAccessibleName(fxm_tr("OBSTitles.FrameSelected"));
+    frame_selected_3d->setToolTip(fxm_tr("OBSTitles.FrameSelected3DLayersFTooltip"));
     auto *frame_all_3d = new QPushButton(editor_3d_bar);
     frame_all_3d->setIcon(obs_icon("frame-all.svg"));
     frame_all_3d->setFixedSize(30, 26);
     frame_all_3d->setStyleSheet(QStringLiteral("padding:0;"));
-    frame_all_3d->setAccessibleName(QStringLiteral("Frame All"));
-    frame_all_3d->setToolTip(QStringLiteral("Frame all 3D layers (Shift+F)"));
+    frame_all_3d->setAccessibleName(fxm_tr("OBSTitles.FrameAll"));
+    frame_all_3d->setToolTip(fxm_tr("OBSTitles.FrameAll3DLayersShiftFTooltip"));
     auto *depth_debug_3d = new QToolButton(editor_3d_bar);
     depth_debug_3d->setIcon(obs_icon("depth.svg"));
     depth_debug_3d->setFixedSize(30, 26);
     depth_debug_3d->setStyleSheet(QStringLiteral("padding:0;"));
-    depth_debug_3d->setAccessibleName(QStringLiteral("Depth"));
+    depth_debug_3d->setAccessibleName(fxm_tr("OBSTitles.DepthLabel"));
     depth_debug_3d->setCheckable(true);
     depth_debug_3d->setChecked(canvas_->depth_debug_visible());
-    depth_debug_3d->setToolTip(QStringLiteral(
-        "Show editor-only camera-depth and depth-state overlay"));
+    depth_debug_3d->setToolTip(fxm_tr("OBSTitles.ShowEditorOnlyCameraDepthAndDepth"));
     auto *normals_debug_3d = new QToolButton(editor_3d_bar);
     normals_debug_3d->setIcon(obs_icon("normals.svg"));
     normals_debug_3d->setFixedSize(30, 26);
     normals_debug_3d->setStyleSheet(QStringLiteral("padding:0;"));
-    normals_debug_3d->setAccessibleName(QStringLiteral("Normals"));
+    normals_debug_3d->setAccessibleName(fxm_tr("OBSTitles.Normals"));
     normals_debug_3d->setCheckable(true);
     normals_debug_3d->setChecked(canvas_->normals_visible());
-    normals_debug_3d->setToolTip(QStringLiteral(
-        "Show editor-only front/back normal diagnostics"));
+    normals_debug_3d->setToolTip(fxm_tr("OBSTitles.ShowEditorOnlyFrontBackNormalDiagnostics"));
 
     editor_3d_layout->addWidget(editor_3d_view_label);
     editor_3d_layout->addWidget(editor_3d_view);
@@ -506,7 +504,7 @@
     });
     connect(fit_canvas, &QToolButton::clicked, this, [this, fit_canvas]() {
         canvas_->fit_canvas(false);
-        fit_canvas->setText(QStringLiteral("Fit"));
+        fit_canvas->setText(fxm_tr("OBSTitles.Fit"));
         QSignalBlocker fit_blocker(fit_canvas);
         fit_canvas->setChecked(canvas_->fit_zoom_active());
     });
@@ -631,7 +629,7 @@
                                          fxm_tr("OBSTitles.PlaybackAndCache"),
                                          create_prerender_panel());
     editor_audio_dock_ = create_editor_dock(QString::fromUtf8(kEditorAudioDockObjectName),
-                                            QStringLiteral("Editor Audio"),
+                                            fxm_tr("OBSTitles.EditorAudio"),
                                             create_editor_audio_panel());
     editor_audio_dock_->setMinimumWidth(78);
     editor_audio_dock_->setMaximumWidth(112);
@@ -781,15 +779,15 @@
         return button;
     };
     auto *graph_channel_x = make_graph_channel(QStringLiteral("X"), 0,
-        QStringLiteral("Edit only the X channel in the Graph Editor."));
+        fxm_tr("OBSTitles.EditOnlyTheXChannelInThe"));
     auto *graph_channel_y = make_graph_channel(QStringLiteral("Y"), 1,
-        QStringLiteral("Edit only the Y channel in the Graph Editor."));
+        fxm_tr("OBSTitles.EditOnlyTheYChannelInThe"));
     auto *graph_channel_z = make_graph_channel(QStringLiteral("Z"), 2,
-        QStringLiteral("Edit only the Z channel in the Graph Editor."));
+        fxm_tr("OBSTitles.EditOnlyTheZChannelInThe"));
     auto *graph_channel_fourth = make_graph_channel(QStringLiteral("A/W"), 4,
-        QStringLiteral("Edit the fourth channel (Alpha or W) in the Graph Editor."));
+        fxm_tr("OBSTitles.EditTheFourthChannelAlphaOrW"));
     auto *graph_channel_all = make_graph_channel(QStringLiteral("All"), 3,
-        QStringLiteral("Show and edit all vector channels together."));
+        fxm_tr("OBSTitles.ShowAndEditAllVectorChannelsTogether"));
     auto apply_graph_channel_color = [this](QPushButton *button, int component) {
         if (!button) return;
         const QColor color = timeline_->graph_channel_color(component);
@@ -862,13 +860,13 @@
         apply_graph_channel_color(graph_channel_y, 1);
         apply_graph_channel_color(graph_channel_z, 2);
         apply_graph_channel_color(graph_channel_fourth, 3);
-        graph_channel_x->setToolTip(QStringLiteral("Edit only the %1 channel in the Graph Editor.")
+        graph_channel_x->setToolTip(fxm_tr("OBSTitles.EditOnlyTheChannelInTheGraphTooltip")
                                         .arg(graph_channel_x->text()));
-        graph_channel_y->setToolTip(QStringLiteral("Edit only the %1 channel in the Graph Editor.")
+        graph_channel_y->setToolTip(fxm_tr("OBSTitles.EditOnlyTheChannelInTheGraphTooltip")
                                         .arg(graph_channel_y->text()));
-        graph_channel_z->setToolTip(QStringLiteral("Edit only the %1 channel in the Graph Editor.")
+        graph_channel_z->setToolTip(fxm_tr("OBSTitles.EditOnlyTheChannelInTheGraphTooltip")
                                         .arg(graph_channel_z->text()));
-        graph_channel_fourth->setToolTip(QStringLiteral("Edit only the %1 channel in the Graph Editor.")
+        graph_channel_fourth->setToolTip(fxm_tr("OBSTitles.EditOnlyTheChannelInTheGraphTooltip")
                                              .arg(graph_channel_fourth->text()));
         graph_channel_x->setVisible(count >= 2);
         graph_channel_y->setVisible(count >= 2);
@@ -1093,8 +1091,7 @@
                 const char *base = light_type == TitleLightType::Ambient ? "Ambient Light" :
                                    light_type == TitleLightType::Point ? "Point Light" :
                                    light_type == TitleLightType::Spot ? "Spot Light" :
-                                   light_type == TitleLightType::Parallel ? "Parallel Light" :
-                                   "Environment Light";
+                                   "Parallel Light";
                 int ordinal = 1;
                 std::string candidate;
                 do { candidate = std::string(base) + " " + std::to_string(ordinal++); }
@@ -1124,7 +1121,7 @@
                                (existing.id != "default" ||
                                 !existing.use_canvas_default);
                     }));
-                camera.name = QStringLiteral("Camera %1")
+                camera.name = fxm_tr("OBSTitles.Camera3")
                                   .arg(custom_camera_count + 1).toStdString();
                 camera.use_canvas_default = false;
                 camera.position_x.static_value = title_->width * 0.5;
@@ -1470,8 +1467,7 @@
                     if (!editor_reparent_layer_with_parent_bind(
                             title_, *layer, layer->parent_id, next_parent_id,
                             playhead_)) {
-                        FXM_LOG_WARNING("Grouping", QStringLiteral(
-                            "Transform-parent change skipped layer=%1 reason=bind-reparent-failed")
+                        FXM_LOG_WARNING("Grouping", fxm_tr("OBSTitles.TransformParentChangeSkippedLayerReasonBind")
                             .arg(QString::fromStdString(layer->id)));
                         return;
                     }
@@ -1792,6 +1788,10 @@
 
     connect(props_, &PropertiesPanel::layout_structure_action_requested,
             this, &TitleEditor::handle_layout_structure_action);
+    connect(props_, &PropertiesPanel::text_path_pick_requested,
+            this, &TitleEditor::begin_text_path_pick);
+    connect(props_, &PropertiesPanel::text_path_pick_cancel_requested,
+            this, &TitleEditor::end_text_path_pick);
     connect(props_, &PropertiesPanel::property_changed,
             this, [this](bool commit_undo) {
                 if (updating_layer_panels_)

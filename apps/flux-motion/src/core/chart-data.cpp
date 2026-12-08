@@ -179,7 +179,7 @@ std::string mapping_input_fingerprint(const Layer &layer,
                << value.value << ':' << value.has_secondary_value << ':'
                << value.secondary_value << ':' << value.metadata << ':'
                << value.color_override << ':' << value.color << ':'
-               << value.expose_in_dock << '|';
+               << value.expose_in_dock << value.expose_label << value.expose_color << '|';
     }
     const int first = std::clamp(layer.chart_binding.start_row, 0,
                                  static_cast<int>(table.rows.size()));

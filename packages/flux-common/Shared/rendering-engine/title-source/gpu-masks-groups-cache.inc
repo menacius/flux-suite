@@ -72,7 +72,7 @@
     uint32_t motion_integrate_width = 0;
     uint32_t motion_integrate_height = 0;
     std::unordered_map<const Layer *, double> shadow_pose_times;
-    /* Development Version 375: one portable shadow texture per GPU light
+    /* One portable shadow texture per GPU light
      * slot. Spot/Parallel lights use a conventional 2D map; Point lights use
      * a six-face 3x2 atlas in the same texture, avoiding cube-sampler and
      * texture-unit portability limits across OBS graphics backends. */
@@ -236,7 +236,7 @@
     gs_effect_t *lit_copy_effect = nullptr;
     gs_effect_t *shadowed_lit_copy_effect = nullptr;
     gs_effect_t *extrusion_effect = nullptr;
-    /* Image-based lighting of the active Environment light. `key` identifies
+    /* Image-based lighting of the title environment. `key` identifies
      * the loaded file; a failed load keeps the key so it is not retried every
      * frame. */
     struct EnvironmentMapGpu {
@@ -255,17 +255,28 @@
         gs_texture_t *texture = nullptr;
         float tile_size = 0.0f;
         float max_lod = 0.0f;
-        std::array<bool, 5> present {};
+        std::array<bool, 7> present {};
         qint64 checked_ms = 0;
     };
     std::unordered_map<std::string, MaterialAtlasGpu> material_atlases;
-    /* Set while layers are redrawn as view depth: enabled, orthographic,
-     * near, far. */
+    /* Set while layers are redrawn as data: mode (1 view depth, 2 reflection
+     * surface, 3 reflection surface of the mirror), orthographic, near, far. */
     std::array<float, 4> depth_output {0.0f, 0.0f, 0.0f, 1.0f};
     gs_effect_t *occlusion_effect = nullptr;
     gs_texrender_t *occlusion_depth_target = nullptr;
     gs_texrender_t *occlusion_target = nullptr;
     gs_texrender_t *occlusion_blur_target = nullptr;
+    gs_effect_t *reflection_effect = nullptr;
+    gs_texrender_t *reflection_surface_target = nullptr;
+    gs_texrender_t *reflection_planar_target = nullptr;
+    gs_texrender_t *reflection_trace_target = nullptr;
+    gs_texrender_t *reflection_blur_target = nullptr;
+    gs_texrender_t *reflection_output_target = nullptr;
+    /* Set while the scene is drawn mirrored: the reflection matrix and the
+     * plane (normal, -offset) behind which nothing is drawn. */
+    bool mirror_active = false;
+    QMatrix4x4 mirror_matrix;
+    QVector4D mirror_clip;
     gs_texrender_t *depth_downsample_target = nullptr;
     gs_effect_t *shadowed_extrusion_effect = nullptr;
     /* Walls of individual glyph outlines, reused while a Ticker moves or a
@@ -329,7 +340,7 @@
     /* Live OBS sources must stay inside the graphics-thread frame budget.
      * Editor/cache sessions keep their authored/offline quality contract. */
     std::atomic<bool> realtime_output { false };
-    /* Development Version 388: shader/effect compilation is never performed
+    /* Shader/effect compilation is never performed
      * inline inside frame presentation. Missing shaders are queued for the
      * session compile worker and the canvas/source keeps the previous stable
      * texture visible while the worker progresses. */
@@ -1161,7 +1172,7 @@ static MotionBaseRaster render_gpu_layer_base_raster(const Title &title,
                                                          video_decode_client);
     }
     QRect surface_rect = clipped_effect_surface_rect(layer, local_time,
-                                                      canvas_w, canvas_h);
+                                                      canvas_w, canvas_h, &title);
     if (transition_blur_padding > 0) {
         surface_rect = surface_rect.adjusted(-transition_blur_padding,
                                              -transition_blur_padding,
@@ -1191,7 +1202,8 @@ static MotionBaseRaster render_gpu_layer_base_raster(const Title &title,
     base_layer.transitions.erase(
         std::remove_if(base_layer.transitions.begin(), base_layer.transitions.end(),
                        [](const LayerTransition &transition) {
-                           return transition.kind == LayerTransitionKind::General;
+                           return transition.kind == LayerTransitionKind::General &&
+                                  !layer_transition_type_is_chart(transition.type);
                        }),
         base_layer.transitions.end());
     neutralize_layer_transform_for_effect_cache(base_layer, 1.0, 0.0, 0.0);
@@ -1299,7 +1311,7 @@ static QRect gpu_text_surface_rect(const Title &title, const Layer &layer,
 {
     ProfileScope("FXM text surface");
     QRect surface = clipped_effect_surface_rect(
-        layer, local_time, std::max(1, title.width), std::max(1, title.height));
+        layer, local_time, std::max(1, title.width), std::max(1, title.height), &title);
     const double box_width = std::max(0.0, eval_box_width(layer, local_time));
     const double box_height = std::max(0.0, eval_box_height(layer, local_time));
     const int inline_stroke_pad = static_cast<int>(std::ceil(
@@ -1339,6 +1351,10 @@ static bool layer_can_use_gpu_text_raster(const Layer &layer,
                            layer.type == LayerType::Clock ||
                            layer.type == LayerType::Ticker;
     if (!text_like)
+        return false;
+
+    /* Text on a path is laid out by the compatibility raster. */
+    if (!layer.text_path_layer_id.empty())
         return false;
 
     /* The GPU SDF path is reserved for geometry that must remain separable per

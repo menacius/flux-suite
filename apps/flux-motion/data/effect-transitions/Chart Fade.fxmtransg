@@ -1,0 +1,11 @@
+{
+  "format": "flux-motion-general-transition",
+  "version": 1,
+  "id": "chart.fade",
+  "name": "Chart Fade",
+  "type": "chart-fade",
+  "easing": "linear",
+  "duration": 0.8,
+  "stagger": 0.35,
+  "category": "Transitions/Chart"
+}

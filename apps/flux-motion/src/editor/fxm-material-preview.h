@@ -18,16 +18,14 @@ struct MaterialPreviewState {
     QString albedo_path;
     bool lit = false;
     bool casts_shadows = true;
-    double ambient = 0.15;
-    double diffuse = 1.0;
-    double specular = 0.25;
+    double specular = 0.5;
     double metallic = 0.0;
     double roughness = 0.5;
-    double reflection = 0.0;
     QColor emissive = Qt::white;
     double emissive_intensity = 0.0;
-    /* Diffuse, specular, metallic, roughness, normal. */
-    std::array<QString, 5> maps;
+    /* Diffuse, specular, metallic, roughness, normal, emission, emission
+     * strength. */
+    std::array<QString, 7> maps;
     double normal_strength = 1.0;
 };
 
@@ -63,7 +61,7 @@ private:
     MaterialPreviewState state_;
     QString state_key_;
     QImage albedo_;
-    std::array<QImage, 5> maps_;
+    std::array<QImage, 7> maps_;
     QImage rendered_;
     std::array<QToolButton *, 3> buttons_ {};
     Shape shape_ = Sphere;

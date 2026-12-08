@@ -2,30 +2,24 @@
 
 #include <QIcon>
 #include <QPixmap>
-#include <QSplashScreen>
+#include "flux-brand-card.h"
 
 class QApplication;
-class QLabel;
-class QProgressBar;
 class QWidget;
 
 namespace flux::ui {
 
 void applyFluxBrandFont(QApplication &application);
 QIcon fluxEncoderIcon();
-QPixmap fluxEncoderArtwork(const QSize &logicalSize,
-                           qreal devicePixelRatio = 1.0);
+flux::brand::CardSpec fluxEncoderCardSpec();
 void showFluxEncoderAbout(QWidget *parent);
 
-class FluxEncoderSplash final : public QSplashScreen {
+class FluxEncoderSplash final : public flux::brand::SplashScreen {
 public:
-    explicit FluxEncoderSplash(const QPixmap &artwork);
-    void setProgress(int percent, const QString &message);
-
-private:
-    QLabel *statusLabel_ = nullptr;
-    QLabel *percentLabel_ = nullptr;
-    QProgressBar *progressBar_ = nullptr;
+    FluxEncoderSplash() : flux::brand::SplashScreen(fluxEncoderCardSpec())
+    {
+        setPumpEvents(true);
+    }
 };
 
 } // namespace flux::ui

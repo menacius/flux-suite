@@ -182,7 +182,7 @@ static bool prompt_template_metadata(QWidget *parent, const Title &title,
 
     form->addRow(fxm_tr("OBSTitles.TemplateExportTitleLabel"), title_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateExportDescriptionLabel"), description_edit);
-    form->addRow(fxm_tr("OBSTitles.TemplateExportCreatorLabel"), creator_edit);
+    form->addRow(fxm_tr("OBSTitles.TemplateCreatorLabel"), creator_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateCreationDateLabel"), date_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateCategoryLabel"), category_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateSubcategoryLabel"), subcategory_edit);
@@ -299,7 +299,7 @@ static QStringList title_template_paths_from_mime(const QMimeData *mime)
 
     // Fallback for sources that expose newline-separated paths or file:// URLs as text.
     if (mime->hasText()) {
-        const QStringList lines = mime->text().split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
+        const QStringList lines = mime->text().split(FXM_STATIC_REGEX(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
         for (const QString &line : lines)
             append_title_template_path(paths, line);
     }
@@ -433,7 +433,7 @@ static bool prompt_edit_template_file_metadata(QWidget *parent, const QString &p
 
     form->addRow(fxm_tr("OBSTitles.TemplateExportTitleLabel"), title_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateExportDescriptionLabel"), description_edit);
-    form->addRow(fxm_tr("OBSTitles.TemplateExportCreatorLabel"), creator_edit);
+    form->addRow(fxm_tr("OBSTitles.TemplateCreatorLabel"), creator_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateCreationDateLabel"), date_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateCategoryLabel"), category_edit);
     form->addRow(fxm_tr("OBSTitles.TemplateSubcategoryLabel"), subcategory_edit);
@@ -548,7 +548,7 @@ static QString sanitized_template_category_path(QString category)
     QStringList safe_parts;
     for (QString part : category.split('/', Qt::SkipEmptyParts)) {
         part = part.trimmed();
-        part.replace(QRegularExpression(QStringLiteral(R"([\\/:*?"<>|])")), QStringLiteral("_"));
+        part = fxm_safe_file_name(part);
         if (!part.isEmpty() && part != QStringLiteral(".") && part != QStringLiteral(".."))
             safe_parts << part;
     }

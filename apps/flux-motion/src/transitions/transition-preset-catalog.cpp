@@ -64,13 +64,15 @@ bool paths_equal(const QString &first, const QString &second)
 #endif
 }
 
-bool valid_transition_category_path(const QStringList &parts, bool text_transition)
+bool valid_transition_category_path(const QStringList &parts, bool text_transition,
+                                    bool chart_transition = false)
 {
     if (parts.size() < 2 ||
         parts.at(0).compare(QStringLiteral("Transitions"), Qt::CaseInsensitive) != 0)
         return false;
     const QString expected_kind = text_transition
-        ? QStringLiteral("Text") : QStringLiteral("General");
+        ? QStringLiteral("Text")
+        : chart_transition ? QStringLiteral("Chart") : QStringLiteral("General");
     return parts.at(1).compare(expected_kind, Qt::CaseInsensitive) == 0;
 }
 
@@ -104,6 +106,11 @@ QString transition_type_id(LayerTransitionType type)
     case LayerTransitionType::Clock: return QStringLiteral("clock");
     case LayerTransitionType::Iris: return QStringLiteral("iris");
     case LayerTransitionType::GradientWipe: return QStringLiteral("gradient-wipe");
+    case LayerTransitionType::ChartGrow: return QStringLiteral("chart-grow");
+    case LayerTransitionType::ChartStagger: return QStringLiteral("chart-stagger");
+    case LayerTransitionType::ChartFade: return QStringLiteral("chart-fade");
+    case LayerTransitionType::ChartBounce: return QStringLiteral("chart-bounce");
+    case LayerTransitionType::ChartSpin: return QStringLiteral("chart-spin");
     default: return QStringLiteral("dissolve");
     }
 }
@@ -131,6 +138,11 @@ bool transition_type_from_id(const QString &id, LayerTransitionType *type)
     else if (value == QStringLiteral("clock") || value == QStringLiteral("clock-wipe")) *type = LayerTransitionType::Clock;
     else if (value == QStringLiteral("iris") || value == QStringLiteral("iris-wipe")) *type = LayerTransitionType::Iris;
     else if (value == QStringLiteral("gradient-wipe") || value == QStringLiteral("gradient")) *type = LayerTransitionType::GradientWipe;
+    else if (value == QStringLiteral("chart-grow")) *type = LayerTransitionType::ChartGrow;
+    else if (value == QStringLiteral("chart-stagger")) *type = LayerTransitionType::ChartStagger;
+    else if (value == QStringLiteral("chart-fade")) *type = LayerTransitionType::ChartFade;
+    else if (value == QStringLiteral("chart-bounce")) *type = LayerTransitionType::ChartBounce;
+    else if (value == QStringLiteral("chart-spin")) *type = LayerTransitionType::ChartSpin;
     else return false;
     return true;
 }
@@ -285,9 +297,18 @@ bool load_transition_preset_file(const QString &file_path,
             text_transition ? QStringLiteral("Text") : QStringLiteral("General")
         };
     }
-    if (!valid_transition_category_path(category_path, text_transition)) {
+    LayerTransitionType early_type = LayerTransitionType::Dissolve;
+    const bool chart_transition =
+        transition_type_from_id(object.value(QStringLiteral("type")).toString(), &early_type) &&
+        layer_transition_type_is_chart(early_type);
+    if (chart_transition && category_path.size() == 2 &&
+        category_path.at(1).compare(QStringLiteral("General"), Qt::CaseInsensitive) == 0)
+        category_path[1] = QStringLiteral("Chart");
+    if (!valid_transition_category_path(category_path, text_transition, chart_transition)) {
         set_error(error_message, text_transition
             ? QStringLiteral("Text transition categories must begin with Transitions/Text.")
+            : chart_transition
+            ? QStringLiteral("Chart transition categories must begin with Transitions/Chart.")
             : QStringLiteral("General transition categories must begin with Transitions/General."));
         return false;
     }
@@ -339,6 +360,8 @@ bool load_transition_preset_file(const QString &file_path,
     transition.aspect = finite_clamp("aspect", 1.0, 0.01, 100.0);
     transition.profile = std::clamp(object.value(QStringLiteral("profile")).toInt(0), 0, 16);
     transition.reverse_order = object.value(QStringLiteral("reverseOrder")).toBool(false);
+    transition.chart_animate_labels = object.value(QStringLiteral("animateLabels")).toBool(true);
+    transition.chart_animate_grid = object.value(QStringLiteral("animateGrid")).toBool(true);
     transition_unit_from_id(object.value(QStringLiteral("unit")).toString(QStringLiteral("character")), &transition.unit);
     transition_direction_from_id(object.value(QStringLiteral("direction")).toString(QStringLiteral("none")), &transition.direction);
     transition_easing_from_id(object.value(QStringLiteral("easing")).toString(QStringLiteral("ease-in-out")), &transition.easing);

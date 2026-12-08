@@ -3,7 +3,8 @@
  * same ramp, stop colour picker and preset library, working on a plain fill. */
 bool fxm_edit_gradient_popup(QWidget *anchor, const QString &title,
                              const RichTextFill &initial,
-                             std::function<void(const RichTextFill &)> changed)
+                             std::function<void(const RichTextFill &)> changed,
+                             FxmPaintModeSwitch *mode_switch)
 {
     /* The GPU background shader carries this many stops between start and end. */
     constexpr int kMaxExtraStops = 8;
@@ -19,6 +20,9 @@ bool fxm_edit_gradient_popup(QWidget *anchor, const QString &title,
     QDialog popup(anchor, Qt::Popup | Qt::FramelessWindowHint);
     QString css = QStringLiteral(
         "QDialog{background:@panel@;border:1px solid @border@;}"
+        "QToolButton#FxmSegment{color:@text@;background:@button@;border:1px solid @border@;border-radius:2px;padding:4px 10px;}"
+        "QToolButton#FxmSegment:hover{background:@hover@;}"
+        "QToolButton#FxmSegment:checked{background:@highlight@;color:@highlightedText@;border-color:@highlight@;}"
         "QLabel{color:@text@;font-size:11px;background:transparent;}"
         "QPushButton{color:@buttonText@;background:@button@;border:1px solid @border@;border-radius:2px;padding:3px 8px;font-size:11px;}"
         "QPushButton:hover{background:@hover@;}"
@@ -33,6 +37,7 @@ bool fxm_edit_gradient_popup(QWidget *anchor, const QString &title,
     css.replace(QStringLiteral("@controlText@"), pal.color(QPalette::Text).name(QColor::HexRgb));
     css.replace(QStringLiteral("@controlBg@"), pal.color(QPalette::Base).name(QColor::HexRgb));
     css.replace(QStringLiteral("@highlight@"), highlight.name(QColor::HexRgb));
+    css.replace(QStringLiteral("@highlightedText@"), pal.color(QPalette::HighlightedText).name(QColor::HexRgb));
     popup.setStyleSheet(css);
 
     auto *root = new QVBoxLayout(&popup);
@@ -40,17 +45,18 @@ bool fxm_edit_gradient_popup(QWidget *anchor, const QString &title,
     root->setSpacing(6);
     root->setSizeConstraint(QLayout::SetFixedSize);
 
-    auto *header = new QHBoxLayout();
-    header->addWidget(new QLabel(title, &popup));
-    header->addStretch(1);
-    auto *close = new QToolButton(&popup);
-    close->setIcon(fxm_icon("x.svg"));
-    close->setToolTip(fxm_tr("OBSTitles.Close"));
-    close->setAutoRaise(true);
-    close->setFixedSize(22, 22);
-    QObject::connect(close, &QToolButton::clicked, &popup, &QDialog::accept);
-    header->addWidget(close);
-    root->addLayout(header);
+    if (mode_switch) {
+        root->addWidget(fxm::ui::make_segmented(&popup, mode_switch->labels, mode_switch->current,
+            [&popup, mode_switch](int id) {
+                if (id == mode_switch->current)
+                    return;
+                mode_switch->requested = id;
+                mode_switch->position = popup.pos();
+                popup.accept();
+            }));
+    }
+
+
 
     auto *body = new QWidget(&popup);
     body->setFixedWidth(320);
@@ -66,8 +72,8 @@ bool fxm_edit_gradient_popup(QWidget *anchor, const QString &title,
     grid->setVerticalSpacing(4);
     auto *type = new QComboBox(form);
     type->addItem(fxm_tr("OBSTitles.Linear"), 0);
-    type->addItem(fxm_tr("OBSTitles.RadialGradient"), 1);
-    type->addItem(fxm_tr("OBSTitles.ConicalGradient"), 2);
+    type->addItem(fxm_tr("OBSTitles.Radial"), 1);
+    type->addItem(fxm_tr("OBSTitles.Conical"), 2);
     type->setStyleSheet(control_style);
     auto *spread = new QComboBox(form);
     spread->addItem(fxm_tr("OBSTitles.No"), 0);
@@ -130,7 +136,7 @@ bool fxm_edit_gradient_popup(QWidget *anchor, const QString &title,
     preset_layout->setContentsMargins(6, 6, 6, 6);
     preset_layout->setSpacing(4);
     auto *category = new QComboBox(preset_box);
-    category->setAccessibleName(fxm_tr("OBSTitles.StylePresetCategory"));
+    category->setAccessibleName(fxm_tr("OBSTitles.Category"));
     category->setStyleSheet(control_style);
     fxm_apply_transform_panel_widget_style(category);
     preset_layout->addWidget(category);
@@ -291,7 +297,7 @@ bool fxm_edit_gradient_popup(QWidget *anchor, const QString &title,
             swatch->setIconSize(QSize(24, 24));
             swatch->setToolTip(obsfxm::StylePresetLibrary::gradientDescription(preset));
             swatch->setStyleSheet(QStringLiteral(
-                "QToolButton{padding:1px;border:1px solid %1;border-radius:3px;background:%2;}"
+                "QToolButton{padding:1px;border:1px solid %1;border-radius:4px;background:%2;}"
                 "QToolButton:hover{border:1px solid %3;}")
                 .arg(border.name(QColor::HexRgb), pal.color(QPalette::Base).name(QColor::HexRgb),
                      pal.color(QPalette::WindowText).name(QColor::HexRgb)));
@@ -328,8 +334,8 @@ bool fxm_edit_gradient_popup(QWidget *anchor, const QString &title,
         if (!ok || name.isEmpty())
             return;
         QString target = QInputDialog::getText(
-            &popup, fxm_tr("OBSTitles.StylePresetCategory"),
-            fxm_tr("OBSTitles.StylePresetCategory"), QLineEdit::Normal,
+            &popup, fxm_tr("OBSTitles.Category"),
+            fxm_tr("OBSTitles.Category"), QLineEdit::Normal,
             QStringLiteral("User"), &ok).trimmed();
         if (!ok)
             return;
@@ -358,6 +364,8 @@ bool fxm_edit_gradient_popup(QWidget *anchor, const QString &title,
     QPoint desired = QCursor::pos() + QPoint(14, -popup.height() / 2);
     if (anchor)
         desired = anchor->mapToGlobal(QPoint(-popup.width() - 12, -popup.height() / 3));
+    if (mode_switch && mode_switch->use_position)
+        desired = mode_switch->position;
     popup.move(clamp_popup_position_to_screen(desired, popup.size(), anchor));
     popup.exec();
     return !cancelled;

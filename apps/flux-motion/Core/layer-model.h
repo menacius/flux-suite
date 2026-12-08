@@ -17,10 +17,10 @@
 #include "layer-transition.h"
 #include "layer-layout.h"
 
-/* Development Version 300: lights are ordinary non-raster layers.
+/* Lights are ordinary non-raster layers.
  * Their authored transform, parenting, ordering, visibility and timeline
  * state therefore use the same layer graph as every other scene object. */
-enum class TitleLightType : int { Ambient = 0, Point = 1, Spot = 2, Parallel = 3, Environment = 4 };
+enum class TitleLightType : int { Ambient = 0, Point = 1, Spot = 2, Parallel = 3 };
 enum class TitleLightFalloff : int { None = 0, Linear = 1, InverseSquare = 2 };
 
 struct TitleLight {
@@ -51,15 +51,12 @@ struct TitleLight {
     AnimatedProperty shadow_darkness { "light_shadow_darkness", 50.0 };
     AnimatedProperty shadow_softness { "light_shadow_softness", 2.0 };
     AnimatedProperty shadow_bias { "light_shadow_bias", 0.002 };
-    std::string environment_path;
-    AnimatedProperty environment_rotation { "light_environment_rotation", 0.0 };
-    bool environment_visible = false;
     bool timeline_expanded = false;
 };
 inline Vec3Value evaluated_light_position(const TitleLight &l,double t){return l.position.evaluate(t);}
 inline Vec3Value evaluated_light_target(const TitleLight &l,double t){return l.target.evaluate(t);}
 inline uint32_t evaluated_light_color(const TitleLight &l,double t){auto c=[t](const AnimatedProperty&p){return (uint32_t)std::clamp((int)std::lround(p.evaluate(t)),0,255);};return(c(l.color_a)<<24)|(c(l.color_r)<<16)|(c(l.color_g)<<8)|c(l.color_b);}
-inline bool title_light_has_authored_keyframes(const TitleLight &l){return l.position.is_animated()||l.target.is_animated()||l.color_a.is_animated()||l.color_r.is_animated()||l.color_g.is_animated()||l.color_b.is_animated()||l.intensity.is_animated()||l.source_size.is_animated()||l.falloff_distance.is_animated()||l.cone_angle.is_animated()||l.cone_feather.is_animated()||l.shadow_darkness.is_animated()||l.shadow_softness.is_animated()||l.shadow_bias.is_animated()||l.environment_rotation.is_animated();}
+inline bool title_light_has_authored_keyframes(const TitleLight &l){return l.position.is_animated()||l.target.is_animated()||l.color_a.is_animated()||l.color_r.is_animated()||l.color_g.is_animated()||l.color_b.is_animated()||l.intensity.is_animated()||l.source_size.is_animated()||l.falloff_distance.is_animated()||l.cone_angle.is_animated()||l.cone_feather.is_animated()||l.shadow_darkness.is_animated()||l.shadow_softness.is_animated()||l.shadow_bias.is_animated();}
 
 /* ══════════════════════════════════════════════════════════════════
  *  Layer type
@@ -81,6 +78,51 @@ enum class LayerType {
     Light = 13,           /* non-raster 3D light layer */
     Empty = 14,           /* non-raster transform parent / spatial control */
     Chart = 15,           /* provider-backed, resolution-independent chart */
+};
+
+/* Transform and box state of a text layer from before it was put on a path,
+ * so Remove from path can restore the layer exactly. */
+struct TextPathRestoreState {
+    bool valid = false;
+    AnimatedVectorProperty position { "position", {0.0, 0.0} };
+    AnimatedVectorProperty scale { "scale", {1.0, 1.0, 1.0} };
+    AnimatedVectorProperty size { "size", {1920.0, 100.0} };
+    AnimatedVectorProperty origin_prop { "origin", {0.5, 0.5} };
+    AnimatedProperty rotation { "rotation", 0.0 };
+    float origin_x = 0.5f;
+    float origin_y = 0.5f;
+    float rect_width = 1920.0f;
+    float rect_height = 100.0f;
+    bool text_box_width_to_text = false;
+    bool text_box_height_to_text = false;
+    std::string transform_parent_id;
+    bool parent_bind_enabled = false;
+    std::array<double, 16> parent_bind_matrix = {
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
+
+    /* The path layer is parented to the text layer and hidden while bound;
+     * this keeps what is needed to put the path back. */
+    struct PathSide {
+        bool valid = false;
+        bool visible = true;
+        AnimatedVectorProperty position { "position", {0.0, 0.0} };
+        AnimatedVectorProperty scale { "scale", {1.0, 1.0, 1.0} };
+        AnimatedProperty rotation { "rotation", 0.0 };
+        std::string transform_parent_id;
+        bool parent_bind_enabled = false;
+        std::array<double, 16> parent_bind_matrix = {
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
+    } path_side;
+};
+
+/* Text-on-Path glyph effects (Illustrator-style). */
+enum class TextPathEffect {
+    Rainbow = 0,   /* glyphs stand perpendicular to the path */
+    Skew = 1,      /* glyphs keep upright, sheared along the path */
+    Stair = 2,     /* glyphs keep upright, baseline stepped to the path */
+    Ribbon = 3,    /* glyph outlines are bent along the path */
 };
 
 inline bool layer_type_is_asset(LayerType type)
@@ -337,6 +379,24 @@ enum class ChartType {
     Scatter = 6,
 };
 
+/* Built-in intro animation of a chart. It drives the same reveal the
+ * keyframable chart_reveal_progress does, so both can be combined. */
+enum class ChartAnimationStyle {
+    None = 0,
+    Grow = 1,    /* bars rise, lines draw, pie slices sweep */
+    Stagger = 2, /* every element grows after the previous one */
+    Fade = 3,
+    Bounce = 4,  /* grow with an overshoot */
+    Spin = 5,    /* pies sweep while turning; others grow */
+};
+
+/* Orders the categories (bars, points, slices) by value. */
+enum class ChartArrange {
+    None = 0,       /* in the order of the data */
+    Descending = 1, /* largest first */
+    Ascending = 2,  /* smallest first */
+};
+
 enum class ChartDataMode {
     StaticData = 0,
     ExternalData = 1,
@@ -385,7 +445,9 @@ struct ChartValue {
     std::string metadata;
     bool color_override = false;
     uint32_t color = 0xFF4C8DFFu;
-    bool expose_in_dock = false;
+    bool expose_in_dock = false;   /* the value (the number) */
+    bool expose_label = false;     /* the category / label text */
+    bool expose_color = false;     /* the colour of this value */
 };
 
 /* ══════════════════════════════════════════════════════════════════
@@ -434,11 +496,11 @@ struct Layer {
     /* Independent transform parenting. This never changes group membership,
      * layer ordering, or the Layers/Timeline hierarchy. */
     std::string transform_parent_id;
-    /* Development Version 435: responsive layout (stack/table containers,
+    /* Responsive layout (stack/table containers,
      * container item settings and pins). See layer-layout.h. */
     LayerLayout layout;
 
-    /* Development Version 216: a non-animated bind matrix between the
+    /* A non-animated bind matrix between the
      * effective parent basis and the authored local transform. Reparenting
      * updates this matrix at the current playhead instead of baking sampled
      * values into every transform channel. Authored keyframes, easing and
@@ -477,7 +539,7 @@ struct Layer {
     /* A looping asset starts from its beginning, on its own clock, whenever
      * the graphic appears. Off: only asset_playback_mode applies. */
     bool        asset_start_on_show = true;
-    /* Development Version 340: a 3D asset is a precomposition boundary.
+    /* A 3D asset is a precomposition boundary.
      * Descendants are projected with the camera/canvas snapshot authored in
      * the source asset, then the resulting plane is placed by this Asset
      * Layer.  The opt-in flag keeps titles saved by older versions on their
@@ -536,6 +598,14 @@ struct Layer {
     bool chart_thousands_separator = false;
     int chart_decimal_precision = 0;
     double chart_data_transition_seconds = 0.35;
+    /* 3D pies and donuts: false bevels every slice on its own, true bevels
+     * only the outer silhouette of the whole pie. */
+    bool chart_pie_bevel_whole = false;
+    ChartArrange chart_auto_arrange = ChartArrange::None;
+    ChartAnimationStyle chart_animation_style = ChartAnimationStyle::None;
+    double chart_animation_duration = 1.0; /* seconds */
+    double chart_animation_delay = 0.0;    /* seconds after the layer starts */
+    double chart_animation_stagger = 0.5;  /* 0..1 share of the duration */
     AnimatedProperty chart_animation_progress { "chart_animation_progress", 1.0 };
     AnimatedProperty chart_reveal_progress { "chart_reveal_progress", 1.0 };
     AnimatedProperty chart_value_transition { "chart_value_transition", 1.0 };
@@ -596,7 +666,7 @@ struct Layer {
      * transform, mask and effect contract below.  Its picture and linked
      * audio tracks are evaluated from the same title clock. */
     std::string video_source;
-    /* Development Version 244 serialization audit: keep the user-authored
+    /* Serialization audit: Keep the user-authored
      * reference and resolved absolute reference side-by-side. Neither form is
      * allowed to block project loading when the media is offline. */
     std::string video_source_relative;
@@ -624,7 +694,7 @@ struct Layer {
     bool        video_allow_hardware_fallback = true;
     std::string video_decode_cache_policy = "auto";
 
-    /* Development Version 242: advisory Video proxy/cache identity. These
+    /* Advisory Video proxy/cache identity. These
      * fields are intentionally source-media-only; transform, parenting, masks
      * and non-baked effects must never invalidate them. The runtime still
      * falls back to video_source whenever the proxy is missing, stale, paused,
@@ -640,7 +710,7 @@ struct Layer {
     int         video_proxy_progress_percent = 0;
     bool        video_proxy_generating = false;
 
-    /* Development Version 243: authored video time remap.
+    /* Authored video time remap.
      * video_source_time maps clip-local timeline seconds to source-media
      * seconds. Linear/Bezier/Hold keyframes produce speed ramps, reverse
      * sections and freeze sections without changing transform/effect cache
@@ -671,7 +741,7 @@ struct Layer {
     LayerDimensionMode dimension_mode = LayerDimensionMode::TwoD;
     TransformAxisSpace transform_axis_space = TransformAxisSpace::Local;
     AnimatedProperty position_z { "position_z", 0.0 };
-    /* Development Version 208: a unified XYZ position path. Legacy XY/Z
+    /* A unified XYZ position path. Legacy XY/Z
      * properties remain authoritative until this track is explicitly promoted,
      * preserving old 2D and 3D project output exactly. */
     AnimatedVec3Property position_3d { "position_3d", {0.0, 0.0, 0.0} };
@@ -691,20 +761,17 @@ struct Layer {
     bool double_sided = true;
     bool backface_culling = false;
 
-    /* Development Version 298: physically based planar material controls.
+    /* Physically based planar material controls.
      * Lighting is deliberately opt-in so every existing title preserves its
      * exact pre-298 appearance until Accepts Lights is enabled.  The scalar
      * values are AnimatedProperty instances from the start, avoiding a later
      * migration when material keyframes are exposed in the timeline. */
-    bool material_accepts_lights = false;
+    bool material_accepts_lights = true; /* UI: Shadeless off */
     bool material_casts_shadows = true;
     bool material_accepts_shadows = true;
-    AnimatedProperty material_ambient { "material_ambient", 0.15 };
-    AnimatedProperty material_diffuse { "material_diffuse", 1.0 };
-    AnimatedProperty material_specular { "material_specular", 0.25 };
+    AnimatedProperty material_specular { "material_specular", 0.5 };
     AnimatedProperty material_metallic { "material_metallic", 0.0 };
     AnimatedProperty material_roughness { "material_roughness", 0.5 };
-    AnimatedProperty material_reflection_intensity { "material_reflection_intensity", 0.0 };
     /* Keep the packed value as a compatibility mirror for pre-304 titles and
      * external consumers.  The animated ARGB channels are authoritative. */
     uint32_t material_emissive_color = 0xFFFFFFFF;
@@ -715,6 +782,8 @@ struct Layer {
     AnimatedProperty material_emissive_intensity { "material_emissive_intensity", 0.0 };
     /* Off: the layer's own geometry does not shadow it. Other layers still do. */
     bool material_self_shadow = true;
+    /* Flat mirror of the other 3D layers (planar reflections). */
+    bool material_planar_reflector = false;
     /* Optional image maps, spread over the layer box. Each multiplies its
      * property: Diffuse and Specular by colour, the others by brightness. */
     std::string material_diffuse_map;
@@ -723,9 +792,11 @@ struct Layer {
     std::string material_roughness_map;
     /* Tangent-space normal map, +Y up (OpenGL convention). */
     std::string material_normal_map;
+    std::string material_emissive_map;
+    std::string material_emissive_strength_map;
     double material_normal_strength = 1.0;
 
-    /* Development Version 330: the Development 300-306 alpha-slice
+    /* The Development 300-306 alpha-slice
      * extrusion/bevel experiment is retired from production rendering. Keep
      * these fields only so affected documents can be migrated losslessly to the
      * retained-mesh implementation planned for Development 331+. They are not
@@ -739,7 +810,7 @@ struct Layer {
     int geometry_extrusion_direction = 0;
     bool geometry_bevel_enabled = false;
     AnimatedProperty geometry_bevel_depth { "geometry_bevel_depth", 0.0 };
-    int geometry_bevel_segments = 6;
+    int geometry_bevel_segments = 3;
     int geometry_extrusion_segments = 12;
     bool geometry_bevel_front = true;
     bool geometry_bevel_back = true;
@@ -829,6 +900,20 @@ struct Layer {
     bool        text_opentype_features = false;
     std::string text_language = "English";
     int         text_overflow_mode = 0;  /* 0=wrap, 1=clip, 2=horizontal fit */
+    /* ----- Text on Path (Text, Clock and Ticker layers). The text follows
+     * the Path layer whose id is stored here; empty means not on a path. ----- */
+    std::string text_path_layer_id;
+    TextPathRestoreState text_path_restore;
+    float       text_path_start_offset = 0.0f;  /* percent of path length, -100..100 */
+    float       text_path_first_margin = 0.0f;  /* px skipped at the path start */
+    float       text_path_last_margin = 0.0f;   /* px reserved at the path end */
+    float       text_path_baseline_offset = 0.0f; /* px, positive = away from path */
+    float       text_path_glyph_spacing = 0.0f; /* extra px between glyphs */
+    bool        text_path_reverse = false;
+    bool        text_path_below = false;        /* text on the other side */
+    bool        text_path_loop = false;         /* wrap around a closed path */
+    bool        text_path_force_align = false;  /* stretch text over the whole path */
+    int         text_path_effect = 0;           /* TextPathEffect */
     float       text_fit_min_scale = 0.5f;
     bool        text_box_width_to_text = false;
     bool        text_box_height_to_text = false;

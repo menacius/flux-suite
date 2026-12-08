@@ -716,7 +716,7 @@ public:
         StylePresetLibrary::applyTextPreset(preset, *layer_);
         layer_->rich_text = rich_text_document_from_layer_defaults(*layer_);
 
-        setWindowTitle(QStringLiteral("Edit Text Style"));
+        setWindowTitle(fxm_tr("OBSTitles.EditTextStyle"));
         resize(1360, 880);
         setMinimumSize(1060, 700);
 
@@ -732,11 +732,11 @@ public:
         name_ = new QLineEdit(preset.name, identity_host);
         category_ = new QLineEdit(preset.category, identity_host);
         sample_ = new QLineEdit(default_sample_, identity_host);
-        identity->addWidget(new QLabel(QStringLiteral("Name"), identity_host), 0, 0);
+        identity->addWidget(new QLabel(fxm_tr("OBSTitles.Name"), identity_host), 0, 0);
         identity->addWidget(name_, 0, 1);
-        identity->addWidget(new QLabel(QStringLiteral("Category"), identity_host), 0, 2);
+        identity->addWidget(new QLabel(fxm_tr("OBSTitles.Category"), identity_host), 0, 2);
         identity->addWidget(category_, 0, 3);
-        identity->addWidget(new QLabel(QStringLiteral("Preview text"), identity_host), 1, 0);
+        identity->addWidget(new QLabel(fxm_tr("OBSTitles.PreviewText"), identity_host), 1, 0);
         identity->addWidget(sample_, 1, 1, 1, 3);
         identity->setColumnStretch(1, 1);
         identity->setColumnStretch(3, 1);
@@ -753,7 +753,7 @@ public:
         auto *preview_layout = new QVBoxLayout(preview_host);
         preview_layout->setContentsMargins(0, 0, 0, 0);
         preview_layout->setSpacing(4);
-        auto *preview_label = new QLabel(QStringLiteral("Preview"), preview_host);
+        auto *preview_label = new QLabel(fxm_tr("OBSTitles.Preview"), preview_host);
         preview_ = new TextStylePreview(layer_.get(), preview_host);
         preview_->setMinimumSize(560, 480);
         preview_->setSample(default_sample_);
@@ -790,7 +790,7 @@ public:
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
         connect(buttons, &QDialogButtonBox::accepted, this, [this]() {
             if (name_->text().trimmed().isEmpty()) {
-                QMessageBox::warning(this, QStringLiteral("Edit Text Style"),
+                QMessageBox::warning(this, fxm_tr("OBSTitles.EditTextStyle"),
                                      QStringLiteral("The style name cannot be empty."));
                 return;
             }
@@ -880,6 +880,7 @@ namespace {
 #include "builtin-gradients.inc"
 #include "builtin-object-styles.inc"
 #include "builtin-text-styles.inc"
+#include "fxm-static-regex.h"
 
 constexpr auto kBuiltInIdPrefix = "builtin:";
 
@@ -945,9 +946,24 @@ QImage renderObjectSample(const std::string &style, bool three_d,
     }
 
     /* A fresh title, so the sample looks the same whatever is open: default
-     * camera and default light. */
+     * camera, a key light from the upper left, and a dim neutral environment
+     * so PBR metals have something to reflect. Environment lighting replaces
+     * the default light, so the key light is authored explicitly. */
     Title title;
     title.id = TitleDataStore::make_uuid();
+    if (three_d) {
+        TitleLight key;
+        key.id = "fxm-style-sample-key";
+        key.type = TitleLightType::Parallel;
+        key.position.static_value = {-550.0, -650.0, -1000.0};
+        key.target.static_value = {0.0, 0.0, 0.0};
+        title.lights.push_back(key);
+        title.environment_enabled = true;
+        /* Metals have no diffuse term: their face shows only what they
+         * reflect, so they get a brighter environment than dielectrics. */
+        const double metallic = sample->material_metallic.static_value;
+        title.environment_intensity = 35.0 + 65.0 * std::clamp(metallic, 0.0, 1.0);
+    }
     title.width = title.height = kObjectSampleCanvas;
     title.duration = sample->out_time;
     title.layers = {sample};
@@ -1487,9 +1503,9 @@ QString StylePresetLibrary::gradientDescription(const StylePreset &preset)
     if (preset.kind != StylePresetKind::Gradient)
         return preset.name;
     const int type = normalizedGradientType(preset.payload.value(QStringLiteral("gradientType")).toInt(0));
-    QString type_name = fxm_tr("OBSTitles.LinearGradient");
-    if (type == 1) type_name = fxm_tr("OBSTitles.RadialGradient");
-    else if (type == 2) type_name = fxm_tr("OBSTitles.ConicalGradient");
+    QString type_name = fxm_tr("OBSTitles.Linear");
+    if (type == 1) type_name = fxm_tr("OBSTitles.Radial");
+    else if (type == 2) type_name = fxm_tr("OBSTitles.Conical");
     const int stop_count = 2 + preset.payload.value(QStringLiteral("stops")).toArray().size();
     return QStringLiteral("%1 — %2\n%3 · %4 stops")
         .arg(preset.name, preset.category, type_name)
@@ -1886,7 +1902,7 @@ StylePresetPanel::StylePresetPanel(StylePresetKind kind, QWidget *parent)
         QAction *edit_action = kind_ == StylePresetKind::Gradient || isCodeProvided(*preset)
             ? nullptr : menu.addAction(kind_ == StylePresetKind::Object
                                            ? QStringLiteral("Rename") : QStringLiteral("Edit"));
-        QAction *clone_action = menu.addAction(QStringLiteral("Duplicate"));
+        QAction *clone_action = menu.addAction(fxm_tr("OBSTitles.Duplicate"));
         QAction *remove_action = StylePresetLibrary::isBuiltIn(*preset)
             ? nullptr : menu.addAction(fxm_tr("OBSTitles.DeleteStylePreset"));
         QAction *chosen = menu.exec(list_->viewport()->mapToGlobal(pos));
@@ -2057,7 +2073,7 @@ void StylePresetPanel::addCurrentAsPreset()
     bool ok = false;
     const QString name = QInputDialog::getText(this, dialog_title, fxm_tr("OBSTitles.StylePresetName"), QLineEdit::Normal, QString(), &ok);
     if (!ok || name.trimmed().isEmpty()) return;
-    const QString category = QInputDialog::getText(this, fxm_tr("OBSTitles.StylePresetCategory"), fxm_tr("OBSTitles.StylePresetCategory"), QLineEdit::Normal, QStringLiteral("User"), &ok);
+    const QString category = QInputDialog::getText(this, fxm_tr("OBSTitles.Category"), fxm_tr("OBSTitles.Category"), QLineEdit::Normal, fxm_tr("OBSTitles.User"), &ok);
     if (!ok) return;
     library_.upsert(create_callback_(name.trimmed(), category.trimmed().isEmpty() ? QStringLiteral("User") : category.trimmed()));
     rebuildCategoryFilter();
@@ -2078,12 +2094,12 @@ void StylePresetPanel::editSelectedPreset()
     if (kind_ == StylePresetKind::Object) {
         StylePreset renamed = *preset;
         bool ok = false;
-        const QString name = QInputDialog::getText(this, QStringLiteral("Rename object style"),
+        const QString name = QInputDialog::getText(this, fxm_tr("OBSTitles.RenameObjectStyle"),
             fxm_tr("OBSTitles.StylePresetName"), QLineEdit::Normal, renamed.name, &ok);
         if (!ok || name.trimmed().isEmpty())
             return;
-        const QString category = QInputDialog::getText(this, QStringLiteral("Rename object style"),
-            fxm_tr("OBSTitles.StylePresetCategory"), QLineEdit::Normal, renamed.category, &ok);
+        const QString category = QInputDialog::getText(this, fxm_tr("OBSTitles.RenameObjectStyle"),
+            fxm_tr("OBSTitles.Category"), QLineEdit::Normal, renamed.category, &ok);
         if (!ok)
             return;
         renamed.name = name.trimmed();
@@ -2128,7 +2144,7 @@ void StylePresetPanel::cloneSelectedPreset()
         taken << existing.name;
     /* Cloning a clone numbers it instead of stacking "copy copy". */
     QString stem = preset->name;
-    stem.remove(QRegularExpression(QStringLiteral(" copy( [0-9]+)?$"),
+    stem.remove(FXM_STATIC_REGEX(QStringLiteral(" copy( [0-9]+)?$"),
                                    QRegularExpression::CaseInsensitiveOption));
     const QString base = stem + QStringLiteral(" copy");
     clone.name = base;

@@ -1,0 +1,11 @@
+{
+  "format": "flux-motion-general-transition",
+  "version": 1,
+  "id": "chart.cascade",
+  "name": "Chart Cascade",
+  "type": "chart-stagger",
+  "easing": "linear",
+  "duration": 1.4,
+  "stagger": 0.5,
+  "category": "Transitions/Chart"
+}

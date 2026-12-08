@@ -1,4 +1,5 @@
 #include "system-memory.h"
+#include "fxm-static-regex.h"
 #include "external-data.h"
 #include "editor-theme.h"
 #include "fxm-dock-chrome.h"
@@ -18,6 +19,8 @@
 #include "title-snapshot.h"
 #include "build-info.h"
 #include "mogrt-export-dialog.h"
+#include "image-export-dialog.h"
+#include "kdenlive-export.h"
 #include "template-library-dialog.h"
 #include "style-presets.h"
 #include "transition-editor-dialog.h"
@@ -29,6 +32,7 @@
 #include <QPointer>
 #include <QClipboard>
 #include <QScopedValueRollback>
+#include "text-on-path-binding.h"
 #include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
@@ -99,6 +103,7 @@
 #include "open-color-palette.h"
 
 /* Ordered implementation modules. Keep this list in source order. */
+#include "flux-brand-card.h"
 #include "title-editor/window-session.inc"
 #include "title-editor/ui-construction.inc"
 #include "title-editor/panels-colors.inc"

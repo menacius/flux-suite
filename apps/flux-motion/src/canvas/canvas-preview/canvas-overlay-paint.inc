@@ -61,7 +61,7 @@ void CanvasPreview::draw_shader_compile_overlay(QPainter &p, const QRectF &canva
     const uint32_t current = std::clamp<uint32_t>(
         status.completed_jobs + ((status.active || status.queued) ? 1u : 0u),
         1u, total);
-    const QString headline = QStringLiteral("Compiling Shaders %1 of %2")
+    const QString headline = fxm_tr("OBSTitles.CompilingShadersOf")
         .arg(current)
         .arg(total);
 
@@ -473,10 +473,18 @@ std::shared_ptr<Layer> CanvasPreview::layer_at_view_pos(const QPointF &view_pt) 
     /* Artwork gets first chance while groups are fully expanded.  Otherwise a
      * group's own container rectangle would sit above its children in model
      * order and make the children impossible to select from the canvas. */
+    /* Adjustment and fully transparent layers pick nothing while artwork sits
+     * behind them; they are only chosen from a completely empty point. */
+    auto see_through = [this](const Layer &layer) {
+        return layer.type == LayerType::Adjustment ||
+               layer.opacity.evaluate(std::clamp(playhead_ - layer.in_time, 0.0, std::max(0.0, layer.out_time - layer.in_time))) <= 0.001;
+    };
+    auto scan_artwork = [&](bool see_through_pass) -> std::shared_ptr<Layer> {
     for (auto it = title_->layers.rbegin(); it != title_->layers.rend(); ++it) {
         const auto &layer = *it;
         if (!layer || !layer_is_editor_visible(*layer) ||
             layer_type_is_container(layer->type) || !layer->visible) continue;
+        if (see_through(*layer) != see_through_pass) continue;
         if (playhead_ < layer->in_time || playhead_ > layer->out_time) continue;
         if (layer->type == LayerType::Audio)
             continue;
@@ -505,6 +513,10 @@ std::shared_ptr<Layer> CanvasPreview::layer_at_view_pos(const QPointF &view_pt) 
             continue;
         return title_->find_layer(target->id);
     }
+    return nullptr;
+    };
+    if (auto hit = scan_artwork(false))
+        return hit;
 
     /* Empty space inside an expanded group can still select the group itself,
      * while collapsed groups naturally remain the sole container target. */
@@ -524,7 +536,7 @@ std::shared_ptr<Layer> CanvasPreview::layer_at_view_pos(const QPointF &view_pt) 
             continue;
         return title_->find_layer(target->id);
     }
-    return nullptr;
+    return scan_artwork(true);
 }
 
 void CanvasPreview::update_hover_layer(const QPointF &view_pt)

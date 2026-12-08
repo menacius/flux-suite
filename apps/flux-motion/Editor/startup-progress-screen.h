@@ -2,25 +2,18 @@
 
 #include "startup-progress.h"
 
-#include <QSplashScreen>
-
-class QLabel;
-class QProgressBar;
+#include "flux-brand-card.h"
 
 namespace fxm::editor {
 
-class StartupProgressScreen final : public QSplashScreen {
+class StartupProgressScreen final : public flux::brand::SplashScreen {
 public:
-    explicit StartupProgressScreen(const QPixmap &artwork);
+    explicit StartupProgressScreen(const flux::brand::CardSpec &spec);
 
     void bind(StartupProgress &progress);
 
 private:
     void updateProgress(const StartupProgressState &state);
-
-    QLabel *status_label_ = nullptr;
-    QLabel *percent_label_ = nullptr;
-    QProgressBar *progress_bar_ = nullptr;
 };
 
 } // namespace fxm::editor

@@ -1,4 +1,5 @@
 #include "app/profile-editor-dialog.h"
+#include "flux-locale.h"
 #include "app/metadata-export-dialog.h"
 #include "ui/flux/flux-modern-controls.h"
 #include "ui/preview-controls.h"
@@ -171,11 +172,11 @@ QString shiftedTimecode(const QString &value, qint64 offsetMs, double fps)
 
 QString performanceLabel(const QString &backend)
 {
-    if (backend == QStringLiteral("nvenc")) return QObject::tr("Hardware Encoding (NVIDIA NVENC)");
-    if (backend == QStringLiteral("qsv")) return QObject::tr("Hardware Encoding (Intel Quick Sync)");
-    if (backend == QStringLiteral("amf")) return QObject::tr("Hardware Encoding (AMD AMF)");
-    if (backend == QStringLiteral("vaapi")) return QObject::tr("Hardware Encoding (VAAPI)");
-    return QObject::tr("Software Encoding");
+    if (backend == QStringLiteral("nvenc")) return flux_text("FluxEncoder.HardwareEncodingNVIDIANVENC");
+    if (backend == QStringLiteral("qsv")) return flux_text("FluxEncoder.HardwareEncodingIntelQuickSync");
+    if (backend == QStringLiteral("amf")) return flux_text("FluxEncoder.HardwareEncodingAMDAMF");
+    if (backend == QStringLiteral("vaapi")) return flux_text("FluxEncoder.HardwareEncodingVAAPI");
+    return flux_text("FluxEncoder.SoftwareEncoding");
 }
 
 QWidget *checkListPage(const QStringList &labels, QWidget *parent)
@@ -204,7 +205,7 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
       sourceDurationMs_(sourceDurationMs), sourceName_(sourceName),
       sourceJob_(sourceJob ? *sourceJob : QueueJob{})
 {
-    setWindowTitle(tr("Export Settings"));
+    setWindowTitle(flux_text("FluxEncoder.ExportSettings2"));
     resize(1560, 900);
     setMinimumSize(1120, 700);
     setModal(true);
@@ -244,10 +245,10 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     previewModeTabs->setDocumentMode(true);
 
     sourcePreview_ = new FluxEncoderZoomablePreview(previewModeTabs);
-    sourcePreview_->setText(tr("Source Preview\n%1").arg(sourceName_.isEmpty() ? tr("No source assigned") : QFileInfo(sourceName_).fileName()));
+    sourcePreview_->setText(flux_text("FluxEncoder.SourcePreviewN").arg(sourceName_.isEmpty() ? flux_text("FluxEncoder.NoSourceAssigned") : QFileInfo(sourceName_).fileName()));
     sourcePreview_->setObjectName(QStringLiteral("ExportPreview"));
     outputPreview_ = new FluxEncoderZoomablePreview(previewModeTabs);
-    outputPreview_->setText(tr("Output Preview\nCompressed preview uses the selected export settings"));
+    outputPreview_->setText(flux_text("FluxEncoder.OutputPreviewNCompressedPreviewUsesTheSelected"));
     outputPreview_->setObjectName(QStringLiteral("ExportPreview"));
 
     auto *comparePage = new QWidget(previewModeTabs);
@@ -257,16 +258,16 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     compareLayout->setSpacing(2);
     compareSourcePreview_ = new FluxEncoderZoomablePreview(comparePage);
     compareSourcePreview_->setObjectName(QStringLiteral("ExportPreview"));
-    compareSourcePreview_->setText(tr("Source"));
+    compareSourcePreview_->setText(flux_text("FluxEncoder.Source"));
     compareOutputPreview_ = new FluxEncoderZoomablePreview(comparePage);
     compareOutputPreview_->setObjectName(QStringLiteral("ExportPreview"));
-    compareOutputPreview_->setText(tr("Compressed Output"));
+    compareOutputPreview_->setText(flux_text("FluxEncoder.CompressedOutput"));
     compareLayout->addWidget(compareSourcePreview_, 1);
     compareLayout->addWidget(compareOutputPreview_, 1);
 
-    previewModeTabs->addTab(outputPreview_, tr("Output"));
-    previewModeTabs->addTab(sourcePreview_, tr("Source"));
-    previewModeTabs->addTab(comparePage, tr("Compare"));
+    previewModeTabs->addTab(outputPreview_, flux_text("FluxEncoder.Output"));
+    previewModeTabs->addTab(sourcePreview_, flux_text("FluxEncoder.Source"));
+    previewModeTabs->addTab(comparePage, flux_text("FluxEncoder.Compare"));
     previewModeTabs->setCurrentWidget(outputPreview_);
 
     auto *previewToolbar = new QWidget(previewPane);
@@ -274,16 +275,16 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     auto *previewToolbarLayout = new QHBoxLayout(previewToolbar);
     previewToolbarLayout->setContentsMargins(0, 1, 0, 1);
     previewToolbarLayout->setSpacing(6);
-    auto *scalingLabel = new QLabel(tr("Source Scaling:"), previewToolbar);
+    auto *scalingLabel = new QLabel(flux_text("FluxEncoder.SourceScaling"), previewToolbar);
     auto *sourceScaling = new QComboBox(previewToolbar);
-    sourceScaling->addItems({tr("Scale To Fit"), tr("100%"), tr("50%"), tr("25%")});
+    sourceScaling->addItems({flux_text("FluxEncoder.ScaleToFit"), flux_text("FluxEncoder.100"), flux_text("FluxEncoder.50"), flux_text("FluxEncoder.25")});
     sourceScaling->setMinimumWidth(135);
-    auto *rotationLabel = new QLabel(tr("Source Rotation:"), previewToolbar);
+    auto *rotationLabel = new QLabel(flux_text("FluxEncoder.SourceRotation"), previewToolbar);
     auto *sourceRotation = new QComboBox(previewToolbar);
-    sourceRotation->addItem(tr("None (0°)"), 0);
-    sourceRotation->addItem(tr("90° Clockwise"), 90);
-    sourceRotation->addItem(tr("180°"), 180);
-    sourceRotation->addItem(tr("90° Counter-clockwise"), 270);
+    sourceRotation->addItem(flux_text("FluxEncoder.None0"), 0);
+    sourceRotation->addItem(flux_text("FluxEncoder.lockwise90C"), 90);
+    sourceRotation->addItem(flux_text("FluxEncoder.180"), 180);
+    sourceRotation->addItem(flux_text("FluxEncoder.ounterClockwise90C"), 270);
     sourceRotation->setMinimumWidth(165);
     previewToolbarLayout->addWidget(scalingLabel);
     previewToolbarLayout->addWidget(sourceScaling);
@@ -308,16 +309,16 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
         if (!frame.isNull()) {
             sourcePreview_->setPreviewPixmap(frame);
             compareSourcePreview_->setPreviewPixmap(frame);
-            outputPreview_->setText(tr("Rendering compressed output preview…"));
+            outputPreview_->setText(flux_text("FluxEncoder.RenderingCompressedOutputPreview"));
         }
     }
 
     connect(sourceScaling, &QComboBox::currentIndexChanged, this, [this, sourceScaling](int) {
         const QString value = sourceScaling->currentText();
-        const bool fit = value == tr("Scale To Fit");
+        const bool fit = value == flux_text("FluxEncoder.ScaleToFit");
         int zoom = 100;
-        if (value == tr("50%")) zoom = 50;
-        else if (value == tr("25%")) zoom = 25;
+        if (value == flux_text("FluxEncoder.50")) zoom = 50;
+        else if (value == flux_text("FluxEncoder.25")) zoom = 25;
         sourcePreview_->setFitToView(fit);
         outputPreview_->setFitToView(fit);
         compareSourcePreview_->setFitToView(fit);
@@ -361,15 +362,15 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     currentTimeLabel_->setObjectName(QStringLiteral("ExportCurrentTimecode"));
     auto *markIn = new QToolButton(timelinePanel);
     markIn->setText(QStringLiteral("{") );
-    markIn->setToolTip(tr("Set In point"));
+    markIn->setToolTip(flux_text("FluxEncoder.SetInPoint"));
     auto *markOut = new QToolButton(timelinePanel);
     markOut->setText(QStringLiteral("}"));
-    markOut->setToolTip(tr("Set Out point"));
+    markOut->setToolTip(flux_text("FluxEncoder.SetOutPoint"));
     previewFit_ = new QToolButton(timelinePanel);
-    previewFit_->setText(tr("Fit"));
+    previewFit_->setText(flux_text("FluxEncoder.Fit"));
     previewFit_->setCheckable(true);
     previewFit_->setChecked(true);
-    previewFit_->setToolTip(tr("Fit the frame inside the preview"));
+    previewFit_->setToolTip(flux_text("FluxEncoder.FitTheFrameInsideThePreview"));
     previewZoom_ = new QSlider(Qt::Horizontal, timelinePanel);
     previewZoom_->setRange(10, 400);
     previewZoom_->setValue(100);
@@ -399,12 +400,12 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     timelineLayout->addWidget(timeline_);
 
     auto *rangeRow = new QHBoxLayout();
-    auto *rangeLabel = new QLabel(tr("Source Range:"), timelinePanel);
+    auto *rangeLabel = new QLabel(flux_text("FluxEncoder.SourceRange"), timelinePanel);
     auto *rangeMode = new QComboBox(timelinePanel);
-    rangeMode->addItems({tr("Entire Clip"), tr("Custom")});
+    rangeMode->addItems({flux_text("FluxEncoder.EntireClip"), flux_text("FluxEncoder.Custom2")});
     rangeMode->setCurrentIndex((trimStartMs_ > 0 || (sourceDurationMs_ > 0 && trimEndMs_ < sourceDurationMs_)) ? 1 : 0);
     inOutLabel_ = new QLabel(sourceDurationMs_ > 0
-                                 ? tr("In %1  •  Out %2").arg(formatTimecode(trimStartMs_), formatTimecode(trimEndMs_))
+                                 ? flux_text("FluxEncoder.InOut").arg(formatTimecode(trimStartMs_), formatTimecode(trimEndMs_))
                                  : QStringLiteral("--:--:--:--"), timelinePanel);
     rangeRow->addStretch();
     rangeRow->addWidget(rangeLabel);
@@ -439,7 +440,7 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
         scheduleOutputPreview(current);
     });
     auto updateRange = [this, formatTimecode, rangeMode]() {
-        inOutLabel_->setText(tr("In %1  •  Out %2").arg(formatTimecode(trimStartMs_), formatTimecode(trimEndMs_)));
+        inOutLabel_->setText(flux_text("FluxEncoder.InOut").arg(formatTimecode(trimStartMs_), formatTimecode(trimEndMs_)));
         if (sourceDurationMs_ > 0)
             timeline_->setInOutValues(int(trimStartMs_ * 1000 / sourceDurationMs_), int(trimEndMs_ * 1000 / sourceDurationMs_));
         rangeMode->setCurrentIndex((trimStartMs_ > 0 || (sourceDurationMs_ > 0 && trimEndMs_ < sourceDurationMs_)) ? 1 : 0);
@@ -486,7 +487,7 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     headerLayout->setContentsMargins(11, 9, 11, 8);
     headerLayout->setSpacing(6);
 
-    auto *title = new QLabel(tr("Export Settings"), header);
+    auto *title = new QLabel(flux_text("FluxEncoder.ExportSettings2"), header);
     title->setObjectName(QStringLiteral("ExportInspectorTitle"));
     headerLayout->addWidget(title);
 
@@ -499,30 +500,30 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     for (const auto &format : fluxEncoderFormats())
         container_->addItem(format.label, format.key);
     container_->setCurrentIndex(qMax(0, container_->findData(formatKeyForProfile(profile))));
-    container_->setToolTip(tr("Format selects the codec family and output container. The actual software or hardware encoder is selected automatically by Performance."));
+    container_->setToolTip(flux_text("FluxEncoder.FormatSelectsTheCodecFamilyAndOutput"));
     presetProfile_ = new QComboBox(header);
     presetProfile_->setObjectName(QStringLiteral("ExportPresetSelector"));
     presetProfile_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    presetProfile_->setToolTip(tr("Select a preset compatible with the current Format. Choose Custom to edit the settings manually."));
+    presetProfile_->setToolTip(flux_text("FluxEncoder.SelectAPresetCompatibleWithTheCurrent"));
     name_ = new QLineEdit(profile.name, header);
-    name_->setPlaceholderText(tr("Custom preset name"));
+    name_->setPlaceholderText(flux_text("FluxEncoder.CustomPresetName"));
     name_->setVisible(false);
     description_ = new QLineEdit(profile.description, header);
-    description_->setPlaceholderText(tr("Comments"));
-    auto *outputName = new QLabel(sourceName_.isEmpty() ? tr("Assigned when added to the queue") : QFileInfo(sourceName_).fileName(), header);
+    description_->setPlaceholderText(flux_text("FluxEncoder.Comments"));
+    auto *outputName = new QLabel(sourceName_.isEmpty() ? flux_text("FluxEncoder.AssignedWhenAddedToTheQueue") : QFileInfo(sourceName_).fileName(), header);
     outputName->setObjectName(QStringLiteral("ExportOutputLink"));
     outputName->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    headerForm->addRow(tr("Format:"), container_);
-    headerForm->addRow(tr("Preset:"), presetProfile_);
-    headerForm->addRow(tr("Custom Name:"), name_);
-    headerForm->addRow(tr("Comments:"), description_);
-    headerForm->addRow(tr("Output Name:"), outputName);
+    headerForm->addRow(flux_text("FluxEncoder.Format2"), container_);
+    headerForm->addRow(flux_text("FluxEncoder.Preset2"), presetProfile_);
+    headerForm->addRow(flux_text("FluxEncoder.CustomName"), name_);
+    headerForm->addRow(flux_text("FluxEncoder.Comments2"), description_);
+    headerForm->addRow(flux_text("FluxEncoder.OutputName"), outputName);
     headerLayout->addLayout(headerForm);
 
     auto *exportRow = new QHBoxLayout();
-    exportVideo_ = new FluxSwitch(tr("Export Video"), header);
+    exportVideo_ = new FluxSwitch(flux_text("FluxEncoder.ExportVideo"), header);
     exportVideo_->setChecked(!profile.videoEncoder.isEmpty());
-    exportAudio_ = new FluxSwitch(tr("Export Audio"), header);
+    exportAudio_ = new FluxSwitch(flux_text("FluxEncoder.ExportAudio"), header);
     exportAudio_->setChecked(!profile.audioEncoder.isEmpty());
     exportRow->addWidget(exportVideo_);
     exportRow->addWidget(exportAudio_);
@@ -539,7 +540,7 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
         category_->addItem(category.name, category.uuid);
     category_->setCurrentIndex(std::max(0, category_->findData(profile.categoryUuid)));
     auto *categoryRow = new QFormLayout();
-    categoryRow->addRow(tr("Preset Group:"), category_);
+    categoryRow->addRow(flux_text("FluxEncoder.PresetGroup"), category_);
     headerLayout->addLayout(categoryRow);
     headerScroll->setWidget(header);
     inspectorLayout->addWidget(headerScroll);
@@ -548,12 +549,13 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     auto *tabs = settingsTabs_;
     tabs->setObjectName(QStringLiteral("ExportSettingsTabs"));
     tabs->setDocumentMode(true);
-    tabs->addTab(makeVideoPage(), tr("Video"));
-    tabs->addTab(makeAudioPage(), tr("Audio"));
-    tabs->addTab(makeEffectsPage(), tr("Effects"));
-    tabs->addTab(makeMuxerPage(), tr("Multiplexer"));
-    tabs->addTab(makeCaptionsPage(), tr("Captions"));
-    tabs->addTab(makePublishPage(), tr("Publish"));
+    // Same tab order as Adobe Media Encoder's Export Settings.
+    tabs->addTab(makeEffectsPage(), flux_text("FluxEncoder.Effects"));
+    tabs->addTab(makeVideoPage(), flux_text("FluxEncoder.Video"));
+    tabs->addTab(makeAudioPage(), flux_text("FluxEncoder.Audio"));
+    tabs->addTab(makeMuxerPage(), flux_text("FluxEncoder.Multiplexer"));
+    tabs->addTab(makeCaptionsPage(), flux_text("FluxEncoder.Captions"));
+    tabs->addTab(makePublishPage(), flux_text("FluxEncoder.Publish"));
     inspectorLayout->addWidget(tabs, 1);
 
     rebuildPresetList(container_->currentData().toString(), original_.uuid);
@@ -568,7 +570,7 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
         const bool custom = uuid.isEmpty();
         name_->setVisible(custom);
         if (custom) {
-            if (name_->text().trimmed().isEmpty()) name_->setText(tr("Custom Preset"));
+            if (name_->text().trimmed().isEmpty()) name_->setText(flux_text("FluxEncoder.CustomPreset"));
             return;
         }
         for (const auto &candidate : availableProfiles_) {
@@ -585,11 +587,11 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     footerLayout->setContentsMargins(10, 7, 10, 8);
     footerLayout->setSpacing(5);
     auto *optionsRow = new QHBoxLayout();
-    auto *maxQuality = new QCheckBox(tr("Use Maximum Render Quality"), footer);
-    maxQuality->setToolTip(tr("Uses the highest quality scaling path. This can increase render time."));
-    auto *usePreviews = new QCheckBox(tr("Use Previews"), footer);
+    auto *maxQuality = new QCheckBox(flux_text("FluxEncoder.UseMaximumRenderQuality"), footer);
+    maxQuality->setToolTip(flux_text("FluxEncoder.UsesTheHighestQualityScalingPathThis"));
+    auto *usePreviews = new QCheckBox(flux_text("FluxEncoder.UsePreviews"), footer);
     usePreviews->setEnabled(false);
-    usePreviews->setToolTip(tr("Preview cache export is not available for this source."));
+    usePreviews->setToolTip(flux_text("FluxEncoder.PreviewCacheExportIsNotAvailableFor"));
     optionsRow->addWidget(maxQuality);
     optionsRow->addWidget(usePreviews);
     optionsRow->addStretch();
@@ -601,8 +603,8 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     footerLayout->addWidget(estimateLabel_);
 
     auto *actionRow = new QHBoxLayout();
-    auto *metadataButton = new QPushButton(tr("Metadata…"), footer);
-    metadataButton->setToolTip(tr("Configure source preservation and embedded output metadata."));
+    auto *metadataButton = new QPushButton(flux_text("FluxEncoder.Metadata"), footer);
+    metadataButton->setToolTip(flux_text("FluxEncoder.ConfigureSourcePreservationAndEmbeddedOutputMetadata"));
     connect(metadataButton, &QPushButton::clicked, this, [this] {
         RenderProfile working = original_;
         working.metadataMode = metadataMode_;
@@ -660,7 +662,7 @@ ProfileEditorDialog::ProfileEditorDialog(const QList<ProfileCategory> &categorie
     const QByteArray splitterState = session.value(QStringLiteral("exportSettings/splitter")).toByteArray();
     if (!splitterState.isEmpty() && mainSplitter_) mainSplitter_->restoreState(splitterState);
     if (previewModeTabs_) previewModeTabs_->setCurrentIndex(qBound(0, session.value(QStringLiteral("exportSettings/previewTab"), 0).toInt(), previewModeTabs_->count() - 1));
-    if (settingsTabs_) settingsTabs_->setCurrentIndex(qBound(0, session.value(QStringLiteral("exportSettings/settingsTab"), 0).toInt(), settingsTabs_->count() - 1));
+    if (settingsTabs_) settingsTabs_->setCurrentIndex(qBound(0, session.value(QStringLiteral("exportSettings/settingsTabV2"), 1).toInt(), settingsTabs_->count() - 1));
     if (previewZoom_) previewZoom_->setValue(qBound(previewZoom_->minimum(), session.value(QStringLiteral("exportSettings/zoom"), 100).toInt(), previewZoom_->maximum()));
     if (previewFit_) previewFit_->setChecked(session.value(QStringLiteral("exportSettings/fit"), true).toBool());
     if (session.value(QStringLiteral("exportSettings/maximized"), false).toBool())
@@ -675,7 +677,7 @@ ProfileEditorDialog::~ProfileEditorDialog()
     session.setValue(QStringLiteral("exportSettings/maximized"), isMaximized());
     if (mainSplitter_) session.setValue(QStringLiteral("exportSettings/splitter"), mainSplitter_->saveState());
     if (previewModeTabs_) session.setValue(QStringLiteral("exportSettings/previewTab"), previewModeTabs_->currentIndex());
-    if (settingsTabs_) session.setValue(QStringLiteral("exportSettings/settingsTab"), settingsTabs_->currentIndex());
+    if (settingsTabs_) session.setValue(QStringLiteral("exportSettings/settingsTabV2"), settingsTabs_->currentIndex());
     if (previewZoom_) session.setValue(QStringLiteral("exportSettings/zoom"), previewZoom_->value());
     if (previewFit_) session.setValue(QStringLiteral("exportSettings/fit"), previewFit_->isChecked());
 
@@ -713,18 +715,18 @@ QWidget *ProfileEditorDialog::makeVideoPage()
     auto *form = new QFormLayout(basic);
     encoder_ = new QComboBox(basic);
     encoder_->setVisible(false); // Internal resolved FFmpeg encoder; Format + Performance own this choice.
-    width_ = new QSpinBox(basic); width_->setRange(0, 16384); width_->setSpecialValueText(tr("Match Source")); width_->setValue(original_.width);
-    height_ = new QSpinBox(basic); height_->setRange(0, 16384); height_->setSpecialValueText(tr("Match Source")); height_->setValue(original_.height);
-    fps_ = new QDoubleSpinBox(basic); fps_->setRange(0, 240); fps_->setDecimals(3); fps_->setSpecialValueText(tr("Match Source")); fps_->setValue(original_.frameRate);
+    width_ = new QSpinBox(basic); width_->setRange(0, 16384); width_->setSpecialValueText(flux_text("FluxEncoder.MatchSource")); width_->setValue(original_.width);
+    height_ = new QSpinBox(basic); height_->setRange(0, 16384); height_->setSpecialValueText(flux_text("FluxEncoder.MatchSource")); height_->setValue(original_.height);
+    fps_ = new QDoubleSpinBox(basic); fps_->setRange(0, 240); fps_->setDecimals(3); fps_->setSpecialValueText(flux_text("FluxEncoder.MatchSource")); fps_->setValue(original_.frameRate);
     fieldOrder_ = new QComboBox(basic);
-    fieldOrder_->addItem(tr("Progressive"), QStringLiteral("progressive"));
-    fieldOrder_->addItem(tr("Upper First"), QStringLiteral("upper"));
-    fieldOrder_->addItem(tr("Lower First"), QStringLiteral("lower"));
+    fieldOrder_->addItem(flux_text("FluxEncoder.Progressive"), QStringLiteral("progressive"));
+    fieldOrder_->addItem(flux_text("FluxEncoder.UpperFirst"), QStringLiteral("upper"));
+    fieldOrder_->addItem(flux_text("FluxEncoder.LowerFirst"), QStringLiteral("lower"));
     fieldOrder_->setCurrentIndex(qMax(0, fieldOrder_->findData(original_.fieldOrder)));
     aspect_ = new QComboBox(basic);
-    aspect_->addItem(tr("Square Pixels (1.0)"), QStringLiteral("1:1"));
-    aspect_->addItem(tr("D1/DV PAL (16:15)"), QStringLiteral("16:15"));
-    aspect_->addItem(tr("Anamorphic 2:1"), QStringLiteral("2:1"));
+    aspect_->addItem(flux_text("FluxEncoder.SquarePixels10"), QStringLiteral("1:1"));
+    aspect_->addItem(flux_text("FluxEncoder.D1DVPAL1615"), QStringLiteral("16:15"));
+    aspect_->addItem(flux_text("FluxEncoder.Anamorphic21"), QStringLiteral("2:1"));
     aspect_->setCurrentIndex(qMax(0, aspect_->findData(original_.aspectRatio)));
 
     auto *resolution = new QWidget(basic);
@@ -733,12 +735,12 @@ QWidget *ProfileEditorDialog::makeVideoPage()
     resolutionGrid->setContentsMargins(0, 0, 0, 0);
     resolutionGrid->setHorizontalSpacing(7);
     resolutionGrid->setVerticalSpacing(5);
-    auto *matchSource = new QPushButton(tr("Match Source"), resolution);
+    auto *matchSource = new QPushButton(flux_text("FluxEncoder.MatchSource"), resolution);
     matchSource->setObjectName(QStringLiteral("FluxEncoderMatchSourceButton"));
     widthOverride_ = new QCheckBox(resolution);
     heightOverride_ = new QCheckBox(resolution);
-    widthOverride_->setToolTip(tr("Override source width"));
-    heightOverride_->setToolTip(tr("Override source height"));
+    widthOverride_->setToolTip(flux_text("FluxEncoder.OverrideSourceWidth"));
+    heightOverride_->setToolTip(flux_text("FluxEncoder.OverrideSourceHeight"));
     widthOverride_->setChecked(original_.width > 0);
     heightOverride_->setChecked(original_.height > 0);
     auto *linkDimensions = new QToolButton(resolution);
@@ -746,13 +748,13 @@ QWidget *ProfileEditorDialog::makeVideoPage()
     linkDimensions->setText(QStringLiteral("↔"));
     linkDimensions->setCheckable(true);
     linkDimensions->setChecked(true);
-    linkDimensions->setToolTip(tr("Link width and height proportions"));
+    linkDimensions->setToolTip(flux_text("FluxEncoder.LinkWidthAndHeightProportions"));
     resolutionGrid->addWidget(matchSource, 0, 2, 1, 2, Qt::AlignRight);
-    resolutionGrid->addWidget(new QLabel(tr("Width:"), resolution), 1, 0, Qt::AlignRight);
+    resolutionGrid->addWidget(new QLabel(flux_text("FluxEncoder.Width"), resolution), 1, 0, Qt::AlignRight);
     resolutionGrid->addWidget(width_, 1, 1);
     resolutionGrid->addWidget(linkDimensions, 1, 2, 2, 1, Qt::AlignCenter);
     resolutionGrid->addWidget(widthOverride_, 1, 3, Qt::AlignCenter);
-    resolutionGrid->addWidget(new QLabel(tr("Height:"), resolution), 2, 0, Qt::AlignRight);
+    resolutionGrid->addWidget(new QLabel(flux_text("FluxEncoder.Height"), resolution), 2, 0, Qt::AlignRight);
     resolutionGrid->addWidget(height_, 2, 1);
     resolutionGrid->addWidget(heightOverride_, 2, 3, Qt::AlignCenter);
     resolutionGrid->setColumnStretch(1, 1);
@@ -787,39 +789,39 @@ QWidget *ProfileEditorDialog::makeVideoPage()
         width_->setValue(qMax(1, qRound(value * initialAspect)));
     });
 
-    form->addRow(tr("Frame Rate"), fps_);
-    form->addRow(tr("Field Order"), fieldOrder_);
-    form->addRow(tr("Aspect"), aspect_);
-    layout->addWidget(makeSection(tr("Basic Video Settings"), basic, true));
+    form->addRow(flux_text("FluxEncoder.FrameRate"), fps_);
+    form->addRow(flux_text("FluxEncoder.FieldOrder"), fieldOrder_);
+    form->addRow(flux_text("FluxEncoder.Aspect"), aspect_);
+    layout->addWidget(makeSection(flux_text("FluxEncoder.BasicVideoSettings"), basic, true));
 
     auto *encoding = new QWidget(content);
     auto *encodingForm = new QFormLayout(encoding);
     backend_ = new QComboBox(encoding);
-    backend_->addItem(tr("Software Encoding"), QStringLiteral("software"));
-    backend_->addItem(tr("Hardware Encoding"), QStringLiteral("hardware"));
-    backend_->setToolTip(tr("Flux Encoder automatically chooses the compatible FFmpeg encoder for the selected Format."));
+    backend_->addItem(flux_text("FluxEncoder.SoftwareEncoding"), QStringLiteral("software"));
+    backend_->addItem(flux_text("FluxEncoder.HardwareEncoding"), QStringLiteral("hardware"));
+    backend_->setToolTip(flux_text("FluxEncoder.FluxEncoderAutomaticallyChoosesTheCompatibleFFmpeg"));
     backend_->setCurrentIndex(original_.hardwareBackend == QStringLiteral("software") ? 0 : 1);
     profileLevel_ = new QComboBox(encoding);
-    profileLevel_->addItem(tr("Auto"), QString());
+    profileLevel_->addItem(flux_text("FluxEncoder.Auto"), QString());
     profileLevel_->addItem(QStringLiteral("Baseline"), QStringLiteral("baseline"));
     profileLevel_->addItem(QStringLiteral("Main"), QStringLiteral("main"));
     profileLevel_->addItem(QStringLiteral("High"), QStringLiteral("high"));
     profileLevel_->addItem(QStringLiteral("High 10"), QStringLiteral("high10"));
     profileLevel_->setCurrentIndex(qMax(0, profileLevel_->findData(original_.codecProfile)));
     codecLevel_ = new QComboBox(encoding);
-    codecLevel_->addItem(tr("Auto"), QString());
+    codecLevel_->addItem(flux_text("FluxEncoder.Auto"), QString());
     for (const QString &level : {QStringLiteral("3.1"), QStringLiteral("4.0"), QStringLiteral("4.1"), QStringLiteral("4.2"),
                                  QStringLiteral("5.0"), QStringLiteral("5.1"), QStringLiteral("5.2"), QStringLiteral("6.0"),
                                  QStringLiteral("6.1"), QStringLiteral("6.2")})
         codecLevel_->addItem(level, level);
     codecLevel_->setCurrentIndex(qMax(0, codecLevel_->findData(original_.codecLevel)));
     preset_ = new QComboBox(encoding);
-    fallback_ = new FluxSwitch(tr("Fall back to Software Encoding if hardware is unavailable"), encoding);
+    fallback_ = new FluxSwitch(flux_text("FluxEncoder.FallBackToSoftwareEncodingIfHardware"), encoding);
     fallback_->setChecked(original_.allowSoftwareFallback);
-    encodingForm->addRow(tr("Performance"), backend_);
-    encodingForm->addRow(tr("Profile"), profileLevel_);
-    encodingForm->addRow(tr("Level"), codecLevel_);
-    encodingForm->addRow(tr("Quality / Speed"), preset_);
+    encodingForm->addRow(flux_text("FluxEncoder.Performance"), backend_);
+    encodingForm->addRow(flux_text("FluxEncoder.Profile"), profileLevel_);
+    encodingForm->addRow(flux_text("FluxEncoder.Level"), codecLevel_);
+    encodingForm->addRow(flux_text("FluxEncoder.QualitySpeed"), preset_);
     encodingForm->addRow(QString(), fallback_);
     auto refreshEncodingControls = [this]() {
         const QString key = container_->currentData().toString();
@@ -844,38 +846,38 @@ QWidget *ProfileEditorDialog::makeVideoPage()
         encoder_->clear();
         encoder_->addItem(actualEncoder);
         encoder_->setCurrentText(actualEncoder);
-        backend_->setItemText(0, tr("Software Encoding"));
-        backend_->setItemText(1, hardwareAvailable ? performanceLabel(hardwareBackend) : tr("Hardware Encoding (Unavailable)"));
+        backend_->setItemText(0, flux_text("FluxEncoder.SoftwareEncoding"));
+        backend_->setItemText(1, hardwareAvailable ? performanceLabel(hardwareBackend) : flux_text("FluxEncoder.HardwareEncodingUnavailable"));
 
         preset_->clear();
         if (!spec.video) {
-            preset_->addItem(tr("Not Applicable"), QString());
+            preset_->addItem(flux_text("FluxEncoder.NotApplicable"), QString());
         } else if (actualBackend == QStringLiteral("nvenc")) {
-            preset_->addItem(tr("Maximum Speed"), QStringLiteral("p1"));
-            preset_->addItem(tr("Balanced"), QStringLiteral("p4"));
-            preset_->addItem(tr("Maximum Quality"), QStringLiteral("p7"));
+            preset_->addItem(flux_text("FluxEncoder.MaximumSpeed"), QStringLiteral("p1"));
+            preset_->addItem(flux_text("FluxEncoder.Balanced"), QStringLiteral("p4"));
+            preset_->addItem(flux_text("FluxEncoder.MaximumQuality"), QStringLiteral("p7"));
         } else if (actualBackend == QStringLiteral("amf")) {
-            preset_->addItem(tr("Speed"), QStringLiteral("speed"));
-            preset_->addItem(tr("Balanced"), QStringLiteral("balanced"));
-            preset_->addItem(tr("Quality"), QStringLiteral("quality"));
+            preset_->addItem(flux_text("FluxEncoder.Speed"), QStringLiteral("speed"));
+            preset_->addItem(flux_text("FluxEncoder.Balanced"), QStringLiteral("balanced"));
+            preset_->addItem(flux_text("FluxEncoder.Quality"), QStringLiteral("quality"));
         } else if (actualBackend == QStringLiteral("qsv")) {
-            preset_->addItem(tr("Speed"), QStringLiteral("veryfast"));
-            preset_->addItem(tr("Balanced"), QStringLiteral("medium"));
-            preset_->addItem(tr("Quality"), QStringLiteral("veryslow"));
+            preset_->addItem(flux_text("FluxEncoder.Speed"), QStringLiteral("veryfast"));
+            preset_->addItem(flux_text("FluxEncoder.Balanced"), QStringLiteral("medium"));
+            preset_->addItem(flux_text("FluxEncoder.Quality"), QStringLiteral("veryslow"));
         } else if (actualBackend == QStringLiteral("vaapi")) {
-            preset_->addItem(tr("Automatic"), QString());
+            preset_->addItem(flux_text("FluxEncoder.Automatic"), QString());
         } else if (key == QStringLiteral("h264") || key == QStringLiteral("hevc")) {
-            preset_->addItem(tr("Maximum Speed"), QStringLiteral("ultrafast"));
-            preset_->addItem(tr("Fast"), QStringLiteral("fast"));
-            preset_->addItem(tr("Balanced"), QStringLiteral("medium"));
-            preset_->addItem(tr("High Quality"), QStringLiteral("slow"));
-            preset_->addItem(tr("Maximum Quality"), QStringLiteral("veryslow"));
+            preset_->addItem(flux_text("FluxEncoder.MaximumSpeed"), QStringLiteral("ultrafast"));
+            preset_->addItem(flux_text("FluxEncoder.Fast"), QStringLiteral("fast"));
+            preset_->addItem(flux_text("FluxEncoder.Balanced"), QStringLiteral("medium"));
+            preset_->addItem(flux_text("FluxEncoder.HighQuality"), QStringLiteral("slow"));
+            preset_->addItem(flux_text("FluxEncoder.MaximumQuality"), QStringLiteral("veryslow"));
         } else if (key == QStringLiteral("av1")) {
-            preset_->addItem(tr("Faster"), QStringLiteral("8"));
-            preset_->addItem(tr("Balanced"), QStringLiteral("6"));
-            preset_->addItem(tr("Higher Quality"), QStringLiteral("4"));
+            preset_->addItem(flux_text("FluxEncoder.Faster"), QStringLiteral("8"));
+            preset_->addItem(flux_text("FluxEncoder.Balanced"), QStringLiteral("6"));
+            preset_->addItem(flux_text("FluxEncoder.HigherQuality"), QStringLiteral("4"));
         } else {
-            preset_->addItem(tr("Automatic"), QString());
+            preset_->addItem(flux_text("FluxEncoder.Automatic"), QString());
         }
         int presetIndex = preset_->findData(original_.encoderPreset);
         if (presetIndex < 0) presetIndex = qMin(2, preset_->count() - 1);
@@ -901,12 +903,12 @@ QWidget *ProfileEditorDialog::makeVideoPage()
     connect(backend_, &QComboBox::currentIndexChanged, this, [refreshEncodingControls](int) { refreshEncodingControls(); });
     refreshEncodingControls();
 
-    layout->addWidget(makeSection(tr("Encoding Settings"), encoding, true));
+    layout->addWidget(makeSection(flux_text("FluxEncoder.EncodingSettings"), encoding, true));
 
     auto *bitrate = new QWidget(content);
     auto *bitrateForm = new QFormLayout(bitrate);
     rateControl_ = new QComboBox(bitrate);
-    rateControl_->addItems({tr("Constant Quality"), tr("CBR"), tr("VBR, 1 pass"), tr("VBR, 2 pass")});
+    rateControl_->addItems({flux_text("FluxEncoder.ConstantQuality"), flux_text("FluxEncoder.CBR"), flux_text("FluxEncoder.VBR1Pass"), flux_text("FluxEncoder.VBR2Pass")});
     rateControl_->setCurrentIndex(original_.videoBitrateKbps > 0 ? 2 : 0);
     bitrateUnit_ = new QComboBox(bitrate);
     bitrateUnit_->addItem(QStringLiteral("Mbps"), 1000.0);
@@ -948,24 +950,24 @@ QWidget *ProfileEditorDialog::makeVideoPage()
     });
     bitrateUnit_->setProperty("previousScale", 1000.0);
 
-    quality_ = new QSpinBox(bitrate); quality_->setRange(-1, 63); quality_->setSpecialValueText(tr("Automatic")); quality_->setValue(original_.quality);
-    bitrateForm->addRow(tr("Bitrate Encoding"), rateControl_);
-    bitrateForm->addRow(tr("Bitrate Units"), bitrateUnit_);
-    bitrateForm->addRow(tr("Target Bitrate"), videoBitrate_);
-    bitrateForm->addRow(tr("Maximum Bitrate"), maxBitrate_);
-    bitrateForm->addRow(tr("Quality / CRF / CQ"), quality_);
-    layout->addWidget(makeSection(tr("Bitrate Settings"), bitrate, true));
+    quality_ = new QSpinBox(bitrate); quality_->setRange(-1, 63); quality_->setSpecialValueText(flux_text("FluxEncoder.Automatic")); quality_->setValue(original_.quality);
+    bitrateForm->addRow(flux_text("FluxEncoder.BitrateEncoding"), rateControl_);
+    bitrateForm->addRow(flux_text("FluxEncoder.BitrateUnits"), bitrateUnit_);
+    bitrateForm->addRow(flux_text("FluxEncoder.TargetBitrate"), videoBitrate_);
+    bitrateForm->addRow(flux_text("FluxEncoder.MaximumBitrate"), maxBitrate_);
+    bitrateForm->addRow(flux_text("FluxEncoder.QualityCRFCQ"), quality_);
+    layout->addWidget(makeSection(flux_text("FluxEncoder.BitrateSettings"), bitrate, true));
 
     auto *advanced = new QWidget(content);
     auto *advancedLayout = new QVBoxLayout(advanced);
     advancedLayout->setContentsMargins(0, 0, 0, 0);
     extraArgs_ = new QPlainTextEdit(advanced);
     extraArgs_->setMaximumHeight(110);
-    extraArgs_->setPlaceholderText(tr("Additional FFmpeg video arguments, one argument per line"));
+    extraArgs_->setPlaceholderText(flux_text("FluxEncoder.AdditionalFFmpegVideoArgumentsOneArgumentPer"));
     extraArgs_->setPlainText(original_.videoArguments.join('\n'));
-    advancedLayout->addWidget(smallLabel(tr("Advanced arguments override normal encoder behavior. Invalid combinations are validated before queue execution."), advanced));
+    advancedLayout->addWidget(smallLabel(flux_text("FluxEncoder.AdvancedArgumentsOverrideNormalEncoderBehaviorInvalid"), advanced));
     advancedLayout->addWidget(extraArgs_);
-    layout->addWidget(makeSection(tr("Advanced Settings"), advanced, false));
+    layout->addWidget(makeSection(flux_text("FluxEncoder.AdvancedSettings"), advanced, false));
     layout->addStretch();
     page->setWidget(content);
     return page;
@@ -982,35 +984,35 @@ QWidget *ProfileEditorDialog::makeAudioPage()
     audioEncoder_->addItems({QStringLiteral("aac"), QStringLiteral("libopus"), QStringLiteral("pcm_s16le"), QStringLiteral("pcm_s24le"), QStringLiteral("ac3")});
     audioEncoder_->setCurrentText(original_.audioEncoder);
     sampleRate_ = new QComboBox(basic);
-    sampleRate_->addItem(tr("Automatic"), 0);
+    sampleRate_->addItem(flux_text("FluxEncoder.Automatic"), 0);
     sampleRate_->addItem(QStringLiteral("44100 Hz"), 44100);
     sampleRate_->addItem(QStringLiteral("48000 Hz"), 48000);
     sampleRate_->addItem(QStringLiteral("96000 Hz"), 96000);
     sampleRate_->setCurrentIndex(qMax(0, sampleRate_->findData(original_.sampleRate)));
     channels_ = new QComboBox(basic);
-    channels_->addItem(tr("Automatic"), 0);
-    channels_->addItem(tr("Mono"), 1);
-    channels_->addItem(tr("Stereo"), 2);
+    channels_->addItem(flux_text("FluxEncoder.Automatic"), 0);
+    channels_->addItem(flux_text("FluxEncoder.Mono"), 1);
+    channels_->addItem(flux_text("FluxEncoder.Stereo"), 2);
     channels_->addItem(QStringLiteral("5.1"), 6);
     channels_->addItem(QStringLiteral("7.1"), 8);
     channels_->setCurrentIndex(qMax(0, channels_->findData(original_.audioChannels)));
-    audioBitrate_ = new QSpinBox(basic); audioBitrate_->setRange(0, 1536); audioBitrate_->setSuffix(tr(" kbps")); audioBitrate_->setValue(original_.audioBitrateKbps);
-    form->addRow(tr("Audio Codec"), audioEncoder_);
-    form->addRow(tr("Sample Rate"), sampleRate_);
-    form->addRow(tr("Channels"), channels_);
-    form->addRow(tr("Bitrate"), audioBitrate_);
-    layout->addWidget(makeSection(tr("Basic Audio Settings"), basic, true));
+    audioBitrate_ = new QSpinBox(basic); audioBitrate_->setRange(0, 1536); audioBitrate_->setSuffix(flux_text("FluxEncoder.Kbps")); audioBitrate_->setValue(original_.audioBitrateKbps);
+    form->addRow(flux_text("FluxEncoder.AudioCodec"), audioEncoder_);
+    form->addRow(flux_text("FluxEncoder.SampleRate"), sampleRate_);
+    form->addRow(flux_text("FluxEncoder.Channels"), channels_);
+    form->addRow(flux_text("FluxEncoder.Bitrate"), audioBitrate_);
+    layout->addWidget(makeSection(flux_text("FluxEncoder.BasicAudioSettings"), basic, true));
     auto *loudness = new QWidget(page);
     auto *loudnessLayout = new QVBoxLayout(loudness);
-    normalizeLoudness_ = new QCheckBox(tr("Normalize loudness to -16 LUFS"), loudness);
+    normalizeLoudness_ = new QCheckBox(flux_text("FluxEncoder.NormalizeLoudnessTo16LUFS"), loudness);
     normalizeLoudness_->setChecked(original_.normalizeLoudness);
-    truePeakLimit_ = new QCheckBox(tr("Limit true peak to -1.5 dBTP"), loudness);
+    truePeakLimit_ = new QCheckBox(flux_text("FluxEncoder.LimitTruePeakTo15DBTP"), loudness);
     truePeakLimit_->setChecked(original_.truePeakLimit);
     truePeakLimit_->setEnabled(normalizeLoudness_->isChecked());
     connect(normalizeLoudness_, &QCheckBox::toggled, truePeakLimit_, &QWidget::setEnabled);
     loudnessLayout->addWidget(normalizeLoudness_);
     loudnessLayout->addWidget(truePeakLimit_);
-    layout->addWidget(makeSection(tr("Loudness Normalization"), loudness, false));
+    layout->addWidget(makeSection(flux_text("FluxEncoder.LoudnessNormalization"), loudness, false));
     layout->addStretch();
     return page;
 }
@@ -1024,19 +1026,19 @@ QWidget *ProfileEditorDialog::makeEffectsPage()
 
     auto *imageProcessing = new QWidget(page);
     auto *imageLayout = new QVBoxLayout(imageProcessing);
-    videoLimiter_ = new QCheckBox(tr("Video limiter (clamp output levels)"), imageProcessing);
+    videoLimiter_ = new QCheckBox(flux_text("FluxEncoder.VideoLimiterClampOutputLevels"), imageProcessing);
     videoLimiter_->setChecked(original_.videoLimiter);
     imageLayout->addWidget(videoLimiter_);
-    layout->addWidget(makeSection(tr("Image Processing"), imageProcessing, true));
+    layout->addWidget(makeSection(flux_text("FluxEncoder.ImageProcessing"), imageProcessing, true));
 
     auto *timecode = new QWidget(page);
     auto *timecodeLayout = new QVBoxLayout(timecode);
     timecodeLayout->setContentsMargins(0, 0, 0, 0);
     timecodeLayout->setSpacing(8);
 
-    burnTimecode_ = new QCheckBox(tr("Timecode Overlay"), timecode);
+    burnTimecode_ = new QCheckBox(flux_text("FluxEncoder.TimecodeOverlay"), timecode);
     burnTimecode_->setChecked(original_.burnTimecode);
-    burnTimecode_->setToolTip(tr("Permanently burns a timecode display into the exported video."));
+    burnTimecode_->setToolTip(flux_text("FluxEncoder.PermanentlyBurnsATimecodeDisplayIntoThe"));
     timecodeLayout->addWidget(burnTimecode_);
 
     auto *formHost = new QWidget(timecode);
@@ -1044,30 +1046,30 @@ QWidget *ProfileEditorDialog::makeEffectsPage()
     form->setContentsMargins(22, 0, 0, 0);
 
     auto *source = new QComboBox(formHost);
-    source->addItem(tr("Generate Timecode"), QStringLiteral("generated"));
+    source->addItem(flux_text("FluxEncoder.GenerateTimecode"), QStringLiteral("generated"));
     source->setEnabled(false);
-    source->setToolTip(tr("The current implementation generates a deterministic timecode from the selected starting value."));
+    source->setToolTip(flux_text("FluxEncoder.TheCurrentImplementationGeneratesADeterministicTimecode"));
 
     timecodeStart_ = new QLineEdit(original_.timecodeStart, formHost);
     timecodeStart_->setInputMask(QStringLiteral("00:00:00:00;_"));
     timecodeStart_->setPlaceholderText(QStringLiteral("00:00:00:00"));
-    timecodeStart_->setToolTip(tr("Starting timecode in HH:MM:SS:FF format."));
+    timecodeStart_->setToolTip(flux_text("FluxEncoder.StartingTimecodeInHHMMSSFF"));
 
     timecodePosition_ = new QComboBox(formHost);
-    timecodePosition_->addItem(tr("Top Left"), QStringLiteral("top-left"));
-    timecodePosition_->addItem(tr("Top Center"), QStringLiteral("top-center"));
-    timecodePosition_->addItem(tr("Top Right"), QStringLiteral("top-right"));
-    timecodePosition_->addItem(tr("Center Left"), QStringLiteral("middle-left"));
-    timecodePosition_->addItem(tr("Center"), QStringLiteral("center"));
-    timecodePosition_->addItem(tr("Center Right"), QStringLiteral("middle-right"));
-    timecodePosition_->addItem(tr("Bottom Left"), QStringLiteral("bottom-left"));
-    timecodePosition_->addItem(tr("Bottom Center"), QStringLiteral("bottom-center"));
-    timecodePosition_->addItem(tr("Bottom Right"), QStringLiteral("bottom-right"));
+    timecodePosition_->addItem(flux_text("FluxEncoder.TopLeft"), QStringLiteral("top-left"));
+    timecodePosition_->addItem(flux_text("FluxEncoder.TopCenter"), QStringLiteral("top-center"));
+    timecodePosition_->addItem(flux_text("FluxEncoder.TopRight"), QStringLiteral("top-right"));
+    timecodePosition_->addItem(flux_text("FluxEncoder.CenterLeft"), QStringLiteral("middle-left"));
+    timecodePosition_->addItem(flux_text("FluxEncoder.Center"), QStringLiteral("center"));
+    timecodePosition_->addItem(flux_text("FluxEncoder.CenterRight"), QStringLiteral("middle-right"));
+    timecodePosition_->addItem(flux_text("FluxEncoder.BottomLeft"), QStringLiteral("bottom-left"));
+    timecodePosition_->addItem(flux_text("FluxEncoder.BottomCenter"), QStringLiteral("bottom-center"));
+    timecodePosition_->addItem(flux_text("FluxEncoder.BottomRight"), QStringLiteral("bottom-right"));
     timecodePosition_->setCurrentIndex(qMax(0, timecodePosition_->findData(original_.timecodePosition)));
 
     timecodeFontSize_ = new QSpinBox(formHost);
     timecodeFontSize_->setRange(12, 240);
-    timecodeFontSize_->setSuffix(tr(" px"));
+    timecodeFontSize_->setSuffix(flux_text("FluxEncoder.Px"));
     timecodeFontSize_->setValue(qBound(12, original_.timecodeFontSize, 240));
 
     timecodeOpacity_ = new QSpinBox(formHost);
@@ -1080,14 +1082,14 @@ QWidget *ProfileEditorDialog::makeEffectsPage()
     timecodeBackgroundOpacity_->setSuffix(QStringLiteral("%"));
     timecodeBackgroundOpacity_->setValue(qBound(0, original_.timecodeBackgroundOpacityPercent, 100));
 
-    form->addRow(tr("Timecode Source"), source);
-    form->addRow(tr("Starting Timecode"), timecodeStart_);
-    form->addRow(tr("Position"), timecodePosition_);
-    form->addRow(tr("Size"), timecodeFontSize_);
-    form->addRow(tr("Opacity"), timecodeOpacity_);
-    form->addRow(tr("Background Opacity"), timecodeBackgroundOpacity_);
+    form->addRow(flux_text("FluxEncoder.TimecodeSource"), source);
+    form->addRow(flux_text("FluxEncoder.StartingTimecode"), timecodeStart_);
+    form->addRow(flux_text("FluxEncoder.Position"), timecodePosition_);
+    form->addRow(flux_text("FluxEncoder.Size"), timecodeFontSize_);
+    form->addRow(flux_text("FluxEncoder.Opacity"), timecodeOpacity_);
+    form->addRow(flux_text("FluxEncoder.BackgroundOpacity"), timecodeBackgroundOpacity_);
     timecodeLayout->addWidget(formHost);
-    timecodeLayout->addWidget(smallLabel(tr("The Timecode Overlay is hard coded into every exported frame and is visible in Output Preview."), timecode));
+    timecodeLayout->addWidget(smallLabel(flux_text("FluxEncoder.TheTimecodeOverlayIsHardCodedInto"), timecode));
 
     auto updateTimecodeState = [this, formHost] {
         const bool enabled = burnTimecode_ && burnTimecode_->isChecked() && exportVideo_->isChecked();
@@ -1097,8 +1099,8 @@ QWidget *ProfileEditorDialog::makeEffectsPage()
     connect(exportVideo_, &QCheckBox::toggled, this, updateTimecodeState);
     updateTimecodeState();
 
-    layout->addWidget(makeSection(tr("Timecode Overlay"), timecode, true));
-    layout->addWidget(smallLabel(tr("Effects are applied in the displayed order before compression."), page));
+    layout->addWidget(makeSection(flux_text("FluxEncoder.TimecodeOverlay"), timecode, true));
+    layout->addWidget(smallLabel(flux_text("FluxEncoder.EffectsAreAppliedInTheDisplayedOrder"), page));
     layout->addStretch();
     return page;
 }
@@ -1107,9 +1109,9 @@ QWidget *ProfileEditorDialog::makeMuxerPage()
 {
     auto *page = new QWidget(this);
     auto *layout = new QVBoxLayout(page);
-    writeMetadata_ = new QCheckBox(tr("Write source metadata"), page);
-    fastStart_ = new QCheckBox(tr("Fast Start / Web Optimized"), page);
-    preserveTimecode_ = new QCheckBox(tr("Preserve source timecode"), page);
+    writeMetadata_ = new QCheckBox(flux_text("FluxEncoder.WriteSourceMetadata"), page);
+    fastStart_ = new QCheckBox(flux_text("FluxEncoder.FastStartWebOptimized"), page);
+    preserveTimecode_ = new QCheckBox(flux_text("FluxEncoder.PreserveSourceTimecode"), page);
     writeMetadata_->setChecked(original_.writeMetadata);
     fastStart_->setChecked(original_.fastStart);
     preserveTimecode_->setChecked(original_.preserveTimecode);
@@ -1122,10 +1124,10 @@ QWidget *ProfileEditorDialog::makeCaptionsPage()
 {
     auto *page = new QWidget(this);
     auto *layout = new QVBoxLayout(page);
-    burnCaptions_ = new QCheckBox(tr("Burn the first subtitle stream into video"), page);
+    burnCaptions_ = new QCheckBox(flux_text("FluxEncoder.BurnTheFirstSubtitleStreamIntoVideo"), page);
     burnCaptions_->setChecked(original_.burnCaptions);
     layout->addWidget(burnCaptions_);
-    layout->addWidget(smallLabel(tr("Uses FFmpeg's subtitles filter. The selected FFmpeg build must include libass."), page));
+    layout->addWidget(smallLabel(flux_text("FluxEncoder.UsesFFmpegSSubtitlesFilterTheSelected"), page));
     layout->addStretch();
     return page;
 }
@@ -1134,11 +1136,11 @@ QWidget *ProfileEditorDialog::makePublishPage()
 {
     auto *page = new QWidget(this);
     auto *layout = new QVBoxLayout(page);
-    auto *notice = smallLabel(tr("Publishing destinations are not configured. Add a destination provider before upload options become available."), page);
+    auto *notice = smallLabel(flux_text("FluxEncoder.PublishingDestinationsAreNotConfiguredAddA"), page);
     layout->addWidget(notice);
-    auto *upload = new QCheckBox(tr("Upload after export"), page); upload->setEnabled(false);
-    auto *remove = new QCheckBox(tr("Delete local file after upload"), page); remove->setEnabled(false);
-    auto *notify = new QCheckBox(tr("Notify when publishing completes"), page); notify->setEnabled(false);
+    auto *upload = new QCheckBox(flux_text("FluxEncoder.UploadAfterExport"), page); upload->setEnabled(false);
+    auto *remove = new QCheckBox(flux_text("FluxEncoder.DeleteLocalFileAfterUpload"), page); remove->setEnabled(false);
+    auto *notify = new QCheckBox(flux_text("FluxEncoder.NotifyWhenPublishingCompletes"), page); notify->setEnabled(false);
     layout->addWidget(upload); layout->addWidget(remove); layout->addWidget(notify); layout->addStretch();
     return page;
 }
@@ -1150,7 +1152,7 @@ void ProfileEditorDialog::rebuildPresetList(const QString &formatKey, const QStr
     const QSignalBlocker blocker(presetProfile_);
     const QString previousUuid = preferredUuid.isEmpty() ? presetProfile_->currentData().toString() : preferredUuid;
     presetProfile_->clear();
-    presetProfile_->addItem(tr("Custom"), QString());
+    presetProfile_->addItem(flux_text("FluxEncoder.Custom2"), QString());
     presetProfile_->insertSeparator(1);
 
     int selected = 0;
@@ -1280,20 +1282,20 @@ void ProfileEditorDialog::matchSource()
 QString ProfileEditorDialog::estimateText() const
 {
     if (sourceDurationMs_ <= 0)
-        return tr("Estimated File Size: Assign media with a known duration to calculate it before rendering.");
+        return flux_text("FluxEncoder.EstimatedFileSizeAssignMediaWithA");
     const qint64 effectiveDurationMs = trimEndMs_ > trimStartMs_ ? trimEndMs_ - trimStartMs_ : sourceDurationMs_;
     const double seconds = effectiveDurationMs / 1000.0;
     const double audioKbps = exportAudio_ && exportAudio_->isChecked() && audioBitrate_
                                  ? audioBitrate_->value() : 0.0;
     const double overhead = 1.018;
     if (exportVideo_ && !exportVideo_->isChecked())
-        return tr("Estimated File Size: %1").arg(formatBytes((audioKbps * 1000.0 / 8.0) * seconds * overhead));
+        return flux_text("FluxEncoder.EstimatedFileSize").arg(formatBytes((audioKbps * 1000.0 / 8.0) * seconds * overhead));
 
     if (rateControl_ && rateControl_->currentIndex() != 0) {
         const double unitScale = bitrateUnit_ ? bitrateUnit_->currentData().toDouble() : 1000.0;
         const double videoKbps = (videoBitrate_ ? videoBitrate_->value() : 0.0) * unitScale;
         const double bytes = ((videoKbps + audioKbps) * 1000.0 / 8.0) * seconds * overhead;
-        return tr("Estimated File Size: %1 (bitrate-based)").arg(formatBytes(bytes));
+        return flux_text("FluxEncoder.EstimatedFileSizeBitrateBased").arg(formatBytes(bytes));
     }
 
     const int width = width_ && width_->value() > 0 ? width_->value() : 1920;
@@ -1305,7 +1307,7 @@ QString ProfileEditorDialog::estimateText() const
     const double centerVideoKbps = std::clamp((pixelsPerSecond / 1000.0) * 0.075 * qualityFactor, 450.0, 180000.0);
     const double low = ((centerVideoKbps * 0.62 + audioKbps) * 1000.0 / 8.0) * seconds * overhead;
     const double high = ((centerVideoKbps * 1.55 + audioKbps) * 1000.0 / 8.0) * seconds * overhead;
-    return tr("Estimated File Size: %1–%2 (quality-based estimate)").arg(formatBytes(low), formatBytes(high));
+    return flux_text("FluxEncoder.EstimatedFileSizeQualityBasedEstimate").arg(formatBytes(low), formatBytes(high));
 }
 
 void ProfileEditorDialog::updateEstimate()
@@ -1315,14 +1317,14 @@ void ProfileEditorDialog::updateEstimate()
         return;
     estimateLabel_->setText(estimateText());
     const QString resolution = width_->value() == 0 || height_->value() == 0
-                                   ? tr("Match Source")
+                                   ? flux_text("FluxEncoder.MatchSource")
                                    : QStringLiteral("%1 × %2").arg(width_->value()).arg(height_->value());
-    const QString fps = fps_->value() == 0.0 ? tr("Match Source") : QString::number(fps_->value(), 'f', 3);
-    summaryLabel_->setText(tr("Output Summary\n%1 • %2 • %3 fps\nVideo: %4 • %5\nAudio: %6 @ %7 kbps")
+    const QString fps = fps_->value() == 0.0 ? flux_text("FluxEncoder.MatchSource") : QString::number(fps_->value(), 'f', 3);
+    summaryLabel_->setText(flux_text("FluxEncoder.OutputSummaryNFpsNVideoNAudioKbps")
                                .arg(container_->currentText(), resolution, fps,
-                                    exportVideo_->isChecked() ? container_->currentText() : tr("Disabled"),
-                                    exportVideo_->isChecked() ? backend_->currentText() : tr("Not Applicable"),
-                                    exportAudio_->isChecked() ? audioEncoder_->currentText() : tr("Disabled"))
+                                    exportVideo_->isChecked() ? container_->currentText() : flux_text("FluxEncoder.Disabled"),
+                                    exportVideo_->isChecked() ? backend_->currentText() : flux_text("FluxEncoder.NotApplicable"),
+                                    exportAudio_->isChecked() ? audioEncoder_->currentText() : flux_text("FluxEncoder.Disabled"))
                                .arg(exportAudio_->isChecked() ? audioBitrate_->value() : 0));
     if (timeline_ && sourceDurationMs_ > 0) {
         const qint64 current = qRound64(sourceDurationMs_ * (timeline_->value() / 1000.0));
@@ -1394,7 +1396,7 @@ QPixmap ProfileEditorDialog::renderSourceFrame(qint64 positionMs) const
 void ProfileEditorDialog::failOutputPreview(const QString &message)
 {
     if (outputPreview_)
-        outputPreview_->clearPreview(tr("Compressed output preview unavailable\n%1").arg(message));
+        outputPreview_->clearPreview(flux_text("FluxEncoder.CompressedOutputPreviewUnavailableN").arg(message));
 }
 
 void ProfileEditorDialog::startOutputPreview()
@@ -1415,13 +1417,13 @@ void ProfileEditorDialog::startOutputPreview()
     delete outputPreviewTempDir_;
     outputPreviewTempDir_ = new QTemporaryDir();
     if (!outputPreviewTempDir_->isValid()) {
-        failOutputPreview(tr("Temporary folder could not be created."));
+        failOutputPreview(flux_text("FluxEncoder.TemporaryFolderCouldNotBeCreated"));
         return;
     }
 
     RenderProfile previewProfile = profile();
     if (previewProfile.videoEncoder.isEmpty()) {
-        failOutputPreview(tr("Video export is disabled."));
+        failOutputPreview(flux_text("FluxEncoder.VideoExportIsDisabled"));
         return;
     }
 
@@ -1470,7 +1472,7 @@ void ProfileEditorDialog::startOutputPreview()
         if (!jobFile.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
             jobFile.write(QJsonDocument(previewJob.toJson()).toJson(
                               QJsonDocument::Compact)) < 0) {
-            failOutputPreview(tr("The preview job could not be created."));
+            failOutputPreview(flux_text("FluxEncoder.ThePreviewJobCouldNotBeCreated"));
             return;
         }
         jobFile.close();
@@ -1482,7 +1484,7 @@ void ProfileEditorDialog::startOutputPreview()
             QStringLiteral("flux-encoder-worker"));
 #endif
         if (!QFileInfo::exists(previewProgram)) {
-            failOutputPreview(tr("The Flux Encoder worker is not installed."));
+            failOutputPreview(flux_text("FluxEncoder.TheFluxEncoderWorkerIsNotInstalled"));
             return;
         }
         arguments = {QStringLiteral("--job"), jobPath};
@@ -1492,7 +1494,7 @@ void ProfileEditorDialog::startOutputPreview()
             previewJob, outputPreviewFile_, &effectiveEncoder);
     }
 
-    outputPreview_->clearPreview(tr("Rendering compressed output preview…\n%1").arg(effectiveEncoder));
+    outputPreview_->clearPreview(flux_text("FluxEncoder.RenderingCompressedOutputPreviewN").arg(effectiveEncoder));
     outputPreviewEncode_ = new QProcess(this);
     outputPreviewEncode_->setProgram(previewProgram);
     outputPreviewEncode_->setArguments(arguments);
@@ -1503,7 +1505,7 @@ void ProfileEditorDialog::startOutputPreview()
         const QString diagnostics = process ? QString::fromUtf8(process->readAllStandardError()).trimmed() : QString();
         if (process) process->deleteLater();
         if (status != QProcess::NormalExit || exitCode != 0 || !QFileInfo::exists(outputPreviewFile_)) {
-            failOutputPreview(diagnostics.isEmpty() ? tr("The selected encoder could not render the preview.")
+            failOutputPreview(diagnostics.isEmpty() ? flux_text("FluxEncoder.TheSelectedEncoderCouldNotRenderThe")
                                                     : diagnostics.left(240));
             return;
         }
@@ -1515,7 +1517,7 @@ void ProfileEditorDialog::startOutputPreview()
 void ProfileEditorDialog::startOutputPreviewDecode()
 {
     if (outputPreviewFile_.isEmpty() || !QFileInfo::exists(outputPreviewFile_)) {
-        failOutputPreview(tr("The encoded preview segment was not created."));
+        failOutputPreview(flux_text("FluxEncoder.TheEncodedPreviewSegmentWasNotCreated"));
         return;
     }
     const qint64 relativeMs = qMax<qint64>(0, pendingOutputPreviewMs_ - outputPreviewSegmentStartMs_);
@@ -1538,9 +1540,9 @@ void ProfileEditorDialog::startOutputPreviewDecode()
         if (status == QProcess::NormalExit && exitCode == 0 && !frame.isNull()) {
             outputPreview_->setPreviewPixmap(frame);
             if (compareOutputPreview_) compareOutputPreview_->setPreviewPixmap(frame);
-            outputPreview_->setToolTip(tr("Decoded from a short segment encoded with the current output codec and compression settings."));
+            outputPreview_->setToolTip(flux_text("FluxEncoder.DecodedFromAShortSegmentEncodedWith"));
         } else {
-            failOutputPreview(diagnostics.isEmpty() ? tr("The encoded preview frame could not be decoded.")
+            failOutputPreview(diagnostics.isEmpty() ? flux_text("FluxEncoder.TheEncodedPreviewFrameCouldNotBe")
                                                     : diagnostics.left(240));
         }
     });
@@ -1554,7 +1556,7 @@ RenderProfile ProfileEditorDialog::profile() const
     profile.builtIn = false;
     const bool customPreset = !presetProfile_ || presetProfile_->currentData().toString().isEmpty();
     profile.name = customPreset ? name_->text().trimmed() : presetProfile_->currentText();
-    if (profile.name.isEmpty()) profile.name = tr("Custom Preset");
+    if (profile.name.isEmpty()) profile.name = flux_text("FluxEncoder.CustomPreset");
     profile.description = description_->text().trimmed();
     profile.categoryUuid = category_->currentData().toString();
     const QString formatKey = container_->currentData().toString();

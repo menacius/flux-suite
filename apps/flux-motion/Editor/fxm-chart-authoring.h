@@ -1,6 +1,7 @@
 #pragma once
 
 #include "layer-model.h"
+#include "title-localization.h"
 
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -16,6 +17,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "fxm-theme-style.h"
 
 /* The quick ways of authoring a native chart: ready-made looks, and editing
  * the static data as one table of text that pastes straight from a sheet. */
@@ -104,7 +106,7 @@ inline bool chart_data_from_text(Layer &layer, const QString &text, QString *err
     QStringList names;
     const QStringList first = lines.front().split(separator);
     if (first.size() < 2) {
-        if (error) *error = QStringLiteral("Each row needs a name and a value.");
+        if (error) *error = fxm_tr("OBSTitles.EachRowNeedsANameAndA");
         return false;
     }
     /* A header names its series with words, or sits under a title cell such as
@@ -135,10 +137,10 @@ inline bool chart_data_from_text(Layer &layer, const QString &text, QString *err
         for (int column = 1; column < first.size(); ++column)
             names << (column - 1 < static_cast<int>(layer.chart_series.size())
                 ? QString::fromStdString(layer.chart_series[column - 1].name)
-                : QStringLiteral("Series %1").arg(column));
+                : fxm_tr("OBSTitles.Series").arg(column));
     }
     if (lines.isEmpty()) {
-        if (error) *error = QStringLiteral("There is a header but no data rows.");
+        if (error) *error = fxm_tr("OBSTitles.ThereIsAHeaderButNoData");
         return false;
     }
 
@@ -191,7 +193,7 @@ inline bool chart_data_from_text(Layer &layer, const QString &text, QString *err
         }
     }
     if (values.empty()) {
-        if (error) *error = QStringLiteral("No values were found.");
+        if (error) *error = fxm_tr("OBSTitles.NoValuesWereFound");
         return false;
     }
     layer.chart_series = std::move(series);
@@ -203,7 +205,7 @@ inline bool chart_data_from_text(Layer &layer, const QString &text, QString *err
 inline bool edit_chart_data_dialog(QWidget *parent, Layer &layer)
 {
     QDialog dialog(parent);
-    dialog.setWindowTitle(QStringLiteral("Chart data"));
+    dialog.setWindowTitle(fxm_tr("OBSTitles.ChartData2"));
     dialog.resize(460, 380);
     auto *layout = new QVBoxLayout(&dialog);
     auto *hint = new QLabel(QStringLiteral(
@@ -220,7 +222,7 @@ inline bool edit_chart_data_dialog(QWidget *parent, Layer &layer)
     layout->addWidget(editor, 1);
     auto *status = new QLabel(&dialog);
     status->setWordWrap(true);
-    status->setStyleSheet(QStringLiteral("color:#f2c94c;"));
+    status->setStyleSheet(fxm_themed(QStringLiteral("color:@mixed;")));
     status->hide();
     layout->addWidget(status);
     auto *buttons = new QDialogButtonBox(

@@ -1,10 +1,12 @@
 #include "title-hotkeys.h"
+#include "title-source.h"
 #include "title-data.h"
 #include "live-text-cue-utils.h"
 #include "cache/cache-manager.h"
 #include "image-layer-utils.h"
 #include "ticker-runtime.h"
 #include "external-data.h"
+#include "external-data-library.h"
 #include "external-data-provider.h"
 #include "title-logger.h"
 #include <obs-module.h>
@@ -213,11 +215,13 @@ static void restore_hotkey_binding(const HotkeyRegistration &hotkey)
     obs_data_release(wrapper);
 }
 
-static void apply_live_text_row(const std::shared_ptr<Title> &title, int row,
-                                const std::vector<std::shared_ptr<Layer>> &exposed)
+/* Sources refreshed on cue are read before the row is applied; the row
+ * itself is applied by the source runtime, so a hotkey cue and a dock cue
+ * produce the same result. */
+static void apply_live_text_row(const std::shared_ptr<Title> &title, int row)
 {
     if (!title || row < 0 || row >= (int)title->live_text_rows.size()) return;
-    for (const auto &source : title->external_data_sources) {
+    for (const auto &source : fxm::data_library::referenced_sources(*title)) {
         if (source.provider.enabled &&
             source.provider.refresh_mode == ExternalDataRefreshMode::RefreshOnCue) {
             ExternalDataProviderService::instance().configure_source(source);
@@ -225,38 +229,7 @@ static void apply_live_text_row(const std::shared_ptr<Title> &title, int row,
             ExternalDataProviderService::instance().refresh_source(source.id);
         }
     }
-    for (int col = 0; col < (int)exposed.size(); ++col) {
-        auto &target = exposed[col];
-        if (!target)
-            continue;
-        const int value_row = target->exposed_single_value ? 0 : row;
-        if (value_row < 0 || value_row >= (int)title->live_text_rows.size() ||
-            col >= (int)title->live_text_rows[value_row].size())
-            continue;
-        apply_live_text_runtime_binding(*title, value_row, *target);
-        std::vector<fxm::variables::Span> variable_spans;
-        const std::string cue_value = render_live_text_cue_value(
-            *title, value_row, *target, title->live_text_rows[value_row][col],
-            nullptr, nullptr, &variable_spans);
-        target->live_cue_hidden_if_empty = target->exposed_hide_if_empty && cue_value.empty();
-        if (target->type == LayerType::Image) {
-            fxm::apply_exposed_image_cue_value(*target, cue_value);
-            continue;
-        }
-        if (target->type == LayerType::Chart) {
-            fxm::live_text::apply_chart_cue_value(*target, cue_value);
-            continue;
-        }
-        target->text_content = cue_value;
-        if (target->rich_text.empty())
-            target->rich_text = rich_text_document_from_layer_defaults(*target);
-        RichTextCharFormat insertion_format =
-            rich_text_effective_typing_format(target->rich_text);
-        rich_text_document_replace_text(target->rich_text, target->text_content, insertion_format,
-                                        target->rich_text.has_typing_format
-                                            ? target->rich_text.typing_format_mask : 0);
-        target->rich_text.variable_spans = std::move(variable_spans);
-    }
+    title_source_apply_cue_row(title, row);
 }
 
 static std::string hotkey_safe_id(const std::string &value)
@@ -427,7 +400,7 @@ static void cue_title_row(const std::shared_ptr<Title> &title, int row,
             title->pending_cue_row = row;
         } else {
             title->cue_uncue_requested = false;
-            apply_live_text_row(title, row, exposed);
+            apply_live_text_row(title, row);
             title->current_cue_row = row;
             title->pending_cue_row = -1;
         }

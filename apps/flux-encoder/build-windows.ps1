@@ -27,9 +27,15 @@ $RepositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $SourceDir '..\..'))
 if (-not (Test-Path (Join-Path $SourceDir 'CMakeLists.txt'))) {
     throw "CMakeLists.txt was not found in: $SourceDir"
 }
-$ReleaseLabel = (Get-Content -Raw -LiteralPath (Join-Path $SourceDir 'VERSION.txt')).Trim()
-if ($ReleaseLabel -ne '2026 - v0.8.18-alpha') {
-    throw "Unexpected Flux Suite version label: $ReleaseLabel"
+# VERSION.txt is the single source of the release label (first line) and the
+# development version ("Development Version <number>").
+$VersionLines = @(Get-Content -LiteralPath (Join-Path $SourceDir 'VERSION.txt'))
+$ReleaseLabel = ([string]$VersionLines[0]).Trim()
+if ($ReleaseLabel -notmatch 'v\.?\d+\.\d+\.\d+') {
+    throw "VERSION.txt has no release label on its first line: $ReleaseLabel"
+}
+if (-not ($VersionLines | Where-Object { $_ -match '^Development Version \d+\s*$' })) {
+    throw "VERSION.txt has no 'Development Version <number>' line."
 }
 
 if ([string]::IsNullOrWhiteSpace($BuildDir)) {
@@ -602,6 +608,15 @@ foreach ($document in @('README.md', 'VALIDATION.md', 'VERSION.txt', 'CHANGELOG.
 $providerSource = Join-Path $SourceDir 'providers'
 if (Test-Path $providerSource) {
     Copy-Item $providerSource -Destination (Join-Path $PackageDir 'providers') -Recurse -Force
+    # The bundled renderer is Flux Motion's; stamp its version from Flux
+    # Motion's VERSION.txt instead of keeping a copy in the manifest.
+    $rendererManifest = Join-Path $PackageDir 'providers\org.fluxmotion.renderer\provider.json'
+    if (Test-Path $rendererManifest) {
+        $motionLabel = ([string]@(Get-Content -LiteralPath (Join-Path $RepositoryRoot 'apps\flux-motion\VERSION.txt'))[0]).Trim()
+        $manifest = Get-Content -Raw -LiteralPath $rendererManifest | ConvertFrom-Json
+        $manifest | Add-Member -NotePropertyName version -NotePropertyValue $motionLabel -Force
+        $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $rendererManifest -Encoding utf8
+    }
 }
 
 # Bundle the standalone Flux Motion runtime as the out-of-process renderer.

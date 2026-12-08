@@ -3,8 +3,12 @@
  */
 
 #include "title-dock.h"
+#include "fxm-static-regex.h"
 #include "fxm-title-tile.h"
+#include "effect-runtime.h"
 #include "fxm-modern-controls.h"
+#include "fxm-color-picker.h"
+#include <QDialog>
 #include "obs-dock-style.h"
 #include "live-text-cue-field.h"
 #include "title-data.h"
@@ -20,6 +24,7 @@
 #include "title-assets.h"
 #include "timecode-spinbox.h"
 #include "title-localization.h"
+#include "fxm-theme-style.h"
 #include "cache-manager.h"
 #include "title-logger.h"
 #include "image-layer-utils.h"
@@ -28,10 +33,14 @@
 #include "build-info.h"
 #include "template-library-dialog.h"
 #include "mogrt-export-dialog.h"
+#include "image-export-dialog.h"
+#include "kdenlive-export.h"
 #include "external-data-settings-dialog.h"
+#include "data-sources-dialog.h"
 #include "external-data-binding-dialog.h"
 #include "external-data-table-mapping-dialog.h"
 #include "external-data.h"
+#include "external-data-library.h"
 #include "external-data-provider.h"
 #include "external-data-log.h"
 
@@ -136,6 +145,51 @@
 static bool title_has_bound_host_source(const std::string &title_id);
 
 /* Ordered implementation modules. Keep this list in source order. */
+/* The plugin does not link the Properties panel, so the dock opens the same
+ * colour picker widget in a small themed popup of its own. Returns false when
+ * the colour was not changed. */
+static bool dock_pick_color(QWidget *anchor, const QString &, const QColor &initial,
+                            QColor &result)
+{
+    const QPalette pal = qApp->palette();
+    QDialog popup(anchor, Qt::Popup | Qt::FramelessWindowHint);
+    popup.setStyleSheet(QStringLiteral(
+        "QDialog{background:%1;border:1px solid %2;}"
+        "QLabel{color:%3;font-size:11px;background:transparent;}"
+        "QLineEdit,QSpinBox,QComboBox{color:%4;background:%5;border:1px solid %2;"
+        "border-radius:2px;padding:2px 4px;}")
+        .arg(pal.color(QPalette::Window).name(QColor::HexRgb),
+             pal.color(QPalette::Mid).name(QColor::HexRgb),
+             pal.color(QPalette::WindowText).name(QColor::HexRgb),
+             pal.color(QPalette::Text).name(QColor::HexRgb),
+             pal.color(QPalette::Base).name(QColor::HexRgb)));
+    auto *layout = new QVBoxLayout(&popup);
+    layout->setContentsMargins(8, 8, 8, 8);
+    layout->setSizeConstraint(QLayout::SetFixedSize);
+    const QColor start = initial.isValid() ? initial : QColor(Qt::white);
+    auto *picker = new fxm::ui::ColorPicker(&popup, 170);
+    picker->setFixedWidth(320);
+    picker->set_color(start);
+    picker->set_original(start);
+    layout->addWidget(picker);
+    QColor latest = start;
+    bool edited = false;
+    picker->changed = [&](const QColor &color) {
+        latest = color;
+        edited = true;
+    };
+    popup.adjustSize();
+    QPoint at = QCursor::pos() + QPoint(14, 14);
+    if (anchor)
+        at = anchor->mapToGlobal(QPoint(0, anchor->height() + 4));
+    popup.move(at);
+    popup.exec();
+    if (!edited)
+        return false;
+    result = latest;
+    return true;
+}
+
 #include "title-dock/template-library-helpers.inc"
 #include "title-dock/import-export-helpers.inc"
 #include "title-dock/dock-ui.inc"

@@ -1,6 +1,9 @@
 #include "title-editor-internal.h"
+#include "title-localization.h"
 #include "fxm-dock-bar.h"
 #include "fxm-modern-controls.h"
+#include "effect-runtime.h"
+#include "fxm-color-popup.h"
 
 #include <functional>
 #include <map>
@@ -16,6 +19,7 @@
 #include <QStringList>
 #include <QWidgetAction>
 #include <QInputDialog>
+#include "fxm-theme-style.h"
 
 
 namespace {
@@ -32,6 +36,7 @@ constexpr int kLayerExpandWidth = 18;
 constexpr int kLayerIndexWidth = 24;
 constexpr int kLayerTypeWidth = 22;
 constexpr int kLayerFxWidth = 24;
+constexpr int kLayerBackdropWarningWidth = 16;
 constexpr int kLayerMatteIndicatorWidth = 20;
 constexpr int kLayerNameMinimumWidth = 180;
 constexpr int kLayerModeWidth = 110;
@@ -82,10 +87,10 @@ struct LayerColumnGroup {
     int width;
 };
 constexpr LayerColumnGroup kLayerColumnGroups[] = {
-    {"mode", "Blend Mode", kLayerModeWidth + kLayerListSpacing},
-    {"matte", "Track Matte",
+    {"mode", "OBSTitles.BlendMode", kLayerModeWidth + kLayerListSpacing},
+    {"matte", "OBSTitles.TrackMatte",
      kLayerMaskWidth + 2 * kLayerMatteControlWidth + 3 * kLayerListSpacing},
-    {"parent", "Parent", kLayerParentWidth + kLayerListSpacing},
+    {"parent", "OBSTitles.Parent", kLayerParentWidth + kLayerListSpacing},
 };
 constexpr const char *kLayerColumnProperty = "fxmLayerColumn";
 constexpr const char *kHiddenLayerColumnsKey = "layerList/hiddenColumns";
@@ -624,7 +629,7 @@ static QString layer_ui_color_swatch_style(const QColor &color,
     const QColor check = color.lightness() < 135 ? Qt::white : Qt::black;
     return QStringLiteral(
         "QToolButton{background:%1;color:%2;border:%3px solid %4;"
-        "border-radius:3px;font-weight:bold;padding:0;}"
+        "border-radius:4px;font-weight:bold;padding:0;}"
         "QToolButton:hover{border:2px solid %5;}")
         .arg(color.name(QColor::HexRgb),
              check.name(QColor::HexRgb),
@@ -1070,6 +1075,7 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
     add_header("", kLayerIndexWidth);
     add_header("", kLayerTypeWidth);
     add_header("", kLayerFxWidth);
+    add_header("", kLayerBackdropWarningWidth);
     add_header("", kLayerMatteIndicatorWidth);
     QLabel *name = new QLabel(fxm_tr("OBSTitles.LayerNameHeader"), columns);
     name->setMinimumWidth(kLayerNameMinimumWidth);
@@ -1079,15 +1085,15 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
     const auto in_column = [](QWidget *header, const char *key) {
         header->setProperty(kLayerColumnProperty, QString::fromLatin1(key));
     };
-    in_column(add_header(fxm_tr("OBSTitles.ModeHeader"), kLayerModeWidth, Qt::AlignLeft | Qt::AlignVCenter), "mode");
-    in_column(add_header(fxm_tr("OBSTitles.MatteSourceHeader"), kLayerMaskWidth, Qt::AlignLeft | Qt::AlignVCenter), "matte");
+    in_column(add_header(fxm_tr("OBSTitles.Mode"), kLayerModeWidth, Qt::AlignLeft | Qt::AlignVCenter), "mode");
+    in_column(add_header(fxm_tr("OBSTitles.MaskHeader"), kLayerMaskWidth, Qt::AlignLeft | Qt::AlignVCenter), "matte");
     in_column(add_header_icon("matte-alpha.svg", kLayerMatteControlWidth, fxm_tr("OBSTitles.MatteAlphaLumaHeaderTooltip")), "matte");
     in_column(add_header_icon("matte-normal.svg", kLayerMatteControlWidth, fxm_tr("OBSTitles.MatteNormalInvertedHeaderTooltip")), "matte");
-    in_column(add_header(fxm_tr("OBSTitles.ParentHeader"), kLayerParentWidth, Qt::AlignLeft | Qt::AlignVCenter), "parent");
+    in_column(add_header(fxm_tr("OBSTitles.Parent"), kLayerParentWidth, Qt::AlignLeft | Qt::AlignVCenter), "parent");
     add_header(QStringLiteral("2D/3D"), kLayerDimensionWidth);
     vl->addWidget(columns);
     columns->setContextMenuPolicy(Qt::CustomContextMenu);
-    columns->setToolTip(QStringLiteral("Right-click to show or hide columns"));
+    columns->setToolTip(fxm_tr("OBSTitles.RightClickToShowOrHideColumnsTooltip"));
     connect(columns, &QWidget::customContextMenuRequested, this,
             [this, columns](const QPoint &pos) {
                 QMenu menu(this);
@@ -1178,7 +1184,7 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
     {
         /* A table is a Group in Table layout mode: its cells hold ordinary
          * layers and resize with their content. */
-        QMenu *table_menu = add_menu->addMenu(QStringLiteral("Table"));
+        QMenu *table_menu = add_menu->addMenu(fxm_tr("OBSTitles.ChartTable"));
         populate_table_menu(table_menu);
     }
     add_menu->addSeparator();
@@ -1224,7 +1230,7 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
     toolbar_spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     toolbar->addWidget(toolbar_spacer);
     auto *columns_button = fxm::ui::add_dock_bar_button(
-        toolbar, "columns.svg", QStringLiteral("Show or hide layer list columns"));
+        toolbar, "columns.svg", fxm_tr("OBSTitles.ShowOrHideLayerListColumns"));
     columns_button->setPopupMode(QToolButton::InstantPopup);
     columns_button->setStyleSheet(QStringLiteral("QToolButton::menu-indicator{image:none;width:0px;}"));
     auto *columns_menu = new QMenu(columns_button);
@@ -1254,7 +1260,7 @@ void LayerStack::populate_column_menu(QMenu *menu)
     const QStringList hidden = hidden_layer_columns();
     for (const LayerColumnGroup &group : kLayerColumnGroups) {
         const QString key = QString::fromLatin1(group.key);
-        QAction *action = menu->addAction(QString::fromLatin1(group.label));
+        QAction *action = menu->addAction(fxm_tr(group.label));
         action->setCheckable(true);
         action->setChecked(!hidden.contains(key));
         connect(action, &QAction::toggled, this, [this, key](bool visible) {
@@ -1519,7 +1525,7 @@ void LayerStack::populate()
         .arg(button_text.name(QColor::HexRgb),
              highlight.name(QColor::HexRgb));
     const QString combo_style = QStringLiteral(
-        "QComboBox{color:%1;background-color:rgba(0,0,0,0);border:1px solid transparent;border-radius:3px;padding-left:4px;}"
+        "QComboBox{color:%1;background-color:rgba(0,0,0,0);border:1px solid transparent;border-radius:4px;padding-left:4px;}"
         "QComboBox:hover{background-color:rgba(0,0,0,0);border-color:%3;}"
         "QComboBox::drop-down{background-color:rgba(0,0,0,0);border:none;}"
         "QComboBox QAbstractItemView{background:%2;color:%1;selection-background-color:%3;selection-color:%4;}")
@@ -1534,7 +1540,7 @@ void LayerStack::populate()
     auto make_row_combo_style = [&](const QColor &field_border) {
         return QStringLiteral(
             "QComboBox#layerRowSelector{color:%1;background:%2;border:1px solid %3;"
-            "border-radius:3px;padding:0 4px;min-height:%8px;max-height:%8px;}"
+            "border-radius:4px;padding:0 4px;min-height:%8px;max-height:%8px;}"
             "QComboBox#layerRowSelector:hover,QComboBox#layerRowSelector:focus{border-color:%4;}"
             "QComboBox#layerRowSelector:disabled{color:%6;background:%7;border-color:%3;}"
             "QComboBox#layerRowSelector::drop-down{background:%2;border:0;border-left:1px solid %3;}"
@@ -1555,7 +1561,7 @@ void LayerStack::populate()
     auto make_row_name_style = [&](const QColor &field_border) {
         return QStringLiteral(
             "QLineEdit#layerNameField{color:%1;background:%2;border:1px solid %3;"
-            "border-radius:3px;padding:0 4px;min-height:%8px;max-height:%8px;"
+            "border-radius:4px;padding:0 4px;min-height:%8px;max-height:%8px;"
             "selection-background-color:%4;selection-color:%5;}"
             "QLineEdit#layerNameField:hover,QLineEdit#layerNameField:focus{border-color:%4;}"
             "QLineEdit#layerNameField:read-only,QLineEdit#layerNameField:disabled{"
@@ -1662,11 +1668,10 @@ void LayerStack::populate()
                 fxm_tr("OBSTitles.CustomLayerColor"));
             connect(custom_action, &QAction::triggered, this,
                     [this, layer_id, current_color]() {
-                        QColor selected = QColorDialog::getColor(
-                            current_color, this,
-                            fxm_tr("OBSTitles.CustomLayerColorDialog"),
-                            QColorDialog::DontUseNativeDialog);
-                        if (!selected.isValid())
+                        QColor selected;
+                        if (!fxm_pick_color(this,
+                                fxm_tr("OBSTitles.CustomLayerColorDialog"),
+                                current_color, selected))
                             return;
                         selected.setAlpha(255);
                         emit layer_ui_color_changed(
@@ -1746,8 +1751,8 @@ void LayerStack::populate()
             const QString owner_kind = is_light
                 ? QStringLiteral("light") : QStringLiteral("camera");
             caret->setToolTip(expanded
-                ? QStringLiteral("Hide %1 properties").arg(owner_kind)
-                : QStringLiteral("Show %1 properties").arg(owner_kind));
+                ? fxm_tr("OBSTitles.HideProperties").arg(owner_kind)
+                : fxm_tr("OBSTitles.ShowProperties").arg(owner_kind));
             connect(caret, &QToolButton::clicked, this,
                     [this, caret, owner = timeline_row.owner_id]() {
                 const bool next = caret->caretState() == 0;
@@ -1800,7 +1805,7 @@ void LayerStack::populate()
             axis->setText(channel_name);
             axis->setFixedSize(24, 20);
             axis->setAutoRaise(true);
-            axis->setToolTip(QStringLiteral("Edit the %1 channel in the Graph Editor")
+            axis->setToolTip(fxm_tr("OBSTitles.EditTheChannelInTheGraphEditorTooltip")
                                  .arg(channel_name));
             axis->setStyleSheet(button_style);
             connect(axis, &QToolButton::clicked, this,
@@ -1837,8 +1842,8 @@ void LayerStack::populate()
             caret->setCaretState(channels_expanded ? 2 : 0);
             caret->setFixedSize(18, 20);
             caret->setToolTip(channels_expanded
-                ? QStringLiteral("Hide property channels")
-                : QStringLiteral("Show property channels"));
+                ? fxm_tr("OBSTitles.HidePropertyChannels")
+                : fxm_tr("OBSTitles.ShowPropertyChannels"));
             connect(caret, &QToolButton::clicked, this,
                     [this, owner = timeline_row.owner_id,
                      property = timeline_row.prop.name(), channels_expanded]() {
@@ -1876,11 +1881,11 @@ void LayerStack::populate()
         if (!timeline_row.prop.is_discrete()) {
             if (channel_count > 1) {
                 auto *all_channel = new QToolButton(row_widget);
-                all_channel->setText(QStringLiteral("All"));
+                all_channel->setText(fxm_tr("OBSTitles.All"));
                 all_channel->setFixedSize(34, 20);
                 all_channel->setAutoRaise(true);
                 all_channel->setToolTip(
-                    QStringLiteral("Edit all channels in the Graph Editor"));
+                    fxm_tr("OBSTitles.EditAllChannelsInTheGraphEditor"));
                 all_channel->setStyleSheet(button_style);
                 connect(all_channel, &QToolButton::clicked, this,
                         [this, owner = timeline_row.owner_id,
@@ -2099,7 +2104,7 @@ void LayerStack::populate()
             expand = caret;
             if (is_expandable_container) {
                 caret->setToolTip(group_state == 0
-                    ? fxm_tr("OBSTitles.GroupExpansionClosedTooltip")
+                    ? fxm_tr("OBSTitles.CollapseGroup")
                     : group_state == 1
                         ? fxm_tr("OBSTitles.GroupExpansionKeyframesTooltip")
                         : fxm_tr("OBSTitles.GroupExpansionChildrenTooltip"));
@@ -2191,7 +2196,7 @@ void LayerStack::populate()
                 : fxm_tr("OBSTitles.EnableLayerEffectsTooltip");
         if (has_external_binding) {
             if (!layer_indicator_tip.isEmpty()) layer_indicator_tip += QStringLiteral("\n");
-            layer_indicator_tip += QStringLiteral("Layer has external data binding");
+            layer_indicator_tip += fxm_tr("OBSTitles.LayerHasExternalDataBinding");
         }
         if (layer_indicator_tip.isEmpty())
             layer_indicator_tip = fxm_tr("OBSTitles.NoEffectsAdded");
@@ -2202,7 +2207,7 @@ void LayerStack::populate()
                   "QToolButton{background:transparent;border:1px solid %1;border-radius:2px;color:%2;font-size:10px;font-weight:bold;padding:0;}"
                   "QToolButton:checked{background:%3;color:%4;}"
                   "QToolButton:hover{border-color:%3;}")
-                  .arg((has_external_binding ? QColor(QStringLiteral("#f0a000")) : border).name(QColor::HexRgb),
+                  .arg((has_external_binding ? fxm_theme_color("@bound") : border).name(QColor::HexRgb),
                        QStringLiteral("palette(button-text)"),
                        highlight.name(QColor::HexRgb),
                        fxm_background_aware_foreground(highlight, pal).name(QColor::HexRgb))
@@ -2223,6 +2228,20 @@ void LayerStack::populate()
                     });
         }
         hl->addWidget(fx_indicator);
+
+        /* With the prerender cache on, backdrop influence is disabled; flag the
+         * layers that would otherwise read the background. */
+        auto *backdrop_warning = new LayerRowIconButton(row_widget);
+        backdrop_warning->setFixedSize(kLayerBackdropWarningWidth, 20);
+        backdrop_warning->setIconSize(QSize(kLayerRowIconExtent, kLayerRowIconExtent));
+        backdrop_warning->setAutoRaise(true);
+        backdrop_warning->setEnabled(false);
+        backdrop_warning->setStyleSheet(row_button_style);
+        if (CacheManager::instance().cacheEnabled() && layer_influences_backdrop(*l)) {
+            set_layer_row_button_icon(backdrop_warning, "exclamation-mark.svg");
+            backdrop_warning->setToolTip(fxm_tr("OBSTitles.BackdropDisabledByCacheTooltip"));
+        }
+        hl->addWidget(backdrop_warning);
 
         auto add_matte_indicator = [&](const char *icon, const QString &tip, bool active) {
             QToolButton *indicator = new LayerRowIconButton(row_widget);
@@ -2283,7 +2302,7 @@ void LayerStack::populate()
         mode->setStyleSheet(layer_combo_style);
         enforce_layer_row_compact_field(mode);
         mode->setToolTip(fxm_tr("OBSTitles.LayerModesTooltip"));
-        mode->addItem(fxm_tr("OBSTitles.BlendModeNormal"), (int)EffectBlendMode::Normal);
+        mode->addItem(fxm_tr("OBSTitles.Normal"), (int)EffectBlendMode::Normal);
         mode->addItem(fxm_tr("OBSTitles.BlendModeMultiply"), (int)EffectBlendMode::Multiply);
         mode->addItem(fxm_tr("OBSTitles.BlendModeAdditive"), (int)EffectBlendMode::Additive);
         mode->addItem(fxm_tr("OBSTitles.BlendModeScreen"), (int)EffectBlendMode::Screen);
@@ -2484,8 +2503,8 @@ void LayerStack::populate()
         dimension_toggle->setAutoRaise(false);
         dimension_toggle->setCursor(supports_3d ? Qt::PointingHandCursor : Qt::ArrowCursor);
         dimension_toggle->setToolTip(supports_3d
-            ? QStringLiteral("Toggle this layer between the legacy 2D transform and the XYZ 3D transform.")
-            : QStringLiteral("This layer type does not support 3D transforms."));
+            ? fxm_tr("OBSTitles.ToggleThisLayerBetweenTheLegacy2D")
+            : fxm_tr("OBSTitles.ThisLayerTypeDoesNotSupport3D"));
         auto update_dimension_toggle = [dimension_toggle, supports_3d](bool is_3d) {
             const bool effective_3d = supports_3d && is_3d;
             dimension_toggle->setText(effective_3d ? QStringLiteral("3D") : QStringLiteral("2D"));
@@ -2596,7 +2615,7 @@ void LayerStack::populate()
                 spin->setEnabled(!l->locked);
                 spin->setStyleSheet(QStringLiteral(
                     "QDoubleSpinBox{color:%1;background:%2;border:1px solid %3;"
-                    "border-radius:3px;padding:2px 5px;selection-background-color:%4;selection-color:%5;}"
+                    "border-radius:4px;padding:2px 5px;selection-background-color:%4;selection-color:%5;}"
                     "QDoubleSpinBox:hover{border-color:%6;}"
                     "QDoubleSpinBox:focus{border-color:%4;}"
                     "QDoubleSpinBox:disabled{color:%7;background:%8;}")
@@ -2651,7 +2670,7 @@ void LayerStack::populate()
                 axis->setFixedSize(24, 20);
                 axis->setAutoRaise(true);
                 axis->setToolTip(
-                    QStringLiteral("Edit the %1 channel in the Graph Editor")
+                    fxm_tr("OBSTitles.EditTheChannelInTheGraphEditorTooltip")
                         .arg(channel_label));
                 axis->setStyleSheet(button_style);
                 connect(axis, &QToolButton::clicked, this,
@@ -2686,8 +2705,8 @@ void LayerStack::populate()
                 caret->setCaretState(channels_expanded ? 2 : 0);
                 caret->setFixedSize(18, 20);
                 caret->setToolTip(channels_expanded
-                    ? QStringLiteral("Hide property channels")
-                    : QStringLiteral("Show property channels"));
+                    ? fxm_tr("OBSTitles.HidePropertyChannels")
+                    : fxm_tr("OBSTitles.ShowPropertyChannels"));
                 connect(caret, &QToolButton::clicked, this,
                         [this, owner = l->id, name = prop.name(),
                          channels_expanded]() {
@@ -2732,11 +2751,11 @@ void LayerStack::populate()
 
             if (channel_count > 1) {
                 auto *all_channel = new QToolButton(prop_widget);
-                all_channel->setText(QStringLiteral("All"));
+                all_channel->setText(fxm_tr("OBSTitles.All"));
                 all_channel->setFixedSize(34, 20);
                 all_channel->setAutoRaise(true);
                 all_channel->setToolTip(
-                    QStringLiteral("Edit all channels in the Graph Editor"));
+                    fxm_tr("OBSTitles.EditAllChannelsInTheGraphEditor"));
                 all_channel->setStyleSheet(button_style);
                 connect(all_channel, &QToolButton::clicked, this,
                         [this, id = l->id, name = prop.name()]() {
@@ -2950,7 +2969,6 @@ void LayerStack::on_add_ambient_light() { emit add_light_requested(TitleLightTyp
 void LayerStack::on_add_point_light() { emit add_light_requested(TitleLightType::Point); }
 void LayerStack::on_add_spot_light() { emit add_light_requested(TitleLightType::Spot); }
 void LayerStack::on_add_parallel_light() { emit add_light_requested(TitleLightType::Parallel); }
-void LayerStack::on_add_environment_light() { emit add_light_requested(TitleLightType::Environment); }
 
 void LayerStack::on_move_up()
 {
@@ -3039,9 +3057,9 @@ void LayerStack::show_layer_context_menu(const QPoint &pos)
             switch (mode) {
             case TemporalInterpolationMode::Linear: return fxm_tr("OBSTitles.Linear");
             case TemporalInterpolationMode::Hold: return fxm_tr("OBSTitles.Hold");
-            case TemporalInterpolationMode::AutoBezier: return fxm_tr("OBSTitles.TemporalAutoBezier");
-            case TemporalInterpolationMode::ContinuousBezier: return fxm_tr("OBSTitles.TemporalContinuousBezier");
-            case TemporalInterpolationMode::ManualBezier: return fxm_tr("OBSTitles.TemporalManualBezier");
+            case TemporalInterpolationMode::AutoBezier: return fxm_tr("OBSTitles.SpatialAutoBezier");
+            case TemporalInterpolationMode::ContinuousBezier: return fxm_tr("OBSTitles.SpatialContinuousBezier");
+            case TemporalInterpolationMode::ManualBezier: return fxm_tr("OBSTitles.SpatialManualBezier");
             }
             return fxm_tr("OBSTitles.Linear");
         };
@@ -3181,12 +3199,12 @@ void LayerStack::show_layer_context_menu(const QPoint &pos)
     QAction *remove_from_group = menu.addAction(fxm_tr("OBSTitles.RemoveFromGroup"));
     remove_from_group->setEnabled(std::any_of(selection.begin(), selection.end(), parent_is_group));
 
-    QMenu *auto_layout = menu.addMenu(QStringLiteral("Auto layout"));
+    QMenu *auto_layout = menu.addMenu(fxm_tr("OBSTitles.AutoLayout"));
     style_menu(auto_layout);
     const bool can_stack = structural_selection_count >= 2 ||
         (selection.size() == 1 && selected_layer_is_group(selection.front()));
-    QAction *stack_vertical = auto_layout->addAction(QStringLiteral("Stack vertically"));
-    QAction *stack_horizontal = auto_layout->addAction(QStringLiteral("Stack horizontally"));
+    QAction *stack_vertical = auto_layout->addAction(fxm_tr("OBSTitles.StackVertically"));
+    QAction *stack_horizontal = auto_layout->addAction(fxm_tr("OBSTitles.StackHorizontally"));
     stack_vertical->setEnabled(can_stack);
     stack_horizontal->setEnabled(can_stack);
     auto_layout->setToolTip(QStringLiteral(
@@ -3247,13 +3265,13 @@ void LayerStack::populate_table_menu(QMenu *menu)
         });
     }
     menu->addSeparator();
-    QAction *custom = menu->addAction(QStringLiteral("Custom…"));
+    QAction *custom = menu->addAction(fxm_tr("OBSTitles.Custom2"));
     connect(custom, &QAction::triggered, this, [this]() {
         bool ok = false;
-        const int rows = QInputDialog::getInt(this, QStringLiteral("Insert Table"),
+        const int rows = QInputDialog::getInt(this, fxm_tr("OBSTitles.InsertTable"),
                                               QStringLiteral("Rows"), 3, 1, 64, 1, &ok);
         if (!ok) return;
-        const int columns = QInputDialog::getInt(this, QStringLiteral("Insert Table"),
+        const int columns = QInputDialog::getInt(this, fxm_tr("OBSTitles.InsertTable"),
                                                  QStringLiteral("Columns"), 3, 1, 16, 1, &ok);
         if (ok)
             emit insert_table_requested(rows, columns);
@@ -3265,15 +3283,14 @@ void LayerStack::populate_light_menu(QMenu *menu)
     if (!menu)
         return;
     const std::pair<const char *, void (LayerStack::*)()> lights[] = {
-        {"Ambient Light", &LayerStack::on_add_ambient_light},
-        {"Point Light", &LayerStack::on_add_point_light},
-        {"Spot Light", &LayerStack::on_add_spot_light},
-        {"Parallel Light", &LayerStack::on_add_parallel_light},
-        {"Environment Light", &LayerStack::on_add_environment_light},
+        {"OBSTitles.AmbientLight", &LayerStack::on_add_ambient_light},
+        {"OBSTitles.PointLight", &LayerStack::on_add_point_light},
+        {"OBSTitles.SpotLight", &LayerStack::on_add_spot_light},
+        {"OBSTitles.ParallelLight", &LayerStack::on_add_parallel_light},
     };
     for (const auto &[label, slot] : lights) {
         QAction *action = menu->addAction(obs_icon("layer-type-light.svg"),
-                                          QString::fromLatin1(label), this, slot);
+                                          fxm_tr(label), this, slot);
         assign_themed_action_icon(action, "layer-type-light.svg");
     }
 }

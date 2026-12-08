@@ -1399,7 +1399,7 @@ static const char *embedded_effect_source(LayerEffectType type)
     case LayerEffectType::FilmDistortion:
     case LayerEffectType::AnalogDistortion:
     case LayerEffectType::DigitalDistortion:
-        /* Development Version 260: damage effects depend on packaged artifact
+        /* Damage effects depend on packaged artifact
          * textures, so compile the installed shader asset rather than the
          * embedded procedural fallback. */
         return nullptr;

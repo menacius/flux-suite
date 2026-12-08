@@ -1,4 +1,5 @@
 #include "title-editor-internal.h"
+#include "title-localization.h"
 #include "cache-manager.h"
 #include "effect-preset-catalog.h"
 #include "transition-preset-catalog.h"
@@ -2480,9 +2481,9 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *ev)
             switch (mode) {
             case TemporalInterpolationMode::Linear: return fxm_tr("OBSTitles.Linear");
             case TemporalInterpolationMode::Hold: return fxm_tr("OBSTitles.Hold");
-            case TemporalInterpolationMode::AutoBezier: return fxm_tr("OBSTitles.TemporalAutoBezier");
-            case TemporalInterpolationMode::ContinuousBezier: return fxm_tr("OBSTitles.TemporalContinuousBezier");
-            case TemporalInterpolationMode::ManualBezier: return fxm_tr("OBSTitles.TemporalManualBezier");
+            case TemporalInterpolationMode::AutoBezier: return fxm_tr("OBSTitles.SpatialAutoBezier");
+            case TemporalInterpolationMode::ContinuousBezier: return fxm_tr("OBSTitles.SpatialContinuousBezier");
+            case TemporalInterpolationMode::ManualBezier: return fxm_tr("OBSTitles.SpatialManualBezier");
             }
             return fxm_tr("OBSTitles.Linear");
         };
@@ -2517,7 +2518,7 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *ev)
             const std::vector<int> spatial_indices{hit_idx};
             for (auto [label, mode] : std::initializer_list<
                      std::pair<QString, SpatialInterpolationMode>>{
-                     {fxm_tr("OBSTitles.SpatialLinear"), SpatialInterpolationMode::Linear},
+                     {fxm_tr("OBSTitles.Linear"), SpatialInterpolationMode::Linear},
                      {fxm_tr("OBSTitles.SpatialAutoBezier"), SpatialInterpolationMode::AutoBezier},
                      {fxm_tr("OBSTitles.SpatialContinuousBezier"), SpatialInterpolationMode::ContinuousBezier},
                      {fxm_tr("OBSTitles.SpatialManualBezier"), SpatialInterpolationMode::ManualBezier},

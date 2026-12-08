@@ -1,6 +1,6 @@
 {
   "name": "flux-motion-deps",
-  "version-string": "0.8.40-alpha",
+  "version-string": "0.8.50-alpha",
   "dependencies": [
     "cairo",
     "pango",

@@ -1,8 +1,151 @@
+/* Resolve the Path layer a text layer follows. The returned path is in the
+ * text layer's box coordinates (top-left of the editable box = 0,0), so it
+ * stays attached to the Path layer through both layers' transforms. */
+static bool resolve_text_on_path(const Title &title, const Layer &layer,
+                                 double title_time, double text_time,
+                                 QPainterPath &path_in_box)
+{
+    if (layer.text_path_layer_id.empty() ||
+        layer.text_path_layer_id == layer.id)
+        return false;
+    const Layer *path_layer = find_layer_by_id(title, layer.text_path_layer_id);
+    if (!path_layer || path_layer->type != LayerType::Shape ||
+        path_layer->shape_type != ShapeType::Path ||
+        path_layer->path_points.size() < 2)
+        return false;
+    const double path_time = std::max(0.0, title_time - path_layer->in_time);
+    const double path_w = std::max(1.0, eval_box_width(*path_layer, path_time));
+    const double path_h = std::max(1.0, eval_box_height(*path_layer, path_time));
+    QPainterPath path = fxm::layer_shape_path(*path_layer,
+                                               QRectF(0.0, 0.0, path_w, path_h));
+    path.translate(-eval_origin_x(*path_layer, path_time) * path_w,
+                   -eval_origin_y(*path_layer, path_time) * path_h);
+    /* Cached/effect rasters render a copy of the layer whose own transform has
+     * been neutralized; the compositor applies the authored transform later,
+     * so path coordinates must be expressed in the authored layer's space. */
+    const Layer *authored_text = find_layer_by_id(title, layer.id);
+    bool invertible = false;
+    const QTransform text_inverse =
+        layer_world_transform_qt(title, authored_text ? *authored_text : layer,
+                                 title_time, 0).inverted(&invertible);
+    if (!invertible)
+        return false;
+    const QTransform to_text = layer_world_transform_qt(
+        title, *path_layer, title_time, 0) * text_inverse;
+    path = to_text.map(path);
+    path.translate(eval_origin_x(layer, text_time) *
+                       std::max(1.0, eval_box_width(layer, text_time)),
+                   eval_origin_y(layer, text_time) *
+                       std::max(1.0, eval_box_height(layer, text_time)));
+    path_in_box = path;
+    return !path_in_box.isEmpty();
+}
+
+/* Ticker text follows the path as one glyph per character. Horizontal Smooth
+ * and Vertical Smooth scroll the text along the path (vertical motion has no
+ * meaning on a curve); Line Hold shows the current line, placed by alignment. */
+static QPainterPath ticker_text_on_path(const QFont &font, const QString &text,
+                                        const Layer &layer,
+                                        const std::string &title_id,
+                                        bool title_cued, double local_time,
+                                        const QPainterPath &path_in_image)
+{
+    QPainterPath result;
+    fxm::text_path::Polyline line = fxm::text_path::build_polyline(path_in_image);
+    if (layer.text_path_reverse && line.valid())
+        line = fxm::text_path::reversed(line);
+    if (!line.valid())
+        return result;
+
+    QFontMetricsF metrics(font);
+    const double speed = std::max(1.0, layer.ticker_speed);
+    const TickerRuntimeSnapshot ticker_state =
+        fxm::ticker_runtime::sample(title_id, layer, title_cued);
+    const double now = ticker_state.time_seconds;
+    const bool custom_playback = layer.ticker_playback_mode ==
+        static_cast<int>(TickerPlaybackMode::CustomPlayback);
+    const double completion = std::clamp(
+        layer.ticker_completion_prop.is_animated()
+            ? layer.ticker_completion_prop.evaluate(local_time)
+            : layer.ticker_completion,
+        0.0, 100.0) / 100.0;
+
+    QString single = text;
+    single.replace(QLatin1Char('\r'), QLatin1Char(' '));
+    single.replace(QLatin1Char('\n'), QStringLiteral("     \u2022     "));
+    if (layer.ticker_style == 1) {
+        const QStringList lines = ticker_lines(text, font, 0.0, false);
+        const int count = std::max(1, static_cast<int>(lines.size()));
+        const double hold = std::max(0.1, layer.ticker_line_hold);
+        int index = custom_playback
+            ? std::min(count - 1, static_cast<int>(std::floor(completion * count)))
+            : static_cast<int>(std::floor(now / hold)) % count;
+        if (layer.ticker_direction == 0)
+            index = count - 1 - index;
+        single = lines.at(index);
+    }
+    if (single.isEmpty())
+        return result;
+
+    const double text_w = std::max(1.0, metrics.horizontalAdvance(single));
+    const double first = layer.text_path_first_margin;
+    const double available = std::max(
+        1.0, line.length - first - layer.text_path_last_margin);
+    double start = first;
+    if (layer.ticker_style == 1) {
+        if (layer.align_h == 1)
+            start = first + (available - text_w) * 0.5;
+        else if (layer.align_h == 2)
+            start = first + available - text_w;
+    } else {
+        const double travel = available + text_w;
+        const double progress = custom_playback ? completion * travel
+                                                : std::fmod(now * speed, travel);
+        start = layer.ticker_direction == 0
+            ? first - text_w + progress
+            : first + available - progress;
+    }
+    start += line.length * static_cast<double>(layer.text_path_start_offset) / 100.0;
+
+    fxm::text_path::Placement placement;
+    placement.baseline_offset =
+        static_cast<double>(layer.text_path_baseline_offset) -
+        (layer.text_path_below ? metrics.ascent() : 0.0);
+    placement.effect = static_cast<fxm::text_path::Effect>(
+        std::clamp(layer.text_path_effect, 0, 3));
+    placement.loop = layer.text_path_loop;
+
+    int glyph_index = 0;
+    for (int i = 0; i < single.size();) {
+        const int step = (single.at(i).isHighSurrogate() && i + 1 < single.size()) ? 2 : 1;
+        const QString glyph_text = single.mid(i, step);
+        const double x = metrics.horizontalAdvance(single.left(i));
+        const double advance = metrics.horizontalAdvance(single.left(i + step)) - x;
+        i += step;
+        const int this_index = glyph_index++;
+        if (glyph_text.trimmed().isEmpty())
+            continue;
+        QPainterPath glyph;
+        glyph.addText(QPointF(-advance * 0.5, 0.0), font, glyph_text);
+        placement.distance = start + x + advance * 0.5 +
+            static_cast<double>(layer.text_path_glyph_spacing) * this_index;
+        QPainterPath placed;
+        if (fxm::text_path::place_glyph(line, glyph, placement, placed))
+            result.addPath(placed);
+    }
+    return result;
+}
+
 static void render_layer_text(cairo_t *cr, const Title &title, const Layer &layer, double title_time,
                                int canvas_w, int canvas_h)
 {
     const double t = std::max(0.0, title_time - layer.in_time);
-    const bool use_unified_text_animator =
+    QPainterPath text_path_in_box;
+    const bool text_on_path =
+        resolve_text_on_path(title, layer, title_time, t, text_path_in_box);
+    /* Per-cluster text animators are positioned from the straight-line
+     * layout, so they are bypassed while the text follows a path. */
+    const bool use_unified_text_animator = !text_on_path &&
         text_animator_stack_has_enabled_animators(layer.text_animators);
     double alpha = layer_chain_opacity(title, layer, title_time);
     double box_w = eval_box_width(layer, t);
@@ -48,6 +191,22 @@ static void render_layer_text(cairo_t *cr, const Title &title, const Layer &laye
         pad_bottom += animator_padding;
     }
 
+    if (text_on_path) {
+        /* Grow the surface to hold glyphs anywhere along the path. */
+        const QRectF bounds = text_path_in_box.controlPointRect();
+        const double reach = base_pad + std::max(1.0, (double)layer.font_size) * 1.5 + 4.0;
+        const double visible_envelope = std::max(
+            std::max(1.0, static_cast<double>(canvas_w)) + box_w,
+            std::max(1.0, static_cast<double>(canvas_h)) + box_h);
+        auto grow = [&](double need) {
+            return static_cast<int>(std::ceil(std::clamp(need, 0.0, visible_envelope)));
+        };
+        pad_left = std::max(pad_left, grow(-bounds.left() + reach));
+        pad_top = std::max(pad_top, grow(-bounds.top() + reach));
+        pad_right = std::max(pad_right, grow(bounds.right() - box_w + reach));
+        pad_bottom = std::max(pad_bottom, grow(bounds.bottom() - box_h + reach));
+    }
+
     const qint64 requested_width = std::max<qint64>(1, (qint64)std::ceil(box_w) + pad_left + pad_right);
     const qint64 requested_height = std::max<qint64>(1, (qint64)std::ceil(box_h) + pad_top + pad_bottom);
     if (requested_width > std::numeric_limits<int>::max() ||
@@ -90,8 +249,15 @@ static void render_layer_text(cairo_t *cr, const Title &title, const Layer &laye
             if (stroke_w > 0.0) {
                 QColor stroke = color_from_argb(eval_background_stroke_color(layer, t));
                 stroke.setAlphaF(std::clamp(stroke.alphaF() * eval_background_stroke_opacity(layer, t) * alpha, 0.0, 1.0));
-                if (stroke.alpha() > 0) {
-                    QPen pen(stroke, stroke_w);
+                const bool stroke_gradient = background_effect &&
+                    background_effect->effect_stroke_fill_type == 1;
+                if (stroke.alpha() > 0 || stroke_gradient) {
+                    QPen pen(stroke_gradient
+                                 ? effect_stroke_gradient_brush(
+                                       background_effect->effect_stroke_gradient, bg_rect,
+                                       eval_background_stroke_opacity(layer, t) * alpha)
+                                 : QBrush(stroke),
+                             stroke_w);
                     pen.setJoinStyle(Qt::MiterJoin);
                     painter.setBrush(Qt::NoBrush);
                     painter.setPen(pen);
@@ -125,13 +291,20 @@ static void render_layer_text(cairo_t *cr, const Title &title, const Layer &laye
     QRectF text_rect = text_rect_for_style(base_rect, layer);
     QString text = display_text_for_style(layer);
     const bool has_rich_text = layer.type != LayerType::Ticker;
+    TextOnPathRaster path_raster;
+    if (text_on_path)
+        path_raster.path = text_path_in_box.translated(pad_left, pad_top);
     const ExactRichTextRaster exact_rich_text = has_rich_text
-        ? exact_rich_text_raster_for_layer(layer, text_rect, t)
+        ? exact_rich_text_raster_for_layer(layer, text_rect, t,
+                                           text_on_path ? &path_raster : nullptr)
         : ExactRichTextRaster{};
     painter.save();
     const double text_ink_clip_pad = text_raster_ink_gutter(font, layer, t);
-    painter.setClipRect(text_rect.adjusted(-text_ink_clip_pad, -text_ink_clip_pad,
-                                           text_ink_clip_pad, text_ink_clip_pad));
+    if (text_on_path)
+        painter.setClipRect(QRectF(0.0, 0.0, img_w, img_h));
+    else
+        painter.setClipRect(text_rect.adjusted(-text_ink_clip_pad, -text_ink_clip_pad,
+                                               text_ink_clip_pad, text_ink_clip_pad));
     Qt::Alignment align = Qt::AlignVCenter | Qt::AlignHCenter;
     if (layer.align_h == 0) align = (align & ~Qt::AlignHorizontal_Mask) | Qt::AlignLeft;
     if (layer.align_h == 2) align = (align & ~Qt::AlignHorizontal_Mask) | Qt::AlignRight;
@@ -139,13 +312,19 @@ static void render_layer_text(cairo_t *cr, const Title &title, const Layer &laye
     if (layer.align_v == 2) align = (align & ~Qt::AlignVertical_Mask) | Qt::AlignBottom;
     QPainterPath text_path;
     if (!has_rich_text) {
-        text_path = layer.type == LayerType::Ticker
-            ? ticker_text_path(font, text_rect, align, text, layer, title.id,
-                               title.current_cue_row >= 0 || title.pending_cue_row >= 0, t)
-            : text_overflow_path(font, text_rect, align, text, layer, t);
-        text_path = apply_vertical_character_scale(text_path, text_rect, align, layer, t);
-        if (std::abs(eval_baseline_shift(layer, t)) > 0.0001)
-            text_path.translate(0.0, -eval_baseline_shift(layer, t));
+        const bool cued = title.current_cue_row >= 0 || title.pending_cue_row >= 0;
+        if (text_on_path && layer.type == LayerType::Ticker) {
+            text_path = ticker_text_on_path(font, text, layer, title.id, cued, t,
+                                            path_raster.path);
+        } else {
+            text_path = layer.type == LayerType::Ticker
+                ? ticker_text_path(font, text_rect, align, text, layer, title.id,
+                                   cued, t)
+                : text_overflow_path(font, text_rect, align, text, layer, t);
+            text_path = apply_vertical_character_scale(text_path, text_rect, align, layer, t);
+            if (std::abs(eval_baseline_shift(layer, t)) > 0.0001)
+                text_path.translate(0.0, -eval_baseline_shift(layer, t));
+        }
     }
 
     if (SolidTextOutline *solid = t_solid_text_outline;
@@ -788,11 +967,20 @@ static void render_layer_image_pixels(cairo_t *cr, const Title &title,
                 const QColor stroke = color_from_argb(
                     eval_background_stroke_color(layer, t));
                 cairo_set_line_width(cr, stroke_w);
-                cairo_set_source_rgba(
-                    cr, stroke.redF(), stroke.greenF(), stroke.blueF(),
-                    stroke.alphaF() * alpha *
-                        eval_background_stroke_opacity(layer, t));
-                cairo_stroke(cr);
+                if (background_effect && background_effect->effect_stroke_fill_type == 1) {
+                    cairo_pattern_t *stroke_pattern = create_effect_stroke_gradient_pattern(
+                        *background_effect, x, y, bw, bh,
+                        alpha * eval_background_stroke_opacity(layer, t));
+                    cairo_set_source(cr, stroke_pattern);
+                    cairo_stroke(cr);
+                    cairo_pattern_destroy(stroke_pattern);
+                } else {
+                    cairo_set_source_rgba(
+                        cr, stroke.redF(), stroke.greenF(), stroke.blueF(),
+                        stroke.alphaF() * alpha *
+                            eval_background_stroke_opacity(layer, t));
+                    cairo_stroke(cr);
+                }
             } else {
                 cairo_new_path(cr);
             }
@@ -1209,7 +1397,7 @@ static void render_scene_mask_placeholder(cairo_t *cr, const Title &title,
     cairo_stroke(cr);
 
     cairo_reset_clip(cr);
-    /* Development Version 262: the placeholder remains a fill-only editor
+    /* The placeholder remains a fill-only editor
      * affordance, but shape strokes are composited back into the same raster.
      * This keeps the authored stroke visible and lets the scene-mask layer
      * effect stack process fill and stroke together. */

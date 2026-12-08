@@ -135,6 +135,20 @@ if [[ "$USE_SYSTEM_FFMPEG" == "0" ]]; then
   cp -a "$FFMPEG_PREFIX/build-info" "$PACKAGE_DIR/" 2>/dev/null || true
 fi
 cp -a "$SOURCE_DIR/providers/." "$PACKAGE_DIR/providers/" 2>/dev/null || true
+# The bundled renderer is Flux Motion's; stamp its version from Flux Motion's VERSION.txt.
+renderer_manifest="$PACKAGE_DIR/providers/org.fluxmotion.renderer/provider.json"
+if [[ -f "$renderer_manifest" ]]; then
+  motion_label="$(head -n1 "$SOURCE_DIR/../flux-motion/VERSION.txt" | tr -d '\r')"
+  python3 - "$renderer_manifest" "$motion_label" <<'STAMP'
+import json, sys
+path, label = sys.argv[1], sys.argv[2]
+with open(path, encoding="utf-8") as f:
+    manifest = json.load(f)
+manifest["version"] = label
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(manifest, f, indent=2)
+STAMP
+fi
 cp -a "$SOURCE_DIR/VERSION.txt" "$PACKAGE_DIR/"
 cat > "$PACKAGE_DIR/flux-encoder.sh" <<'LAUNCHER'
 #!/usr/bin/env bash

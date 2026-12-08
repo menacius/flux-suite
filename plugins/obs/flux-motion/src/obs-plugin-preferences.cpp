@@ -1,4 +1,5 @@
 #include "obs-plugin-preferences.h"
+#include "title-localization.h"
 #include "transition-cue-gate.h"
 
 #include "cache-manager.h"
@@ -67,16 +68,16 @@ void append_candidate(QStringList &candidates,const QString &path)
 void append_installed_candidates(QStringList &candidates,QSettings::Scope scope)
 {
     QSettings installation(QSettings::NativeFormat,scope,
-                           QStringLiteral("FluxSuite"),QStringLiteral("Flux Motion"));
+                           QStringLiteral("FluxSuite"),fxm_tr("OBSTitles.DockName"));
     append_candidate(candidates,installation.value(
         QStringLiteral("installation/executable")).toString());
     const QString root=installation.value(QStringLiteral("installation/path")).toString();
     if(!root.isEmpty()){
 #if defined(Q_OS_WIN)
-        append_candidate(candidates,QDir(root).filePath(QStringLiteral("Flux Motion.exe")));
+        append_candidate(candidates,QDir(root).filePath(fxm_tr("OBSTitles.FluxMotionExe")));
         append_candidate(candidates,QDir(root).filePath(QStringLiteral("flux-motion-editor.exe")));
 #else
-        append_candidate(candidates,QDir(root).filePath(QStringLiteral("Flux Motion")));
+        append_candidate(candidates,QDir(root).filePath(fxm_tr("OBSTitles.DockName")));
         append_candidate(candidates,QDir(root).filePath(QStringLiteral("flux-motion-editor")));
 #endif
     }
@@ -85,45 +86,45 @@ void append_installed_candidates(QStringList &candidates,QSettings::Scope scope)
 void show_logging_preferences(QWidget *parent)
 {
     QDialog dialog(parent);
-    dialog.setWindowTitle(QStringLiteral("OBS Plugin Logging"));
+    dialog.setWindowTitle(fxm_tr("OBSTitles.OBSPluginLogging"));
     dialog.resize(720, 650);
     auto *root = new QVBoxLayout(&dialog);
 
-    auto *enabled = new QCheckBox(QStringLiteral("Enable file logging"), &dialog);
+    auto *enabled = new QCheckBox(fxm_tr("OBSTitles.EnableFileLogging"), &dialog);
     enabled->setChecked(TitlePreferences::logging_enabled());
     root->addWidget(enabled);
 
     auto *form = new QFormLayout;
     auto *level = new QComboBox(&dialog);
-    level->addItem(QStringLiteral("Off"), 0);
-    level->addItem(QStringLiteral("Error"), 1);
-    level->addItem(QStringLiteral("Warning"), 2);
-    level->addItem(QStringLiteral("Info"), 3);
-    level->addItem(QStringLiteral("Debug"), 4);
-    level->addItem(QStringLiteral("Trace"), 5);
+    level->addItem(fxm_tr("OBSTitles.Off"), 0);
+    level->addItem(fxm_tr("OBSTitles.Error"), 1);
+    level->addItem(fxm_tr("OBSTitles.Warning"), 2);
+    level->addItem(fxm_tr("OBSTitles.Info"), 3);
+    level->addItem(fxm_tr("OBSTitles.Debug"), 4);
+    level->addItem(fxm_tr("OBSTitles.Trace"), 5);
     level->setCurrentIndex(qMax(0, level->findData(TitlePreferences::logging_level())));
-    form->addRow(QStringLiteral("Level"), level);
+    form->addRow(fxm_tr("OBSTitles.Level"), level);
 
     auto *pathRow = new QWidget(&dialog);
     auto *pathLayout = new QHBoxLayout(pathRow);
     pathLayout->setContentsMargins(0, 0, 0, 0);
     auto *path = new QLineEdit(TitlePreferences::logging_directory(), pathRow);
-    auto *browse = new QPushButton(QStringLiteral("Browse…"), pathRow);
+    auto *browse = new QPushButton(fxm_tr("OBSTitles.Browse"), pathRow);
     pathLayout->addWidget(path, 1);
     pathLayout->addWidget(browse);
-    form->addRow(QStringLiteral("Log folder"), pathRow);
+    form->addRow(fxm_tr("OBSTitles.LogFolder"), pathRow);
 
     auto *session = new QLabel(TitleLogger::currentSessionFilePath(), &dialog);
     session->setWordWrap(true);
     session->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    form->addRow(QStringLiteral("Current session"), session);
+    form->addRow(fxm_tr("OBSTitles.CurrentSession"), session);
 
-    auto *mirrorObs = new QCheckBox(QStringLiteral("Also write to the OBS log"), &dialog);
+    auto *mirrorObs = new QCheckBox(fxm_tr("OBSTitles.AlsoWriteToTheOBSLog"), &dialog);
     mirrorObs->setChecked(TitlePreferences::logging_mirror_to_obs());
     form->addRow(mirrorObs);
     root->addLayout(form);
 
-    auto *categoriesLabel = new QLabel(QStringLiteral("Logging categories"), &dialog);
+    auto *categoriesLabel = new QLabel(fxm_tr("OBSTitles.LoggingCategories2"), &dialog);
     QFont categoriesFont = categoriesLabel->font();
     categoriesFont.setBold(true);
     categoriesLabel->setFont(categoriesFont);
@@ -160,10 +161,10 @@ void show_logging_preferences(QWidget *parent)
     root->addWidget(scroll, 1);
 
     auto *actions = new QHBoxLayout;
-    auto *selectAll = new QPushButton(QStringLiteral("Select all"), &dialog);
-    auto *selectNone = new QPushButton(QStringLiteral("Select none"), &dialog);
-    auto *openFolder = new QPushButton(QStringLiteral("Open folder"), &dialog);
-    auto *clearLog = new QPushButton(QStringLiteral("Clear log"), &dialog);
+    auto *selectAll = new QPushButton(fxm_tr("OBSTitles.SelectAll"), &dialog);
+    auto *selectNone = new QPushButton(fxm_tr("OBSTitles.SelectNone"), &dialog);
+    auto *openFolder = new QPushButton(fxm_tr("OBSTitles.OpenFolder"), &dialog);
+    auto *clearLog = new QPushButton(fxm_tr("OBSTitles.ClearLog"), &dialog);
     actions->addWidget(selectAll);
     actions->addWidget(selectNone);
     actions->addStretch();
@@ -175,7 +176,7 @@ void show_logging_preferences(QWidget *parent)
     root->addWidget(buttons);
     QObject::connect(browse, &QPushButton::clicked, &dialog, [&] {
         const QString selected = QFileDialog::getExistingDirectory(
-            &dialog, QStringLiteral("Choose log folder"), path->text());
+            &dialog, fxm_tr("OBSTitles.ChooseLogFolder"), path->text());
         if (!selected.isEmpty()) path->setText(selected);
     });
     QObject::connect(selectAll, &QPushButton::clicked, &dialog, [categoryChecks] {
@@ -242,7 +243,7 @@ QString resolved_editor_executable()
         const QString root=qEnvironmentVariable(variable);
         if(root.isEmpty())continue;
         append_candidate(candidates,QDir(root).filePath(
-            QStringLiteral("Flux Suite/Flux Motion/Flux Motion.exe")));
+            fxm_tr("OBSTitles.FluxSuiteFluxMotionFluxMotionExe")));
     }
     append_candidate(candidates,QStandardPaths::findExecutable(
         QStringLiteral("flux-motion-editor.exe")));
@@ -272,13 +273,13 @@ void set_uncue_before_scene_transition(bool enabled)
 void show_plugin_preferences(QWidget *parent)
 {
     QDialog dialog(parent);
-    dialog.setWindowTitle(QStringLiteral("Flux Motion Plugin for OBS Preferences"));
+    dialog.setWindowTitle(fxm_tr("OBSTitles.FluxMotionPluginForOBSPreferences"));
     dialog.resize(660,500);
     auto *root=new QVBoxLayout(&dialog);
 
-    auto *cacheGroup=new QGroupBox(QStringLiteral("Cache / Prerendering"),&dialog);
+    auto *cacheGroup=new QGroupBox(fxm_tr("OBSTitles.CachePrerendering"),&dialog);
     auto *cacheForm=new QFormLayout(cacheGroup);
-    auto *cacheEnabled=new QCheckBox(QStringLiteral("Enable caching and prerendering"),cacheGroup);
+    auto *cacheEnabled=new QCheckBox(fxm_tr("OBSTitles.EnableCachingAndPrerendering"),cacheGroup);
     cacheEnabled->setChecked(CacheManager::instance().cacheEnabled());
     cacheForm->addRow(cacheEnabled);
     auto *ramLimit=new QSpinBox(cacheGroup);
@@ -286,49 +287,49 @@ void show_plugin_preferences(QWidget *parent)
                        std::min(32768,fxm::system_memory::maximum_cache_ram_mb()));
     ramLimit->setSingleStep(128);ramLimit->setSuffix(QStringLiteral(" MB"));
     ramLimit->setValue(TitlePreferences::cache_ram_limit_mb());
-    cacheForm->addRow(QStringLiteral("RAM cache limit"),ramLimit);
+    cacheForm->addRow(fxm_tr("OBSTitles.RamCacheLimit"),ramLimit);
 
     auto *diskRow=new QWidget(cacheGroup);auto *diskLayout=new QHBoxLayout(diskRow);
     diskLayout->setContentsMargins(0,0,0,0);
     auto *diskPath=new QLineEdit(CacheManager::instance().diskCacheLocation(),diskRow);
-    auto *browseDisk=new QPushButton(QStringLiteral("Browse…"),diskRow);
+    auto *browseDisk=new QPushButton(fxm_tr("OBSTitles.Browse"),diskRow);
     diskLayout->addWidget(diskPath,1);diskLayout->addWidget(browseDisk);
-    cacheForm->addRow(QStringLiteral("Disk cache folder"),diskRow);
+    cacheForm->addRow(fxm_tr("OBSTitles.DiskCacheFolder"),diskRow);
 
     QSettings sharedSettings(QString::fromUtf8(kSettingsOrganization),
                              QString::fromUtf8(kSettingsApplication));
     auto *startMode=new QComboBox(cacheGroup);
-    startMode->addItems({QStringLiteral("From current time"),QStringLiteral("From beginning")});
+    startMode->addItems({fxm_tr("OBSTitles.FromCurrentTime"),fxm_tr("OBSTitles.FromBeginning")});
     startMode->setCurrentIndex(std::clamp(sharedSettings.value(
         QString::fromUtf8(kPrerenderStartModeKey),0).toInt(),0,startMode->count()-1));
-    cacheForm->addRow(QStringLiteral("Prerender start"),startMode);
+    cacheForm->addRow(fxm_tr("OBSTitles.PrerenderStart"),startMode);
     auto *playbackMode=new QComboBox(cacheGroup);
-    playbackMode->addItems({QStringLiteral("Loop"),QStringLiteral("Ping-pong loop"),
-                            QStringLiteral("Play once"),QStringLiteral("Follow title playback mode")});
+    playbackMode->addItems({fxm_tr("OBSTitles.Loop"),fxm_tr("OBSTitles.PingPongLoop"),
+                            fxm_tr("OBSTitles.PlayOnce2"),fxm_tr("OBSTitles.FollowTitlePlaybackMode")});
     playbackMode->setCurrentIndex(std::clamp(sharedSettings.value(
         QString::fromUtf8(kPrerenderPlaybackModeKey),0).toInt(),0,playbackMode->count()-1));
-    cacheForm->addRow(QStringLiteral("Cached playback"),playbackMode);
+    cacheForm->addRow(fxm_tr("OBSTitles.CachedPlayback"),playbackMode);
     auto *cadenceMode=new QComboBox(cacheGroup);
-    cadenceMode->addItems({QStringLiteral("Skip frames to maintain timing"),
-                           QStringLiteral("Play every cached frame")});
+    cadenceMode->addItems({fxm_tr("OBSTitles.SkipFramesToMaintainTiming"),
+                           fxm_tr("OBSTitles.PlayEveryCachedFrame")});
     cadenceMode->setCurrentIndex(std::clamp(sharedSettings.value(
         QString::fromUtf8(kPrerenderCadenceModeKey),0).toInt(),0,cadenceMode->count()-1));
-    cacheForm->addRow(QStringLiteral("Playback cadence"),cadenceMode);
-    auto *cachedOnly=new QCheckBox(QStringLiteral("Play only after prerendering completes"),cacheGroup);
+    cacheForm->addRow(fxm_tr("OBSTitles.PlaybackCadence"),cadenceMode);
+    auto *cachedOnly=new QCheckBox(fxm_tr("OBSTitles.PlayOnlyAfterPrerenderingCompletes"),cacheGroup);
     cachedOnly->setChecked(sharedSettings.value(
         QString::fromUtf8(kPrerenderPlayAfterRenderingKey),false).toBool());
     cacheForm->addRow(cachedOnly);
-    auto *clearCache=new QPushButton(QStringLiteral("Clear all cache now"),cacheGroup);
+    auto *clearCache=new QPushButton(fxm_tr("OBSTitles.ClearAllCacheNow"),cacheGroup);
     cacheForm->addRow(clearCache);
-    auto *clearOnExit=new QCheckBox(QStringLiteral("Clear cache when OBS exits"),cacheGroup);
+    auto *clearOnExit=new QCheckBox(fxm_tr("OBSTitles.ClearCacheWhenOBSExits"),cacheGroup);
     clearOnExit->setChecked(TitlePreferences::clear_cache_on_exit());
     cacheForm->addRow(clearOnExit);
     root->addWidget(cacheGroup);
 
-    auto *transitionGroup = new QGroupBox(QStringLiteral("Scene transitions"), &dialog);
+    auto *transitionGroup = new QGroupBox(fxm_tr("OBSTitles.SceneTransitions"), &dialog);
     auto *transitionLayout = new QVBoxLayout(transitionGroup);
     auto *uncueBeforeTransition = new QCheckBox(
-        QStringLiteral("Enable per-source uncue before scene transitions"), transitionGroup);
+        fxm_tr("OBSTitles.EnablePerSourceUncueBeforeSceneTransitions"), transitionGroup);
     uncueBeforeTransition->setChecked(uncue_before_scene_transition());
     uncueBeforeTransition->setToolTip(QStringLiteral(
         "Only sources with Uncue before scene transition enabled in their Properties take part. "
@@ -337,29 +338,29 @@ void show_plugin_preferences(QWidget *parent)
     transitionLayout->addWidget(uncueBeforeTransition);
     root->addWidget(transitionGroup);
 
-    auto *editorGroup=new QGroupBox(QStringLiteral("Flux Motion"),&dialog);
+    auto *editorGroup=new QGroupBox(fxm_tr("OBSTitles.DockName"),&dialog);
     auto *editorForm=new QFormLayout(editorGroup);
     auto *editorRow=new QWidget(editorGroup);auto *editorLayout=new QHBoxLayout(editorRow);
     editorLayout->setContentsMargins(0,0,0,0);
     auto *editorPath=new QLineEdit(configured_editor_executable(),editorRow);
-    editorPath->setPlaceholderText(QStringLiteral("Automatic discovery"));
-    auto *browseEditor=new QPushButton(QStringLiteral("Browse…"),editorRow);
+    editorPath->setPlaceholderText(fxm_tr("OBSTitles.AutomaticDiscoveryPlaceholder"));
+    auto *browseEditor=new QPushButton(fxm_tr("OBSTitles.Browse"),editorRow);
     editorLayout->addWidget(editorPath,1);editorLayout->addWidget(browseEditor);
-    editorForm->addRow(QStringLiteral("Executable"),editorRow);
+    editorForm->addRow(fxm_tr("OBSTitles.Executable"),editorRow);
     const QString resolved=resolved_editor_executable();
     auto *resolvedLabel=new QLabel(resolved.isEmpty()
-        ? QStringLiteral("No installed Flux Motion application was detected.")
-        : QStringLiteral("Currently resolved: %1").arg(QDir::toNativeSeparators(resolved)),editorGroup);
+        ? fxm_tr("OBSTitles.NoInstalledFluxMotionApplicationWasDetected")
+        : fxm_tr("OBSTitles.CurrentlyResolved").arg(QDir::toNativeSeparators(resolved)),editorGroup);
     resolvedLabel->setWordWrap(true);editorForm->addRow(resolvedLabel);
     root->addWidget(editorGroup);
 
-    auto *loggingGroup = new QGroupBox(QStringLiteral("OBS Plugin Logging"), &dialog);
+    auto *loggingGroup = new QGroupBox(fxm_tr("OBSTitles.OBSPluginLogging"), &dialog);
     auto *loggingLayout = new QVBoxLayout(loggingGroup);
     auto *loggingHint = new QLabel(
-        QStringLiteral("Configure the plugin log level, folder, OBS mirroring and diagnostic categories."),
+        fxm_tr("OBSTitles.ConfigureThePluginLogLevelFolderOBS"),
         loggingGroup);
     loggingHint->setWordWrap(true);
-    auto *configureLogging = new QPushButton(QStringLiteral("Logging settings…"), loggingGroup);
+    auto *configureLogging = new QPushButton(fxm_tr("OBSTitles.LoggingSettings"), loggingGroup);
     loggingLayout->addWidget(loggingHint);
     loggingLayout->addWidget(configureLogging, 0, Qt::AlignLeft);
     root->addWidget(loggingGroup);
@@ -368,19 +369,19 @@ void show_plugin_preferences(QWidget *parent)
     root->addWidget(buttons);
     QObject::connect(browseDisk,&QPushButton::clicked,&dialog,[&]{
         const QString path=QFileDialog::getExistingDirectory(&dialog,
-            QStringLiteral("Choose disk cache folder"),diskPath->text());
+            fxm_tr("OBSTitles.ChooseDiskCacheFolder"),diskPath->text());
         if(!path.isEmpty())diskPath->setText(path);
     });
     QObject::connect(clearCache,&QPushButton::clicked,&dialog,[]{CacheManager::instance().clearAll();});
     QObject::connect(configureLogging,&QPushButton::clicked,&dialog,[&]{show_logging_preferences(&dialog);});
     QObject::connect(browseEditor,&QPushButton::clicked,&dialog,[&]{
 #if defined(Q_OS_WIN)
-        const QString filter=QStringLiteral("Applications (*.exe)");
+        const QString filter=fxm_tr("OBSTitles.ApplicationsExe");
 #else
-        const QString filter=QStringLiteral("All files (*)");
+        const QString filter=fxm_tr("OBSTitles.AllFiles2");
 #endif
         const QString path=QFileDialog::getOpenFileName(&dialog,
-            QStringLiteral("Choose Flux Motion executable"),editorPath->text(),filter);
+            fxm_tr("OBSTitles.ChooseFluxMotionExecutable"),editorPath->text(),filter);
         if(!path.isEmpty())editorPath->setText(QDir::toNativeSeparators(path));
     });
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
