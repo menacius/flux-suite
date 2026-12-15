@@ -36,10 +36,65 @@ qt_standard_project_setup(REQUIRES 6.7)
 add_library(flux-broadcaster-engine STATIC
     src/engine/gpu-adapter-info.cpp
     src/engine/gpu-adapter-info.h
+    src/engine/d3d12/d3d12-context.cpp
+    src/engine/d3d12/d3d12-context.h
+    src/engine/d3d12/d3d11-bridge.cpp
+    src/engine/d3d12/d3d11-bridge.h
+    src/engine/render-graph.cpp
+    src/engine/render-graph.h
+    src/engine/compositor-pipelines.cpp
+    src/engine/compositor-pipelines.h
+    src/engine/compositor.cpp
+    src/engine/compositor.h
+    src/engine/scene.h
+    src/engine/engine.cpp
+    src/engine/engine.h
+    src/engine/sources/source.h
+    src/engine/sources/generator-sources.cpp
+    src/engine/sources/generator-sources.h
+    src/engine/sources/graphics-capture-source.cpp
+    src/engine/sources/graphics-capture-source.h
+    src/engine/sources/camera-source.cpp
+    src/engine/sources/camera-source.h
+    src/engine/sources/image-source.cpp
+    src/engine/sources/image-source.h
 )
 target_include_directories(flux-broadcaster-engine PUBLIC src)
-target_link_libraries(flux-broadcaster-engine PUBLIC d3d12 dxgi)
-target_compile_definitions(flux-broadcaster-engine PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(flux-broadcaster-engine PUBLIC
+    d3d12 dxgi d3d11 dxguid windowsapp
+    mfplat mfreadwrite mf mfuuid windowscodecs dwmapi avrt ole32)
+target_compile_definitions(flux-broadcaster-engine PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
+if(MSVC)
+    target_compile_options(flux-broadcaster-engine PRIVATE /bigobj /W4 /wd4100)
+endif()
+
+# Compositor shaders: HLSL compiled by fxc (Windows SDK) into headers with
+# the bytecode, one per entry point.
+find_program(FLUX_FXC fxc
+    HINTS "$ENV{WindowsSdkVerBinPath}/x64"
+          "C:/Program Files (x86)/Windows Kits/10/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64"
+    REQUIRED)
+set(FLUX_BROADCASTER_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/compositor.hlsl")
+set(FLUX_BROADCASTER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
+set(FLUX_BROADCASTER_SHADER_HEADERS)
+foreach(entry vs_quad ps_rgba ps_rgbx ps_nv12 ps_test_pattern ps_copy ps_crossfade)
+    if(entry MATCHES "^vs_")
+        set(profile vs_5_1)
+    else()
+        set(profile ps_5_1)
+    endif()
+    set(header "${FLUX_BROADCASTER_SHADER_DIR}/compositor_${entry}.h")
+    add_custom_command(OUTPUT "${header}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${FLUX_BROADCASTER_SHADER_DIR}"
+        COMMAND "${FLUX_FXC}" /nologo /T ${profile} /E ${entry} /O3 /WX /Vn g_${entry}
+                /Fh "${header}" "${FLUX_BROADCASTER_HLSL}"
+        DEPENDS "${FLUX_BROADCASTER_HLSL}"
+        COMMENT "fxc ${entry}"
+        VERBATIM)
+    list(APPEND FLUX_BROADCASTER_SHADER_HEADERS "${header}")
+endforeach()
+target_sources(flux-broadcaster-engine PRIVATE ${FLUX_BROADCASTER_SHADER_HEADERS})
+target_include_directories(flux-broadcaster-engine PRIVATE "${FLUX_BROADCASTER_SHADER_DIR}")
 
 qt_add_executable(flux-broadcaster WIN32
     src/app/main.cpp
@@ -64,6 +119,9 @@ set(FLUX_BROADCASTER_QML
     qml/SelectableRow.qml
     qml/Monitor.qml
     qml/OutputCard.qml
+    qml/IconToggle.qml
+    qml/NumberField.qml
+    qml/AddSourcePopup.qml
 )
 # The QML lives in qml/ but belongs to the module's root directory.
 foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)
@@ -82,6 +140,8 @@ qt_add_qml_module(flux-broadcaster
     SOURCES
         src/ui/gpu-status.cpp
         src/ui/gpu-status.h
+        src/ui/engine-controller.cpp
+        src/ui/engine-controller.h
         src/ui/video-monitor-item.cpp
         src/ui/video-monitor-item.h
 )
@@ -97,11 +157,11 @@ qt_add_resources(flux-broadcaster "flux_broadcaster_icons"
 if(TARGET Qt6::ShaderTools)
     qt_add_shaders(flux-broadcaster "flux_broadcaster_shaders"
         PREFIX "/"
-        FILES shaders/test-pattern.vert shaders/test-pattern.frag)
+        FILES shaders/monitor.vert shaders/monitor.frag)
 else()
     qt_add_resources(flux-broadcaster "flux_broadcaster_shaders"
         PREFIX "/"
-        FILES shaders/test-pattern.vert.qsb shaders/test-pattern.frag.qsb)
+        FILES shaders/monitor.vert.qsb shaders/monitor.frag.qsb)
 endif()
 
 # Run from the build tree: copy the Qt runtime next to the executable.

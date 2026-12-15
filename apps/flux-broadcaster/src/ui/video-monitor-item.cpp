@@ -1,12 +1,20 @@
 #include "video-monitor-item.h"
 
+#include "engine-controller.h"
+
 #include <QFile>
+#include <QQuickWindow>
 #include <QMetaObject>
 #include <QPointer>
 #include <rhi/qrhi.h>
+#include <rhi/qrhi_platform.h>
 #include <rhi/qshader.h>
 
+#include <array>
 #include <memory>
+
+using flux::broadcaster::engine::Engine;
+using flux::broadcaster::engine::EngineOutput;
 
 namespace {
 
@@ -18,14 +26,6 @@ QShader load_shader(const QString &path)
     return QShader::fromSerialized(file.readAll());
 }
 
-/* Matches the std140 block in shaders/test-pattern.*. */
-struct FrameUniforms {
-    float time;
-    float aspect;
-    float ndc_y_up;
-    float pattern;
-};
-
 } // namespace
 
 class VideoMonitorRenderer : public QQuickRhiItemRenderer {
@@ -33,28 +33,59 @@ public:
     void initialize(QRhiCommandBuffer *) override
     {
         QRhi *rhi = this->rhi();
+        Engine *engine = EngineController::engine();
+
+        if (!m_checkedDevice) {
+            m_checkedDevice = true;
+            m_shared = false;
+            if (engine && rhi->backend() == QRhi::D3D12) {
+                const auto *handles = static_cast<const QRhiD3D12NativeHandles *>(rhi->nativeHandles());
+                /* Same device is required (the textures are shared as is);
+                 * Qt keeps its own queue, synchronised with fences below. */
+                m_shared = handles && handles->dev == engine->context().device() && handles->commandQueue;
+                if (m_shared)
+                    m_queue = static_cast<ID3D12CommandQueue *>(handles->commandQueue);
+            }
+            if (!m_shared) {
+                const auto *h = rhi->backend() == QRhi::D3D12
+                                    ? static_cast<const QRhiD3D12NativeHandles *>(rhi->nativeHandles())
+                                    : nullptr;
+                qWarning("Flux Broadcaster: the interface is not on the engine's D3D12 device; monitors stay "
+                         "black (backend %s, Qt device %p queue %p, engine device %p queue %p)",
+                         rhi->backendName(), h ? h->dev : nullptr, h ? h->commandQueue : nullptr,
+                         engine ? static_cast<void *>(engine->context().device()) : nullptr,
+                         engine ? static_cast<void *>(engine->context().queue()) : nullptr);
+            }
+        }
+
+        if (!m_uniforms) {
+            m_uniforms.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 16));
+            m_uniforms->create();
+            m_sampler.reset(rhi->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
+                                            QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge));
+            m_sampler->create();
+        }
+
         if (m_pipeline && m_renderPassFormat &&
             m_renderPassFormat->isCompatible(renderTarget()->renderPassDescriptor()))
             return;
 
-        if (!m_uniforms) {
-            m_uniforms.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer,
-                                            sizeof(FrameUniforms)));
-            m_uniforms->create();
-            m_bindings.reset(rhi->newShaderResourceBindings());
-            m_bindings->setBindings({QRhiShaderResourceBinding::uniformBuffer(
-                0, QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage,
-                m_uniforms.get())});
-            m_bindings->create();
-        }
+        /* A layout-only SRB: any slot's SRB is compatible with it. */
+        m_layoutSrb.reset(rhi->newShaderResourceBindings());
+        m_layoutSrb->setBindings({
+            QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_uniforms.get()),
+            QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage, nullptr,
+                                                      m_sampler.get()),
+        });
+        m_layoutSrb->create();
 
         m_pipeline.reset(rhi->newGraphicsPipeline());
         m_pipeline->setShaderStages({
-            {QRhiShaderStage::Vertex, load_shader(QStringLiteral(":/shaders/test-pattern.vert.qsb"))},
-            {QRhiShaderStage::Fragment, load_shader(QStringLiteral(":/shaders/test-pattern.frag.qsb"))},
+            {QRhiShaderStage::Vertex, load_shader(QStringLiteral(":/shaders/monitor.vert.qsb"))},
+            {QRhiShaderStage::Fragment, load_shader(QStringLiteral(":/shaders/monitor.frag.qsb"))},
         });
         m_pipeline->setVertexInputLayout({});
-        m_pipeline->setShaderResourceBindings(m_bindings.get());
+        m_pipeline->setShaderResourceBindings(m_layoutSrb.get());
         m_renderPassFormat.reset(renderTarget()->renderPassDescriptor()->newCompatibleRenderPassDescriptor());
         m_pipeline->setRenderPassDescriptor(m_renderPassFormat.get());
         m_pipeline->create();
@@ -63,16 +94,32 @@ public:
     void synchronize(QQuickRhiItem *item) override
     {
         auto *monitor = static_cast<VideoMonitorItem *>(item);
-        m_pattern = monitor->pattern();
-        m_time = monitor->time();
-        if (m_lastGpuMs >= 0.0) {
-            /* This runs on the render thread; bindings must see the value on
-             * the GUI thread. */
-            QMetaObject::invokeMethod(monitor, [target = QPointer<VideoMonitorItem>(monitor), ms = m_lastGpuMs] {
-                if (target)
-                    target->reportGpuFrameMs(ms);
-            }, Qt::QueuedConnection);
-            m_lastGpuMs = -1.0;
+        if (!m_frameEndConnected && monitor->window() && m_shared) {
+            /* After Qt submits a frame, tell the engine which slots it read. */
+            m_frameEndConnected = true;
+            ID3D12CommandQueue *queue = m_queue;
+            QObject::connect(monitor->window(), &QQuickWindow::afterFrameEnd, monitor->window(), [queue] {
+                Engine *engine = EngineController::engine();
+                if (!engine)
+                    return;
+                if (const std::uint64_t value = engine->completeInterfaceReads())
+                    queue->Signal(engine->interfaceFence(), value);
+            }, Qt::DirectConnection);
+        }
+        m_output = monitor->output() == VideoMonitorItem::Output::Program ? EngineOutput::Program
+                                                                         : EngineOutput::Preview;
+        if (m_reportGpuMs >= 0.0 || m_reportShared != m_shared) {
+            /* synchronize() runs on the render thread; bindings must see the
+             * values on the GUI thread. */
+            QMetaObject::invokeMethod(monitor,
+                                      [target = QPointer<VideoMonitorItem>(monitor), shared = m_shared,
+                                       ms = m_reportGpuMs] {
+                                          if (target)
+                                              target->report(shared, ms);
+                                      },
+                                      Qt::QueuedConnection);
+            m_reportShared = m_shared;
+            m_reportGpuMs = -1.0;
         }
     }
 
@@ -80,46 +127,95 @@ public:
     {
         QRhi *rhi = this->rhi();
         const QSize size = renderTarget()->pixelSize();
+        Engine *engine = EngineController::engine();
 
-        const FrameUniforms uniforms{
-            static_cast<float>(m_time),
-            size.height() > 0 ? float(size.width()) / float(size.height()) : 1.0f,
-            rhi->isYUpInNDC() ? 1.0f : 0.0f,
-            static_cast<float>(m_pattern),
-        };
+        QRhiShaderResourceBindings *srb = nullptr;
+        if (m_shared && engine) {
+            const Engine::OutputFrame frame = engine->latest(m_output);
+            if (frame.generation != m_generation || m_wrappedOutput != m_output)
+                wrapRing(rhi, engine, frame);
+            if (frame.slot >= 0 && m_slots[frame.slot].texture) {
+                engine->beginInterfaceRead(frame.slot);
+                /* GPU-side: Qt's queue waits for the engine frame. */
+                m_queue->Wait(engine->context().frameFence(), frame.fenceValue);
+                /* The engine leaves every slot in PIXEL_SHADER_RESOURCE. */
+                m_slots[frame.slot].texture->setNativeLayout(int(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
+                srb = m_slots[frame.slot].srb.get();
+            }
+        }
+
         QRhiResourceUpdateBatch *updates = rhi->nextResourceUpdateBatch();
-        updates->updateDynamicBuffer(m_uniforms.get(), 0, sizeof(uniforms), &uniforms);
+        const float yUp = rhi->isYUpInNDC() ? 1.0f : 0.0f;
+        updates->updateDynamicBuffer(m_uniforms.get(), 0, sizeof(float), &yUp);
 
-        cb->beginPass(renderTarget(), Qt::black, {1.0f, 0}, updates);
-        cb->setGraphicsPipeline(m_pipeline.get());
-        cb->setViewport(QRhiViewport(0, 0, float(size.width()), float(size.height())));
-        cb->setShaderResources();
-        cb->draw(3);
+        /* Transparent matches the clear value Qt creates the item texture with
+         * (black triggers a slow-clear warning); the monitor frame behind is
+         * black anyway. */
+        cb->beginPass(renderTarget(), Qt::transparent, {1.0f, 0}, updates);
+        if (srb) {
+            cb->setGraphicsPipeline(m_pipeline.get());
+            cb->setViewport(QRhiViewport(0, 0, float(size.width()), float(size.height())));
+            cb->setShaderResources(srb);
+            cb->draw(3);
+        }
         cb->endPass();
 
-        /* The RHI reports the GPU time of a frame a few frames later, for
-         * the whole window rather than this item; it is still the honest
-         * number for "how much GPU does the interface cost". */
         const double seconds = cb->lastCompletedGpuTime();
         if (seconds > 0.0)
-            m_lastGpuMs = seconds * 1000.0;
+            m_reportGpuMs = seconds * 1000.0;
     }
 
 private:
+    void wrapRing(QRhi *rhi, Engine *engine, const Engine::OutputFrame &frame)
+    {
+        m_generation = frame.generation;
+        m_wrappedOutput = m_output;
+        for (int slot = 0; slot < Engine::kOutputSlots; ++slot) {
+            Slot &s = m_slots[slot];
+            s.srb.reset();
+            s.texture.reset();
+            void *native = engine->outputTexture(m_output, slot);
+            if (!native)
+                continue;
+            s.texture.reset(rhi->newTexture(QRhiTexture::RGBA8, QSize(int(frame.width), int(frame.height))));
+            if (!s.texture->createFrom({quint64(native), int(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)})) {
+                s.texture.reset();
+                continue;
+            }
+            s.srb.reset(rhi->newShaderResourceBindings());
+            s.srb->setBindings({
+                QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage, m_uniforms.get()),
+                QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage,
+                                                          s.texture.get(), m_sampler.get()),
+            });
+            s.srb->create();
+        }
+    }
+
+    struct Slot {
+        std::unique_ptr<QRhiTexture> texture;
+        std::unique_ptr<QRhiShaderResourceBindings> srb;
+    };
+
     std::unique_ptr<QRhiBuffer> m_uniforms;
-    std::unique_ptr<QRhiShaderResourceBindings> m_bindings;
+    std::unique_ptr<QRhiSampler> m_sampler;
+    std::unique_ptr<QRhiShaderResourceBindings> m_layoutSrb;
     std::unique_ptr<QRhiGraphicsPipeline> m_pipeline;
     std::unique_ptr<QRhiRenderPassDescriptor> m_renderPassFormat;
-    int m_pattern = 0;
-    double m_time = 0.0;
-    double m_lastGpuMs = -1.0;
+    std::array<Slot, Engine::kOutputSlots> m_slots;
+    std::uint64_t m_generation = 0;
+    EngineOutput m_output = EngineOutput::Program;
+    EngineOutput m_wrappedOutput = EngineOutput::Program;
+    bool m_checkedDevice = false;
+    bool m_frameEndConnected = false;
+    ID3D12CommandQueue *m_queue = nullptr;
+    bool m_shared = false;
+    bool m_reportShared = true;
+    double m_reportGpuMs = -1.0;
 };
 
 VideoMonitorItem::VideoMonitorItem(QQuickItem *parent) : QQuickRhiItem(parent)
 {
-    /* Keep the monitor's texture at the item's pixel size. */
-    setFixedColorBufferWidth(0);
-    setFixedColorBufferHeight(0);
 }
 
 QQuickRhiItemRenderer *VideoMonitorItem::createRenderer()
@@ -127,28 +223,23 @@ QQuickRhiItemRenderer *VideoMonitorItem::createRenderer()
     return new VideoMonitorRenderer;
 }
 
-void VideoMonitorItem::setPattern(int pattern)
+void VideoMonitorItem::setOutput(Output output)
 {
-    if (m_pattern == pattern)
+    if (m_output == output)
         return;
-    m_pattern = pattern;
-    emit patternChanged();
+    m_output = output;
+    emit outputChanged();
     update();
 }
 
-void VideoMonitorItem::setTime(double time)
+void VideoMonitorItem::report(bool sharedDevice, double gpuMs)
 {
-    if (qFuzzyCompare(m_time, time))
-        return;
-    m_time = time;
-    emit timeChanged();
-    update();
-}
-
-void VideoMonitorItem::reportGpuFrameMs(double ms)
-{
-    if (qFuzzyCompare(m_gpuFrameMs, ms))
-        return;
-    m_gpuFrameMs = ms;
-    emit gpuFrameMsChanged();
+    if (m_sharedDevice != sharedDevice) {
+        m_sharedDevice = sharedDevice;
+        emit sharedDeviceChanged();
+    }
+    if (gpuMs >= 0.0 && !qFuzzyCompare(m_gpuFrameMs, gpuMs)) {
+        m_gpuFrameMs = gpuMs;
+        emit gpuFrameMsChanged();
+    }
 }

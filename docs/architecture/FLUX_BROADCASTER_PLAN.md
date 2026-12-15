@@ -118,8 +118,8 @@ noise suppression). Buses με routing ανά output. Loudness meter (LUFS) γι
 
 | Φάση | Περιεχόμενο | Κριτήριο ολοκλήρωσης |
 | --- | --- | --- |
-| **0. Σκελετός** (αυτό το commit) | CMake target, παράθυρο QML σε D3D12, preview με test pattern στην GPU, πληροφορίες GPU, mock layout | Χτίζεται και ανοίγει. Η γραμμή κατάστασης δείχνει backend και GPU. |
-| **1. Μηχανή** | Δικό μας D3D12 device κοινό με το Qt, render graph, σκηνές με layers, capture οθόνης και κάμερας | 1080p60 program με 2 πηγές, < 1 ms GPU ανά frame. |
+| **0. Σκελετός** ✅ | CMake target, παράθυρο QML σε D3D12, preview με test pattern στην GPU, πληροφορίες GPU, mock layout | Χτίζεται και ανοίγει. Η γραμμή κατάστασης δείχνει backend και GPU. |
+| **1. Μηχανή** ✅ | Δικό μας D3D12 device κοινό με το Qt, render graph, σκηνές με layers, capture οθόνης και κάμερας | 1080p60 program με 2 πηγές, < 1 ms GPU ανά frame. |
 | **2. Ένα output** | NVENC από texture, RTMP + εγγραφή MKV, mixer ήχου, sync | Stream 1 ώρας χωρίς dropped frames ή απόκλιση ήχου. |
 | **3. Πολλά outputs** | Μοιρασμένα encodes, πολλαπλά canvases (κάθετο), ISO, SRT/WHIP | 3 outputs ταυτόχρονα με 2 encodes. |
 | **4. Flux Motion** | Host interfaces, τίτλοι ως πηγές, dock cues, editor μέσα από την εφαρμογή | Live cue από το dock βγαίνει στο program στο επόμενο frame. |
@@ -130,5 +130,8 @@ noise suppression). Buses με routing ανά output. Loudness meter (LUFS) γι
 
 1. Κοινό D3D12 device με το Qt, ή ξεχωριστό device με shared handles; Το κοινό είναι πιο γρήγορο. Το ξεχωριστό
    είναι πιο ανθεκτικό, γιατί ένα crash του UI δεν ρίχνει το stream. Πρόταση: κοινό στη φάση 1, και μέτρηση.
+   **Αποτέλεσμα φάσης 1:** το Qt 6.8 μοιράζεται το device αλλά φτιάχνει δική του command queue. Ο συγχρονισμός
+   γίνεται με fences στην GPU (το Qt περιμένει το frame fence της μηχανής και σηματοδοτεί ένα interface fence
+   πριν ξαναγραφτεί το slot). Μέτρηση: μηχανή 0.03–0.07 ms GPU ανά frame, interface 0.12 ms.
 2. Linux: Vulkan και PipeWire capture, ή μόνο Windows στην αρχή; Πρόταση: μόνο Windows μέχρι τη φάση 3.
 3. Άδεια χρήσης και licensing των SDK (NVENC, Streamline, NDI, DeckLink) για διανομή μέσα στο Flux Suite.

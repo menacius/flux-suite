@@ -3,44 +3,35 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Flux.Broadcaster
 
-/* Skeleton layout. Scenes, sources and outputs are sample data until the
- * engine provides them; nothing is captured, encoded or sent yet. */
+/* Scenes, sources, monitors and transitions are live (engine). Outputs and
+ * audio are still sample data: nothing is encoded or sent yet (phase 2). */
 ApplicationWindow {
     id: window
     width: 1600
     height: 900
     minimumWidth: 1100
     minimumHeight: 640
-    visible: false   /* main.cpp configures the graphics device, then shows it */
+    visible: false   /* main.cpp hands Qt the engine's device, then shows it */
     color: Theme.gutter
     title: "Flux Broadcaster " + fluxVersion + " — Development Version " + fluxDevelopmentVersion
 
-    property real clock: 0
-    property bool studioMode: true
-    property int currentScene: 0
-    property int currentSource: 0
+    readonly property var stats: EngineController.stats
     readonly property bool anyLive: outputs.liveCount > 0
 
+    /* Redraw the monitors every display frame; the engine runs at its own
+     * rate and the monitors show its newest frame. */
     FrameAnimation {
         running: true
-        onTriggered: window.clock += frameTime
+        onTriggered: {
+            programMonitor.refresh()
+            if (EngineController.studioMode)
+                previewMonitor.refresh()
+        }
     }
 
-    ListModel {
-        id: scenes
-        ListElement { name: "Opening"; sources: 3 }
-        ListElement { name: "Main Camera"; sources: 4 }
-        ListElement { name: "Interview — 2 Shot"; sources: 5 }
-        ListElement { name: "Screen Share"; sources: 3 }
-        ListElement { name: "Break"; sources: 2 }
-    }
-    ListModel {
-        id: sources
-        ListElement { name: "Lower Third — Guest"; kind: "Flux Motion"; icon: "scene"; shown: true; locked: false }
-        ListElement { name: "Camera 1 — Sony FX3"; kind: "DeckLink"; icon: "source-camera"; shown: true; locked: true }
-        ListElement { name: "Desktop 2"; kind: "Display"; icon: "source-display"; shown: false; locked: false }
-        ListElement { name: "Background Plate"; kind: "Image"; icon: "source-image"; shown: true; locked: true }
-    }
+    Shortcut { sequence: "Space"; enabled: EngineController.studioMode; onActivated: EngineController.fade() }
+    Shortcut { sequence: "Return"; enabled: EngineController.studioMode; onActivated: EngineController.cut() }
+
     ListModel {
         id: outputs
         property int liveCount: 0
@@ -61,7 +52,6 @@ ApplicationWindow {
             if (running) setProperty(index, "seconds", 0)
             countLive()
         }
-        /* Go Live and Record start or stop every armed output of that kind. */
         function toggleKind(kind) {
             let anyRunning = false
             for (let i = 0; i < count; ++i)
@@ -110,6 +100,7 @@ ApplicationWindow {
         default: return "Unknown"
         }
     }
+    function ms(value) { return value !== undefined ? Number(value).toFixed(2) + " ms" : "—" }
 
     /* Top bar */
     header: Rectangle {
@@ -134,7 +125,7 @@ ApplicationWindow {
             }
             Column {
                 Text { text: "Flux Broadcaster"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.Bold }
-                Text { text: qsTr("Profile: Studio A · Scene collection: Evening Show"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+                Text { text: qsTr("Scene collection saved automatically"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
             }
             Item { Layout.fillWidth: true }
 
@@ -142,8 +133,8 @@ ApplicationWindow {
                 text: qsTr("Studio mode")
                 iconName: "studio-mode"
                 checkable: true
-                checked: window.studioMode
-                onToggled: window.studioMode = checked
+                checked: EngineController.studioMode
+                onToggled: EngineController.studioMode = checked
             }
             Rectangle { width: 1; height: 24; color: Theme.border }
             FluxButton {
@@ -173,7 +164,7 @@ ApplicationWindow {
 
         /* Left: scenes and sources */
         ColumnLayout {
-            Layout.preferredWidth: 260
+            Layout.preferredWidth: 270
             Layout.fillWidth: false
             Layout.fillHeight: true
             spacing: 8
@@ -181,25 +172,49 @@ ApplicationWindow {
             Panel {
                 title: qsTr("Scenes")
                 Layout.fillWidth: true
-                Layout.preferredHeight: 250
-                actions: FluxButton { iconName: "add"; compact: true; tone: "transparent" }
+                Layout.preferredHeight: 260
+                actions: [
+                    FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: EngineController.scenes.length > 1
+                                 ToolTip.visible: hovered; ToolTip.text: qsTr("Remove scene")
+                                 onClicked: EngineController.removeScene(EngineController.editIndex) },
+                    FluxButton { iconName: "add"; compact: true; tone: "transparent"
+                                 ToolTip.visible: hovered; ToolTip.text: qsTr("Add scene")
+                                 onClicked: EngineController.addScene() }
+                ]
                 ListView {
                     anchors.fill: parent
                     anchors.margins: 4
-                    model: scenes
+                    model: EngineController.scenes
                     spacing: 2
                     clip: true
                     delegate: SelectableRow {
+                        id: sceneRow
                         required property int index
-                        required property string name
-                        required property int sources
+                        required property var modelData
                         width: ListView.view.width
                         iconName: "scene"
-                        label: name
-                        detail: sources
-                        selected: index === window.currentScene
-                        live: index === 1
-                        onClicked: window.currentScene = index
+                        label: modelData.name
+                        detail: modelData.layerCount
+                        selected: index === EngineController.editIndex
+                        live: index === EngineController.programIndex
+                        onClicked: EngineController.activateScene(index)
+
+                        TapHandler {
+                            acceptedButtons: Qt.LeftButton
+                            onDoubleTapped: { rename.text = sceneRow.modelData.name; rename.visible = true; rename.forceActiveFocus(); rename.selectAll() }
+                        }
+                        TextField {
+                            id: rename
+                            visible: false
+                            anchors.fill: parent
+                            anchors.leftMargin: 30
+                            color: Theme.bright
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSize
+                            background: Rectangle { color: Theme.input; radius: 4; border.color: Theme.accent }
+                            onEditingFinished: { EngineController.renameScene(sceneRow.index, text); visible = false }
+                            Keys.onEscapePressed: visible = false
+                        }
                     }
                 }
             }
@@ -207,30 +222,61 @@ ApplicationWindow {
                 title: qsTr("Sources")
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                actions: FluxButton { iconName: "add"; compact: true; tone: "transparent" }
+                actions: [
+                    FluxButton { iconName: "move-up"; compact: true; tone: "transparent"; enabled: EngineController.selectedLayer > 0
+                                 onClicked: EngineController.moveLayer(EngineController.selectedLayer, -1) },
+                    FluxButton { iconName: "move-down"; compact: true; tone: "transparent"
+                                 enabled: EngineController.selectedLayer >= 0 && EngineController.selectedLayer < EngineController.layers.length - 1
+                                 onClicked: EngineController.moveLayer(EngineController.selectedLayer, 1) },
+                    FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: EngineController.selectedLayer >= 0
+                                 ToolTip.visible: hovered; ToolTip.text: qsTr("Remove source")
+                                 onClicked: EngineController.removeLayer(EngineController.selectedLayer) },
+                    FluxButton { iconName: "add"; compact: true; tone: "transparent"
+                                 ToolTip.visible: hovered; ToolTip.text: qsTr("Add source")
+                                 onClicked: addSource.open() }
+                ]
+                AddSourcePopup {
+                    id: addSource
+                    x: parent.width - width - 4
+                    y: 4
+                }
                 ListView {
                     anchors.fill: parent
                     anchors.margins: 4
-                    model: sources
+                    model: EngineController.layers
                     spacing: 2
                     clip: true
                     delegate: SelectableRow {
                         required property int index
-                        required property string name
-                        required property string icon
-                        required property bool shown
-                        required property bool locked
+                        required property var modelData
                         width: ListView.view.width
-                        iconName: icon
-                        label: name
-                        selected: index === window.currentSource
-                        opacity: shown ? 1 : 0.5
-                        onClicked: window.currentSource = index
+                        height: 42
+                        iconName: modelData.icon
+                        label: modelData.name
+                        selected: index === EngineController.selectedLayer
+                        opacity: modelData.visible ? 1 : 0.5
+                        onClicked: EngineController.selectedLayer = index
                         trailing: [
-                            FluxIcon { name: "visible"; size: 15; color: shown ? Theme.text : Theme.disabled },
-                            FluxIcon { name: "lock"; size: 15; color: locked ? Theme.text : Theme.disabled }
+                            IconToggle { name: "visible"; on: modelData.visible; onClicked: EngineController.setLayerVisible(index, !modelData.visible) },
+                            IconToggle { name: "lock"; on: modelData.locked; onClicked: EngineController.setLayerLocked(index, !modelData.locked) }
                         ]
+                        Text {
+                            x: 34
+                            y: 25
+                            text: modelData.status
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                        }
                     }
+                }
+                Text {
+                    visible: EngineController.layers.length === 0
+                    anchors.centerIn: parent
+                    text: qsTr("No sources. Add one with +")
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
                 }
             }
         }
@@ -255,28 +301,32 @@ ApplicationWindow {
 
                     Monitor {
                         id: previewMonitor
-                        visible: window.studioMode
+                        visible: EngineController.studioMode
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.preferredWidth: 1
                         label: qsTr("Preview")
-                        pattern: 1
-                        time: window.clock
+                        output: VideoMonitorItem.Preview
                     }
                     ColumnLayout {
-                        visible: window.studioMode
+                        visible: EngineController.studioMode
                         Layout.fillWidth: false
                         Layout.preferredWidth: 104
                         Layout.alignment: Qt.AlignVCenter
                         spacing: 8
-                        FluxButton { text: qsTr("Cut"); Layout.fillWidth: true }
-                        FluxButton { text: qsTr("Fade"); iconName: "transition"; Layout.fillWidth: true; tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.bright }
-                        Text {
-                            text: "300 ms"
-                            color: Theme.muted
-                            font.family: Theme.monoFamily
-                            font.pixelSize: Theme.smallFontSize
-                            Layout.alignment: Qt.AlignHCenter
+                        FluxButton { text: qsTr("Cut"); Layout.fillWidth: true; onClicked: EngineController.cut()
+                                     ToolTip.visible: hovered; ToolTip.text: qsTr("Cut to preview (Enter)") }
+                        FluxButton { text: qsTr("Fade"); iconName: "transition"; Layout.fillWidth: true
+                                     tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.bright
+                                     enabled: !EngineController.transitioning
+                                     onClicked: EngineController.fade()
+                                     ToolTip.visible: hovered; ToolTip.text: qsTr("Fade to preview (Space)") }
+                        NumberField {
+                            Layout.fillWidth: true
+                            label: ""
+                            suffix: "ms"
+                            value: EngineController.transitionMs
+                            onCommitted: (v) => EngineController.transitionMs = v
                         }
                     }
                     Monitor {
@@ -286,8 +336,7 @@ ApplicationWindow {
                         Layout.preferredWidth: 1
                         label: qsTr("Program")
                         onAir: window.anyLive
-                        pattern: 0
-                        time: window.clock
+                        output: VideoMonitorItem.Program
                     }
                 }
             }
@@ -313,7 +362,7 @@ ApplicationWindow {
                                 required property string modelData
                                 spacing: 6
                                 height: parent.height
-                                /* Meter; empty until the audio engine exists. */
+                                /* Meter; empty until the audio engine exists (phase 2). */
                                 Rectangle {
                                     width: 14
                                     height: parent.height - 44
@@ -329,7 +378,7 @@ ApplicationWindow {
                     }
                 }
                 Panel {
-                    title: qsTr("Outputs") + "  ·  " + outputs.liveCount + " " + qsTr("running")
+                    title: qsTr("Outputs") + "  ·  " + qsTr("sample data until phase 2")
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     actions: FluxButton { iconName: "add"; compact: true; tone: "transparent" }
@@ -365,75 +414,85 @@ ApplicationWindow {
             }
         }
 
-        /* Right: properties and GPU */
+        /* Right: properties and performance */
         ColumnLayout {
-            Layout.preferredWidth: 300
+            Layout.preferredWidth: 310
             Layout.fillWidth: false
             Layout.fillHeight: true
             spacing: 8
 
             Panel {
+                id: propertiesPanel
                 title: qsTr("Properties")
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Column {
+                readonly property var current: EngineController.layer
+                readonly property bool hasLayer: current.name !== undefined
+                readonly property bool editable: hasLayer && !current.locked
+
+                Text {
+                    visible: !propertiesPanel.hasLayer
+                    anchors.centerIn: parent
+                    text: qsTr("Select a source to edit it")
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                }
+                Flickable {
+                    visible: propertiesPanel.hasLayer
                     anchors.fill: parent
-                    anchors.margins: 14
-                    spacing: 10
-                    Text {
-                        text: sources.get(window.currentSource).name
-                        color: Theme.bright
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 14
-                        font.weight: Font.DemiBold
-                    }
-                    Text {
-                        text: sources.get(window.currentSource).kind
-                        color: Theme.accentText
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.smallFontSize
-                    }
-                    Repeater {
-                        model: [[qsTr("Position"), "0, 0"], [qsTr("Size"), "1920 × 1080"], [qsTr("Rotation"), "0°"],
-                                [qsTr("Opacity"), "100%"], [qsTr("Blend"), qsTr("Normal")], [qsTr("Upscaler"), qsTr("Off")]]
-                        delegate: RowLayout {
-                            required property var modelData
-                            width: parent.width
-                            Text { text: modelData[0]; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; Layout.fillWidth: true }
-                            Rectangle {
-                                width: 130; height: 26; radius: 4
-                                color: Theme.input
-                                border.color: Theme.border
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    x: 8
-                                    text: modelData[1]
-                                    color: Theme.text
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Theme.fontSize
-                                }
-                            }
+                    contentHeight: props.implicitHeight + 28
+                    clip: true
+                    Column {
+                        id: props
+                        readonly property var current: propertiesPanel.current
+                        readonly property bool editable: propertiesPanel.editable
+                        x: 14
+                        y: 14
+                        width: parent.width - 28
+                        spacing: 8
+
+                        Text { text: props.current.name || ""; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+                        Text { text: (props.current.kind || "") + " · " + (props.current.status || ""); color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; width: parent.width; elide: Text.ElideRight }
+                        Text { visible: props.current.locked === true; text: qsTr("Locked: unlock it in Sources to edit"); color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+
+                        Item { width: 1; height: 4 }
+                        Text { text: qsTr("Transform"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold; font.capitalization: Font.AllUppercase }
+                        NumberField { width: parent.width; label: qsTr("X"); suffix: "px"; value: props.current.x || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("x", v) }
+                        NumberField { width: parent.width; label: qsTr("Y"); suffix: "px"; value: props.current.y || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("y", v) }
+                        NumberField { width: parent.width; label: qsTr("Width"); suffix: "px"; value: props.current.width || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("width", v) }
+                        NumberField { width: parent.width; label: qsTr("Height"); suffix: "px"; value: props.current.height || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("height", v) }
+                        NumberField { width: parent.width; label: qsTr("Rotation"); suffix: "°"; value: props.current.rotation || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("rotation", v) }
+                        NumberField { width: parent.width; label: qsTr("Opacity"); suffix: "%"; value: props.current.opacity || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("opacity", v) }
+                        FluxButton {
+                            text: props.current.fit ? qsTr("Fitted to canvas") : qsTr("Fit to canvas")
+                            iconName: "fit"
+                            compact: true
+                            enabled: props.editable && !props.current.fit
+                            onClicked: EngineController.fitLayer()
                         }
+
+                        Item { width: 1; height: 4 }
+                        Text { text: qsTr("Crop"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold; font.capitalization: Font.AllUppercase }
+                        NumberField { width: parent.width; label: qsTr("Left"); suffix: "px"; value: props.current.cropLeft || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropLeft", v) }
+                        NumberField { width: parent.width; label: qsTr("Top"); suffix: "px"; value: props.current.cropTop || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropTop", v) }
+                        NumberField { width: parent.width; label: qsTr("Right"); suffix: "px"; value: props.current.cropRight || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropRight", v) }
+                        NumberField { width: parent.width; label: qsTr("Bottom"); suffix: "px"; value: props.current.cropBottom || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropBottom", v) }
                     }
                 }
             }
             Panel {
-                title: qsTr("GPU")
+                title: qsTr("Performance")
                 Layout.fillWidth: true
-                Layout.preferredHeight: 230
+                Layout.preferredHeight: 250
                 Column {
                     anchors.fill: parent
                     anchors.margins: 14
-                    spacing: 6
+                    spacing: 5
                     Text { text: GpuStatus.adapterName; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 13; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
-                    Text {
-                        text: GpuStatus.vendor + " · " + GpuStatus.videoMemory + " · FL " + GpuStatus.featureLevel + " · SM " + GpuStatus.shaderModel
-                        color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
-                    }
                     Flow {
                         width: parent.width
                         spacing: 4
-                        topPadding: 4
                         Repeater {
                             model: GpuStatus.capabilities
                             delegate: Rectangle {
@@ -444,19 +503,48 @@ ApplicationWindow {
                             }
                         }
                     }
-                    Item { width: 1; height: 6 }
-                    Text { text: qsTr("Interface renderer: ") + window.apiName(programMonitor.GraphicsInfo.api); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
-                    Text {
-                        text: qsTr("GPU time per frame: ") + (programMonitor.gpuFrameMs > 0 ? programMonitor.gpuFrameMs.toFixed(2) + " ms" : "—")
-                        color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
-                    }
-                    Text {
-                        text: qsTr("Adapters: ") + GpuStatus.adapters.join(", ")
-                        color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: 10
-                        width: parent.width; wrapMode: Text.WordWrap
+                    Item { width: 1; height: 4 }
+                    Repeater {
+                        model: [
+                            [qsTr("Engine"), Number(window.stats.fps || 0).toFixed(1) + " fps"],
+                            [qsTr("Engine GPU / frame"), window.ms(window.stats.gpuMs)],
+                            [qsTr("Engine CPU / frame"), window.ms(window.stats.cpuMs)],
+                            [qsTr("Render passes"), (window.stats.executedPasses || 0) + " / " + (window.stats.passes || 0)],
+                            [qsTr("Late frames"), String(window.stats.lateFrames || 0)],
+                            [qsTr("Interface GPU / frame"), window.ms(programMonitor.gpuFrameMs)],
+                            [qsTr("Shared D3D12 device"), programMonitor.sharedDevice ? qsTr("Yes") : qsTr("No")]
+                        ]
+                        delegate: RowLayout {
+                            required property var modelData
+                            width: parent.width
+                            Text { text: modelData[0]; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; Layout.fillWidth: true }
+                            Text { text: modelData[1]; color: Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
+                        }
                     }
                 }
             }
+        }
+    }
+
+    /* Error toast */
+    Rectangle {
+        id: toast
+        visible: opacity > 0
+        opacity: 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 20
+        width: Math.min(toastText.implicitWidth + 32, parent.width - 80)
+        height: toastText.implicitHeight + 18
+        radius: Theme.radius
+        color: Theme.liveDim
+        border.color: Theme.live
+        Text { id: toastText; anchors.centerIn: parent; width: parent.width - 32; wrapMode: Text.WordWrap; text: EngineController.lastError; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
+        Behavior on opacity { NumberAnimation { duration: 150 } }
+        Timer { id: toastTimer; interval: 5000; onTriggered: toast.opacity = 0 }
+        Connections {
+            target: EngineController
+            function onLastErrorChanged() { toast.opacity = 1; toastTimer.restart() }
         }
     }
 
@@ -472,8 +560,8 @@ ApplicationWindow {
             spacing: 16
             Text { text: window.apiName(programMonitor.GraphicsInfo.api); color: Theme.accentText; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold }
             Text { text: GpuStatus.adapterName; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
-            Text { text: "GPU " + (programMonitor.gpuFrameMs > 0 ? programMonitor.gpuFrameMs.toFixed(2) + " ms" : "—"); color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
-            Text { text: qsTr("Skeleton: sample scenes and outputs, nothing is captured or sent"); color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+            Text { text: Number(window.stats.fps || 0).toFixed(0) + " fps · GPU " + window.ms(window.stats.gpuMs); color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
+            Text { text: qsTr("Outputs and audio are sample data until phase 2"); color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
             Item { Layout.fillWidth: true }
             Text { text: "Development Version " + fluxDevelopmentVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
         }

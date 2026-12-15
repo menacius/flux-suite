@@ -1,0 +1,144 @@
+#pragma once
+
+/* The broadcaster engine: owns the GPU, the sources and the render thread.
+ *
+ * The render thread produces one program frame (and one preview frame in
+ * studio mode) per canvas tick into a ring of textures. The interface runs
+ * on the same D3D12 device but its own queue; the two synchronise on the GPU:
+ *   - the interface's queue waits for the frame fence of the slot it shows;
+ *   - after submitting a frame that read slots, the interface signals the
+ *     interface fence, and the engine's queue waits for it before writing
+ *     those slots again;
+ *   - a slot the interface has started reading but not yet submitted is
+ *     never chosen for writing. */
+
+#include "compositor-pipelines.h"
+#include "compositor.h"
+#include "d3d12/d3d11-bridge.h"
+#include "d3d12/d3d12-context.h"
+#include "render-graph.h"
+#include "scene.h"
+#include "sources/source.h"
+
+#include <atomic>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+namespace flux::broadcaster::engine {
+
+struct EngineStats {
+    double fps = 0;            /* frames produced per second */
+    double cpuFrameMs = 0;     /* render-thread time to build and submit a frame */
+    double gpuFrameMs = 0;     /* GPU time of a frame, from timestamps */
+    std::uint32_t passes = 0;  /* passes declared */
+    std::uint32_t executedPasses = 0;
+    std::uint64_t frames = 0;
+    std::uint64_t lateFrames = 0; /* ticks the render thread missed */
+    std::size_t pooledTextures = 0;
+};
+
+enum class EngineOutput { Program, Preview };
+
+class Engine {
+public:
+    static constexpr int kOutputSlots = 4;
+
+    Engine();
+    ~Engine();
+
+    D3D12Context &context() { return *m_context; }
+
+    void start();
+    void stop();
+
+    /* Seconds on the engine clock (transitions are timed with it). */
+    double clock() const;
+
+    /* Sources. createSource returns 0 and sets error on failure. */
+    SourceId createSource(SourceKind kind, const SourceSettings &settings, std::string &error,
+                          SourceId id = 0);
+    void destroySource(SourceId id);
+    std::string sourceStatus(SourceId id) const;
+    std::pair<std::uint32_t, std::uint32_t> sourceSize(SourceId id) const;
+
+    /* The scenes to render from the next frame on. */
+    void setState(std::shared_ptr<const RenderState> state);
+
+    /* Newest finished frame, for the interface. generation changes when the
+     * ring is recreated (canvas size change). */
+    struct OutputFrame {
+        ID3D12Resource *texture = nullptr;
+        int slot = -1;
+        std::uint32_t width = 0, height = 0;
+        std::uint64_t generation = 0;
+        std::uint64_t serial = 0;
+        std::uint64_t fenceValue = 0; /* frame fence value when the slot is complete */
+    };
+    OutputFrame latest(EngineOutput output) const;
+    ID3D12Resource *outputTexture(EngineOutput output, int slot) const;
+
+    /* Interface side (render thread). beginInterfaceRead() before recording
+     * a read of slot; after the interface has submitted its frame, call
+     * completeInterfaceReads() and, when it returns non-zero, signal
+     * interfaceFence() to that value on the interface's queue. */
+    void beginInterfaceRead(int slot);
+    std::uint64_t completeInterfaceReads();
+    ID3D12Fence *interfaceFence() const { return m_interfaceFence.Get(); }
+
+    EngineStats stats() const;
+
+private:
+    void run();
+    void renderFrame(const RenderState &state, double time);
+    void ensureOutputs(const Canvas &canvas);
+    D3D11Bridge &bridge();
+
+    std::unique_ptr<D3D12Context> m_context;
+    std::unique_ptr<CompositorPipelines> m_pipelines;
+    std::unique_ptr<TexturePool> m_pool;
+    std::unique_ptr<D3D11Bridge> m_bridge;
+    std::mutex m_bridgeMutex;
+    Compositor m_compositor;
+
+    std::thread m_thread;
+    std::atomic<bool> m_running{false};
+    long long m_epochTicks = 0;
+    long long m_tickFrequency = 1;
+
+    mutable std::mutex m_sourceMutex;
+    std::map<SourceId, std::shared_ptr<Source>> m_sources;
+    std::vector<std::shared_ptr<Source>> m_pendingDestroy;
+    std::vector<std::pair<std::shared_ptr<Source>, std::uint64_t>> m_graveyard; /* render thread */
+    SourceId m_nextSourceId = 1;
+
+    mutable std::mutex m_stateMutex;
+    std::shared_ptr<const RenderState> m_state;
+
+    /* Output ring; written by the render thread, read by the interface. */
+    struct Ring {
+        std::array<ComPtr<ID3D12Resource>, kOutputSlots> textures;
+    };
+    std::array<Ring, 2> m_rings;
+    std::uint32_t m_ringWidth = 0, m_ringHeight = 0;
+    std::atomic<std::uint64_t> m_generation{0};
+    std::atomic<int> m_latestSlot{-1};
+    struct SlotState {
+        std::uint64_t producedValue = 0;  /* engine frame fence */
+        std::uint64_t interfaceValue = 0; /* interface fence after its last read */
+        bool interfacePending = false;    /* read recorded, not yet submitted */
+    };
+    std::array<SlotState, kOutputSlots> m_slotStates{};
+    ComPtr<ID3D12Fence> m_interfaceFence;
+    std::uint64_t m_interfaceValue = 0;
+    std::atomic<std::uint64_t> m_serial{0};
+    mutable std::mutex m_ringMutex;
+    std::vector<std::pair<ComPtr<ID3D12Resource>, std::uint64_t>> m_retiredOutputs;
+
+    mutable std::mutex m_statsMutex;
+    EngineStats m_stats;
+};
+
+} // namespace flux::broadcaster::engine

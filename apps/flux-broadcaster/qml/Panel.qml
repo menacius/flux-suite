@@ -30,6 +30,7 @@ Rectangle {
                 font.weight: Font.Bold
                 font.letterSpacing: 0.8
                 font.capitalization: Font.AllUppercase
+                elide: Text.ElideRight
                 Layout.fillWidth: true
             }
             Row { id: actionRow; spacing: 2 }

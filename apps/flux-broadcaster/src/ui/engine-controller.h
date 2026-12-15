@@ -1,0 +1,152 @@
+#pragma once
+
+/* The interface's view of the engine: scenes, layers, sources, transitions
+ * and statistics, as QML properties and calls.
+ *
+ * It owns the editable scene collection, saves it as JSON, and hands the
+ * engine an immutable snapshot after every change. */
+
+#include "engine/engine.h"
+
+#include <QObject>
+#include <QTimer>
+#include <QUrl>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QtQml/qqmlregistration.h>
+
+class QQmlEngine;
+class QJSEngine;
+
+class EngineController : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+
+    Q_PROPERTY(QVariantList scenes READ scenes NOTIFY scenesChanged)
+    Q_PROPERTY(int programIndex READ programIndex NOTIFY scenesChanged)
+    Q_PROPERTY(int previewIndex READ previewIndex NOTIFY scenesChanged)
+    /* The scene whose layers are listed and edited: preview in studio mode,
+     * program otherwise. */
+    Q_PROPERTY(int editIndex READ editIndex NOTIFY scenesChanged)
+    Q_PROPERTY(QVariantList layers READ layers NOTIFY layersChanged)
+    Q_PROPERTY(int selectedLayer READ selectedLayer WRITE selectLayer NOTIFY selectionChanged)
+    Q_PROPERTY(QVariantMap layer READ layer NOTIFY selectionChanged)
+    Q_PROPERTY(bool studioMode READ studioMode WRITE setStudioMode NOTIFY studioModeChanged)
+    Q_PROPERTY(int transitionMs READ transitionMs WRITE setTransitionMs NOTIFY transitionChanged)
+    Q_PROPERTY(bool transitioning READ transitioning NOTIFY transitionChanged)
+    Q_PROPERTY(QVariantMap stats READ stats NOTIFY statsChanged)
+    Q_PROPERTY(QString canvasLabel READ canvasLabel CONSTANT)
+    Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
+
+public:
+    /* The engine must outlive the controller; main() creates both. */
+    static void setEngine(flux::broadcaster::engine::Engine *engine);
+    static flux::broadcaster::engine::Engine *engine();
+    static EngineController *create(QQmlEngine *, QJSEngine *);
+
+    QVariantList scenes() const;
+    int programIndex() const { return indexOf(m_program); }
+    int previewIndex() const { return indexOf(m_preview); }
+    int editIndex() const { return indexOf(editSceneId()); }
+    QVariantList layers() const;
+    int selectedLayer() const { return m_selectedLayer; }
+    QVariantMap layer() const;
+    bool studioMode() const { return m_studioMode; }
+    void setStudioMode(bool on);
+    int transitionMs() const { return m_transitionMs; }
+    void setTransitionMs(int ms);
+    bool transitioning() const { return m_transitionActive; }
+    QVariantMap stats() const { return m_stats; }
+    QString canvasLabel() const;
+    QString lastError() const { return m_lastError; }
+
+    /* Scenes */
+    Q_INVOKABLE void addScene();
+    Q_INVOKABLE void renameScene(int index, const QString &name);
+    Q_INVOKABLE void removeScene(int index);
+    /* Studio mode: puts the scene in preview. Otherwise: cuts to it. */
+    Q_INVOKABLE void activateScene(int index);
+    Q_INVOKABLE void cut();
+    Q_INVOKABLE void fade();
+
+    /* Sources: kind is test_pattern, color, display, window, camera, image.
+     * For display/window/camera, targets(kind) lists what can be chosen. */
+    Q_INVOKABLE QVariantList targets(const QString &kind) const;
+    Q_INVOKABLE void addSource(const QString &kind, const QString &target, const QString &label);
+    Q_INVOKABLE void addImage(const QUrl &file);
+
+    /* Layers of the edited scene */
+    Q_INVOKABLE void selectLayer(int index);
+    Q_INVOKABLE void removeLayer(int index);
+    Q_INVOKABLE void moveLayer(int index, int delta);
+    Q_INVOKABLE void setLayerVisible(int index, bool visible);
+    Q_INVOKABLE void setLayerLocked(int index, bool locked);
+    /* x, y, width, height, rotation, opacity (0..100), cropLeft, cropTop,
+     * cropRight, cropBottom. */
+    Q_INVOKABLE void setLayerProperty(const QString &key, double value);
+    Q_INVOKABLE void fitLayer();
+
+signals:
+    void scenesChanged();
+    void layersChanged();
+    void selectionChanged();
+    void studioModeChanged();
+    void transitionChanged();
+    void statsChanged();
+    void lastErrorChanged();
+
+private:
+    explicit EngineController(QObject *parent = nullptr);
+
+    struct SourceRecord {
+        flux::broadcaster::engine::SourceId id = 0;
+        flux::broadcaster::engine::SourceKind kind{};
+        flux::broadcaster::engine::SourceSettings settings;
+        QString name;
+    };
+
+    flux::broadcaster::engine::SceneId editSceneId() const { return m_studioMode ? m_preview : m_program; }
+    flux::broadcaster::engine::Scene *findScene(flux::broadcaster::engine::SceneId id);
+    const flux::broadcaster::engine::Scene *findScene(flux::broadcaster::engine::SceneId id) const;
+    int indexOf(flux::broadcaster::engine::SceneId id) const;
+    const SourceRecord *findSource(flux::broadcaster::engine::SourceId id) const;
+    flux::broadcaster::engine::Layer *selected();
+
+    flux::broadcaster::engine::SourceId createSource(flux::broadcaster::engine::SourceKind kind,
+                                                     const flux::broadcaster::engine::SourceSettings &settings,
+                                                     const QString &name,
+                                                     flux::broadcaster::engine::SourceId id = 0);
+    void addLayer(flux::broadcaster::engine::SourceId source);
+    void transitionTo(flux::broadcaster::engine::SceneId scene, bool animate);
+    void setError(const QString &error);
+
+    /* Pushes a snapshot to the engine and schedules a save. */
+    void commit(bool layersToo = true);
+    void pollStats();
+
+    void load();
+    void save() const;
+    void createDefaultCollection();
+    QString collectionPath() const;
+
+    std::vector<flux::broadcaster::engine::Scene> m_scenes;
+    std::vector<SourceRecord> m_sources;
+    flux::broadcaster::engine::SceneId m_program = 0;
+    flux::broadcaster::engine::SceneId m_preview = 0;
+    flux::broadcaster::engine::SceneId m_nextSceneId = 1;
+    flux::broadcaster::engine::LayerId m_nextLayerId = 1;
+    flux::broadcaster::engine::Canvas m_canvas;
+    bool m_studioMode = true;
+    int m_transitionMs = 300;
+    bool m_transitionActive = false;
+    flux::broadcaster::engine::ActiveTransition m_transition;
+    int m_selectedLayer = -1;
+
+    QVariantMap m_stats;
+    QStringList m_lastStatuses;
+    QString m_lastError;
+    QTimer m_statsTimer;
+    QTimer m_saveTimer;
+    QTimer m_transitionTimer;
+};

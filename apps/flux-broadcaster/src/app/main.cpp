@@ -1,15 +1,21 @@
+#include "engine/engine.h"
+#include "ui/engine-controller.h"
+
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickGraphicsConfiguration>
+#include <QQuickGraphicsDevice>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 
+#include <memory>
+
 namespace {
 
-/* D3D12 unless FLUX_BROADCASTER_RHI names another backend; the engine will
- * follow the same choice. */
+/* D3D12 unless FLUX_BROADCASTER_RHI names another backend. Only D3D12 can
+ * share the engine's device; the others leave the monitors black. */
 QSGRendererInterface::GraphicsApi requested_graphics_api()
 {
     const QByteArray name = qgetenv("FLUX_BROADCASTER_RHI").toLower();
@@ -26,7 +32,8 @@ QSGRendererInterface::GraphicsApi requested_graphics_api()
 
 int main(int argc, char *argv[])
 {
-    QQuickWindow::setGraphicsApi(requested_graphics_api());
+    const QSGRendererInterface::GraphicsApi api = requested_graphics_api();
+    QQuickWindow::setGraphicsApi(api);
 
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("Flux Broadcaster"));
@@ -34,25 +41,51 @@ int main(int argc, char *argv[])
     QGuiApplication::setApplicationVersion(QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
-    QQmlApplicationEngine engine;
-    engine.rootContext()->setContextProperty(QStringLiteral("fluxVersion"),
-                                             QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION));
-    engine.rootContext()->setContextProperty(QStringLiteral("fluxDevelopmentVersion"),
-                                             QStringLiteral(FLUX_BROADCASTER_DEVELOPMENT_VERSION));
-    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
-                     [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-    engine.loadFromModule("Flux.Broadcaster", "Main");
-    if (engine.rootObjects().isEmpty())
+    /* The engine owns the GPU device; it outlives the interface, which is
+     * destroyed first (declared after it). */
+    std::unique_ptr<flux::broadcaster::engine::Engine> engine;
+    try {
+        engine = std::make_unique<flux::broadcaster::engine::Engine>();
+    } catch (const std::exception &e) {
+        const QString message = QStringLiteral("Flux Broadcaster needs a Direct3D 12 GPU.\n\n%1")
+                                    .arg(QString::fromLocal8Bit(e.what()));
+        MessageBoxW(nullptr, reinterpret_cast<const wchar_t *>(message.utf16()), L"Flux Broadcaster",
+                    MB_ICONERROR | MB_OK);
         return 1;
-
-    /* GPU timestamps feed the frame-time readout; they must be requested
-     * before the window is first shown. */
-    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
-        QQuickGraphicsConfiguration config = window->graphicsConfiguration();
-        config.setTimestamps(true);
-        window->setGraphicsConfiguration(config);
-        window->showMaximized();
     }
+    EngineController::setEngine(engine.get());
+    engine->start();
 
-    return app.exec();
+    int result = 0;
+    {
+        QQmlApplicationEngine qml;
+        qml.rootContext()->setContextProperty(QStringLiteral("fluxVersion"),
+                                              QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION));
+        qml.rootContext()->setContextProperty(QStringLiteral("fluxDevelopmentVersion"),
+                                              QStringLiteral(FLUX_BROADCASTER_DEVELOPMENT_VERSION));
+        QObject::connect(&qml, &QQmlApplicationEngine::objectCreationFailed, &app,
+                         [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+        qml.loadFromModule("Flux.Broadcaster", "Main");
+        if (qml.rootObjects().isEmpty()) {
+            engine->stop();
+            return 1;
+        }
+
+        /* The graphics device and timestamps must be set before the window
+         * is first shown. */
+        if (auto *window = qobject_cast<QQuickWindow *>(qml.rootObjects().constFirst())) {
+            if (api == QSGRendererInterface::Direct3D12) {
+                window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceAndContext(
+                    engine->context().device(), engine->context().queue()));
+            }
+            QQuickGraphicsConfiguration config = window->graphicsConfiguration();
+            config.setTimestamps(true);
+            window->setGraphicsConfiguration(config);
+            window->showMaximized();
+        }
+
+        result = app.exec();
+    }
+    engine->stop();
+    return result;
 }

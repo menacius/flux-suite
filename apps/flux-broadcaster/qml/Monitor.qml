@@ -2,14 +2,16 @@ import QtQuick
 import QtQuick.Layouts
 import Flux.Broadcaster
 
-/* A 16:9 monitor with its label; the picture comes from the GPU. */
+/* A 16:9 monitor showing one of the engine's outputs. */
 Item {
     id: root
     property string label
     property bool onAir: false
-    property int pattern: 0
-    property real time: 0
+    property alias output: video.output
     readonly property alias gpuFrameMs: video.gpuFrameMs
+    readonly property alias sharedDevice: video.sharedDevice
+
+    function refresh() { video.update() }
 
     ColumnLayout {
         anchors.fill: parent
@@ -32,7 +34,7 @@ Item {
             }
             Item { Layout.fillWidth: true }
             Text {
-                text: "1920×1080 · 60 fps"
+                text: EngineController.canvasLabel
                 color: Theme.muted
                 font.family: Theme.monoFamily
                 font.pixelSize: Theme.smallFontSize
@@ -44,7 +46,6 @@ Item {
             Layout.fillHeight: true
 
             Rectangle {
-                id: frame
                 readonly property real fit: Math.min(parent.width / 16, parent.height / 9)
                 width: fit * 16
                 height: fit * 9
@@ -57,8 +58,17 @@ Item {
                     id: video
                     anchors.fill: parent
                     anchors.margins: 2
-                    pattern: root.pattern
-                    time: root.time
+                }
+                Text {
+                    visible: !video.sharedDevice
+                    anchors.centerIn: parent
+                    width: parent.width - 40
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: qsTr("The interface is not running on the engine's Direct3D 12 device, so the picture cannot be shown.")
+                    color: Theme.warning
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
                 }
             }
         }

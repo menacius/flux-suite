@@ -8,9 +8,20 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phase 0 (skeleton): Qt Quick window on Direct3D 12, GPU-drawn preview and
-program monitors (test pattern), GPU capability detection, and the layout with
-sample scenes and outputs. Nothing is captured, encoded or sent yet.
+Phase 1 (engine), Development Version 2. A D3D12 engine on its own render
+thread shares the device with Qt Quick. It has a render graph (culling,
+automatic barriers, pooled textures), scenes with layers (transform, rotation,
+crop, opacity), studio mode with cut and fade, and these sources: display and
+window capture (Windows Graphics Capture), camera (Media Foundation, NV12),
+image, test pattern and colour. The scene collection is saved as JSON.
+A 1080p60 program uses about 0.05 ms of GPU time per frame.
+
+Audio and outputs are still sample data; encoding and streaming start in
+phase 2.
+
+Environment variables for development: `FLUX_BROADCASTER_D3D12_DEBUG=1`
+(debug layer), `FLUX_BROADCASTER_ADAPTER` (adapter index),
+`FLUX_BROADCASTER_COLLECTION` (scene collection file).
 
 ## Build (Windows)
 

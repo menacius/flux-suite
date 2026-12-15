@@ -1,10 +1,11 @@
 #pragma once
 
-/* A preview or program monitor, drawn with Qt's RHI on the window's graphics
- * device (D3D12 by default).
+/* A program or preview monitor: draws the engine's newest output frame.
  *
- * For now it draws a moving test pattern; once the engine composes scenes it
- * will draw the engine's output texture, which lives on the same device. */
+ * The interface runs on the engine's own D3D12 device and queue, so the
+ * engine's ring textures are wrapped as QRhi textures without any copy, and
+ * submission order on the shared queue guarantees a published frame is
+ * complete before the interface samples it. */
 
 #include <QQuickRhiItem>
 #include <QtQml/qqmlregistration.h>
@@ -13,26 +14,27 @@ class VideoMonitorItem : public QQuickRhiItem {
     Q_OBJECT
     QML_ELEMENT
 
-    /* 0: colour bars (program), 1: framing grid (preview). */
-    Q_PROPERTY(int pattern READ pattern WRITE setPattern NOTIFY patternChanged)
-    /* Seconds; QML advances it every frame. */
-    Q_PROPERTY(double time READ time WRITE setTime NOTIFY timeChanged)
-    /* GPU-side cost of the last frame of this monitor, in milliseconds, as the
-     * RHI measured it (0 where the backend has no timestamps). */
+    Q_PROPERTY(Output output READ output WRITE setOutput NOTIFY outputChanged)
+    /* False when the interface did not get the engine's device (another
+     * graphics API was forced, or the import failed); nothing is drawn. */
+    Q_PROPERTY(bool sharedDevice READ sharedDevice NOTIFY sharedDeviceChanged)
+    /* GPU time of the whole interface frame, from the RHI's timestamps. */
     Q_PROPERTY(double gpuFrameMs READ gpuFrameMs NOTIFY gpuFrameMsChanged)
 
 public:
+    enum class Output { Program, Preview };
+    Q_ENUM(Output)
+
     explicit VideoMonitorItem(QQuickItem *parent = nullptr);
 
-    int pattern() const { return m_pattern; }
-    void setPattern(int pattern);
-    double time() const { return m_time; }
-    void setTime(double time);
+    Output output() const { return m_output; }
+    void setOutput(Output output);
+    bool sharedDevice() const { return m_sharedDevice; }
     double gpuFrameMs() const { return m_gpuFrameMs; }
 
 signals:
-    void patternChanged();
-    void timeChanged();
+    void outputChanged();
+    void sharedDeviceChanged();
     void gpuFrameMsChanged();
 
 protected:
@@ -40,9 +42,9 @@ protected:
 
 private:
     friend class VideoMonitorRenderer;
-    void reportGpuFrameMs(double ms);
+    void report(bool sharedDevice, double gpuMs);
 
-    int m_pattern = 0;
-    double m_time = 0.0;
+    Output m_output = Output::Program;
+    bool m_sharedDevice = true;
     double m_gpuFrameMs = 0.0;
 };
