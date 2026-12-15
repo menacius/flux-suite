@@ -128,6 +128,34 @@ inline QString apply_workspace_tokens(const QString &style, const Accent &accent
     return detail::substitute(style, detail::workspace_tokens(accent));
 }
 
+/* Flux Suite's own look: red accent on warm neutrals. */
+inline QString apply_suite_tokens(const QString &style)
+{
+    std::vector<Token> tokens(std::begin(kLauncher), std::end(kLauncher));
+    const Token red[] = {
+        {"@l_sunken", "#0e0c0c"},        {"@l_base", "#151212"},
+        {"@l_chrome", "#1b1818"},        {"@l_panel", "#1e1b1b"},
+        {"@l_hero", "#251d1e"},          {"@l_card", "#282222"},
+        {"@l_raised", "#2c2525"},        {"@l_border", "#2e2828"},
+        {"@l_hover", "#352c2d"},         {"@l_border_mid", "#383030"},
+        {"@l_hover_strong", "#3d3233"},  {"@l_border_strong", "#403737"},
+        {"@l_border_button", "#463c3d"}, {"@l_border_dialog", "#504546"},
+        {"@l_faint", "#675e5e"},         {"@l_disabled", "#7a7171"},
+        {"@l_dim", "#8a8181"},           {"@l_subtle", "#a09797"},
+        {"@l_muted", "#aea5a5"},         {"@l_secondary", "#c4bbbb"},
+        {"@l_soft", "#d5cccc"},          {"@l_light", "#eae2e2"},
+        {"@l_text", "#f7f3f3"},
+        {"@l_accent", "#e8453a"},        {"@l_accent_hover", "#f05d52"},
+        {"@l_accent_text", "#ff7a6e"},   {"@l_accent_soft", "#ffd6d1"},
+        {"@l_accent_border", "#7d3a36"}, {"@l_accent_fill", "#2e2223"},
+        {"@l_accent_selected", "#46292a"},
+    };
+    for (Token &token : tokens)
+        for (const Token &replacement : red)
+            if (std::strcmp(token.name, replacement.name) == 0) token.value = replacement.value;
+    return detail::substitute(style, std::move(tokens));
+}
+
 inline QString apply_launcher_tokens(const QString &style)
 {
     return detail::substitute(style, std::vector<Token>(std::begin(kLauncher), std::end(kLauncher)));

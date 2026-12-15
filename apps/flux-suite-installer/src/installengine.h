@@ -25,6 +25,10 @@ Q_SIGNALS:
     void stageChanged(const QString &productId, const QString &stage, const QString &detail);
     void progressChanged(const QString &productId, qint64 received, qint64 total);
     void finished(const QString &productId, bool success, const QString &message);
+    /* One timestamped line for the installation log. */
+    void logLine(const QString &productId, const QString &line);
+    /* Overall progress of the running operation, 0..1000, or -1 when unknown. */
+    void overallProgress(const QString &productId, int permille);
 
 private:
     struct Result {
@@ -36,9 +40,13 @@ private:
     Result performUninstall(Product product, QString installPath);
     QString acquirePackage(const Product &product, const QString &applicationDir,
                            const QString &temporaryDir, QString *error);
-    bool extractPackage(const QString &archive, const QString &destination, QString *error);
+    bool extractPackage(const QString &productId, const QString &archive,
+                        const QString &destination, QString *error);
     bool activateStaging(const QString &staging, const Product &product,
                          const QString &target, QString *error);
+    void log(const QString &productId, const QString &text);
+    void report(const QString &productId, int permille, const QString &stage,
+                const QString &detail);
     void createStartMenuShortcut(const Product &product, const QString &installPath);
     void removeStartMenuShortcut(const Product &product);
 

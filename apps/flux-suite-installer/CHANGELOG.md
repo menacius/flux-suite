@@ -1,3 +1,20 @@
+# 2027 - v.0.8.60-alpha
+
+- The status text on each app card (Successfully updated, Failed to update,
+  Installed) is a link that opens the installation log. The log can be copied,
+  and every run is saved in `%LOCALAPPDATA%\Flux Suite\logs`.
+- Each card shows install progress: download size, hash check, file count while
+  extracting. This includes the OBS plugin, which installs through a separate
+  administrator process.
+- Installing an older release from the app menu now installs that release. The
+  administrator process used to install the latest one instead.
+- Replacing an installed folder is retried for a few seconds. If a file is still
+  open, the log says so instead of only reporting "Access denied".
+- The extraction step no longer inherits PowerShell 7 module paths.
+- The top of the window shows "Installing" while an install is running.
+- Flux Suite uses a red accent with warm neutrals. Shorter wording on the
+  header and app descriptions.
+
 # 2027 - v.0.8.50-alpha
 
 - All interface text is in the new language file (`resources/locale/en-US.ini`).

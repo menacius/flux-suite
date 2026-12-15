@@ -1,6 +1,7 @@
 #include "installerwindow.h"
 #include "flux-locale.h"
 #include "installengine.h"
+#include "install-log.h"
 #include "manifest.h"
 #include "selfupdater.h"
 #include "update-security.h"
@@ -89,6 +90,15 @@ int main(int argc, char *argv[])
     QCommandLineOption targetOption(QStringLiteral("target"),
                                     flux_text("FluxSetup.ExplicitTargetForInstallProduct"),
                                     QStringLiteral("path"));
+    QCommandLineOption logOption(QStringLiteral("log"), QStringLiteral("Write install progress lines to this file."),
+                                 QStringLiteral("path"));
+    QCommandLineOption releaseOption(QStringLiteral("release"), QStringLiteral("Install the archived release with this SHA-256."),
+                                     QStringLiteral("sha256"));
+    QCommandLineOption demoOption(QStringLiteral("demo"), QStringLiteral("Preview only: working or result."),
+                                  QStringLiteral("state"));
+    QCommandLineOption logScreenshotOption(QStringLiteral("screenshot-log"),
+                                           QStringLiteral("Render the install log dialog to a PNG."),
+                                           QStringLiteral("path"));
     QCommandLineOption applySelfUpdateOption(QStringLiteral("apply-self-update"),
                                              flux_text("FluxSetup.ApplyAVerifiedInstallerSelfUpdate"));
     QCommandLineOption sourceOption(QStringLiteral("source"), QStringLiteral("Self-update source executable."),
@@ -115,6 +125,10 @@ int main(int argc, char *argv[])
     parser.addOption(verifyOption);
     parser.addOption(installProductOption);
     parser.addOption(targetOption);
+    parser.addOption(logOption);
+    parser.addOption(releaseOption);
+    parser.addOption(demoOption);
+    parser.addOption(logScreenshotOption);
     parser.addOption(applySelfUpdateOption);
     parser.addOption(sourceOption);
     parser.addOption(targetInstallerOption);
@@ -220,14 +234,52 @@ int main(int argc, char *argv[])
             qCritical("Unknown product id: %s", qPrintable(requestedId));
             return 7;
         }
+        const QString logPath = parser.value(logOption);
+        Product chosen = *selected;
+        if (parser.isSet(releaseOption)) {
+            const QString wanted = parser.value(releaseOption).toLower();
+            bool found = false;
+            for (const ArchivedRelease &older : selected->archives) {
+                if (older.sha256.toLower() == wanted) {
+                    chosen.version = older.version;
+                    chosen.package.clear();
+                    chosen.url = older.url;
+                    chosen.sha256 = older.sha256;
+                    chosen.size = older.size;
+                    chosen.packageRoot = older.packageRoot;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                InstallLog::append(logPath, QStringLiteral("R|0|The selected older release is no longer in the catalog."));
+                qCritical("Archived release not found");
+                return 9;
+            }
+        }
+        InstallLog::append(logPath, QStringLiteral("L|%1  Administrator installer started for %2 %3")
+                                        .arg(InstallLog::stamp(), chosen.name, chosen.version));
         int exitCode = 8;
         InstallEngine engine;
+        QObject::connect(&engine, &InstallEngine::logLine, &application,
+                         [logPath](const QString &, const QString &line) {
+                             InstallLog::append(logPath, QStringLiteral("L|") + line);
+                         });
+        QObject::connect(&engine, &InstallEngine::stageChanged, &application,
+                         [logPath](const QString &, const QString &stage, const QString &detail) {
+                             InstallLog::append(logPath, QStringLiteral("S|%1|%2").arg(stage, detail));
+                         });
+        QObject::connect(&engine, &InstallEngine::overallProgress, &application,
+                         [logPath](const QString &, int permille) {
+                             InstallLog::append(logPath, QStringLiteral("P|%1").arg(permille));
+                         });
         QObject::connect(&engine, &InstallEngine::finished, &application,
-                         [&](const QString &, bool success, const QString &) {
+                         [&](const QString &, bool success, const QString &message) {
+                             InstallLog::append(logPath, QStringLiteral("R|%1|%2").arg(success ? 1 : 0).arg(message));
                              exitCode = success ? 0 : 8;
                              QTimer::singleShot(0, &application, &QCoreApplication::quit);
                          });
-        engine.start(*selected, QCoreApplication::applicationDirPath(), QFileInfo(target).absoluteFilePath());
+        engine.start(chosen, QCoreApplication::applicationDirPath(), QFileInfo(target).absoluteFilePath());
         application.exec();
         return exitCode;
     }
@@ -248,8 +300,15 @@ int main(int argc, char *argv[])
         return 0;
     }
     window.show();
+    if (parser.isSet(demoOption)) window.applyDemoState(parser.value(demoOption));
 
-    if (parser.isSet(screenshotOption)) {
+    if (parser.isSet(logScreenshotOption)) {
+        const QString destination = QFileInfo(parser.value(logScreenshotOption)).absoluteFilePath();
+        QTimer::singleShot(700, &application, [&window, destination] {
+            window.saveLogDialogScreenshot(destination);
+            QApplication::quit();
+        });
+    } else if (parser.isSet(screenshotOption)) {
         const QString destination = QFileInfo(parser.value(screenshotOption)).absoluteFilePath();
         QTimer::singleShot(900, &application, [&window, destination] {
             QDir().mkpath(QFileInfo(destination).absolutePath());
