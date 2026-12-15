@@ -35,6 +35,21 @@ enum class ProgramCommand {
 
 using HostEventHandler = std::function<void(HostEvent)>;
 
+/* A live text cue the operator has just taken, or released. Hosts that keep a
+ * broadcast log (the OBS plugin passes these to Cuer when it is installed)
+ * receive one per take; the standalone editor ignores them. */
+struct LiveCueEvent {
+    bool uncue = false;
+    /* True while the previous row's outro still has to play before this row
+     * appears on air; the operator's take happened now, the picture later. */
+    bool waits_for_outro = false;
+    std::string title_id;
+    std::string title_name;
+    int row = -1;
+    /* Text of each exposed column of the row, variables already resolved. */
+    std::vector<std::string> columns;
+};
+
 inline constexpr std::size_t kAudioMeterChannelCapacity = 8;
 
 struct AudioMeterLevels {
@@ -123,6 +138,7 @@ public:
     virtual bool uncue_before_scene_transition() const { return false; }
     virtual void set_uncue_before_scene_transition(bool) {}
     virtual bool title_has_pending_program_changes(const std::string &, int = -1) const { return false; }
+    virtual void notify_live_cue(const LiveCueEvent &) {}
     virtual int remove_title_sources(
         const std::vector<std::string> &title_ids) = 0;
     virtual bool add_title_to_current_scene(

@@ -1,25 +1,34 @@
 #include "installengine.h"
 #include "flux-locale.h"
+#include "install-log.h"
 
 #include "fileassociations.h"
 #include "network-utils.h"
 #include "update-security.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QSaveFile>
 #include <QSettings>
 #include <QSet>
+#include <QSysInfo>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QUrl>
 #include <QUuid>
+
+#include <filesystem>
+#include <system_error>
 
 namespace {
 QString shellQuote(QString value)
@@ -107,6 +116,96 @@ bool safelyIdentifiesInstallation(const QString &root, const Product &product)
 }
 }
 
+namespace {
+QString sizeText(qint64 bytes)
+{
+    return QStringLiteral("%1 MB").arg(QString::number(bytes / 1024.0 / 1024.0, 'f', 1));
+}
+
+int countFiles(const QString &directory)
+{
+    int count = 0;
+    QDirIterator iterator(directory, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (iterator.hasNext()) {
+        iterator.next();
+        ++count;
+    }
+    return count;
+}
+
+/* Number of files (not folders) in a ZIP, read from its central directory, so
+ * that extraction can show real progress. Returns 0 when it cannot be read. */
+int zipFileCount(const QString &archive)
+{
+    QFile file(archive);
+    if (!file.open(QIODevice::ReadOnly)) return 0;
+    const qint64 tail = qMin<qint64>(file.size(), 66000);
+    if (!file.seek(file.size() - tail)) return 0;
+    const QByteArray end = file.readAll();
+    const auto u16 = [](const QByteArray &b, int at) {
+        return static_cast<quint16>(static_cast<quint8>(b[at]) | (static_cast<quint8>(b[at + 1]) << 8));
+    };
+    const auto u32 = [](const QByteArray &b, int at) {
+        return static_cast<quint32>(static_cast<quint8>(b[at])
+            | (static_cast<quint8>(b[at + 1]) << 8) | (static_cast<quint8>(b[at + 2]) << 16)
+            | (static_cast<quint32>(static_cast<quint8>(b[at + 3])) << 24));
+    };
+    int eocd = -1;
+    for (int at = static_cast<int>(end.size()) - 22; at >= 0; --at) {
+        if (u32(end, at) == 0x06054b50u) { eocd = at; break; }
+    }
+    if (eocd < 0) return 0;
+    const quint16 entries = u16(end, eocd + 10);
+    const quint32 size = u32(end, eocd + 12);
+    const quint32 offset = u32(end, eocd + 16);
+    if (entries == 0xFFFF || size == 0xFFFFFFFFu || offset == 0xFFFFFFFFu) return 0;
+    if (!file.seek(offset)) return 0;
+    const QByteArray directory = file.read(size);
+    int files = 0;
+    int at = 0;
+    for (quint16 index = 0; index < entries && at + 46 <= directory.size(); ++index) {
+        if (u32(directory, at) != 0x02014b50u) break;
+        const int nameLength = u16(directory, at + 28);
+        const int extraLength = u16(directory, at + 30);
+        const int commentLength = u16(directory, at + 32);
+        if (at + 46 + nameLength > directory.size()) break;
+        if (nameLength == 0 || directory[at + 46 + nameLength - 1] != '/') ++files;
+        at += 46 + nameLength + extraLength + commentLength;
+    }
+    return files;
+}
+
+QString fileSystemError(const std::error_code &code)
+{
+    QString text = QString::fromLocal8Bit(code.message().c_str()).trimmed();
+    if (text.isEmpty()) text = QStringLiteral("unknown error");
+    return QStringLiteral("%1 (code %2)").arg(text).arg(code.value());
+}
+
+/* Directory renames fail for a moment while an antivirus scanner, the search
+ * indexer or Explorer still holds a handle inside the folder, so retry. */
+bool renameWithRetry(InstallEngine &engine, const QString &productId, const QString &from,
+                     const QString &to, QString *detail)
+{
+    constexpr int attempts = 8;
+    for (int attempt = 1; attempt <= attempts; ++attempt) {
+        std::error_code code;
+        std::filesystem::rename(std::filesystem::path(from.toStdWString()),
+                                std::filesystem::path(to.toStdWString()), code);
+        if (!code) {
+            if (attempt > 1)
+                engine.logLine(productId, InstallLog::stamp() + QStringLiteral("  Succeeded on attempt %1").arg(attempt));
+            return true;
+        }
+        *detail = fileSystemError(code);
+        engine.logLine(productId, InstallLog::stamp() + QStringLiteral("  Renaming %1 failed: %2 (attempt %3 of %4)")
+                           .arg(QDir::toNativeSeparators(from), *detail).arg(attempt).arg(attempts));
+        if (attempt < attempts) QThread::msleep(500);
+    }
+    return false;
+}
+}
+
 InstallEngine::InstallEngine(QObject *parent)
     : QObject(parent)
 {
@@ -163,52 +262,83 @@ void InstallEngine::cancel()
     m_cancelled = true;
 }
 
+void InstallEngine::log(const QString &productId, const QString &text)
+{
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.isEmpty())
+            Q_EMIT logLine(productId, InstallLog::stamp() + QStringLiteral("  ") + trimmed);
+    }
+}
+
+void InstallEngine::report(const QString &productId, int permille, const QString &stage,
+                           const QString &detail)
+{
+    Q_EMIT stageChanged(productId, stage, detail);
+    Q_EMIT overallProgress(productId, permille);
+}
+
 InstallEngine::Result InstallEngine::performInstall(Product product, QString applicationDir,
                                                      QString installPath)
 {
+    QElapsedTimer total;
+    total.start();
+    const QString id = product.id;
+    const auto fail = [this, &id](const QString &message) {
+        log(id, QStringLiteral("FAILED: %1").arg(message));
+        return Result{false, message};
+    };
+
+    log(id, QStringLiteral("%1 — %2").arg(product.name, product.version));
+    log(id, QStringLiteral("Target: %1").arg(QDir::toNativeSeparators(installPath)));
+    log(id, QStringLiteral("Installer %1 on %2 (%3)")
+                .arg(QCoreApplication::applicationVersion(), QSysInfo::prettyProductName(),
+                     QSysInfo::currentCpuArchitecture()));
+
     QTemporaryDir temporary(QDir::tempPath() + QStringLiteral("/FluxSuite-XXXXXX"));
     temporary.setAutoRemove(true);
     if (!temporary.isValid()) {
-        return {false, flux_text("FluxSetup.CouldNotCreateTheTemporaryWorkspace")};
+        return fail(flux_text("FluxSetup.CouldNotCreateTheTemporaryWorkspace"));
     }
 
-    Q_EMIT stageChanged(product.id, QStringLiteral("download"),
-                        flux_text("FluxSetup.Preparing").arg(product.name));
+    report(id, 0, QStringLiteral("download"), flux_text("FluxSetup.Preparing").arg(product.name));
     QString error;
     const QString packagePath = acquirePackage(product, applicationDir, temporary.path(), &error);
     if (packagePath.isEmpty()) {
-        return {false, error};
+        return fail(error);
     }
     if (m_cancelled) {
-        return {false, flux_text("FluxSetup.InstallationCancelled")};
+        return fail(flux_text("FluxSetup.InstallationCancelled"));
     }
 
-    Q_EMIT stageChanged(product.id, QStringLiteral("verify"),
-                        flux_text("FluxSetup.VerifyingSecurePackage"));
+    report(id, 700, QStringLiteral("verify"), flux_text("FluxSetup.VerifyingSecurePackage"));
+    log(id, QStringLiteral("Verifying the SHA-256 of the package"));
     if (!UpdateSecurity::verifyFileSha256(packagePath, product.sha256, &error)) {
-        return {false, error};
+        return fail(error);
     }
+    log(id, QStringLiteral("Package verified"));
 
     const QFileInfo targetInfo(installPath);
     if (!QDir().mkpath(targetInfo.absolutePath())) {
-        return {false, flux_text("FluxSetup.CannotCreateInstallDirectory").arg(targetInfo.absolutePath())};
+        return fail(flux_text("FluxSetup.CannotCreateInstallDirectory").arg(targetInfo.absolutePath()));
     }
 
     const QString suffix = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const QString stagingPath = installPath + QStringLiteral(".flux-staging-") + suffix;
     if (!removeTree(stagingPath) || !QDir().mkpath(stagingPath)) {
-        return {false, flux_text("FluxSetup.CannotCreateStagingDirectory").arg(stagingPath)};
+        return fail(flux_text("FluxSetup.CannotCreateStagingDirectory").arg(stagingPath));
     }
+    log(id, QStringLiteral("Staging folder: %1").arg(QDir::toNativeSeparators(stagingPath)));
 
-    Q_EMIT stageChanged(product.id, QStringLiteral("extract"),
-                        flux_text("FluxSetup.InstallingApplicationFiles"));
-    if (!extractPackage(packagePath, stagingPath, &error)) {
+    report(id, 740, QStringLiteral("extract"), flux_text("FluxSetup.InstallingApplicationFiles"));
+    if (!extractPackage(id, packagePath, stagingPath, &error)) {
         removeTree(stagingPath);
-        return {false, error};
+        return fail(error);
     }
     if (m_cancelled) {
         removeTree(stagingPath);
-        return {false, flux_text("FluxSetup.InstallationCancelled")};
+        return fail(flux_text("FluxSetup.InstallationCancelled"));
     }
 
     const QString stagedExecutable = QDir(product.packageRoot.isEmpty()
@@ -217,15 +347,16 @@ InstallEngine::Result InstallEngine::performInstall(Product product, QString app
                                          .filePath(product.executable);
     if (!QFileInfo(stagedExecutable).isFile()) {
         removeTree(stagingPath);
-        return {false, flux_text("FluxSetup.PackageIsIncompleteMissing").arg(product.executable)};
+        return fail(flux_text("FluxSetup.PackageIsIncompleteMissing").arg(product.executable));
     }
+    log(id, QStringLiteral("Found %1 in the package").arg(product.executable));
 #if !defined(Q_OS_WIN)
     const QFileDevice::Permissions executablePermissions = QFile::permissions(stagedExecutable)
         | QFileDevice::ExeOwner | QFileDevice::ExeUser | QFileDevice::ExeGroup
         | QFileDevice::ExeOther;
     if (!QFile::setPermissions(stagedExecutable, executablePermissions)) {
         removeTree(stagingPath);
-        return {false, flux_text("FluxSetup.CouldNotMarkAsExecutable").arg(product.executable)};
+        return fail(flux_text("FluxSetup.CouldNotMarkAsExecutable").arg(product.executable));
     }
 #endif
 
@@ -233,6 +364,7 @@ InstallEngine::Result InstallEngine::performInstall(Product product, QString app
      * every installation of this product outside the selected target.  This
      * covers scope changes, downgrades, custom roots and the retired BGL OBS
      * plugin; activateStaging retains rollback protection for the target. */
+    report(id, 920, QStringLiteral("activate"), flux_text("FluxSetup.Finalizing").arg(product.name));
     const QString cleanTarget = QDir::cleanPath(QFileInfo(installPath).absoluteFilePath());
     for (const QString &oldRoot : installationCandidates(product, installPath)) {
         if (oldRoot.compare(cleanTarget, Qt::CaseInsensitive) == 0 ||
@@ -240,21 +372,21 @@ InstallEngine::Result InstallEngine::performInstall(Product product, QString app
             continue;
         if (!safelyIdentifiesInstallation(oldRoot, product))
             continue;
+        log(id, QStringLiteral("Removing another installation at %1")
+                    .arg(QDir::toNativeSeparators(oldRoot)));
         if (product.kind == QStringLiteral("application"))
             FileAssociations::unregisterForProduct(product, oldRoot);
         if (!removeTree(oldRoot)) {
             removeTree(stagingPath);
-            return {false, QStringLiteral(
+            return fail(QStringLiteral(
                 "Could not remove the previous installation at %1. Close Flux applications and OBS Studio, then try again.")
-                .arg(oldRoot)};
+                .arg(QDir::toNativeSeparators(oldRoot)));
         }
     }
 
-    Q_EMIT stageChanged(product.id, QStringLiteral("activate"),
-                        flux_text("FluxSetup.Finalizing").arg(product.name));
     if (!activateStaging(stagingPath, product, installPath, &error)) {
         removeTree(stagingPath);
-        return {false, error};
+        return fail(error);
     }
 
     QJsonObject receipt;
@@ -272,16 +404,20 @@ InstallEngine::Result InstallEngine::performInstall(Product product, QString app
     if (product.kind == QStringLiteral("application")) {
         createStartMenuShortcut(product, installPath);
         if (!FileAssociations::registerForProduct(product, installPath, &error)) {
-            return {false, QStringLiteral("%1 was installed, but its file types could not be registered: %2")
-                               .arg(product.name, error)};
+            return fail(QStringLiteral("%1 was installed, but its file types could not be registered: %2")
+                            .arg(product.name, error));
         }
     }
     Q_EMIT progressChanged(product.id, 1, 1);
+    Q_EMIT overallProgress(id, 1000);
+    log(id, QStringLiteral("Done in %1 s").arg(QString::number(total.elapsed() / 1000.0, 'f', 1)));
     return {true, QStringLiteral("%1 %2 is ready.").arg(product.name, product.version)};
 }
 
 InstallEngine::Result InstallEngine::performUninstall(Product product, QString installPath)
 {
+    const QString id = product.id;
+    log(id, QStringLiteral("Uninstalling %1").arg(product.name));
     Q_EMIT stageChanged(product.id, QStringLiteral("uninstall"),
                         flux_text("FluxSetup.Removing").arg(product.name));
     QStringList installedRoots;
@@ -290,12 +426,15 @@ InstallEngine::Result InstallEngine::performUninstall(Product product, QString i
             installedRoots.append(root);
     }
     if (installedRoots.isEmpty()) {
+        log(id, QStringLiteral("FAILED: no installation could be identified safely"));
         return {false, flux_text("FluxSetup.UninstallRefusedBecauseTheInstallationCouldNot")};
     }
     for (const QString &root : installedRoots) {
+        log(id, QStringLiteral("Removing %1").arg(QDir::toNativeSeparators(root)));
         if (product.kind == QStringLiteral("application"))
             FileAssociations::unregisterForProduct(product, root);
         if (!removeTree(root)) {
+            log(id, QStringLiteral("FAILED: could not remove %1").arg(QDir::toNativeSeparators(root)));
             return {false, flux_text("FluxSetup.CouldNotRemoveFromCloseTheApplication")
                                .arg(product.name, root)};
         }
@@ -306,19 +445,24 @@ InstallEngine::Result InstallEngine::performUninstall(Product product, QString i
         removeStartMenuShortcut(product);
     }
     Q_EMIT progressChanged(product.id, 1, 1);
+    Q_EMIT overallProgress(id, 1000);
+    log(id, QStringLiteral("Done"));
     return {true, QStringLiteral("%1 was uninstalled.").arg(product.name)};
 }
 
 QString InstallEngine::acquirePackage(const Product &product, const QString &applicationDir,
                                       const QString &temporaryDir, QString *error)
 {
+    const QString id = product.id;
     QString localPath = product.package;
     if (!localPath.isEmpty() && !QDir::isAbsolutePath(localPath)) {
         localPath = QDir(applicationDir).absoluteFilePath(localPath);
     }
     localPath = QDir::cleanPath(localPath);
     if (!localPath.isEmpty() && QFileInfo(localPath).isFile()) {
+        log(id, QStringLiteral("Using the local package %1").arg(QDir::toNativeSeparators(localPath)));
         Q_EMIT progressChanged(product.id, product.size, product.size);
+        Q_EMIT overallProgress(id, 700);
         return localPath;
     }
 
@@ -346,27 +490,56 @@ QString InstallEngine::acquirePackage(const Product &product, const QString &app
 
     output.close();
     QFile::remove(destination);
+    log(id, QStringLiteral("Downloading %1").arg(source.toString(QUrl::RemoveQuery)));
     const qint64 maximum = product.size > 0 ? product.size + 1 : 2LL * 1024 * 1024 * 1024;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QElapsedTimer throttle;
+    throttle.start();
     if (!NetworkUtils::downloadFile(source, destination, maximum,
-                                    [this, &product](qint64 received, qint64 total) {
+                                    [this, &product, &throttle](qint64 received, qint64 total) {
                                         Q_EMIT progressChanged(product.id, received, total);
+                                        if (throttle.elapsed() < 120 && received != total) return;
+                                        throttle.restart();
+                                        const qint64 expected = total > 0 ? total : product.size;
+                                        const int permille = expected > 0
+                                            ? static_cast<int>(700 * qMin(received, expected) / expected) : -1;
+                                        report(product.id, permille, QStringLiteral("download"),
+                                               flux_text("FluxSetup.ProgressDownloading")
+                                                   .arg(sizeText(received),
+                                                        expected > 0 ? sizeText(expected) : QStringLiteral("?")));
                                     }, &m_cancelled, error)) return {};
-    if (product.size > 0 && QFileInfo(destination).size() != product.size) {
+    const qint64 received = QFileInfo(destination).size();
+    log(id, QStringLiteral("Downloaded %1 in %2 s").arg(sizeText(received),
+                                                         QString::number(elapsed.elapsed() / 1000.0, 'f', 1)));
+    if (product.size > 0 && received != product.size) {
         QFile::remove(destination);
+        log(id, QStringLiteral("Expected %1 bytes but received %2").arg(product.size).arg(received));
         if (error) *error = flux_text("FluxSetup.DownloadedPackageSizeDoesNotMatchThe");
         return {};
     }
     return destination;
 }
 
-bool InstallEngine::extractPackage(const QString &archive, const QString &destination,
-                                   QString *error)
+bool InstallEngine::extractPackage(const QString &productId, const QString &archive,
+                                   const QString &destination, QString *error)
 {
+    const int expected = zipFileCount(archive);
+    QElapsedTimer elapsed;
+    elapsed.start();
 #if defined(Q_OS_WIN)
+    log(productId, QStringLiteral("Extracting %1 files with Windows PowerShell")
+                       .arg(expected > 0 ? QString::number(expected) : QStringLiteral("the")));
     const QString command = QStringLiteral("$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath %1 -DestinationPath %2 -Force")
                                 .arg(shellQuote(QDir::toNativeSeparators(archive)),
                                      shellQuote(QDir::toNativeSeparators(destination)));
     QProcess process;
+    // Windows PowerShell 5.1 loads the Expand-Archive of a PowerShell 7
+    // module path it inherits and then fails with "Cannot find an overload for
+    // ExtractToDirectory". Let it build its own default module path.
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.remove(QStringLiteral("PSModulePath"));
+    process.setProcessEnvironment(environment);
     process.setProgram(QStringLiteral("powershell.exe"));
     process.setArguments({QStringLiteral("-NoLogo"), QStringLiteral("-NoProfile"),
                           QStringLiteral("-NonInteractive"), QStringLiteral("-ExecutionPolicy"),
@@ -375,12 +548,17 @@ bool InstallEngine::extractPackage(const QString &archive, const QString &destin
     // Info-ZIP is available on every supported distribution and, unlike a
     // shell command, passing arguments directly preserves spaces and prevents
     // package paths from being interpreted as code.
+    log(productId, QStringLiteral("Extracting the package with unzip"));
     QProcess process;
     process.setProgram(QStringLiteral("unzip"));
     process.setArguments({QStringLiteral("-q"), QStringLiteral("-o"), archive,
                           QStringLiteral("-d"), destination});
 #endif
     process.start();
+    if (!process.waitForStarted(15000)) {
+        if (error) *error = QStringLiteral("Could not start the extraction tool: %1").arg(process.errorString());
+        return false;
+    }
     while (!process.waitForFinished(200)) {
         if (m_cancelled) {
             process.kill();
@@ -390,40 +568,63 @@ bool InstallEngine::extractPackage(const QString &archive, const QString &destin
             }
             return false;
         }
+        const int done = countFiles(destination);
+        report(productId,
+               expected > 0 ? 740 + static_cast<int>(180.0 * qMin(done, expected) / expected) : -1,
+               QStringLiteral("extract"),
+               expected > 0 ? flux_text("FluxSetup.ProgressExtracting").arg(done).arg(expected)
+                            : flux_text("FluxSetup.InstallingApplicationFiles"));
     }
+    const QString standardError = QString::fromLocal8Bit(process.readAllStandardError()).trimmed();
+    const QString standardOutput = QString::fromLocal8Bit(process.readAllStandardOutput()).trimmed();
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        log(productId, QStringLiteral("Extraction failed, exit code %1").arg(process.exitCode()));
+        if (!standardError.isEmpty()) log(productId, standardError);
+        if (!standardOutput.isEmpty()) log(productId, standardOutput);
         if (error) {
-            *error = QStringLiteral("Could not extract package: %1")
-                         .arg(QString::fromLocal8Bit(process.readAllStandardError()).trimmed());
+            *error = QStringLiteral("Could not extract package: %1").arg(standardError);
         }
         return false;
     }
+    log(productId, QStringLiteral("Extracted %1 files in %2 s").arg(countFiles(destination))
+                       .arg(QString::number(elapsed.elapsed() / 1000.0, 'f', 1)));
     return true;
 }
 
 bool InstallEngine::activateStaging(const QString &staging, const Product &product,
                                     const QString &target, QString *error)
 {
+    const QString id = product.id;
     QString source = product.packageRoot.isEmpty() ? staging : QDir(staging).filePath(product.packageRoot);
     source = QDir::cleanPath(source);
     const QString backup = target + QStringLiteral(".flux-backup-")
         + QUuid::createUuid().toString(QUuid::WithoutBraces);
     const bool hadExisting = QFileInfo::exists(target);
+    QString detail;
 
-    if (hadExisting && !QDir().rename(target, backup)) {
-        if (error) {
-            *error = QStringLiteral("Could not replace the existing installation. Close %1 and OBS Studio, then try again.")
-                         .arg(QFileInfo(target).fileName());
+    if (hadExisting) {
+        log(id, QStringLiteral("Moving the existing installation aside"));
+        if (!renameWithRetry(*this, id, target, backup, &detail)) {
+            if (error) {
+                *error = QStringLiteral(
+                    "Could not replace the existing installation at %1. Windows reported: %2. "
+                    "A file in that folder is probably open in another program: close OBS Studio, "
+                    "Flux applications, File Explorer windows showing the folder and any antivirus scan, then retry.")
+                             .arg(QDir::toNativeSeparators(target), detail);
+            }
+            return false;
         }
-        return false;
     }
 
-    if (!QDir().rename(source, target)) {
+    log(id, QStringLiteral("Activating the new installation"));
+    if (!renameWithRetry(*this, id, source, target, &detail)) {
         if (hadExisting) {
-            QDir().rename(backup, target);
+            log(id, QStringLiteral("Restoring the previous installation"));
+            renameWithRetry(*this, id, backup, target, &detail);
         }
         if (error) {
-            *error = QStringLiteral("Could not activate the new installation. The previous version was restored.");
+            *error = QStringLiteral("Could not activate the new installation (%1). The previous version was restored.")
+                         .arg(detail);
         }
         return false;
     }

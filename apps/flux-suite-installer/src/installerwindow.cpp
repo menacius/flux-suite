@@ -41,6 +41,10 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QDialogButtonBox>
+#include <QElapsedTimer>
+#include <QPlainTextEdit>
+#include <QScrollBar>
+#include <QDateTime>
 
 #include <algorithm>
 
@@ -146,7 +150,7 @@ public:
         connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
         connect(uninstall, &QPushButton::clicked, this, &QDialog::accept);
 
-        setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(R"CSS(
+        setStyleSheet(flux::theme::apply_suite_tokens(QStringLiteral(R"CSS(
             QDialog#uninstallDialog { background: @l_panel; border: 1px solid @l_border_dialog; border-radius: 14px; }
             #dialogEyebrow { color: @l_accent_text; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; }
             #dialogTitle { color: @l_text; font-size: 22px; font-weight: 700; }
@@ -226,42 +230,15 @@ InstallerWindow::InstallerWindow(const QString &manifestSource, QWidget *parent)
 
     connect(&m_engine, &InstallEngine::stageChanged, this,
             [this](const QString &id, const QString &, const QString &detail) {
-                if (m_cards.contains(id)) {
-                    m_cards[id].status->setText(detail);
-                }
-                setGlobalMessage(detail);
+                setCardStage(id, detail);
             });
-    connect(&m_engine, &InstallEngine::progressChanged, this,
-            [this](const QString &id, qint64 received, qint64 total) {
-                if (!m_cards.contains(id)) {
-                    return;
-                }
-                QProgressBar *progress = m_cards[id].progress;
-                progress->show();
-                if (total > 0) {
-                    progress->setRange(0, 1000);
-                    progress->setValue(static_cast<int>((received * 1000) / total));
-                } else {
-                    progress->setRange(0, 0);
-                }
-            });
+    connect(&m_engine, &InstallEngine::overallProgress, this,
+            [this](const QString &id, int permille) { setCardProgress(id, permille); });
+    connect(&m_engine, &InstallEngine::logLine, this,
+            [this](const QString &id, const QString &line) { appendLog(id, line); });
     connect(&m_engine, &InstallEngine::finished, this,
             [this](const QString &id, bool success, const QString &message) {
-                if (m_cards.contains(id)) {
-                    m_cards[id].progress->hide();
-                }
-                if (success) {
-                    m_succeededProducts.insert(id);
-                    m_failedProducts.remove(id);
-                } else {
-                    m_failedProducts.insert(id);
-                    m_succeededProducts.remove(id);
-                }
-                if (const Product *product = findProduct(id)) {
-                    refreshCard(*product);
-                }
-                setGlobalMessage(message, !success);
-                QTimer::singleShot(180, this, &InstallerWindow::startNextQueuedProduct);
+                completeProduct(id, success, message);
             });
     connect(&m_selfUpdater, &SelfUpdater::progressChanged, this,
             [this](qint64 received, qint64 total) {
@@ -373,6 +350,7 @@ void InstallerWindow::buildUi()
         m_updateAllOperation = hasUpdates;
         m_succeededProducts.clear();
         m_failedProducts.clear();
+        m_requestedRelease.clear();
         for (const Product &product : m_manifest.products) {
             const ProductState state = stateFor(product);
             const bool requested = hasUpdates
@@ -438,7 +416,7 @@ void InstallerWindow::buildUi()
     statusLayout->addWidget(build);
     root->addWidget(statusBar);
 
-    setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(R"CSS(
+    setStyleSheet(flux::theme::apply_suite_tokens(QStringLiteral(R"CSS(
         * { color: @l_text; }
         #surface { background: @l_base; border: 1px solid @l_border_mid; border-radius: 13px; }
         #titleBar { background: @l_chrome; border-bottom: 1px solid @l_border; border-top-left-radius: 13px; border-top-right-radius: 13px; }
@@ -473,6 +451,11 @@ void InstallerWindow::buildUi()
         #productVersion { color: @l_disabled; font-size: 10px; }
         #changelogLink { color: @l_accent_text; background: transparent; border: 0; padding: 0; font-size: 10px; text-decoration: underline; }
         #changelogLink:hover { color: @l_accent_soft; }
+        QPushButton#stateReady, QPushButton#stateUpdate, QPushButton#stateQueued, QPushButton#stateFailed, QPushButton#stateMissing {
+            background: transparent; border: 0; padding: 2px 0; text-align: right; }
+        QPushButton[logLink="true"] { text-decoration: underline; }
+        QPushButton[logLink="true"]:hover { color: white; }
+        #cardProgressText { color: @l_muted; font-size: 11px; }
         #stateReady { color: @l_success_text; font-size: 11px; font-weight: 600; }
         #stateUpdate { color: @l_accent_soft; font-size: 11px; font-weight: 600; }
         #stateQueued { color: @l_warning; font-size: 11px; font-weight: 600; }
@@ -483,8 +466,8 @@ void InstallerWindow::buildUi()
         #actionButton:disabled { background: @l_border_strong; color: @l_dim; }
         #moreButton { background: transparent; border: 1px solid @l_border_button; border-radius: 9px; min-width: 34px; min-height: 32px; font-size: 18px; }
         #moreButton:hover { background: @l_hover; }
-        #cardProgress { background: @l_hover; border: 0; border-radius: 2px; max-height: 3px; }
-        #cardProgress::chunk { background: @l_accent; border-radius: 2px; }
+        #cardProgress { background: @l_hover; border: 0; border-radius: 3px; min-height: 6px; max-height: 6px; }
+        #cardProgress::chunk { background: @l_accent; border-radius: 3px; }
         #statusBar { background: @l_chrome; border-top: 1px solid @l_raised; border-bottom-left-radius: 13px; border-bottom-right-radius: 13px; }
         #onlineDot { color: @l_success; font-size: 10px; }
         #globalStatus { color: @l_subtle; font-size: 10px; }
@@ -606,15 +589,28 @@ void InstallerWindow::populateProducts()
         delete item;
     }
     m_cards.clear();
+    for (const Product &product : m_manifest.products) {
+        m_productLayout->addWidget(createProductCard(product));
+    }
+    updateHeroStatus();
+}
+
+void InstallerWindow::updateHeroStatus()
+{
     int updates = 0;
     int missing = 0;
     for (const Product &product : m_manifest.products) {
-        m_productLayout->addWidget(createProductCard(product));
         const ProductState state = stateFor(product);
         if (state == ProductState::UpdateAvailable || state == ProductState::Failed) ++updates;
         else if (state == ProductState::NotInstalled) ++missing;
     }
     const int actionable = updates + missing;
+    if (!m_working.isEmpty()) {
+        m_updateSummary->setText(flux_text("FluxSetup.InstallingNApps").arg(m_working.size()));
+        m_installAll->setText(flux_text("FluxSetup.InstallingStatus"));
+        m_installAll->setEnabled(false);
+        return;
+    }
     if (m_installerUpdateAvailable) {
         m_updateSummary->setText(actionable == 0
             ? flux_text("FluxSetup.InstallerUpdateAvailable")
@@ -626,7 +622,7 @@ void InstallerWindow::populateProducts()
     }
     m_installAll->setText(actionable == 0 ? flux_text("FluxSetup.EverythingIsUpToDate")
         : updates > 0 ? flux_text("FluxSetup.UpdateAll") : flux_text("FluxSetup.InstallAll2"));
-    m_installAll->setEnabled(actionable > 0 && !m_engine.isBusy());
+    m_installAll->setEnabled(actionable > 0 && !isBusy());
 }
 
 QWidget *InstallerWindow::createProductCard(const Product &product)
@@ -668,9 +664,11 @@ QWidget *InstallerWindow::createProductCard(const Product &product)
 
     auto *stateColumn = new QVBoxLayout;
     stateColumn->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    auto *status = new QLabel(card);
-    status->setAlignment(Qt::AlignRight);
-    stateColumn->addWidget(status);
+    auto *status = new QPushButton(card);
+    status->setFlat(true);
+    status->setFocusPolicy(Qt::NoFocus);
+    status->setProperty("logLink", false);
+    stateColumn->addWidget(status, 0, Qt::AlignRight);
     auto *buttons = new QHBoxLayout;
     buttons->setSpacing(8);
     auto *action = new QPushButton(card);
@@ -683,9 +681,14 @@ QWidget *InstallerWindow::createProductCard(const Product &product)
     row->addLayout(stateColumn);
     outer->addLayout(row);
 
+    auto *progressText = new QLabel(card);
+    progressText->setObjectName(QStringLiteral("cardProgressText"));
+    progressText->hide();
+    outer->addWidget(progressText);
     auto *progress = new QProgressBar(card);
     progress->setObjectName(QStringLiteral("cardProgress"));
     progress->setTextVisible(false);
+    progress->setRange(0, 1000);
     progress->hide();
     outer->addWidget(progress);
 
@@ -693,6 +696,7 @@ QWidget *InstallerWindow::createProductCard(const Product &product)
     widgets.card = card;
     widgets.status = status;
     widgets.version = version;
+    widgets.progressText = progressText;
     widgets.progress = progress;
     widgets.action = action;
     widgets.changelog = changelog;
@@ -708,8 +712,13 @@ QWidget *InstallerWindow::createProductCard(const Product &product)
         if (state == ProductState::Installed || state == ProductState::Succeeded) {
             launchProduct(*selected);
         } else {
+            // Retry repeats a failed older release; anything else installs the latest.
+            if (state != ProductState::Failed) m_requestedRelease.remove(id);
             startProduct(id);
         }
+    });
+    connect(status, &QPushButton::clicked, this, [this, id = product.id] {
+        if (const Product *selected = findProduct(id)) showInstallLog(*selected);
     });
     connect(more, &QPushButton::clicked, this, [this, id = product.id, more] {
         if (const Product *selected = findProduct(id)) {
@@ -842,11 +851,8 @@ QString InstallerWindow::installedPackageHash(const Product &product) const
 
 ProductState InstallerWindow::stateFor(const Product &product) const
 {
+    if (m_working.contains(product.id)) return ProductState::Working;
     if (m_queue.contains(product.id)) return ProductState::Queued;
-    if (m_engine.isBusy() && m_cards.contains(product.id)
-        && m_cards.value(product.id).state == ProductState::Working) {
-        return ProductState::Working;
-    }
     if (m_failedProducts.contains(product.id)) return ProductState::Failed;
     if (m_succeededProducts.contains(product.id)) return ProductState::Succeeded;
     const QString installed = installedVersion(product);
@@ -886,7 +892,8 @@ void InstallerWindow::refreshCard(const Product &product)
         card.version->setText(flux_text("FluxSetup.Version").arg(product.version, humanSize(product.size)));
     } else if (state == ProductState::UpdateAvailable) {
         card.status->setObjectName(QStringLiteral("stateUpdate"));
-        card.status->setText(flux_text("FluxSetup.UpdateAvailable"));
+        card.status->setText(m_olderInstalled.contains(product.id)
+            ? flux_text("FluxSetup.OlderReleaseInstalled") : flux_text("FluxSetup.UpdateAvailable"));
         card.action->setText(flux_text("FluxSetup.Update"));
         card.version->setText(current == product.version
             ? QStringLiteral("A newer %1 build is available").arg(product.version)
@@ -900,7 +907,7 @@ void InstallerWindow::refreshCard(const Product &product)
     } else if (state == ProductState::Working) {
         card.status->setObjectName(QStringLiteral("stateUpdate"));
         card.status->setText(m_updateAllOperation
-            ? QStringLiteral("●  Currently updating") : QStringLiteral("Installing…"));
+            ? flux_text("FluxSetup.CurrentlyUpdating") : flux_text("FluxSetup.InstallingStatus"));
         card.action->setText(flux_text("FluxSetup.Working"));
         card.version->setText(flux_text("FluxSetup.Version").arg(product.version, humanSize(product.size)));
     } else if (state == ProductState::Succeeded) {
@@ -921,8 +928,28 @@ void InstallerWindow::refreshCard(const Product &product)
         card.action->setText(flux_text("FluxSetup.Install"));
         card.version->setText(flux_text("FluxSetup.Version").arg(product.version, humanSize(product.size)));
     }
+    // The status text opens the installation log of the last operation.
+    const bool hasLog = !m_logs.value(product.id).isEmpty();
+    card.status->setProperty("logLink", hasLog);
+    card.status->setCursor(hasLog ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    card.status->setToolTip(hasLog ? flux_text("FluxSetup.ShowTheInstallationLog") : QString());
+    const bool working = state == ProductState::Working;
+    card.progress->setVisible(working);
+    card.progressText->setVisible(working);
+    if (working) {
+        const int permille = m_progress.value(product.id, -1);
+        if (permille < 0) card.progress->setRange(0, 0);
+        else { card.progress->setRange(0, 1000); card.progress->setValue(permille); }
+        card.progressText->setText(m_progressText.value(product.id,
+            flux_text("FluxSetup.Preparing").arg(product.name)));
+    }
     card.status->style()->unpolish(card.status);
     card.status->style()->polish(card.status);
+}
+
+bool InstallerWindow::isBusy() const
+{
+    return m_engine.isBusy() || m_elevatedProcess;
 }
 
 void InstallerWindow::startProduct(const QString &productId)
@@ -933,25 +960,42 @@ void InstallerWindow::startProduct(const QString &productId)
     }
     m_succeededProducts.remove(productId);
     m_failedProducts.remove(productId);
-    if (m_engine.isBusy()) {
+    m_olderInstalled.remove(productId);
+    if (isBusy()) {
         if (!m_queue.contains(productId)) {
             m_queue.append(productId);
             setGlobalMessage(flux_text("FluxSetup.AddedToTheInstallQueue").arg(product->name));
+            refreshCard(*product);
         }
         return;
     }
-    startProductRelease(*product);
+    Product release = *product;
+    // An older release the user picked replaces the catalog entry for this run
+    // only; its own version, package, size and hash are what get installed.
+    if (m_requestedRelease.contains(productId)) {
+        const ArchivedRelease &older = m_requestedRelease[productId];
+        release.version = older.version;
+        release.package.clear();
+        release.url = older.url;
+        release.sha256 = older.sha256;
+        release.size = older.size;
+        release.packageRoot = older.packageRoot;
+    }
+    startProductRelease(release);
 }
 
 void InstallerWindow::startProductRelease(const Product &product)
 {
-    if (m_engine.isBusy() || m_elevatedProcess) return;
-    if (m_cards.contains(product.id)) {
-        m_queue.removeAll(product.id);
-        m_cards[product.id].state = ProductState::Working;
-        refreshCard(product);
-    }
-    m_installAll->setEnabled(false);
+    if (isBusy()) return;
+    m_queue.removeAll(product.id);
+    const Product *current = findProduct(product.id);
+    const bool older = current && current->sha256 != product.sha256;
+    beginOperation(product, older ? flux_text("FluxSetup.InstallingOlderRelease") : flux_text("FluxSetup.InstallingRelease"));
+    m_working.insert(product.id);
+    m_progress[product.id] = -1;
+    m_progressText[product.id] = flux_text("FluxSetup.Preparing").arg(product.name);
+    if (current) refreshCard(*current);
+    updateHeroStatus();
     if (m_systemWideInstall
 #if defined(Q_OS_WIN)
         || product.kind == QStringLiteral("obs-plugin")
@@ -968,11 +1012,28 @@ void InstallerWindow::startElevatedProductInstall(const Product &product)
 #if defined(Q_OS_WIN)
     const QString source = m_manifestSource.isEmpty()
         ? UpdateSecurity::defaultFeedUrl() : m_manifestSource;
-    const QStringList childArguments = {
+    const QString logPath = QDir(QDir::tempPath()).filePath(
+        QStringLiteral("FluxSuite-install-%1-%2.log").arg(product.id,
+            QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMddHHmmsszzz"))));
+    QFile::remove(logPath);
+    m_elevatedReader = std::make_unique<InstallLog::Reader>(logPath);
+    m_elevatedResultSeen = false;
+    m_elevatedSuccess = false;
+    m_elevatedMessage.clear();
+    m_elevatedErrorOutput.clear();
+
+    QStringList childArguments = {
         QStringLiteral("--install-product"), product.id,
         QStringLiteral("--target"), installPathFor(product),
-        QStringLiteral("--manifest"), source
+        QStringLiteral("--manifest"), source,
+        QStringLiteral("--log"), logPath
     };
+    // The child reloads the catalog itself, so an older release is passed as
+    // the hash of the archive entry it has to install.
+    const Product *current = findProduct(product.id);
+    if (current && current->sha256 != product.sha256) {
+        childArguments << QStringLiteral("--release") << product.sha256;
+    }
     QStringList quotedArguments;
     for (QString argument : childArguments) {
         argument.replace(QLatin1Char('"'), QStringLiteral("\\\""));
@@ -983,28 +1044,20 @@ void InstallerWindow::startElevatedProductInstall(const Product &product)
         .arg(powerShellQuote(QCoreApplication::applicationFilePath()),
              powerShellQuote(quotedArguments.join(QLatin1Char(' '))));
     m_elevatedProductId = product.id;
+    appendLog(product.id, InstallLog::stamp() + QStringLiteral("  Asking Windows for administrator permission"));
+    setCardStage(product.id, flux_text("FluxSetup.WaitingForAdministrator"));
+
     m_elevatedProcess = new QProcess(this);
-    connect(m_elevatedProcess, &QProcess::finished, this,
-            [this](int exitCode, QProcess::ExitStatus status) {
-        const QString id = m_elevatedProductId;
-        m_elevatedProductId.clear();
-        m_elevatedProcess->deleteLater();
-        m_elevatedProcess = nullptr;
-        if (const Product *installed = findProduct(id)) refreshCard(*installed);
-        if (status == QProcess::NormalExit && exitCode == 0) {
-            m_succeededProducts.insert(id);
-            m_failedProducts.remove(id);
-        } else {
-            m_failedProducts.insert(id);
-            m_succeededProducts.remove(id);
-        }
-        if (const Product *installed = findProduct(id)) refreshCard(*installed);
-        setGlobalMessage(status == QProcess::NormalExit && exitCode == 0
-            ? flux_text("FluxSetup.SystemWideInstallationCompleted")
-            : flux_text("FluxSetup.SystemWideInstallationWasCancelledOrFailed"),
-            status != QProcess::NormalExit || exitCode != 0);
-        QTimer::singleShot(100, this, &InstallerWindow::startNextQueuedProduct);
+    connect(m_elevatedProcess, &QProcess::readyReadStandardError, this, [this] {
+        if (m_elevatedProcess)
+            m_elevatedErrorOutput += QString::fromLocal8Bit(m_elevatedProcess->readAllStandardError());
     });
+    connect(m_elevatedProcess, &QProcess::finished, this,
+            [this](int exitCode, QProcess::ExitStatus status) { finishElevatedInstall(exitCode, status); });
+    m_elevatedTimer = new QTimer(this);
+    m_elevatedTimer->setInterval(200);
+    connect(m_elevatedTimer, &QTimer::timeout, this, &InstallerWindow::pollElevatedInstall);
+    m_elevatedTimer->start();
     m_elevatedProcess->start(QStringLiteral("powershell.exe"),
         {QStringLiteral("-NoLogo"), QStringLiteral("-NoProfile"),
          QStringLiteral("-NonInteractive"), QStringLiteral("-Command"), command});
@@ -1013,9 +1066,160 @@ void InstallerWindow::startElevatedProductInstall(const Product &product)
 #endif
 }
 
+void InstallerWindow::pollElevatedInstall()
+{
+    if (!m_elevatedReader) return;
+    const QString id = m_elevatedProductId;
+    const QStringList lines = m_elevatedReader->readNew();
+    for (const QString &line : lines) {
+        if (line.startsWith(QStringLiteral("L|"))) {
+            appendLog(id, line.mid(2));
+        } else if (line.startsWith(QStringLiteral("S|"))) {
+            const QString rest = line.mid(2);
+            setCardStage(id, rest.mid(rest.indexOf(QLatin1Char('|')) + 1));
+        } else if (line.startsWith(QStringLiteral("P|"))) {
+            setCardProgress(id, line.mid(2).toInt());
+        } else if (line.startsWith(QStringLiteral("R|"))) {
+            const QString rest = line.mid(2);
+            m_elevatedResultSeen = true;
+            m_elevatedSuccess = rest.startsWith(QLatin1Char('1'));
+            m_elevatedMessage = rest.mid(rest.indexOf(QLatin1Char('|')) + 1);
+        }
+    }
+}
+
+void InstallerWindow::finishElevatedInstall(int exitCode, QProcess::ExitStatus status)
+{
+    if (m_elevatedTimer) {
+        m_elevatedTimer->stop();
+        m_elevatedTimer->deleteLater();
+        m_elevatedTimer = nullptr;
+    }
+    pollElevatedInstall();
+    const QString id = m_elevatedProductId;
+    const QString logPath = m_elevatedReader ? m_elevatedReader->path() : QString();
+    bool success = false;
+    QString message;
+    if (m_elevatedResultSeen) {
+        success = m_elevatedSuccess;
+        message = m_elevatedMessage;
+    } else {
+        const QString errors = m_elevatedErrorOutput.trimmed();
+        if (status == QProcess::NormalExit && exitCode == 0) {
+            success = true;
+            message = flux_text("FluxSetup.SystemWideInstallationCompleted");
+        } else if (errors.contains(QStringLiteral("canceled by the user"), Qt::CaseInsensitive)
+                   || errors.contains(QStringLiteral("cancelled by the user"), Qt::CaseInsensitive)) {
+            message = flux_text("FluxSetup.AdministratorPermissionWasNotGranted");
+        } else {
+            message = flux_text("FluxSetup.TheAdministratorInstallerEndedWithoutAResult").arg(exitCode);
+        }
+        if (!errors.isEmpty()) {
+            for (const QString &line : errors.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+                appendLog(id, InstallLog::stamp() + QStringLiteral("  ") + line.trimmed());
+        }
+    }
+    if (!logPath.isEmpty()) QFile::remove(logPath);
+    m_elevatedReader.reset();
+    m_elevatedProductId.clear();
+    if (m_elevatedProcess) {
+        m_elevatedProcess->deleteLater();
+        m_elevatedProcess = nullptr;
+    }
+    completeProduct(id, success, message);
+}
+
+void InstallerWindow::beginOperation(const Product &product, const QString &action)
+{
+    m_logs[product.id].clear();
+    appendLog(product.id, QStringLiteral("=== %1 · %2 · %3 ===").arg(
+        product.name, action.arg(product.version),
+        QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))));
+}
+
+void InstallerWindow::appendLog(const QString &productId, const QString &line)
+{
+    QStringList &lines = m_logs[productId];
+    lines.append(line);
+    if (lines.size() > 4000) lines.removeFirst();
+    if (m_cards.contains(productId) && lines.size() == 1)
+        if (const Product *product = findProduct(productId)) refreshCard(*product);
+}
+
+void InstallerWindow::setCardStage(const QString &productId, const QString &detail)
+{
+    m_progressText[productId] = detail;
+    if (m_cards.contains(productId)) m_cards[productId].progressText->setText(detail);
+    if (const Product *product = findProduct(productId))
+        setGlobalMessage(QStringLiteral("%1 — %2").arg(product->name, detail));
+}
+
+void InstallerWindow::setCardProgress(const QString &productId, int permille)
+{
+    m_progress[productId] = permille;
+    if (!m_cards.contains(productId)) return;
+    QProgressBar *bar = m_cards[productId].progress;
+    if (permille < 0) {
+        bar->setRange(0, 0);
+    } else {
+        bar->setRange(0, 1000);
+        bar->setValue(qBound(0, permille, 1000));
+    }
+}
+
+void InstallerWindow::completeProduct(const QString &productId, bool success, const QString &message)
+{
+    const bool uninstall = m_uninstalling.remove(productId);
+    m_working.remove(productId);
+    m_progress.remove(productId);
+    m_progressText.remove(productId);
+    appendLog(productId, InstallLog::stamp() + QStringLiteral("  Result: ") + message);
+    saveLogToDisk(productId);
+    if (success) {
+        m_failedProducts.remove(productId);
+        if (m_requestedRelease.contains(productId) && !uninstall) {
+            // An older release is installed on purpose: do not report it as the update.
+            m_olderInstalled.insert(productId);
+            m_succeededProducts.remove(productId);
+            m_requestedRelease.remove(productId);
+        } else if (!uninstall) {
+            m_succeededProducts.insert(productId);
+        } else {
+            m_succeededProducts.remove(productId);
+        }
+    } else {
+        m_failedProducts.insert(productId);
+        m_succeededProducts.remove(productId);
+    }
+    if (const Product *product = findProduct(productId)) refreshCard(*product);
+    updateHeroStatus();
+    setGlobalMessage(message, !success);
+    QTimer::singleShot(180, this, &InstallerWindow::startNextQueuedProduct);
+}
+
+QString InstallerWindow::logDirectory() const
+{
+    return QDir(appDataEnvironment("LOCALAPPDATA", QStandardPaths::AppLocalDataLocation))
+        .filePath(QStringLiteral("Flux Suite/logs"));
+}
+
+void InstallerWindow::saveLogToDisk(const QString &productId)
+{
+    const QStringList lines = m_logs.value(productId);
+    if (lines.isEmpty()) return;
+    const QDir directory(logDirectory());
+    if (!QDir().mkpath(directory.absolutePath())) return;
+    QFile file(directory.filePath(QStringLiteral("%1-%2.log").arg(productId,
+        QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")))));
+    if (file.open(QIODevice::WriteOnly | QIODevice::Text))
+        file.write(lines.join(QLatin1Char('\n')).toUtf8() + '\n');
+    const QFileInfoList old = directory.entryInfoList({QStringLiteral("*.log")}, QDir::Files, QDir::Time);
+    for (int index = 30; index < old.size(); ++index) QFile::remove(old.at(index).absoluteFilePath());
+}
+
 void InstallerWindow::startNextQueuedProduct()
 {
-    if (m_engine.isBusy()) {
+    if (isBusy()) {
         QTimer::singleShot(120, this, &InstallerWindow::startNextQueuedProduct);
         return;
     }
@@ -1070,7 +1274,7 @@ void InstallerWindow::showChangelog(const Product &product)
     close->setObjectName(QStringLiteral("dialogPrimary"));
     connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
     layout->addWidget(buttons);
-    dialog.setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(R"CSS(
+    dialog.setStyleSheet(flux::theme::apply_suite_tokens(QStringLiteral(R"CSS(
         QDialog#changelogDialog { background:@l_panel; color:@l_text; }
         #dialogTitle { color:@l_text; font-size:22px; font-weight:700; }
         #changelogRange { color:@l_accent_text; font-size:11px; font-weight:700; }
@@ -1104,19 +1308,13 @@ void InstallerWindow::showProductMenu(const Product &product, QPushButton *ancho
     if (selected == folder) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(installedPathFor(product)));
     } else if (selected == reinstall) {
+        m_requestedRelease.remove(product.id);
         startProduct(product.id);
     } else if (uninstall && selected == uninstall) {
         uninstallProduct(product);
     } else if (releaseActions.contains(selected)) {
-        const ArchivedRelease release = releaseActions.value(selected);
-        Product archivedProduct = product;
-        archivedProduct.version = release.version;
-        archivedProduct.package.clear();
-        archivedProduct.url = release.url;
-        archivedProduct.sha256 = release.sha256;
-        archivedProduct.size = release.size;
-        archivedProduct.packageRoot = release.packageRoot;
-        startProductRelease(archivedProduct);
+        m_requestedRelease.insert(product.id, releaseActions.value(selected));
+        startProduct(product.id);
     } else if (selected == copyVersion) {
         QApplication::clipboard()->setText(product.version);
         setGlobalMessage(flux_text("FluxSetup.VersionCopiedToClipboard"));
@@ -1127,7 +1325,16 @@ void InstallerWindow::uninstallProduct(const Product &product)
 {
     UninstallDialog prompt(product, this);
     if (prompt.exec() != QDialog::Accepted) return;
-    if (m_cards.contains(product.id)) m_cards[product.id].state = ProductState::Working;
+    if (isBusy()) {
+        setGlobalMessage(flux_text("FluxSetup.AnotherInstallationIsRunning"), true);
+        return;
+    }
+    beginOperation(product, flux_text("FluxSetup.Uninstalling"));
+    m_working.insert(product.id);
+    m_uninstalling.insert(product.id);
+    m_progress[product.id] = -1;
+    m_progressText[product.id] = flux_text("FluxSetup.Removing").arg(product.name);
+    refreshCard(product);
     m_installAll->setEnabled(false);
     m_engine.startUninstall(product, installedPathFor(product));
 }
@@ -1197,7 +1404,7 @@ bool InstallerWindow::confirmInstallerUpdate(const QString &version)
     actions->addWidget(install);
     layout->addLayout(actions);
 
-    dialog.setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(R"CSS(
+    dialog.setStyleSheet(flux::theme::apply_suite_tokens(QStringLiteral(R"CSS(
         #updateSurface { background:@l_panel; border:1px solid @l_border_dialog; border-radius:15px; }
         #updateEyebrow { color:@l_accent_text; font-size:10px; font-weight:800; letter-spacing:1.5px; }
         #updateTitle { color:@l_text; font-size:23px; font-weight:700; }
@@ -1290,7 +1497,7 @@ void InstallerWindow::chooseInstallLocation()
     });
     connect(apply, &QPushButton::clicked, &dialog, &QDialog::accept);
     connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
-    dialog.setStyleSheet(flux::theme::apply_launcher_tokens(QStringLiteral(R"CSS(
+    dialog.setStyleSheet(flux::theme::apply_suite_tokens(QStringLiteral(R"CSS(
         QDialog#scopeDialog { background: @l_panel; border: 1px solid @l_border_dialog; border-radius: 14px; }
         #scopeEyebrow { color: @l_accent_text; font-size: 10px; font-weight: 800; letter-spacing: 1.5px; }
         #scopeTitle { color: @l_text; font-size: 22px; font-weight: 700; }
@@ -1328,7 +1535,7 @@ void InstallerWindow::chooseInstallLocation()
 void InstallerWindow::setGlobalMessage(const QString &message, bool error)
 {
     m_globalStatus->setText(message);
-    m_globalStatus->setStyleSheet(error ? flux::theme::apply_launcher_tokens(QStringLiteral("color: @l_danger_text;")) : QString());
+    m_globalStatus->setStyleSheet(error ? flux::theme::apply_suite_tokens(QStringLiteral("color: @l_danger_text;")) : QString());
 }
 
 const Product *InstallerWindow::findProduct(const QString &id) const
@@ -1417,4 +1624,126 @@ void InstallerWindow::closeEvent(QCloseEvent *event)
     } else {
         event->ignore();
     }
+}
+
+
+void InstallerWindow::showInstallLog(const Product &product, const QString &screenshotPath)
+{
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("installLogDialog"));
+    dialog.setWindowTitle(flux_text("FluxSetup.InstallationLogTitle").arg(product.name));
+    dialog.resize(760, 520);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(22, 20, 22, 18);
+    layout->setSpacing(12);
+    auto *title = new QLabel(flux_text("FluxSetup.InstallationLogTitle").arg(product.name), &dialog);
+    title->setObjectName(QStringLiteral("dialogTitle"));
+    layout->addWidget(title);
+    auto *view = new QPlainTextEdit(&dialog);
+    view->setObjectName(QStringLiteral("logBody"));
+    view->setReadOnly(true);
+    view->setLineWrapMode(QPlainTextEdit::NoWrap);
+    QFont mono(QStringLiteral("Consolas"));
+    mono.setStyleHint(QFont::Monospace);
+    mono.setPointSize(9);
+    view->setFont(mono);
+    layout->addWidget(view, 1);
+
+    const QString id = product.id;
+    auto refresh = [this, view, id] {
+        const QStringList lines = m_logs.value(id);
+        const QString text = lines.isEmpty() ? flux_text("FluxSetup.NoLogYet") : lines.join(QLatin1Char('\n'));
+        if (view->toPlainText() == text) return;
+        QScrollBar *bar = view->verticalScrollBar();
+        const bool atEnd = bar->value() >= bar->maximum() - 4;
+        view->setPlainText(text);
+        if (atEnd) bar->setValue(bar->maximum());
+    };
+    refresh();
+    view->verticalScrollBar()->setValue(view->verticalScrollBar()->maximum());
+
+    auto *row = new QHBoxLayout;
+    auto *copy = new QPushButton(flux_text("FluxSetup.CopyLog"), &dialog);
+    auto *folder = new QPushButton(flux_text("FluxSetup.OpenLogFolder"), &dialog);
+    auto *close = new QPushButton(flux_text("FluxSetup.Close"), &dialog);
+    copy->setObjectName(QStringLiteral("dialogCancel"));
+    folder->setObjectName(QStringLiteral("dialogCancel"));
+    close->setObjectName(QStringLiteral("dialogPrimary"));
+    row->addWidget(copy);
+    row->addWidget(folder);
+    row->addStretch(1);
+    row->addWidget(close);
+    layout->addLayout(row);
+    connect(copy, &QPushButton::clicked, &dialog, [view] { QGuiApplication::clipboard()->setText(view->toPlainText()); });
+    connect(folder, &QPushButton::clicked, &dialog, [this] {
+        QDir().mkpath(logDirectory());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(logDirectory()));
+    });
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    auto *timer = new QTimer(&dialog);
+    timer->setInterval(300);
+    connect(timer, &QTimer::timeout, &dialog, refresh);
+    timer->start();
+
+    dialog.setStyleSheet(flux::theme::apply_suite_tokens(QStringLiteral(R"CSS(
+        QDialog#installLogDialog { background:@l_panel; color:@l_text; }
+        #dialogTitle { color:@l_text; font-size:20px; font-weight:700; }
+        #logBody { color:@l_soft; background:@l_base; border:1px solid @l_border_strong; border-radius:9px; padding:8px; selection-background-color:@l_hover; }
+        #dialogCancel { color:@l_soft; background:transparent; border:1px solid @l_border_dialog; border-radius:8px; min-height:34px; padding:0 14px; font-weight:700; }
+        #dialogCancel:hover { background:@l_hover; color:white; }
+        #dialogPrimary { color:@l_base; background:@l_text; border:0; border-radius:8px; min-height:34px; padding:0 18px; font-weight:700; }
+    )CSS")));
+    if (!screenshotPath.isEmpty()) {
+        dialog.show();
+        QApplication::processEvents();
+        QDir().mkpath(QFileInfo(screenshotPath).absolutePath());
+        dialog.grab().save(screenshotPath, "PNG");
+        return;
+    }
+    dialog.exec();
+}
+
+bool InstallerWindow::saveLogDialogScreenshot(const QString &destination)
+{
+    if (m_manifest.products.isEmpty()) return false;
+    showInstallLog(m_manifest.products.constFirst(), destination);
+    return QFileInfo::exists(destination);
+}
+
+void InstallerWindow::applyDemoState(const QString &state)
+{
+    // Preview only: fills the cards with a fake state so the new UI can be
+    // photographed without running an installation.
+    if (m_manifest.products.size() < 3) return;
+    const QString a = m_manifest.products.at(0).id;
+    const QString b = m_manifest.products.at(1).id;
+    const QString c = m_manifest.products.at(2).id;
+    const QStringList sample = {
+        QStringLiteral("=== Flux Motion Plugin for OBS · Installing 0.8.60-alpha ==="),
+        InstallLog::stamp() + QStringLiteral("  Downloading package (44.7 MB)"),
+        InstallLog::stamp() + QStringLiteral("  SHA-256 verified"),
+        InstallLog::stamp() + QStringLiteral("  Extracting 604 files"),
+        InstallLog::stamp() + QStringLiteral("  Rename attempt 1/8 failed: Access is denied"),
+        InstallLog::stamp() + QStringLiteral("  Result: Could not replace the old folder. A file in it is open in another program.")};
+    for (const QString &id : {a, b, c}) m_logs[id] = sample;
+    if (state == QStringLiteral("working")) {
+        m_working.insert(a);
+        m_progress[a] = 640;
+        m_progressText[a] = QStringLiteral("Extracting files… 386 of 604");
+        m_working.insert(b);
+        m_progress[b] = 310;
+        m_progressText[b] = QStringLiteral("Downloading 14.1 MB of 44.7 MB");
+    } else if (state == QStringLiteral("result")) {
+        m_succeededProducts.insert(a);
+        m_failedProducts.insert(b);
+        m_olderInstalled.insert(c);
+    }
+    for (const Product &product : m_manifest.products) {
+        refreshCard(product);
+        if (m_cards.contains(product.id)) {
+            m_cards[product.id].progressText->setText(m_progressText.value(product.id));
+            setCardProgress(product.id, m_progress.value(product.id, 0));
+        }
+    }
+    updateHeroStatus();
 }

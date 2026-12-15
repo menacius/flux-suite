@@ -1,5 +1,6 @@
 #pragma once
 
+#include "install-log.h"
 #include "installengine.h"
 #include "manifest.h"
 #include "selfupdater.h"
@@ -7,12 +8,15 @@
 #include <QHash>
 #include <QMainWindow>
 #include <QPoint>
+#include <QProcess>
 #include <QSet>
 #include <QStringList>
 
+#include <memory>
+
 class QLabel;
 class QProgressBar;
-class QProcess;
+class QTimer;
 class QPushButton;
 class QScrollArea;
 class QVBoxLayout;
@@ -26,6 +30,9 @@ public:
 
     bool manifestValid() const { return m_manifest.isValid(); }
     bool saveUninstallDialogScreenshot(const QString &destination);
+    bool saveLogDialogScreenshot(const QString &destination);
+    /* Fills the window with a sample state for screenshots only. */
+    void applyDemoState(const QString &state);
 
 protected:
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
@@ -37,8 +44,9 @@ protected:
 private:
     struct CardWidgets {
         QWidget *card = nullptr;
-        QLabel *status = nullptr;
+        QPushButton *status = nullptr;
         QLabel *version = nullptr;
+        QLabel *progressText = nullptr;
         QProgressBar *progress = nullptr;
         QPushButton *action = nullptr;
         QPushButton *changelog = nullptr;
@@ -62,6 +70,18 @@ private:
     void startProduct(const QString &productId);
     void startProductRelease(const Product &product);
     void startElevatedProductInstall(const Product &product);
+    void pollElevatedInstall();
+    void finishElevatedInstall(int exitCode, QProcess::ExitStatus status);
+    void completeProduct(const QString &productId, bool success, const QString &message);
+    void beginOperation(const Product &product, const QString &action);
+    void appendLog(const QString &productId, const QString &line);
+    void saveLogToDisk(const QString &productId);
+    QString logDirectory() const;
+    void showInstallLog(const Product &product, const QString &screenshotPath = {});
+    void setCardProgress(const QString &productId, int permille);
+    void setCardStage(const QString &productId, const QString &detail);
+    bool isBusy() const;
+    void updateHeroStatus();
     void startNextQueuedProduct();
     void launchProduct(const Product &product);
     void showProductMenu(const Product &product, QPushButton *anchor);
@@ -80,6 +100,19 @@ private:
     bool m_systemWideInstall = false;
     QProcess *m_elevatedProcess = nullptr;
     QString m_elevatedProductId;
+    QTimer *m_elevatedTimer = nullptr;
+    std::unique_ptr<InstallLog::Reader> m_elevatedReader;
+    bool m_elevatedResultSeen = false;
+    bool m_elevatedSuccess = false;
+    QString m_elevatedMessage;
+    QString m_elevatedErrorOutput;
+    QSet<QString> m_working;
+    QHash<QString, QStringList> m_logs;
+    QHash<QString, int> m_progress;
+    QHash<QString, QString> m_progressText;
+    QHash<QString, ArchivedRelease> m_requestedRelease;
+    QSet<QString> m_olderInstalled;
+    QSet<QString> m_uninstalling;
     QVBoxLayout *m_productLayout = nullptr;
     QLabel *m_suiteVersion = nullptr;
     QLabel *m_globalStatus = nullptr;
