@@ -410,5 +410,5 @@ static gs_texture_t *composite_gpu_reflections(
     set_texture("reflectionImage", reflection);
     return draw(session->reflection_output_target,
                 gs_texture_get_width(color), gs_texture_get_height(color),
-                GS_BGRA, "Apply");
+                session->color_format, "Apply");
 }

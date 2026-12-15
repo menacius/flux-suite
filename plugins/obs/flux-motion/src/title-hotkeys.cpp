@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -48,6 +49,7 @@ enum class HotkeyAction {
     CueLast,
     TickerTogglePause,
     TickerStop,
+    SelectCamera,
 };
 
 struct HotkeyDescriptor {
@@ -56,6 +58,7 @@ struct HotkeyDescriptor {
     std::string title_id;
     HotkeyAction action = HotkeyAction::CueRow;
     int row = -1;
+    /* Ticker layer id, or the camera id for SelectCamera (empty = timeline). */
     std::string layer_id;
 };
 
@@ -446,6 +449,50 @@ static void uncue_title(const std::shared_ptr<Title> &title)
     TitleDataStore::instance().touch_runtime_change();
 }
 
+struct CameraSelection {
+    std::string title_id;
+    std::string camera_id;
+};
+
+static bool apply_camera_to_source(void *opaque, obs_source_t *source)
+{
+    const auto *selection = static_cast<const CameraSelection *>(opaque);
+    const char *id = source ? obs_source_get_id(source) : nullptr;
+    if (!selection || !id || std::strcmp(id, "flux_motion_source") != 0)
+        return true;
+    obs_data_t *settings = obs_source_get_settings(source);
+    if (!settings)
+        return true;
+    if (selection->title_id == obs_data_get_string(settings, PROP_TITLE_ID) &&
+        selection->camera_id !=
+            obs_data_get_string(settings, PROP_CAMERA_OVERRIDE)) {
+        obs_data_set_string(settings, PROP_CAMERA_OVERRIDE,
+                            selection->camera_id.c_str());
+        obs_source_update(source, settings);
+    }
+    obs_data_release(settings);
+    return true;
+}
+
+/* Every OBS source showing this graphic switches together, matching the
+ * per-graphic scope of the other Flux Motion hotkeys. */
+static void select_title_camera(const std::shared_ptr<Title> &title,
+                                const std::string &camera_id)
+{
+    if (!title)
+        return;
+    if (!camera_id.empty() &&
+        !title_source_camera_is_selectable(*title, camera_id))
+        return;
+    CameraSelection selection{title->id, camera_id};
+    obs_enum_sources(apply_camera_to_source, &selection);
+    FXM_LOG_INFO("Camera", QStringLiteral(
+        "action=select source=hotkey title=%1 camera=%2")
+        .arg(QString::fromStdString(title->id))
+        .arg(camera_id.empty() ? QStringLiteral("<timeline>")
+                               : QString::fromStdString(camera_id)));
+}
+
 static bool dispatch_program_command(TitleProgramHotkeyCommand command,
                                      const std::shared_ptr<Title> &title)
 {
@@ -524,6 +571,9 @@ static void hotkey_callback(void *data, obs_hotkey_id, obs_hotkey_t *, bool pres
         TitleDataStore::instance().touch_runtime_change();
         break;
     }
+    case HotkeyAction::SelectCamera:
+        select_title_camera(title, descriptor->layer_id);
+        break;
     case HotkeyAction::TickerStop: {
         auto layer = title->find_layer(descriptor->layer_id);
         if (!layer || layer->type != LayerType::Ticker)
@@ -579,6 +629,39 @@ static std::vector<HotkeyDescriptor> build_descriptors(std::vector<HotkeySection
             HotkeyAction::CueLast,
             -1,
         });
+
+        if (title_source_selectable_camera_count(*title) >= 2) {
+            descriptors.push_back({
+                "flux_motion." + safe_title_id + ".camera.timeline",
+                obs_module_text("OBSTitles.CameraFollowTimelineHotkey"),
+                title->id,
+                HotkeyAction::SelectCamera,
+                -1,
+                std::string(),
+            });
+            for (const auto &camera : title->cameras) {
+                if (!camera.asset_space_owner_id.empty())
+                    continue;
+                const std::string camera_name =
+                    camera.name.empty() ? camera.id : camera.name;
+                std::string description =
+                    obs_module_text("OBSTitles.CameraSelectHotkey");
+                const std::size_t marker = description.find("%1");
+                if (marker != std::string::npos)
+                    description.replace(marker, 2, camera_name);
+                else
+                    description += " " + camera_name;
+                descriptors.push_back({
+                    "flux_motion." + safe_title_id + ".camera." +
+                        hotkey_safe_id(camera.id),
+                    description,
+                    title->id,
+                    HotkeyAction::SelectCamera,
+                    -1,
+                    camera.id,
+                });
+            }
+        }
 
         for (const auto &layer : title->layers) {
             if (!layer || layer->type != LayerType::Ticker)

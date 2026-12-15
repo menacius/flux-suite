@@ -78,9 +78,64 @@
     connect_material_keyframe(btn_kf_material_specular_, &Layer::material_specular, spn_material_specular_);
     connect_material_keyframe(btn_kf_material_metallic_, &Layer::material_metallic, spn_material_metallic_);
     connect_material_keyframe(btn_kf_material_roughness_, &Layer::material_roughness, spn_material_roughness_);
+    connect_material_keyframe(btn_kf_material_alpha_, &Layer::material_alpha, spn_material_alpha_);
+    connect_material_keyframe(btn_kf_material_ior_, &Layer::material_ior, spn_material_ior_);
     connect_material_keyframe(btn_kf_material_emissive_intensity_, &Layer::material_emissive_intensity, spn_material_emissive_intensity_);
     connect_material_keyframe(btn_kf_geometry_extrusion_depth_, &Layer::geometry_extrusion_depth, spn_geometry_extrusion_depth_);
     connect_material_keyframe(btn_kf_geometry_bevel_depth_, &Layer::geometry_bevel_depth, spn_geometry_bevel_depth_);
+
+    /* Light keyframes: light values are authored at the absolute playhead. */
+    auto connect_light_keyframe = [this, can_edit, emit_change](
+                                      QPushButton *button,
+                                      AnimatedProperty TitleLight::*member,
+                                      QDoubleSpinBox *spin) {
+        connect(button, &QPushButton::clicked, this,
+                [this, can_edit, emit_change, member, spin]() {
+                    if (!can_edit() || layer_->type != LayerType::Light) return;
+                    toggle_keyframe(layer_->light.*member, playhead_,
+                                    spin->value());
+                    load_values();
+                    emit_change();
+                });
+    };
+    connect_light_keyframe(btn_kf_light_intensity_, &TitleLight::intensity, spn_light_intensity_);
+    connect_light_keyframe(btn_kf_light_source_size_, &TitleLight::source_size, spn_light_source_size_);
+    connect_light_keyframe(btn_kf_light_falloff_distance_, &TitleLight::falloff_distance, spn_light_falloff_distance_);
+    connect_light_keyframe(btn_kf_light_cone_angle_, &TitleLight::cone_angle, spn_light_cone_angle_);
+    connect_light_keyframe(btn_kf_light_cone_feather_, &TitleLight::cone_feather, spn_light_cone_feather_);
+    connect_light_keyframe(btn_kf_light_shadow_darkness_, &TitleLight::shadow_darkness, spn_light_shadow_darkness_);
+    connect_light_keyframe(btn_kf_light_shadow_softness_, &TitleLight::shadow_softness, spn_light_shadow_softness_);
+    connect_light_keyframe(btn_kf_light_shadow_bias_, &TitleLight::shadow_bias, spn_light_shadow_bias_);
+    connect(btn_kf_light_color_, &QPushButton::clicked, this,
+            [this, can_edit, emit_change]() {
+                if (!can_edit() || layer_->type != LayerType::Light) return;
+                TitleLight &light = layer_->light;
+                const double t = playhead_;
+                const uint32_t color = evaluated_light_color(light, t);
+                if (any_keyframe_at_time({&light.color_a, &light.color_r,
+                                          &light.color_g, &light.color_b}, t)) {
+                    remove_keyframe_at(light.color_a, t);
+                    remove_keyframe_at(light.color_r, t);
+                    remove_keyframe_at(light.color_g, t);
+                    remove_keyframe_at(light.color_b, t);
+                } else {
+                    add_or_replace_keyframe(light.color_a, t, (color >> 24) & 0xFF);
+                    add_or_replace_keyframe(light.color_r, t, (color >> 16) & 0xFF);
+                    add_or_replace_keyframe(light.color_g, t, (color >> 8) & 0xFF);
+                    add_or_replace_keyframe(light.color_b, t, color & 0xFF);
+                }
+                load_values();
+                emit_change();
+            });
+    connect(btn_kf_light_target_, &QPushButton::clicked, this,
+            [this, can_edit, emit_change]() {
+                if (!can_edit() || layer_->type != LayerType::Light) return;
+                TitleLight &light = layer_->light;
+                toggle_keyframe(light.target, playhead_,
+                                light.target.evaluate(playhead_));
+                load_values();
+                emit_change();
+            });
 
     connect(btn_kf_material_emissive_color_, &QPushButton::clicked, this,
             [this, can_edit, local_time, emit_change]() {
@@ -1831,9 +1886,33 @@ void PropertiesPanel::update_playhead(double t)
     set_prop_kf_icon(btn_kf_orientation_y_, layer_->orientation_y);
     set_prop_kf_icon(btn_kf_orientation_z_, layer_->orientation_z);
     set_prop_kf_icon(btn_kf_opacity_, layer_->opacity);
+    if (layer_->type == LayerType::Light) {
+        const TitleLight &light = layer_->light;
+        const double light_time = playhead_;
+        auto light_prop_icon = [&](QPushButton *button, const AnimatedProperty &prop) {
+            set_kf_icon(button, keyframe_at_time(prop, light_time), prop.is_animated());
+        };
+        light_prop_icon(btn_kf_light_intensity_, light.intensity);
+        light_prop_icon(btn_kf_light_source_size_, light.source_size);
+        light_prop_icon(btn_kf_light_falloff_distance_, light.falloff_distance);
+        light_prop_icon(btn_kf_light_cone_angle_, light.cone_angle);
+        light_prop_icon(btn_kf_light_cone_feather_, light.cone_feather);
+        light_prop_icon(btn_kf_light_shadow_darkness_, light.shadow_darkness);
+        light_prop_icon(btn_kf_light_shadow_softness_, light.shadow_softness);
+        light_prop_icon(btn_kf_light_shadow_bias_, light.shadow_bias);
+        const std::initializer_list<const AnimatedProperty *> light_color_props{
+            &light.color_a, &light.color_r, &light.color_g, &light.color_b};
+        set_kf_icon(btn_kf_light_color_,
+                    any_keyframe_at_time(light_color_props, light_time),
+                    any_keyframes(light_color_props));
+        set_kf_icon(btn_kf_light_target_, keyframe_at_time(light.target, light_time),
+                    light.target.is_animated());
+    }
     set_prop_kf_icon(btn_kf_material_specular_, layer_->material_specular);
     set_prop_kf_icon(btn_kf_material_metallic_, layer_->material_metallic);
     set_prop_kf_icon(btn_kf_material_roughness_, layer_->material_roughness);
+    set_prop_kf_icon(btn_kf_material_alpha_, layer_->material_alpha);
+    set_prop_kf_icon(btn_kf_material_ior_, layer_->material_ior);
     set_group_kf_icon(btn_kf_material_emissive_color_,
                       {&layer_->material_emissive_color_a,
                        &layer_->material_emissive_color_r,
@@ -1923,6 +2002,15 @@ void PropertiesPanel::refresh_bevel_profile_controls()
         geometry_form_->setRowVisible(spn_geometry_bevel_curvature_,
                                       bevel && !chisel && !custom);
         geometry_form_->setRowVisible(bevel_curve_editor_, bevel && custom);
+        if (chk_geometry_bake_ao_) {
+            const bool bakeable = layer_->geometry_extrusion_enabled &&
+                (layer_->type == LayerType::Shape ||
+                 layer_->type == LayerType::Text);
+            geometry_form_->setRowVisible(chk_geometry_bake_ao_, bakeable);
+            /* Animated geometry changes the occlusion over time. */
+            chk_geometry_bake_ao_->setEnabled(
+                !fxm::baked_ao::layer_geometry_is_animated(*layer_));
+        }
         geometry_form_->invalidate();
         geometry_form_->activate();
         if (geometry_options_box_) {
@@ -1936,10 +2024,79 @@ void PropertiesPanel::refresh_bevel_profile_controls()
         material_form_->setRowVisible(spn_geometry_facet_angle_,
                                       solid && layer_->material_shade_type == 2);
     }
+    refresh_object3d_controls();
+    if (material_form_ && layer_->type == LayerType::Object3D) {
+        /* Shading always applies to a mesh; the angle is the sharp-edge limit
+         * of a model's Auto Smooth. */
+        material_form_->setRowVisible(seg_material_shade_, true);
+        material_form_->setRowVisible(spn_geometry_facet_angle_,
+            layer_->object3d_primitive == Object3DPrimitive::Custom &&
+            layer_->material_shade_type == 1);
+    }
     if (custom)
         bevel_curve_editor_->set_profile(layer_->geometry_bevel_curve,
                                          layer_->geometry_bevel_sample_straight,
                                          layer_->geometry_bevel_sample_even);
+}
+
+void PropertiesPanel::refresh_object3d_controls()
+{
+    if (!layer_ || !geometry_form_)
+        return;
+    const bool object3d = layer_->type == LayerType::Object3D;
+    const bool custom = object3d &&
+        layer_->object3d_primitive == Object3DPrimitive::Custom;
+    const Object3DPrimitive primitive = layer_->object3d_primitive;
+    const bool round = primitive == Object3DPrimitive::Sphere ||
+        primitive == Object3DPrimitive::Cylinder ||
+        primitive == Object3DPrimitive::Cone ||
+        primitive == Object3DPrimitive::Torus;
+    const bool has_axis = primitive == Object3DPrimitive::Cylinder ||
+        primitive == Object3DPrimitive::Cone ||
+        primitive == Object3DPrimitive::Torus ||
+        primitive == Object3DPrimitive::Pyramid ||
+        primitive == Object3DPrimitive::Plane ||
+        primitive == Object3DPrimitive::Sphere;
+    geometry_form_->setRowVisible(cmb_object3d_primitive_, object3d);
+    geometry_form_->setRowVisible(row_object3d_model_, custom);
+    geometry_form_->setRowVisible(row_object3d_model_object_,
+                                  custom && fxm::object3d::model_has_objects(
+                                                layer_->object3d_model_path));
+    geometry_form_->setRowVisible(spn_object3d_segments_, object3d && round);
+    geometry_form_->setRowVisible(spn_object3d_torus_thickness_,
+                                  object3d && primitive == Object3DPrimitive::Torus);
+    geometry_form_->setRowVisible(seg_object3d_axis_, object3d && has_axis);
+    /* The mesh replaces the extrusion and bevel of flat layers. */
+    geometry_form_->setRowVisible(chk_geometry_extrusion_, !object3d);
+    geometry_form_->setRowVisible(seg_geometry_extrusion_direction_, !object3d);
+    geometry_form_->setRowVisible(chk_geometry_bevel_, !object3d);
+    /* A Custom model has no depth of its own to edit: Scale sizes it. */
+    if (geometry_extrusion_depth_row_)
+        geometry_form_->setRowVisible(geometry_extrusion_depth_row_, !custom);
+    if (geometry_extrusion_depth_row_) {
+        if (auto *label = qobject_cast<QLabel *>(
+                geometry_form_->labelForField(geometry_extrusion_depth_row_)))
+            label->setText(object3d ? fxm_tr("OBSTitles.Object3DDepth")
+                                    : fxm_tr("OBSTitles.ExtrusionDepth"));
+    }
+    if (object3d) {
+        QSignalBlocker primitive_blocker(cmb_object3d_primitive_);
+        cmb_object3d_primitive_->setCurrentIndex(
+            cmb_object3d_primitive_->findData(static_cast<int>(primitive)));
+        QSignalBlocker segments_blocker(spn_object3d_segments_);
+        spn_object3d_segments_->setValue(layer_->object3d_segments);
+        QSignalBlocker thickness_blocker(spn_object3d_torus_thickness_);
+        spn_object3d_torus_thickness_->setValue(layer_->object3d_torus_thickness);
+        QSignalBlocker axis_blocker(seg_object3d_axis_);
+        seg_object3d_axis_->setCurrentIndex(std::clamp(layer_->object3d_axis, 0, 2));
+        const QString path = QString::fromStdString(layer_->object3d_model_path);
+        const QString file = QFileInfo(path).fileName();
+        lbl_object3d_model_->setText(file.isEmpty() ? fxm_tr("OBSTitles.Object3DNoModel") : file);
+        lbl_object3d_model_->setToolTip(QDir::toNativeSeparators(path));
+        lbl_object3d_model_object_->setText(model_object_label(layer_->object3d_model_object));
+    }
+    geometry_form_->invalidate();
+    geometry_form_->activate();
 }
 
 void PropertiesPanel::place_appearance(bool in_material)
@@ -1972,29 +2129,50 @@ void PropertiesPanel::refresh_material_controls()
 {
     if (!material_form_ || !layer_)
         return;
+    /* A custom model that brings its own materials shows them as they are:
+     * their values and maps are read from the file, not edited here. */
+    const bool from_model = fxm::object3d::layer_uses_model_materials(*layer_);
+    if (lbl_material_from_model_)
+        lbl_material_from_model_->setVisible(from_model);
     const bool lit = layer_->material_accepts_lights;
-    auto enable = [lit](QWidget *widget) {
-        if (widget)
-            widget->setEnabled(lit);
-    };
-    /* Shadeless layers have no surface response. */
+    const bool editable = lit && !from_model;
+    if (spn_material_alpha_) {
+        if (QWidget *row = spn_material_alpha_->parentWidget()) {
+            row->setEnabled(!from_model);
+            if (QWidget *label = material_form_->labelForField(row))
+                label->setEnabled(!from_model);
+        }
+    }
+    for (QToolButton *button : btn_material_maps_) {
+        if (button)
+            button->setEnabled(!from_model);
+    }
+    if (appearance_content_)
+        appearance_content_->setEnabled(!from_model);
+    /* Layers that do not accept lights have no surface response. Alpha
+     * still applies to them. */
     for (QWidget *control : std::initializer_list<QWidget *> {
              spn_material_specular_,
              spn_material_metallic_, spn_material_roughness_,
+             spn_material_ior_,
              spn_material_normal_strength_, btn_material_emissive_color_,
              spn_material_emissive_intensity_}) {
         QWidget *row = control ? control->parentWidget() : nullptr;
         if (!row)
             continue;
-        row->setEnabled(lit);
-        enable(material_form_->labelForField(row));
+        row->setEnabled(editable);
+        if (QWidget *label = material_form_->labelForField(row))
+            label->setEnabled(editable);
     }
-    enable(chk_material_accepts_shadows_);
+    if (chk_material_accepts_shadows_)
+        chk_material_accepts_shadows_->setEnabled(lit);
     if (chk_material_planar_reflector_)
         chk_material_planar_reflector_->setEnabled(lit);
     if (chk_material_self_shadow_)
         chk_material_self_shadow_->setEnabled(lit &&
             layer_->material_accepts_shadows && layer_->material_casts_shadows);
+    if (chk_material_alpha_shadows_)
+        chk_material_alpha_shadows_->setEnabled(layer_->material_casts_shadows);
 }
 
 void PropertiesPanel::refresh_material_preview()
@@ -2932,6 +3110,8 @@ void PropertiesPanel::load_values()
         row->setVisible(is_clock);
     if (cmb_clock_preset_)
         cmb_clock_preset_->setVisible(is_clock);
+    if (auto *row = text_box_->findChild<QWidget *>(QStringLiteral("FxmCharacterClockLocaleRow")))
+        row->setVisible(is_clock);
     txt_content_->setPlaceholderText(is_clock ? "H:i:s" : fxm_tr("OBSTitles.EnterTextPlaceholder"));
     if (refresh_auto_style_editor_) refresh_auto_style_editor_();
     if (spn_text_fit_min_scale_) spn_text_fit_min_scale_->setVisible(is_text_like && layer_->text_overflow_mode == 2 && !is_ticker);

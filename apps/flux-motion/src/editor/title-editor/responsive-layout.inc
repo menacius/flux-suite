@@ -163,6 +163,176 @@ void TitleEditor::create_box_layer_from_canvas(LayerType type, const QRectF &rec
     on_title_modified();
 }
 
+void TitleEditor::choose_object3d_model()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, fxm_tr("OBSTitles.Object3DOpenModelTitle"), last_object3d_model_dir_,
+        fxm_tr("OBSTitles.Object3DOpenModelFilter"));
+    if (path.isEmpty()) {
+        /* Nothing chosen: go back to the tool that was active before. */
+        if (tools_sidebar_ && current_editor_tool_ != EditorTool::Object3D)
+            activate_editor_tool(current_editor_tool_);
+        else if (tools_sidebar_)
+            tools_sidebar_->activate_selection_tool();
+        return;
+    }
+    last_object3d_model_dir_ = QFileInfo(path).absolutePath();
+    /* A Blender scene: its objects, lights and cameras to bring in. */
+    ModelSelection selection;
+    if (!choose_model_contents(this, path, selection)) {
+        if (tools_sidebar_)
+            tools_sidebar_->activate_selection_tool();
+        return;
+    }
+    const std::string object = selection.objects;
+    const fxm::object3d::ModelInfo info =
+        fxm::object3d::read_model_info(path.toStdString(), object);
+    if (!info.loaded) {
+        QMessageBox::warning(this, fxm_tr("OBSTitles.Object3DOpenModelTitle"),
+                             fxm_tr("OBSTitles.Object3DModelNotLoaded")
+                                 .arg(QFileInfo(path).fileName(),
+                                      QString::fromStdString(info.error)));
+        if (tools_sidebar_)
+            tools_sidebar_->activate_selection_tool();
+        return;
+    }
+    pending_object3d_model_path_ = path;
+    pending_object3d_model_object_ = object;
+    pending_object3d_model_selection_ = std::make_shared<ModelSelection>(std::move(selection));
+    current_editor_tool_ = EditorTool::Object3D;
+    if (canvas_)
+        canvas_->set_object3d_tool_active(
+            Object3DPrimitive::Custom,
+            QVector3D(static_cast<float>(info.size_x), static_cast<float>(info.size_y),
+                      static_cast<float>(info.size_z)));
+}
+
+void TitleEditor::create_object3d_layer_from_canvas(Object3DPrimitive primitive,
+                                                    const QVector3D &center,
+                                                    const QVector3D &drawn_size,
+                                                    int axis, bool has_size)
+{
+    if (!title_)
+        return;
+    const bool custom = primitive == Object3DPrimitive::Custom;
+    if (custom && pending_object3d_model_path_.isEmpty())
+        return;
+    fxm::object3d::ModelInfo info;
+    if (custom)
+        info = fxm::object3d::read_model_info(pending_object3d_model_path_.toStdString(),
+                                              pending_object3d_model_object_);
+
+    QString name;
+    switch (primitive) {
+    case Object3DPrimitive::Cube: name = fxm_tr("OBSTitles.Object3DCube"); break;
+    case Object3DPrimitive::Sphere: name = fxm_tr("OBSTitles.Object3DSphere"); break;
+    case Object3DPrimitive::Cylinder: name = fxm_tr("OBSTitles.Object3DCylinder"); break;
+    case Object3DPrimitive::Cone: name = fxm_tr("OBSTitles.Object3DCone"); break;
+    case Object3DPrimitive::Torus: name = fxm_tr("OBSTitles.Object3DTorus"); break;
+    case Object3DPrimitive::Pyramid: name = fxm_tr("OBSTitles.Object3DPyramid"); break;
+    case Object3DPrimitive::Plane: name = fxm_tr("OBSTitles.Object3DPlane"); break;
+    case Object3DPrimitive::Custom:
+        name = pending_object3d_model_object_.empty()
+                || pending_object3d_model_object_.find('\n') != std::string::npos
+            ? QFileInfo(pending_object3d_model_path_).completeBaseName()
+            : QString::fromStdString(pending_object3d_model_object_);
+        break;
+    }
+    auto layer = create_basic_layer(LayerType::Object3D, name);
+    if (!layer)
+        return;
+    layer->object3d_primitive = primitive;
+    layer->object3d_axis = std::clamp(axis, 0, 2);
+
+    /* Size: as drawn, or a default that fits the canvas. A model keeps its
+     * proportions; a plane is flat along its axis. */
+    QVector3D size = drawn_size;
+    if (!has_size) {
+        const float side = static_cast<float>(
+            std::clamp(std::min(title_->width, title_->height) * 0.3, 40.0, 400.0));
+        size = QVector3D(side, side, side);
+        if (custom) {
+            const double largest = std::max({info.size_x, info.size_y, info.size_z, 1.0e-9});
+            size = QVector3D(static_cast<float>(side * info.size_x / largest),
+                             static_cast<float>(side * info.size_y / largest),
+                             static_cast<float>(side * info.size_z / largest));
+        }
+        if (primitive == Object3DPrimitive::Plane) {
+            if (layer->object3d_axis == 0) size.setX(1.0f);
+            else if (layer->object3d_axis == 1) size.setY(1.0f);
+            else size.setZ(1.0f);
+        }
+    }
+    size = QVector3D(std::max(1.0f, size.x()), std::max(1.0f, size.y()),
+                     std::max(1.0f, size.z()));
+
+    layer->shape_type = ShapeType::Rectangle;
+    set_layer_all_corner_radii(*layer, 0.0f);
+    layer->outline_enabled = false;
+    layer->stroke_width = 0.0f;
+    layer->stroke_width_prop.static_value = 0.0;
+    layer->lock_aspect_ratio = false;
+    layer->origin_x = 0.5f;
+    layer->origin_y = 0.5f;
+    layer->origin_prop.static_value = {0.5, 0.5};
+    layer->rect_width = size.x();
+    layer->rect_height = size.y();
+    layer->size.static_value = {size.x(), size.y()};
+    layer->geometry_extrusion_enabled = true;
+    layer->geometry_extrusion_direction = 1;
+    layer->geometry_extrusion_depth.static_value = size.z();
+    layer->geometry_bevel_enabled = false;
+    if (custom) {
+        /* A model's box is fixed to its own proportions; the drawn size
+         * becomes a uniform Scale. */
+        fxm::object3d::apply_model_base_size(*layer, info);
+        const double base = std::max({static_cast<double>(layer->rect_width),
+                                      static_cast<double>(layer->rect_height),
+                                      layer->geometry_extrusion_depth.static_value,
+                                      1.0e-6});
+        const double wanted = std::max({static_cast<double>(size.x()),
+                                        static_cast<double>(size.y()),
+                                        static_cast<double>(size.z())});
+        const double factor = std::clamp(wanted / base, 0.01, 1000.0);
+        layer->scale_lock = true;
+        layer->scale.static_value = {factor, factor, factor};
+    }
+    layer->position.static_value = {center.x(), center.y()};
+    layer->position.static_value.z = center.z();
+    layer->position_z.static_value = center.z();
+    set_layer_dimension_mode_preserving_position_track(*layer, LayerDimensionMode::ThreeD);
+    /* A new layer may already be 3D, in which case its 3D track was not
+     * rebuilt from the position above. */
+    layer->position_3d.static_value = {center.x(), center.y(), center.z()};
+    layer->depth_mode = LayerDepthMode::Automatic;
+    layer->depth_test = true;
+    layer->write_to_depth = true;
+    if (custom) {
+        layer->object3d_model_path =
+            QDir::toNativeSeparators(pending_object3d_model_path_).toStdString();
+        layer->object3d_model_object = pending_object3d_model_object_;
+        /* The model's material from its MTL file or Blender scene. */
+        fxm::object3d::apply_model_material(*layer, info);
+        set_channel_statics(*layer, false, layer->fill_color);
+    }
+
+    title_->add_layer(layer);
+    if (custom && pending_object3d_model_selection_) {
+        /* Lights and cameras are added once, with the first layer drawn. */
+        const std::shared_ptr<ModelSelection> selection =
+            std::move(pending_object3d_model_selection_);
+        pending_object3d_model_selection_.reset();
+        import_model_scene(this, *title_, *layer, info, *selection, 0.0);
+        if (title_props_)
+            title_props_->set_title(title_);
+    }
+    layers_->refresh();
+    timeline_->set_title(title_);
+    on_layer_selected(layer->id);
+    force_next_title_visual_update();
+    on_title_modified();
+}
+
 void TitleEditor::insert_table_in_frame(int rows, int columns, const QPointF &center,
                                         const QSizeF &size)
 {

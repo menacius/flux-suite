@@ -21,7 +21,7 @@ transition_clock = runtime.split("static double gpu_layer_transition_time", 1)[1
 assert "gpu_layer_uses_cue_persistence(title, layer)" in transition_clock
 assert "cue_persistence_hold_time(title)" in transition_clock
 assert "cache_layer_sample_time" in manager
-assert "layer_transition_progress(transition, layer->in_time, layer->out_time, sample_time)" in manager + policy
+assert "layer_transition_progress(transition, layer->in_time, layer->out_time, layer_time)" in manager + policy
 
 # Large prerender ranges are batched and sorting is deferred until dequeue.
 assert "int enqueueMany(const QVector<Job> &jobs)" in header

@@ -76,6 +76,8 @@ signals:
     void layer_lock_changed(const std::string &layer_id, bool locked);
     void layer_expand_changed(const std::string &layer_id, bool expanded);
     void camera_expand_changed(const std::string &owner_id, bool expanded);
+    /* The eye of a camera row: make this camera the render camera. */
+    void camera_activate_requested(const std::string &owner_id);
     void property_channels_expanded_changed(const std::string &owner_id,
                                              const std::string &property_name,
                                              bool expanded);

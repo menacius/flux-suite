@@ -89,7 +89,8 @@ void CacheStateTracker::setState(const CacheFrameKey &key, FrameCacheState state
 }
 
 void CacheStateTracker::markRange(const QString &title_id, int first_frame,
-                                  int last_frame, FrameCacheState state)
+                                  int last_frame, FrameCacheState state,
+                                  const QSet<CacheFrameKey> *keep)
 {
     if (last_frame < first_frame)
         std::swap(first_frame, last_frame);
@@ -97,8 +98,18 @@ void CacheStateTracker::markRange(const QString &title_id, int first_frame,
     {
         QMutexLocker lock(&mutex_);
         for (auto it = states_.begin(); it != states_.end(); ++it) {
-            if (it.key().title_id == title_id &&
-                it.key().frame >= first_frame && it.key().frame <= last_frame &&
+            if (it.key().title_id != title_id)
+                continue;
+            if (keep && keep->contains(it.key())) {
+                /* Still the right pixels, even if an earlier edit (now undone)
+                 * had marked them stale. */
+                if (it.value() == FrameCacheState::Stale) {
+                    it.value() = FrameCacheState::NotCached;
+                    changed = true;
+                }
+                continue;
+            }
+            if (it.key().frame >= first_frame && it.key().frame <= last_frame &&
                 it.value() != state) {
                 it.value() = state;
                 changed = true;

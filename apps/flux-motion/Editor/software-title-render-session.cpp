@@ -1522,8 +1522,6 @@ SoftwareLayerRaster software_layer_raster(const Layer &layer,
         painter, layer, bounds, local_time, title_time);
     painter.end();
     for (const ResolvedLayerEffect &effect : effects) {
-        if (effect.affect_layers_behind && backdrop_influence_disabled())
-            continue;
         apply_software_effect(raster.image, effect, bounds,
                               raster.local_bounds, title_time);
     }
@@ -1951,8 +1949,6 @@ QImage render_software_title(const Title &title, double time,
         const double resolved_time = resolved_layer_time(title, *layer, time);
         const double local_time = layer_local_time(*layer, resolved_time);
         if (layer->type == LayerType::Adjustment) {
-            if (backdrop_influence_disabled())
-                continue;
             const QRectF canvas_bounds(0.0, 0.0, image.width(), image.height());
             for (const LayerEffect &effect : layer->effects) {
                 const ResolvedLayerEffect resolved = resolve_layer_effect(
@@ -1999,9 +1995,7 @@ QImage render_software_title(const Title &title, double time,
 
         painter.save();
         painter.setOpacity(opacity);
-        painter.setCompositionMode(software_blend_mode(
-            backdrop_influence_disabled() ? EffectBlendMode::Normal
-                                          : layer->blend_mode));
+        painter.setCompositionMode(software_blend_mode(layer->blend_mode));
         painter.setWorldTransform(local_to_canvas, true);
         painter.drawImage(raster.local_bounds, raster.image);
         painter.restore();

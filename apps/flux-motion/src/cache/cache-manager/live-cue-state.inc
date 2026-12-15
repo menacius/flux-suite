@@ -411,8 +411,18 @@ void CacheManager::invalidateAll(const std::shared_ptr<Title> &title)
     const QSize frame_size(std::max(1, title->width), std::max(1, title->height));
     markDirtyTiles(title_id, 0, cache_last_frame_for_title(*title, effectiveFrameRate()),
                    tilesForRect(QRect(QPoint(0, 0), frame_size), frame_size));
+    /* Frames are addressed by their own content: those whose key survives the
+     * edit stay valid, only the others become stale and render again. */
+    QSet<CacheFrameKey> retained;
+    for (const CacheFrameKey &key : frameKeysForTitle(*title))
+        retained.insert(key);
+    retained_keys_by_title_[title_id] = retained;
     invalidation_.invalidateAll(title);
     invalidateLiveCues(title);
+    /* An edit may be served entirely from cache (undo, redo), so no render job
+     * will record this state later. Record it now, or returning to the previous
+     * state would be mistaken for "nothing changed". */
+    rememberVisualHash(*title);
 }
 
 void CacheManager::invalidateRange(const std::shared_ptr<Title> &title, double start, double end)

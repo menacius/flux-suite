@@ -745,6 +745,12 @@ const CanvasPreview::SelectionOverlayGeometry &CanvasPreview::selection_overlay_
                 << legacy_layer_point_to_view(box.bottomLeft());
         }
 
+        if (layer.type == LayerType::Object3D) {
+            object3d_bounding_cube(layer, layer_geometry.box_edges,
+                                   layer_geometry.outline);
+            return layer_geometry;
+        }
+
         const QPointF handle_points[] = {
             box.topLeft(), QPointF(box.center().x(), box.top()),
             box.topRight(), QPointF(box.right(), box.center().y()),
@@ -795,7 +801,11 @@ const CanvasPreview::SelectionOverlayGeometry &CanvasPreview::selection_overlay_
         geometry.group_contexts.push_back(make_geometry(*parent, false));
     }
 
-    if (geometry.layers.size() > 1) {
+    const bool has_object3d = std::any_of(
+        geometry.layers.begin(), geometry.layers.end(), [](const auto &item) {
+            return item.layer && item.layer->type == LayerType::Object3D;
+        });
+    if (geometry.layers.size() > 1 && !has_object3d) {
         QRectF view_bounds;
         bool have_view_bounds = false;
         for (const SelectionOverlayLayerGeometry &layer_geometry :
@@ -876,7 +886,10 @@ const CanvasPreview::HoverOverlayGeometry &CanvasPreview::hover_overlay_geometry
                 geometry.hovered_is_selected =
                     std::find(selected_layer_ids_.begin(), selected_layer_ids_.end(), hovered_layer_id_) != selected_layer_ids_.end() ||
                     sel_layer_id_ == hovered_layer_id_;
-                if (projected_3d) {
+                if (layer.type == LayerType::Object3D) {
+                    object3d_bounding_cube(layer, geometry.box_edges,
+                                           geometry.outline);
+                } else if (projected_3d) {
                     QPolygonF warped_local_polygon;
                     warped_local_polygon
                         << editor_warped_layer_local_point(

@@ -49,6 +49,7 @@ class QPainter;
 class QScrollBar;
 class FxmCollapsiblePanel;
 class FxmMediaPreview;
+class QProgressBar;
 /* ══════════════════════════════════════════════════════════════════
  *  TitlePropertiesPanel – global title inspector
  * ══════════════════════════════════════════════════════════════════ */
@@ -74,6 +75,8 @@ protected:
 
 private:
     void apply_theme_style();
+    void refresh_bake_occlusion_state();
+    void run_bake_occlusion();
     void load_values();
     void set_environment_map(const QString &path);
     void update_stinger_validation();
@@ -127,6 +130,16 @@ private:
     QToolButton    *btn_kf_camera_rotation_ = nullptr;
     QToolButton    *btn_kf_camera_focal_ = nullptr;
     QToolButton    *btn_kf_camera_fov_ = nullptr;
+    QToolButton    *btn_kf_light_color_ = nullptr;
+    QToolButton    *btn_kf_light_intensity_ = nullptr;
+    QToolButton    *btn_kf_light_source_size_ = nullptr;
+    QToolButton    *btn_kf_light_falloff_distance_ = nullptr;
+    QToolButton    *btn_kf_light_cone_angle_ = nullptr;
+    QToolButton    *btn_kf_light_cone_feather_ = nullptr;
+    QToolButton    *btn_kf_light_target_ = nullptr;
+    QToolButton    *btn_kf_light_shadow_darkness_ = nullptr;
+    QToolButton    *btn_kf_light_shadow_softness_ = nullptr;
+    QToolButton    *btn_kf_light_shadow_bias_ = nullptr;
     QToolButton    *btn_kf_camera_zoom_ = nullptr;
     QToolButton    *btn_kf_camera_near_ = nullptr;
     QToolButton    *btn_kf_camera_far_ = nullptr;
@@ -153,6 +166,11 @@ private:
 
     QWidget        *light_box_ = nullptr;
     FxmCollapsiblePanel *light_panel_ = nullptr;
+    /* Baked ambient occlusion of the scene's 3D solids. */
+    FxmCollapsiblePanel *occlusion_panel_ = nullptr;
+    QPushButton    *btn_bake_occlusion_ = nullptr;
+    QProgressBar   *bake_progress_ = nullptr;
+    QLabel         *lbl_bake_status_ = nullptr;
     QCheckBox      *chk_lighting_enabled_ = nullptr;
     QCheckBox      *chk_default_light_ = nullptr;
     QCheckBox      *chk_environment_enabled_ = nullptr;

@@ -29,15 +29,19 @@
 #include "plugin-main.h"
 #include "title-localization.h"
 #include "title-effect-registry.h"
+#include "flux-flare.h"
 #include "extensions/effect-extension-catalog.h"
 #include "effects/effect-animation-utils.h"
 #include "effects/effect-runtime.h"
+#include "effects/blend-modes.h"
 #include "performance-counters.h"
 #include "motion-blur-sampling.h"
 #include "title-gpu-text-renderer.h"
 #include "layer-transform-3d.h"
 #include "layout-engine.h"
 #include "extrusion-mesh.h"
+#include "baked-ao.h"
+#include "object3d-mesh.h"
 #include "environment-map.h"
 #include "chart-renderer.h"
 #include "chart-data.h"
@@ -126,6 +130,7 @@
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
+#include <set>
 #include <map>
 #include <thread>
 #include <condition_variable>
@@ -156,9 +161,10 @@ static inline gs_eparam_t *fxm_effect_param(gs_effect_t *effect,
  * so exposure and coverage use a floating-point target when the backend allows
  * it. The input sample target remains display-format BGRA; only the running
  * sums need extra precision. */
-static gs_texrender_t *fxm_create_motion_blur_sample_target()
+static gs_texrender_t *fxm_create_motion_blur_sample_target(
+    gs_color_format format)
 {
-    return gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+    return gs_texrender_create(format, GS_ZS_NONE);
 }
 
 static gs_texrender_t *fxm_create_motion_blur_accumulation_target()
@@ -181,6 +187,39 @@ void title_source_set_scene_mask_controls_opener(
     SceneMaskControlsOpener opener)
 {
     g_scene_mask_controls_opener = opener;
+}
+
+int title_source_selectable_camera_count(const Title &title)
+{
+    return static_cast<int>(std::count_if(
+        title.cameras.begin(), title.cameras.end(),
+        [](const TitleCamera &camera) {
+            return camera.asset_space_owner_id.empty();
+        }));
+}
+
+bool title_source_camera_is_selectable(const Title &title,
+                                       const std::string &camera_id)
+{
+    if (camera_id.empty())
+        return false;
+    return std::any_of(title.cameras.begin(), title.cameras.end(),
+                       [&camera_id](const TitleCamera &camera) {
+                           return camera.asset_space_owner_id.empty() &&
+                                  camera.id == camera_id;
+                       });
+}
+
+std::string title_source_effective_camera_override(
+    const Title &title, const std::string &requested_camera_id)
+{
+    /* A single-camera graphic has nothing to choose. A stale id (camera
+     * deleted or renamed in the editor) must not fall back to the first
+     * camera, so it follows the authored camera instead. */
+    if (title_source_selectable_camera_count(title) < 2 ||
+        !title_source_camera_is_selectable(title, requested_camera_id))
+        return {};
+    return requested_camera_id;
 }
 
 

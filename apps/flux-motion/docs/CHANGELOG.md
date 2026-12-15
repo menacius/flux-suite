@@ -1,3 +1,184 @@
+# 2027 - v.0.8.60-alpha — Development Version 589
+
+- Flux Flare: a lens flare designer with a stack of lens objects, presets, 2D, 3D
+  and scene-light sources, occlusion by objects and layers, dirt, dust,
+  dispersion and frame-edge effects.
+- Bake Ambient Occlusion for static extruded 3D shapes and text.
+- Virtual sets: 3D lounge and news-studio models with textures, and previews for
+  the built-in templates.
+- Release summary of Development Versions 536 to 589: 3D Object layers, Blender
+  scenes, multi-material models, the full set of blending modes, Clock
+  languages, frame cache and playback fixes. See docs/releases/v0.8.60-alpha.md.
+
+# 2027 - v.0.8.50-alpha — Development Version 569
+
+- The OBS dock no longer offers Export Image, Export MOGRT or Export for
+  Kdenlive, and the plugin no longer builds or ships their code and data.
+  All three remain in the Editor.
+- Cue changes with persistence play only from the first to the last moment
+  at which a changing layer moves, without the dead time before and after.
+
+# 2027 - v.0.8.50-alpha — Development Version 568
+
+- Blender scenes: lights that a scene shows only through a mask, such as lit
+  windows, stay inside the mask. The alpha channel of a texture is ignored
+  unless the material uses it, as in Blender.
+- 3D models whose textures repeat (UVs outside the image) are no longer
+  partly see-through.
+- Imported Blender cameras keep their lens shift.
+
+# 2027 - v.0.8.50-alpha — Development Version 567
+
+- Blender scenes open much more completely. The Mirror, Array, Solidify and
+  Subdivision Surface modifiers are applied on import, following Blender's
+  own code. Other modifiers, Bevel included, are not applied; the chooser
+  marks the objects that have one. Text objects are loaded. Scenes from
+  Blender 2.63 onwards now open.
+- Materials are worked out from the whole shader setup, not only a Principled
+  BSDF: Diffuse, Glossy, Glass, Emission, Mix and Add shaders, node groups,
+  colour adjustment nodes, and DDS textures. Textures the scene names but
+  that cannot be found are listed after the import.
+- The chooser is a checklist with folding Objects, Lights and Cameras
+  categories. Any set of objects can be loaded, and checked lights and
+  cameras are added to the title as they stand in the scene. A title holds
+  four lights. Camera and light animation is not imported.
+
+# 2027 - v.0.8.50-alpha — Development Version 566
+
+- Custom 3D models can be Blender scenes (.blend, Blender 2.80 to 5.x, plain
+  or compressed), read without Blender. Opening one asks whether to load the
+  whole scene or one of its mesh objects; the Object row of the Geometry
+  options changes it later. The whole scene places every object by its
+  location, rotation, scale and parent, and leaves out objects and
+  collections hidden from renders. Materials come from each material's
+  Principled BSDF: base colour, metallic, roughness, specular, IOR, alpha,
+  emission, and image textures linked to them, packed ones included.
+  Modifiers are not applied, and curves, text and collection instances are
+  not loaded; apply or convert them to meshes in Blender first.
+
+# 2027 - v.0.8.50-alpha — Development Version 552
+
+- 3D models with several materials now show all of them: every MTL material
+  renders on its own faces, with its colour, texture, maps, Alpha and IOR.
+  Their materials come from the model file, so Material Options lock their
+  values and maps and say so; lighting and shadow switches still apply. Models
+  without an MTL stay editable.
+- Clock layers have a Language setting. Automatic follows the system language;
+  any language can be chosen by hand, per Clock. It sets the day and month
+  names (in their in-date or standalone form) and AM/PM.
+
+# 2027 - v.0.8.50-alpha — Development Version 551
+
+- No editor changes; the version follows the OBS plugin.
+
+# 2027 - v.0.8.50-alpha — Development Version 550
+
+- 3D models (Custom 3D Objects) have no Depth or Size setting any more. Their
+  box keeps the model's own proportions, so Transform > Scale is the only thing
+  that sizes them. A model drawn on the canvas gets the matching scale.
+- A model's MTL material now loads in full: colour and texture, Specular,
+  Roughness, Metallic, normal map, emission, Alpha and IOR. A model's texture
+  shows with scene lighting off too.
+- Material Options have Alpha and IOR. Alpha makes the surface see-through;
+  IOR sets how strongly non-metals reflect head-on (1.5 keeps the old look).
+- Shadeless is back to Accepts Lights.
+- Alpha Shadows: the shadow of a layer follows its alpha, so see-through parts
+  and a Material Alpha below 1 cast lighter shadows.
+
+# 2027 - v.0.8.50-alpha — Development Version 548
+
+- Property panel sections no longer appear crushed, or leave empty space, after
+  the selection changes.
+
+# 2027 - v.0.8.50-alpha — Development Version 547
+
+- Emission above 1 now reaches the effects. Graphics that use it are composited
+  in 16-bit float, so Real Glare, Bloom and Halation grow with the value.
+- An Adjustment Layer now separates 3D layers: only the layers below it in the
+  timeline receive its effects, whatever their depth.
+
+# 2027 - v.0.8.50-alpha — Development Version 546
+
+- Editor playback holds the project frame rate again. The timeline cache strip
+  no longer reads the rendering settings from the registry for every frame on
+  every repaint.
+- In OBS, a graphic with no animation is no longer redrawn on every frame while
+  it plays.
+- Layers with effects cost less CPU on each redraw, in OBS and in the editor.
+
+# 2027 - v.0.8.50-alpha — Development Version 545
+
+- Applying an object style to a 3D Object changes only its material. Its size,
+  stroke and effects stay as they are.
+
+# 2027 - v.0.8.50-alpha — Development Version 544
+
+- 3D Object layers show a bounding cube instead of a flat frame. Scale and
+  rotate them with the 3D gizmo.
+- Click or drag any visible part of a 3D Object. Where objects overlap, the
+  nearest one is picked.
+- Resizing a 3D Object no longer rebuilds its mesh: the size is applied on the
+  GPU.
+
+# 2027 - v.0.8.50-alpha — Development Version 543
+
+- Dragging layers and handles on the canvas is much faster in 3D scenes that
+  use Motion Blur: the blur is suspended while you drag and returns when you
+  release. OBS output and export are unchanged.
+
+# 2027 - v.0.8.50-alpha — Development Version 542
+
+- New layer type: 3D Object. Choose a primitive (cube, sphere, cylinder, cone,
+  torus, pyramid or plane) or load a custom OBJ model. Primitives get generated
+  UVs. OBJ models keep the UVs, normals and material colour or texture defined
+  in the file.
+- The toolbar has a 3D Object button with a drop-down that lists the primitives
+  and Custom Model (OBJ)…, which opens a file dialog.
+- Draw 3D objects on the canvas the way you would in SketchUp: drag to draw the
+  base on the plane facing the view, then move the mouse to set the height and
+  click. Hold Shift for a square base, or for a height equal to the base.
+  A single click places an object at the default size. Esc or right-click
+  cancels.
+- The Geometry section has the shape, the model file, segments, tube thickness
+  (torus), the height axis, depth and shading.
+- 3D Object layers are always 3D: the switch back to 2D is disabled.
+
+# 2027 - v.0.8.50-alpha — Development Version 538
+
+- An edit now re-renders only the cached frames it can change. A change to a
+  layer affects the frames where that layer takes part, and a change to a
+  keyframe affects the frames around it. Title-wide changes (background, size,
+  lights and environment settings) still re-render the whole timeline.
+- Undo and redo reuse frames that were already cached.
+- Fixed cached animation freezing on layers that do not start at 0 s: identical
+  frames were detected using timeline time instead of layer time.
+- The existing frame cache is rebuilt once after updating.
+
+# 2027 - v.0.8.50-alpha — Development Version 537
+
+- Layer and effect blending modes now cover the full standard set, grouped as
+  Normal, Darken, Lighten, Contrast, Comparative and Component; layers also have
+  the Alpha group (stencil, silhouette and alpha add). The old layer "Color"
+  mode rendered as Hue, so projects that used it now show "Hue".
+- Effects that composite over the layer have a Blending Mode list under
+  Compositing. Effects drawn outside the layer, such as Drop Shadow, Long
+  Shadow, Glow, Outline and Background Color, do not have one yet.
+- Angle fields have a rotary dial. Drag to turn, hold Shift to snap to 15
+  degrees.
+- Cache rendering pauses while you drag objects on the canvas.
+- Effects & Presets folders have their own icons, and panel names use "&".
+- A 3D scene mask that accepts lights is now lit by the scene also when the
+  scene is fixed to the screen instead of moving with the mask.
+
+# 2027 - v.0.8.50-alpha — Development Version 536
+
+- With the cache on, adjustment layers, blend modes and effects that affect
+  layers behind now work on the layers below them inside the graphic. They no
+  longer reach what is behind the graphic, and these graphics now play from the
+  cache.
+- Fixed the empty frame in looping playback with the cache on. Frames rendered
+  while a shader was still compiling were cached with layers missing.
+
 # 2027 - v.0.8.50-alpha — Development Version 535
 
 - The built-in 3D object styles now use physically based materials: plastics,

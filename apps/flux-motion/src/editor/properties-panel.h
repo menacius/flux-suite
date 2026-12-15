@@ -1,6 +1,7 @@
 #pragma once
 
 #include "title-data.h"
+#include "baked-ao.h"
 #include "fxm-material-preview.h"
 #include "fxm-bevel-curve-editor.h"
 #include "title-rich-text.h"
@@ -381,6 +382,8 @@ private:
     QTextEdit       *txt_content_  = nullptr;
     QToolButton     *btn_text_external_binding_ = nullptr;
     QComboBox       *cmb_clock_preset_ = nullptr;
+    /* Clock language: Automatic (the system's), or one chosen by hand. */
+    QComboBox       *cmb_clock_locale_ = nullptr;
     QComboBox       *cmb_font_     = nullptr;
     QComboBox       *cmb_font_style_ = nullptr;
     QSpinBox        *spn_size_     = nullptr;
@@ -666,10 +669,11 @@ private:
     QCheckBox       *chk_write_depth_ = nullptr;
     QCheckBox       *chk_double_sided_ = nullptr;
     QCheckBox       *chk_backface_culling_ = nullptr;
-    QCheckBox       *chk_material_shadeless_ = nullptr;
+    QCheckBox       *chk_material_accepts_lights_ = nullptr;
     QCheckBox       *chk_material_casts_shadows_ = nullptr;
     QCheckBox       *chk_material_accepts_shadows_ = nullptr;
     QCheckBox       *chk_material_self_shadow_ = nullptr;
+    QCheckBox       *chk_material_alpha_shadows_ = nullptr;
     QCheckBox       *chk_material_planar_reflector_ = nullptr;
     /* Diffuse, Specular, Shininess, Metallic, Roughness, Normal. */
     std::array<QToolButton *, 7> btn_material_maps_ {};
@@ -683,14 +687,42 @@ private:
     QDoubleSpinBox  *spn_material_specular_ = nullptr;
     QDoubleSpinBox  *spn_material_metallic_ = nullptr;
     QDoubleSpinBox  *spn_material_roughness_ = nullptr;
+    QDoubleSpinBox  *spn_material_alpha_ = nullptr;
+    QDoubleSpinBox  *spn_material_ior_ = nullptr;
     QPushButton     *btn_material_emissive_color_ = nullptr;
     QDoubleSpinBox  *spn_material_emissive_intensity_ = nullptr;
     QPushButton     *btn_kf_material_specular_ = nullptr;
     QPushButton     *btn_kf_material_metallic_ = nullptr;
     QPushButton     *btn_kf_material_roughness_ = nullptr;
+    QPushButton     *btn_kf_material_alpha_ = nullptr;
+    QPushButton     *btn_kf_material_ior_ = nullptr;
+    QPushButton     *btn_kf_light_color_ = nullptr;
+    QPushButton     *btn_kf_light_intensity_ = nullptr;
+    QPushButton     *btn_kf_light_source_size_ = nullptr;
+    QPushButton     *btn_kf_light_falloff_distance_ = nullptr;
+    QPushButton     *btn_kf_light_cone_angle_ = nullptr;
+    QPushButton     *btn_kf_light_cone_feather_ = nullptr;
+    QPushButton     *btn_kf_light_target_ = nullptr;
+    QPushButton     *btn_kf_light_shadow_darkness_ = nullptr;
+    QPushButton     *btn_kf_light_shadow_softness_ = nullptr;
+    QPushButton     *btn_kf_light_shadow_bias_ = nullptr;
     QPushButton     *btn_kf_material_emissive_color_ = nullptr;
     QPushButton     *btn_kf_material_emissive_intensity_ = nullptr;
     QCheckBox       *chk_geometry_extrusion_ = nullptr;
+    /* 3D Object layers (shown at the top of Geometry). */
+    QComboBox       *cmb_object3d_primitive_ = nullptr;
+    QWidget         *row_object3d_model_ = nullptr;
+    QLabel          *lbl_object3d_model_ = nullptr;
+    QPushButton     *btn_object3d_model_ = nullptr;
+    /* Blender scenes: whole scene or one object. */
+    QWidget         *row_object3d_model_object_ = nullptr;
+    QLabel          *lbl_object3d_model_object_ = nullptr;
+    QPushButton     *btn_object3d_model_object_ = nullptr;
+    QSpinBox        *spn_object3d_segments_ = nullptr;
+    QDoubleSpinBox  *spn_object3d_torus_thickness_ = nullptr;
+    FxmSegmentedControl *seg_object3d_axis_ = nullptr;
+    QWidget         *geometry_extrusion_depth_row_ = nullptr;
+    void refresh_object3d_controls();
     QDoubleSpinBox  *spn_geometry_extrusion_depth_ = nullptr;
     fxm::ui::MaterialPreview *material_preview_ = nullptr;
     void refresh_material_preview();
@@ -701,6 +733,7 @@ private:
     QSpinBox        *spn_geometry_bevel_segments_ = nullptr;
     QSpinBox        *spn_geometry_extrusion_segments_ = nullptr;
     QCheckBox       *chk_geometry_bevel_front_ = nullptr;
+    QCheckBox       *chk_geometry_bake_ao_ = nullptr;
     QCheckBox       *chk_geometry_bevel_back_ = nullptr;
     QButtonGroup    *grp_geometry_bevel_profile_ = nullptr;
     fxm::ui::BevelCurveEditor *bevel_curve_editor_ = nullptr;
@@ -714,6 +747,8 @@ private:
     QWidget         *geometry_bevel_profile_row_ = nullptr;
     FxmSegmentedControl *seg_material_shade_ = nullptr;
     QFormLayout     *material_form_ = nullptr;
+    /* Shown when a custom model brings its own materials, which then lock. */
+    QLabel          *lbl_material_from_model_ = nullptr;
     QDoubleSpinBox  *spn_geometry_facet_angle_ = nullptr;
     QPushButton     *btn_kf_geometry_extrusion_depth_ = nullptr;
     QPushButton     *btn_kf_geometry_bevel_depth_ = nullptr;

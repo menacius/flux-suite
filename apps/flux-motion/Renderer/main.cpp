@@ -14,6 +14,7 @@
 #include "title-preview-renderer.h"
 #include "obs-title-preview-renderer.h"
 #include "title-source.h"
+#include "baked-ao.h"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -376,7 +377,9 @@ int main(int argc, char **argv)
     const QCommandLineOption sample_rate_option(
         QStringLiteral("render-sample-rate"), QString(), QStringLiteral("hz"),
         QStringLiteral("48000"));
-    parser.addOptions({video_option, audio_option, inspect_option,
+    const QCommandLineOption bake_ao_option(
+        QStringLiteral("bake-ambient-occlusion"), QString(), QStringLiteral("path"));
+    parser.addOptions({bake_ao_option, video_option, audio_option, inspect_option,
                        project_file_option, title_option, config_option,
                        scope_option, data_option, obs_bin_option, fps_option,
                        start_option, duration_option, audio_output_option,
@@ -386,7 +389,8 @@ int main(int argc, char **argv)
     const bool inspect = parser.isSet(inspect_option);
     const bool render_video_mode = parser.isSet(video_option);
     const bool render_audio_mode = parser.isSet(audio_option);
-    if (!inspect && !render_video_mode && !render_audio_mode)
+    const bool bake_ao_mode = parser.isSet(bake_ao_option);
+    if (!inspect && !render_video_mode && !render_audio_mode && !bake_ao_mode)
         return 2;
 
     QString project_file = inspect ? parser.value(inspect_option)
@@ -472,9 +476,26 @@ int main(int argc, char **argv)
             (void)builtin_effect_descriptors();
             bool fps_ok = false;
             const double fps = parser.value(fps_option).toDouble(&fps_ok);
-            result = render_video(title, fps_ok ? fps : 0.0,
-                                  start_ok ? start_ms : 0,
-                                  duration_ok ? duration_ms : 0);
+            if (bake_ao_mode) {
+                /* Diagnostic: bake the occlusion the title asks for and
+                 * write the title back out. */
+                const bool baked = fxm::baked_ao::bake_pending(*title, 60.0);
+                std::string export_error;
+                const QString out_path = parser.value(bake_ao_option);
+                if (!TitleDataStore::instance().export_title(
+                        title->id, out_path.toStdString(), &export_error)) {
+                    std::fprintf(stderr, "Bake export failed: %s\n",
+                                 export_error.c_str());
+                    result = 6;
+                } else {
+                    std::fprintf(stderr, "Baked ambient occlusion: %s\n",
+                                 baked ? "yes" : "nothing to bake");
+                }
+            } else {
+                result = render_video(title, fps_ok ? fps : 0.0,
+                                      start_ok ? start_ms : 0,
+                                      duration_ok ? duration_ms : 0);
+            }
             release_title_gpu_render_resources();
             CacheManager::instance().shutdownWorker();
             FxmEffectExtensionCatalog::instance().shutdown();

@@ -1,44 +1,64 @@
 uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform texture2d blurredImage;
-uniform float2 texelSize;
+uniform texture2d streakImage;
 uniform float4 effectColor;
 uniform float4 secondaryColor;
 uniform float opacity;
 uniform float amount;
-uniform float radius;
-uniform float shadowLength;
-uniform float angle;
 uniform float softness;
 uniform float intensity;
+uniform float2 streakStep;
+uniform float streakDecay;
+uniform float streakSpread;
 
 sampler_state textureSampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
 struct VertDataIn { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 struct VertDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 VertDataOut VSDefault(VertDataIn v_in) { VertDataOut o; o.pos = mul(float4(v_in.pos.xyz,1.0), ViewProj); o.uv=v_in.uv; return o; }
-float4 glare_sample(float2 uv) { return blurredImage.Sample(textureSampler, uv); }
+
+/* One of three chained passes of seven taps, spaced four times wider each
+ * pass, so long streaks stay continuous with 21 reads per pixel. On the last
+ * pass streakSpread lets red reach farther than blue, as diffraction does. */
+float4 PSStreak(VertDataOut v_in) : TARGET
+{
+    float4 sum = image.Sample(textureSampler, v_in.uv);
+    float total = 1.0;
+    for (int i = 1; i <= 3; ++i) {
+        float w = exp(-streakDecay * float(i));
+        float2 d = streakStep * float(i);
+        float4 g = image.Sample(textureSampler, v_in.uv + d) +
+                   image.Sample(textureSampler, v_in.uv - d);
+        if (streakSpread > 0.0) {
+            float2 red = d * (1.0 + streakSpread);
+            float2 blue = d * (1.0 - streakSpread);
+            g.r = image.Sample(textureSampler, v_in.uv + red).r +
+                  image.Sample(textureSampler, v_in.uv - red).r;
+            g.b = image.Sample(textureSampler, v_in.uv + blue).b +
+                  image.Sample(textureSampler, v_in.uv - blue).b;
+        }
+        sum += g * w;
+        total += 2.0 * w;
+    }
+    return sum / total;
+}
+
 float4 PSGlare(VertDataOut v_in) : TARGET
 {
     float4 base = image.Sample(textureSampler, v_in.uv);
-    float radians = angle * 0.01745329252;
-    float2 axis = float2(cos(radians), sin(radians));
-    float2 perpendicular = float2(-axis.y, axis.x);
-    float length_pixels = max(shadowLength, max(radius, 1.0));
-    float2 d = axis * texelSize * length_pixels * 0.125;
-    float2 p = perpendicular * texelSize * max(radius, 1.0) * 0.18;
-    float4 streak = glare_sample(v_in.uv) * 0.22;
-    streak += (glare_sample(v_in.uv + d) + glare_sample(v_in.uv - d)) * 0.14;
-    streak += (glare_sample(v_in.uv + d * 2.0) + glare_sample(v_in.uv - d * 2.0)) * 0.10;
-    streak += (glare_sample(v_in.uv + d * 4.0) + glare_sample(v_in.uv - d * 4.0)) * 0.065;
-    streak += (glare_sample(v_in.uv + d * 8.0) + glare_sample(v_in.uv - d * 8.0)) * 0.035;
-    float4 cross_streak = (glare_sample(v_in.uv + p) + glare_sample(v_in.uv - p)) * 0.10;
-    float chroma = saturate(softness);
-    float3 optical = streak.rgb * effectColor.rgb;
-    optical += cross_streak.rgb * secondaryColor.rgb * (0.35 + chroma * 0.65);
-    float gain = max(amount, 0.0) * max(intensity, 0.0) * clamp(opacity, 0.0, 1.0);
-    float3 output_rgb = base.rgb + optical * gain;
-    float output_alpha = saturate(base.a + max(streak.a, cross_streak.a) * gain * (1.0 - base.a));
-    return float4(output_rgb, output_alpha);
+    float4 streak = streakImage.Sample(textureSampler, v_in.uv);
+    float4 halo = blurredImage.Sample(textureSampler, v_in.uv);
+    /* Spreading light along a long line dims it; give the streak that back. */
+    float3 light = streak.rgb * effectColor.rgb * 2.4 +
+                   halo.rgb * secondaryColor.rgb * 0.18;
+    light *= max(amount, 0.0) * max(intensity, 0.0) * clamp(opacity, 0.0, 1.0);
+    /* Dispersion also pushes the colours of the tail apart. */
+    float luma = dot(light, float3(0.2126, 0.7152, 0.0722));
+    float3 grey = float3(luma, luma, luma);
+    light = max(lerp(grey, light, 1.0 + saturate(softness) * 0.8), float3(0.0, 0.0, 0.0));
+    float coverage = saturate(max(max(light.r, light.g), light.b));
+    return float4(base.rgb + light, saturate(base.a + coverage * (1.0 - base.a)));
 }
+technique Streak { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSStreak(v_in); } }
 technique GlareComposite { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSGlare(v_in); } }
 technique Draw { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSGlare(v_in); } }

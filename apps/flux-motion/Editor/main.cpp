@@ -1,4 +1,6 @@
 #include "build-info.h"
+#include "builtin-templates.h"
+#include "title-frame-renderer.h"
 #include "standalone-editor-host.h"
 #include "standalone-obs-graphics-runtime.h"
 #include "standalone-welcome-screen.h"
@@ -26,6 +28,7 @@
 #include <QApplication>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
+#include <QDir>
 #include <QEventLoop>
 #include <QFontDatabase>
 #include <QImage>
@@ -178,11 +181,18 @@ int main(int argc, char **argv)
         QStringLiteral("host-fps-den"),
         QStringLiteral("Use the host project's frame-rate denominator."),
         QStringLiteral("value"));
+    /* Development aid: renders every built-in template (and every camera of
+     * the Virtual Sets) to PNG files in the given folder, then exits. */
+    QCommandLineOption builtin_previews_option(
+        QStringLiteral("render-builtin-previews"),
+        QStringLiteral("Render the built-in templates to PNG files and exit."),
+        QStringLiteral("folder"));
+    builtin_previews_option.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({title_option, hosted_option, config_option, scope_option,
                        data_option, preferences_option, obs_bin_option,
                        graphics_smoke_option, host_width_option,
                        host_height_option, host_fps_num_option,
-                       host_fps_den_option});
+                       host_fps_den_option, builtin_previews_option});
     parser.addPositionalArgument(
         QStringLiteral("project-file"),
         QStringLiteral("Flux Motion project, title or packed title to open."),
@@ -430,6 +440,109 @@ int main(int argc, char **argv)
     startup_progress.beginStage(QStringLiteral("effects"));
     (void)builtin_effect_descriptors();
     startup_progress.completeStage(QStringLiteral("effects"));
+
+    if (parser.isSet(builtin_previews_option)) {
+        if (splash)
+            splash->close();
+        const QDir folder(parser.value(builtin_previews_option));
+        folder.mkpath(QStringLiteral("."));
+        int failures = 0;
+        const auto save = [&](const Title &title, double time, const QString &name) {
+            fxm::frame_export::TitleFrameRenderer renderer(title);
+            const QImage image = renderer.render(std::clamp(time, 0.0, title.duration));
+            if (image.isNull() || !image.save(folder.filePath(name + QStringLiteral(".png")))) {
+                std::fprintf(stderr, "preview failed: %s\n", name.toUtf8().constData());
+                ++failures;
+            }
+        };
+        for (const auto &entry : fxm::templates::builtin_templates()) {
+            Title title;
+            title.id = "builtin-preview-" + std::to_string(entry.id);
+            title.name = entry.title;
+            fxm::templates::build_builtin_template(title, entry.id, entry.default_name);
+            const QString base = QString::number(entry.id) + QLatin1Char('-') +
+                QFileInfo(QString::fromUtf8(entry.file_name)).completeBaseName();
+            if (title.graphic_type == TitleGraphicType::Stinger) {
+                for (const double time : {0.35, 0.6, 0.8, 1.05, 1.3})
+                    save(title, time, base + QStringLiteral("-t%1").arg(int(time * 100), 3, 10, QLatin1Char('0')));
+                continue;
+            }
+            const double time = title.playback_mode == 2 ? title.pause_time
+                : (title.playback_mode == 1 ? title.loop_start + 0.5 : title.duration * 0.5);
+            if (title.cameras.size() > 1 || title_has_custom_camera(title)) {
+                for (const TitleCamera &camera : title.cameras) {
+                    title.render_camera_override_id = camera.id;
+                    save(title, time, base + QLatin1Char('-') + QString::fromStdString(camera.id));
+                }
+                /* Second pass with the scene masks drawn, to show where the
+                 * people and screens sit in each shot. */
+                for (const auto &layer : title.layers)
+                    if (layer->use_as_scene_mask)
+                        layer->use_as_scene_mask = false;
+                for (const TitleCamera &camera : title.cameras) {
+                    title.render_camera_override_id = camera.id;
+                    save(title, time, QStringLiteral("masks-") + base + QLatin1Char('-') +
+                         QString::fromStdString(camera.id));
+                }
+                continue;
+            }
+            save(title, time, base);
+        }
+        /* Every template through the preview renderer the library uses, in
+         * the library's order, so a shared render session is exercised. */
+        for (const auto &entry : fxm::templates::builtin_templates()) {
+            Title title;
+            title.id = "builtin-lib-" + std::to_string(entry.id);
+            fxm::templates::build_builtin_template(title, entry.id, entry.default_name);
+            const double time = title.playback_mode == 2 ? title.pause_time
+                : (title.playback_mode == 1 ? title.loop_start : title.duration * 0.5);
+            const QImage image = render_title_to_image(
+                title, std::clamp(time, 0.0, std::max(0.0, title.duration)));
+            if (entry.id >= 1800 && !image.isNull())
+                image.save(folder.filePath(QStringLiteral("lib-%1.png").arg(entry.id)));
+            /* The preview the library stores, as bundled in data/template-previews. */
+            if (image.isNull() ||
+                !image.scaledToWidth(std::min(image.width(), 960), Qt::SmoothTransformation)
+                     .save(folder.filePath(QStringLiteral("tp-%1.png").arg(entry.id)), "PNG")) {
+                std::fprintf(stderr, "template preview failed: %d\n", entry.id);
+                ++failures;
+            }
+        }
+        /* Virtual sets again through a .fxmt file, the way the template
+         * library installs and the editor opens them. */
+        for (const auto &entry : fxm::templates::builtin_templates()) {
+            if (entry.id < 1800 || entry.id % 100 >= 90)
+                continue;
+            auto &store = TitleDataStore::instance();
+            auto built = store.create_title(entry.title);
+            fxm::templates::build_builtin_template(*built, entry.id, entry.default_name);
+            const QString file = folder.filePath(QStringLiteral("roundtrip.fxmt"));
+            std::string error;
+            TitleTemplateExportMetadata metadata;
+            metadata.title = entry.title;
+            const bool exported = store.export_title(built->id, file.toStdString(), metadata, &error);
+            store.delete_title(built->id);
+            auto imported = exported ? store.import_title(file.toStdString(), &error) : nullptr;
+            if (!imported) {
+                std::fprintf(stderr, "roundtrip failed: %s: %s\n", entry.title, error.c_str());
+                ++failures;
+                continue;
+            }
+            const QString base = QStringLiteral("rt-") + QString::number(entry.id);
+            for (const TitleCamera &camera : imported->cameras) {
+                imported->render_camera_override_id = camera.id;
+                save(*imported, imported->duration * 0.5,
+                     base + QLatin1Char('-') + QString::fromStdString(camera.id));
+            }
+        }
+        obs_graphics.reset();
+        fxm::set_frame_rate_provider(nullptr);
+        fxm::editor_host::set_editor_host(nullptr);
+        fxm::set_asset_path_provider(nullptr);
+        fxm::set_host_context_provider(nullptr);
+        fxm::set_logger(nullptr);
+        return failures == 0 ? 0 : 5;
+    }
 
     startup_progress.beginStage(QStringLiteral("workspace"));
     TitleDataStore::instance().load();

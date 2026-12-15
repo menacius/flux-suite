@@ -79,6 +79,7 @@ void CacheManager::queueLiveCueVariantSet(
         CacheFrameKey key;
         std::shared_ptr<Title> title;
         int variant_index = 0;
+        QString revision;
     };
     QVector<RequiredFrame> required_frames;
     QVector<CacheFrameKey> required_keys;
@@ -89,12 +90,14 @@ void CacheManager::queueLiveCueVariantSet(
             ++variant_index;
             continue;
         }
+        const QString variant_revision = contentHash(*variant_title);
         for (const CacheFrameKey &frame_key : frameKeysForTitle(*variant_title)) {
             if (required_seen.contains(frame_key))
                 continue;
             required_seen.insert(frame_key);
             required_keys.push_back(frame_key);
-            required_frames.push_back({frame_key, variant_title, variant_index});
+            required_frames.push_back({frame_key, variant_title, variant_index,
+                                       variant_revision});
             live_cue_known_keys_.insert(frame_key);
         }
         ++variant_index;
@@ -179,6 +182,7 @@ void CacheManager::queueLiveCueVariantSet(
         RenderQueueManager::Job job;
         job.key = required.key;
         job.title = required.title;
+        job.revision = required.revision;
         job.time = timeForFrame(required.key.frame);
         job.priority = priority;
         job.live_cue = true;

@@ -1,182 +1,393 @@
+/* Flux Flare: the Lens Flare effect as a stack of lens objects. Shapes come
+ * from optical textures baked by tools/generate_flux_flare_textures.py; each
+ * object is one additive draw over only the area it covers, accumulated in a
+ * floating point surface. A small blur adds halation and the Draw technique
+ * tone maps the sum over the layer. */
 uniform float4x4 ViewProj;
 uniform texture2d image;
-uniform float2 texelSize;
-uniform float4 layerUvRect;
-uniform float2 layerUvOrigin;
-uniform float2 layerUvAxisX;
-uniform float2 layerUvAxisY;
-uniform float2 layerPixelSize;
-uniform float4 effectColor;
-uniform float4 secondaryColor;
+uniform texture2d flareImage;
+uniform texture2d bloomImage;
+uniform texture2d elementTexture;
+uniform float2 canvas;          /* surface size in pixels */
+uniform float2 elementCenter;   /* pixels */
+uniform float2 elementExtent;   /* half size in pixels */
+uniform float4 tint;            /* rgb colour, a = intensity (may exceed 1) */
+uniform float elementRotation;
+uniform float apertureRotation; /* orientation of the iris blades on screen */
+uniform float lightPhase;       /* changes as the light crosses the glass */
+uniform float elementSeed;
+uniform float softness;
+uniform float dispersion;
+uniform float complexity;
+uniform float randomness;
+uniform float ghostCell;        /* ghost atlas cell */
+uniform float ghostVignette;    /* cat's eye clipping of off-axis ghosts */
+uniform float flareTime;
+uniform float aberration;
 uniform float opacity;
-uniform float amount;
-uniform float scale;
-uniform float radius;
-uniform float spread;
-uniform float falloff;
-uniform float2 center;
-uniform float angle;
-uniform float ghostCount;
-uniform float profile;
+uniform int blendMode;
+uniform float2 lightPos;        /* light source in pixels */
+uniform float frameWidth;
+uniform float2 blurStep;
+uniform texture2d visibilityImage; /* how uncovered each source is, one texel each */
+uniform float visibilityU;
+uniform float2 occlusionCenter;    /* occlusion pass: emitter centre, canvas uv */
+uniform float2 occlusionRadius;    /* emitter radius, canvas uv */
+uniform float occlusionInit;
+uniform float occlusionDepth;      /* > 0: image is scene view depth; nearer covers */
+/* How an element answers to its light being covered: x, y shrink its two
+ * axes by visible^x, visible^y; dim lowers its light by visible^dim. */
+uniform float2 occlusionShrink;
+uniform float occlusionDim;
+/* Diffraction sharpens as the visible source narrows to a sliver behind an
+ * edge: these elements swell by this much at half cover first. */
+uniform float occlusionEdge;
+/* Background glow: what stands in front of the light, per pixel of the
+ * frame. backgroundMask 1 hides the element where it is covered. */
+uniform texture2d coverageImage;
+uniform float backgroundMask;
+/* 1: the glow is atmospheric scatter (a background glow), not lens glare. */
+uniform float glowProfile;
+/* Lens state: the dust (texture red) and dirt (texture green) layers. */
+uniform float dustAmount;
+uniform float dirtAmount;
 
-sampler_state textureSampler {
-    Filter = Linear;
-    AddressU = Clamp;
-    AddressV = Clamp;
-};
+sampler_state linearSampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
+sampler_state stripSampler { Filter = Linear; AddressU = Wrap; AddressV = Clamp; };
+sampler_state pointSampler { Filter = Point; AddressU = Clamp; AddressV = Clamp; };
+struct VertIn { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+struct VertOut { float4 pos : POSITION; float2 uv : TEXCOORD0; float2 screen : TEXCOORD1; };
 
-struct VertDataIn {
-    float4 pos : POSITION;
-    float2 uv : TEXCOORD0;
-};
+float visibility() { return visibilityImage.SampleLevel(pointSampler, float2(visibilityU, 0.5), 0.0).r; }
 
-struct VertDataOut {
-    float4 pos : POSITION;
-    float2 uv : TEXCOORD0;
-};
-
-VertDataOut VSDefault(VertDataIn v_in)
+/* A covered light draws its shrinking elements smaller. The strip can only
+ * be read in the pixel shader (libobs binds textures there alone), so the
+ * quad keeps its size and the element's coordinates are stretched instead. */
+float2 occluded_uv(float2 uv)
 {
-    VertDataOut vert_out;
-    vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
-    vert_out.uv = v_in.uv;
-    return vert_out;
+    float seen = max(visibility(), 0.0001);
+    float2 shrink = float2(pow(seen, occlusionShrink.x), pow(seen, occlusionShrink.y)) *
+                    (1.0 + occlusionEdge * 4.0 * seen * (1.0 - seen));
+    return uv / shrink;
 }
 
-float2 layer_space_uv(float2 surface_uv)
+/* The quad arrives as a unit square and is placed over the element. */
+VertOut VSElement(VertIn v)
 {
-    float2 delta = surface_uv - layerUvOrigin;
-    float determinant = layerUvAxisX.x * layerUvAxisY.y -
-                        layerUvAxisX.y * layerUvAxisY.x;
-    if (abs(determinant) <= 0.0000001) {
-        float2 extent = max(abs(layerUvRect.zw), float2(0.000001, 0.000001));
-        return (surface_uv - layerUvRect.xy) / extent;
+    VertOut o;
+    float2 local = v.uv * 2.0 - 1.0;
+    float c = cos(elementRotation), s = sin(elementRotation);
+    float2 p = local * elementExtent;
+    float2 pixel = elementCenter + float2(c * p.x - s * p.y, s * p.x + c * p.y);
+    o.pos = mul(float4(pixel, 0.0, 1.0), ViewProj);
+    o.uv = local;
+    o.screen = pixel / canvas;
+    return o;
+}
+VertOut VSScreen(VertIn v)
+{
+    VertOut o;
+    o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+    o.uv = v.uv;
+    o.screen = v.uv;
+    return o;
+}
+
+float hash1(float n) { return frac(sin(n * 127.1 + elementSeed * 311.7) * 43758.5453); }
+float ring_noise(float angle01, float cells)
+{
+    float x = frac(angle01) * cells;
+    float i = floor(x), f = frac(x);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = i - cells * floor(i / cells);
+    float b = (i + 1.0) - cells * floor((i + 1.0) / cells);
+    return lerp(hash1(a), hash1(b), f);
+}
+float3 decode(float3 c) { return pow(max(c, float3(0.0, 0.0, 0.0)), float3(2.2, 2.2, 2.2)); }
+float3 saturation(float3 c, float amount)
+{
+    float l = dot(c, float3(0.299, 0.587, 0.114));
+    return max(lerp(float3(l, l, l), c, amount), float3(0.0, 0.0, 0.0));
+}
+/* Light that reaches the lens: objects in front of the source take it away
+ * from every element of its flare at once. */
+float4 light(VertOut v, float3 rgb)
+{
+    float behind = 1.0 - backgroundMask *
+        saturate(coverageImage.SampleLevel(linearSampler, saturate(v.screen), 0.0).r);
+    float seen = visibility();
+    float lit = seen > 0.0 ? pow(seen, occlusionDim) : 0.0;
+    return float4(rgb * tint.rgb * tint.a * lit * behind, 0.0);
+}
+float edge_fade(float2 uv) { return saturate((1.0 - max(abs(uv.x), abs(uv.y))) * 6.0); }
+float2 turn(float2 p, float a)
+{
+    float c = cos(a), s = sin(a);
+    return float2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+float4 PSGlow(VertOut v) : TARGET
+{
+    float2 uv = occluded_uv(v.uv);
+    float r = length(uv);
+    if (glowProfile > 0.5) {
+        /* Haze scatters the light forward: a smooth halo falling off about
+         * as the inverse cube of the angle, with no rim and no core. */
+        float w = lerp(0.07, 0.3, saturate(softness));
+        float q = r / w;
+        float halo = 1.0 / ((1.0 + q * q) * sqrt(1.0 + q * q));
+        float fade = saturate(1.0 - r * r);
+        float h = halo * fade * fade;
+        return light(v, float3(h, h, h));
     }
-    return float2(
-        (delta.x * layerUvAxisY.y - delta.y * layerUvAxisY.x) / determinant,
-        (layerUvAxisX.x * delta.y - layerUvAxisX.y * delta.x) / determinant);
+    float a = atan2(uv.y, uv.x) / 6.2831853 + 0.5;
+    /* a source is never a perfect disc */
+    r *= 1.0 + (ring_noise(a, 23.0) - 0.5) * 0.07 + (ring_noise(a, 7.0) - 0.5) * 0.06;
+    float k = lerp(60.0, 7.0, saturate(softness));
+    float core = exp(-r * r * k);
+    /* the tail must reach zero smoothly: a kink at the quad's edge reads as
+     * a rim, and a rim on a dim light as a dark ring around it */
+    float fall = saturate(1.0 - r * r);
+    float tail = 0.09 / (1.0 + r * r * 40.0) * fall * fall;
+    float g = (core + tail) * edge_fade(uv);
+    return light(v, float3(g, g, g));
 }
 
-float flare_disc(float2 flare_pos, float discRadius, float feather)
+float4 PSStreak(VertOut v) : TARGET
 {
-    float safe_radius = max(discRadius, 0.0001);
-    float safe_feather = max(feather, 0.0001);
-    return 1.0 - smoothstep(safe_radius - safe_feather,
-                            safe_radius + safe_feather,
-                            length(flare_pos));
+    float2 uv = occluded_uv(v.uv);
+    float2 p = uv;
+    if (hash1(2.0) > 0.5) p.x = -p.x;
+    if (hash1(5.0) > 0.5) p.y = -p.y;
+    float bias = saturate(softness) * 2.5;
+    float spread = dispersion * 0.12;
+    float3 c;
+    c.r = elementTexture.SampleBias(linearSampler, p * float2(0.5 * (1.0 - spread), 0.5) + 0.5, bias).r;
+    c.g = elementTexture.SampleBias(linearSampler, p * 0.5 + 0.5, bias).g;
+    c.b = elementTexture.SampleBias(linearSampler, p * float2(0.5 * (1.0 + spread), 0.5) + 0.5, bias).b;
+    return light(v, saturation(decode(c), 1.0 + dispersion) * edge_fade(uv) * 1.35);
 }
 
-float flare_halo(float distance_value, float halo_radius, float decay)
+/* Starbursts. Two slightly counter rotating copies make the rays breathe. */
+float4 PSBurst(VertOut v) : TARGET
 {
-    float normalized = distance_value / max(halo_radius, 0.0001);
-    return 1.0 / (1.0 + normalized * normalized * max(decay, 0.05));
+    float2 uv = occluded_uv(v.uv);
+    float bias = saturate(softness) * 2.0 - 0.5;
+    float spread = dispersion * 0.07;
+    float2 p = turn(uv, hash1(3.0) * randomness * 6.2831853);
+    float3 a;
+    a.r = elementTexture.SampleBias(linearSampler, p * 0.5 * (1.0 - spread) + 0.5, bias).r;
+    a.g = elementTexture.SampleBias(linearSampler, p * 0.5 + 0.5, bias).g;
+    a.b = elementTexture.SampleBias(linearSampler, p * 0.5 * (1.0 + spread) + 0.5, bias).b;
+    p = turn(p, lightPhase * 0.12);
+    float2 q = turn(p, 0.05 + flareTime * 0.06 + lightPhase * 0.5);
+    float3 b = elementTexture.SampleBias(linearSampler, q * 0.5 + 0.5, bias).rgb;
+    float3 c = decode(lerp(a, sqrt(a * b) * 1.08, saturate(randomness)));
+    float r = length(uv);
+    c *= (1.0 - 0.8 * exp(-r * r * 90.0)) * 1.2;
+    /* A source just peeking past an edge diffracts: its rays sharpen. */
+    float seen = visibility();
+    c *= 1.0 + 2.4 * seen * (1.0 - seen);
+    /* a shrunken burst must not smear the texture's border past the quad */
+    c *= step(max(abs(uv.x), abs(uv.y)), 1.0);
+    return light(v, saturation(c, 0.35 + dispersion * 1.4));
 }
 
-float4 PSLensFlare(VertDataOut v_in) : TARGET
+/* Internal reflections. */
+float4 PSGhost(VertOut v) : TARGET
 {
-    float4 base = image.Sample(textureSampler, v_in.uv);
-    float2 effect_uv = layer_space_uv(v_in.uv);
-
-    /* Keep the procedural geometry in square pixel space.  This avoids the
-     * DX11/OpenGL divergence caused by deriving the flare shape directly from
-     * non-square UV coordinates. */
-    float aspect = max(layerPixelSize.x / max(layerPixelSize.y, 1.0), 0.0001);
-    float2 flare_pos = effect_uv - center;
-    flare_pos.x *= aspect;
-
-    float safe_scale = max(scale, 0.001);
-    float safe_radius = max(radius * safe_scale, 0.001);
-    float distance_value = length(flare_pos);
-    float safe_falloff = max(falloff, 0.05);
-
-    float core = flare_disc(flare_pos, safe_radius * 0.38,
-                            safe_radius * 0.16);
-    float glow = flare_halo(distance_value, safe_radius * 1.55,
-                            safe_falloff * 2.0);
-    float outer_halo = flare_disc(flare_pos, safe_radius * 2.35,
-                                  safe_radius * 0.28) * 0.22;
-
-    float radians = angle * 0.01745329252;
-    float2 axis = float2(cos(radians), sin(radians));
-    float2 perpendicular = float2(-axis.y, axis.x);
-    float along_axis = abs(dot(flare_pos, axis));
-    float across_axis = abs(dot(flare_pos, perpendicular));
-    float ray_width = safe_radius * 0.055;
-    float ray_length = safe_radius * 8.0;
-    float primary_ray = (1.0 - smoothstep(0.0, ray_width, across_axis)) *
-                        (1.0 - smoothstep(safe_radius * 0.25,
-                                          ray_length, along_axis));
-    float secondary_ray = (1.0 - smoothstep(0.0, ray_width * 0.65,
-                                             along_axis)) *
-                          (1.0 - smoothstep(safe_radius * 0.25,
-                                            ray_length * 0.72,
-                                            across_axis));
-
-    /* Ghosts lie on the optical axis between the flare and the frame centre.
-     * They are written explicitly rather than through a dynamic loop because
-     * OBS must compile the same effect for D3D11 and OpenGL. */
-    float2 optical_axis = float2(0.5, 0.5) - center;
-    optical_axis.x *= aspect;
-    float safe_spread = max(spread, 0.0);
-    float ghost1 = flare_disc(flare_pos - optical_axis * (0.55 + safe_spread * 0.30),
-                              safe_radius * 0.42, safe_radius * 0.16);
-    float ghost2 = flare_disc(flare_pos - optical_axis * (1.15 + safe_spread * 0.60),
-                              safe_radius * 0.28, safe_radius * 0.12) *
-                   step(2.5, ghostCount);
-    float ghost3 = flare_disc(flare_pos - optical_axis * (1.85 + safe_spread * 0.95),
-                              safe_radius * 0.36, safe_radius * 0.14) *
-                   step(4.5, ghostCount);
-    float ghost4 = flare_disc(flare_pos + optical_axis * (0.42 + safe_spread * 0.20),
-                              safe_radius * 0.20, safe_radius * 0.10) *
-                   step(6.5, ghostCount);
-
-    float anamorphic = (1.0 - smoothstep(0.0, safe_radius * 0.045,
-                                         abs(flare_pos.y))) *
-                        (1.0 - smoothstep(safe_radius * 0.35,
-                                          safe_radius * 11.0,
-                                          abs(flare_pos.x)));
-
-    float profile_value = profile;
-    float anamorphic_profile = 1.0 - step(0.5, abs(profile_value - 1.0));
-    float warm_profile = 1.0 - step(0.5, abs(profile_value - 2.0));
-    float scifi_profile = 1.0 - step(0.5, abs(profile_value - 3.0));
-    float subtle_profile = 1.0 - step(0.5, abs(profile_value - 4.0));
-
-    float flare_shape = core * 1.35 + glow * 0.58 + outer_halo +
-                        primary_ray * (0.34 + scifi_profile * 0.30) +
-                        secondary_ray * 0.18 +
-                        ghost1 * 0.42 + ghost2 * 0.30 +
-                        ghost3 * 0.24 + ghost4 * 0.18 +
-                        anamorphic * (anamorphic_profile * 0.85 +
-                                      scifi_profile * 0.55);
-    flare_shape *= lerp(1.0, 0.48, subtle_profile);
-
-    float color_mix = saturate(distance_value /
-                               max(safe_radius * 4.0, 0.001));
-    float3 flare_color = lerp(effectColor.rgb,
-                              secondaryColor.rgb,
-                              color_mix);
-    flare_color = lerp(flare_color,
-                       float3(1.0, 0.48, 0.16),
-                       warm_profile * 0.38);
-
-    float alpha_scale = max(effectColor.a, secondaryColor.a);
-    float flare_alpha = saturate(flare_shape * max(amount, 0.0) *
-                                 clamp(opacity, 0.0, 1.0) * alpha_scale);
-
-    /* OBS textures use premultiplied alpha.  The flare is generative, so it
-     * must be able to create visible pixels even when the input is transparent
-     * while still preserving the source alpha everywhere else. */
-    float output_alpha = saturate(base.a + flare_alpha * (1.0 - base.a));
-    float3 output_rgb = saturate(base.rgb + flare_color * flare_alpha);
-    return float4(output_rgb, output_alpha);
+    float2 cell = float2(fmod(ghostCell, 2.0), floor(ghostCell / 2.0)) * 0.5;
+    float bias = saturate(softness) * 3.0 - 0.5;
+    float spread = dispersion * 0.07;
+    /* Every reflection shows the same aperture, held still on screen. */
+    float blades = elementRotation - apertureRotation;
+    /* Each wavelength is reflected with its own magnification, so the
+     * colours of an off-axis ghost separate along the lens axis. */
+    float axial = dispersion * (0.015 + 0.09 * ghostVignette);
+    float2 pr = turn(v.uv + float2(axial, 0.0), blades);
+    float2 p = turn(v.uv, blades);
+    float2 pb = turn(v.uv - float2(axial, 0.0), blades);
+    float3 c;
+    c.r = elementTexture.SampleBias(linearSampler, cell + clamp(pr * 0.5 * (1.0 - spread) + 0.5, 0.004, 0.996) * 0.5, bias).r;
+    c.g = elementTexture.SampleBias(linearSampler, cell + clamp(p * 0.5 + 0.5, 0.004, 0.996) * 0.5, bias).g;
+    c.b = elementTexture.SampleBias(linearSampler, cell + clamp(pb * 0.5 * (1.0 + spread) + 0.5, 0.004, 0.996) * 0.5, bias).b;
+    c = decode(c);
+    /* the lens barrel cuts off-axis reflections into a cat's eye */
+    float cut = length(v.uv - float2(ghostVignette * 0.95, 0.0));
+    c *= 1.0 - smoothstep(0.72, 1.12, cut) * saturate(ghostVignette * 1.8);
+    c *= 1.0 + (v.uv.x * 0.45 + v.uv.y * 0.2) * randomness;
+    return light(v, c * edge_fade(v.uv * 0.96) * 1.5);
 }
 
-technique Draw
+float3 halo_sample(float angle01, float t, float level)
 {
-    pass
-    {
-        vertex_shader = VSDefault(v_in);
-        pixel_shader = PSLensFlare(v_in);
+    float2 uv = float2(angle01 + hash1(8.0) + flareTime * 0.004, t * 0.5 + 0.5);
+    float3 c = decode(elementTexture.SampleLevel(stripSampler, uv, level).rgb);
+    return saturation(c, dispersion * 1.15);
+}
+float4 PSRing(VertOut v) : TARGET
+{
+    float r = length(v.uv);
+    float a = atan2(v.uv.y, v.uv.x) / 6.2831853 + 0.5;
+    float width = lerp(0.04, 0.3, saturate(softness));
+    float t = (r - 0.68) / width;
+    float arc = lerp(1.0, smoothstep(0.2, 0.85, ring_noise(a, 5.0)), randomness);
+    float3 c = halo_sample(a, clamp(t, -1.0, 1.0), softness * 2.5) * step(abs(t), 1.0);
+    return light(v, c * arc * edge_fade(v.uv) * 1.3);
+}
+float4 PSHoop(VertOut v) : TARGET
+{
+    float r = length(v.uv);
+    float ang = atan2(v.uv.y, v.uv.x);
+    float width = lerp(0.03, 0.17, saturate(softness));
+    float t = (r - 0.82) / width;
+    float arc = lerp(0.35, 1.9, saturate(randomness));
+    float seg = 1.0 - smoothstep(arc * 0.1, arc, abs(ang));
+    float3 c = halo_sample(ang / 6.2831853 + 0.5, clamp(t, -1.0, 1.0), softness * 2.0) * step(abs(t), 1.0);
+    return light(v, c * seg * edge_fade(v.uv) * 1.4);
+}
+
+float4 PSCaustic(VertOut v) : TARGET
+{
+    float2 p = v.uv + float2(0.0, sin(flareTime * 0.37 + elementSeed) * 0.02);
+    float3 c = decode(elementTexture.SampleBias(linearSampler, p * 0.5 + 0.5, saturate(softness) * 3.0).rgb);
+    return light(v, saturation(c, 0.4 + dispersion) * edge_fade(v.uv));
+}
+
+/* Tiny twinkling points scattered around the source. */
+float4 PSSparkle(VertOut v) : TARGET
+{
+    float2 uv = occluded_uv(v.uv);
+    float cells = clamp(complexity, 4.0, 40.0);
+    float2 g = (uv * 0.5 + 0.5) * cells;
+    float2 id = floor(g);
+    float k = id.x + id.y * 57.0;
+    float2 at = float2(0.25 + 0.5 * hash1(k), 0.25 + 0.5 * hash1(k + 31.0));
+    float2 d = frac(g) - at;
+    float size = lerp(0.025, 0.12, saturate(softness)) * (0.3 + hash1(k + 7.0));
+    float dot2 = dot(d, d);
+    float point_ = exp(-dot2 / (size * size)) + 0.012 / (1.0 + dot2 * 160.0);
+    float live = step(1.0 - lerp(0.12, 0.45, randomness), hash1(k + 13.0));
+    float twinkle = 0.55 + 0.45 * sin(flareTime * 5.0 + hash1(k + 17.0) * 40.0);
+    float s = point_ * live * twinkle * pow(saturate(1.0 - length(uv)), 1.2);
+    return light(v, float3(s, s, s));
+}
+
+/* The dirt only shows where the source lights the glass. */
+float4 PSDirt(VertOut v) : TARGET
+{
+    float2 uv = v.uv * 0.5 + 0.5;
+    float2 rel = (elementCenter + v.uv * elementExtent - lightPos) / frameWidth;
+    float d = length(rel) / lerp(0.18, 0.75, saturate(softness));
+    float lit = exp(-d * d * 2.2) + 0.07 * exp(-d * d * 0.4);
+    float2 shift = rel * 0.004 * (1.0 + dispersion);
+    float2 amounts = float2(dustAmount, dirtAmount);
+    float3 c = float3(dot(decode(elementTexture.Sample(linearSampler, uv - shift).rgb).rg, amounts),
+                      dot(decode(elementTexture.Sample(linearSampler, uv).rgb).rg, amounts),
+                      dot(decode(elementTexture.Sample(linearSampler, uv + shift).rgb).rg, amounts));
+    return light(v, c * lit * 1.5);
+}
+
+/* Veiling glare: a very wide, smooth lift around a bright source. */
+float4 PSVeil(VertOut v) : TARGET
+{
+    float r2 = dot(v.uv, v.uv);
+    float edge = saturate(1.0 - sqrt(r2));
+    float g = (exp(-r2 * 3.0) * 0.75 + 0.25 / (1.0 + r2 * 14.0)) * edge * edge;
+    return light(v, float3(g, g, g));
+}
+
+/* Occlusion: how much of the emitter's disc an object in front of it
+ * covers. Each pass multiplies one texel of the strip. */
+float4 PSOcclude(VertOut v) : TARGET
+{
+    if (occlusionInit > 0.5)
+        return float4(1.0, 1.0, 1.0, 1.0);
+    /* The glow's light falls off from its centre, so the centre counts most:
+     * an edge crossing the light dims it by the share of light it hides. */
+    float covered = 0.0;
+    float total = 0.0;
+    for (int i = 0; i < 64; ++i) {
+        float angle = float(i) * 2.3999632;
+        float r2 = (float(i) + 0.5) / 64.0;
+        float2 p = occlusionCenter + float2(cos(angle), sin(angle)) * sqrt(r2) * occlusionRadius;
+        float weight = exp(-r2 * 2.0);
+        /* Past the picture edge an object is taken to continue as it leaves. */
+        float4 texel = image.SampleLevel(pointSampler, saturate(p), 0.0);
+        float hit = occlusionDepth > 0.0
+            ? ((texel.r > 0.0 && texel.r < occlusionDepth * 0.998 - 0.5) ? 1.0 : 0.0)
+            : texel.a;
+        covered += hit * weight;
+        total += weight;
     }
+    float seen = saturate(1.0 - covered / total) * visibility();
+    return float4(seen, seen, seen, 1.0);
 }
+
+/* Halation: a quarter size separable blur of the accumulated light. */
+/* Background glow coverage: one silhouette (alpha) or, with occlusionDepth,
+ * the scene depth nearer than the light. Summed, so the passes add up. */
+float4 PSCoverage(VertOut v) : TARGET
+{
+    float4 texel = image.SampleLevel(pointSampler, v.uv, 0.0);
+    float hit = occlusionDepth > 0.0
+        ? ((texel.r > 0.0 && texel.r < occlusionDepth * 0.998 - 0.5) ? 1.0 : 0.0)
+        : texel.a;
+    return float4(hit, hit, hit, hit);
+}
+
+float4 PSBlur(VertOut v) : TARGET
+{
+    float3 c = image.Sample(linearSampler, v.uv).rgb * 0.227027;
+    c += (image.Sample(linearSampler, v.uv + blurStep * 1.384615).rgb +
+          image.Sample(linearSampler, v.uv - blurStep * 1.384615).rgb) * 0.316216;
+    c += (image.Sample(linearSampler, v.uv + blurStep * 3.230769).rgb +
+          image.Sample(linearSampler, v.uv - blurStep * 3.230769).rgb) * 0.070270;
+    return float4(c, 0.0);
+}
+
+//FXM_BLEND_MODES
+float4 PSComposite(VertOut v) : TARGET
+{
+    float4 base = image.Sample(linearSampler, v.uv);
+    /* Colour fringing grows towards the outside of the lens. */
+    float2 off = v.uv - 0.5;
+    float2 shift = off * dot(off, off) * aberration * 0.12 + off * aberration * 0.006;
+    float3 hdr = float3(flareImage.Sample(linearSampler, v.uv - shift).r,
+                        flareImage.Sample(linearSampler, v.uv).g,
+                        flareImage.Sample(linearSampler, v.uv + shift).b);
+    hdr += bloomImage.Sample(linearSampler, v.uv).rgb * 0.34;
+    float2 px = floor(v.uv * canvas);
+    float grain = frac(sin(dot(px, float2(12.9898, 78.233)) + flareTime * 7.0) * 43758.5453) - 0.5;
+    hdr *= 1.0 + grain * 0.07;
+    /* Filmic shoulder: hot cores burn towards white instead of clipping flat. */
+    float peak = max(max(hdr.r, hdr.g), hdr.b);
+    float3 burn = hdr + float3(1.0, 1.0, 1.0) * max(peak - 1.0, 0.0) * 0.35;
+    float3 mapped = saturate(1.0 - exp(-burn * 1.25) + (peak > 0.002 ? grain / 255.0 : 0.0));
+
+    /* The flare is generated light: it must show on transparent pixels too, so
+     * its own coverage joins the layer's alpha. */
+    float strength = max(max(mapped.r, mapped.g), mapped.b);
+    float flare_alpha = saturate(strength * saturate(opacity));
+    float3 flare_color = strength > 0.0001 ? mapped / strength : float3(0.0, 0.0, 0.0);
+    float3 straight = base.a > 0.0001 ? base.rgb / base.a : float3(0.0, 0.0, 0.0);
+    float3 above = max(straight - 1.0, float3(0.0, 0.0, 0.0));   /* keep HDR range */
+    float3 composed = fxm_composite(saturate(straight), flare_color, flare_alpha, blendMode, v.uv) + above;
+    float3 rgb = composed * base.a + flare_color * flare_alpha * (1.0 - base.a);
+    return float4(rgb, saturate(base.a + flare_alpha * (1.0 - base.a)));
+}
+
+technique Glow { pass { vertex_shader = VSElement(v); pixel_shader = PSGlow(v); } }
+technique Streak { pass { vertex_shader = VSElement(v); pixel_shader = PSStreak(v); } }
+technique Burst { pass { vertex_shader = VSElement(v); pixel_shader = PSBurst(v); } }
+technique Ghost { pass { vertex_shader = VSElement(v); pixel_shader = PSGhost(v); } }
+technique Ring { pass { vertex_shader = VSElement(v); pixel_shader = PSRing(v); } }
+technique Hoop { pass { vertex_shader = VSElement(v); pixel_shader = PSHoop(v); } }
+technique Caustic { pass { vertex_shader = VSElement(v); pixel_shader = PSCaustic(v); } }
+technique Sparkle { pass { vertex_shader = VSElement(v); pixel_shader = PSSparkle(v); } }
+technique Veil { pass { vertex_shader = VSElement(v); pixel_shader = PSVeil(v); } }
+technique Dirt { pass { vertex_shader = VSElement(v); pixel_shader = PSDirt(v); } }
+technique Occlude { pass { vertex_shader = VSScreen(v); pixel_shader = PSOcclude(v); } }
+technique Coverage { pass { vertex_shader = VSScreen(v); pixel_shader = PSCoverage(v); } }
+technique Blur { pass { vertex_shader = VSScreen(v); pixel_shader = PSBlur(v); } }
+technique Draw { pass { vertex_shader = VSScreen(v); pixel_shader = PSComposite(v); } }

@@ -461,6 +461,7 @@ void TitleDock::update_live_text_runtime_status_fast(const std::shared_ptr<Title
                 row == title->current_cue_row,
                 row == title->pending_cue_row || waiting_for_prerender || preview,
                 ending && !preview_on_program)));
+            apply_live_cue_reload_state(cue, *title, row);
         }
     };
 
@@ -514,8 +515,7 @@ void TitleDock::update_live_text_runtime_status(const std::shared_ptr<Title> &ti
             row == title->current_cue_row,
             row == title->pending_cue_row || waiting_for_prerender || preview,
             ending && !preview_on_program)));
-        if (title_has_pending_changes(title->id, row))
-            cue->setIcon(obs_icon("cue.svg", title_cue_visual_color(TitleCueVisualState::PendingChanges)));
+        apply_live_cue_reload_state(cue, *title, row);
     }
 
     schedule_title_list_cache_icon_update(title_id);
@@ -1107,9 +1107,6 @@ void TitleDock::build_ui()
         menu.addAction(obs_icon("duplicate.svg"), fxm_tr("OBSTitles.Duplicate"), this, &TitleDock::on_duplicate);
         menu.addAction(obs_icon("rename.svg"), fxm_tr("OBSTitles.EditDetails"), this, &TitleDock::on_rename);
         menu.addAction(obs_icon("export.svg"), fxm_tr("OBSTitles.Export"), this, &TitleDock::on_export);
-        menu.addAction(obs_icon("export.svg"), fxm_tr("OBSTitles.ExportMogrt"), this, &TitleDock::on_export_mogrt);
-        menu.addAction(obs_icon("image.svg"), fxm_tr("OBSTitles.ExportImage"), this, &TitleDock::on_export_image);
-        menu.addAction(obs_icon("video.svg"), fxm_tr("OBSTitles.ExportKdenlive"), this, &TitleDock::on_export_kdenlive);
         menu.addSeparator();
         menu.addAction(obs_icon("delete.svg"), fxm_tr("OBSTitles.Delete"), this, &TitleDock::on_delete);
         menu.exec(list_->viewport()->mapToGlobal(pos));

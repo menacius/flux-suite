@@ -285,7 +285,7 @@ static gs_texture_t *render_gpu_mask_graph_texture(
         auto &cache = session->mask_texture_cache[cache_slot];
         const int render_index = cache.active_target == 0 ? 1 : 0;
         if (!cache.targets[render_index])
-            cache.targets[render_index] = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+            cache.targets[render_index] = gs_texrender_create(session->color_format, GS_ZS_NONE);
         if (!cache.targets[render_index])
             return nullptr;
         bool published = false;
@@ -302,7 +302,7 @@ static gs_texture_t *render_gpu_mask_graph_texture(
             published = copy_full_canvas_gpu_texture(
                 session, texture, cache.targets[render_index]);
         } else {
-            gs_texrender_t *transparent = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+            gs_texrender_t *transparent = gs_texrender_create(session->color_format, GS_ZS_NONE);
             struct vec4 clear;
             vec4_zero(&clear);
             if (transparent && begin_gpu_target(transparent, session->width,
@@ -484,7 +484,7 @@ static gs_texrender_t *snapshot_gpu_track_matte_target(
     protected_texture = texture;
     if (!session || !texture)
         return nullptr;
-    gs_texrender_t *snapshot = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+    gs_texrender_t *snapshot = gs_texrender_create(session->color_format, GS_ZS_NONE);
     if (!snapshot)
         return nullptr;
     if (!copy_full_canvas_gpu_texture(session, texture, snapshot)) {
@@ -580,7 +580,7 @@ static bool composite_gpu_frame_layer(TitleGpuRenderSession *session,
     auto protect_target_alias = [&](gs_texture_t *&input) -> bool {
         if (!target_texture || input != target_texture)
             return true;
-        gs_texrender_t *snapshot = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+        gs_texrender_t *snapshot = gs_texrender_create(session->color_format, GS_ZS_NONE);
         if (!snapshot ||
             !copy_full_canvas_gpu_texture(session, input, snapshot)) {
             if (snapshot)
@@ -600,7 +600,7 @@ static bool composite_gpu_frame_layer(TitleGpuRenderSession *session,
     if (!session->blend_effect &&
         !ensure_session_shader_effect(
             session, session->blend_effect, "core:frame-blend",
-            "GPU frame blend", kGpuFrameBlendEffect,
+            "GPU frame blend", gpu_blend_shader_source(kGpuFrameBlendEffect),
             "obs-fxm-gpu-frame-blend.effect", &session->blend_effect))
         return false;
     struct vec4 clear;
@@ -631,7 +631,15 @@ static double gpu_layer_local_opacity(const Layer &layer, double title_time)
     const double local_time = std::max(0.0, title_time - layer.in_time);
     const LayerTransitionVisualState transition = evaluate_layer_general_transitions(
         layer.transitions, layer.in_time, layer.out_time, title_time);
-    return std::clamp(layer.opacity.evaluate(local_time) * transition.opacity,
+    /* Material Alpha is part of the opacity of 3D surfaces. */
+    /* A model with its own materials takes alpha from them instead. */
+    const double material_alpha =
+        (layer.dimension_mode == LayerDimensionMode::ThreeD ||
+         layer_type_is_object3d(layer.type)) &&
+                !fxm::object3d::layer_uses_model_materials(layer)
+            ? evaluated_material_alpha(layer, local_time) : 1.0;
+    return std::clamp(layer.opacity.evaluate(local_time) * transition.opacity *
+                          material_alpha,
                       0.0, 1.0);
 }
 
@@ -779,7 +787,7 @@ static gs_texture_t *render_gpu_group_graph_texture(
     }
     for (gs_texrender_t *&target : result_cache.targets) {
         if (!target) {
-            target = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+            target = gs_texrender_create(session->color_format, GS_ZS_NONE);
             if (target)
                 ++target_creations;
         }
@@ -1020,7 +1028,7 @@ static gs_texture_t *render_gpu_group_graph_texture(
         auto retain_child_silhouette = [&](gs_texture_t *texture) {
             if (!texture || child_silhouette_target)
                 return;
-            child_silhouette_target = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+            child_silhouette_target = gs_texrender_create(session->color_format, GS_ZS_NONE);
             if (child_silhouette_target &&
                 copy_full_canvas_gpu_texture(session, texture,
                                              child_silhouette_target))
@@ -1123,7 +1131,7 @@ static gs_texture_t *render_gpu_group_graph_texture(
          * affect-behind pass reuses those buffers, otherwise grouped child
          * artwork can be replaced by the adjusted background. */
         if (has_backdrop_effect) {
-            child_foreground_target = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+            child_foreground_target = gs_texrender_create(session->color_format, GS_ZS_NONE);
             if (child_foreground_target &&
                 copy_full_canvas_gpu_texture(session, foreground,
                                              child_foreground_target)) {
@@ -1887,7 +1895,98 @@ static bool gpu_extrusion_changes_during_shutter(
                layer.geometry_bevel_depth, a, b);
 }
 
+static gs_texture_t *render_gpu_hardware_depth_run_impl(
+    TitleGpuRenderSession *session, const Title &title,
+    const std::vector<const Layer *> &layers, double title_time,
+    gs_texture_t *background, const std::string &compositor_group_id);
+
+/* Draws the static scene of the cameras that are not on air ahead of time, one
+ * camera every few frames, so that switching to them costs a merge instead of
+ * a rebuild. Runs before the shown camera is drawn: it uses the shared depth
+ * target. */
+static void prewarm_gpu_camera_slots(
+    TitleGpuRenderSession *session, const Title &title,
+    const std::vector<const Layer *> &layers, double title_time,
+    gs_texture_t *background, const std::string &compositor_group_id)
+{
+    if (!session->realtime_output.load(std::memory_order_relaxed) ||
+        session->split_prewarm_only || !session->split_last_eligible ||
+        title.cameras.size() < 2 || layers.empty() || !layers.front() ||
+        qEnvironmentVariableIsSet("FXM_NO_SPLIT") ||
+        qEnvironmentVariableIsSet("FXM_NO_PREWARM"))
+        return;
+    if (session->split_prewarm_cooldown > 0) {
+        --session->split_prewarm_cooldown;
+        return;
+    }
+    const std::string signature = std::to_string(session->content_revision()) +
+        '|' + std::to_string(session->static_epoch) + '|' +
+        std::to_string(title_time);
+    if (signature != session->split_prewarm_signature) {
+        session->split_prewarm_signature = signature;
+        session->split_prewarm_done.clear();
+    }
+    std::vector<std::string> cameras;
+    for (const auto &camera : title.cameras) {
+        if (camera.asset_space_owner_id.empty())
+            cameras.push_back(camera.id);
+    }
+    /* More cameras than slots would only evict each other. */
+    const uint64_t bytes_per_slot =
+        static_cast<uint64_t>(session->width) * 2 * session->height * 2 *
+        ((session->color_format == GS_RGBA16F ? 8u : 4u) + 4u);
+    const std::size_t max_slots = static_cast<std::size_t>(std::clamp<uint64_t>(
+        (768ull << 20) / std::max<uint64_t>(1, bytes_per_slot), 2, 6));
+    if (cameras.size() < 2 || cameras.size() > max_slots)
+        return;
+    const double camera_time =
+        gpu_layer_transform_time(title, *layers.front(), title_time);
+    const std::string shown = fxm::transform3d::resolved_layer_camera_id(
+        title, *layers.front(), camera_time);
+    for (std::size_t step = 0; step < cameras.size(); ++step) {
+        const std::string &camera_id =
+            cameras[(session->split_prewarm_cursor + step) % cameras.size()];
+        if (camera_id == shown ||
+            session->split_prewarm_done.count(camera_id))
+            continue;
+        session->split_prewarm_cursor =
+            (session->split_prewarm_cursor + step + 1) % cameras.size();
+        session->split_prewarm_done.insert(camera_id);
+        session->split_prewarm_cooldown = 20;
+        Title copy = clone_title_snapshot(title);
+        copy.render_camera_override_id = camera_id;
+        std::vector<const Layer *> copy_layers;
+        copy_layers.reserve(layers.size());
+        for (const Layer *layer : layers) {
+            const Layer *twin = layer ? find_layer_by_id(copy, layer->id)
+                                      : nullptr;
+            if (!twin)
+                return;
+            copy_layers.push_back(twin);
+        }
+        session->split_prewarm_only = true;
+        (void)render_gpu_hardware_depth_run_impl(
+            session, copy, copy_layers, title_time, background,
+            compositor_group_id);
+        session->split_prewarm_only = false;
+        return;
+    }
+}
+
 static gs_texture_t *render_gpu_hardware_depth_run(
+    TitleGpuRenderSession *session, const Title &title,
+    const std::vector<const Layer *> &layers, double title_time,
+    gs_texture_t *background, const std::string &compositor_group_id)
+{
+    if (session && !session->split_prewarm_only)
+        prewarm_gpu_camera_slots(session, title, layers, title_time,
+                                 background, compositor_group_id);
+    session->split_last_eligible = false;
+    return render_gpu_hardware_depth_run_impl(
+        session, title, layers, title_time, background, compositor_group_id);
+}
+
+static gs_texture_t *render_gpu_hardware_depth_run_impl(
     TitleGpuRenderSession *session, const Title &title,
     const std::vector<const Layer *> &layers, double title_time,
     gs_texture_t *background, const std::string &compositor_group_id)
@@ -2044,7 +2143,7 @@ static gs_texture_t *render_gpu_hardware_depth_run(
                     ? gs_texrender_get_texture(entry.effect_cache) : nullptr;
                 if (effected != entry.texture && effected != cached_effect) {
                     gs_texture_t *snapshot = gs_texture_create(
-                        entry.width, entry.height, GS_BGRA, 1, nullptr, 0);
+                        entry.width, entry.height, gs_texture_get_color_format(effected), 1, nullptr, 0);
                     if (!snapshot)
                         return false;
                     gs_copy_texture(snapshot, effected);
@@ -2111,6 +2210,9 @@ static gs_texture_t *render_gpu_hardware_depth_run(
             prepared.opacity <= 0.000001)
             return true;
 
+        GpuProfScope layer_scope(GpuProfiler::enabled()
+            ? std::string(session->mirror_active ? "M:" : "L:") + layer.name
+            : std::string());
         /* libobs does not expose a portable depth-write mask. A read-only draw
          * therefore writes Z temporarily; its color is retained and persistent
          * writer depth is rebuilt immediately afterwards. */
@@ -2142,7 +2244,7 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         gs_texture_t *color = gs_texrender_get_texture(session->depth_target);
         if (!session->depth_snapshot_target)
             session->depth_snapshot_target =
-                gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+                gs_texrender_create(session->color_format, GS_ZS_NONE);
         if (!color || !session->depth_snapshot_target)
             return nullptr;
         gs_texrender_reset(session->depth_snapshot_target);
@@ -2271,6 +2373,26 @@ static gs_texture_t *render_gpu_hardware_depth_run(
                 fxm::transform3d::resolved_layer_camera_id(
                     title, *layers.front(), camera_time)))
             return nullptr;
+        std::string occlusion_key;
+        if (session->realtime_output.load(std::memory_order_relaxed)) {
+            occlusion_key = title.id + '|' +
+                std::to_string(session->content_revision()) + '|' +
+                std::to_string(title_time) + '|' +
+                std::to_string(session->width) + 'x' +
+                std::to_string(session->height) + '|' +
+                std::to_string(layers.size()) + '|' +
+                fxm::transform3d::resolved_layer_camera_id(
+                    title, *layers.front(), camera_time) + '|' +
+                std::to_string(TitlePreferences::ambient_occlusion_intensity_percent()) +
+                '|' + std::to_string(TitlePreferences::ambient_occlusion_radius_px());
+            if (occlusion_key == session->occlusion_cache_key &&
+                session->occlusion_blur_target) {
+                if (gs_texture_t *kept =
+                        gs_texrender_get_texture(session->occlusion_blur_target))
+                    return kept;
+            }
+        }
+        session->occlusion_cache_key.clear();
         if (!session->occlusion_depth_target)
             session->occlusion_depth_target =
                 gs_texrender_create(GS_R32F, GS_Z24_S8);
@@ -2295,8 +2417,20 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         for (const std::vector<const Layer *> *list :
              {&opaque_layers, &transparent_layers}) {
             for (const Layer *layer : *list) {
-                if (!layer || !fxm::transform3d::hardware_depth_writer(
-                                  title, *layer, title_time))
+                /* Scene-mask planes are opaque to the viewer even when they do not
+                 * write depth: without them the occlusion sees the set behind
+                 * the plane and darkens the plane with its silhouette. */
+                /* A layer with baked occlusion carries its own; leaving it out
+                 * keeps the screen-space pass from darkening it twice. */
+                const bool occludes = layer &&
+                    !(layer->baked_ambient_occlusion &&
+                      layer->baked_ambient_occlusion->valid()) &&
+                    (fxm::transform3d::hardware_depth_writer(
+                    title, *layer, title_time) ||
+                    (layer->use_as_scene_mask &&
+                     fxm::transform3d::hardware_depth_candidate(
+                         title, *layer, title_time)));
+                if (!occludes)
                     continue;
                 if (!(drawn = draw_depth_layer(*layer, true, nullptr, false)))
                     break;
@@ -2309,7 +2443,11 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         gs_depth_function(GS_LEQUAL);
         gs_enable_blending(true);
         gs_texrender_end(session->occlusion_depth_target);
-        return drawn ? filter_gpu_ambient_occlusion(session, camera) : nullptr;
+        gs_texture_t *filtered =
+            drawn ? filter_gpu_ambient_occlusion(session, camera) : nullptr;
+        if (filtered)
+            session->occlusion_cache_key = occlusion_key;
+        return filtered;
     };
 
     /* The image of the last pass: the supersampled target, or its box
@@ -2321,7 +2459,7 @@ static gs_texture_t *render_gpu_hardware_depth_run(
             return pass_color != nullptr;
         if (!session->depth_downsample_target)
             session->depth_downsample_target =
-                gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+                gs_texrender_create(session->color_format, GS_ZS_NONE);
         gs_eparam_t *image = fxm_effect_param(session->blit_effect, "image");
         gs_eparam_t *texel = fxm_effect_param(session->blit_effect,
                                               "sourceTexel");
@@ -2415,33 +2553,55 @@ static gs_texture_t *render_gpu_hardware_depth_run(
             gs_texrender_end(target);
         };
 
-        if (!begin(session->reflection_surface_target, GS_RGBA32F,
-                   session->width, session->height))
-            return pass;
-        const float orthographic =
-            pass.camera.projection == CameraProjection::Orthographic
-            ? 1.0f : 0.0f;
-        bool drawn = true;
-        for (const std::vector<const Layer *> *list :
-             {&opaque_layers, &transparent_layers}) {
-            for (const Layer *layer : *list) {
-                if (!drawn || !layer ||
-                    !fxm::transform3d::hardware_depth_writer(
-                        title, *layer, title_time))
-                    continue;
-                session->depth_output = {
-                    layer == pass.mirror.layer ? 3.0f : 2.0f, orthographic,
-                    pass.camera.near_clip, pass.camera.far_clip};
-                drawn = draw_depth_layer(*layer, true, nullptr, false);
-            }
+        /* A live source keeps the surface data while the pose is unchanged;
+         * runtime scene-mask content changes pixels, not surfaces. */
+        std::string surface_key;
+        if (session->realtime_output.load(std::memory_order_relaxed) &&
+            !qEnvironmentVariableIsSet("FXM_NO_SPLIT")) {
+            surface_key = title.id + '|' +
+                std::to_string(session->content_revision()) + '|' +
+                std::to_string(title_time) + '|' +
+                std::to_string(session->static_epoch) + '|' +
+                std::to_string(session->width) + 'x' +
+                std::to_string(session->height) + '|' + pass.camera_id +
+                '|' + std::to_string(layers.size()) + '|' +
+                (pass.mirror.layer ? pass.mirror.layer->id : std::string());
         }
-        session->depth_output = {0.0f, 0.0f, 0.0f, 1.0f};
-        end(session->reflection_surface_target);
-        if (!drawn)
-            return pass;
+        const bool surface_cached = !surface_key.empty() &&
+            surface_key == session->reflection_surface_key &&
+            session->reflection_surface_target &&
+            gs_texrender_get_texture(session->reflection_surface_target);
+        bool drawn = true;
+        if (!surface_cached) {
+            session->reflection_surface_key.clear();
+            if (!begin(session->reflection_surface_target, GS_RGBA32F,
+                       session->width, session->height))
+                return pass;
+            const float orthographic =
+                pass.camera.projection == CameraProjection::Orthographic
+                ? 1.0f : 0.0f;
+            for (const std::vector<const Layer *> *list :
+                 {&opaque_layers, &transparent_layers}) {
+                for (const Layer *layer : *list) {
+                    if (!drawn || !layer ||
+                        !fxm::transform3d::hardware_depth_writer(
+                            title, *layer, title_time))
+                        continue;
+                    session->depth_output = {
+                        layer == pass.mirror.layer ? 3.0f : 2.0f, orthographic,
+                        pass.camera.near_clip, pass.camera.far_clip};
+                    drawn = draw_depth_layer(*layer, true, nullptr, false);
+                }
+            }
+            session->depth_output = {0.0f, 0.0f, 0.0f, 1.0f};
+            end(session->reflection_surface_target);
+            if (!drawn)
+                return pass;
+            session->reflection_surface_key = surface_key;
+        }
         pass.active = true;
         if (!pass.mirror.layer ||
-            !begin(session->reflection_planar_target, GS_BGRA,
+            !begin(session->reflection_planar_target, session->color_format,
                    std::max(1u, session->width / 2),
                    std::max(1u, session->height / 2)))
             return pass;
@@ -2484,21 +2644,385 @@ static gs_texture_t *render_gpu_hardware_depth_run(
         return pass;
     };
 
-    auto render_pass = [&]() -> bool {
-        gs_texture_t *occlusion = build_occlusion();
-        const ReflectionPass reflections = build_reflections();
-        persistent_writers.clear();
-        if (!begin_target(nullptr))
-            return false;
-        bool ok = true;
-        for (const Layer *layer : opaque_layers) {
-            if (!(ok = draw_layer_with_depth_semantics(layer)))
+    /* Flares behind 3D objects: the run's layers once more as view depth,
+     * the same pass ambient occlusion uses, into the frame's flare depth.
+     * Runs of one frame share it through its depth buffer. */
+    bool flare_depth_recorded = false;
+    auto record_flare_depth = [&]() {
+        if (flare_depth_recorded || session->flare_depth_region.isEmpty() ||
+            layers.empty() || !layers.front())
+            return;
+        flare_depth_recorded = true;
+        fxm::transform3d::CameraRenderState camera;
+        const double camera_time =
+            gpu_layer_transform_time(title, *layers.front(), title_time);
+        if (!fxm::transform3d::camera_render_state(
+                title, camera_time, camera,
+                fxm::transform3d::resolved_layer_camera_id(
+                    title, *layers.front(), camera_time)))
+            return;
+        if (!session->flare_scene_depth)
+            session->flare_scene_depth = gs_texrender_create(GS_R32F, GS_Z24_S8);
+        if (!session->flare_scene_depth)
+            return;
+        gs_texrender_reset(session->flare_scene_depth);
+        if (!gs_texrender_begin(session->flare_scene_depth, session->width, session->height))
+            return;
+        gs_enable_color(true, true, true, true);
+        gs_set_cull_mode(GS_NEITHER);
+        gs_ortho(0.0f, static_cast<float>(session->width),
+                 0.0f, static_cast<float>(session->height), -100.0f, 100.0f);
+        if (!session->flare_scene_depth_fresh) {
+            struct vec4 clear;
+            vec4_zero(&clear);
+            gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH | GS_CLEAR_STENCIL, &clear, 1.0f, 0);
+        }
+        const QRect &region = session->flare_depth_region;
+        struct gs_rect scissor = {region.x(), region.y(), region.width(), region.height()};
+        gs_set_scissor_rect(&scissor);
+        session->depth_output = {1.0f,
+            camera.projection == CameraProjection::Orthographic ? 1.0f : 0.0f,
+            camera.near_clip, camera.far_clip};
+        bool drawn = true;
+        for (const std::vector<const Layer *> *list :
+             {&opaque_layers, &transparent_layers}) {
+            for (const Layer *layer : *list) {
+                if (!layer || !fxm::transform3d::hardware_depth_writer(
+                                  title, *layer, title_time))
+                    continue;
+                if (!(drawn = draw_depth_layer(*layer, true, nullptr, false)))
+                    break;
+            }
+            if (!drawn)
                 break;
         }
-        if (ok) {
-            for (const Layer *layer : transparent_layers) {
+        session->depth_output = {0.0f, 0.0f, 0.0f, 1.0f};
+        gs_set_scissor_rect(nullptr);
+        gs_enable_depth_test(false);
+        gs_depth_function(GS_LEQUAL);
+        gs_enable_blending(true);
+        gs_texrender_end(session->flare_scene_depth);
+        session->flare_scene_depth_fresh = true;
+        if (drawn) {
+            session->flare_scene_depth_valid = true;
+            session->flare_scene_depth_revision = session->model_revision;
+        }
+    };
+
+    /* Static-layer cache (live OBS sources). Layers fed by runtime scene
+     * masks change every frame while everything else stays put, so the rest
+     * of the run is drawn once, together with its view depth, and only the
+     * live layers are drawn per frame and merged by depth. Returns 1 with the
+     * merged frame in depth_target (still active), or 0 to use the ordinary
+     * pass. */
+    bool allow_split = false;
+    auto is_live_layer = [&](const Layer *layer) {
+        return layer && layer->use_as_scene_mask &&
+            session->runtime_scene_mask_rasters.find(layer->id) !=
+                session->runtime_scene_mask_rasters.end();
+    };
+    auto split_eligible = [&]() -> bool {
+        if (!session->realtime_output.load(std::memory_order_relaxed) ||
+            qEnvironmentVariableIsSet("FXM_NO_SPLIT") || session->mirror_active ||
+            session->editor_manipulation || layers.empty() || !layers.front())
+            return false;
+        std::size_t live = 0;
+        for (const Layer *layer : layers) {
+            if (!is_live_layer(layer))
+                continue;
+            ++live;
+            if (!layer->depth_test ||
+                !fxm::transform3d::hardware_depth_writer(
+                    title, *layer, title_time) ||
+                fxm::transform3d::hardware_depth_read_only(
+                    title, *layer, title_time) ||
+                fxm::transform3d::layer_has_extrusion(
+                    title, *layer, title_time))
+                return false;
+        }
+        if (live == 0 || live == layers.size())
+            return false;
+        /* A static transparent layer in front of a live one would have to be
+         * drawn after it. */
+        bool seen_live = false;
+        for (const Layer *layer : transparent_layers) {
+            if (is_live_layer(layer))
+                seen_live = true;
+            else if (seen_live)
+                return false;
+        }
+        return true;
+    };
+    auto begin_split_target = [&](gs_texrender_t *&target,
+                                  gs_color_format format) -> bool {
+        if (!target)
+            target = gs_texrender_create(format,
+                GS_Z24_S8);
+        if (!target)
+            return false;
+        gs_texrender_reset(target);
+        if (!gs_texrender_begin(target, session->width * supersample,
+                                session->height * supersample))
+            return false;
+        struct vec4 clear;
+        vec4_zero(&clear);
+        gs_enable_color(true, true, true, true);
+        gs_enable_depth_test(false);
+        gs_depth_function(GS_LEQUAL);
+        gs_set_cull_mode(GS_NEITHER);
+        gs_enable_blending(false);
+        gs_ortho(0.0f, static_cast<float>(session->width),
+                 0.0f, static_cast<float>(session->height), -100.0f, 100.0f);
+        gs_clear(GS_CLEAR_COLOR | GS_CLEAR_DEPTH | GS_CLEAR_STENCIL,
+                 &clear, 1.0f, 0);
+        return true;
+    };
+    auto end_split_target = [&](gs_texrender_t *target) {
+        gs_enable_color(true, true, true, true);
+        gs_enable_depth_test(false);
+        gs_depth_function(GS_LEQUAL);
+        gs_set_cull_mode(GS_NEITHER);
+        gs_enable_blending(true);
+        gs_texrender_end(target);
+    };
+    /* Draws the writers of one set as view depth into the target. */
+    auto split_depth_pass = [&](gs_texrender_t *&target, bool live_set,
+                                const fxm::transform3d::CameraRenderState &camera)
+        -> bool {
+        if (!begin_split_target(target, GS_R32F))
+            return false;
+        session->depth_output = {1.0f,
+            camera.projection == CameraProjection::Orthographic ? 1.0f : 0.0f,
+            camera.near_clip, camera.far_clip};
+        bool drawn = true;
+        for (const std::vector<const Layer *> *list :
+             {&opaque_layers, &transparent_layers}) {
+            for (const Layer *layer : *list) {
+                if (!layer || is_live_layer(layer) != live_set ||
+                    !fxm::transform3d::hardware_depth_writer(
+                        title, *layer, title_time))
+                    continue;
+                if (!(drawn = draw_depth_layer(*layer, true, nullptr, false)))
+                    break;
+            }
+            if (!drawn)
+                break;
+        }
+        session->depth_output = {0.0f, 0.0f, 0.0f, 1.0f};
+        end_split_target(target);
+        return drawn;
+    };
+    auto try_split_merge = [&]() -> int {
+        FXM_GPU_SCOPE_N(6, "split");
+        if (!allow_split)
+            return 0;
+        if (session->split_prewarm_only && !allow_split)
+            return 0;
+        const double camera_time =
+            gpu_layer_transform_time(title, *layers.front(), title_time);
+        const std::string camera_id =
+            fxm::transform3d::resolved_layer_camera_id(
+                title, *layers.front(), camera_time);
+        fxm::transform3d::CameraRenderState camera;
+        if (!fxm::transform3d::camera_render_state(
+                title, camera_time, camera, camera_id))
+            return 0;
+        std::string key = title.id + '|' +
+            std::to_string(session->content_revision()) + '|' +
+            std::to_string(title_time) + '|' +
+            std::to_string(session->width) + 'x' +
+            std::to_string(session->height) + '|' +
+            std::to_string(supersample) + '|' +
+            std::to_string(session->static_epoch) + '|' + camera_id;
+        for (const Layer *layer : layers) {
+            const auto found = prepared_surfaces.find(layer);
+            key += '|' + layer->id;
+            if (is_live_layer(layer)) {
+                key += 'L';
+                continue;
+            }
+            if (found != prepared_surfaces.end() && found->second.raster) {
+                key += '@' + std::to_string(reinterpret_cast<std::uintptr_t>(
+                    found->second.raster->texture)) + ':' +
+                    found->second.raster->key;
+            }
+        }
+        gs_eparam_t *image = fxm_effect_param(session->blit_effect, "image");
+        gs_eparam_t *static_depth = fxm_effect_param(
+            session->blit_effect, "mergeStaticDepth");
+        gs_eparam_t *dyn_image = fxm_effect_param(
+            session->blit_effect, "mergeDynImage");
+        gs_eparam_t *dyn_depth = fxm_effect_param(
+            session->blit_effect, "mergeDynDepth");
+        if (!image || !static_depth || !dyn_image || !dyn_depth)
+            return 0;
+
+        using SplitSlot = TitleGpuRenderSession::SplitSlot;
+        SplitSlot *slot = nullptr;
+        for (SplitSlot &candidate : session->split_slots) {
+            if (candidate.color && candidate.depth && candidate.key == key)
+                slot = &candidate;
+        }
+        const bool cached = slot != nullptr;
+        if (!cached) {
+            const uint64_t bytes_per_slot =
+                static_cast<uint64_t>(session->width) * supersample *
+                session->height * supersample *
+                ((session->color_format == GS_RGBA16F ? 8u : 4u) + 4u);
+            const std::size_t max_slots = static_cast<std::size_t>(std::clamp<
+                uint64_t>((768ull << 20) / std::max<uint64_t>(1, bytes_per_slot),
+                          2, 6));
+            if (session->split_slots.size() < max_slots) {
+                session->split_slots.emplace_back();
+                slot = &session->split_slots.back();
+            } else {
+                slot = &session->split_slots.front();
+                for (SplitSlot &candidate : session->split_slots) {
+                    if (candidate.used < slot->used)
+                        slot = &candidate;
+                }
+            }
+            slot->key.clear();
+            persistent_writers.clear();
+            if (!begin_target(nullptr))
+                return 0;
+            bool ok = true;
+            for (const std::vector<const Layer *> *list :
+                 {&opaque_layers, &transparent_layers}) {
+                for (const Layer *layer : *list) {
+                    if (is_live_layer(layer))
+                        continue;
+                    if (!(ok = draw_layer_with_depth_semantics(layer)))
+                        break;
+                }
+                if (!ok)
+                    break;
+            }
+            end_target();
+            if (!ok)
+                return 0;
+            gs_texture_t *color =
+                gs_texrender_get_texture(session->depth_target);
+            if (!color)
+                return 0;
+            if (!slot->color)
+                slot->color =
+                    gs_texrender_create(session->color_format, GS_ZS_NONE);
+            if (!slot->color)
+                return 0;
+            gs_texrender_reset(slot->color);
+            if (!gs_texrender_begin(slot->color,
+                                    session->width * supersample,
+                                    session->height * supersample))
+                return 0;
+            gs_ortho(0.0f, static_cast<float>(session->width),
+                     0.0f, static_cast<float>(session->height),
+                     -100.0f, 100.0f);
+            const bool copied = draw_background(color);
+            gs_enable_blending(true);
+            gs_texrender_end(slot->color);
+            if (!copied ||
+                !split_depth_pass(slot->depth, false, camera))
+                return 0;
+            slot->key = key;
+        }
+        slot->used = ++session->split_clock;
+        if (session->split_prewarm_only)
+            return 2;
+
+        /* The live layers of this frame. */
+        persistent_writers.clear();
+        bool ok = true;
+        {
+        FXM_GPU_SCOPE_N(8, "split-dyn-color");
+        if (!begin_split_target(session->split_dyn_color,
+                                session->color_format))
+            return 0;
+        for (const std::vector<const Layer *> *list :
+             {&opaque_layers, &transparent_layers}) {
+            for (const Layer *layer : *list) {
+                if (!is_live_layer(layer))
+                    continue;
+                if (!(ok = draw_depth_layer(*layer, true)))
+                    break;
+            }
+            if (!ok)
+                break;
+        }
+        end_split_target(session->split_dyn_color);
+        }
+        {
+        FXM_GPU_SCOPE_N(9, "split-dyn-depth");
+        if (!ok ||
+            !split_depth_pass(session->split_dyn_depth, true, camera))
+            return 0;
+        }
+        FXM_GPU_SCOPE_N(10, "split-merge");
+
+        gs_texture_t *static_color =
+            gs_texrender_get_texture(slot->color);
+        gs_texture_t *static_depth_texture =
+            gs_texrender_get_texture(slot->depth);
+        gs_texture_t *dyn_color_texture =
+            gs_texrender_get_texture(session->split_dyn_color);
+        gs_texture_t *dyn_depth_texture =
+            gs_texrender_get_texture(session->split_dyn_depth);
+        if (!static_color || !static_depth_texture || !dyn_color_texture ||
+            !dyn_depth_texture)
+            return 0;
+        if (!begin_target(nullptr))
+            return 0;
+        gs_enable_depth_test(false);
+        gs_enable_blending(false);
+        gs_effect_set_texture(image, static_color);
+        gs_effect_set_texture(static_depth, static_depth_texture);
+        gs_effect_set_texture(dyn_image, dyn_color_texture);
+        gs_effect_set_texture(dyn_depth, dyn_depth_texture);
+        gs_matrix_push();
+        gs_matrix_identity();
+        while (gs_effect_loop(session->blit_effect, "DepthMerge"))
+            gs_draw_sprite(static_color, 0, session->width, session->height);
+        gs_matrix_pop();
+        gs_enable_blending(true);
+        gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+        return 1;
+    };
+
+    auto render_pass = [&]() -> bool {
+        if (session->split_prewarm_only)
+            return try_split_merge() == 2;
+        {
+            FXM_GPU_SCOPE_N(3, "flare-depth");
+            record_flare_depth();
+        }
+        gs_texture_t *occlusion = nullptr;
+        {
+            FXM_GPU_SCOPE_N(4, "ao");
+            occlusion = build_occlusion();
+        }
+        ReflectionPass reflections;
+        {
+            FXM_GPU_SCOPE_N(5, "reflections");
+            reflections = build_reflections();
+        }
+        persistent_writers.clear();
+        GpuProfScope main_scope("main-pass");
+        bool ok = true;
+        const int split_state = try_split_merge();
+        if (split_state == 0) {
+            if (target_active)
+                end_target();
+            if (!begin_target(nullptr))
+                return false;
+            for (const Layer *layer : opaque_layers) {
                 if (!(ok = draw_layer_with_depth_semantics(layer)))
                     break;
+            }
+            if (ok) {
+                for (const Layer *layer : transparent_layers) {
+                    if (!(ok = draw_layer_with_depth_semantics(layer)))
+                        break;
+                }
             }
         }
         gs_eparam_t *image = ok && occlusion
@@ -2520,6 +3044,7 @@ static gs_texture_t *render_gpu_hardware_depth_run(
             gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
         }
         end_target();
+        GpuProfScope resolve_scope("resolve+reflcomp");
         if (!ok || !resolve_pass())
             return false;
         if (reflections.active) {
@@ -2554,7 +3079,7 @@ static gs_texture_t *render_gpu_hardware_depth_run(
             continue;
         GpuLayerMotionPlan plan = plan_gpu_layer_motion(
             title, *layer, title_time, true);
-        if (!plan.active)
+        if (!plan.active || session->editor_manipulation)
             continue;
         const double travel = std::max(
             plan.travel, gpu_extrusion_shutter_travel_pixels(
@@ -2580,10 +3105,20 @@ static gs_texture_t *render_gpu_hardware_depth_run(
      * moving solid; keep live output within budget. */
     if (moving_casters && title_gpu_render_session_is_realtime_output(session))
         sample_count = std::min(sample_count, 12);
+    /* Every sample redraws the whole run, so live output shares one budget of
+     * layer draws between the layers in it. */
+    if (!motions.empty() && title_gpu_render_session_is_realtime_output(session))
+        sample_count = std::min(sample_count, std::max(
+            4, 48 / static_cast<int>(std::max<std::size_t>(1, layers.size()))));
 
     gs_texture_t *exposure = nullptr;
     if (motions.empty()) {
+        allow_split = split_eligible();
+        if (!session->split_prewarm_only)
+            session->split_last_eligible = allow_split;
         if (!render_pass())
+            return nullptr;
+        if (session->split_prewarm_only)
             return nullptr;
         exposure = pass_color;
     } else {
@@ -2690,7 +3225,7 @@ static gs_texture_t *render_gpu_hardware_depth_run(
      * being sampled while it is the render target. */
     if (!session->depth_resolve_target)
         session->depth_resolve_target =
-            gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+            gs_texrender_create(session->color_format, GS_ZS_NONE);
     if (!session->depth_resolve_target)
         return nullptr;
     const bool background_in_place = background ==
@@ -2908,11 +3443,14 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         double opacity = 1.0;
         bool conservative_alpha = false;
         bool subdivide_close_point_projection = false;
+        /* Alpha Shadows: coverage decides per texel whether it casts. */
+        bool alpha_hashed = false;
         /* Set for the walls of a solid; origin and axes are then the layer
          * basis and the mesh is in layer units. */
         GpuExtrusionBuffers walls;
         QVector3D axis_w;
         float id = 0.0f;
+        QVector4D mesh_uv {0.0f, 0.0f, 1.0f, 1.0f};
     };
     const bool point_shadow = shadow_light.type == TitleLightType::Point;
     std::vector<ShadowCaster> casters;
@@ -2975,8 +3513,13 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
             fxm::transform3d::layer_has_extrusion(
                 title, *layer, transform_time) &&
             (layer->type == LayerType::Shape ||
-             layer->type == LayerType::Chart || entry.solid_text))
+             layer->type == LayerType::Chart ||
+             layer->type == LayerType::Object3D || entry.solid_text))
             solid_depth = layer->geometry_extrusion_depth.evaluate(local_time);
+        /* A 3D Object casts with its mesh only; its raster is no surface. */
+        const bool mesh_only = layer->type == LayerType::Object3D;
+        if (mesh_only && solid_depth <= 0.0)
+            continue;
         const float front_z = solid_depth > 0.0
             ? static_cast<float>(fxm::transform3d::layer_extrusion_front_z(
                   *layer, solid_depth))
@@ -3037,10 +3580,15 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
                                opacity, text_like_caster,
                                subdivide_close_point_projection});
             casters.back().id = gpu_shadow_caster_id(title, *layer);
+            casters.back().alpha_hashed = layer->material_alpha_shadows;
+            if (mesh_only)
+                casters.pop_back();
             if (solid_depth > 0.0) {
-                ShadowCaster back_face = casters.back();
-                back_face.origin += back_offset;
-                casters.push_back(back_face);
+                if (!mesh_only) {
+                    ShadowCaster back_face = casters.back();
+                    back_face.origin += back_offset;
+                    casters.push_back(back_face);
+                }
                 if (ensure_gpu_extrusion_mesh(
                         session, entry, *layer, entry.origin,
                         entry.logical_width, entry.logical_height, sx, sy,
@@ -3048,13 +3596,19 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
                     ShadowCaster walls;
                     walls.layer = layer;
                     walls.entry = &entry;
-                    walls.origin = world.map(QVector3D(0.0f, 0.0f, 0.0f));
-                    walls.axis_u = world.mapVector(QVector3D(1.0f, 0.0f, 0.0f));
-                    walls.axis_v = world.mapVector(QVector3D(0.0f, 1.0f, 0.0f));
-                    walls.axis_w = world.mapVector(QVector3D(0.0f, 0.0f, 1.0f));
+                    const GpuMeshPlacement &placement = entry.mesh_placement;
+                    walls.origin = world.map(placement.offset);
+                    walls.axis_u = world.mapVector(
+                        QVector3D(placement.scale.x(), 0.0f, 0.0f));
+                    walls.axis_v = world.mapVector(
+                        QVector3D(0.0f, placement.scale.y(), 0.0f));
+                    walls.axis_w = world.mapVector(
+                        QVector3D(0.0f, 0.0f, placement.scale.z()));
+                    walls.mesh_uv = placement.uv;
                     walls.opacity = opacity;
                     walls.walls = entry.extrusion_mesh;
                     walls.id = gpu_shadow_caster_id(title, *layer);
+                    walls.alpha_hashed = layer->material_alpha_shadows;
                     casters.push_back(walls);
                 }
             }
@@ -3257,6 +3811,8 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         session->shadow_effect, "planeAxisV");
     gs_eparam_t *plane_axis_w = fxm_effect_param(
         session->shadow_effect, "planeAxisW");
+    gs_eparam_t *mesh_uv_param = fxm_effect_param(
+        session->shadow_effect, "meshUvTransform");
     gs_eparam_t *mesh_shadow_param = fxm_effect_param(
         session->shadow_effect, "meshShadow");
     gs_eparam_t *opacity_param = fxm_effect_param(
@@ -3267,6 +3823,8 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         session->shadow_effect, "alphaCutoff");
     gs_eparam_t *conservative_alpha = fxm_effect_param(
         session->shadow_effect, "conservativeAlpha");
+    gs_eparam_t *alpha_hashed_param = fxm_effect_param(
+        session->shadow_effect, "alphaHashed");
     gs_eparam_t *source_texel_size = fxm_effect_param(
         session->shadow_effect, "sourceTexelSize");
     gs_eparam_t *point_shadow_param = fxm_effect_param(
@@ -3301,7 +3859,7 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
         !shadow_up_param || !shadow_forward_param ||
         !shadow_projection_center_param || !shadow_projection_span_param ||
         !shadow_near_param || !shadow_far_param || !plane_axis_w ||
-        !mesh_shadow_param || !caster_id_param) {
+        !mesh_shadow_param || !mesh_uv_param || !caster_id_param) {
         log_shadow_failure(QStringLiteral("shadow-effect-parameters"));
         return false;
     }
@@ -3413,11 +3971,18 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
             set_vec3(plane_axis_v, caster.axis_v);
             set_vec3(plane_axis_w, caster.axis_w);
             gs_effect_set_int(mesh_shadow_param, caster.walls ? 1 : 0);
+            struct vec4 mesh_uv_value;
+            vec4_set(&mesh_uv_value, caster.mesh_uv.x(), caster.mesh_uv.y(),
+                     caster.mesh_uv.z(), caster.mesh_uv.w());
+            gs_effect_set_vec4(mesh_uv_param, &mesh_uv_value);
             gs_effect_set_float(opacity_param,
                                 static_cast<float>(caster.opacity));
             gs_effect_set_float(caster_id_param, caster.id);
             gs_effect_set_int(conservative_alpha,
                               caster.conservative_alpha ? 1 : 0);
+            if (alpha_hashed_param)
+                gs_effect_set_int(alpha_hashed_param,
+                                  caster.alpha_hashed ? 1 : 0);
             struct vec2 texel_size;
             vec2_set(&texel_size,
                 1.0f / static_cast<float>(std::max(1u, caster.entry->width)),
@@ -3515,8 +4080,49 @@ static bool render_gpu_shadow_map(TitleGpuRenderSession *session,
     return drew;
 }
 
+static bool render_gpu_shadow_maps_uncached(
+    TitleGpuRenderSession *session, const Title &title, double title_time);
+
 static bool render_gpu_shadow_maps(TitleGpuRenderSession *session,
                                    const Title &title, double title_time)
+{
+    if (!session)
+        return false;
+    bool cacheable = session->realtime_output.load(std::memory_order_relaxed) &&
+        session->shadow_pose_times.empty() &&
+        !qEnvironmentVariableIsSet("FXM_NO_SPLIT");
+    if (cacheable) {
+        /* Live scene-mask content is not a shadow caster input unless the
+         * layer casts shadows. */
+        for (const auto &layer : title.layers) {
+            if (layer && layer->use_as_scene_mask &&
+                layer->material_casts_shadows &&
+                session->runtime_scene_mask_rasters.find(layer->id) !=
+                    session->runtime_scene_mask_rasters.end()) {
+                cacheable = false;
+                break;
+            }
+        }
+    }
+    if (!cacheable) {
+        session->shadow_cache_key.clear();
+        return render_gpu_shadow_maps_uncached(session, title, title_time);
+    }
+    const std::string key = title.id + '|' +
+        std::to_string(session->content_revision()) + '|' +
+        std::to_string(title_time) + '|' +
+        std::to_string(session->static_epoch) + '|' +
+        std::to_string(TitlePreferences::shadow_map_size_px());
+    if (key == session->shadow_cache_key)
+        return session->shadow_cache_result;
+    session->shadow_cache_result =
+        render_gpu_shadow_maps_uncached(session, title, title_time);
+    session->shadow_cache_key = key;
+    return session->shadow_cache_result;
+}
+
+static bool render_gpu_shadow_maps_uncached(
+    TitleGpuRenderSession *session, const Title &title, double title_time)
 {
     if (!session)
         return false;
@@ -3633,6 +4239,7 @@ static gs_texture_t *render_gpu_session_locked(
     session->diagnostics_hardware_depth_run_count = 0;
     session->diagnostics_hardware_depth_layer_count = 0;
     session->diagnostics_extrusion_pass_count = 0;
+    session->motion_budget_spent_ms = 0.0;
     session->last_draw_deferred = false;
     const bool transaction_pending =
         session->state_transaction_pending.load(std::memory_order_acquire);
@@ -3853,7 +4460,7 @@ static gs_texture_t *render_gpu_session_locked(
      * as later replacements. A same-title complete frame may remain visible
      * while live rasters retry; a new session/title returns no texture. */
     if (!all_required_rasters_ready) {
-        session->frame_dirty = true;
+        session->frame_dirty = true; ++session->static_epoch;
         session->last_draw_deferred = true;
         session->last_error =
             "GPU raster set is incomplete; frame publication deferred.";
@@ -3873,7 +4480,10 @@ static gs_texture_t *render_gpu_session_locked(
      * Transform-only editor updates already retain every resident layer
      * raster, so rebuilding just the GPU depth atlases here is the exact and
      * inexpensive path needed for shadows to follow 2D/3D drags in real time. */
-    (void)render_gpu_shadow_maps(session, session->title, session->time);
+    {
+        FXM_GPU_SCOPE_N(7, "shadow-maps");
+        (void)render_gpu_shadow_maps(session, session->title, session->time);
+    }
 
     if (!destination_composite && session->use_base_frame &&
         !session->use_gpu_cached_base &&
@@ -3936,6 +4546,11 @@ static gs_texture_t *render_gpu_session_locked(
     }
 
     bool current_is_a = true;
+    session->flare_overlays.clear();
+    session->flare_scene_depth_fresh = false;
+    session->flare_depth_region = gpu_flare_depth_region(session);
+    if (session->flare_scene_depth_revision != session->model_revision)
+        session->flare_scene_depth_valid = false;
     const std::size_t layer_count = session->title.layers.size();
     /* Respect the configured layer range for destination-aware passes too.
      * This allows OBS scene masks to be inserted at their real stack position
@@ -4111,6 +4726,7 @@ static gs_texture_t *render_gpu_session_locked(
             continue;
         const auto depth_run = hardware_depth_runs.find(index);
         if (depth_run != hardware_depth_runs.end()) {
+            GpuProfScope depth_run_scope("depth-run");
             if (gs_texture_t *depth_frame = render_gpu_hardware_depth_run(
                     session, session->title, depth_run->second.layers,
                     session->time, frame)) {
@@ -4183,7 +4799,7 @@ static gs_texture_t *render_gpu_session_locked(
                     silhouette_visiting);
                 if (raw_group) {
                     group_silhouette_target = gs_texrender_create(
-                        GS_BGRA, GS_ZS_NONE);
+                        session->color_format, GS_ZS_NONE);
                     if (group_silhouette_target &&
                         copy_full_canvas_gpu_texture(session, raw_group,
                                                      group_silhouette_target))

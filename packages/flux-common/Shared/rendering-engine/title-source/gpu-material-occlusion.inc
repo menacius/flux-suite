@@ -69,16 +69,37 @@ static QImage gpu_irradiance_tile(const TitleGpuRenderSession *session,
 
 /* The atlas of a layer's material maps, or null when it has none that load.
  * Files are re-checked once a second. Needs the graphics context. */
+/* Order: diffuse, specular, roughness, metallic, normal, emission, emission
+ * strength. */
+static const TitleGpuRenderSession::MaterialAtlasGpu *ensure_gpu_material_atlas(
+    TitleGpuRenderSession *session,
+    const std::array<const std::string *, 7> &paths, bool environment);
+
 static const TitleGpuRenderSession::MaterialAtlasGpu *ensure_gpu_material_atlas(
     TitleGpuRenderSession *session, const Layer &layer, bool environment)
 {
-    /* Order: diffuse, specular, roughness, metallic, normal, emission,
-     * emission strength. */
-    const std::array<const std::string *, 7> paths {
+    return ensure_gpu_material_atlas(session, {
         &layer.material_diffuse_map, &layer.material_specular_map,
         &layer.material_roughness_map, &layer.material_metallic_map,
         &layer.material_normal_map, &layer.material_emissive_map,
-        &layer.material_emissive_strength_map};
+        &layer.material_emissive_strength_map}, environment);
+}
+
+static const TitleGpuRenderSession::MaterialAtlasGpu *ensure_gpu_material_atlas(
+    TitleGpuRenderSession *session, const fxm::object3d::ModelMaterial &material,
+    bool environment)
+{
+    static const std::string none;
+    return ensure_gpu_material_atlas(session, {
+        &material.diffuse_map, &material.specular_map, &material.roughness_map,
+        &material.metallic_map, &material.normal_map, &material.emission_map,
+        &none}, environment);
+}
+
+static const TitleGpuRenderSession::MaterialAtlasGpu *ensure_gpu_material_atlas(
+    TitleGpuRenderSession *session,
+    const std::array<const std::string *, 7> &paths, bool environment)
+{
     if (std::all_of(paths.begin(), paths.end(),
                     [](const std::string *path) { return path->empty(); }))
         return nullptr;
@@ -368,7 +389,7 @@ static gs_texture_t *filter_gpu_ambient_occlusion(
     for (const auto &pass : passes) {
         gs_texrender_t *&target = *pass.first;
         if (!target)
-            target = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+            target = gs_texrender_create(session->color_format, GS_ZS_NONE);
         gs_eparam_t *image = fxm_effect_param(effect, "image");
         gs_eparam_t *depth_image = fxm_effect_param(effect, "depthImage");
         gs_eparam_t *texel = fxm_effect_param(effect, "texelSize");

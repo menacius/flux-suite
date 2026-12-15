@@ -191,8 +191,9 @@ bool title_requires_destination_compositing(const Title &title);
 /* True when the layer reads the pixels behind it: adjustment layers, blend
  * modes other than Normal and effects that affect layers behind. */
 bool layer_influences_backdrop(const Layer &layer);
-/* While the prerender cache is enabled, backdrop influence is switched off so
- * cached frames do not depend on the live background. */
+/* While the prerender cache is enabled, backdrop influence stops at the title:
+ * these layers still act on the title's own layers below them, but not on what
+ * is behind the title, so cached frames do not depend on the live background. */
 void set_backdrop_influence_disabled(bool disabled);
 bool backdrop_influence_disabled();
 LayerEffectSpace effect_execution_space(const LayerEffect &effect);

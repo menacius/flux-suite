@@ -972,6 +972,24 @@ QPointF CanvasPreview::constrain_path_direction(const QPointF &anchor, const QPo
 
 bool CanvasPreview::event(QEvent *ev)
 {
+    switch (ev->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonDblClick:
+        if (static_cast<QMouseEvent *>(ev)->button() == Qt::LeftButton)
+            CacheManager::instance().setCanvasManipulationActive(true);
+        break;
+    case QEvent::MouseButtonRelease:
+        if (static_cast<QMouseEvent *>(ev)->button() == Qt::LeftButton)
+            CacheManager::instance().setCanvasManipulationActive(false);
+        break;
+    case QEvent::UngrabMouse:
+    case QEvent::WindowDeactivate:
+    case QEvent::Hide:
+        CacheManager::instance().setCanvasManipulationActive(false);
+        break;
+    default:
+        break;
+    }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     /* view_scale() follows the display's pixel ratio, so moving to a screen
      * with different scaling (or changing it) must re-fit and repaint. */

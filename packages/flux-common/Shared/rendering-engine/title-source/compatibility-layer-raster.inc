@@ -1502,6 +1502,7 @@ static void render_layer_unmasked_raw(cairo_t *cr, const Title &title, const Lay
     case LayerType::SolidRect:
     case LayerType::Shape:
     case LayerType::ColorSolid:
+    case LayerType::Object3D: /* the fill that the mesh UVs sample */
         render_layer_rect(cr, title, layer, title_time);
         break;
     case LayerType::Image:
@@ -1867,35 +1868,6 @@ static void offset_alpha(const std::vector<uint8_t> &src, std::vector<uint8_t> &
     }
 }
 
-static double blend_channel(double base, double src, EffectBlendMode mode)
-{
-    switch (mode) {
-    case EffectBlendMode::Multiply: return base * src;
-    case EffectBlendMode::Additive: return std::min(1.0, base + src);
-    case EffectBlendMode::Screen: return 1.0 - (1.0 - base) * (1.0 - src);
-    case EffectBlendMode::Overlay: return base < 0.5 ? 2.0 * base * src : 1.0 - 2.0 * (1.0 - base) * (1.0 - src);
-    case EffectBlendMode::Color:
-    case EffectBlendMode::Normal:
-    default: return src;
-    }
-}
-
-static void blend_color_mode(double br, double bg, double bb, double sr, double sg, double sb,
-                             double &rr, double &rg, double &rb)
-{
-    QColor base = QColor::fromRgbF(std::clamp(br, 0.0, 1.0), std::clamp(bg, 0.0, 1.0), std::clamp(bb, 0.0, 1.0));
-    QColor src = QColor::fromRgbF(std::clamp(sr, 0.0, 1.0), std::clamp(sg, 0.0, 1.0), std::clamp(sb, 0.0, 1.0));
-    float bh, bs, bl, ba;
-    float sh, ss, sl, sa;
-    base.getHslF(&bh, &bs, &bl, &ba);
-    src.getHslF(&sh, &ss, &sl, &sa);
-    QColor out;
-    out.setHslF(sh < 0.0 ? bh : sh, ss, bl, ba);
-    rr = out.redF();
-    rg = out.greenF();
-    rb = out.blueF();
-}
-
 static void composite_solid_alpha(cairo_surface_t *surface, const std::vector<uint8_t> &mask,
                                   uint32_t argb, double opacity, EffectBlendMode mode,
                                   bool preserve_destination_alpha)
@@ -1925,11 +1897,8 @@ static void composite_solid_alpha(cairo_surface_t *surface, const std::vector<ui
             const double bg = da > 0.0 ? (px[1] / 255.0) / da : 0.0;
             const double bb = da > 0.0 ? (px[0] / 255.0) / da : 0.0;
 
-            double rr, rg, rb;
-            if (mode == EffectBlendMode::Color)
-                blend_color_mode(br, bg, bb, sr, sg, sb, rr, rg, rb);
-            else {
-                rr = blend_channel(br, sr, mode);
-                rg = blend_channel(bg, sg, mode);
-                rb = blend_channel(bb, sb, mode);
-            }
+            const double base_rgb[3] = {br, bg, bb};
+            const double source_rgb[3] = {sr, sg, sb};
+            double blended_rgb[3];
+            fxm_blend_rgb(base_rgb, source_rgb, mode, blended_rgb);
+            const double rr = blended_rgb[0], rg = blended_rgb[1], rb = blended_rgb[2];

@@ -450,6 +450,7 @@ void TitleDock::populate_exposed_text()
                 current, queued,
                 live_cue_row_is_ending(*title, 0) && !(preview && current))));
             cue->setToolTip(fxm_tr("OBSTitles.PlayCueTooltip"));
+            apply_live_cue_reload_state(cue, *title, 0);
             cue->setStyleSheet(QStringLiteral(
                 "QToolButton{background:transparent;border:none;padding:0;}"
                 "QToolButton:hover{background:transparent;border:none;}"));
@@ -975,6 +976,7 @@ void TitleDock::populate_exposed_text()
                 row == title->current_cue_row,
                 row == title->pending_cue_row || waiting_for_prerender || preview,
                 ending && !(preview && row == title->current_cue_row))));
+            apply_live_cue_reload_state(cue, *title, row);
             cue->setStyleSheet(QStringLiteral(
                 "QToolButton{background:transparent;border:none;padding:0;}"
                 "QToolButton:hover{background:transparent;border:none;}"));

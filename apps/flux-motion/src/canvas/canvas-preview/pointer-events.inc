@@ -9,6 +9,14 @@
         return empty_layer_overlay_contains(*layer, view_pt)
             ? DragMode::Move : DragMode::None;
 
+    if (layer->type == LayerType::Object3D) {
+        const DragMode gradient = hit_test_gradient_handles(*layer, view_pt);
+        if (gradient != DragMode::None)
+            return gradient;
+        return object3d_contains(*layer, view_pt) ? DragMode::Move
+                                                  : DragMode::None;
+    }
+
     if (active_tool_ == CanvasTool::FreeTransform) {
         const QRectF box = layer_local_rect(*layer);
         const QPointF local_points[8] = {

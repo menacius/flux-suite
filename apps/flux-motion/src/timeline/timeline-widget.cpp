@@ -1,5 +1,6 @@
 #include "title-editor-internal.h"
 #include "title-localization.h"
+#include "blend-modes.h"
 #include "cache-manager.h"
 #include "effect-preset-catalog.h"
 #include "transition-preset-catalog.h"
@@ -1304,15 +1305,10 @@ static std::vector<VisibleTimelineRow> visible_timeline_rows(const std::shared_p
 
 static QString timeline_blend_mode_short(EffectBlendMode mode)
 {
-    switch (mode) {
-    case EffectBlendMode::Multiply: return fxm_tr("OBSTitles.BlendShortMultiply");
-    case EffectBlendMode::Additive: return fxm_tr("OBSTitles.BlendShortAdditive");
-    case EffectBlendMode::Screen: return fxm_tr("OBSTitles.BlendShortScreen");
-    case EffectBlendMode::Overlay: return fxm_tr("OBSTitles.BlendShortOverlay");
-    case EffectBlendMode::Color: return fxm_tr("OBSTitles.BlendShortColor");
-    case EffectBlendMode::Normal:
-    default: return fxm_tr("OBSTitles.BlendShortNormal");
-    }
+    for (const BlendModeInfo &info : kBlendModes)
+        if (info.mode == mode)
+            return fxm_tr(info.short_key);
+    return fxm_tr("OBSTitles.BlendShortNormal");
 }
 
 static QString timeline_layer_switches_text(const Title &title, const Layer &layer)

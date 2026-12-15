@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include "cue-motion-window.h"
+#include <functional>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -491,6 +493,12 @@ void apply_live_text_cue_style_to_layer(Title &title, Layer &layer, int row);
  * GPU compositor can reuse a layer texture across matrix-only edits. */
 std::string layer_render_fingerprint(const Layer &layer);
 
+/* The moving part of [from, to] on the title clock, looking only at the layers
+ * that are not held during a cue persistence handover. */
+fxm::cue_motion::Window cue_persistence_motion_window(
+    const Title &title, const std::function<bool(const Layer &)> &held,
+    double from, double to);
+
 
 struct TitleImportDiagnostics {
     std::vector<std::string> missing_effects;
@@ -557,7 +565,8 @@ bool deserialize_layer_effect_stack_json(
 /* Object style: fill, stroke, material and geometry options and the effect
  * stack of a layer, in the project layer schema. Fill, stroke, material and
  * geometry values are captured as they look at local_time; the effect stack
- * keeps its animation. */
+ * keeps its animation. Applying to a 3D Object takes only the fill (its
+ * diffuse colour) and the material. */
 std::string serialize_layer_object_style_json(const Layer &layer,
                                               double local_time);
 bool apply_layer_object_style_json(const std::string &payload, Layer &layer,

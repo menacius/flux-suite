@@ -1182,6 +1182,25 @@ CanvasPreview::DragMode CanvasPreview::hit_test_selected(const QPointF &view_pt)
         }))
         return DragMode::None;
 
+    /* A 3D Object is scaled and rotated with the 3D gizmo only; the canvas
+     * just moves it. */
+    if (layers.size() > 1 &&
+        std::any_of(layers.begin(), layers.end(), [](const auto &layer) {
+            return layer && layer->type == LayerType::Object3D;
+        })) {
+        for (const auto &layer : layers) {
+            if (!layer || layer->locked)
+                continue;
+            const bool inside = layer->type == LayerType::Object3D
+                ? object3d_contains(*layer, view_pt)
+                : layer_local_rect(*layer).contains(
+                      canvas_to_layer(*layer, view_to_canvas(view_pt)));
+            if (inside)
+                return DragMode::Move;
+        }
+        return DragMode::None;
+    }
+
     if (layers.size() > 1) {
         QRectF r = selected_canvas_bounds();
         if (!r.isValid() || r.isEmpty()) return DragMode::None;

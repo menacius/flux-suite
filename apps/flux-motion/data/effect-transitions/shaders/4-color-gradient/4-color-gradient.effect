@@ -68,34 +68,7 @@ float point_weight(float2 uv, float2 center, float exponent)
     return 1.0 / pow(distanceSquared, exponent * 0.5);
 }
 
-float3 overlay_blend(float3 base, float3 source)
-{
-    float3 low = 2.0 * base * source;
-    float3 high = 1.0 - 2.0 * (1.0 - base) * (1.0 - source);
-    return lerp(low, high, step(float3(0.5, 0.5, 0.5), base));
-}
-
-float luminance(float3 value)
-{
-    return dot(value, float3(0.2126, 0.7152, 0.0722));
-}
-
-float3 blend_rgb(float3 base, float3 source, int mode)
-{
-    if (mode == 1)
-        return base * source;
-    if (mode == 2)
-        return min(base + source, float3(1.0, 1.0, 1.0));
-    if (mode == 3)
-        return 1.0 - (1.0 - base) * (1.0 - source);
-    if (mode == 4)
-        return overlay_blend(base, source);
-    if (mode == 5) {
-        float sourceLuma = max(luminance(source), 0.0001);
-        return clamp(source * (luminance(base) / sourceLuma), 0.0, 1.0);
-    }
-    return source;
-}
+//FXM_BLEND_MODES
 
 float4 PSFourColorGradient(VertDataOut v_in) : TARGET
 {
@@ -129,8 +102,7 @@ float4 PSFourColorGradient(VertDataOut v_in) : TARGET
     float matteShare = clamp(artworkAlpha / max(base.a, 0.0001), 0.0, 1.0);
     float mixAmount = effectMix * matteShare;
     float3 baseStraight = clamp(base.rgb / base.a, 0.0, 1.0);
-    float3 blended = blend_rgb(baseStraight, gradient.rgb, blendMode);
-    float3 outputStraight = lerp(baseStraight, blended, mixAmount);
+    float3 outputStraight = fxm_composite(baseStraight, gradient.rgb, mixAmount, blendMode, v_in.uv);
     float outputAlpha = base.a;
     float3 outputRgb = outputStraight * outputAlpha;
     return float4(clamp(outputRgb, 0.0, outputAlpha), outputAlpha);

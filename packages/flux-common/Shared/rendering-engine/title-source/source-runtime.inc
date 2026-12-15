@@ -1,4 +1,189 @@
 namespace {
+/* GPU timing of render passes (FXM_GPU_PROFILE=1). Uses libobs GPU timestamp
+ * queries, read back a few frames late so it never stalls the pipeline. */
+class GpuProfiler {
+public:
+    static bool enabled()
+    {
+        static const bool value = qEnvironmentVariableIsSet("FXM_GPU_PROFILE");
+        return value;
+    }
+    static GpuProfiler &instance()
+    {
+        static GpuProfiler profiler;
+        return profiler;
+    }
+    void frame_begin()
+    {
+        if (depth_++ > 0)
+            return;
+        Slot &slot = slots_[cursor_];
+        collect(slot);
+        if (!slot.range)
+            slot.range = gs_timer_range_create();
+        if (slot.range) {
+            gs_timer_range_begin(slot.range);
+            slot.open = true;
+        }
+    }
+    void frame_end()
+    {
+        if (--depth_ > 0)
+            return;
+        Slot &slot = slots_[cursor_];
+        if (slot.open && slot.range)
+            gs_timer_range_end(slot.range);
+        slot.open = false;
+        slot.pending = true;
+        cursor_ = (cursor_ + 1) % kSlots;
+    }
+    void begin(const char *label)
+    {
+        Slot &slot = slots_[cursor_];
+        if (!slot.open)
+            return;
+        gs_timer_t *timer = nullptr;
+        if (!pool_.empty()) {
+            timer = pool_.back();
+            pool_.pop_back();
+        } else {
+            timer = gs_timer_create();
+        }
+        if (!timer)
+            return;
+        gs_timer_begin(timer);
+        slot.entries.push_back({timer, label});
+        open_.push_back(timer);
+    }
+    void end()
+    {
+        if (open_.empty())
+            return;
+        gs_timer_end(open_.back());
+        open_.pop_back();
+    }
+
+private:
+    struct Entry {
+        gs_timer_t *timer;
+        const char *label;
+    };
+    struct Slot {
+        gs_timer_range_t *range = nullptr;
+        std::vector<Entry> entries;
+        bool open = false;
+        bool pending = false;
+    };
+    static constexpr int kSlots = 4;
+    void collect(Slot &slot)
+    {
+        if (!slot.pending)
+            return;
+        bool disjoint = false;
+        uint64_t frequency = 0;
+        if (!gs_timer_range_get_data(slot.range, &disjoint, &frequency))
+            return;
+        slot.pending = false;
+        if (!disjoint && frequency) {
+            std::map<std::string, double> frame_totals;
+            for (const Entry &entry : slot.entries) {
+                uint64_t ticks = 0;
+                if (gs_timer_get_data(entry.timer, &ticks)) {
+                    const double ms =
+                        static_cast<double>(ticks) * 1000.0 / frequency;
+                    totals_[entry.label] += ms;
+                    frame_totals[entry.label] += ms;
+                }
+            }
+            const auto total = frame_totals.find("draw-total");
+            if (total != frame_totals.end() && total->second > 12.0) {
+                QStringList parts;
+                for (const auto &item : frame_totals) {
+                    if (item.second > 0.8 && item.first.rfind("L:", 0) != 0)
+                        parts << QStringLiteral("%1=%2ms").arg(
+                            QString::fromUtf8(item.first.c_str()))
+                            .arg(item.second, 0, 'f', 1);
+                }
+                FXM_LOG_WARNING("Performance",
+                    QStringLiteral("GPUSPIKE ") + parts.join(QStringLiteral(" ")));
+            }
+            if (++frames_ >= 120) {
+                QStringList parts;
+                std::vector<std::pair<std::string, double>> sorted(
+                    totals_.begin(), totals_.end());
+                std::sort(sorted.begin(), sorted.end(),
+                          [](const auto &a, const auto &b) {
+                    return a.second > b.second;
+                });
+                if (sorted.size() > 40)
+                    sorted.resize(40);
+                for (const auto &item : sorted)
+                    parts << QStringLiteral("%1=%2ms").arg(
+                        QString::fromUtf8(item.first.c_str()))
+                        .arg(item.second / frames_, 0, 'f', 2);
+                FXM_LOG_WARNING("Performance",
+                    QStringLiteral("GPUPROF ") + parts.join(QStringLiteral(" ")));
+                totals_.clear();
+                frames_ = 0;
+            }
+        }
+        for (const Entry &entry : slot.entries)
+            pool_.push_back(entry.timer);
+        slot.entries.clear();
+    }
+    Slot slots_[kSlots];
+    int cursor_ = 0;
+    int depth_ = 0;
+    int frames_ = 0;
+    std::vector<gs_timer_t *> pool_;
+    std::vector<gs_timer_t *> open_;
+    std::map<std::string, double> totals_;
+};
+
+class GpuProfFrame {
+public:
+    GpuProfFrame() : active_(GpuProfiler::enabled())
+    {
+        if (active_)
+            GpuProfiler::instance().frame_begin();
+    }
+    ~GpuProfFrame()
+    {
+        if (active_)
+            GpuProfiler::instance().frame_end();
+    }
+private:
+    bool active_;
+};
+
+class GpuProfScope {
+public:
+    explicit GpuProfScope(const char *label)
+        : active_(GpuProfiler::enabled())
+    {
+        if (active_)
+            GpuProfiler::instance().begin(label);
+    }
+    explicit GpuProfScope(const std::string &label)
+        : active_(GpuProfiler::enabled())
+    {
+        if (active_) {
+            static std::set<std::string> interned;
+            GpuProfiler::instance().begin(interned.insert(label).first->c_str());
+        }
+    }
+    ~GpuProfScope()
+    {
+        if (active_)
+            GpuProfiler::instance().end();
+    }
+private:
+    bool active_;
+};
+}
+#define FXM_GPU_SCOPE_N(n, label) GpuProfScope fxm_gpu_scope_##n(label)
+
+namespace {
 constexpr double kPi = 3.141592653589793238462643383279502884;
 constexpr double kCubicCircle = 0.5522847498307933984;
 constexpr uint32_t kMaxSourceDimension = 16384;
@@ -370,6 +555,9 @@ struct TitleSourceData {
     uint64_t local_cue_model_revision = 0;
     bool        manual_uncue = false;
     double      manual_uncue_floor = -1.0; /* Terminal uncue may never rewind below its starting playhead. */
+    /* Where the moving part of a persistence handover ends; -1 = none. */
+    double      cue_outro_end = -1.0;
+    double      cue_intro_end = -1.0;
     bool        auto_advance = false;  /* future: playlist mode */
     bool        cue_first_row_when_active = false;
     bool        editor_audio_preview = false; /* private monitor-only source; never mutates program cue state */
@@ -441,6 +629,7 @@ struct TitleSourceData {
     std::unordered_map<std::string, SourceVideoFrameIdentity>
         legacy_scene_capture_identities;
     bool presented_frame_ready = false;
+    bool seen_backdrop_isolated = false;
     bool presented_frame_is_legacy = false;
     bool scene_mask_capture_ready = false;
     gs_texrender_t *source_frame_texrender = nullptr;
@@ -495,6 +684,10 @@ struct TitleSourceData {
         double anchor_y = 0.5;
     };
     std::vector<SceneMaskConfig> scene_masks;
+    /* Camera chosen in the source properties, dock or hotkeys (raw setting)
+     * and the validated id currently pushed to the GPU session. */
+    std::string camera_override_setting;
+    std::string applied_camera_override;
 
     struct ActiveSceneMaskScene {
         std::string name;
@@ -522,6 +715,8 @@ struct TitleSourceData {
     bool has_ticker_layer = false;
     bool has_independent_asset_layer = false;
     bool has_timeline_animation = false;
+    /* False when playing cannot change a single pixel of the artwork. */
+    bool has_time_variant_picture = true;
 };
 
 static std::shared_ptr<Title> editor_title_snapshot_for_source(
@@ -762,11 +957,13 @@ static std::shared_ptr<Title> source_program_playback_title(
     data->program_authored_instance = authored.get();
     const bool captured = data->program_state.update(
         authored, data->program_authored_identity, !data->waiting_for_cue);
-    if (captured && data->program_state.title->pending_cue_row >= 0 &&
-        data->program_state.title->current_cue_row >= 0) {
+    if (captured && data->program_state.title->current_cue_row >= 0 &&
+        (data->program_state.title->pending_cue_row >= 0 ||
+         data->program_state.captured_after_outro)) {
         /* Handoffs advance the source-local snapshot, while authored layers
-         * can still contain the first cued row. Materialize the current row
-         * before rendering its outro; apply the pending row only at handoff. */
+         * can still contain the first cued row. Materialize the current row:
+         * before an outro, or when the cue after an outro starts with the
+         * version captured just now. */
         apply_live_text_row(data->program_state.title,
                             data->program_state.title->current_cue_row);
     }
@@ -1422,6 +1619,8 @@ static bool layer_has_animation(const Layer &layer)
            layer.material_specular.is_animated() ||
            layer.material_metallic.is_animated() ||
            layer.material_roughness.is_animated() ||
+           layer.material_alpha.is_animated() ||
+           layer.material_ior.is_animated() ||
            layer.material_emissive_color_a.is_animated() ||
            layer.material_emissive_color_r.is_animated() ||
            layer.material_emissive_color_g.is_animated() ||
@@ -1518,6 +1717,8 @@ static bool layer_animation_keyframe_bounds(const Layer &layer, double &first_ti
     has_bounds |= include_property_bounds(layer, layer.material_specular, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_metallic, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_roughness, first_time, last_time);
+    has_bounds |= include_property_bounds(layer, layer.material_alpha, first_time, last_time);
+    has_bounds |= include_property_bounds(layer, layer.material_ior, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_emissive_color_a, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_emissive_color_r, first_time, last_time);
     has_bounds |= include_property_bounds(layer, layer.material_emissive_color_g, first_time, last_time);
@@ -2263,6 +2464,21 @@ static bool gpu_layer_uses_cue_persistence(const Title &title,
         exposed_index < (int)title.cue_persistent_text_columns.size() &&
         title.cue_persistent_text_columns[exposed_index];
     return exposed_index < 0 || persistent_text;
+}
+
+static fxm::cue_motion::Window gpu_cue_persistence_motion(const Title &title,
+                                                          double from, double to)
+{
+    auto window = cue_persistence_motion_window(
+        title,
+        [&title](const Layer &layer) {
+            return gpu_layer_uses_cue_persistence(title, layer);
+        },
+        from, to);
+    /* The camera follows the title clock even while layers are held. */
+    if (fxm::transform3d::title_camera_has_animation(title))
+        window.include_all();
+    return window;
 }
 
 static double gpu_layer_render_time(const Title &title, const Layer &layer,

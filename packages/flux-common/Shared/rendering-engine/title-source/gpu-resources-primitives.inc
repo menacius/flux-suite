@@ -977,6 +977,19 @@ static cairo_operator_t cairo_operator_for_layer_blend_mode(EffectBlendMode mode
     case EffectBlendMode::Screen: return CAIRO_OPERATOR_SCREEN;
     case EffectBlendMode::Overlay: return CAIRO_OPERATOR_OVERLAY;
     case EffectBlendMode::Color: return CAIRO_OPERATOR_HSL_COLOR;
+    case EffectBlendMode::Darken: return CAIRO_OPERATOR_DARKEN;
+    case EffectBlendMode::Lighten: return CAIRO_OPERATOR_LIGHTEN;
+    case EffectBlendMode::ColorDodge: return CAIRO_OPERATOR_COLOR_DODGE;
+    case EffectBlendMode::ColorBurn: return CAIRO_OPERATOR_COLOR_BURN;
+    case EffectBlendMode::HardLight: return CAIRO_OPERATOR_HARD_LIGHT;
+    case EffectBlendMode::SoftLight: return CAIRO_OPERATOR_SOFT_LIGHT;
+    case EffectBlendMode::Difference: return CAIRO_OPERATOR_DIFFERENCE;
+    case EffectBlendMode::Exclusion: return CAIRO_OPERATOR_EXCLUSION;
+    case EffectBlendMode::Hue: return CAIRO_OPERATOR_HSL_HUE;
+    case EffectBlendMode::Saturation: return CAIRO_OPERATOR_HSL_SATURATION;
+    case EffectBlendMode::Luminosity: return CAIRO_OPERATOR_HSL_LUMINOSITY;
+    case EffectBlendMode::StencilAlpha: return CAIRO_OPERATOR_DEST_IN;
+    case EffectBlendMode::SilhouetteAlpha: return CAIRO_OPERATOR_DEST_OUT;
     case EffectBlendMode::Normal:
     default: return CAIRO_OPERATOR_OVER;
     }
@@ -1090,6 +1103,35 @@ static bool is_transparent_sparse_cache_payload(const QImage &image)
     return argb.isNull() || qAlpha(argb.pixel(0, 0)) == 0;
 }
 
+/* Blocks an offline render while the session compiles first-use shaders. The
+ * caller must hold neither the graphics context nor the session mutex. Returns
+ * false when there was nothing to wait for or the deadline passed. */
+static bool wait_for_gpu_shader_compiles(
+    TitleGpuRenderSession *session,
+    std::chrono::steady_clock::time_point deadline)
+{
+    bool waited = false;
+    TitleGpuShaderCompileStatus status;
+    while (title_gpu_render_session_shader_compile_status(session, status) &&
+           (status.active || status.queued)) {
+        if (std::chrono::steady_clock::now() >= deadline)
+            return false;
+        waited = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return waited;
+}
+
+static QImage readback_after_shader_compiles(TitleGpuRenderSession *session)
+{
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::seconds(15);
+    QImage image = title_gpu_render_session_readback(session);
+    while (image.isNull() && wait_for_gpu_shader_compiles(session, deadline))
+        image = title_gpu_render_session_readback(session);
+    return image;
+}
+
 static QImage render_title_gpu_layer_range_readback(
     const Title &title, double t, std::size_t first_layer,
     std::size_t last_layer, uint64_t model_revision)
@@ -1099,7 +1141,7 @@ static QImage render_title_gpu_layer_range_readback(
     title_gpu_render_session_update_range(acquired.first, title, t,
                                           acquired.second, first_layer,
                                           last_layer);
-    QImage image = title_gpu_render_session_readback(acquired.first);
+    QImage image = readback_after_shader_compiles(acquired.first);
 
     /* A transiently incomplete GPU session used to be published as the sparse
      * 1x1 transparent marker. Once inserted into RAM/disk cache that marker was
@@ -1115,7 +1157,7 @@ static QImage render_title_gpu_layer_range_readback(
             title_gpu_render_session_update_range(verification, title, t,
                                                   verification_revision,
                                                   first_layer, last_layer);
-            QImage verified = title_gpu_render_session_readback(verification);
+            QImage verified = readback_after_shader_compiles(verification);
             title_gpu_render_session_destroy(verification);
             if (!verified.isNull())
                 image = std::move(verified);
@@ -1300,6 +1342,8 @@ static void *source_create(obs_data_t *settings, obs_source_t *source)
         data->editor_audio_preview = obs_data_get_bool(settings, "editor_audio_preview");
         data->editor_transport_controlled =
             obs_data_get_bool(settings, "editor_transport_controlled");
+        data->camera_override_setting =
+            obs_data_get_string(settings, PROP_CAMERA_OVERRIDE);
     }
     reload_source_project(data, true);
     if (settings)
@@ -1430,6 +1474,14 @@ static void source_update(void *priv, obs_data_t *settings)
     const bool transport_changed = data->editor_audio_preview !=
         obs_data_get_bool(settings, "editor_audio_preview") ||
         data->editor_transport_controlled != obs_data_get_bool(settings, "editor_transport_controlled");
+    /* Camera selection is a render-only change: the tick validates it and
+     * rebuilds the GPU graph without touching cue or transport state. */
+    const std::string next_camera_override =
+        obs_data_get_string(settings, PROP_CAMERA_OVERRIDE);
+    if (next_camera_override != data->camera_override_setting) {
+        data->camera_override_setting = next_camera_override;
+        data->dirty = true;
+    }
     if (!title_changed && !transport_changed) {
         data->cue_first_row_when_active = obs_data_get_bool(settings, PROP_CUE_FIRST_ROW_WHEN_ACTIVE);
         refresh_scene_mask_configs(data, settings);

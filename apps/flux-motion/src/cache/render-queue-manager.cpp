@@ -37,6 +37,7 @@ bool merge_render_job(RenderQueueManager::Job &queued,
         queued.cue_row = job.cue_row;
         queued.cue_state_key = job.cue_state_key;
         queued.title = job.title;
+        queued.revision = job.revision;
         queued.time = job.time;
         queued.cache_epoch = job.cache_epoch;
         queued.title_generation = job.title_generation;
@@ -45,6 +46,7 @@ bool merge_render_job(RenderQueueManager::Job &queued,
     if (job.realtime && !queued.realtime) {
         queued.realtime = true;
         queued.title = job.title;
+        queued.revision = job.revision;
         queued.time = job.time;
         queued.cache_epoch = job.cache_epoch;
         queued.title_generation = job.title_generation;

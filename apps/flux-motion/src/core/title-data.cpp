@@ -2,7 +2,9 @@
  * title-data.cpp
  */
 
+#include "cue-motion-keyframes.h"
 #include "title-data.h"
+#include "../effects/blend-modes.h"
 #include "title-variables-settings.h"
 #include "collection-store-transfer.h"
 #include "title-snapshot.h"
@@ -23,6 +25,10 @@
 #include "logger.h"
 #include "utf8-filesystem.h"
 
+#include <cstring>
+#include <memory>
+#include <QBuffer>
+#include <QImage>
 #include <QSaveFile>
 #include <QString>
 #include <QFileInfo>
@@ -356,6 +362,52 @@ static double json_double(const json &j, const char *key, double fallback)
 {
     const json *value = object_member(j, key);
     return value && value->is_number() ? finite_or(value->get<double>(), fallback) : fallback;
+}
+
+/* Baked ambient occlusion of a solid: an 8-bit grey PNG plus the signature of
+ * the mesh it belongs to. */
+static json baked_ao_to_json(const BakedAmbientOcclusion &baked)
+{
+    if (!baked.valid())
+        return json();
+    const QImage image(baked.texels.data(), baked.width, baked.height,
+                       baked.width, QImage::Format_Grayscale8);
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    if (!image.save(&buffer, "PNG"))
+        return json();
+    const QByteArray encoded = png.toBase64();
+    return json{{"width", baked.width},
+                {"height", baked.height},
+                {"radius", baked.radius},
+                {"signature", baked.signature},
+                {"png", std::string(encoded.constData(),
+                                    static_cast<size_t>(encoded.size()))}};
+}
+
+static std::shared_ptr<const BakedAmbientOcclusion> baked_ao_from_json(const json &j)
+{
+    if (!j.is_object() || !j.contains("png") || !j["png"].is_string() ||
+        !j.contains("signature") || !j["signature"].is_string())
+        return nullptr;
+    const std::string &text = j["png"].get_ref<const std::string &>();
+    QImage image;
+    if (!image.loadFromData(QByteArray::fromBase64(QByteArray(
+            text.data(), static_cast<qsizetype>(text.size()))), "PNG") ||
+        image.isNull() || image.width() > 8192 || image.height() > 8192)
+        return nullptr;
+    image = image.convertToFormat(QImage::Format_Grayscale8);
+    auto baked = std::make_shared<BakedAmbientOcclusion>();
+    baked->width = image.width();
+    baked->height = image.height();
+    baked->radius = json_double(j, "radius", 0.0);
+    baked->signature = j["signature"].get<std::string>();
+    baked->texels.resize(static_cast<size_t>(baked->width) * baked->height);
+    for (int y = 0; y < baked->height; ++y)
+        std::memcpy(baked->texels.data() + static_cast<size_t>(y) * baked->width,
+                    image.constScanLine(y), static_cast<size_t>(baked->width));
+    return baked->valid() ? baked : nullptr;
 }
 
 static uint32_t json_color(const json &j, const char *key, uint32_t fallback)
@@ -3942,6 +3994,7 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["mask_mode"] = (int)l.mask_mode;
     j["matte_visibility_mode"] = (int)l.matte_visibility_mode;
     j["blend_mode"] = (int)l.blend_mode;
+    j["blend_mode_schema"] = 2;
     j["use_as_scene_mask"] = l.use_as_scene_mask;
     j["effect_stack_respects_masks"] = l.effect_stack_respects_masks;
     if (!l.external_bindings.empty()) {
@@ -4124,6 +4177,7 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
                            {"effect_temporal_stability", effect.effect_temporal_stability},
                            {"effect_secondary_color", effect.effect_secondary_color},
                            {"blend_mode", (int)effect.blend_mode},
+                           {"blend_mode_schema", 2},
                            {"effect_fill_type", effect.effect_fill_type},
                            {"effect_join_style", effect.effect_join_style},
                            {"effect_on_front", effect.effect_on_front},
@@ -4317,6 +4371,8 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["material_specular"] = aprop_to_json(l.material_specular);
     j["material_metallic"] = aprop_to_json(l.material_metallic);
     j["material_roughness"] = aprop_to_json(l.material_roughness);
+    j["material_alpha"] = aprop_to_json(l.material_alpha);
+    j["material_ior"] = aprop_to_json(l.material_ior);
     j["material_emissive_color"] = l.material_emissive_color;
     j["material_emissive_color_a"] = aprop_to_json(l.material_emissive_color_a);
     j["material_emissive_color_r"] = aprop_to_json(l.material_emissive_color_r);
@@ -4324,6 +4380,7 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["material_emissive_color_b"] = aprop_to_json(l.material_emissive_color_b);
     j["material_emissive_intensity"] = aprop_to_json(l.material_emissive_intensity);
     j["material_self_shadow"] = l.material_self_shadow;
+    j["material_alpha_shadows"] = l.material_alpha_shadows;
     j["material_planar_reflector"] = l.material_planar_reflector;
     j["material_diffuse_map"] = l.material_diffuse_map;
     j["material_specular_map"] = l.material_specular_map;
@@ -4345,6 +4402,12 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["geometry_bevel_curvature"] = l.geometry_bevel_curvature;
     j["geometry_bevel_width_percent"] = l.geometry_bevel_width_percent;
     j["geometry_bevel_chisel"] = l.geometry_bevel_chisel;
+    j["geometry_bake_ambient_occlusion"] = l.geometry_bake_ambient_occlusion;
+    if (l.baked_ambient_occlusion) {
+        json baked = baked_ao_to_json(*l.baked_ambient_occlusion);
+        if (!baked.is_null())
+            j["baked_ambient_occlusion"] = std::move(baked);
+    }
     j["geometry_bevel_custom"] = l.geometry_bevel_custom;
     {
         json curve = json::array();
@@ -4356,6 +4419,15 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["geometry_bevel_sample_even"] = l.geometry_bevel_sample_even;
     j["material_shade_type"] = l.material_shade_type;
     j["geometry_facet_angle"] = l.geometry_facet_angle;
+    if (l.type == LayerType::Object3D) {
+        j["object3d_primitive"] = static_cast<int>(l.object3d_primitive);
+        j["object3d_segments"] = l.object3d_segments;
+        j["object3d_torus_thickness"] = l.object3d_torus_thickness;
+        j["object3d_axis"] = l.object3d_axis;
+        j["object3d_model_path"] = l.object3d_model_path;
+        if (!l.object3d_model_object.empty())
+            j["object3d_model_object"] = l.object3d_model_object;
+    }
     if (l.type == LayerType::Light) j["light"] = light_to_json(l.light);
 
     j["text_content"]  = l.text_content;
@@ -4363,6 +4435,8 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["rich_text"] = rich_doc_to_json(l.rich_text);
     j["text_animators"] = text_animator_stack_to_json(l.text_animators);
     j["clock_format"]  = l.clock_format;
+    if (!l.clock_locale.empty())
+        j["clock_locale"] = l.clock_locale;
     j["expose_text"]   = l.expose_text;
     j["exposed_hide_if_empty"] = l.exposed_hide_if_empty;
     j["exposed_single_value"] = l.exposed_single_value;
@@ -4670,6 +4744,75 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     return merged;
 }
 
+fxm::cue_motion::Window cue_persistence_motion_window(
+    const Title &title, const std::function<bool(const Layer &)> &held,
+    double from, double to)
+{
+    fxm::cue_motion::Window window(from, to);
+    /* Lights follow the title clock even while layers are held. */
+    if (std::any_of(title.lights.begin(), title.lights.end(),
+                    [](const TitleLight &light) {
+                        return title_light_has_authored_keyframes(light);
+                    }))
+        window.include_all();
+
+    for (const auto &layer : title.layers) {
+        if (!layer)
+            continue;
+        if (layer->type == LayerType::Light &&
+            title_light_has_authored_keyframes(layer->light))
+            window.include_all();
+        if (held(*layer) || !layer->visible || layer->live_cue_hidden_if_empty)
+            continue;
+
+        /* Their picture follows a clock that has no authored end. */
+        if (layer->type == LayerType::Video || layer->type == LayerType::Chart ||
+            layer->type == LayerType::Ticker || !layer->asset_owner_id.empty() ||
+            fxm::asset_runtime::layer_uses_independent_playback(*layer))
+            window.include_all();
+        for (const LayerEffect &effect : layer->effects) {
+            const bool procedural =
+                effect.type == LayerEffectType::Noise ||
+                effect.type == LayerEffectType::Grain ||
+                effect.type == LayerEffectType::FilmDistortion ||
+                effect.type == LayerEffectType::AnalogDistortion ||
+                effect.type == LayerEffectType::DigitalDistortion ||
+                effect.type == LayerEffectType::LensFlare;
+            if (effect.enabled &&
+                ((procedural && effect.effect_animated) ||
+                 (!effect.extension_keyframes_json.empty() &&
+                  effect.extension_keyframes_json != "{}")))
+                window.include_all();
+        }
+        for (const TextAnimator &animator : layer->text_animators.animators) {
+            for (const TextSelector &selector : animator.selectors) {
+                if (animator.enabled && selector.enabled &&
+                    (selector.type == TextSelectorType::Procedural ||
+                     selector.type == TextSelectorType::Wiggly))
+                    window.include_all();
+            }
+        }
+
+        window.include_step(layer->in_time);
+        window.include_step(layer->out_time);
+        for (const LayerTransition &transition : layer->transitions) {
+            if (!transition.enabled)
+                continue;
+            const double length = std::min(
+                std::max(0.0, transition.duration),
+                std::max(0.0, layer->out_time - layer->in_time));
+            if (transition.edge == LayerTransitionEdge::In)
+                window.include(layer->in_time, layer->in_time + length);
+            else
+                window.include(layer->out_time - length, layer->out_time);
+        }
+        fxm::cue_motion::include_keyframes(
+            window, layer_to_json(*layer, false, false, nullptr, nullptr, false),
+            layer->in_time, layer->in_time, layer->out_time);
+    }
+    return window;
+}
+
 std::string layer_render_fingerprint(const Layer &layer)
 {
     json j = layer_to_json(layer, false, false, nullptr, nullptr, false);
@@ -4677,7 +4820,7 @@ std::string layer_render_fingerprint(const Layer &layer)
         "id", "name", "visible", "locked", "properties_expanded",
         "group_collapsed", "custom_ui_color_enabled", "custom_ui_color",
         "parent_id", "transform_parent_id", "layout", "parent_bind_enabled", "parent_bind_matrix", "mask_source_id", "mask_mode",
-        "matte_visibility_mode", "blend_mode",
+        "matte_visibility_mode", "blend_mode", "blend_mode_schema",
         "use_as_scene_mask", "effect_stack_respects_masks",
         "in_time", "out_time", "position", "scale", "scale_lock",
         "rotation", "opacity",
@@ -4804,6 +4947,20 @@ static void migrate_and_validate_extension_state(
     }
 }
 
+/* Projects saved before effect modes were honoured stored a mode the renderer
+ * ignored. Keep what they actually looked like. */
+static void migrate_unapplied_effect_blend_mode(LayerEffect &effect)
+{
+    if (effect.type == LayerEffectType::LensFlare)
+        effect.blend_mode = EffectBlendMode::Additive;
+    else if (effect.type == LayerEffectType::ColorOverlay) {
+        if (effect.blend_mode == EffectBlendMode::Color)
+            effect.blend_mode = EffectBlendMode::Normal;
+    } else if (effect.type != LayerEffectType::FourColorGradient &&
+               effect_blend_support(effect.type) != EffectBlendSupport::None)
+        effect.blend_mode = EffectBlendMode::Normal;
+}
+
 static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedded_assets = false,
                                                std::string *error = nullptr,
                                                TitleImportDiagnostics *diagnostics = nullptr)
@@ -4824,7 +4981,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     }
     l->id       = bounded_string(j, "id", "", kMaxNameLength);
     l->name     = bounded_string(j, "name", "Layer", kMaxNameLength);
-    l->type     = (LayerType)std::clamp(json_int(j, "type", 0), 0, (int)LayerType::Chart);
+    l->type     = (LayerType)std::clamp(json_int(j, "type", 0), 0, (int)LayerType::Object3D);
     l->visible  = json_bool(j, "visible", true);
     l->locked   = json_bool(j, "locked", false);
     l->properties_expanded = json_bool(j, "properties_expanded", false);
@@ -5038,7 +5195,10 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
             : MatteVisibilityMode::HiddenInactive;
     }
     if (l->mask_source_id.empty()) l->mask_mode = MaskMode::None;
-    l->blend_mode = (EffectBlendMode)std::clamp(json_int(j, "blend_mode", (int)EffectBlendMode::Normal), 0, (int)EffectBlendMode::Color);
+    l->blend_mode = (EffectBlendMode)std::clamp(json_int(j, "blend_mode", (int)EffectBlendMode::Normal), 0, (int)EffectBlendMode::AlphaAdd);
+    /* Before schema 2 the mode labelled Color rendered as Hue. */
+    if (!j.contains("blend_mode_schema") && l->blend_mode == EffectBlendMode::Color)
+        l->blend_mode = EffectBlendMode::Hue;
     l->use_as_scene_mask = json_bool(j, "use_as_scene_mask", false) &&
                            layer_type_can_be_scene_mask(l->type);
     l->effect_stack_respects_masks = json_bool(j, "effect_stack_respects_masks", false);
@@ -5217,6 +5377,11 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
             std::string loaded_extension_id = bounded_string(effect_json, "extension_id", "", 256);
             if (loaded_extension_id.empty())
                 loaded_extension_id = bounded_string(effect_json, "effect_id", "", 256);
+            /* The schema migration labels files that predate extension ids
+             * with a placeholder name. That is not a missing plugin: the
+             * numeric type still identifies the built-in effect. */
+            if (loaded_extension_id.rfind("builtin-type-", 0) == 0)
+                loaded_extension_id.clear();
             LayerEffectType resolved_type = LayerEffectType::BackgroundColor;
             const bool extension_is_builtin = FxmEffectExtensionCatalog::builtInTypeForId(
                 QString::fromStdString(loaded_extension_id), &resolved_type);
@@ -5267,7 +5432,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
                 effect.blend_mode = EffectBlendMode::Multiply;
                 break;
             case LayerEffectType::ColorOverlay:
-                effect.blend_mode = EffectBlendMode::Color;
+                effect.blend_mode = EffectBlendMode::Normal;
                 break;
             case LayerEffectType::Glow:
             case LayerEffectType::InnerGlow:
@@ -5357,7 +5522,8 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
             effect.effect_speed = (float)std::clamp(finite_or(json_double(effect_json, "effect_speed", 1.0), 1.0), -100.0, 100.0);
             effect.effect_center_x = (float)std::clamp(finite_or(json_double(effect_json, "effect_center_x", 0.5), 0.5), -10.0, 10.0);
             effect.effect_center_y = (float)std::clamp(finite_or(json_double(effect_json, "effect_center_y", 0.5), 0.5), -10.0, 10.0);
-            effect.effect_complexity = (float)std::clamp(finite_or(json_double(effect_json, "effect_complexity", 4.0), 4.0), 1.0, 12.0);
+            effect.effect_complexity = (float)std::clamp(finite_or(json_double(effect_json, "effect_complexity", 4.0), 4.0), 1.0,
+                effect.type == LayerEffectType::Posterize ? 64.0 : 12.0);
             effect.effect_evolution = (float)finite_or(json_double(effect_json, "effect_evolution", 0.0), 0.0);
             /* Current Noise uses pixel-space offsets, anisotropic scale and up
              * to eight octaves. Older schemas are reset to current defaults
@@ -5385,7 +5551,9 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
             effect.effect_temporal_stability = json_bool(effect_json, "effect_temporal_stability", true);
             effect.effect_secondary_color = json_color(effect_json, "effect_secondary_color", 0xFF4EA3FFu);
             if (effect_json.contains("blend_mode"))
-                effect.blend_mode = (EffectBlendMode)std::clamp(json_int(effect_json, "blend_mode", (int)effect.blend_mode), 0, (int)EffectBlendMode::Color);
+                effect.blend_mode = (EffectBlendMode)std::clamp(json_int(effect_json, "blend_mode", (int)effect.blend_mode), 0, (int)EffectBlendMode::AlphaAdd);
+            if (!effect_json.contains("blend_mode_schema"))
+                migrate_unapplied_effect_blend_mode(effect);
             effect.effect_owned_style_loaded = effect_json.contains("effect_fill_type") ||
                                                effect_json.contains("enabled_prop") ||
                                                effect_json.contains("color_a");
@@ -5731,6 +5899,8 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     read_material_property("material_specular", l->material_specular, 0.0, 1.0);
     read_material_property("material_metallic", l->material_metallic, 0.0, 1.0);
     read_material_property("material_roughness", l->material_roughness, 0.02, 1.0);
+    read_material_property("material_alpha", l->material_alpha, 0.0, 1.0);
+    read_material_property("material_ior", l->material_ior, 1.0, 4.0);
     /* Older titles had a Shininess exponent that capped the highlight of the
      * roughness. An authored one becomes the roughness with that highlight. */
     if (j.contains("material_shininess") && !l->material_roughness.is_animated()) {
@@ -5764,6 +5934,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     read_material_property("material_emissive_intensity",
                            l->material_emissive_intensity, 0.0, 16.0);
     l->material_self_shadow = json_bool(j, "material_self_shadow", true);
+    l->material_alpha_shadows = json_bool(j, "material_alpha_shadows", false);
     l->material_planar_reflector =
         json_bool(j, "material_planar_reflector", false);
     l->material_diffuse_map = bounded_string(
@@ -5800,6 +5971,10 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
         finite_or(json_double(j, "geometry_bevel_width_percent", 100.0), 100.0),
         10.0, 400.0);
     l->geometry_bevel_chisel = json_bool(j, "geometry_bevel_chisel", false);
+    l->geometry_bake_ambient_occlusion =
+        json_bool(j, "geometry_bake_ambient_occlusion", false);
+    l->baked_ambient_occlusion = j.contains("baked_ambient_occlusion")
+        ? baked_ao_from_json(j["baked_ambient_occlusion"]) : nullptr;
     l->geometry_bevel_custom = json_bool(j, "geometry_bevel_custom", false);
     l->geometry_bevel_curve.clear();
     if (j.contains("geometry_bevel_curve") && j["geometry_bevel_curve"].is_array()) {
@@ -5828,6 +6003,24 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
     l->geometry_facet_angle = std::clamp(
         finite_or(json_double(j, "geometry_facet_angle", 30.0), 30.0),
         5.0, 90.0);
+    if (l->type == LayerType::Object3D) {
+        l->object3d_primitive = static_cast<Object3DPrimitive>(std::clamp(
+            json_int(j, "object3d_primitive", 0), 0, kObject3DPrimitiveCount - 1));
+        l->object3d_segments = std::clamp(json_int(j, "object3d_segments", 32), 3, 256);
+        l->object3d_torus_thickness = std::clamp(
+            finite_or(json_double(j, "object3d_torus_thickness", 35.0), 35.0),
+            5.0, 95.0);
+        l->object3d_axis = std::clamp(json_int(j, "object3d_axis", 1), 0, 2);
+        l->object3d_model_path = bounded_string(
+            j, "object3d_model_path", "", kMaxPathLength);
+        l->object3d_model_object = bounded_string(
+            j, "object3d_model_object", "", kMaxTextLength);
+        /* A 3D Object is a centred solid that exists only in 3D. */
+        l->dimension_mode = LayerDimensionMode::ThreeD;
+        l->geometry_extrusion_enabled = true;
+        l->geometry_extrusion_direction = 1;
+        l->geometry_bevel_enabled = false;
+    }
     /* Development Version 330 keeps legacy geometry values for the future
      * retained-mesh migration, but loading them must not mutate the layer into
      * 3D or re-enter the retired alpha-slice hardware-depth path. */
@@ -5849,6 +6042,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
 
     l->text_content  = bounded_string(j, "text_content", "Title", kMaxTextLength);
     l->clock_format  = bounded_string(j, "clock_format", "H:i:s", kMaxNameLength);
+    l->clock_locale  = bounded_string(j, "clock_locale", "", kMaxNameLength);
     l->expose_text   = json_bool(j, "expose_text", false);
     l->exposed_hide_if_empty = json_bool(j, "exposed_hide_if_empty", false);
     l->exposed_single_value = json_bool(j, "exposed_single_value", false);
@@ -6429,7 +6623,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
             effect.blend_mode = EffectBlendMode::Multiply;
             seed_effect_from_layer(effect);
         } else if (type == LayerEffectType::ColorOverlay)
-            effect.blend_mode = EffectBlendMode::Color;
+            effect.blend_mode = EffectBlendMode::Normal;
         else if (type == LayerEffectType::Glow || type == LayerEffectType::InnerGlow)
             effect.blend_mode = EffectBlendMode::Additive;
         else
@@ -6587,8 +6781,9 @@ bool deserialize_layer_effect_stack_json(
     return true;
 }
 
-/* The Layer members that make up an object style. */
-static void copy_object_style_fields(Layer &to, const Layer &from)
+/* The surface of a layer, as the Material Options show it: the diffuse fill,
+ * the material and its shading. A 3D Object takes only this part of a style. */
+static void copy_object_surface_fields(Layer &to, const Layer &from)
 {
     to.fill_color = from.fill_color;
     to.fill_type = from.fill_type;
@@ -6612,6 +6807,39 @@ static void copy_object_style_fields(Layer &to, const Layer &from)
     to.fill_color_r = from.fill_color_r;
     to.fill_color_g = from.fill_color_g;
     to.fill_color_b = from.fill_color_b;
+    to.material_accepts_lights = from.material_accepts_lights;
+    to.material_casts_shadows = from.material_casts_shadows;
+    to.material_accepts_shadows = from.material_accepts_shadows;
+    to.material_specular = from.material_specular;
+    to.material_metallic = from.material_metallic;
+    to.material_roughness = from.material_roughness;
+    to.material_alpha = from.material_alpha;
+    to.material_ior = from.material_ior;
+    to.material_emissive_color = from.material_emissive_color;
+    to.material_emissive_color_a = from.material_emissive_color_a;
+    to.material_emissive_color_r = from.material_emissive_color_r;
+    to.material_emissive_color_g = from.material_emissive_color_g;
+    to.material_emissive_color_b = from.material_emissive_color_b;
+    to.material_emissive_intensity = from.material_emissive_intensity;
+    to.material_self_shadow = from.material_self_shadow;
+    to.material_alpha_shadows = from.material_alpha_shadows;
+    to.material_planar_reflector = from.material_planar_reflector;
+    to.material_diffuse_map = from.material_diffuse_map;
+    to.material_specular_map = from.material_specular_map;
+    to.material_metallic_map = from.material_metallic_map;
+    to.material_roughness_map = from.material_roughness_map;
+    to.material_normal_map = from.material_normal_map;
+    to.material_emissive_map = from.material_emissive_map;
+    to.material_emissive_strength_map = from.material_emissive_strength_map;
+    to.material_normal_strength = from.material_normal_strength;
+    to.material_shade_type = from.material_shade_type;
+    to.geometry_facet_angle = from.geometry_facet_angle;
+}
+
+/* The Layer members that make up an object style. */
+static void copy_object_style_fields(Layer &to, const Layer &from)
+{
+    copy_object_surface_fields(to, from);
     to.outline_enabled = from.outline_enabled;
     to.stroke_fill_type = from.stroke_fill_type;
     to.stroke_color = from.stroke_color;
@@ -6644,29 +6872,6 @@ static void copy_object_style_fields(Layer &to, const Layer &from)
     to.stroke_color_r = from.stroke_color_r;
     to.stroke_color_g = from.stroke_color_g;
     to.stroke_color_b = from.stroke_color_b;
-    to.material_accepts_lights = from.material_accepts_lights;
-    to.material_casts_shadows = from.material_casts_shadows;
-    to.material_accepts_shadows = from.material_accepts_shadows;
-    to.material_specular = from.material_specular;
-    to.material_metallic = from.material_metallic;
-    to.material_roughness = from.material_roughness;
-    to.material_emissive_color = from.material_emissive_color;
-    to.material_emissive_color_a = from.material_emissive_color_a;
-    to.material_emissive_color_r = from.material_emissive_color_r;
-    to.material_emissive_color_g = from.material_emissive_color_g;
-    to.material_emissive_color_b = from.material_emissive_color_b;
-    to.material_emissive_intensity = from.material_emissive_intensity;
-    to.material_self_shadow = from.material_self_shadow;
-    to.material_planar_reflector = from.material_planar_reflector;
-    to.material_diffuse_map = from.material_diffuse_map;
-    to.material_specular_map = from.material_specular_map;
-    to.material_metallic_map = from.material_metallic_map;
-    to.material_roughness_map = from.material_roughness_map;
-    to.material_normal_map = from.material_normal_map;
-    to.material_emissive_map = from.material_emissive_map;
-    to.material_emissive_strength_map = from.material_emissive_strength_map;
-    to.material_normal_strength = from.material_normal_strength;
-    to.material_shade_type = from.material_shade_type;
     to.geometry_extrusion_enabled = from.geometry_extrusion_enabled;
     to.geometry_extrusion_depth = from.geometry_extrusion_depth;
     to.geometry_extrusion_direction = from.geometry_extrusion_direction;
@@ -6683,7 +6888,6 @@ static void copy_object_style_fields(Layer &to, const Layer &from)
     to.geometry_bevel_curve = from.geometry_bevel_curve;
     to.geometry_bevel_sample_straight = from.geometry_bevel_sample_straight;
     to.geometry_bevel_sample_even = from.geometry_bevel_sample_even;
-    to.geometry_facet_angle = from.geometry_facet_angle;
     to.effects = from.effects;
     to.effect_stack_respects_masks = from.effect_stack_respects_masks;
 }
@@ -6777,6 +6981,7 @@ std::string serialize_layer_object_style_json(const Layer &layer, double local_t
     for (AnimatedProperty *property : {
              &carrier.material_specular, &carrier.material_metallic,
              &carrier.material_roughness,
+             &carrier.material_alpha, &carrier.material_ior,
              &carrier.material_emissive_intensity,
              &carrier.geometry_extrusion_depth, &carrier.geometry_bevel_depth})
         freeze_property(*property, local_time);
@@ -6816,6 +7021,12 @@ bool apply_layer_object_style_json(const std::string &payload, Layer &layer,
     if (!style) {
         if (error && error->empty()) *error = "Could not read the object style.";
         return false;
+    }
+
+    /* A 3D Object keeps its size (the extrusion depth), stroke and effects. */
+    if (layer.type == LayerType::Object3D) {
+        copy_object_surface_fields(layer, *style);
+        return true;
     }
 
     const bool rich_text = layer_type_has_rich_text(layer.type);
@@ -8780,6 +8991,7 @@ static bool packed_resource_path_key(const std::string &key)
            key == "material_roughness_map" || key == "material_normal_map" ||
            key == "material_emissive_map" ||
            key == "material_emissive_strength_map" ||
+           key == "object3d_model_path" ||
            key == "packed_font_files";
 }
 
@@ -9020,6 +9232,11 @@ bool TitleDataStore::export_packed_title(
             layer->video_proxy_complete = false;
             layer->video_proxy_generating = false;
         }
+        if (options.pack_media && layer->type == LayerType::Object3D &&
+            layer->object3d_primitive == Object3DPrimitive::Custom &&
+            !pack_path(layer->object3d_model_path, QStringLiteral("model"),
+                       QStringLiteral("models"), media_index))
+            return false;
         if (options.pack_media && layer->type == LayerType::Audio &&
             !pack_path(layer->audio_source, QStringLiteral("media"),
                        QStringLiteral("media"), media_index))

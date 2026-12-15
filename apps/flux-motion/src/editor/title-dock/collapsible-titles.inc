@@ -206,7 +206,9 @@ void TitleDock::update_titles_compact_rail()
         cache_waiting_cue_row_ >= 0;
     const TitleCueVisualState cue_state = title_cue_visual_state(*title, waiting_for_prerender);
     const QColor cue_color = title_cue_visual_color(cue_state);
-    titles_compact_cue_state_->setIcon(obs_icon("cue.svg", cue_color));
+    titles_compact_cue_state_->setIcon(obs_icon(
+        cue_state == TitleCueVisualState::PendingChanges ? "cue-reload.svg" : "cue.svg",
+        cue_color));
     QPalette cue_palette = titles_compact_cue_state_->parentWidget()->palette();
     if (cue_state == TitleCueVisualState::PendingChanges) {
         cue_palette.setColor(QPalette::ButtonText, cue_color);

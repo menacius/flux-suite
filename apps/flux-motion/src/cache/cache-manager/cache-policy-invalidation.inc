@@ -74,6 +74,8 @@
         if (!layer) continue;
         sample_time = cache_layer_sample_time(title, *layer, time);
         add(layer->visible && sample_time >= layer->in_time && sample_time <= layer->out_time);
+        const double layer_time = sample_time;
+        sample_time = std::max(0.0, layer_time - layer->in_time);
         add_vec(layer->position, 0.25);
         if (layer->position_3d_path_enabled)
             add_vec3(layer->position_3d, 0.25);
@@ -96,6 +98,8 @@
         add(quant(layer->geometry_bevel_curvature, 0.01));
         add(quant(layer->geometry_bevel_width_percent, 0.01));
         add(layer->geometry_bevel_chisel); add(layer->material_shade_type);
+        add(layer->geometry_bake_ambient_occlusion);
+        add(QString::fromStdString(layer->baked_ambient_occlusion ? layer->baked_ambient_occlusion->signature : std::string()));
         add(layer->geometry_bevel_enabled);
         add(layer->geometry_bevel_custom);
         add(layer->geometry_bevel_sample_straight);
@@ -106,6 +110,7 @@
         add(layer->geometry_extrusion_direction);
         add(quant(layer->geometry_facet_angle, 0.01));
         add(layer->material_self_shadow);
+        add(layer->material_alpha_shadows);
         add(layer->material_planar_reflector);
         for (const std::string *map : {&layer->material_diffuse_map,
                  &layer->material_specular_map,
@@ -121,6 +126,8 @@
         add_anim(layer->material_specular, 0.001);
         add_anim(layer->material_metallic, 0.001);
         add_anim(layer->material_roughness, 0.001);
+        add_anim(layer->material_alpha, 0.001);
+        add_anim(layer->material_ior, 0.001);
         add_anim(layer->material_emissive_color_a, 1.0 / 255.0);
         add_anim(layer->material_emissive_color_r, 1.0 / 255.0);
         add_anim(layer->material_emissive_color_g, 1.0 / 255.0);
@@ -184,17 +191,18 @@
         for (const auto &transition : layer->transitions) {
             if (!transition.enabled)
                 continue;
-            add(quant(layer_transition_progress(transition, layer->in_time, layer->out_time, sample_time), 0.002));
+            add(quant(layer_transition_progress(transition, layer->in_time, layer->out_time, layer_time), 0.002));
         }
     }
     return QString::fromLatin1(hash.result().toHex());
 }
 
 QString CacheManager::temporalStateKey(const CacheFrameKey &key,
+                                       const QString &revision,
                                        const QString &visual_state_hash) const
 {
     return QStringLiteral("%1|%2|%3x%4|%5")
-        .arg(key.title_id, key.content_hash)
+        .arg(key.title_id, revision)
         .arg(key.width).arg(key.height)
         .arg(visual_state_hash);
 }
@@ -204,7 +212,9 @@ CacheFrameKey CacheManager::keyForFrame(const Title &title, int frame) const
     const int clamped_frame = titleHasTimelineChanges(title)
         ? std::clamp(frame, 0, cache_last_frame_for_title(title, effectiveFrameRate()))
         : 0;
-    return {QString::fromStdString(title.id), contentHash(title), clamped_frame, title.width, title.height};
+    return {QString::fromStdString(title.id),
+            frameContentHash(title, contentHash(title), clamped_frame),
+            clamped_frame, title.width, title.height};
 }
 
 CacheFrameKey CacheManager::keyForTime(const Title &title, double time) const
@@ -216,8 +226,10 @@ CacheFrameKey CacheManager::keyForTime(const Title &title, double time,
                                         const QString &known_content_hash) const
 {
     const int clamped_frame = frameIndexForTitleTime(title, time);
+    const QString revision = known_content_hash.isEmpty()
+        ? contentHash(title) : known_content_hash;
     return {QString::fromStdString(title.id),
-            known_content_hash.isEmpty() ? contentHash(title) : known_content_hash,
+            frameContentHash(title, revision, clamped_frame),
             clamped_frame, title.width, title.height};
 }
 
@@ -236,11 +248,12 @@ QVector<CacheFrameKey> CacheManager::frameKeysForTitle(const Title &title) const
     const bool animated = titleHasTimelineChanges(title);
     const int last_frame = animated ? cache_last_frame_for_title(title, effectiveFrameRate()) : 0;
     const QString title_id = QString::fromStdString(title.id);
-    const QString content_hash = contentHash(title);
+    const QString revision = contentHash(title);
     QVector<CacheFrameKey> keys;
     keys.reserve(last_frame + 1);
     for (int frame = 0; frame <= last_frame; ++frame)
-        keys.push_back({title_id, content_hash, frame, title.width, title.height});
+        keys.push_back({title_id, frameContentHash(title, revision, frame),
+                        frame, title.width, title.height});
     return keys;
 }
 
@@ -280,6 +293,8 @@ bool CacheManager::titleHasTimelineChanges(const Title &title) const
             animated(layer->material_specular) ||
             animated(layer->material_metallic) ||
             animated(layer->material_roughness) ||
+            animated(layer->material_alpha) ||
+            animated(layer->material_ior) ||
             animated(layer->material_emissive_color_a) ||
             animated(layer->material_emissive_color_r) ||
             animated(layer->material_emissive_color_g) ||
@@ -462,8 +477,9 @@ bool CacheManager::titleFullyReadyForPlayback(
     const QString title_id = QString::fromStdString(title->id);
     const QString content_hash = contentHash(*title);
     for (int frame = 0; frame <= last_frame; ++frame) {
-        const CacheFrameKey key{title_id, content_hash, frame,
-                                title->width, title->height};
+        const CacheFrameKey key{title_id,
+                                frameContentHash(*title, content_hash, frame),
+                                frame, title->width, title->height};
         const FrameCacheState state = state_tracker_.state(key);
         if (state == FrameCacheState::Stale ||
             state == FrameCacheState::Disabled)
@@ -488,11 +504,14 @@ void CacheManager::queueRealtimeJob(const std::shared_ptr<Title> &title, double 
     if (!title || !cache_enabled_.load() || interactive_bypass_.load() ||
         titleCacheability(title) == TitleCacheability::NonCacheable)
         return;
-    const CacheFrameKey key = keyForTime(*title, time, known_content_hash);
+    const QString revision = known_content_hash.isEmpty()
+        ? contentHash(*title) : known_content_hash;
+    const CacheFrameKey key = keyForTime(*title, time, revision);
     const bool force_render = state_tracker_.state(key) == FrameCacheState::Stale;
     RenderQueueManager::Job job;
     job.key = key;
-    job.title = snapshotForJob(title, key);
+    job.revision = revision;
+    job.title = snapshotForJob(title, revision, key);
     job.time = timeForFrame(key.frame);
     job.priority = live_cue ? static_cast<int>(RenderQueueManager::PriorityBand::LiveCue) * 100000
                             : static_cast<int>(RenderQueueManager::PriorityBand::Visible) * 100000;
@@ -594,7 +613,10 @@ void CacheManager::restoreDiskStates(const std::shared_ptr<Title> &title)
     const QString current_hash = contentHash(*title);
     const auto keys = disk_cache_.keysForTitle(title_id);
     for (const CacheFrameKey &key : keys) {
-        if (key.content_hash == current_hash && key.width == title->width && key.height == title->height)
+        if (key.width == title->width && key.height == title->height &&
+            key.frame >= 0 &&
+            key.frame <= cache_last_frame_for_title(*title, effectiveFrameRate()) &&
+            key.content_hash == frameContentHash(*title, current_hash, key.frame))
             state_tracker_.setState(key, FrameCacheState::CachedDisk);
     }
 
@@ -664,7 +686,9 @@ void CacheManager::queueFrameWithHash(const std::shared_ptr<Title> &title, doubl
         return;
     if (time < 0.0 || time > std::max(0.0, title->duration))
         return;
-    const CacheFrameKey key = keyForTime(*title, time, known_content_hash);
+    const QString revision = known_content_hash.isEmpty()
+        ? contentHash(*title) : known_content_hash;
+    const CacheFrameKey key = keyForTime(*title, time, revision);
     const FrameCacheState existing_state = state_tracker_.state(key);
     if (existing_state != FrameCacheState::Stale &&
         (cache_ram_frame_contains(ram_cache_, key) ||
@@ -675,7 +699,8 @@ void CacheManager::queueFrameWithHash(const std::shared_ptr<Title> &title, doubl
     const int band_offset = (int)band * 100000;
     RenderQueueManager::Job job;
     job.key = key;
-    job.title = snapshotForJob(title, key);
+    job.revision = revision;
+    job.title = snapshotForJob(title, revision, key);
     job.time = timeForFrame(key.frame);
     job.priority = band_offset + std::abs(key.frame);
     job.force_render = existing_state == FrameCacheState::Stale;
@@ -713,19 +738,30 @@ void CacheManager::queueRange(const std::shared_ptr<Title> &title, double start,
     queued_keys.reserve(last - first + 1);
     std::shared_ptr<Title> snapshot;
     for (int frame = first; frame <= last; ++frame) {
-        const CacheFrameKey key{title_id, content_hash, frame, title->width, title->height};
+        const CacheFrameKey key{title_id,
+                                frameContentHash(*title, content_hash, frame),
+                                frame, title->width, title->height};
         const FrameCacheState state = state_tracker_.state(key);
-        if (state != FrameCacheState::Stale &&
-            (cache_ram_frame_contains(ram_cache_, key) || disk_cache_.contains(key)))
-            continue;
+        if (state != FrameCacheState::Stale) {
+            const bool resident = cache_ram_frame_contains(ram_cache_, key);
+            if (resident || disk_cache_.contains(key)) {
+                /* A frame carried over from before an edit needs no work, only
+                 * its place back in the timeline's cache bar. */
+                if (state == FrameCacheState::NotCached)
+                    state_tracker_.setState(key, resident ? FrameCacheState::CachedRam
+                                                          : FrameCacheState::CachedDisk);
+                continue;
+            }
+        }
         if (state == FrameCacheState::Rendering || queue_.contains(key))
             continue;
         if (!snapshot)
-            snapshot = snapshotForJob(title, key);
+            snapshot = snapshotForJob(title, content_hash, key);
         if (!snapshot)
             break;
         RenderQueueManager::Job job;
         job.key = key;
+        job.revision = content_hash;
         job.title = snapshot;
         job.time = timeForFrame(frame);
         job.priority = band_offset + std::abs(frame);
@@ -950,6 +986,14 @@ void CacheManager::setInteractiveBypass(bool bypass)
     wakeWorker();
 }
 
+void CacheManager::setCanvasManipulationActive(bool active)
+{
+    if (canvas_manipulation_.exchange(active) == active)
+        return;
+    FXM_LOG_DEBUG("Cache", QStringLiteral("Canvas manipulation active=%1").arg(active));
+    wakeWorker();
+}
+
 void CacheManager::setEditorPrerenderFocus(const QString &title_id, bool active)
 {
     {
@@ -1091,11 +1135,18 @@ QHash<int, bool> CacheManager::displayStaticFramesForRange(
      * neighbouring visual states up to three times for every visible frame.
      * Build one contiguous hash window per paint so the cost is O(N), not
      * O(N * full-title-hash), and keep the cache strip entirely read-only. */
-    QHash<int, QString> visual_hashes;
-    visual_hashes.reserve(hash_last - hash_first + 1);
+    const QString strip_key = QStringLiteral("%1|%2|%3")
+        .arg(QString::fromStdString(title->id), content_hash)
+        .arg(fps, 0, 'f', 3);
+    if (static_strip_key_ != strip_key) {
+        static_strip_key_ = strip_key;
+        static_strip_hashes_.clear();
+    }
+    QHash<int, QString> &visual_hashes = static_strip_hashes_;
     for (int frame = hash_first; frame <= hash_last; ++frame) {
-        visual_hashes.insert(frame, adaptiveVisualStateHash(
-            *title, static_cast<double>(frame) / fps, content_hash));
+        if (!visual_hashes.contains(frame))
+            visual_hashes.insert(frame, adaptiveVisualStateHash(
+                *title, static_cast<double>(frame) / fps, content_hash));
     }
     for (int frame = first_frame; frame <= last_frame; ++frame) {
         const int f = std::clamp(frame, 0, final_frame);

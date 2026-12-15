@@ -36,6 +36,35 @@ constexpr int kMaxCatalogPresetFiles = 4096;
 constexpr qint64 kMaxCatalogSourceBytes = 64 * 1024 * 1024;
 enum class PresetKind { None = 0, Effect = 1, Transition = 2, AudioEffect = 3 };
 
+/* Folder icon by category name; unknown (user) folders keep the plain one. */
+const char *category_icon_name(const QString &segment)
+{
+    QString name = segment.trimmed().toLower();
+    name.replace(QStringLiteral("&"), QStringLiteral("and"));
+    static const QHash<QString, const char *> icons = {
+        {QStringLiteral("transitions"), "folder-transitions.svg"},
+        {QStringLiteral("effects"), "folder-effects.svg"},
+        {QStringLiteral("chart"), "folder-chart.svg"},
+        {QStringLiteral("general"), "folder-general.svg"},
+        {QStringLiteral("text"), "folder-text.svg"},
+        {QStringLiteral("blur"), "folder-blur.svg"},
+        {QStringLiteral("blur and sharpen"), "folder-blur.svg"},
+        {QStringLiteral("color correction"), "folder-color.svg"},
+        {QStringLiteral("distortion"), "folder-distortion.svg"},
+        {QStringLiteral("generate"), "folder-generate.svg"},
+        {QStringLiteral("keying and matte"), "folder-keying.svg"},
+        {QStringLiteral("light and optical"), "folder-light.svg"},
+        {QStringLiteral("noise and grain"), "folder-noise.svg"},
+        {QStringLiteral("perspective"), "folder-perspective.svg"},
+        {QStringLiteral("stylize"), "folder-stylize.svg"},
+        {QStringLiteral("time"), "folder-time.svg"},
+        {QStringLiteral("damage"), "folder-damage.svg"},
+    };
+    if (segment == fxm_tr("OBSTitles.AudioEffects"))
+        return "folder-audio.svg";
+    return icons.value(name, "folder.svg");
+}
+
 QString category_display_name(const QString &segment, const QString &category_key)
 {
     if (segment.compare(fxm_tr("OBSTitles.AnimationPresets"), Qt::CaseInsensitive) == 0)
@@ -306,7 +335,7 @@ void EffectsPresetsPanel::reload()
                 item = parent
                     ? new QTreeWidgetItem(parent, QStringList(category_display_name(segment, key)))
                     : new QTreeWidgetItem(tree_, QStringList(category_display_name(segment, key)));
-                item->setIcon(0, fxm_icon("folder.svg"));
+                item->setIcon(0, fxm_icon(category_icon_name(segment)));
                 item->setData(0, kCategoryPathRole, key);
                 item->setFlags((item->flags() | Qt::ItemIsEnabled | Qt::ItemIsSelectable) &
                                ~Qt::ItemIsDragEnabled);

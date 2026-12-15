@@ -432,8 +432,11 @@ void restore_panel_order(QBoxLayout *layout, const QString &group)
                 const int stretch = layout->stretch(index);
                 QLayoutItem *item = layout->takeAt(index);
                 const Qt::Alignment alignment = item ? item->alignment() : Qt::Alignment();
-                layout->insertWidget(destination, panel, stretch, alignment);
+                /* The old item goes first. Qt links a widget to one layout
+                 * item; a new one made while the old exists stays unlinked and
+                 * keeps its cached heights for ever (crushed panels). */
                 delete item;
+                layout->insertWidget(destination, panel, stretch, alignment);
             }
             ++destination;
             break;
@@ -1374,8 +1377,8 @@ void FxmCollapsiblePanel::movePanelHere(FxmCollapsiblePanel *source, bool before
     if (source_index < insertion_index)
         --insertion_index;
     insertion_index = std::clamp(insertion_index, 0, box_layout->count());
+    delete source_item; /* before re-inserting; see restore_panel_order() */
     box_layout->insertWidget(insertion_index, source, source_stretch, source_alignment);
-    delete source_item;
     if (source->persist_order_ && persist_order_ &&
         !source->persistence_group_.isEmpty() &&
         source->persistence_group_ == persistence_group_)

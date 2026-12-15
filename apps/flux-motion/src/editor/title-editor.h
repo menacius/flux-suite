@@ -45,6 +45,7 @@
 #include <QLineEdit>
 #include <QTextEdit>
 #include <QPointF>
+#include <QVector3D>
 #include <QPoint>
 #include <QRectF>
 #include <QColor>
@@ -309,6 +310,18 @@ private:
                                const QSizeF &size);
     void create_box_layer_from_canvas(LayerType type, const QRectF &rect,
                                       const QPointF &canvas_pt, bool has_size);
+    /* A 3D Object drawn on the canvas (world centre and size), or placed at
+     * the default size by a click. */
+    void create_object3d_layer_from_canvas(Object3DPrimitive primitive,
+                                           const QVector3D &center,
+                                           const QVector3D &size, int axis,
+                                           bool has_size);
+    /* Asks for an OBJ model and starts drawing it. */
+    void choose_object3d_model();
+    QString pending_object3d_model_path_;
+    std::string pending_object3d_model_object_; /* Blender scene objects */
+    std::shared_ptr<struct ModelSelection> pending_object3d_model_selection_;
+    QString last_object3d_model_dir_;
     void create_layout_stack_from_selection(LayoutDirection direction);
     void handle_layout_structure_action(const QString &action, const std::string &layer_id);
     /* Text on Path: Add to path switches the canvas, Layers and Timeline to a
@@ -396,7 +409,7 @@ private:
     void load_new_layer_defaults();
     void save_new_layer_defaults() const;
     void open_default_sidebar_color_popup(bool foreground);
-    enum class EditorTool { Selection, DirectSelection, FreeTransform, Shape, Pen, Text, Image, ColorPicker, Gradient, Table, Chart };
+    enum class EditorTool { Selection, DirectSelection, FreeTransform, Shape, Pen, Text, Image, ColorPicker, Gradient, Table, Chart, Object3D };
     void activate_editor_tool(EditorTool tool);
     void handle_gradient_editor_tool_request(bool active);
     void load_editor_layout();

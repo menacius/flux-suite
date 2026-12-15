@@ -480,6 +480,9 @@ std::shared_ptr<Layer> CanvasPreview::layer_at_view_pos(const QPointF &view_pt) 
                layer.opacity.evaluate(std::clamp(playhead_ - layer.in_time, 0.0, std::max(0.0, layer.out_time - layer.in_time))) <= 0.001;
     };
     auto scan_artwork = [&](bool see_through_pass) -> std::shared_ptr<Layer> {
+    /* Overlapping 3D Objects go by depth, not by their place in the list. */
+    std::shared_ptr<Layer> nearest_object;
+    double nearest_depth = 0.0;
     for (auto it = title_->layers.rbegin(); it != title_->layers.rend(); ++it) {
         const auto &layer = *it;
         if (!layer || !layer_is_editor_visible(*layer) ||
@@ -504,6 +507,18 @@ std::shared_ptr<Layer> CanvasPreview::layer_at_view_pos(const QPointF &view_pt) 
                 continue;
             return title_->find_layer(target->id);
         }
+        if (layer->type == LayerType::Object3D) {
+            double depth = 0.0;
+            if (!object3d_contains(*layer, view_pt, &depth) ||
+                (nearest_object && depth >= nearest_depth))
+                continue;
+            const Layer *target = editor_canvas_selection_target(title_, *layer);
+            if (!target || target->locked)
+                continue;
+            nearest_object = title_->find_layer(target->id);
+            nearest_depth = depth;
+            continue;
+        }
         const QRectF local_rect = layer_local_rect(*layer);
         if (!local_rect.isValid() || local_rect.isEmpty() ||
             !local_rect.contains(canvas_to_layer(*layer, canvas)))
@@ -511,9 +526,9 @@ std::shared_ptr<Layer> CanvasPreview::layer_at_view_pos(const QPointF &view_pt) 
         const Layer *target = editor_canvas_selection_target(title_, *layer);
         if (!target || target->locked)
             continue;
-        return title_->find_layer(target->id);
+        return nearest_object ? nearest_object : title_->find_layer(target->id);
     }
-    return nullptr;
+    return nearest_object;
     };
     if (auto hit = scan_artwork(false))
         return hit;
@@ -612,6 +627,7 @@ void CanvasPreview::draw_hover_layer_box(QPainter &p)
     p.save();
     p.setRenderHint(QPainter::Antialiasing, false);
     if (!hover_overlay.hovered_is_selected) {
+        p.setRenderHint(QPainter::Antialiasing, !hover_overlay.box_edges.isEmpty());
         QColor hover_color = layer_color(layer, 0);
         if (hover_color.alpha() > 190)
             hover_color.setAlpha(190);
@@ -619,7 +635,10 @@ void CanvasPreview::draw_hover_layer_box(QPainter &p)
         pen.setCosmetic(true);
         p.setPen(pen);
         p.setBrush(Qt::NoBrush);
-        p.drawPolygon(hover_overlay.outline);
+        if (hover_overlay.box_edges.isEmpty())
+            p.drawPolygon(hover_overlay.outline);
+        else
+            p.drawLines(hover_overlay.box_edges);
     }
     if (!hover_overlay.hovered_is_selected && layer_supports_corner_radius_handles(layer))
         draw_corner_radius_handles(p, layer);
@@ -708,8 +727,11 @@ void CanvasPreview::mouseDoubleClickEvent(QMouseEvent *ev)
             if (playhead_ < layer->in_time || playhead_ > layer->out_time)
                 continue;
             const QRectF local_rect = layer_local_rect(*layer);
-            if (local_rect.isValid() && !local_rect.isEmpty() &&
-                local_rect.contains(canvas_to_layer(*layer, canvas))) {
+            const bool inside = layer->type == LayerType::Object3D
+                ? object3d_contains(*layer, ev->position())
+                : local_rect.isValid() && !local_rect.isEmpty() &&
+                      local_rect.contains(canvas_to_layer(*layer, canvas));
+            if (inside) {
                 hit_child = layer;
                 break;
             }
@@ -770,6 +792,8 @@ void CanvasPreview::mousePressEvent(QMouseEvent *ev)
     if (!title_) return;
 
     if (begin_editor_3d_navigation(ev))
+        return;
+    if (begin_object3d_draw(ev))
         return;
 
     if (ev->button() == Qt::LeftButton && !extension_canvas_handles_.isEmpty()) {

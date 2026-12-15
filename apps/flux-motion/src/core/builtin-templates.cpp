@@ -1,9 +1,12 @@
 #include "builtin-templates.h"
+#include "builtin-templates-kit.h"
 
+#include "asset-path-provider.h"
 #include "title-rich-text.h"
 
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
@@ -83,336 +86,70 @@ const std::vector<BuiltinTemplate> &builtin_templates()
          "Thank-you screen with four editable partner cards.", "Thank you to our partners", "event-sponsors.fxmt"},
         {1507, "Events", "Events", "Bugs", "Event Hashtag",
          "Corner bug with the event hashtag and Wi-Fi details.", "#SUMMIT2027", "event-hashtag.fxmt"},
+
+        {1601, "Live Events", "Events", "Lower Thirds", "Live Artist",
+         "Artist name with a NOW ON STAGE tag, stage and time.", "Nova & The Echoes", "live-artist.fxmt"},
+        {1602, "Live Events", "Events", "Bugs", "Live Now Playing",
+         "Corner bug with song, artist and a small level meter.", "Midnight Satellites", "live-now-playing.fxmt"},
+        {1603, "Live Events", "Events", "Holding Screens", "Live Starting Soon",
+         "Looping holding screen with a moving level meter.", "The show starts soon", "live-starting-soon.fxmt"},
+        {1604, "Live Events", "Events", "Rundown", "Live Line-up",
+         "Running order of five acts with the current act highlighted.", "Tonight's line-up", "live-line-up.fxmt"},
+        {1605, "Live Events", "Events", "Awards", "Live Award Nominee",
+         "Full-width nominee bar with category and show name.", "Ariadne Kosta", "live-award-nominee.fxmt"},
+        {1606, "Live Events", "Events", "Bugs", "Live Bug",
+         "LIVE tag with the event name for the top left corner.", "SUMMER NIGHTS LIVE", "live-bug.fxmt"},
+        {1607, "Live Events", "Events", "Presentation", "Live Stage Screen",
+         "Stage camera window with artist, song and a message bar. Assign an OBS scene to the window.", "Nova & The Echoes", "live-stage-screen.fxmt"},
+
+        {1701, "Seminars", "Seminars", "Lower Thirds", "Seminar Speaker",
+         "Speaker name, affiliation and talk title.", "Prof. Eleni Markaki", "seminar-speaker.fxmt"},
+        {1702, "Seminars", "Seminars", "Lower Thirds", "Seminar Chair",
+         "Session chair strap for the right side of the frame.", "Dr. Nikos Pappas", "seminar-chair.fxmt"},
+        {1703, "Seminars", "Seminars", "Full Screen", "Seminar Welcome",
+         "Opening screen with title, date, venue and organiser.", "Health Data for Better Care", "seminar-welcome.fxmt"},
+        {1704, "Seminars", "Seminars", "Sessions", "Seminar Programme",
+         "Five-session programme with times and speakers.", "Programme", "seminar-programme.fxmt"},
+        {1705, "Seminars", "Seminars", "Holding Screens", "Seminar Coffee Break",
+         "Looping break screen with a progress bar.", "Coffee break", "seminar-coffee-break.fxmt"},
+        {1706, "Seminars", "Seminars", "Sessions", "Seminar Q&A",
+         "Audience question card with the name of the person asking.", "How do we keep patient data private when it is shared?", "seminar-questions.fxmt"},
+        {1707, "Seminars", "Seminars", "Presentation", "Seminar Slides and Speaker",
+         "Slides and speaker camera side by side. Assign an OBS scene to each window.", "Keynote: health data in practice", "seminar-slides-speaker.fxmt"},
+        {1708, "Seminars", "Seminars", "Full Screen", "Seminar Organisers",
+         "Organisers and supporting partners with editable cards.", "Organised by", "seminar-organisers.fxmt"},
+
+        {1801, "Virtual Sets", "Virtual Sets", "News", "Virtual Newsroom",
+         "3D news studio: curved anchor desk, LED video wall with a screen, two anchor positions and a presenter position. Cameras: Wide, Two-Shot, Anchor 1 Close, Anchor 2 Close, Video Wall.", "NEWS 24", "virtual-newsroom.fxmt"},
+        {1802, "Virtual Sets", "Virtual Sets", "Talk", "Virtual Talk Lounge",
+         "3D interview lounge: armchairs, coffee table, wooden slat wall and city window, with host and guest positions. Cameras: Wide, Host Close, Guest Close, Angle Two-Shot.", "THE CONVERSATION", "virtual-talk-lounge.fxmt"},
+        {1803, "Virtual Sets", "Virtual Sets", "Events", "Virtual Conference Stage",
+         "3D conference stage: lectern, panel table, slides screen and LED columns, with speaker and three panelist positions. Cameras: Wide, Lectern Close, Panel, Slides.", "CITY SUMMIT 2027", "virtual-conference-stage.fxmt"},
+
+        {1190, "Minimal", "Minimal", "Stingers", "Minimal Stinger",
+         "Paper panel led by a gold line. Use it as an OBS Stinger transition.", "Minimal", "minimal-stinger.fxmt"},
+        {1290, "Broadcast", "Television", "Stingers", "Broadcast Stinger",
+         "Slanted navy panel with the programme name. Use it as an OBS Stinger transition.", "EVENING REPORT", "broadcast-stinger.fxmt"},
+        {1390, "Podcast", "Podcast", "Stingers", "Podcast Stinger",
+         "Coral, mint and plum discs with the show name. Use it as an OBS Stinger transition.", "THE LATE CONVERSATION", "podcast-stinger.fxmt"},
+        {1490, "TV Panel", "Television", "Stingers", "Panel Stinger",
+         "Studio blinds close over the programme tag. Use it as an OBS Stinger transition.", "THE PANEL", "panel-stinger.fxmt"},
+        {1590, "Events", "Events", "Stingers", "Event Stinger",
+         "Indigo panel rises with the event name. Use it as an OBS Stinger transition.", "CITY SUMMIT 2027", "event-stinger.fxmt"},
+        {1690, "Live Events", "Events", "Stingers", "Live Stinger",
+         "Fast colour slashes with the event name. Use it as an OBS Stinger transition.", "SUMMER NIGHTS LIVE", "live-stinger.fxmt"},
+        {1790, "Seminars", "Seminars", "Stingers", "Seminar Stinger",
+         "Paper sheet slides up with the seminar name. Use it as an OBS Stinger transition.", "APPLIED RESEARCH SEMINAR", "seminar-stinger.fxmt"},
+        {1890, "Virtual Sets", "Virtual Sets", "Stingers", "Virtual Set Stinger",
+         "3D shutter slats turn to cover the frame. Use it between virtual set cameras as an OBS Stinger transition.", "STUDIO ONE", "virtual-set-stinger.fxmt"},
     };
     return entries;
 }
 
 namespace {
 
-constexpr const char *kMinimalFont = "Segoe UI";
-constexpr const char *kBroadcastFont = "Bahnschrift";
-constexpr const char *kPodcastFont = "Trebuchet MS";
-constexpr const char *kEventFont = "Segoe UI";
+using namespace kit;
 
-constexpr uint32_t kWhite = 0xFFFFFFFF;
-constexpr uint32_t kInk = 0xFF14161A;
-constexpr uint32_t kPaper = 0xFFF5F3EF;
-constexpr uint32_t kGrey = 0xFFD5D8DD;
-constexpr uint32_t kMinimalAccent = 0xFFE8B04B;
-constexpr uint32_t kNavy = 0xFF0B1F3A;
-constexpr uint32_t kNavySoft = 0xFF16335C;
-constexpr uint32_t kRed = 0xFFD7142A;
-constexpr uint32_t kIce = 0xFFBFD2EE;
-constexpr uint32_t kPlum = 0xFF1F1735;
-constexpr uint32_t kCream = 0xFFFFF4E6;
-constexpr uint32_t kCoral = 0xFFFF6B4A;
-constexpr uint32_t kMint = 0xFF5EE6C5;
-constexpr uint32_t kLilac = 0xFFB9AEDD;
-
-enum Align { Left = 0, Center = 1, Right = 2 };
-
-void set_channels(AnimatedProperty &a, AnimatedProperty &r, AnimatedProperty &g,
-                  AnimatedProperty &b, uint32_t color)
-{
-    a.static_value = (color >> 24) & 0xFF;
-    r.static_value = (color >> 16) & 0xFF;
-    g.static_value = (color >> 8) & 0xFF;
-    b.static_value = color & 0xFF;
-}
-
-struct Builder {
-    Title &title;
-
-    std::shared_ptr<Layer> base(const std::string &name, LayerType type,
-                                double x, double y, double w, double h,
-                                double ox, double oy)
-    {
-        auto layer = std::make_shared<Layer>();
-        layer->id = TitleDataStore::make_uuid();
-        layer->name = name;
-        layer->type = type;
-        layer->position.static_value.x = x;
-        layer->position.static_value.y = y;
-        layer->rect_width = static_cast<float>(w);
-        layer->rect_height = static_cast<float>(h);
-        layer->size.static_value.x = w;
-        layer->size.static_value.y = h;
-        layer->origin_x = static_cast<float>(ox);
-        layer->origin_y = static_cast<float>(oy);
-        layer->origin_prop.static_value.x = ox;
-        layer->origin_prop.static_value.y = oy;
-        layer->in_time = 0.0;
-        layer->out_time = title.duration;
-        title.layers.push_back(layer);
-        return layer;
-    }
-
-    std::shared_ptr<Layer> rect(const std::string &name, double x, double y,
-                                double w, double h, uint32_t color,
-                                double radius = 0.0, double ox = 0.5,
-                                double oy = 0.5)
-    {
-        auto layer = base(name, LayerType::SolidRect, x, y, w, h, ox, oy);
-        layer->corner_radius = layer->corner_radius_tl = layer->corner_radius_tr =
-            layer->corner_radius_br = layer->corner_radius_bl =
-                static_cast<float>(radius);
-        layer->corner_radius_locked = true;
-        layer->fill_color = color;
-        set_channels(layer->fill_color_a, layer->fill_color_r,
-                     layer->fill_color_g, layer->fill_color_b, color);
-        return layer;
-    }
-
-    std::shared_ptr<Layer> ellipse(const std::string &name, double x, double y,
-                                   double diameter, uint32_t color)
-    {
-        auto layer = rect(name, x, y, diameter, diameter, color);
-        layer->type = LayerType::Shape;
-        layer->shape_type = ShapeType::Ellipse;
-        return layer;
-    }
-
-    /* A fixed text box. x/y is the origin point selected by align + oy. */
-    std::shared_ptr<Layer> text(const std::string &name, const std::string &value,
-                                double x, double y, double w, double h,
-                                const char *family, const char *style, int size,
-                                uint32_t color, Align align = Left,
-                                double tracking = 0.0)
-    {
-        const double ox = align == Left ? 0.0 : (align == Center ? 0.5 : 1.0);
-        auto layer = base(name, LayerType::Text, x, y, w, h, ox, 0.5);
-        layer->text_content = value;
-        layer->expose_text = true;
-        layer->font_family = family;
-        layer->font_style = style;
-        layer->font_bold = std::string(style).find("Bold") != std::string::npos &&
-                           std::string(style).find("Semi") == std::string::npos;
-        layer->font_size = size;
-        layer->font_size_prop.static_value = size;
-        layer->char_tracking = static_cast<float>(tracking);
-        layer->char_tracking_prop.static_value = tracking;
-        layer->text_color = color;
-        set_channels(layer->text_color_a, layer->text_color_r,
-                     layer->text_color_g, layer->text_color_b, color);
-        layer->align_h = align;
-        layer->align_v = 1;
-        layer->text_overflow_mode = 2; /* shrink long text to the box */
-        refresh_rich_text(*layer);
-        return layer;
-    }
-
-    /* A text box whose width follows its content, growing away from the
-     * aligned edge. Backgrounds attached to it follow the live text. */
-    std::shared_ptr<Layer> hug(const std::string &name, const std::string &value,
-                               double x, double y, double h, const char *family,
-                               const char *style, int size, uint32_t color,
-                               Align align = Left, double tracking = 0.0,
-                               double max_width = 1400.0)
-    {
-        auto layer = text(name, value, x, y, 100.0, h, family, style, size,
-                          color, align, tracking);
-        QFont font(QString::fromUtf8(family));
-        font.setStyleName(QString::fromUtf8(style));
-        font.setPixelSize(size);
-        font.setLetterSpacing(QFont::AbsoluteSpacing, tracking);
-        const double natural = std::ceil(
-            QFontMetricsF(font).horizontalAdvance(QString::fromStdString(value)));
-        const double width = std::clamp(natural, 1.0, max_width);
-        layer->rect_width = static_cast<float>(width);
-        layer->size.static_value.x = width;
-        layer->text_box_width_to_text = true;
-        layer->max_text_box_width = static_cast<float>(max_width);
-        layer->max_text_box_width_overridden = true;
-        return layer;
-    }
-
-    static void refresh_rich_text(Layer &layer)
-    {
-        layer.rich_text = rich_text_document_from_layer_defaults(layer);
-        rich_text_document_ensure_canonical(layer);
-        rich_text_document_sync_layer_mirrors(layer);
-    }
-
-    static void wrap(Layer &layer)
-    {
-        layer.text_overflow_mode = 0;
-        refresh_rich_text(layer);
-    }
-
-    static void plate(Layer &layer, uint32_t color, double pad_x, double pad_y,
-                      double radius = 0.0)
-    {
-        LayerEffect effect;
-        effect.type = LayerEffectType::BackgroundColor;
-        effect.enabled = true;
-        effect.effect_owned_style_loaded = true;
-        effect.effect_fill_type = 0;
-        effect.effect_color = color;
-        set_channels(effect.color_a, effect.color_r, effect.color_g,
-                     effect.color_b, color);
-        effect.effect_opacity = 1.0f;
-        effect.opacity_prop.static_value = 1.0;
-        effect.effect_padding_left = effect.effect_padding_right =
-            static_cast<float>(pad_x);
-        effect.effect_padding_top = effect.effect_padding_bottom =
-            static_cast<float>(pad_y);
-        effect.padding_left_prop.static_value = pad_x;
-        effect.padding_right_prop.static_value = pad_x;
-        effect.padding_top_prop.static_value = pad_y;
-        effect.padding_bottom_prop.static_value = pad_y;
-        effect.effect_corner_radius_tl = effect.effect_corner_radius_tr =
-            effect.effect_corner_radius_br = effect.effect_corner_radius_bl =
-                static_cast<float>(radius);
-        effect.corner_radius_tl_prop.static_value = radius;
-        effect.corner_radius_tr_prop.static_value = radius;
-        effect.corner_radius_br_prop.static_value = radius;
-        effect.corner_radius_bl_prop.static_value = radius;
-        layer.effects.push_back(effect);
-    }
-
-    static void shadow(Layer &layer)
-    {
-        LayerEffect effect;
-        effect.type = LayerEffectType::DropShadow;
-        effect.enabled = true;
-        effect.effect_owned_style_loaded = true;
-        effect.blend_mode = EffectBlendMode::Multiply;
-        effect.effect_color = 0xFF000000;
-        set_channels(effect.color_a, effect.color_r, effect.color_g,
-                     effect.color_b, effect.effect_color);
-        effect.effect_opacity = 0.55f;
-        effect.opacity_prop.static_value = 0.55;
-        effect.effect_distance = 3.0f;
-        effect.distance_prop.static_value = 3.0;
-        effect.effect_angle = 135.0f;
-        effect.angle_prop.static_value = 135.0;
-        effect.effect_size = 14.0f;
-        effect.size_prop.static_value = 14.0;
-        layer.effects.push_back(effect);
-    }
-
-    static LayerTransition transition(LayerTransitionType type,
-                                      LayerTransitionEdge edge,
-                                      LayerTransitionDirection direction,
-                                      double duration, double amount)
-    {
-        LayerTransition result;
-        result.id = TitleDataStore::make_uuid();
-        result.type = type;
-        result.edge = edge;
-        result.direction = direction;
-        result.duration = duration;
-        result.offset = amount;
-        result.scale_from = 0.86;
-        result.easing = edge == LayerTransitionEdge::In ? EasingType::EaseOut
-                                                        : EasingType::EaseIn;
-        switch (type) {
-        case LayerTransitionType::Wipe: result.display_name = "Wipe"; break;
-        case LayerTransitionType::Slide: result.display_name = "Slide"; break;
-        case LayerTransitionType::Scale: result.display_name = "Scale"; break;
-        default: result.display_name = "Fade"; break;
-        }
-        return result;
-    }
-
-    /* delay: seconds after the title start; lead: seconds before its end. */
-    void animate(const std::shared_ptr<Layer> &layer, LayerTransitionType type,
-                 LayerTransitionDirection direction, double delay, double lead,
-                 double duration = 0.6, double amount = 60.0)
-    {
-        layer->in_time = delay;
-        layer->out_time = title.duration - lead;
-        const LayerTransitionDirection out_direction = direction;
-        layer->transitions.clear();
-        layer->transitions.push_back(transition(
-            type, LayerTransitionEdge::In, direction, duration, amount));
-        layer->transitions.push_back(transition(
-            type, LayerTransitionEdge::Out, out_direction, duration * 0.75, amount));
-    }
-
-    void fade(const std::shared_ptr<Layer> &layer, double delay, double lead,
-              double duration = 0.6)
-    {
-        animate(layer, LayerTransitionType::Opacity, LayerTransitionDirection::None,
-                delay, lead, duration);
-    }
-
-    void wipe(const std::shared_ptr<Layer> &layer, double delay, double lead,
-              LayerTransitionDirection from = LayerTransitionDirection::Left,
-              double duration = 0.55)
-    {
-        animate(layer, LayerTransitionType::Wipe, from, delay, lead, duration);
-    }
-
-    /* Direction names the side the layer travels in from. */
-    void slide(const std::shared_ptr<Layer> &layer, LayerTransitionDirection from,
-               double delay, double lead, double amount = 60.0,
-               double duration = 0.6)
-    {
-        animate(layer, LayerTransitionType::Slide, from, delay, lead, duration, amount);
-    }
-
-    void pop(const std::shared_ptr<Layer> &layer, double delay, double lead,
-             double duration = 0.55)
-    {
-        animate(layer, LayerTransitionType::Scale, LayerTransitionDirection::None,
-                delay, lead, duration);
-    }
-
-    /* Level-meter bars: grow with the intro and keep moving while looping. */
-    void meter(double center_x, double baseline_y, int count, double bar_width,
-               double gap, double height, uint32_t color, double delay,
-               double lead, bool looping)
-    {
-        const double span = count * bar_width + (count - 1) * gap;
-        const double first = center_x - span * 0.5 + bar_width * 0.5;
-        for (int i = 0; i < count; ++i) {
-            const double rest = 0.35 + 0.65 * std::abs(std::sin(i * 1.7 + 0.6));
-            auto bar = rect("Meter Bar " + std::to_string(i + 1),
-                            first + i * (bar_width + gap), baseline_y,
-                            bar_width, height, color, bar_width * 0.5, 0.5, 1.0);
-            bar->scale.static_value = {1.0, rest, 1.0};
-            bar->scale_lock = false;
-            fade(bar, delay + i * 0.03, lead, 0.35);
-            if (!looping)
-                continue;
-            constexpr int steps = 8;
-            for (int step = 0; step <= steps; ++step) {
-                VectorKeyframe key;
-                /* Keyframes count from the layer's In point. */
-                key.time = title.loop_start - bar->in_time +
-                           (title.loop_end - title.loop_start) * step / steps;
-                const double level = (step == 0 || step == steps)
-                    ? rest
-                    : 0.2 + 0.8 * std::abs(std::sin(i * 2.3 + step * 1.9));
-                key.value = {1.0, level, 1.0};
-                key.easing = EasingType::EaseInOut;
-                bar->scale.keyframes.push_back(key);
-            }
-        }
-    }
-};
-
-void hold_at(Title &title, double duration, double pause)
-{
-    title.duration = duration;
-    title.playback_mode = 2;
-    title.pause_time = pause;
-    title.loop_start = pause;
-    title.loop_end = pause;
-}
-
-void loop_between(Title &title, double duration, double start, double end)
-{
-    title.duration = duration;
-    title.playback_mode = 1;
-    title.loop_type = 0;
-    title.loop_start = start;
-    title.loop_end = end;
-    title.pause_time = start;
-}
-
-using Dir = LayerTransitionDirection;
 
 void build_minimal(Builder &b, int id, const std::string &main)
 {
@@ -677,35 +414,6 @@ void build_podcast(Builder &b, int id, const std::string &main)
     }
 }
 
-/* ── Scene-mask windows ──────────────────────────────────────────────
- * Each window is a thin frame, a dark idle fill and the scene-mask layer on
- * top. Until an OBS scene is assigned the window reads as an empty screen. */
-void window(Builder &b, const std::string &name, double x, double y, double w,
-            double h, uint32_t frame, double delay,
-            Dir from = Dir::Left, double border = 4.0)
-{
-    if (border > 0.0) {
-        auto edge = b.rect(name + " Frame", x, y, w + border * 2.0,
-                           h + border * 2.0, frame);
-        b.wipe(edge, delay, 0.1, from, 0.6);
-    }
-    auto idle = b.rect(name + " Idle", x, y, w, h, 0xFF1B2437);
-    b.wipe(idle, delay, 0.1, from, 0.6);
-    auto mask = b.rect(name, x, y, w, h, 0xFF2D3A55);
-    mask->use_as_scene_mask = true;
-    b.wipe(mask, delay, 0.1, from, 0.6);
-}
-
-std::shared_ptr<Layer> label(const std::shared_ptr<Layer> &layer)
-{
-    layer->expose_text = false; /* fixed wording, kept out of the cue table */
-    return layer;
-}
-
-constexpr uint32_t kStudio = 0xFF0A101C;
-constexpr uint32_t kSlate = 0xFF152036;
-constexpr uint32_t kElectric = 0xFF2F7BFF;
-constexpr uint32_t kSteel = 0xFF9FB3D1;
 
 /* Name strap anchored to its left edge: name plate with a role line below. */
 void panel_strap(Builder &b, const std::string &who, const std::string &name,
@@ -859,11 +567,6 @@ void build_panel(Builder &b, int id, const std::string &main)
     }
 }
 
-constexpr uint32_t kIndigo = 0xFF15123B;
-constexpr uint32_t kIndigoSoft = 0xFF252061;
-constexpr uint32_t kViolet = 0xFF6C4CFF;
-constexpr uint32_t kTeal = 0xFF2EE6B6;
-constexpr uint32_t kMist = 0xFFC9C6F5;
 
 void event_backdrop(Builder &b)
 {
@@ -1024,6 +727,79 @@ void remove_retired_templates(const QString &root_path)
         root.rmdir(QString::fromUtf8(entry.first));
 }
 
+bool same_file_contents(const QString &a, const QString &b)
+{
+    const QFileInfo ia(a), ib(b);
+    if (!ia.exists() || !ib.exists() || ia.size() != ib.size())
+        return false;
+    QFile fa(a), fb(b);
+    if (!fa.open(QIODevice::ReadOnly) || !fb.open(QIODevice::ReadOnly))
+        return false;
+    return fa.readAll() == fb.readAll();
+}
+
+/* Files of the Virtual Set assets that must be (re)written into the library:
+ * missing, or different from the installed copy. Textures come before the
+ * models that name them, so a model is never visible without its maps. */
+QStringList virtual_set_files_to_stage(const QString &root_path, bool refresh)
+{
+    QStringList files;
+    const QString source = QString::fromStdString(fxm::resolve_asset_path("virtual-sets"));
+    const QString target = QDir(root_path).filePath(QStringLiteral(".virtual-sets"));
+    if (source.isEmpty() || !QFileInfo(source).isDir())
+        return files;
+    QDirIterator it(source, QDir::Files | QDir::Readable, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString file = it.next();
+        const QString destination = QDir(target).filePath(QDir(source).relativeFilePath(file));
+        if (!QFileInfo::exists(destination) ||
+            (refresh && !same_file_contents(file, destination)))
+            files << file;
+    }
+    std::sort(files.begin(), files.end(), std::greater<QString>());
+    return files;
+}
+
+/* Copies the Virtual Set models and textures into the library, next to the
+ * templates that use them. Files are replaced one at a time and never
+ * deleted first, because sources already on air may be reading them. Returns
+ * the folder, or the installed data folder when the copy cannot be made. */
+QString stage_virtual_set_assets(const QString &root_path, bool refresh,
+                                 const std::function<void(const QString &)> &step = {})
+{
+    const QString source = QString::fromStdString(fxm::resolve_asset_path("virtual-sets"));
+    const QString target = QDir(root_path).filePath(QStringLiteral(".virtual-sets"));
+    if (source.isEmpty() || !QFileInfo(source).isDir())
+        return QFileInfo(target).isDir() ? target : source;
+    bool complete = true;
+    for (const QString &file : virtual_set_files_to_stage(root_path, refresh)) {
+        const QString destination = QDir(target).filePath(QDir(source).relativeFilePath(file));
+        if (step)
+            step(QFileInfo(file).fileName());
+        QDir().mkpath(QFileInfo(destination).absolutePath());
+        const QString temporary = destination + QStringLiteral(".fxm-new");
+        QFile::remove(temporary);
+        bool copied = QFile::copy(file, temporary);
+        if (copied) {
+            QFile::remove(destination);
+            copied = QFile::rename(temporary, destination);
+        }
+        if (!copied)
+            QFile::remove(temporary);
+        complete &= copied;
+    }
+    /* Files of earlier versions that no longer exist in the set. */
+    if (refresh) {
+        QDirIterator stale(target, QDir::Files, QDirIterator::Subdirectories);
+        while (stale.hasNext()) {
+            const QString file = stale.next();
+            if (!QFileInfo::exists(QDir(source).filePath(QDir(target).relativeFilePath(file))))
+                QFile::remove(file);
+        }
+    }
+    return complete ? target : source;
+}
+
 } // namespace
 
 bool build_builtin_template(Title &title, int template_id,
@@ -1043,7 +819,15 @@ bool build_builtin_template(Title &title, int template_id,
 
     Builder builder{title};
     const std::string text = main_text.empty() ? found->default_name : main_text;
-    if (template_id < 1200)
+    if (template_id % 100 >= 90)
+        build_stinger(builder, template_id, text);
+    else if (template_id >= 1800)
+        build_virtual_set(builder, template_id, text);
+    else if (template_id >= 1700)
+        build_seminars(builder, template_id, text);
+    else if (template_id >= 1600)
+        build_live_events(builder, template_id, text);
+    else if (template_id < 1200)
         build_minimal(builder, template_id, text);
     else if (template_id < 1300)
         build_broadcast(builder, template_id, text);
@@ -1058,10 +842,11 @@ bool build_builtin_template(Title &title, int template_id,
 
 void install_builtin_templates(
     const QString &root_path,
-    const std::function<std::string(const Title &)> &screenshot)
+    const std::function<std::string(const Title &)> &screenshot,
+    const InstallProgress &progress)
 {
     /* Bump to rewrite the installed built-ins after changing a design. */
-    const QByteArray current_version("103");
+    const QByteArray current_version("106");
     const QDir root(root_path);
     const QString version_path = root.filePath(QStringLiteral(".fxm-canned-template-version"));
     QByteArray installed;
@@ -1074,14 +859,33 @@ void install_builtin_templates(
     if (refresh)
         remove_retired_templates(root_path);
 
+    /* Work to do: asset files to copy plus templates to write. */
+    const auto template_path = [&root](const BuiltinTemplate &entry) {
+        return QDir(root.filePath(QString::fromUtf8(entry.series)))
+            .filePath(QString::fromUtf8(entry.file_name));
+    };
+    int total = static_cast<int>(virtual_set_files_to_stage(root_path, refresh).size());
+    for (const BuiltinTemplate &entry : builtin_templates())
+        if (refresh || !QFileInfo::exists(template_path(entry)))
+            ++total;
+    int done = 0;
+    const auto step = [&](const QString &what) {
+        if (progress)
+            progress(done, total, what);
+        ++done;
+    };
+
+    set_virtual_set_asset_root(stage_virtual_set_assets(root_path, refresh, step));
     bool complete = true;
+    bool wrote_any = false;
     for (const BuiltinTemplate &entry : builtin_templates()) {
         const QString collection = QString::fromUtf8(entry.series);
         root.mkpath(collection);
-        const QString path = QDir(root.filePath(collection))
-                                 .filePath(QString::fromUtf8(entry.file_name));
+        const QString path = template_path(entry);
         if (!refresh && QFileInfo::exists(path))
             continue;
+        step(QString::fromUtf8(entry.title));
+        wrote_any = true;
 
         auto &store = TitleDataStore::instance();
         auto title = store.create_title(entry.default_name);
@@ -1096,15 +900,29 @@ void install_builtin_templates(
         metadata.category = entry.category;
         metadata.subcategory = entry.subcategory;
         metadata.collection = entry.series;
-        if (screenshot)
+        /* Previews are baked into data/template-previews (see the editor's
+         * --render-builtin-previews), so opening the library does not render
+         * sixty templates on the graphics thread. Rendering is the fallback. */
+        const QString baked = QString::fromStdString(fxm::resolve_asset_path(
+            QStringLiteral("template-previews/%1.png").arg(entry.id).toStdString()));
+        QFile baked_file(baked);
+        if (!baked.isEmpty() && baked_file.open(QIODevice::ReadOnly))
+            metadata.screenshot_png_base64 = baked_file.readAll().toBase64().toStdString();
+        else if (screenshot)
             metadata.screenshot_png_base64 = screenshot(*title);
         title->preview_screenshot_png_base64 = metadata.screenshot_png_base64;
 
         std::string error;
         complete &= store.export_title(title->id, path.toStdString(), metadata, &error);
         store.delete_title(title->id);
-        store.save();
     }
+    /* One save for the whole batch, not one per template. */
+    if (wrote_any)
+        TitleDataStore::instance().save();
+    if (progress && total > 0)
+        progress(total, total, QString());
+
+    set_virtual_set_asset_root(QString());
 
     if (refresh && complete) {
         QFile file(version_path);

@@ -1,5 +1,7 @@
 static bool source_requires_destination_compositing(const Title &title, double time)
 {
+    if (backdrop_influence_disabled())
+        return false;
     for (const auto &layer : title.layers) {
         if (!layer)
             continue;
@@ -328,6 +330,8 @@ static void source_video_tick(void *priv, float seconds)
                 }
                 data->dirty = true;
             } else {
+            data->cue_outro_end = -1.0;
+            data->cue_intro_end = -1.0;
             data->manual_uncue = is_uncue;
             if (is_uncue)
                 data->manual_uncue_floor = std::clamp(data->playhead, 0.0, title->duration);
@@ -416,6 +420,15 @@ static void source_video_tick(void *priv, float seconds)
                            << " playhead=" << data->playhead;
                     return stream.str();
                 });
+            /* Persistence handover: skip the time in which nothing that
+             * changes is moving. */
+            if (data->cue_phase == TitleSourceData::CuePhase::OutroThenIntro &&
+                title->cue_persistence_transition) {
+                const auto motion = gpu_cue_persistence_motion(
+                    *title, cue_persistence_hold_time(*title), title->duration);
+                data->playhead = motion.start();
+                data->cue_outro_end = motion.end();
+            }
             if (has_current)
                 data->active_cue_row = title->current_cue_row;
             data->seen_cue_revision = title->cue_revision;
@@ -437,6 +450,13 @@ static void source_video_tick(void *priv, float seconds)
         data->has_ticker_layer = title_has_ticker_layer(title);
         data->has_independent_asset_layer = title_has_independent_asset_layer(title);
         data->has_timeline_animation = title_has_animation(title);
+        data->has_time_variant_picture = data->has_timeline_animation ||
+            CacheManager::instance().titleHasTimelineChanges(*title) ||
+            std::any_of(title->layers.begin(), title->layers.end(),
+                [](const std::shared_ptr<Layer> &layer) {
+                    return layer && text_animator_stack_is_time_dependent(
+                                        layer->text_animators);
+                });
         data->analyzed_visual_revision = analysis_revision;
     }
     const bool has_clock_layer = data->has_clock_layer;
@@ -448,6 +468,8 @@ static void source_video_tick(void *priv, float seconds)
     if (data->playing && (!static_clock_title ||
                           data->cue_phase != TitleSourceData::CuePhase::FreeRun)) {
         double dt = (double)seconds;
+        const int cue_row_before = title->current_cue_row;
+        const bool persistence_before = title->cue_persistence_transition;
         double duration = std::max(0.001, title->duration);
         if (data->manual_uncue && data->manual_uncue_floor >= 0.0 &&
             data->playhead < data->manual_uncue_floor) {
@@ -464,6 +486,21 @@ static void source_video_tick(void *priv, float seconds)
         } else {
             data->playhead += dt;
         }
+
+        /* The incoming cue has stopped moving: go to the hold point, which
+         * shows the same picture. */
+        if (data->cue_intro_end >= 0.0 && title->cue_persistence_transition &&
+            data->playhead >= data->cue_intro_end) {
+            data->playhead = std::max(data->playhead,
+                                      cue_persistence_hold_time(*title));
+            data->cue_intro_end = -1.0;
+        }
+
+        const double outro_end =
+            data->cue_phase == TitleSourceData::CuePhase::OutroThenIntro &&
+                    data->cue_outro_end >= 0.0
+                ? data->cue_outro_end
+                : title->duration;
 
         if (data->cue_phase == TitleSourceData::CuePhase::IntroLoop && loop_end > loop_start) {
             double loop_len = std::max(0.001, loop_end - loop_start);
@@ -482,8 +519,8 @@ static void source_video_tick(void *priv, float seconds)
             }
         } else if ((data->cue_phase == TitleSourceData::CuePhase::OutroThenIntro ||
                     data->cue_phase == TitleSourceData::CuePhase::OutroOnly) &&
-                   data->playhead >= title->duration) {
-            double next_intro_time = std::max(0.0, data->playhead - title->duration);
+                   data->playhead >= outro_end) {
+            double next_intro_time = std::max(0.0, data->playhead - outro_end);
             if (data->cue_phase == TitleSourceData::CuePhase::OutroOnly) {
                 data->playhead = title->duration;
                 data->playing = false;
@@ -544,6 +581,13 @@ static void source_video_tick(void *priv, float seconds)
                 } else {
                     data->playhead = 0.0;
                     data->cue_phase = TitleSourceData::CuePhase::FreeRun;
+                }
+                data->cue_outro_end = -1.0;
+                if (title->cue_persistence_transition) {
+                    const auto motion = gpu_cue_persistence_motion(
+                        *title, 0.0, cue_persistence_hold_time(*title));
+                    data->playhead = motion.start();
+                    data->cue_intro_end = motion.end();
                 }
             }
             data->playback_reverse = false;
@@ -607,7 +651,12 @@ static void source_video_tick(void *priv, float seconds)
                 }
             }
         }
-        data->dirty = true;
+        /* Advancing the clock of a static graphic changes nothing on screen;
+         * redraw only for animation, a cue change or the transport stopping. */
+        if (data->has_time_variant_picture || !data->playing ||
+            title->current_cue_row != cue_row_before ||
+            title->cue_persistence_transition != persistence_before)
+            data->dirty = true;
     }
 
     /* Publish the exact source playhead plus a wall-clock cue elapsed timer.
@@ -702,6 +751,22 @@ static void source_video_tick(void *priv, float seconds)
         }
     }
 
+    /* Operator camera selection. Validated against the current title so a
+     * camera removed in the editor falls back to the authored camera. */
+    {
+        const std::string effective_camera =
+            title_source_effective_camera_override(
+                *title, data->camera_override_setting);
+        if (effective_camera != data->applied_camera_override) {
+            data->applied_camera_override = effective_camera;
+            title_gpu_render_session_set_camera_override(
+                data->gpu_render_session, effective_camera);
+            ++data->visual_model_revision;
+            data->effect_layer_cache.clear();
+            data->dirty = true;
+        }
+    }
+
     sync_scene_mask_scenes_for_cue(data, title);
 
     /* Looping assets start when the graphic actually appears: the source is
@@ -741,6 +806,12 @@ static void source_video_tick(void *priv, float seconds)
      * title snapshots and layer-key walks on every OBS video tick when neither
      * the timeline, clock/ticker content nor the model changed. Scene masks are
      * rendered independently in video_render and therefore remain live. */
+    /* Switching the cache changes what a title composites against, so even a
+     * static one has to rebuild its graph. */
+    if (data->seen_backdrop_isolated != backdrop_influence_disabled()) {
+        data->seen_backdrop_isolated = backdrop_influence_disabled();
+        data->dirty = true;
+    }
     if (!data->dirty && !data->first_frame_pending)
         return;
 
@@ -759,7 +830,10 @@ static void source_video_tick(void *priv, float seconds)
         /* A flattened cache frame has already lost the destination-dependent
          * layer operations. Screen/Multiply/Overlay/Color and adjustment
          * layers must be evaluated against the actual canvas/scene backdrop. */
+        /* Prerendered frames are keyed by the authored title and therefore
+         * show the authored camera; a selected camera renders live. */
         if (!destination_composite && cache.cacheEnabled() &&
+            data->applied_camera_override.empty() &&
             cacheability != TitleCacheability::NonCacheable) {
             if (data->cached_content_hash.isEmpty() ||
                 data->cache_hash_revision != revision) {
@@ -962,9 +1036,23 @@ static void apply_layer_world_transform_gs(const Title &title, const Layer &laye
  * ══════════════════════════════════════════════════════════════════ */
 
 /* GPU buffers of the indexed wall and bevel mesh of a solid. */
+/* Places a mesh in its layer, applied by the vertex shaders. Extrusion walls
+ * are built in layer units and keep the defaults; a 3D Object uploads its unit
+ * mesh once and is sized here. */
+struct GpuMeshPlacement {
+    QVector3D offset {0.0f, 0.0f, 0.0f};
+    QVector3D scale {1.0f, 1.0f, 1.0f};
+    /* Raster UV = xy + vertex UV * zw. */
+    QVector4D uv {0.0f, 0.0f, 1.0f, 1.0f};
+    /* A model's triangles grouped by material; empty draws everything. */
+    std::vector<fxm::object3d::MeshPart> parts;
+};
+
 struct GpuExtrusionBuffers {
     gs_vertbuffer_t *vertices = nullptr;
     gs_indexbuffer_t *indices = nullptr;
+    /* Baked ambient occlusion of the solid (R8), or null. */
+    gs_texture_t *ao_atlas = nullptr;
     /* Set when the buffers belong to a prebuilt chart frame: releasing a
      * borrowed copy only forgets it. */
     bool borrowed = false;
@@ -976,6 +1064,17 @@ struct GpuExtrusionBuffers {
         gs_load_vertexbuffer(vertices);
         gs_load_indexbuffer(indices);
         gs_draw(GS_TRIS, 0, 0);
+        gs_load_indexbuffer(nullptr);
+        gs_load_vertexbuffer(nullptr);
+    }
+    /* Draws count indices from first with the active effect pass. */
+    void draw_range(std::uint32_t first, std::uint32_t count) const
+    {
+        if (count == 0)
+            return;
+        gs_load_vertexbuffer(vertices);
+        gs_load_indexbuffer(indices);
+        gs_draw(GS_TRIS, first, count);
         gs_load_indexbuffer(nullptr);
         gs_load_vertexbuffer(nullptr);
     }
@@ -1072,6 +1171,26 @@ float4 PSBox4(VertDataOut v) : TARGET
         image.Sample(textureSampler, v.uv + float2(-1.0, 1.0) * sourceTexel) +
         image.Sample(textureSampler, v.uv + float2(1.0, 1.0) * sourceTexel));
 }
+/* Merges the cached static scene with the live layers of the frame by view
+ * depth. Depth 0 means no surface. Premultiplied colour throughout. */
+uniform texture2d mergeStaticDepth;
+uniform texture2d mergeDynImage;
+uniform texture2d mergeDynDepth;
+float4 PSDepthMerge(VertDataOut v) : TARGET
+{
+    float4 statics = image.Sample(pointSampler, v.uv);
+    float4 dyn = mergeDynImage.Sample(pointSampler, v.uv);
+    float staticDepth = mergeStaticDepth.Sample(pointSampler, v.uv).r;
+    float dynDepth = mergeDynDepth.Sample(pointSampler, v.uv).r;
+    if (dyn.a <= 0.0 || dynDepth <= 0.0)
+        return statics;
+    bool dynNearer = staticDepth <= 0.0 ||
+        dynDepth <= staticDepth * 1.000001;
+    if (dynNearer)
+        return dyn + statics * (1.0 - dyn.a);
+    return statics + dyn * (1.0 - statics.a);
+}
+technique DepthMerge { pass { vertex_shader = VSDefault(v); pixel_shader = PSDepthMerge(v); } }
 technique Box3 { pass { vertex_shader = VSDefault(v); pixel_shader = PSBox3(v); } }
 technique Box4 { pass { vertex_shader = VSDefault(v); pixel_shader = PSBox4(v); } }
 technique Draw
@@ -2672,7 +2791,9 @@ float4 light_surface(float4 premultipliedColor, float3 worldPosition,
             }
         }
     }
-    float3 f0 = lerp(0.08 * specularLevel * specularTint, baseColor, metallic);
+    /* materialPrimary.z: head-on reflectance of the IOR, relative to 1.5. */
+    float3 f0 = lerp(0.08 * specularLevel * materialPrimary.z * specularTint,
+                     baseColor, metallic);
     float3 diffuseLight = float3(0.0, 0.0, 0.0);
     float3 specularLight = float3(0.0, 0.0, 0.0);
     float3 ambientLight = float3(0.0, 0.0, 0.0);
@@ -2784,7 +2905,8 @@ float4 reflection_surface(float4 clipPos, float3 worldPosition,
         normal = -normal;
     float metallic = saturate(materialPbr.x);
     float roughness = saturate(materialPbr.y);
-    float3 f0 = lerp(float3(0.08, 0.08, 0.08) * saturate(materialPrimary.x),
+    float3 f0 = lerp(float3(0.08, 0.08, 0.08) * saturate(materialPrimary.x) *
+        materialPrimary.z,
         saturate(color.rgb / max(color.a, 0.000001)), metallic);
     /* Rough surfaces keep only their environment reflection. */
     float strength = saturate(dot(environment_brdf(f0, roughness,
@@ -2867,31 +2989,62 @@ uniform float3 meshNormalZ;
 uniform float2 materialBoxSize;
 /* Size of the face raster in layer units. */
 uniform float2 meshRasterSize;
-struct MeshDataIn { float4 pos : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; };
-struct MeshDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; float4 clipPos : TEXCOORD1; float3 worldPosition : TEXCOORD2; float3 surfaceNormal : TEXCOORD3; float2 mapUv : TEXCOORD4; float2 inwardUv : TEXCOORD5; };
+/* 1 for extrusion walls, 0 for 3D Object meshes whose UVs are authored. */
+uniform float meshUnfold;
+/* Size and place of a 3D Object's unit mesh in the layer. */
+uniform float3 meshScale;
+uniform float3 meshOffset;
+uniform float4 meshUvTransform;
+/* A model's own material colour (rgb) and alpha. With meshTintReplace set the
+ * fill raster gives only coverage and the colour comes from the material. */
+uniform float4 meshTint = {1.0, 1.0, 1.0, 1.0};
+uniform float meshTintReplace = 0.0;
+/* Occlusion baked into the geometry: one tile of aoAtlas per triangle. */
+uniform texture2d aoAtlas;
+uniform float aoAmount = 0.0;
+sampler_state aoSampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
+struct MeshDataIn { float4 pos : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; float2 aoUv : TEXCOORD1; };
+struct MeshDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; float4 clipPos : TEXCOORD1; float3 worldPosition : TEXCOORD2; float3 surfaceNormal : TEXCOORD3; float2 mapUv : TEXCOORD4; float2 inwardUv : TEXCOORD5; float2 aoUv : TEXCOORD6; };
 MeshDataOut VSMesh(MeshDataIn v)
 {
     MeshDataOut o;
-    o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+    float3 position = meshOffset + v.pos.xyz * meshScale;
+    /* Normals follow the inverse of the stretch. */
+    float3 normal = normalize(v.normal / meshScale);
+    float2 uv = meshUvTransform.xy + v.uv * meshUvTransform.zw;
+    o.pos = mul(float4(position, 1.0), ViewProj);
     o.clipPos = o.pos;
-    o.uv = v.uv;
-    o.worldPosition = meshOrigin + meshAxisX * v.pos.x +
-        meshAxisY * v.pos.y + meshAxisZ * v.pos.z;
-    o.surfaceNormal = meshNormalX * v.normal.x + meshNormalY * v.normal.y +
-        meshNormalZ * v.normal.z;
+    o.uv = uv;
+    o.aoUv = v.aoUv;
+    o.worldPosition = meshOrigin + meshAxisX * position.x +
+        meshAxisY * position.y + meshAxisZ * position.z;
+    o.surfaceNormal = meshNormalX * normal.x + meshNormalY * normal.y +
+        meshNormalZ * normal.z;
     /* Walls unfold the maps outwards from the face, so they do not smear
      * along the extrusion axis. */
-    float2 outward = v.normal.xy / max(length(v.normal.xy), 0.000001);
-    o.mapUv = materialMapTransform.xy + v.uv * materialMapTransform.zw +
-        outward * (v.pos.z * saturate(1.0 - abs(v.normal.z) * 2.0)) /
+    float2 outward = normal.xy / max(length(normal.xy), 0.000001);
+    o.mapUv = materialMapTransform.xy + uv * materialMapTransform.zw +
+        outward * (meshUnfold * position.z * saturate(1.0 - abs(normal.z) * 2.0)) /
         max(materialBoxSize, float2(0.0001, 0.0001));
     /* Raster step of one layer unit from the outline into the face. */
-    o.inwardUv = length(v.normal.xy) > 0.001
+    o.inwardUv = length(normal.xy) > 0.001 && meshUnfold > 0.5
         ? -outward / max(meshRasterSize, float2(0.0001, 0.0001))
         : float2(0.0, 0.0);
     return o;
 }
-float4 PSMesh(MeshDataOut v) : TARGET
+/* A mesh UV outside the fill raster repeats, as the material maps do.
+ * Clamping it would read the raster's transparent border as coverage. */
+float2 mesh_repeat_uv(float2 uv)
+{
+    float2 size = max(abs(meshUvTransform.zw), float2(0.000001, 0.000001));
+    float2 raw = (uv - meshUvTransform.xy) / size;
+    if (raw.x < -0.001 || raw.x > 1.001)
+        raw.x = frac(raw.x);
+    if (raw.y < -0.001 || raw.y > 1.001)
+        raw.y = frac(raw.y);
+    return meshUvTransform.xy + raw * size;
+}
+float4 PSMeshShaded(MeshDataOut v) : TARGET
 {
     VertDataOut flat;
     flat.pos = v.pos;
@@ -2906,15 +3059,18 @@ float4 PSMesh(MeshDataOut v) : TARGET
      * soft stroke can leave the face partly transparent. A solid must not
      * inherit that, so the most opaque texel a little further inwards wins.
      * Authored translucency is the same at every depth and is kept. */
-    float4 texel = image.Sample(textureSampler, v.uv);
+    float2 faceUv = v.uv;
+    if (meshUnfold < 0.5)
+        faceUv = mesh_repeat_uv(v.uv);
+    float4 texel = image.Sample(textureSampler, faceUv);
     /* Nothing further inwards can win over an opaque texel. */
     if (texel.a < 0.98) {
         float4 nearTexel = image.SampleLevel(textureSampler,
-            v.uv + v.inwardUv * 1.5, 0.0);
+            faceUv + v.inwardUv * 1.5, 0.0);
         float4 midTexel = image.SampleLevel(textureSampler,
-            v.uv + v.inwardUv * 3.5, 0.0);
+            faceUv + v.inwardUv * 3.5, 0.0);
         float4 farTexel = image.SampleLevel(textureSampler,
-            v.uv + v.inwardUv * 6.0, 0.0);
+            faceUv + v.inwardUv * 6.0, 0.0);
         if (nearTexel.a > texel.a + 0.02)
             texel = nearTexel;
         if (midTexel.a > texel.a + 0.02)
@@ -2922,6 +3078,9 @@ float4 PSMesh(MeshDataOut v) : TARGET
         if (farTexel.a > texel.a + 0.02)
             texel = farTexel;
     }
+    if (meshTintReplace > 0.5)
+        texel = float4(texel.aaa, texel.a);
+    texel = float4(texel.rgb * meshTint.rgb, texel.a) * meshTint.a;
     float4 color = texel *
         (weight * transition_alpha(v.uv) * projected_mask_alpha(flat));
     if (depthOutput.x > 0.5) {
@@ -2953,10 +3112,22 @@ float4 PSMesh(MeshDataOut v) : TARGET
     if (materialPrimary.y > 0.5)
         return light_surface(color, v.worldPosition, normal, v.worldPosition,
             normal, v.mapUv, mapLod, normal, normal);
-    /* With scene lighting off the walls still need to read as depth. */
+    /* With scene lighting off the walls still need to read as depth. A 3D
+     * Object still shows the diffuse map of its material. */
+    if (meshUnfold < 0.5 && materialMapFlags.x > 0.5)
+        color.rgb *= sample_material_tile(0, v.mapUv, mapLod).rgb;
     float facing = abs(dot(normal,
         normalize(cameraWorldPosition - v.worldPosition)));
     return float4(color.rgb * (0.45 + 0.35 * facing), color.a);
+}
+float4 PSMesh(MeshDataOut v) : TARGET
+{
+    float4 shaded = PSMeshShaded(v);
+    if (depthOutput.x > 0.5 || aoAmount <= 0.0)
+        return shaded;
+    float occlusion = lerp(1.0, aoAtlas.SampleLevel(aoSampler, v.aoUv, 0.0).r,
+                           saturate(aoAmount));
+    return float4(shaded.rgb * occlusion, shaded.a);
 }
 technique Mesh { pass { vertex_shader = VSMesh(v); pixel_shader = PSMesh(v); } }
 )";
@@ -3002,10 +3173,14 @@ uniform float3 planeAxisV;
 /* Extrusion walls are a mesh in layer units on the three basis vectors. */
 uniform float3 planeAxisW;
 uniform int meshShadow;
+uniform float4 meshUvTransform;
 uniform float opacity;
 uniform float casterId;
 uniform float alphaCutoff;
 uniform int conservativeAlpha;
+/* Alpha Shadows: a texel casts with the probability of its coverage, so the
+ * receiver's filtering turns partial coverage into a lighter shadow. */
+uniform int alphaHashed;
 uniform float2 sourceTexelSize;
 uniform int pointShadow;
 uniform int pointShadowFace;
@@ -3079,13 +3254,29 @@ VertDataOut VSShadow(VertDataIn v)
         }
         o.lightClip = float4(ndcXY, normalizedDepth, 1.0);
     }
-    o.uv = v.uv;
+    o.uv = meshShadow != 0
+        ? meshUvTransform.xy + v.uv * meshUvTransform.zw : v.uv;
     o.worldPosition = worldPosition;
     return o;
 }
+/* A mesh UV outside the fill raster repeats, as the material maps do.
+ * Clamping it would read the raster's transparent border as coverage. */
+float2 mesh_repeat_uv(float2 uv)
+{
+    float2 size = max(abs(meshUvTransform.zw), float2(0.000001, 0.000001));
+    float2 raw = (uv - meshUvTransform.xy) / size;
+    if (raw.x < -0.001 || raw.x > 1.001)
+        raw.x = frac(raw.x);
+    if (raw.y < -0.001 || raw.y > 1.001)
+        raw.y = frac(raw.y);
+    return meshUvTransform.xy + raw * size;
+}
 float4 PSShadow(VertDataOut v) : TARGET
 {
-    float alpha = image.Sample(textureSampler, v.uv).a;
+    float2 faceUv = v.uv;
+    if (meshShadow != 0)
+        faceUv = mesh_repeat_uv(v.uv);
+    float alpha = image.Sample(textureSampler, faceUv).a;
     if (conservativeAlpha != 0) {
         /* Text/Clock/Ticker are alpha-cutout planes. Under strong shadow-map
          * minification a five-point quincunx can still miss a thin diagonal or
@@ -3101,13 +3292,22 @@ float4 PSShadow(VertDataOut v) : TARGET
             for (int sampleX = 0; sampleX < 4; ++sampleX) {
                 float offsetX = (float(sampleX) / 3.0 * 2.0 - 1.0) * radius.x;
                 alpha = max(alpha, image.Sample(textureSampler,
-                    v.uv + float2(offsetX, offsetY)).a);
+                    faceUv + float2(offsetX, offsetY)).a);
             }
         }
     }
     alpha *= opacity;
     float effectiveCutoff = conservativeAlpha != 0
         ? min(alphaCutoff, 0.0005) : alphaCutoff;
+    if (alphaHashed != 0) {
+        /* Hash of the light-space cell (about one shadow-map texel) and the
+         * caster, stable from frame to frame. */
+        float2 cell = floor(v.lightClip.xy / max(abs(v.lightClip.w), 0.000001) *
+            1024.0);
+        float hashed = frac(sin(dot(cell + casterId * 0.618,
+            float2(12.9898, 78.233))) * 43758.5453);
+        effectiveCutoff = max(effectiveCutoff, hashed);
+    }
     if (alpha < effectiveCutoff)
         discard;
     float depth = pointShadow != 0
@@ -3160,13 +3360,8 @@ float transition_alpha(float2 uv)
  else if(wipeDirection!=0){if(wipeDirection==2){float e=1.0-r;a=smoothstep(e,e+f,uv.x);}else if(wipeDirection==3){float e=1.0-r;a=smoothstep(e,e+f,uv.y);}else if(wipeDirection==4)a=1.0-smoothstep(r-f,r,uv.y);else a=1.0-smoothstep(r-f,r,uv.x);}
  return clamp(a,0.0,1.0);
 }
-float mix_lum(float3 c){return dot(c,float3(0.30,0.59,0.11));}
-float mix_sat(float3 c){return max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b));}
-float3 mix_clip(float3 c){float l=mix_lum(c);float n=min(c.r,min(c.g,c.b));float x=max(c.r,max(c.g,c.b));if(n<0.0)c=l+((c-l)*l)/max(l-n,0.000001);if(x>1.0)c=l+((c-l)*(1.0-l))/max(x-l,0.000001);return clamp(c,0.0,1.0);}
-float3 mix_set_lum(float3 c,float l){return mix_clip(c+(l-mix_lum(c)));}
-float3 mix_set_sat(float3 c,float sat){float n=min(c.r,min(c.g,c.b));float x=max(c.r,max(c.g,c.b));return x>n?(c-n)*(sat/(x-n)):float3(0.0,0.0,0.0);}
-float3 adjustment_blend(float3 base,float3 src){if(blendMode==1)return base*src;if(blendMode==2)return min(base+src,1.0);if(blendMode==3)return 1.0-(1.0-base)*(1.0-src);if(blendMode==4)return lerp(2.0*base*src,1.0-2.0*(1.0-base)*(1.0-src),step(0.5,base));if(blendMode==5)return mix_set_lum(mix_set_sat(src,mix_sat(base)),mix_lum(base));return src;}
-float4 PSMix(VertDataOut v):TARGET{float4 a=originalImage.Sample(textureSampler,v.uv);float4 b=effectedImage.Sample(textureSampler,v.uv);float coverage=step(0.5,clamp(coverageImage.Sample(textureSampler,v.uv).a,0.0,1.0));if(coverageInvert!=0)coverage=1.0-coverage;float aa=clamp(a.a,0.0,1.0);float ba=clamp(b.a,0.0,1.0);float3 ac=aa>0.000001?a.rgb/aa:float3(0.0,0.0,0.0);float3 bc=ba>0.000001?b.rgb/ba:float3(0.0,0.0,0.0);float3 blended=adjustment_blend(ac,bc);/* Process the existing artwork only inside the adjustment coverage. The editor checkerboard is not part of either texture, so it cannot be blurred or color-corrected. *//* The effect is evaluated from the complete lower composite. Inside the
+//FXM_BLEND_MODES
+float4 PSMix(VertDataOut v):TARGET{float4 a=originalImage.Sample(textureSampler,v.uv);float4 b=effectedImage.Sample(textureSampler,v.uv);float coverage=step(0.5,clamp(coverageImage.Sample(textureSampler,v.uv).a,0.0,1.0));if(coverageInvert!=0)coverage=1.0-coverage;float aa=clamp(a.a,0.0,1.0);float ba=clamp(b.a,0.0,1.0);float3 ac=aa>0.000001?a.rgb/aa:float3(0.0,0.0,0.0);float3 bc=ba>0.000001?b.rgb/ba:float3(0.0,0.0,0.0);float3 blended=fxm_blend(ac,bc,blendMode);/* Process the existing artwork only inside the adjustment coverage. The editor checkerboard is not part of either texture, so it cannot be blurred or color-corrected. *//* The effect is evaluated from the complete lower composite. Inside the
 coverage use the effected alpha as well as its color, otherwise blur kernels
 are clipped back to the original per-pixel alpha and crossing text/shapes only
 blur partially. Color-only effects keep the same alpha naturally. */float4 inside=float4(blended*ba,ba);float t=clamp(amount*coverage*transition_alpha(v.uv),0.0,1.0);float4 result=lerp(a,inside,t);/* Preserve effect-generated pixels that expand beyond the adjustment bounds (drop shadow, glow, bloom, blur tails). Only the alpha newly created by the effect is admitted outside coverage, so opaque background pixels outside the adjustment region are not recolored. */float halo=0.0;return lerp(result,b,halo);}
@@ -3281,6 +3476,40 @@ float4 PSShape(VertDataOut v) : TARGET {
 technique Draw { pass { vertex_shader = VSDefault(v); pixel_shader = PSShape(v); } }
 )";
 
+/* Compile jobs keep the pointer, so each expanded source lives for good. */
+static const char *gpu_blend_shader_source(const char *source)
+{
+    static std::mutex mutex;
+    static std::map<const char *, std::string> expanded;
+    std::lock_guard<std::mutex> lock(mutex);
+    std::string &result = expanded[source];
+    if (result.empty())
+        result = fxm_shader_with_blend_modes(source);
+    return result.c_str();
+}
+
+static constexpr const char *kGpuEffectModeMixEffect = R"(
+uniform float4x4 ViewProj;
+uniform texture2d originalImage;
+uniform texture2d effectedImage;
+uniform int blendMode;
+sampler_state textureSampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
+struct VertDataIn { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+struct VertDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+VertDataOut VSDefault(VertDataIn v) { VertDataOut o; o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj); o.uv = v.uv; return o; }
+//FXM_BLEND_MODES
+float4 PSEffectMode(VertDataOut v) : TARGET
+{
+    float4 a = originalImage.Sample(textureSampler, v.uv);
+    float4 b = effectedImage.Sample(textureSampler, v.uv);
+    float3 ac = a.a > 0.000001 ? a.rgb / a.a : float3(0.0, 0.0, 0.0);
+    float3 bc = b.a > 0.000001 ? b.rgb / b.a : float3(0.0, 0.0, 0.0);
+    float3 mixed = lerp(bc, fxm_composite(ac, bc, 1.0, blendMode, v.uv), clamp(a.a, 0.0, 1.0));
+    return float4(clamp(mixed, 0.0, 1.0) * b.a, b.a);
+}
+technique Draw { pass { vertex_shader = VSDefault(v); pixel_shader = PSEffectMode(v); } }
+)";
+
 static constexpr const char *kGpuFrameBlendEffect = R"(
 uniform float4x4 ViewProj;
 uniform texture2d background;
@@ -3291,36 +3520,7 @@ sampler_state textureSampler { Filter = Linear; AddressU = Clamp; AddressV = Cla
 struct VertDataIn { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 struct VertDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 VertDataOut VSDefault(VertDataIn v) { VertDataOut o; o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj); o.uv = v.uv; return o; }
-float blend_lum(float3 c) { return dot(c, float3(0.30, 0.59, 0.11)); }
-float blend_sat(float3 c) { return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); }
-float3 blend_clip_color(float3 c)
-{
-    float l = blend_lum(c);
-    float n = min(c.r, min(c.g, c.b));
-    float x = max(c.r, max(c.g, c.b));
-    if (n < 0.0) c = l + ((c - l) * l) / max(l - n, 0.000001);
-    if (x > 1.0) c = l + ((c - l) * (1.0 - l)) / max(x - l, 0.000001);
-    return clamp(c, 0.0, 1.0);
-}
-float3 blend_set_lum(float3 c, float l)
-{
-    return blend_clip_color(c + (l - blend_lum(c)));
-}
-float3 blend_set_sat(float3 c, float s)
-{
-    float n = min(c.r, min(c.g, c.b));
-    float x = max(c.r, max(c.g, c.b));
-    return x > n ? (c - n) * (s / (x - n)) : float3(0.0, 0.0, 0.0);
-}
-float3 blend_color(float3 cb, float3 cs, int mode)
-{
-    if (mode == 1) return cb * cs;
-    if (mode == 2) return min(cb + cs, 1.0);
-    if (mode == 3) return 1.0 - (1.0 - cb) * (1.0 - cs);
-    if (mode == 4) return lerp(2.0 * cb * cs, 1.0 - 2.0 * (1.0 - cb) * (1.0 - cs), step(0.5, cb));
-    if (mode == 5) return blend_set_lum(blend_set_sat(cs, blend_sat(cb)), blend_lum(cb));
-    return cs;
-}
+//FXM_BLEND_MODES
 float4 PSBlend(VertDataOut v) : TARGET
 {
     float4 dst = background.Sample(textureSampler, v.uv);
@@ -3331,7 +3531,18 @@ float4 PSBlend(VertDataOut v) : TARGET
     float sa = sourceAlpha * layerOpacity;
     float3 cb = da > 0.000001 ? dst.rgb / da : float3(0.0, 0.0, 0.0);
     float3 cs = sourceAlpha > 0.000001 ? src.rgb / sourceAlpha : float3(0.0, 0.0, 0.0);
-    float3 blended = blend_color(cb, cs, blendMode);
+    if (blendMode == 6)
+        return fxm_noise(v.uv) < sa ? float4(cs, 1.0) : dst;
+    if (blendMode == 27) return dst * sa;
+    if (blendMode == 28) return dst * (fxm_lum(cs) * sa);
+    if (blendMode == 29) return dst * (1.0 - sa);
+    if (blendMode == 30) return dst * (1.0 - fxm_lum(cs) * sa);
+    if (blendMode == 31) {
+        float total = min(sa + da, 1.0);
+        float3 sum = (src.rgb * layerOpacity + dst.rgb) * (total / max(sa + da, 0.000001));
+        return float4(clamp(sum, 0.0, total), total);
+    }
+    float3 blended = fxm_blend(cb, cs, blendMode);
     float outA = sa + da * (1.0 - sa);
     // AE-style source-over composition in premultiplied-alpha space.
     // The foreground texture is already premultiplied by sourceAlpha, so its
@@ -3503,10 +3714,16 @@ static gs_texture_t *extension_image_texture(const QString &absolute_path)
 }
 
 struct TitleGpuRenderSession {
+    /* Format of the intermediate colour surfaces; see gpu_title_needs_hdr(). */
+    gs_color_format color_format = GS_BGRA;
+    /* 8-bit result of a floating-point destination composite. */
+    gs_texrender_t *hdr_resolve_target = nullptr;
     struct LayerRaster {
         std::string key;
         std::string content_fingerprint;
         uint64_t content_fingerprint_revision = std::numeric_limits<uint64_t>::max();
+        /* Same, for the layer with its effect stack (effect output cache). */
+        std::string effect_fingerprint;
         std::string effect_cache_key;
         QImage pending_image;
         /* First-publication safety net for GPU text. The compatibility raster
@@ -3561,6 +3778,7 @@ struct TitleGpuRenderSession {
         std::string transform_grid_key;
         GpuExtrusionBuffers extrusion_mesh;
         std::string extrusion_mesh_key;
+        GpuMeshPlacement mesh_placement;
         /* The shadow pass and the colour pass both need a chart's outline for
          * the same frame; computing it is a full chart layout. */
         double chart_outline_time = -1.0;

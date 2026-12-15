@@ -44,50 +44,66 @@ float4 PSChromaticAberration(VertDataOut v_in) : TARGET
     float4 base = sample_image(v_in.uv);
     float4 r = sample_image(v_in.uv + shift);
     float4 b = sample_image(v_in.uv - shift);
-    float4 outv = float4(r.r, base.g, b.b, base.a);
+    /* Coverage follows the shifted channels so fringes survive outside the artwork. */
+    float4 outv = float4(r.r, base.g, b.b, max(base.a, max(r.a, b.a)));
     return mix_base(base, outv);
 }
 float4 PSDirectionalBlur(VertDataOut v_in) : TARGET
 {
-    float2 d = direction * texelSize * max(radius, 0.0) * 0.25;
-    float4 sum = sample_image(v_in.uv) * 0.20;
-    sum += (sample_image(v_in.uv+d)+sample_image(v_in.uv-d))*0.16;
-    sum += (sample_image(v_in.uv+d*2.0)+sample_image(v_in.uv-d*2.0))*0.12;
-    sum += (sample_image(v_in.uv+d*3.0)+sample_image(v_in.uv-d*3.0))*0.08;
-    sum += (sample_image(v_in.uv+d*4.0)+sample_image(v_in.uv-d*4.0))*0.04;
-    return mix_base(sample_image(v_in.uv), sum);
+    /* Tap count follows the blur length, so long blurs stay continuous. */
+    float reach = max(radius, 0.0);
+    int taps = int(clamp(ceil(reach * 0.75), 4.0, 32.0));
+    float2 d = direction * texelSize * reach / float(taps);
+    float4 sum = sample_image(v_in.uv);
+    float total = 1.0;
+    for (int i = 1; i <= taps; ++i) {
+        float w = 1.0 - 0.8 * (float(i) / float(taps));
+        sum += (image.SampleLevel(textureSampler, v_in.uv + d * float(i), 0.0) +
+                image.SampleLevel(textureSampler, v_in.uv - d * float(i), 0.0)) * w;
+        total += 2.0 * w;
+    }
+    return mix_base(sample_image(v_in.uv), sum / total);
 }
 float4 PSZoomBlur(VertDataOut v_in) : TARGET
 {
-    float2 v = (center - v_in.uv) * max(radius,0.0) * 0.0025;
-    float4 sum = sample_image(v_in.uv) * 0.20;
-    sum += sample_image(v_in.uv+v)*0.16;
-    sum += sample_image(v_in.uv+v*2.0)*0.14;
-    sum += sample_image(v_in.uv+v*3.0)*0.12;
-    sum += sample_image(v_in.uv+v*4.0)*0.10;
-    sum += sample_image(v_in.uv+v*5.0)*0.08;
-    sum += sample_image(v_in.uv+v*6.0)*0.06;
-    sum += sample_image(v_in.uv+v*7.0)*0.04;
-    sum += sample_image(v_in.uv+v*8.0)*0.02;
-    return mix_base(sample_image(v_in.uv), sum);
+    /* Reach never passes the zoom centre, which mirrored and ghosted the image. */
+    float2 v = (center - v_in.uv) * min(max(radius, 0.0) * 0.02, 0.9);
+    int taps = int(clamp(ceil(length(v / texelSize) * 0.75), 8.0, 64.0));
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float total = 0.0;
+    for (int i = 0; i < taps; ++i) {
+        float t = float(i) / float(taps);
+        float w = 1.0 - 0.9 * t;
+        sum += image.SampleLevel(textureSampler, v_in.uv + v * t, 0.0) * w;
+        total += w;
+    }
+    return mix_base(sample_image(v_in.uv), sum / total);
 }
 float4 PSRadialBlur(VertDataOut v_in) : TARGET
 {
-    float2 p=v_in.uv-center;
-    float a=max(radius,0.0)*0.00035;
-    float4 sum=sample_image(v_in.uv)*0.20;
-    sum+=(sample_image(center+rotate2(p,a))+sample_image(center+rotate2(p,-a)))*0.16;
-    sum+=(sample_image(center+rotate2(p,a*2.0))+sample_image(center+rotate2(p,-a*2.0)))*0.12;
-    sum+=(sample_image(center+rotate2(p,a*3.0))+sample_image(center+rotate2(p,-a*3.0)))*0.08;
-    sum+=(sample_image(center+rotate2(p,a*4.0))+sample_image(center+rotate2(p,-a*4.0)))*0.04;
-    return mix_base(sample_image(v_in.uv),sum);
+    /* Rotate in pixels: rotating in UV space bent circles into ellipses. */
+    float2 p = (v_in.uv - center) / texelSize;
+    float reach = max(radius, 0.0) * 0.0014;
+    int taps = int(clamp(ceil(length(p) * reach * 0.75), 4.0, 32.0));
+    float step_angle = reach / float(taps);
+    float4 sum = sample_image(v_in.uv);
+    float total = 1.0;
+    for (int i = 1; i <= taps; ++i) {
+        float w = 1.0 - 0.8 * (float(i) / float(taps));
+        float a = step_angle * float(i);
+        sum += (image.SampleLevel(textureSampler, center + rotate2(p, a) * texelSize, 0.0) +
+                image.SampleLevel(textureSampler, center + rotate2(p, -a) * texelSize, 0.0)) * w;
+        total += 2.0 * w;
+    }
+    return mix_base(sample_image(v_in.uv), sum / total);
 }
 float4 PSRipple(VertDataOut v_in) : TARGET
 {
-    float2 p=v_in.uv-center;
-    float d=length(p);
-    float2 n=d>0.00001?p/d:float2(0.0,0.0);
-    float wave=sin(d*max(scale,0.001)*6.2831853+evolution)*amount;
+    /* Distances are measured in pixels, so the rings stay round. */
+    float2 p=(v_in.uv-center)/texelSize;
+    float len=length(p);
+    float2 n=len>0.001?p/len:float2(0.0,0.0);
+    float wave=sin(len*texelSize.y*max(scale,0.001)*6.2831853+evolution)*amount;
     float2 uv=v_in.uv+n*wave*texelSize*8.0;
     return mix_base(sample_image(v_in.uv),sample_image(uv));
 }
@@ -142,7 +158,7 @@ float4 PSScanlines(VertDataOut v_in) : TARGET
     float2 axis=float2(cos(radians),sin(radians));
     float coordinate=dot(v_in.uv/texelSize,axis);
     float stripe=0.5+0.5*cos(coordinate*6.2831853/max(scale,1.0)+evolution);
-    stripe=smoothstep(softness,1.0,stripe);
+    stripe=smoothstep(min(softness,0.9),1.0,stripe);
     float darken=1.0-saturate(amount)*(1.0-stripe);
     return mix_base(base,float4(base.rgb*darken,base.a));
 }

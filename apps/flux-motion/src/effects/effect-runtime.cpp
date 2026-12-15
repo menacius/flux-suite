@@ -1,4 +1,5 @@
 #include "effect-runtime.h"
+#include "blend-modes.h"
 
 #include "performance-counters.h"
 #include "title-data.h"
@@ -35,6 +36,13 @@ bool layer_influences_backdrop(const Layer &layer)
 
 bool title_requires_destination_compositing(const Title &title)
 {
+    if (backdrop_influence_disabled())
+        return false;
+    /* Stencil and silhouette cut the graphic itself; compositing against the
+     * scene would punch the hole through the scene as well. */
+    for (const auto &layer_ptr : title.layers)
+        if (layer_ptr && blend_mode_is_alpha_operator(layer_ptr->blend_mode))
+            return false;
     for (const auto &layer_ptr : title.layers) {
         /* A hidden layer reads nothing from the destination; counting it kept
          * the whole title off the prerender cache. */
@@ -415,9 +423,12 @@ ResolvedLayerEffect resolve_layer_effect(const LayerEffect &effect, double time)
         0.0, evaluate(effect.size_prop, effect.effect_size, time)));
     const double evaluated_distance = evaluate(
         effect.distance_prop, effect.effect_distance, time);
+    /* A 3D lens flare keeps its Z in Distance; negative is towards the camera. */
     resolved.effect_distance = static_cast<float>(
         effect.type == LayerEffectType::DisplacementMap
             ? std::clamp(evaluated_distance, -4096.0, 4096.0)
+        : effect.type == LayerEffectType::LensFlare
+            ? std::clamp(evaluated_distance, -1000000.0, 1000000.0)
             : std::max(0.0, evaluated_distance));
     resolved.effect_angle = static_cast<float>(
         evaluate(effect.angle_prop, effect.effect_angle, time));
@@ -473,7 +484,9 @@ ResolvedLayerEffect resolve_layer_effect(const LayerEffect &effect, double time)
     resolved.effect_center_y = static_cast<float>(
         evaluate(effect.center_y_prop, effect.effect_center_y, time));
     resolved.effect_complexity = static_cast<float>(std::clamp(
-        evaluate(effect.complexity_prop, effect.effect_complexity, time), 1.0, 12.0));
+        evaluate(effect.complexity_prop, effect.effect_complexity, time), 1.0,
+        /* Posterize stores its level count here. */
+        effect.type == LayerEffectType::Posterize ? 64.0 : 12.0));
     resolved.effect_evolution = static_cast<float>(
         evaluate(effect.evolution_prop, effect.effect_evolution, time));
     resolved.effect_schema_version = effect.extension_schema_version;
@@ -618,7 +631,7 @@ EffectBoundsExpansion effect_bounds_expansion(const ResolvedLayerEffect &effect,
         return symmetric(std::abs(effect.effect_amount) * 8.0 + 4.0);
     case LayerEffectType::LensFlare:
         return symmetric(std::max(layer_width, layer_height) *
-                         effect.effect_size * effect.effect_scale * 11.0 + 12.0);
+                         std::clamp(effect.effect_scale, 0.0f, 3.0f) * 0.35 + 12.0);
     case LayerEffectType::FilmDistortion:
     case LayerEffectType::AnalogDistortion:
     case LayerEffectType::DigitalDistortion:

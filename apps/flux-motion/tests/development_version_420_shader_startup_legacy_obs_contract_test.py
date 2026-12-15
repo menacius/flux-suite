@@ -16,5 +16,5 @@ assert "lightingEnabled" not in unlit
 assert "lit_copy_effect" in session
 assert '"core:lit-layer-copy"' in draw
 assert re.search(r"lighting_enabled\s*\?\s*session->lit_copy_effect\s*:\s*session->copy_effect", draw)
-assert 'legacy_si.id = "broadcast_graphics_live_source"' in registration
-print("Development Version 420 shader startup and legacy OBS contract passed.")
+assert 'broadcast_graphics_live_source' not in registration
+print("Development Version 420 shader startup and OBS source contract passed.")

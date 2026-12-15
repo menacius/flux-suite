@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="59 58 140 140">
+<!-- The "F" of flux-motion-icon.svg (same three bars, no tile); tinted at runtime. -->
+<rect x="64" y="66" width="130" height="30" rx="15" fill="#000"/>
+<rect x="64" y="113" width="100" height="30" rx="15" fill="#000"/>
+<rect x="64" y="160" width="46" height="30" rx="15" fill="#000"/>
+</svg>

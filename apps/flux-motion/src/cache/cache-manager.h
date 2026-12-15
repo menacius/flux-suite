@@ -1,12 +1,14 @@
 #pragma once
 
 #include "title-data.h"
+#include "cache-frame-signature.h"
 
 #include <QObject>
 #include <QByteArray>
 #include <QImage>
 #include <QHash>
 #include <QSet>
+#include <QStringList>
 #include <QMutex>
 #include <QDateTime>
 #include <QReadWriteLock>
@@ -218,7 +220,8 @@ public:
     FrameCacheState state(const CacheFrameKey &key) const;
     FrameCacheState stateForFrame(const QString &title_id, int frame) const;
     void setState(const CacheFrameKey &key, FrameCacheState state);
-    void markRange(const QString &title_id, int first_frame, int last_frame, FrameCacheState state);
+    void markRange(const QString &title_id, int first_frame, int last_frame, FrameCacheState state,
+                   const QSet<CacheFrameKey> *keep = nullptr);
     void clearTitle(const QString &title_id);
     void resetTransient(const QString &title_id = QString());
     void clear();
@@ -251,6 +254,8 @@ public:
     struct Job {
         CacheFrameKey key;
         std::shared_ptr<Title> title;
+        // Whole-title visual hash of `title`; key.content_hash is per frame.
+        QString revision;
         double time = 0.0;
         int priority = 0;
         bool live_cue = false;
@@ -355,6 +360,10 @@ public:
     bool cacheEnabled() const { return cache_enabled_.load(); }
     void setCacheEnabled(bool enabled);
     void setInteractiveBypass(bool bypass);
+    /* Holds back background prerendering for as long as a canvas drag lasts.
+     * Unlike the bypass above it keeps cached frames readable and does not
+     * expire with the invalidation timer while the pointer rests mid-drag. */
+    void setCanvasManipulationActive(bool active);
     void setEditorPrerenderFocus(const QString &title_id, bool active);
     void setRamCacheLimitMb(int megabytes);
     void setDiskCacheLocation(const QString &path);
@@ -419,9 +428,14 @@ private:
     CacheFrameKey keyForTime(const Title &title, double time, const QString &known_content_hash) const;
     QVector<CacheFrameKey> frameKeysForTitle(const Title &title) const;
     QString contentHash(const Title &title) const;
+    QString serializeVisualState(const Title &title,
+                                 fxm::cache_signature::Source *slices) const;
+    /* Cache identity of one frame of the title revision `revision`. */
+    QString frameContentHash(const Title &title, const QString &revision, int frame) const;
     QString evaluatedVisualStateHash(const Title &title, double time, const QString &known_content_hash) const;
     QString adaptiveVisualStateHash(const Title &title, double time, const QString &known_content_hash) const;
-    QString temporalStateKey(const CacheFrameKey &key, const QString &visual_state_hash) const;
+    QString temporalStateKey(const CacheFrameKey &key, const QString &revision,
+                             const QString &visual_state_hash) const;
     QVector<CacheTileRegion> tilesForRect(const QRect &rect, const QSize &frame_size) const;
     QRect layerDirtyRect(const Title &title, const Layer &layer) const;
     QString tileStateKey(const QString &title_id, int frame) const;
@@ -487,7 +501,22 @@ private:
     void bumpTitleGeneration(const QString &title_id);
     bool jobIsCurrent(const RenderQueueManager::Job &job) const;
     std::shared_ptr<Title> snapshotForJob(const std::shared_ptr<Title> &title,
+                                          const QString &revision,
                                           const CacheFrameKey &key);
+
+    struct FrameSignatureTable {
+        fxm::cache_signature::Source source;
+        QHash<int, QString> frames;
+    };
+    /* Timeline cache strip: visual states already hashed for one content
+     * revision. GUI thread only. */
+    mutable QString static_strip_key_;
+    mutable QHash<int, QString> static_strip_hashes_;
+    mutable QMutex frame_signature_mutex_;
+    mutable QHash<QString, std::shared_ptr<FrameSignatureTable>> frame_signature_tables_;
+    mutable QStringList frame_signature_order_;
+    /* Frames an edit did not reach; invalidation must leave them cached. */
+    QHash<QString, QSet<CacheFrameKey>> retained_keys_by_title_;
 
     RamFrameCache ram_cache_;
     DiskFrameCache disk_cache_;
@@ -498,6 +527,7 @@ private:
     std::atomic_bool paused_{false};
     std::atomic_bool cache_enabled_{true};
     std::atomic_bool interactive_bypass_{false};
+    std::atomic_bool canvas_manipulation_{false};
     mutable QMutex editor_focus_mutex_;
     QString editor_focus_title_id_;
     bool editor_focus_active_ = false;

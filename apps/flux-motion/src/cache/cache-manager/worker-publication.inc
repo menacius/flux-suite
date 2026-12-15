@@ -463,8 +463,8 @@ void CacheManager::workerLoop()
                     if (!pending_live_cue_structure_refreshes_.isEmpty())
                         return true;
                 }
-                const bool urgent_only =
-                    paused_.load() || interactive_bypass_.load();
+                const bool urgent_only = paused_.load() ||
+                    interactive_bypass_.load() || canvas_manipulation_.load();
                 if (urgent_only)
                     return queue_.hasAvailableJob(true);
                 bool editor_focus_active = false;
@@ -495,7 +495,8 @@ void CacheManager::workerLoop()
         }
 
         RenderQueueManager::Job job;
-        const bool urgent_only = paused_.load() || interactive_bypass_.load();
+        const bool urgent_only = paused_.load() ||
+            interactive_bypass_.load() || canvas_manipulation_.load();
         bool editor_focus_active = false;
         QString editor_title_id;
         {
@@ -687,8 +688,8 @@ bool CacheManager::renderJob(RenderQueueManager::Job job)
         titleCacheability(job.title) == TitleCacheability::Cacheable;
     const QString temporal_state_key = temporal_dedup_allowed
         ? temporalStateKey(
-              job.key, evaluatedVisualStateHash(
-                           *job.title, job.time, job.key.content_hash))
+              job.key, job.revision, evaluatedVisualStateHash(
+                           *job.title, job.time, job.revision))
         : QString();
 
     /* A CPU/disk-resident frame does not need to be rerendered merely to become
@@ -774,8 +775,8 @@ bool CacheManager::renderJob(RenderQueueManager::Job job)
                 temporal_canonical_keys_.constFind(temporal_state_key);
             if (canonical != temporal_canonical_keys_.cend()) {
                 canonical_key = canonical.value();
-                have_canonical = canonical_key == job.key ||
-                    canonical_key.content_hash == job.key.content_hash;
+                /* The state key already names the title revision. */
+                have_canonical = true;
             }
         }
 
@@ -888,12 +889,12 @@ bool CacheManager::renderJob(RenderQueueManager::Job job)
 
     TitleGpuReadbackTicket ticket;
     bool submitted = render_title_gpu_cache_submit_readback(
-        *job.title, job.time, gpu_cache_model_revision(job.key),
+        *job.title, job.time, gpu_cache_model_revision(job),
         job.key.toString().toStdString(), readback_region, ticket);
     if (!submitted && hasPendingGpuReadbacks()) {
         resolveOldestGpuReadback(true);
         submitted = render_title_gpu_cache_submit_readback(
-            *job.title, job.time, gpu_cache_model_revision(job.key),
+            *job.title, job.time, gpu_cache_model_revision(job),
             job.key.toString().toStdString(), readback_region, ticket);
     }
     if (!submitted) {
@@ -1078,7 +1079,7 @@ bool CacheManager::resolveOldestGpuReadback(bool force)
                 temporal_canonical_keys_[pending.temporal_state_key] =
                     job.key;
         }
-        rememberVisualHash(*job.title, job.key.content_hash);
+        rememberVisualHash(*job.title, job.revision);
     }
 
     if (job.live_cue) {

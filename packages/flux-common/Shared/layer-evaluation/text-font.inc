@@ -18,11 +18,28 @@ static QLocale locale_for_text_transform(const QString &text)
 }
 
 
-static QString php_date_format(const QString &format, const QDateTime &date_time)
+static QString php_date_format(const QString &format, const QDateTime &date_time,
+                               const QLocale &locale = QLocale::c())
 {
     QString out;
     const QDate date = date_time.date();
     const QTime time = date_time.time();
+    /* With a day number the month takes its in-date form ("9 Δεκεμβρίου"),
+     * on its own the standalone one ("Δεκέμβριος"). */
+    bool with_day = false;
+    for (int i = 0; i < format.size(); ++i) {
+        if (format.at(i) == QLatin1Char('\\')) { ++i; continue; }
+        if (format.at(i) == QLatin1Char('d') || format.at(i) == QLatin1Char('j'))
+            with_day = true;
+    }
+    auto month_name = [&](QLocale::FormatType type) {
+        return with_day ? locale.monthName(date.month(), type)
+                        : locale.standaloneMonthName(date.month(), type);
+    };
+    const QString am = locale.language() == QLocale::C ? QStringLiteral("AM")
+                                                       : locale.amText();
+    const QString pm = locale.language() == QLocale::C ? QStringLiteral("PM")
+                                                       : locale.pmText();
     for (int i = 0; i < format.size(); ++i) {
         const QChar token = format.at(i);
         if (token == QLatin1Char('\\') && i + 1 < format.size()) {
@@ -31,17 +48,17 @@ static QString php_date_format(const QString &format, const QDateTime &date_time
         }
         switch (token.unicode()) {
         case 'd': out += QString("%1").arg(date.day(), 2, 10, QChar('0')); break;
-        case 'D': out += date_time.toString("ddd"); break;
+        case 'D': out += locale.dayName(date.dayOfWeek(), QLocale::ShortFormat); break;
         case 'j': out += QString::number(date.day()); break;
-        case 'l': out += date_time.toString("dddd"); break;
-        case 'F': out += date_time.toString("MMMM"); break;
+        case 'l': out += locale.dayName(date.dayOfWeek(), QLocale::LongFormat); break;
+        case 'F': out += month_name(QLocale::LongFormat); break;
         case 'm': out += QString("%1").arg(date.month(), 2, 10, QChar('0')); break;
-        case 'M': out += date_time.toString("MMM"); break;
+        case 'M': out += month_name(QLocale::ShortFormat); break;
         case 'n': out += QString::number(date.month()); break;
         case 'Y': out += QString::number(date.year()); break;
         case 'y': out += QString("%1").arg(date.year() % 100, 2, 10, QChar('0')); break;
-        case 'a': out += (time.hour() < 12 ? "am" : "pm"); break;
-        case 'A': out += (time.hour() < 12 ? "AM" : "PM"); break;
+        case 'a': out += (time.hour() < 12 ? am : pm).toLower(); break;
+        case 'A': out += (time.hour() < 12 ? am : pm).toUpper(); break;
         case 'g': { int h = time.hour() % 12; out += QString::number(h == 0 ? 12 : h); break; }
         case 'G': out += QString::number(time.hour()); break;
         case 'h': { int h = time.hour() % 12; out += QString("%1").arg(h == 0 ? 12 : h, 2, 10, QChar('0')); break; }
@@ -59,7 +76,10 @@ static QString clock_text_for_layer(const Layer &layer)
 {
     QString format = QString::fromStdString(layer.clock_format);
     if (format.isEmpty()) format = QStringLiteral("H:i:s");
-    return php_date_format(format, QDateTime::currentDateTime());
+    const QLocale locale = layer.clock_locale.empty()
+        ? QLocale::system()
+        : QLocale(QString::fromStdString(layer.clock_locale));
+    return php_date_format(format, QDateTime::currentDateTime(), locale);
 }
 
 static QString display_text_for_style(const Layer &layer)

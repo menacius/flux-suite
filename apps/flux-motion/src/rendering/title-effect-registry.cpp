@@ -1,4 +1,7 @@
 #include "title-effect-registry.h"
+#include "effects/blend-modes.h"
+
+#include <QFile>
 #include "extensions/effect-extension-catalog.h"
 
 #include "title-logger.h"
@@ -15,169 +18,6 @@
 
 namespace {
 
-static constexpr const char *kEmbeddedLensFlareEffect = R"FXMFX(uniform float4x4 ViewProj;
-uniform texture2d image;
-uniform float2 texelSize;
-uniform float4 effectColor;
-uniform float4 secondaryColor;
-uniform float opacity;
-uniform float amount;
-uniform float scale;
-uniform float radius;
-uniform float spread;
-uniform float falloff;
-uniform float2 center;
-uniform float angle;
-uniform float ghostCount;
-uniform float profile;
-
-sampler_state textureSampler {
-    Filter = Linear;
-    AddressU = Clamp;
-    AddressV = Clamp;
-};
-
-struct VertDataIn {
-    float4 pos : POSITION;
-    float2 uv : TEXCOORD0;
-};
-
-struct VertDataOut {
-    float4 pos : POSITION;
-    float2 uv : TEXCOORD0;
-};
-
-VertDataOut VSDefault(VertDataIn v_in)
-{
-    VertDataOut vert_out;
-    vert_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
-    vert_out.uv = v_in.uv;
-    return vert_out;
-}
-
-float flare_disc(float2 flare_pos, float discRadius, float feather)
-{
-    float safe_radius = max(discRadius, 0.0001);
-    float safe_feather = max(feather, 0.0001);
-    return 1.0 - smoothstep(safe_radius - safe_feather,
-                            safe_radius + safe_feather,
-                            length(flare_pos));
-}
-
-float flare_halo(float distance_value, float halo_radius, float decay)
-{
-    float normalized = distance_value / max(halo_radius, 0.0001);
-    return 1.0 / (1.0 + normalized * normalized * max(decay, 0.05));
-}
-
-float4 PSLensFlare(VertDataOut v_in) : TARGET
-{
-    float4 base = image.Sample(textureSampler, v_in.uv);
-
-    /* Keep the procedural geometry in square pixel space.  This avoids the
-     * DX11/OpenGL divergence caused by deriving the flare shape directly from
-     * non-square UV coordinates. */
-    float aspect = max(texelSize.y / max(texelSize.x, 0.000001), 0.0001);
-    float2 flare_pos = v_in.uv - center;
-    flare_pos.x *= aspect;
-
-    float safe_scale = max(scale, 0.001);
-    float safe_radius = max(radius * safe_scale, 0.001);
-    float distance_value = length(flare_pos);
-    float safe_falloff = max(falloff, 0.05);
-
-    float core = flare_disc(flare_pos, safe_radius * 0.38,
-                            safe_radius * 0.16);
-    float glow = flare_halo(distance_value, safe_radius * 1.55,
-                            safe_falloff * 2.0);
-    float outer_halo = flare_disc(flare_pos, safe_radius * 2.35,
-                                  safe_radius * 0.28) * 0.22;
-
-    float radians = angle * 0.01745329252;
-    float2 axis = float2(cos(radians), sin(radians));
-    float2 perpendicular = float2(-axis.y, axis.x);
-    float along_axis = abs(dot(flare_pos, axis));
-    float across_axis = abs(dot(flare_pos, perpendicular));
-    float ray_width = safe_radius * 0.055;
-    float ray_length = safe_radius * 8.0;
-    float primary_ray = (1.0 - smoothstep(0.0, ray_width, across_axis)) *
-                        (1.0 - smoothstep(safe_radius * 0.25,
-                                          ray_length, along_axis));
-    float secondary_ray = (1.0 - smoothstep(0.0, ray_width * 0.65,
-                                             along_axis)) *
-                          (1.0 - smoothstep(safe_radius * 0.25,
-                                            ray_length * 0.72,
-                                            across_axis));
-
-    /* Ghosts lie on the optical axis between the flare and the frame centre.
-     * They are written explicitly rather than through a dynamic loop because
-     * OBS must compile the same effect for D3D11 and OpenGL. */
-    float2 optical_axis = float2(0.5, 0.5) - center;
-    optical_axis.x *= aspect;
-    float safe_spread = max(spread, 0.0);
-    float ghost1 = flare_disc(flare_pos - optical_axis * (0.55 + safe_spread * 0.30),
-                              safe_radius * 0.42, safe_radius * 0.16);
-    float ghost2 = flare_disc(flare_pos - optical_axis * (1.15 + safe_spread * 0.60),
-                              safe_radius * 0.28, safe_radius * 0.12) *
-                   step(2.5, ghostCount);
-    float ghost3 = flare_disc(flare_pos - optical_axis * (1.85 + safe_spread * 0.95),
-                              safe_radius * 0.36, safe_radius * 0.14) *
-                   step(4.5, ghostCount);
-    float ghost4 = flare_disc(flare_pos + optical_axis * (0.42 + safe_spread * 0.20),
-                              safe_radius * 0.20, safe_radius * 0.10) *
-                   step(6.5, ghostCount);
-
-    float anamorphic = (1.0 - smoothstep(0.0, safe_radius * 0.045,
-                                         abs(flare_pos.y))) *
-                        (1.0 - smoothstep(safe_radius * 0.35,
-                                          safe_radius * 11.0,
-                                          abs(flare_pos.x)));
-
-    float profile_value = profile;
-    float anamorphic_profile = 1.0 - step(0.5, abs(profile_value - 1.0));
-    float warm_profile = 1.0 - step(0.5, abs(profile_value - 2.0));
-    float scifi_profile = 1.0 - step(0.5, abs(profile_value - 3.0));
-    float subtle_profile = 1.0 - step(0.5, abs(profile_value - 4.0));
-
-    float flare_shape = core * 1.35 + glow * 0.58 + outer_halo +
-                        primary_ray * (0.34 + scifi_profile * 0.30) +
-                        secondary_ray * 0.18 +
-                        ghost1 * 0.42 + ghost2 * 0.30 +
-                        ghost3 * 0.24 + ghost4 * 0.18 +
-                        anamorphic * (anamorphic_profile * 0.85 +
-                                      scifi_profile * 0.55);
-    flare_shape *= lerp(1.0, 0.48, subtle_profile);
-
-    float color_mix = saturate(distance_value /
-                               max(safe_radius * 4.0, 0.001));
-    float3 flare_color = lerp(effectColor.rgb,
-                              secondaryColor.rgb,
-                              color_mix);
-    flare_color = lerp(flare_color,
-                       float3(1.0, 0.48, 0.16),
-                       warm_profile * 0.38);
-
-    float alpha_scale = max(effectColor.a, secondaryColor.a);
-    float flare_alpha = saturate(flare_shape * max(amount, 0.0) *
-                                 clamp(opacity, 0.0, 1.0) * alpha_scale);
-
-    /* OBS textures use premultiplied alpha.  The flare is generative, so it
-     * must be able to create visible pixels even when the input is transparent
-     * while still preserving the source alpha everywhere else. */
-    float output_alpha = saturate(base.a + flare_alpha * (1.0 - base.a));
-    float3 output_rgb = saturate(base.rgb + flare_color * flare_alpha);
-    return float4(output_rgb, output_alpha);
-}
-
-technique Draw
-{
-    pass
-    {
-        vertex_shader = VSDefault(v_in);
-        pixel_shader = PSLensFlare(v_in);
-    }
-}
-)FXMFX";
 static constexpr const char *kEmbeddedDetailEffect = R"FXMFX(uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform texture2d blurredImage;
@@ -322,45 +162,65 @@ technique Draw { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSSharpe
 static constexpr const char *kEmbeddedGlareEffect = R"FXMFX(uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform texture2d blurredImage;
-uniform float2 texelSize;
+uniform texture2d streakImage;
 uniform float4 effectColor;
 uniform float4 secondaryColor;
 uniform float opacity;
 uniform float amount;
-uniform float radius;
-uniform float shadowLength;
-uniform float angle;
 uniform float softness;
 uniform float intensity;
+uniform float2 streakStep;
+uniform float streakDecay;
+uniform float streakSpread;
 
 sampler_state textureSampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
 struct VertDataIn { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 struct VertDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 VertDataOut VSDefault(VertDataIn v_in) { VertDataOut o; o.pos = mul(float4(v_in.pos.xyz,1.0), ViewProj); o.uv=v_in.uv; return o; }
-float4 glare_sample(float2 uv) { return blurredImage.Sample(textureSampler, uv); }
+
+/* One of three chained passes of seven taps, spaced four times wider each
+ * pass, so long streaks stay continuous with 21 reads per pixel. On the last
+ * pass streakSpread lets red reach farther than blue, as diffraction does. */
+float4 PSStreak(VertDataOut v_in) : TARGET
+{
+    float4 sum = image.Sample(textureSampler, v_in.uv);
+    float total = 1.0;
+    for (int i = 1; i <= 3; ++i) {
+        float w = exp(-streakDecay * float(i));
+        float2 d = streakStep * float(i);
+        float4 g = image.Sample(textureSampler, v_in.uv + d) +
+                   image.Sample(textureSampler, v_in.uv - d);
+        if (streakSpread > 0.0) {
+            float2 red = d * (1.0 + streakSpread);
+            float2 blue = d * (1.0 - streakSpread);
+            g.r = image.Sample(textureSampler, v_in.uv + red).r +
+                  image.Sample(textureSampler, v_in.uv - red).r;
+            g.b = image.Sample(textureSampler, v_in.uv + blue).b +
+                  image.Sample(textureSampler, v_in.uv - blue).b;
+        }
+        sum += g * w;
+        total += 2.0 * w;
+    }
+    return sum / total;
+}
+
 float4 PSGlare(VertDataOut v_in) : TARGET
 {
     float4 base = image.Sample(textureSampler, v_in.uv);
-    float radians = angle * 0.01745329252;
-    float2 axis = float2(cos(radians), sin(radians));
-    float2 perpendicular = float2(-axis.y, axis.x);
-    float length_pixels = max(shadowLength, max(radius, 1.0));
-    float2 d = axis * texelSize * length_pixels * 0.125;
-    float2 p = perpendicular * texelSize * max(radius, 1.0) * 0.18;
-    float4 streak = glare_sample(v_in.uv) * 0.22;
-    streak += (glare_sample(v_in.uv + d) + glare_sample(v_in.uv - d)) * 0.14;
-    streak += (glare_sample(v_in.uv + d * 2.0) + glare_sample(v_in.uv - d * 2.0)) * 0.10;
-    streak += (glare_sample(v_in.uv + d * 4.0) + glare_sample(v_in.uv - d * 4.0)) * 0.065;
-    streak += (glare_sample(v_in.uv + d * 8.0) + glare_sample(v_in.uv - d * 8.0)) * 0.035;
-    float4 cross_streak = (glare_sample(v_in.uv + p) + glare_sample(v_in.uv - p)) * 0.10;
-    float chroma = saturate(softness);
-    float3 optical = streak.rgb * effectColor.rgb;
-    optical += cross_streak.rgb * secondaryColor.rgb * (0.35 + chroma * 0.65);
-    float gain = max(amount, 0.0) * max(intensity, 0.0) * clamp(opacity, 0.0, 1.0);
-    float3 output_rgb = base.rgb + optical * gain;
-    float output_alpha = saturate(base.a + max(streak.a, cross_streak.a) * gain * (1.0 - base.a));
-    return float4(output_rgb, output_alpha);
+    float4 streak = streakImage.Sample(textureSampler, v_in.uv);
+    float4 halo = blurredImage.Sample(textureSampler, v_in.uv);
+    /* Spreading light along a long line dims it; give the streak that back. */
+    float3 light = streak.rgb * effectColor.rgb * 2.4 +
+                   halo.rgb * secondaryColor.rgb * 0.18;
+    light *= max(amount, 0.0) * max(intensity, 0.0) * clamp(opacity, 0.0, 1.0);
+    /* Dispersion also pushes the colours of the tail apart. */
+    float luma = dot(light, float3(0.2126, 0.7152, 0.0722));
+    float3 grey = float3(luma, luma, luma);
+    light = max(lerp(grey, light, 1.0 + saturate(softness) * 0.8), float3(0.0, 0.0, 0.0));
+    float coverage = saturate(max(max(light.r, light.g), light.b));
+    return float4(base.rgb + light, saturate(base.a + coverage * (1.0 - base.a)));
 }
+technique Streak { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSStreak(v_in); } }
 technique GlareComposite { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSGlare(v_in); } }
 technique Draw { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSGlare(v_in); } }
 )FXMFX";
@@ -445,50 +305,66 @@ float4 PSChromaticAberration(VertDataOut v_in) : TARGET
     float4 base = sample_image(v_in.uv);
     float4 r = sample_image(v_in.uv + shift);
     float4 b = sample_image(v_in.uv - shift);
-    float4 outv = float4(r.r, base.g, b.b, base.a);
+    /* Coverage follows the shifted channels so fringes survive outside the artwork. */
+    float4 outv = float4(r.r, base.g, b.b, max(base.a, max(r.a, b.a)));
     return mix_base(base, outv);
 }
 float4 PSDirectionalBlur(VertDataOut v_in) : TARGET
 {
-    float2 d = direction * texelSize * max(radius, 0.0) * 0.25;
-    float4 sum = sample_image(v_in.uv) * 0.20;
-    sum += (sample_image(v_in.uv+d)+sample_image(v_in.uv-d))*0.16;
-    sum += (sample_image(v_in.uv+d*2.0)+sample_image(v_in.uv-d*2.0))*0.12;
-    sum += (sample_image(v_in.uv+d*3.0)+sample_image(v_in.uv-d*3.0))*0.08;
-    sum += (sample_image(v_in.uv+d*4.0)+sample_image(v_in.uv-d*4.0))*0.04;
-    return mix_base(sample_image(v_in.uv), sum);
+    /* Tap count follows the blur length, so long blurs stay continuous. */
+    float reach = max(radius, 0.0);
+    int taps = int(clamp(ceil(reach * 0.75), 4.0, 32.0));
+    float2 d = direction * texelSize * reach / float(taps);
+    float4 sum = sample_image(v_in.uv);
+    float total = 1.0;
+    for (int i = 1; i <= taps; ++i) {
+        float w = 1.0 - 0.8 * (float(i) / float(taps));
+        sum += (image.SampleLevel(textureSampler, v_in.uv + d * float(i), 0.0) +
+                image.SampleLevel(textureSampler, v_in.uv - d * float(i), 0.0)) * w;
+        total += 2.0 * w;
+    }
+    return mix_base(sample_image(v_in.uv), sum / total);
 }
 float4 PSZoomBlur(VertDataOut v_in) : TARGET
 {
-    float2 v = (center - v_in.uv) * max(radius,0.0) * 0.0025;
-    float4 sum = sample_image(v_in.uv) * 0.20;
-    sum += sample_image(v_in.uv+v)*0.16;
-    sum += sample_image(v_in.uv+v*2.0)*0.14;
-    sum += sample_image(v_in.uv+v*3.0)*0.12;
-    sum += sample_image(v_in.uv+v*4.0)*0.10;
-    sum += sample_image(v_in.uv+v*5.0)*0.08;
-    sum += sample_image(v_in.uv+v*6.0)*0.06;
-    sum += sample_image(v_in.uv+v*7.0)*0.04;
-    sum += sample_image(v_in.uv+v*8.0)*0.02;
-    return mix_base(sample_image(v_in.uv), sum);
+    /* Reach never passes the zoom centre, which mirrored and ghosted the image. */
+    float2 v = (center - v_in.uv) * min(max(radius, 0.0) * 0.02, 0.9);
+    int taps = int(clamp(ceil(length(v / texelSize) * 0.75), 8.0, 64.0));
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float total = 0.0;
+    for (int i = 0; i < taps; ++i) {
+        float t = float(i) / float(taps);
+        float w = 1.0 - 0.9 * t;
+        sum += image.SampleLevel(textureSampler, v_in.uv + v * t, 0.0) * w;
+        total += w;
+    }
+    return mix_base(sample_image(v_in.uv), sum / total);
 }
 float4 PSRadialBlur(VertDataOut v_in) : TARGET
 {
-    float2 p=v_in.uv-center;
-    float a=max(radius,0.0)*0.00035;
-    float4 sum=sample_image(v_in.uv)*0.20;
-    sum+=(sample_image(center+rotate2(p,a))+sample_image(center+rotate2(p,-a)))*0.16;
-    sum+=(sample_image(center+rotate2(p,a*2.0))+sample_image(center+rotate2(p,-a*2.0)))*0.12;
-    sum+=(sample_image(center+rotate2(p,a*3.0))+sample_image(center+rotate2(p,-a*3.0)))*0.08;
-    sum+=(sample_image(center+rotate2(p,a*4.0))+sample_image(center+rotate2(p,-a*4.0)))*0.04;
-    return mix_base(sample_image(v_in.uv),sum);
+    /* Rotate in pixels: rotating in UV space bent circles into ellipses. */
+    float2 p = (v_in.uv - center) / texelSize;
+    float reach = max(radius, 0.0) * 0.0014;
+    int taps = int(clamp(ceil(length(p) * reach * 0.75), 4.0, 32.0));
+    float step_angle = reach / float(taps);
+    float4 sum = sample_image(v_in.uv);
+    float total = 1.0;
+    for (int i = 1; i <= taps; ++i) {
+        float w = 1.0 - 0.8 * (float(i) / float(taps));
+        float a = step_angle * float(i);
+        sum += (image.SampleLevel(textureSampler, center + rotate2(p, a) * texelSize, 0.0) +
+                image.SampleLevel(textureSampler, center + rotate2(p, -a) * texelSize, 0.0)) * w;
+        total += 2.0 * w;
+    }
+    return mix_base(sample_image(v_in.uv), sum / total);
 }
 float4 PSRipple(VertDataOut v_in) : TARGET
 {
-    float2 p=v_in.uv-center;
-    float d=length(p);
-    float2 n=d>0.00001?p/d:float2(0.0,0.0);
-    float wave=sin(d*max(scale,0.001)*6.2831853+evolution)*amount;
+    /* Distances are measured in pixels, so the rings stay round. */
+    float2 p=(v_in.uv-center)/texelSize;
+    float len=length(p);
+    float2 n=len>0.001?p/len:float2(0.0,0.0);
+    float wave=sin(len*texelSize.y*max(scale,0.001)*6.2831853+evolution)*amount;
     float2 uv=v_in.uv+n*wave*texelSize*8.0;
     return mix_base(sample_image(v_in.uv),sample_image(uv));
 }
@@ -543,7 +419,7 @@ float4 PSScanlines(VertDataOut v_in) : TARGET
     float2 axis=float2(cos(radians),sin(radians));
     float coordinate=dot(v_in.uv/texelSize,axis);
     float stripe=0.5+0.5*cos(coordinate*6.2831853/max(scale,1.0)+evolution);
-    stripe=smoothstep(softness,1.0,stripe);
+    stripe=smoothstep(min(softness,0.9),1.0,stripe);
     float darken=1.0-saturate(amount)*(1.0-stripe);
     return mix_base(base,float4(base.rgb*darken,base.a));
 }
@@ -597,6 +473,9 @@ VertDataOut VSDefault(VertDataIn v_in)
     return vert_out;
 }
 
+uniform int blendMode;
+//FXM_BLEND_MODES
+
 float4 PSVignette(VertDataOut v_in) : TARGET
 {
     float4 base = image.Sample(textureSampler, v_in.uv);
@@ -614,7 +493,7 @@ float4 PSVignette(VertDataOut v_in) : TARGET
     float mix_amount = saturate(mask * max(amount, 0.0) *
                                 clamp(opacity, 0.0, 1.0) * effectColor.a);
     float3 straight = base.a > 0.0001 ? base.rgb / base.a : float3(0.0, 0.0, 0.0);
-    straight = lerp(straight, effectColor.rgb, mix_amount);
+    straight = fxm_composite(straight, effectColor.rgb, mix_amount, blendMode, v_in.uv);
     return float4(clamp(straight, 0.0, 1.0) * base.a, base.a);
 }
 
@@ -1391,7 +1270,6 @@ technique Draw
 static const char *embedded_effect_source(LayerEffectType type)
 {
     switch (type) {
-    case LayerEffectType::LensFlare: return kEmbeddedLensFlareEffect;
     case LayerEffectType::Vignette: return kEmbeddedVignetteEffect;
     case LayerEffectType::Noise:
     case LayerEffectType::Grain:
@@ -1432,7 +1310,6 @@ static const char *embedded_effect_source(LayerEffectType type)
 static const char *embedded_effect_name(LayerEffectType type)
 {
     switch (type) {
-    case LayerEffectType::LensFlare: return "embedded-fxm-lens-flare.effect";
     case LayerEffectType::Vignette: return "embedded-fxm-vignette.effect";
     case LayerEffectType::Noise:
     case LayerEffectType::Grain:
@@ -1499,6 +1376,19 @@ gs_effect_t *TitleEffectRegistry::find(LayerEffectType type) const
     return builtins_[index];
 }
 
+/* Files that composite with a mode carry a marker for the shared functions. */
+static gs_effect_t *create_effect_from_file(const char *path, char **errors)
+{
+    QFile file(QString::fromUtf8(path));
+    if (file.open(QIODevice::ReadOnly)) {
+        const std::string source = file.readAll().toStdString();
+        if (source.find(kFxmBlendMarker) != std::string::npos)
+            return gs_effect_create(fxm_shader_with_blend_modes(source).c_str(),
+                                    path, errors);
+    }
+    return gs_effect_create_from_file(path, errors);
+}
+
 gs_effect_t *TitleEffectRegistry::find(const std::string &stable_id) const
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);
@@ -1538,7 +1428,8 @@ gs_effect_t *TitleEffectRegistry::compile(LayerEffectType type)
     if (const char *embedded = embedded_effect_source(type)) {
         char *errors = nullptr;
         gs_effect_t *effect = gs_effect_create(
-            embedded, embedded_effect_name(type), &errors);
+            fxm_shader_with_blend_modes(embedded).c_str(),
+            embedded_effect_name(type), &errors);
         if (effect) {
             if (errors)
                 bfree(errors);
@@ -1568,7 +1459,7 @@ gs_effect_t *TitleEffectRegistry::compile(LayerEffectType type)
     }
 
     char *errors = nullptr;
-    gs_effect_t *effect = gs_effect_create_from_file(
+    gs_effect_t *effect = create_effect_from_file(
         resolved_path.c_str(), &errors);
     if (!effect) {
         FXM_LOG_WARNING("Effects", QStringLiteral("Failed to compile effect %1 from %2: %3")

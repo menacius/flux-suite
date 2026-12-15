@@ -1,4 +1,5 @@
 #include "transition-editor-dialog.h"
+#include "../ui/fxm-angle-dial.h"
 #include "fxm-modern-controls.h"
 #include "title-assets.h"
 
@@ -802,6 +803,7 @@ TransitionEditorDialog::TransitionEditorDialog(const LayerTransition &transition
     rotation_->setValue(transition.rotation);
     rotation_label_ = make_numeric_drag_label(fxm_tr("OBSTitles.Rotation"), rotation_, this);
     form->addRow(rotation_label_, rotation_);
+    fxm_attach_angle_dial(rotation_);
 
     aspect_ = new QDoubleSpinBox(this);
     aspect_->setRange(0.01, 100.0);

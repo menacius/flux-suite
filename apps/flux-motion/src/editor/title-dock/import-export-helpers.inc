@@ -639,7 +639,7 @@ public:
             const QColor cue_color = title_cue_visual_color(cue_state);
             if (cue_state == TitleCueVisualState::PendingChanges)
                 painter->drawPixmap(thumb_rect.right() - 17, thumb_rect.top() + 2,
-                    obs_icon("cue.svg", cue_color).pixmap(16, 16));
+                    obs_icon("cue-reload.svg", cue_color).pixmap(16, 16));
             if (cue_color.isValid())
                 paint_cue_state_border(painter, thumb_rect.adjusted(1, 1, -1, -1), 3, cue_color);
             if (index.data(kTitlePlaylistActiveRole).toBool())
@@ -671,7 +671,7 @@ public:
         if (cue_state == TitleCueVisualState::PendingChanges)
             painter->drawPixmap(index.data(kTitleSceneWindowsRole).toInt() > 0
                     ? frame.left() + 4 : frame.right() - 21, frame.top() + 4,
-                obs_icon("cue.svg", cue_color).pixmap(18, 18));
+                obs_icon("cue-reload.svg", cue_color).pixmap(18, 18));
         if (cue_color.isValid())
             paint_cue_state_border(painter, frame, fxm::ui::kThumbnailRadius, cue_color);
 

@@ -500,6 +500,9 @@ set(OBS_FXM_OBS_PLUGIN_LEGACY_RENDERING_HEADERS
 )
 set(OBS_FXM_CORE_SOURCES
     src/core/builtin-templates.cpp
+    src/core/builtin-templates-events.cpp
+    src/core/builtin-templates-stingers.cpp
+    src/core/builtin-templates-virtual-sets.cpp
     src/core/chart-data.cpp
     src/core/title-data.cpp
     src/core/title-logger.cpp
@@ -510,6 +513,7 @@ set(OBS_FXM_CORE_SOURCES
     src/core/external-data-provider.cpp
 )
 set(OBS_FXM_CORE_HEADERS
+    src/core/builtin-templates-kit.h
     src/core/chart-data.h
     src/core/build-info.h
     src/core/live-text-cue-utils.h
@@ -554,6 +558,7 @@ set(OBS_FXM_EFFECT_HEADERS
     src/effects/effect-preset-catalog.h
     src/effects/effects-panel.h
     src/effects/effects-presets-panel.h
+    src/effects/flux-flare-dialog.h
 )
 
 set(OBS_FXM_EFFECT_SOURCES
@@ -561,6 +566,7 @@ set(OBS_FXM_EFFECT_SOURCES
     src/effects/effect-preset-catalog.cpp
     src/effects/effects-panel.cpp
     src/effects/effects-presets-panel.cpp
+    src/effects/flux-flare-dialog.cpp
 )
 
 set(OBS_FXM_TIMELINE_SOURCES
@@ -606,14 +612,26 @@ set(OBS_FXM_TEXT_HEADERS
 set(OBS_FXM_RENDERING_SOURCES
     src/rendering/chart-renderer.cpp
     src/rendering/environment-map.cpp
+    src/rendering/baked-ao.cpp
     src/rendering/extrusion-mesh.cpp
+    src/rendering/flux-flare.cpp
+    src/rendering/object3d-mesh.cpp
+    src/rendering/blend-file.cpp
+    src/rendering/blend-modifiers.cpp
+    src/rendering/blend-text.cpp
     src/rendering/layer-transform-3d.cpp
     src/rendering/title-gpu-text-sdf.cpp
 )
 set(OBS_FXM_RENDERING_HEADERS
     src/rendering/chart-renderer.h
     src/rendering/environment-map.h
+    src/rendering/baked-ao.h
     src/rendering/extrusion-mesh.h
+    src/rendering/flux-flare.h
+    src/rendering/object3d-mesh.h
+    src/rendering/blend-file.h
+    src/rendering/blend-mesh.h
+    src/rendering/blend-text.h
     src/rendering/layer-transform-3d.h
     src/rendering/title-gpu-text-sdf.h
 )
@@ -715,12 +733,6 @@ set(OBS_FXM_OBS_DOCK_SOURCES
     Editor/external-data-table-mapping-dialog.cpp
     Editor/fxm-modern-controls.cpp
     Editor/hold-menu-tool-button.cpp
-    Editor/mogrt-export-dialog.cpp
-    Editor/mogrt-exporter.cpp
-    Editor/title-frame-renderer.cpp
-    Editor/image-export-writers.cpp
-    Editor/image-export-dialog.cpp
-    Editor/kdenlive-export.cpp
     Editor/template-library-dialog.cpp
     Editor/timecode-spinbox.cpp
     Editor/title-assets.cpp
@@ -777,7 +789,9 @@ set(PLUGIN_HEADERS
 # The effect settings panel is Editor UI: it builds on the Properties inspector
 # widgets and popups, which no OBS module links.
 list(REMOVE_ITEM PLUGIN_SOURCES src/effects/effects-panel.cpp)
+list(REMOVE_ITEM PLUGIN_SOURCES src/effects/flux-flare-dialog.cpp)
 list(REMOVE_ITEM PLUGIN_HEADERS src/effects/effects-panel.h)
+list(REMOVE_ITEM PLUGIN_HEADERS src/effects/flux-flare-dialog.h)
 
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" PREFIX "Source Files" FILES ${PLUGIN_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" PREFIX "Header Files" FILES ${PLUGIN_HEADERS})
@@ -855,6 +869,95 @@ else()
   endif()
 endif()
 
+# ── Blender file decompression ──────────────────────────────────────
+# Custom 3D models may be .blend files, which Blender saves gzip-compressed
+# (up to 2.9x) or zstd-compressed (3.0 and later). Only the decoders are
+# needed; both are built statically from pinned official sources so the
+# Editor, the renderer and the OBS plugin gain no runtime DLLs.
+FetchContent_Declare(
+  obs_fxm_zlib_source
+  GIT_REPOSITORY https://github.com/madler/zlib.git
+  GIT_TAG 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf # v1.3.1
+  GIT_PROGRESS FALSE
+)
+FetchContent_GetProperties(obs_fxm_zlib_source)
+if(NOT obs_fxm_zlib_source_POPULATED)
+  FetchContent_Populate(obs_fxm_zlib_source)
+endif()
+add_library(obs_fxm_zlib STATIC
+  "${obs_fxm_zlib_source_SOURCE_DIR}/adler32.c"
+  "${obs_fxm_zlib_source_SOURCE_DIR}/crc32.c"
+  "${obs_fxm_zlib_source_SOURCE_DIR}/inffast.c"
+  "${obs_fxm_zlib_source_SOURCE_DIR}/inflate.c"
+  "${obs_fxm_zlib_source_SOURCE_DIR}/inftrees.c"
+  "${obs_fxm_zlib_source_SOURCE_DIR}/zutil.c")
+target_include_directories(obs_fxm_zlib PUBLIC
+  "${obs_fxm_zlib_source_SOURCE_DIR}")
+# Prefixed symbols never clash with the zlib OBS or Qt load.
+target_compile_definitions(obs_fxm_zlib PUBLIC Z_PREFIX)
+if(MSVC)
+  target_compile_definitions(obs_fxm_zlib PRIVATE _CRT_SECURE_NO_DEPRECATE
+    _CRT_NONSTDC_NO_DEPRECATE)
+endif()
+set_target_properties(obs_fxm_zlib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+FetchContent_Declare(
+  obs_fxm_zstd_source
+  GIT_REPOSITORY https://github.com/facebook/zstd.git
+  GIT_TAG 794ea1b0afca0f020f4e57b6732332231fb23c70 # v1.5.6
+  GIT_PROGRESS FALSE
+)
+FetchContent_GetProperties(obs_fxm_zstd_source)
+if(NOT obs_fxm_zstd_source_POPULATED)
+  FetchContent_Populate(obs_fxm_zstd_source)
+endif()
+set(OBS_FXM_ZSTD_LIB "${obs_fxm_zstd_source_SOURCE_DIR}/lib")
+add_library(obs_fxm_zstd STATIC
+  "${OBS_FXM_ZSTD_LIB}/common/debug.c"
+  "${OBS_FXM_ZSTD_LIB}/common/entropy_common.c"
+  "${OBS_FXM_ZSTD_LIB}/common/error_private.c"
+  "${OBS_FXM_ZSTD_LIB}/common/fse_decompress.c"
+  "${OBS_FXM_ZSTD_LIB}/common/pool.c"
+  "${OBS_FXM_ZSTD_LIB}/common/threading.c"
+  "${OBS_FXM_ZSTD_LIB}/common/xxhash.c"
+  "${OBS_FXM_ZSTD_LIB}/common/zstd_common.c"
+  "${OBS_FXM_ZSTD_LIB}/decompress/huf_decompress.c"
+  "${OBS_FXM_ZSTD_LIB}/decompress/zstd_ddict.c"
+  "${OBS_FXM_ZSTD_LIB}/decompress/zstd_decompress.c"
+  "${OBS_FXM_ZSTD_LIB}/decompress/zstd_decompress_block.c")
+target_include_directories(obs_fxm_zstd PUBLIC "${OBS_FXM_ZSTD_LIB}")
+# The x86-64 assembly decoder is optional and not portable to MSVC builds.
+target_compile_definitions(obs_fxm_zstd PRIVATE ZSTD_DISABLE_ASM=1
+  ZSTD_LEGACY_SUPPORT=0 ZSTDLIB_VISIBLE= ZSTDLIB_HIDDEN=)
+set_target_properties(obs_fxm_zstd PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Blender's Subdivision Surface modifier is evaluated with the library Blender
+# itself uses. Only the topology refinement (sdc, vtr, far) is built.
+FetchContent_Declare(
+  obs_fxm_opensubdiv_source
+  GIT_REPOSITORY https://github.com/PixarAnimationStudios/OpenSubdiv.git
+  GIT_TAG v3_6_0
+  GIT_SHALLOW TRUE
+  GIT_PROGRESS FALSE
+)
+FetchContent_GetProperties(obs_fxm_opensubdiv_source)
+if(NOT obs_fxm_opensubdiv_source_POPULATED)
+  FetchContent_Populate(obs_fxm_opensubdiv_source)
+endif()
+set(OBS_FXM_OSD "${obs_fxm_opensubdiv_source_SOURCE_DIR}/opensubdiv")
+file(GLOB OBS_FXM_OSD_SOURCES
+  "${OBS_FXM_OSD}/sdc/*.cpp" "${OBS_FXM_OSD}/vtr/*.cpp" "${OBS_FXM_OSD}/far/*.cpp")
+add_library(obs_fxm_opensubdiv STATIC ${OBS_FXM_OSD_SOURCES})
+target_include_directories(obs_fxm_opensubdiv SYSTEM PUBLIC
+  "${obs_fxm_opensubdiv_source_SOURCE_DIR}")
+target_compile_definitions(obs_fxm_opensubdiv PUBLIC _USE_MATH_DEFINES NOMINMAX)
+if(MSVC)
+  target_compile_options(obs_fxm_opensubdiv PRIVATE /W0)
+endif()
+set_target_properties(obs_fxm_opensubdiv PROPERTIES POSITION_INDEPENDENT_CODE ON
+  CXX_STANDARD 17)
+set(OBS_FXM_BLEND_CODEC_TARGETS obs_fxm_zlib obs_fxm_zstd obs_fxm_opensubdiv)
+
 # ── Target ──────────────────────────────────────────────────────────
 add_library(flux-motion MODULE
     ${OBS_FXM_SHARED_SOURCES}
@@ -920,6 +1023,7 @@ target_link_libraries(flux-motion PRIVATE
     ${OBS_FXM_TEXT_RENDER_TARGETS}
     nlohmann_json::nlohmann_json
     ${OBS_FXM_LZ4_TARGET}
+    ${OBS_FXM_BLEND_CODEC_TARGETS}
 )
 
 # Optional FFmpeg backend for MP3/FLAC/AAC/M4A and audio streams in video assets.
@@ -1035,7 +1139,8 @@ target_link_libraries(flux-motion-obs-plugin PRIVATE
     QtColorWidgets
     ${OBS_FXM_TEXT_RENDER_TARGETS}
     nlohmann_json::nlohmann_json
-    ${OBS_FXM_LZ4_TARGET})
+    ${OBS_FXM_LZ4_TARGET}
+    ${OBS_FXM_BLEND_CODEC_TARGETS})
 target_include_directories(flux-motion-obs-plugin PRIVATE "${FLUX_PLUGIN_VERSION_INCLUDE_DIR}")
 target_compile_definitions(flux-motion-obs-plugin PRIVATE
     FXM_OBS_PLUGIN_WITH_DOCK=1
@@ -1154,7 +1259,8 @@ target_link_libraries(flux-motion-editor PRIVATE
     QtColorWidgets
     ${OBS_FXM_TEXT_RENDER_TARGETS}
     nlohmann_json::nlohmann_json
-    ${OBS_FXM_LZ4_TARGET})
+    ${OBS_FXM_LZ4_TARGET}
+    ${OBS_FXM_BLEND_CODEC_TARGETS})
 target_include_directories(flux-motion-editor PRIVATE "${FLUX_EDITOR_VERSION_INCLUDE_DIR}")
 target_compile_definitions(flux-motion-editor PRIVATE
     FXM_CANVAS_WITH_OBS=1
@@ -1234,7 +1340,8 @@ target_link_libraries(flux-motion-renderer PRIVATE
     QtColorWidgets
     ${OBS_FXM_TEXT_RENDER_TARGETS}
     nlohmann_json::nlohmann_json
-    ${OBS_FXM_LZ4_TARGET})
+    ${OBS_FXM_LZ4_TARGET}
+    ${OBS_FXM_BLEND_CODEC_TARGETS})
 target_include_directories(flux-motion-renderer PRIVATE "${FLUX_EDITOR_VERSION_INCLUDE_DIR}")
 target_compile_definitions(flux-motion-renderer PRIVATE
     FXM_CANVAS_WITH_OBS=1
@@ -1397,8 +1504,7 @@ add_custom_command(TARGET flux-motion POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/data/icons"
             "${OBS_TITLES_PACKAGE_DIR}/data/icons"
-    COMMAND "${CMAKE_COMMAND}" -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/data/mogrt"
+    COMMAND "${CMAKE_COMMAND}" -E rm -rf
             "${OBS_TITLES_PACKAGE_DIR}/data/mogrt"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
             "${FLUX_SUITE_COMMON_DIR}/resources/fonts"
@@ -1409,6 +1515,12 @@ add_custom_command(TARGET flux-motion POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/data/effect-transitions"
             "${OBS_TITLES_PACKAGE_DIR}/data/effect-transitions"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/virtual-sets"
+            "${OBS_TITLES_PACKAGE_DIR}/data/virtual-sets"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/data/template-previews"
+            "${OBS_TITLES_PACKAGE_DIR}/data/template-previews"
     COMMENT "Staging OBS plugin data files")
 
 if(WIN32)
@@ -1476,7 +1588,7 @@ install(TARGETS flux-motion-obs-plugin
 install(TARGETS flux-motion-editor flux-motion-renderer
         RUNTIME DESTINATION flux-motion-editor/bin)
 install(DIRECTORY data/locale data/icons data/mogrt
-                  data/effect-transitions
+                  data/effect-transitions data/virtual-sets data/template-previews
         DESTINATION flux-motion-editor/bin/data)
 install(DIRECTORY "${FLUX_SUITE_COMMON_DIR}/resources/fonts/"
         DESTINATION flux-motion-editor/bin/data/fonts)
@@ -1488,9 +1600,7 @@ install(DIRECTORY data/icons
         DESTINATION ${OBS_TITLES_PLUGIN_NAME}/data)
 install(DIRECTORY "${FLUX_SUITE_COMMON_DIR}/resources/fonts/"
         DESTINATION ${OBS_TITLES_PLUGIN_NAME}/data/fonts)
-install(DIRECTORY data/mogrt
-        DESTINATION ${OBS_TITLES_PLUGIN_NAME}/data)
-install(DIRECTORY data/effect-transitions
+install(DIRECTORY data/effect-transitions data/virtual-sets data/template-previews
         DESTINATION ${OBS_TITLES_PLUGIN_NAME}/data)
 
 # ── Print summary ────────────────────────────────────────────────────
@@ -1729,6 +1839,23 @@ if(OBS_FXM_BUILD_TESTS)
       ${FLUX_SUITE_COMMON_DIR}/Shared)
   add_test(NAME frame_rate_provider_contract_test
       COMMAND frame_rate_provider_contract_test)
+
+  add_executable(object3d_mesh_test
+      tests/object3d_mesh_test.cpp
+      Core/animation.cpp
+      src/rendering/object3d-mesh.cpp
+      src/rendering/blend-file.cpp
+      src/rendering/blend-modifiers.cpp
+      src/rendering/blend-text.cpp)
+  target_include_directories(object3d_mesh_test PRIVATE
+      Core ${FLUX_SUITE_COMMON_DIR}/Shared src src/core src/rendering src/layers
+      src/effects src/timeline src/text src/transitions)
+  target_compile_options(object3d_mesh_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+  target_link_libraries(object3d_mesh_test PRIVATE Qt${QT_VERSION_MAJOR}::Core
+      Qt${QT_VERSION_MAJOR}::Gui ${OBS_FXM_BLEND_CODEC_TARGETS})
+  target_compile_definitions(object3d_mesh_test PRIVATE
+      FXM_TEST_BLEND_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/blend")
+  add_test(NAME object3d_mesh_test COMMAND object3d_mesh_test)
 
   add_executable(packed_title_format_test
       tests/packed_title_format_test.cpp
@@ -2408,6 +2535,12 @@ if(OBS_FXM_BUILD_TESTS)
       Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Widgets)
   add_test(NAME cache_frame_payload_test COMMAND cache_frame_payload_test)
 
+  add_executable(cache_frame_signature_test
+      tests/cache_frame_signature_test.cpp)
+  target_include_directories(cache_frame_signature_test PRIVATE src/cache)
+  target_link_libraries(cache_frame_signature_test PRIVATE Qt${QT_VERSION_MAJOR}::Core)
+  add_test(NAME cache_frame_signature_test COMMAND cache_frame_signature_test)
+
   add_executable(cache_tile_payload_test
       tests/cache_tile_payload_test.cpp)
   target_include_directories(cache_tile_payload_test PRIVATE src/cache)
@@ -2482,7 +2615,7 @@ if(OBS_FXM_BUILD_TESTS)
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt${QT_VERSION_MAJOR}::Core>")
   endif()
   add_executable(scene_mask_dock_ui_test tests/scene_mask_dock_ui_test.cpp)
-  target_include_directories(scene_mask_dock_ui_test PRIVATE ${OBS_FXM_OBS_PLUGIN_DIR} Editor)
+  target_include_directories(scene_mask_dock_ui_test PRIVATE ${OBS_FXM_OBS_PLUGIN_DIR} Editor ${CMAKE_CURRENT_SOURCE_DIR}/../../packages/flux-common/Shared)
   target_link_libraries(scene_mask_dock_ui_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Svg)
   add_test(NAME scene_mask_dock_ui_test COMMAND scene_mask_dock_ui_test)
   set_tests_properties(scene_mask_dock_ui_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal")
@@ -2703,6 +2836,13 @@ if(OBS_FXM_BUILD_TESTS)
     set_tests_properties(python_contract_regression_suite automated_test_manifest_validation PROPERTIES
         LABELS "source;regression")
   endif()
+
+  add_executable(cue_motion_window_test
+      tests/cue_motion_window_test.cpp)
+  target_include_directories(cue_motion_window_test PRIVATE Core)
+  target_link_libraries(cue_motion_window_test PRIVATE
+      nlohmann_json::nlohmann_json)
+  add_test(NAME cue_motion_window_test COMMAND cue_motion_window_test)
 
   add_executable(external_json_path_test
       tests/external_json_path_test.cpp)

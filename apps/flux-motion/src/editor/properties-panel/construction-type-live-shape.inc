@@ -493,6 +493,7 @@
             w->hide();
         gradient_form_layout->addWidget(new QLabel(fxm_tr("OBSTitles.Angle"), gradient_form), 0, 2);
         gradient_form_layout->addWidget(angle, 0, 3);
+        fxm_attach_angle_dial(angle);
         auto *reverse_stops = new QPushButton(fxm_tr("OBSTitles.ReverseOrder"), gradient_form);
         gradient_form_layout->addWidget(reverse_stops, 1, 2, 1, 2);
         connect(reverse_stops, &QPushButton::clicked, &popup, [preview]() { preview->reverse(); });

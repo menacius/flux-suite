@@ -1,4 +1,5 @@
 #include "title-properties-panel.h"
+#include "../ui/fxm-angle-dial.h"
 #include "fxm-modern-controls.h"
 #include "fxm-color-popup.h"
 #include "fxm-inspector-widgets.h"
@@ -11,6 +12,11 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
+#include <QProgressBar>
+#include <QTimer>
+#include <QCoreApplication>
+#include "baked-ao.h"
+#include "title-preferences.h"
 #include "fxm-theme-style.h"
 
 using fxm::editor::animation_edit::add_or_replace_keyframe;
@@ -365,6 +371,9 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
                    make_camera_keyframed_row(camera_orientation_row,
                                               btn_kf_camera_orientation_),
                    spn_camera_orientation_x_);
+    for (QDoubleSpinBox *angle_field : {spn_camera_orientation_x_, spn_camera_orientation_y_,
+                                        spn_camera_orientation_z_})
+        fxm_attach_angle_dial(angle_field);
     spn_camera_rot_x_ = make_camera_spin(-360000.0, 360000.0);
     spn_camera_rot_y_ = make_camera_spin(-360000.0, 360000.0);
     spn_camera_rot_z_ = make_camera_spin(-360000.0, 360000.0);
@@ -376,6 +385,8 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
                    make_camera_keyframed_row(camera_rotation_row,
                                               btn_kf_camera_rotation_),
                    spn_camera_rot_x_);
+                   for (QDoubleSpinBox *angle_field : {spn_camera_rot_x_, spn_camera_rot_y_, spn_camera_rot_z_})
+                       fxm_attach_angle_dial(angle_field);
     spn_camera_focal_ = make_camera_spin(1.0, 1000000.0);
     spn_camera_fov_ = make_camera_spin(0.1, 179.0);
     spn_camera_zoom_ = make_camera_spin(0.0001, 10000.0, 4);
@@ -458,6 +469,25 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
             layout->addWidget(label);
             layout->addWidget(entry.second, 1);
         }
+        return row;
+    };
+
+    auto make_light_keyframed_row = [this](QWidget *field, QToolButton *&button,
+                                           const QString &property_name) {
+        button = new QToolButton(light_box_);
+        button->setIcon(fxm_keyframe_diamond_icon(false));
+        button->setToolTip(fxm_tr("OBSTitles.ToggleKeyframeAtCurrentTimeTooltip2")
+                               .arg(property_name));
+        button->setAccessibleName(button->toolTip());
+        button->setProperty("active", false);
+        button->setProperty("outlined", false);
+        fxm_style_keyframe_button(button);
+        auto *row = new QWidget(light_box_);
+        auto *layout = new QHBoxLayout(row);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(2);
+        layout->addWidget(field, 1);
+        layout->addWidget(make_keyframe_controls(button, row));
         return row;
     };
 
@@ -581,15 +611,18 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
 
     btn_light_color_ = new QPushButton(fxm_tr("OBSTitles.Color"), light_box_);
     btn_light_color_->setFixedHeight(24);
-    add_light_row(QStringLiteral("Color"), btn_light_color_);
+    add_light_row(QStringLiteral("Color"), make_light_keyframed_row(
+        btn_light_color_, btn_kf_light_color_, QStringLiteral("Color")));
     spn_light_intensity_ = make_light_spin(0.0, 100000.0, 1.0, 2);
     spn_light_intensity_->setSuffix(QStringLiteral(" %"));
-    add_light_row(QStringLiteral("Intensity"), spn_light_intensity_);
+    add_light_row(QStringLiteral("Intensity"), make_light_keyframed_row(
+        spn_light_intensity_, btn_kf_light_intensity_, QStringLiteral("Intensity")));
     spn_light_source_size_ = make_light_spin(0.1, 100000.0, 0.1, 2);
     spn_light_source_size_->setSuffix(QStringLiteral(" px"));
     spn_light_source_size_->setToolTip(QStringLiteral(
         "Finite emitter size in scene units; softens lighting and supported shadows."));
-    add_light_row(fxm_tr("OBSTitles.LightSourceSize"), spn_light_source_size_);
+    add_light_row(fxm_tr("OBSTitles.LightSourceSize"), make_light_keyframed_row(
+        spn_light_source_size_, btn_kf_light_source_size_, QStringLiteral("Source Size")));
 
     spn_light_pos_x_ = make_light_spin(-1000000.0, 1000000.0);
     spn_light_pos_y_ = make_light_spin(-1000000.0, 1000000.0);
@@ -599,8 +632,10 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     spn_light_target_x_ = make_light_spin(-1000000.0, 1000000.0);
     spn_light_target_y_ = make_light_spin(-1000000.0, 1000000.0);
     spn_light_target_z_ = make_light_spin(-1000000.0, 1000000.0);
-    add_light_row(QStringLiteral("Target"), make_light_xyz_row(
-        spn_light_target_x_, spn_light_target_y_, spn_light_target_z_));
+    add_light_row(QStringLiteral("Target"), make_light_keyframed_row(
+        make_light_xyz_row(spn_light_target_x_, spn_light_target_y_,
+                           spn_light_target_z_),
+        btn_kf_light_target_, QStringLiteral("Target")));
 
     cmb_light_falloff_ = new QComboBox(light_box_);
     cmb_light_falloff_->addItem(fxm_tr("OBSTitles.None"),
@@ -615,13 +650,17 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     spn_light_falloff_distance_ = make_light_spin(0.0001, 10000000.0);
     /* Falloff Start is derived from Source Size and is intentionally not shown. */
     spn_light_falloff_start_->hide();
-    add_light_row(fxm_tr("OBSTitles.LightFalloffDistance"), spn_light_falloff_distance_);
+    add_light_row(fxm_tr("OBSTitles.LightFalloffDistance"), make_light_keyframed_row(
+        spn_light_falloff_distance_, btn_kf_light_falloff_distance_, QStringLiteral("Falloff Distance")));
     spn_light_cone_angle_ = make_light_spin(0.1, 179.0, 0.5, 2);
     spn_light_cone_angle_->setSuffix(QStringLiteral("°"));
     spn_light_cone_feather_ = make_light_spin(0.0, 100.0, 1.0, 2);
     spn_light_cone_feather_->setSuffix(QStringLiteral(" %"));
-    add_light_row(fxm_tr("OBSTitles.LightConeAngle"), spn_light_cone_angle_);
-    add_light_row(fxm_tr("OBSTitles.LightConeFeather"), spn_light_cone_feather_);
+    add_light_row(fxm_tr("OBSTitles.LightConeAngle"), make_light_keyframed_row(
+        spn_light_cone_angle_, btn_kf_light_cone_angle_, QStringLiteral("Cone Angle")));
+    fxm_attach_angle_dial(spn_light_cone_angle_);
+    add_light_row(fxm_tr("OBSTitles.LightConeFeather"), make_light_keyframed_row(
+        spn_light_cone_feather_, btn_kf_light_cone_feather_, QStringLiteral("Cone Feather")));
 
     chk_light_casts_shadows_ = new FxmSwitch(
         fxm_tr("OBSTitles.LightCastsShadows"), light_box_);
@@ -631,9 +670,12 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     spn_light_shadow_darkness_->setSuffix(QStringLiteral(" %"));
     spn_light_shadow_softness_ = make_light_spin(0.0, 256.0, 0.5, 2);
     spn_light_shadow_bias_ = make_light_spin(0.0, 10.0, 0.0001, 5);
-    add_light_row(fxm_tr("OBSTitles.LightShadowDarkness"), spn_light_shadow_darkness_);
-    add_light_row(fxm_tr("OBSTitles.LightShadowSoftness"), spn_light_shadow_softness_);
-    add_light_row(fxm_tr("OBSTitles.LightShadowBias"), spn_light_shadow_bias_);
+    add_light_row(fxm_tr("OBSTitles.LightShadowDarkness"), make_light_keyframed_row(
+        spn_light_shadow_darkness_, btn_kf_light_shadow_darkness_, QStringLiteral("Shadow Darkness")));
+    add_light_row(fxm_tr("OBSTitles.LightShadowSoftness"), make_light_keyframed_row(
+        spn_light_shadow_softness_, btn_kf_light_shadow_softness_, QStringLiteral("Shadow Softness")));
+    add_light_row(fxm_tr("OBSTitles.LightShadowBias"), make_light_keyframed_row(
+        spn_light_shadow_bias_, btn_kf_light_shadow_bias_, QStringLiteral("Shadow Bias")));
 
     light_panel_ = new FxmCollapsiblePanel(fxm_tr("OBSTitles.LightsEnvironment3D"),
                                            light_box_, scene_controls_);
@@ -641,6 +683,32 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
                                     QStringLiteral("3d-lights"));
     light_panel_->setOrderPersistenceEnabled(false);
     scene_controls_layout->addWidget(light_panel_);
+
+    auto *occlusion_box = new QWidget(this);
+    auto *occlusion_layout = new QVBoxLayout(occlusion_box);
+    occlusion_layout->setContentsMargins(5, 4, 5, 5);
+    occlusion_layout->setSpacing(4);
+    btn_bake_occlusion_ = new QPushButton(fxm_tr("OBSTitles.BakeOcclusion"),
+                                          occlusion_box);
+    btn_bake_occlusion_->setFixedHeight(24);
+    bake_progress_ = new QProgressBar(occlusion_box);
+    bake_progress_->setFixedHeight(24);
+    bake_progress_->setRange(0, 1000);
+    bake_progress_->setTextVisible(true);
+    bake_progress_->hide();
+    lbl_bake_status_ = new QLabel(occlusion_box);
+    lbl_bake_status_->setWordWrap(true);
+    lbl_bake_status_->setStyleSheet(QStringLiteral("font-size:11px;"));
+    lbl_bake_status_->hide();
+    occlusion_layout->addWidget(btn_bake_occlusion_);
+    occlusion_layout->addWidget(bake_progress_);
+    occlusion_layout->addWidget(lbl_bake_status_);
+    occlusion_panel_ = new FxmCollapsiblePanel(
+        fxm_tr("OBSTitles.AmbientOcclusion"), occlusion_box, scene_controls_);
+    occlusion_panel_->setPersistenceKey(QStringLiteral("title-properties"),
+                                        QStringLiteral("3d-occlusion"));
+    occlusion_panel_->setOrderPersistenceEnabled(false);
+    scene_controls_layout->addWidget(occlusion_panel_);
     scene_controls_layout->addStretch(1);
 
     cmb_stinger_switch_mode_ = new QComboBox(this);
@@ -1063,9 +1131,19 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     install_scalar(btn_kf_camera_near_, &TitleCamera::near_clip);
     install_scalar(btn_kf_camera_far_, &TitleCamera::far_clip);
 
+    connect(btn_bake_occlusion_, &QPushButton::clicked, this,
+            [this]() { run_bake_occlusion(); });
+    /* Layers are edited elsewhere; keep the button's availability current. */
+    auto *occlusion_state_timer = new QTimer(this);
+    connect(occlusion_state_timer, &QTimer::timeout, this, [this]() {
+        if (isVisible() && !bake_progress_->isVisible())
+            refresh_bake_occlusion_state();
+    });
+    occlusion_state_timer->start(750);
     connect(chk_lighting_enabled_, &QCheckBox::toggled, this, [this](bool enabled) {
         if (!title_ || loading_values_) return;
         title_->lighting_enabled = enabled;
+        refresh_bake_occlusion_state();
         emit title_changed(true);
     });
     connect(chk_default_light_, &QCheckBox::toggled, this, [this](bool enabled) {
@@ -1089,6 +1167,7 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
                     emit title_changed(!numeric_label_dragging_);
                 });
     };
+    fxm_attach_angle_dial(spn_environment_rotation_);
     connect_environment_value(spn_environment_rotation_,
                               &Title::environment_rotation);
     connect_environment_value(spn_environment_intensity_,
@@ -1235,6 +1314,56 @@ TitlePropertiesPanel::TitlePropertiesPanel(QWidget *parent)
     connect_light_property(spn_light_shadow_darkness_, &TitleLight::shadow_darkness);
     connect_light_property(spn_light_shadow_softness_, &TitleLight::shadow_softness);
     connect_light_property(spn_light_shadow_bias_, &TitleLight::shadow_bias);
+    auto connect_light_scalar_keyframe = [this](QToolButton *button,
+                                                AnimatedProperty TitleLight::*member,
+                                                QDoubleSpinBox *spin) {
+        connect(button, &QToolButton::clicked, this, [this, member, spin]() {
+            if (loading_values_) return;
+            if (TitleLight *light = current_light()) {
+                toggle_keyframe(light->*member, playhead_, spin->value());
+                load_values();
+                emit title_changed(true);
+            }
+        });
+    };
+    connect_light_scalar_keyframe(btn_kf_light_intensity_, &TitleLight::intensity, spn_light_intensity_);
+    connect_light_scalar_keyframe(btn_kf_light_source_size_, &TitleLight::source_size, spn_light_source_size_);
+    connect_light_scalar_keyframe(btn_kf_light_falloff_distance_, &TitleLight::falloff_distance, spn_light_falloff_distance_);
+    connect_light_scalar_keyframe(btn_kf_light_cone_angle_, &TitleLight::cone_angle, spn_light_cone_angle_);
+    connect_light_scalar_keyframe(btn_kf_light_cone_feather_, &TitleLight::cone_feather, spn_light_cone_feather_);
+    connect_light_scalar_keyframe(btn_kf_light_shadow_darkness_, &TitleLight::shadow_darkness, spn_light_shadow_darkness_);
+    connect_light_scalar_keyframe(btn_kf_light_shadow_softness_, &TitleLight::shadow_softness, spn_light_shadow_softness_);
+    connect_light_scalar_keyframe(btn_kf_light_shadow_bias_, &TitleLight::shadow_bias, spn_light_shadow_bias_);
+    connect(btn_kf_light_target_, &QToolButton::clicked, this, [this]() {
+        if (loading_values_) return;
+        if (TitleLight *light = current_light()) {
+            toggle_keyframe(light->target, playhead_,
+                            light->target.evaluate(playhead_));
+            load_values();
+            emit title_changed(true);
+        }
+    });
+    connect(btn_kf_light_color_, &QToolButton::clicked, this, [this]() {
+        if (loading_values_) return;
+        TitleLight *light = current_light();
+        if (!light) return;
+        const double t = playhead_;
+        const uint32_t color = evaluated_light_color(*light, t);
+        if (any_keyframe_at_time({&light->color_a, &light->color_r,
+                                  &light->color_g, &light->color_b}, t)) {
+            remove_keyframe_at(light->color_a, t);
+            remove_keyframe_at(light->color_r, t);
+            remove_keyframe_at(light->color_g, t);
+            remove_keyframe_at(light->color_b, t);
+        } else {
+            add_or_replace_keyframe(light->color_a, t, (color >> 24) & 0xFF);
+            add_or_replace_keyframe(light->color_r, t, (color >> 16) & 0xFF);
+            add_or_replace_keyframe(light->color_g, t, (color >> 8) & 0xFF);
+            add_or_replace_keyframe(light->color_b, t, color & 0xFF);
+        }
+        load_values();
+        emit title_changed(true);
+    });
     connect(btn_light_color_, &QPushButton::clicked, this, [this]() {
         if (loading_values_) return;
         TitleLight *light = current_light();
@@ -1473,6 +1602,72 @@ void TitlePropertiesPanel::apply_theme_style()
     applying_theme_style_ = true;
     setStyleSheet(theme_style);
     applying_theme_style_ = false;
+}
+
+/* Layers that can be baked: static extruded 3D shapes and text. */
+
+void TitlePropertiesPanel::refresh_bake_occlusion_state()
+{
+    if (!btn_bake_occlusion_)
+        return;
+    bool has_solid = false;
+    if (title_) {
+        for (const std::shared_ptr<Layer> &layer : title_->layers) {
+            if (layer && layer->visible && fxm::baked_ao::layer_is_bakeable_solid(*layer)) {
+                has_solid = true;
+                break;
+            }
+        }
+    }
+    const bool lit = title_ && title_->lighting_enabled;
+    btn_bake_occlusion_->setEnabled(has_solid && lit);
+    btn_bake_occlusion_->setToolTip(
+        !has_solid ? fxm_tr("OBSTitles.BakeOcclusionNeedsSolids")
+        : !lit     ? fxm_tr("OBSTitles.BakeOcclusionNeedsLighting")
+                   : fxm_tr("OBSTitles.BakeOcclusionTooltip"));
+}
+
+void TitlePropertiesPanel::run_bake_occlusion()
+{
+    if (!title_ || !btn_bake_occlusion_->isEnabled())
+        return;
+    /* The button turns into the progress bar for the length of the bake. */
+    btn_bake_occlusion_->hide();
+    lbl_bake_status_->hide();
+    bake_progress_->setValue(0);
+    bake_progress_->show();
+    bake_progress_->repaint();
+    fxm::baked_ao::BakeOptions options;
+    options.all_solid_layers = true;
+    options.force = true;
+    /* Repaint the bar directly: running the event loop inside the render
+     * would let the canvas redraw in the middle of it. */
+    options.progress = [this](int index, int count, double fraction,
+                              const std::string &name) {
+        const double overall = count > 0
+            ? (static_cast<double>(index) + fraction) / count : 1.0;
+        bake_progress_->setValue(static_cast<int>(overall * 1000.0));
+        bake_progress_->setFormat(QStringLiteral("%1  (%2/%3)  %p%")
+            .arg(QString::fromStdString(name))
+            .arg(std::min(index + 1, count)).arg(count));
+        bake_progress_->repaint();
+    };
+    const fxm::baked_ao::BakeResult result = fxm::baked_ao::bake_pending(
+        *title_, TitlePreferences::ambient_occlusion_radius_px(), options);
+    bake_progress_->hide();
+    btn_bake_occlusion_->show();
+    QString status = fxm_tr("OBSTitles.BakeOcclusionDone").arg(result.baked);
+    if (result.skipped_animated > 0)
+        status += QStringLiteral(" ") +
+            fxm_tr("OBSTitles.BakeOcclusionSkippedAnimated")
+                .arg(result.skipped_animated);
+    if (result.not_drawn > 0)
+        status += QStringLiteral(" ") +
+            fxm_tr("OBSTitles.BakeOcclusionNotDrawn").arg(result.not_drawn);
+    lbl_bake_status_->setText(status);
+    lbl_bake_status_->show();
+    if (result.baked > 0)
+        emit title_changed(true);
 }
 
 void TitlePropertiesPanel::set_title(std::shared_ptr<Title> t)
@@ -1778,6 +1973,7 @@ void TitlePropertiesPanel::load_values()
 
     if (chk_lighting_enabled_)
         chk_lighting_enabled_->setChecked(title_ ? title_->lighting_enabled : true);
+    refresh_bake_occlusion_state();
     if (chk_default_light_)
         chk_default_light_->setChecked(title_ ? title_->default_light_enabled : true);
     if (environment_box_) {
@@ -1885,6 +2081,42 @@ void TitlePropertiesPanel::load_values()
         spn_light_cone_angle_->setValue(light->cone_angle.evaluate(playhead_));
         spn_light_cone_feather_->setValue(light->cone_feather.evaluate(playhead_));
         chk_light_casts_shadows_->setChecked(light->casts_shadows);
+        auto set_light_keyframe_icon = [this](QToolButton *button, bool active,
+                                              bool has_keyframes) {
+            if (!button) return;
+            fxm_refresh_keyframe_navigation(button);
+            const bool outlined = has_keyframes && !active;
+            if (button->property("active").isValid() &&
+                button->property("active").toBool() == active &&
+                button->property("outlined").toBool() == outlined)
+                return;
+            button->setIcon(fxm_keyframe_diamond_icon(active, outlined));
+            button->setProperty("active", active);
+            button->setProperty("outlined", outlined);
+            button->style()->unpolish(button);
+            button->style()->polish(button);
+        };
+        auto light_scalar_icon = [&](QToolButton *button,
+                                     const AnimatedProperty &property) {
+            set_light_keyframe_icon(button, keyframe_at_time(property, playhead_),
+                                    property.is_animated());
+        };
+        light_scalar_icon(btn_kf_light_intensity_, light->intensity);
+        light_scalar_icon(btn_kf_light_source_size_, light->source_size);
+        light_scalar_icon(btn_kf_light_falloff_distance_, light->falloff_distance);
+        light_scalar_icon(btn_kf_light_cone_angle_, light->cone_angle);
+        light_scalar_icon(btn_kf_light_cone_feather_, light->cone_feather);
+        light_scalar_icon(btn_kf_light_shadow_darkness_, light->shadow_darkness);
+        light_scalar_icon(btn_kf_light_shadow_softness_, light->shadow_softness);
+        light_scalar_icon(btn_kf_light_shadow_bias_, light->shadow_bias);
+        const std::initializer_list<const AnimatedProperty *> light_color_props{
+            &light->color_a, &light->color_r, &light->color_g, &light->color_b};
+        set_light_keyframe_icon(btn_kf_light_color_,
+                                any_keyframe_at_time(light_color_props, playhead_),
+                                any_keyframes(light_color_props));
+        set_light_keyframe_icon(btn_kf_light_target_,
+                                keyframe_at_time(light->target, playhead_),
+                                light->target.is_animated());
         spn_light_shadow_darkness_->setValue(
             light->shadow_darkness.evaluate(playhead_));
         spn_light_shadow_softness_->setValue(

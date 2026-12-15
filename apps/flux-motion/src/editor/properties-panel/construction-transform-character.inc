@@ -498,6 +498,8 @@
     install_prop_delete_all(btn_kf_material_specular_, &Layer::material_specular);
     install_prop_delete_all(btn_kf_material_metallic_, &Layer::material_metallic);
     install_prop_delete_all(btn_kf_material_roughness_, &Layer::material_roughness);
+    install_prop_delete_all(btn_kf_material_alpha_, &Layer::material_alpha);
+    install_prop_delete_all(btn_kf_material_ior_, &Layer::material_ior);
     install_group_delete_all(btn_kf_material_emissive_color_,
                              {&Layer::material_emissive_color_a,
                               &Layer::material_emissive_color_r,
@@ -708,10 +710,10 @@
                 }
                 emit_change();
             });
-    connect(chk_material_shadeless_, &QCheckBox::toggled, this,
+    connect(chk_material_accepts_lights_, &QCheckBox::toggled, this,
             [this, can_edit, emit_change](bool value) {
                 if (!can_edit()) return;
-                layer_->material_accepts_lights = !value;
+                layer_->material_accepts_lights = value;
                 emit_change();
             });
     connect(chk_material_casts_shadows_, &QCheckBox::toggled, this,
@@ -724,6 +726,21 @@
             [this, can_edit, emit_change](bool value) {
                 if (!can_edit()) return;
                 layer_->material_accepts_shadows = value;
+                emit_change();
+            });
+    connect(chk_material_alpha_shadows_, &QCheckBox::toggled, this,
+            [this, can_edit, emit_change](bool value) {
+                if (!can_edit()) return;
+                layer_->material_alpha_shadows = value;
+                emit_change();
+            });
+    connect(chk_geometry_bake_ao_, &QCheckBox::toggled, this,
+            [this, can_edit, emit_change](bool value) {
+                if (!can_edit()) return;
+                layer_->geometry_bake_ambient_occlusion = value;
+                /* Switching off returns to the live screen-space occlusion. */
+                if (!value)
+                    layer_->baked_ambient_occlusion.reset();
                 emit_change();
             });
     connect(chk_material_self_shadow_, &QCheckBox::toggled, this,
@@ -839,6 +856,8 @@
     connect_material_property(spn_material_specular_, &Layer::material_specular);
     connect_material_property(spn_material_metallic_, &Layer::material_metallic);
     connect_material_property(spn_material_roughness_, &Layer::material_roughness);
+    connect_material_property(spn_material_alpha_, &Layer::material_alpha);
+    connect_material_property(spn_material_ior_, &Layer::material_ior);
     connect_material_property(spn_material_emissive_intensity_,
                               &Layer::material_emissive_intensity);
     connect(chk_geometry_extrusion_, &QCheckBox::toggled, this,
@@ -907,6 +926,106 @@
     connect_geometry_property(spn_geometry_extrusion_depth_,
                               &Layer::geometry_extrusion_depth,
                               "extrusion-depth");
+    connect(cmb_object3d_primitive_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this, can_edit, emit_change](int) {
+                if (!can_edit() || layer_->type != LayerType::Object3D) return;
+                const auto primitive = static_cast<Object3DPrimitive>(
+                    cmb_object3d_primitive_->currentData().toInt());
+                if (primitive == Object3DPrimitive::Custom &&
+                    layer_->object3d_model_path.empty()) {
+                    /* A model needs a file first. */
+                    btn_object3d_model_->click();
+                    if (layer_->object3d_model_path.empty()) {
+                        refresh_object3d_controls();
+                        return;
+                    }
+                }
+                layer_->object3d_primitive = primitive;
+                if (primitive == Object3DPrimitive::Custom)
+                    fxm::object3d::apply_model_base_size(
+                        *layer_, fxm::object3d::read_layer_model_info(*layer_));
+                refresh_object3d_controls();
+                emit_change();
+            });
+    connect(btn_object3d_model_, &QPushButton::clicked, this, [this, can_edit, emit_change]() {
+        if (!can_edit() || layer_->type != LayerType::Object3D) return;
+        const QString start = layer_->object3d_model_path.empty()
+            ? QString()
+            : QFileInfo(QString::fromStdString(layer_->object3d_model_path)).absolutePath();
+        const QString path = QFileDialog::getOpenFileName(
+            this, fxm_tr("OBSTitles.Object3DOpenModelTitle"), start,
+            fxm_tr("OBSTitles.Object3DOpenModelFilter"));
+        if (path.isEmpty()) return;
+        /* A Blender scene: its objects, lights and cameras to bring in. */
+        ModelSelection selection;
+        if (!choose_model_contents(this, path, selection)) return;
+        const std::string object = selection.objects;
+        const fxm::object3d::ModelInfo info =
+            fxm::object3d::read_model_info(path.toStdString(), object);
+        if (!info.loaded) {
+            QMessageBox::warning(this, fxm_tr("OBSTitles.Object3DOpenModelTitle"),
+                                 fxm_tr("OBSTitles.Object3DModelNotLoaded")
+                                     .arg(QFileInfo(path).fileName(),
+                                          QString::fromStdString(info.error)));
+            return;
+        }
+        layer_->object3d_model_path = QDir::toNativeSeparators(path).toStdString();
+        layer_->object3d_model_object = object;
+        layer_->object3d_primitive = Object3DPrimitive::Custom;
+        /* The box follows the new model; Scale stays as it was. */
+        fxm::object3d::apply_model_base_size(*layer_, info);
+        fxm::object3d::apply_model_material(*layer_, info);
+        if (title_)
+            import_model_scene(this, *title_, *layer_, info, selection, playhead_);
+        set_layer(layer_, playhead_);
+        emit_change();
+    });
+    connect(btn_object3d_model_object_, &QPushButton::clicked, this, [this, can_edit, emit_change]() {
+        if (!can_edit() || layer_->type != LayerType::Object3D ||
+            layer_->object3d_model_path.empty()) return;
+        const QString path = QString::fromStdString(layer_->object3d_model_path);
+        ModelSelection selection;
+        selection.objects = layer_->object3d_model_object;
+        if (!choose_model_contents(this, path, selection)) return;
+        const std::string object = selection.objects;
+        if (object == layer_->object3d_model_object && selection.lights.empty() &&
+            selection.cameras.empty()) return;
+        const fxm::object3d::ModelInfo info =
+            fxm::object3d::read_model_info(layer_->object3d_model_path, object);
+        if (!info.loaded) {
+            QMessageBox::warning(this, fxm_tr("OBSTitles.Object3DChooseObjectTitle"),
+                                 fxm_tr("OBSTitles.Object3DModelNotLoaded")
+                                     .arg(QFileInfo(path).fileName(),
+                                          QString::fromStdString(info.error)));
+            return;
+        }
+        layer_->object3d_model_object = object;
+        /* The box and the materials follow the part shown. */
+        fxm::object3d::apply_model_base_size(*layer_, info);
+        fxm::object3d::apply_model_material(*layer_, info);
+        if (title_)
+            import_model_scene(this, *title_, *layer_, info, selection, playhead_);
+        set_layer(layer_, playhead_);
+        emit_change();
+    });
+    connect(spn_object3d_segments_, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, [this, can_edit, emit_change](int value) {
+                if (!can_edit()) return;
+                layer_->object3d_segments = value;
+                emit_change();
+            });
+    connect(spn_object3d_torus_thickness_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this, can_edit, emit_change](double value) {
+                if (!can_edit()) return;
+                layer_->object3d_torus_thickness = value;
+                emit_change();
+            });
+    connect(seg_object3d_axis_, &FxmSegmentedControl::selected,
+            this, [this, can_edit, emit_change](int index) {
+                if (!can_edit()) return;
+                layer_->object3d_axis = std::clamp(index, 0, 2);
+                emit_change();
+            });
     connect(seg_geometry_extrusion_direction_, &FxmSegmentedControl::selected,
             this, [this, can_edit, emit_change](int index) {
                 if (!can_edit()) return;
@@ -1075,6 +1194,7 @@
                 layer_->material_casts_shadows = true;
                 layer_->material_accepts_shadows = true;
                 layer_->material_self_shadow = true;
+                layer_->material_alpha_shadows = false;
                 layer_->material_planar_reflector = false;
                 layer_->material_diffuse_map.clear();
                 layer_->material_specular_map.clear();
@@ -1087,6 +1207,8 @@
                 set_animated_value(layer_->material_specular, t, 0.5);
                 set_animated_value(layer_->material_metallic, t, 0.0);
                 set_animated_value(layer_->material_roughness, t, 0.5);
+                set_animated_value(layer_->material_alpha, t, 1.0);
+                set_animated_value(layer_->material_ior, t, 1.5);
                 set_animated_value(layer_->material_emissive_color_a, t, 255.0);
                 set_animated_value(layer_->material_emissive_color_r, t, 255.0);
                 set_animated_value(layer_->material_emissive_color_g, t, 255.0);
@@ -1139,6 +1261,16 @@
                     QSignalBlocker blocker(txt_content_);
                     txt_content_->setPlainText(format);
                 }
+                emit_change();
+            });
+    connect(cmb_clock_locale_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this, can_edit, emit_change](int index) {
+                if (!can_edit() || layer_->type != LayerType::Clock || index < 0) return;
+                const std::string name =
+                    cmb_clock_locale_->itemData(index).toString().toStdString();
+                if (layer_->clock_locale == name)
+                    return;
+                layer_->clock_locale = name;
                 emit_change();
             });
     connect(chk_text_box_width_to_text_, &QCheckBox::toggled,

@@ -1,4 +1,5 @@
 #include "system-memory.h"
+#include "../ui/fxm-angle-dial.h"
 #include "fxm-static-regex.h"
 #include "external-data.h"
 #include "editor-theme.h"
@@ -15,7 +16,11 @@
 #include "project-panel.h"
 #include "project-loading-dialog.h"
 #include "host-context-provider.h"
+#include <atomic>
 #include "layer-transform-3d.h"
+#include "baked-ao.h"
+#include "object3d-mesh.h"
+#include "model-object-picker.h"
 #include "title-snapshot.h"
 #include "build-info.h"
 #include "mogrt-export-dialog.h"

@@ -245,13 +245,51 @@ void set_cache_ram_limit_mb(int megabytes)
     notify_changed(nullptr);
 }
 
-int shadow_map_size_px()
+/* Cache keys include the rendering settings, so these getters run hundreds of
+ * times per timeline repaint and on every OBS frame; each QSettings read is a
+ * registry round trip. The editor that changes a value may be another process,
+ * so a cached read only lasts a second. */
+namespace {
+struct CachedRenderingValue {
+    const char *key = nullptr;
+    int value = 0;
+    std::chrono::steady_clock::time_point read_at;
+};
+std::mutex g_rendering_values_mutex;
+std::array<CachedRenderingValue, 16> g_rendering_values;
+} // namespace
+
+static void invalidate_rendering_values()
 {
+    const std::lock_guard<std::mutex> lock(g_rendering_values_mutex);
+    g_rendering_values.fill({});
+}
+
+static int rendering_value(const char *key, int fallback)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const std::lock_guard<std::mutex> lock(g_rendering_values_mutex);
+    CachedRenderingValue *slot = nullptr;
+    for (CachedRenderingValue &entry : g_rendering_values) {
+        if (!entry.key || entry.key == key) {
+            slot = &entry;
+            break;
+        }
+    }
+    if (slot && slot->key == key && now - slot->read_at < std::chrono::seconds(1))
+        return slot->value;
     QSettings settings(QString::fromUtf8(kSettingsOrg), QString::fromUtf8(kSettingsApp));
     settings.beginGroup(QString::fromUtf8(kSettingsGroup));
-    const int pixels = settings.value(QString::fromUtf8(kShadowMapSizePxKey), 2048).toInt();
+    const int value = settings.value(QString::fromUtf8(key), fallback).toInt();
     settings.endGroup();
-    return normalize_shadow_map_size_px(pixels);
+    if (slot)
+        *slot = {key, value, now};
+    return value;
+}
+
+int shadow_map_size_px()
+{
+    return normalize_shadow_map_size_px(rendering_value(kShadowMapSizePxKey, 2048));
 }
 
 void set_shadow_map_size_px(int pixels)
@@ -262,16 +300,8 @@ void set_shadow_map_size_px(int pixels)
                       normalize_shadow_map_size_px(pixels));
     settings.endGroup();
     settings.sync();
+    invalidate_rendering_values();
     notify_changed(nullptr);
-}
-
-static int rendering_value(const char *key, int fallback)
-{
-    QSettings settings(QString::fromUtf8(kSettingsOrg), QString::fromUtf8(kSettingsApp));
-    settings.beginGroup(QString::fromUtf8(kSettingsGroup));
-    const int value = settings.value(QString::fromUtf8(key), fallback).toInt();
-    settings.endGroup();
-    return value;
 }
 
 static void set_rendering_value(const char *key, int value)
@@ -281,6 +311,7 @@ static void set_rendering_value(const char *key, int value)
     settings.setValue(QString::fromUtf8(key), value);
     settings.endGroup();
     settings.sync();
+    invalidate_rendering_values();
     notify_changed(nullptr);
 }
 
@@ -294,31 +325,14 @@ void set_depth_supersample_factor(int factor)
     set_rendering_value(kDepthSupersampleKey, std::clamp(factor, 1, 4));
 }
 
-/* The renderer asks for this on every mesh build, several times a frame; the
- * editor that changes it may be another process, so the cache only lasts a
- * second. */
-static std::atomic<int> g_mesh_simplification {-1};
-static std::atomic<long long> g_mesh_simplification_read_ms {0};
-
 int mesh_simplification_level()
 {
-    const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
-    int level = g_mesh_simplification.load(std::memory_order_relaxed);
-    if (level < 0 ||
-        now - g_mesh_simplification_read_ms.load(std::memory_order_relaxed) > 1000) {
-        level = std::clamp(rendering_value(kMeshSimplificationKey, 1), 0, 2);
-        g_mesh_simplification.store(level, std::memory_order_relaxed);
-        g_mesh_simplification_read_ms.store(now, std::memory_order_relaxed);
-    }
-    return level;
+    return std::clamp(rendering_value(kMeshSimplificationKey, 1), 0, 2);
 }
 
 void set_mesh_simplification_level(int level)
 {
-    level = std::clamp(level, 0, 2);
-    g_mesh_simplification.store(level, std::memory_order_relaxed);
-    set_rendering_value(kMeshSimplificationKey, level);
+    set_rendering_value(kMeshSimplificationKey, std::clamp(level, 0, 2));
 }
 
 bool ambient_occlusion_enabled()
@@ -502,7 +516,7 @@ void set_logging_category_enabled(const QString &category, bool enabled)
     notify_changed(nullptr);
 }
 
-bool cache_playback_logging_enabled()
+static bool read_cache_playback_logging_enabled()
 {
     QSettings settings(QString::fromUtf8(kSettingsOrg), QString::fromUtf8(kSettingsApp));
     settings.beginGroup(QString::fromUtf8(kLoggingGroup));
@@ -520,6 +534,25 @@ bool cache_playback_logging_enabled()
     return enabled;
 }
 
+/* -1 = read again. Cached like the rendering values: this is asked several
+ * times per frame by the OBS source and the editor. */
+static std::atomic<int> g_cache_playback_logging {-1};
+static std::atomic<long long> g_cache_playback_logging_read_ms {0};
+
+bool cache_playback_logging_enabled()
+{
+    const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    int enabled = g_cache_playback_logging.load(std::memory_order_relaxed);
+    if (enabled < 0 ||
+        now - g_cache_playback_logging_read_ms.load(std::memory_order_relaxed) > 1000) {
+        enabled = read_cache_playback_logging_enabled() ? 1 : 0;
+        g_cache_playback_logging.store(enabled, std::memory_order_relaxed);
+        g_cache_playback_logging_read_ms.store(now, std::memory_order_relaxed);
+    }
+    return enabled != 0;
+}
+
 void set_cache_playback_logging_enabled(bool enabled)
 {
     set_logging_category_enabled(QStringLiteral("CachePlayback"), enabled);
@@ -528,6 +561,7 @@ void set_cache_playback_logging_enabled(bool enabled)
     settings.setValue(QString::fromUtf8(kCachePlaybackLoggingKey), enabled);
     settings.endGroup();
     settings.sync();
+    g_cache_playback_logging.store(-1, std::memory_order_relaxed);
 }
 
 QString logging_directory()

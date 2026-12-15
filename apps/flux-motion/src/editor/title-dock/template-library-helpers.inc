@@ -65,6 +65,16 @@ static bool title_has_pending_changes(const std::string &title_id, int row = -1)
     return host && host->title_has_pending_program_changes(title_id, row);
 }
 
+/* A row on Program whose title changed after it was cued. Its cue button
+ * shows a reload icon: cueing it again uncues it and cues it with the
+ * changes, the way the title's persistence hands one cue over to the next. */
+static bool live_cue_row_needs_reload(const Title &title, int row)
+{
+    return row >= 0 && row == title.current_cue_row &&
+        title.pending_cue_row < 0 && !title.cue_uncue_requested &&
+        title_has_pending_changes(title.id, row);
+}
+
 static TitleCueVisualState title_cue_visual_state(const Title &title,
                                                   bool waiting_for_prerender = false)
 {
@@ -521,6 +531,21 @@ static const char *live_cue_cache_icon_name(FrameCacheState state, int progress_
 
 static QIcon obs_icon(const char *file_name);
 static QIcon obs_icon(const char *file_name, const QColor &color);
+
+/* Turns a row's cue button into the blinking reload button while its title
+ * has changes waiting on Program. */
+static void apply_live_cue_reload_state(QToolButton *cue, const Title &title, int row)
+{
+    if (!cue)
+        return;
+    if (live_cue_row_needs_reload(title, row)) {
+        cue->setIcon(obs_icon("cue-reload.svg",
+            title_cue_visual_color(TitleCueVisualState::PendingChanges)));
+        cue->setToolTip(fxm_tr("OBSTitles.ReloadCueTooltip"));
+    } else {
+        cue->setToolTip(fxm_tr("OBSTitles.PlayCueTooltip"));
+    }
+}
 static int obs_toolbar_icon_extent(QWidget *widget);
 static int obs_tool_button_extent(QWidget *widget);
 static QIcon title_list_status_icon(const Title &title, bool has_exposed_text, bool has_scene_mask);

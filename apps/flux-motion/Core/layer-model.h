@@ -16,6 +16,8 @@
 #include "text-animator.h"
 #include "layer-transition.h"
 #include "layer-layout.h"
+#include "baked-ao-data.h"
+#include <memory>
 
 /* Lights are ordinary non-raster layers.
  * Their authored transform, parenting, ordering, visibility and timeline
@@ -78,7 +80,22 @@ enum class LayerType {
     Light = 13,           /* non-raster 3D light layer */
     Empty = 14,           /* non-raster transform parent / spatial control */
     Chart = 15,           /* provider-backed, resolution-independent chart */
+    Object3D = 16,        /* solid 3D mesh: built-in primitive or OBJ model; always 3D */
 };
+
+/* Mesh of a 3D Object layer. The layer box gives the X and Y size and
+ * geometry_extrusion_depth the Z size; the mesh is fitted into that box. */
+enum class Object3DPrimitive {
+    Cube = 0,
+    Sphere = 1,
+    Cylinder = 2,
+    Cone = 3,
+    Torus = 4,
+    Pyramid = 5,
+    Plane = 6,
+    Custom = 7,   /* object3d_model_path (Wavefront OBJ or Blender scene) */
+};
+constexpr int kObject3DPrimitiveCount = 8;
 
 /* Transform and box state of a text layer from before it was put on a path,
  * so Remove from path can restore the layer exactly. */
@@ -143,6 +160,9 @@ inline bool layer_type_can_have_children(LayerType type)
 }
 
 inline bool layer_type_is_light(LayerType type) { return type == LayerType::Light; }
+
+/* 3D Object layers exist only in 3D: there is no 2D form of a mesh. */
+inline bool layer_type_is_object3d(LayerType type) { return type == LayerType::Object3D; }
 
 inline bool layer_type_is_audio(LayerType type)
 {
@@ -766,12 +786,18 @@ struct Layer {
      * exact pre-298 appearance until Accepts Lights is enabled.  The scalar
      * values are AnimatedProperty instances from the start, avoiding a later
      * migration when material keyframes are exposed in the timeline. */
-    bool material_accepts_lights = true; /* UI: Shadeless off */
+    bool material_accepts_lights = true;
     bool material_casts_shadows = true;
     bool material_accepts_shadows = true;
     AnimatedProperty material_specular { "material_specular", 0.5 };
     AnimatedProperty material_metallic { "material_metallic", 0.0 };
     AnimatedProperty material_roughness { "material_roughness", 0.5 };
+    /* Coverage of the surface, 0 clear to 1 solid. Multiplies the layer
+     * opacity on 3D layers. */
+    AnimatedProperty material_alpha { "material_alpha", 1.0 };
+    /* Index of refraction of non-metals; sets the head-on reflectance.
+     * 1.5 with Specular 0.5 gives the 4 % of common materials. */
+    AnimatedProperty material_ior { "material_ior", 1.5 };
     /* Keep the packed value as a compatibility mirror for pre-304 titles and
      * external consumers.  The animated ARGB channels are authoritative. */
     uint32_t material_emissive_color = 0xFFFFFFFF;
@@ -782,6 +808,10 @@ struct Layer {
     AnimatedProperty material_emissive_intensity { "material_emissive_intensity", 0.0 };
     /* Off: the layer's own geometry does not shadow it. Other layers still do. */
     bool material_self_shadow = true;
+    /* Shadows follow the alpha of the surface: see-through parts and a
+     * Material Alpha below 1 cast lighter shadows. Off: anything visible
+     * casts a full shadow. */
+    bool material_alpha_shadows = false;
     /* Flat mirror of the other 3D layers (planar reflections). */
     bool material_planar_reflector = false;
     /* Optional image maps, spread over the layer box. Each multiplies its
@@ -834,6 +864,26 @@ struct Layer {
      * turns, 2 flat facets. */
     int material_shade_type = 1;
     double geometry_facet_angle = 30.0; /* degrees of curve per facet */
+    /* Bake the ambient occlusion of the solid into its geometry the first
+     * time the graphic is saved. Layers whose geometry is animated are
+     * skipped. baked_ao holds the result; it is shared between copies. */
+    bool geometry_bake_ambient_occlusion = false;
+    std::shared_ptr<const BakedAmbientOcclusion> baked_ambient_occlusion;
+
+    /* ----- 3D Object-specific -----
+     * Primitives get generated UVs; an OBJ model keeps the UVs it was saved
+     * with. The surface shows the fill (colour or gradient) laid over the UVs,
+     * and the Material maps use the same UVs. */
+    Object3DPrimitive object3d_primitive = Object3DPrimitive::Cube;
+    int object3d_segments = 32;              /* round primitives: steps around */
+    double object3d_torus_thickness = 35.0;  /* tube, % of the outer radius */
+    /* Height axis of cylinders, cones, pyramids and tori and the normal of a
+     * plane: 0 X, 1 Y (up), 2 Z (towards the camera). Drawing on the canvas
+     * sets it to the axis the object was pulled along. */
+    int object3d_axis = 1;
+    std::string object3d_model_path;         /* OBJ or .blend file for Custom */
+    /* Blender scenes: the mesh object shown; empty shows the whole scene. */
+    std::string object3d_model_object;
 
     /* Illustrator-style Free Transform quad offsets, normalized to the local
      * layer box. Zero values preserve the ordinary affine transform. The four
@@ -863,6 +913,9 @@ struct Layer {
      * through a preset-specific runtime renderer. */
     TextAnimatorStack text_animators;
     std::string clock_format  = "H:i:s";  /* PHP date()-style format for clock layers */
+    /* Language of a clock's day and month names and AM/PM, as a QLocale name
+     * such as "el_GR"; empty follows the system. */
+    std::string clock_locale;
     bool        expose_text    = false;
     bool        exposed_hide_if_empty = false;
     bool        exposed_single_value = false;
@@ -1292,6 +1345,9 @@ inline void set_layer_dimension_mode_preserving_position_track(
     Layer &layer, LayerDimensionMode mode)
 {
     if (layer.dimension_mode == mode) return;
+    /* A 3D Object has no 2D form. */
+    if (layer_type_is_object3d(layer.type) && mode != LayerDimensionMode::ThreeD)
+        return;
     if (mode == LayerDimensionMode::ThreeD) {
         promote_layer_position_to_3d_path(layer);
         layer.position_3d_path_enabled = true;
@@ -1380,6 +1436,21 @@ inline void set_layer_media_range_out_point(Layer &layer, double media_out)
     normalize_layer_media_range_to_timeline_span(layer, true);
 }
 
+
+inline double evaluated_material_alpha(const Layer &layer, double time)
+{
+    const double value = layer.material_alpha.evaluate(time);
+    return value == value ? std::clamp(value, 0.0, 1.0) : 1.0;
+}
+
+/* Head-on reflectance of a non-metal with this IOR, relative to IOR 1.5. */
+inline double material_ior_reflectance_scale(const Layer &layer, double time)
+{
+    double ior = layer.material_ior.evaluate(time);
+    ior = ior == ior ? std::clamp(ior, 1.0, 4.0) : 1.5;
+    const double f0 = ((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0));
+    return f0 / 0.04;
+}
 
 inline uint32_t evaluated_material_emissive_color(const Layer &layer, double time)
 {
