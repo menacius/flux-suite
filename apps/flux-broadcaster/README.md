@@ -8,27 +8,54 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phase 1 (engine), Development Version 3. A D3D12 engine on its own render
-thread shares the device with Qt Quick. It has a render graph (culling,
-automatic barriers, pooled textures), scenes with layers (transform, rotation,
-crop, opacity), studio mode with cut and fade, and these sources: display and
-window capture (Windows Graphics Capture), camera (Media Foundation, NV12),
-image, test pattern and colour. The scene collection is saved as JSON.
-A 1080p60 program uses about 0.05 ms of GPU time per frame.
+Phase 2 (one output), Development Version 4.
 
-Audio and outputs are still sample data; encoding and streaming start in
-phase 2.
+Engine (phase 1): a D3D12 engine on its own render thread shares the device
+with Qt Quick. It has a render graph (culling, automatic barriers, pooled
+textures), scenes with layers (transform, rotation, crop, opacity), studio
+mode with cut and fade, and these sources: display and window capture
+(Windows Graphics Capture), camera (Media Foundation, NV12), image, test
+pattern and colour. A 1080p60 program uses about 0.05 ms of GPU time per frame.
 
-Environment variables for development: `FLUX_BROADCASTER_D3D12_DEBUG=1`
-(debug layer), `FLUX_BROADCASTER_ADAPTER` (adapter index),
-`FLUX_BROADCASTER_COLLECTION` (scene collection file).
+Outputs (phase 2):
+- NVENC (H.264, HEVC, AV1) reads the program directly on the GPU: the engine
+  converts it to NV12 (BT.709, limited range) into the encoder's textures,
+  and NVENC waits on the engine's fence. CBR, VBR or constant quality,
+  presets P1 to P7.
+- One stream (RTMP/RTMPS as FLV, or SRT as MPEG-TS) and one recording (MKV or
+  fragmented MP4) at the same time, from the same encode. A stream
+  reconnects on its own and drops video up to the next keyframe when the
+  network falls more than 3 s behind.
+- Audio mixer: desktop audio (WASAPI loopback), microphones and a test tone,
+  48 kHz stereo, with meters, faders in dB and mute; AAC-LC.
+- Sync: video and audio are stamped on one clock (QPC). Device clock drift
+  is corrected one sample at a time.
+- Settings are in `outputs.json` next to the scene collection; the stream key
+  is encrypted with Windows DPAPI.
+
+Environment variables for development:
+- `FLUX_BROADCASTER_D3D12_DEBUG=1`: D3D12 debug layer.
+- `FLUX_BROADCASTER_ADAPTER`: GPU adapter index.
+- `FLUX_BROADCASTER_COLLECTION`, `FLUX_BROADCASTER_OUTPUTS`: the scene
+  collection and output settings files.
+- `FLUX_BROADCASTER_TEST_OUTPUT="record,stream;<start s>;<length s>[;quit]"`:
+  starts outputs automatically and stops them.
+- `FLUX_BROADCASTER_START_MINIMIZED=1`: starts minimised, for long
+  unattended runs.
+
+To check sync, put the test pattern in program and add the test tone: the
+pattern flashes a white square during the first 100 ms of every second, the
+same moment the tone beeps.
 
 ## Build (Windows)
 
-Needs Qt 6.7 or newer (MSVC 2022 x64) with Qt Quick and Qt Quick Controls.
+Needs Qt 6.7 or newer (MSVC 2022 x64) with Qt Quick and Qt Quick Controls,
+and the OBS dependency package (obs-deps, Windows x64) for FFmpeg and the
+NVENC headers. NVENC needs an NVIDIA GPU with a driver for NVENC API 13.
 
 ```powershell
-cmake --preset broadcaster-windows -DCMAKE_PREFIX_PATH=C:/path/to/Qt/6.8.3/msvc2022_64
+cmake --preset broadcaster-windows -DCMAKE_PREFIX_PATH=C:/path/to/Qt/6.8.3/msvc2022_64 `
+      -DFLUX_BROADCASTER_DEPS=C:/path/to/obs-deps
 cmake --build --preset broadcaster-windows
 & "out/build/broadcaster-windows/apps/flux-broadcaster/RelWithDebInfo/Flux Broadcaster.exe"
 ```
@@ -40,9 +67,12 @@ backend for the interface.
 
 | Path | Contents |
 | --- | --- |
-| `src/engine` | The engine, plain C++ with no Qt: GPU device, and later render graph, sources, encoders, outputs |
-| `src/ui` | C++ types exposed to QML (monitors, status) |
+| `src/engine` | The engine, plain C++ with no Qt: GPU device, render graph, compositor, scenes |
+| `src/engine/sources` | Capture, camera, image and generated sources |
+| `src/engine/media` | Media clock, NVENC, audio capture and mixer, AAC, muxers, output manager |
+| `src/engine/shaders` | HLSL for the compositor and the NV12 conversion (compiled by fxc) |
+| `src/ui` | C++ types exposed to QML (engine, outputs, monitors, GPU status) |
 | `src/app` | Entry point |
 | `qml` | The interface |
-| `shaders` | GLSL sources and baked `.qsb` copies |
+| `shaders` | GLSL for the interface's monitors and baked `.qsb` copies |
 | `resources/icons` | Tabler icons (MIT), recoloured in QML |

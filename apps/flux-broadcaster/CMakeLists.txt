@@ -58,8 +58,39 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/sources/camera-source.h
     src/engine/sources/image-source.cpp
     src/engine/sources/image-source.h
+    src/engine/media/media-clock.cpp
+    src/engine/media/media-clock.h
+    src/engine/media/packet.h
+    src/engine/media/video-frame-sink.h
+    src/engine/media/nvenc-encoder.cpp
+    src/engine/media/nvenc-encoder.h
+    src/engine/media/audio-input.cpp
+    src/engine/media/audio-input.h
+    src/engine/media/audio-mixer.cpp
+    src/engine/media/audio-mixer.h
+    src/engine/media/aac-encoder.cpp
+    src/engine/media/aac-encoder.h
+    src/engine/media/muxer.cpp
+    src/engine/media/muxer.h
+    src/engine/media/output-manager.cpp
+    src/engine/media/output-manager.h
 )
 target_include_directories(flux-broadcaster-engine PUBLIC src)
+
+# FFmpeg (muxing, RTMP/SRT, AAC) and the NVENC headers (ffnvcodec), from the
+# OBS dependency package (obs-deps, "windows-deps" x64).
+set(FLUX_BROADCASTER_DEPS "" CACHE PATH "obs-deps folder with FFmpeg and ffnvcodec (include, lib, bin)")
+find_path(FLUX_FFMPEG_INCLUDE_DIR libavformat/avformat.h HINTS "${FLUX_BROADCASTER_DEPS}/include" REQUIRED)
+find_path(FLUX_NVENC_INCLUDE_DIR ffnvcodec/nvEncodeAPI.h HINTS "${FLUX_BROADCASTER_DEPS}/include" REQUIRED)
+foreach(component avformat avcodec avutil)
+    find_library(FLUX_${component}_LIBRARY ${component} HINTS "${FLUX_BROADCASTER_DEPS}/lib" REQUIRED)
+endforeach()
+target_include_directories(flux-broadcaster-engine SYSTEM PRIVATE "${FLUX_FFMPEG_INCLUDE_DIR}" "${FLUX_NVENC_INCLUDE_DIR}")
+target_link_libraries(flux-broadcaster-engine PUBLIC
+    "${FLUX_avformat_LIBRARY}" "${FLUX_avcodec_LIBRARY}" "${FLUX_avutil_LIBRARY}")
+get_filename_component(FLUX_FFMPEG_LIB_DIR "${FLUX_avformat_LIBRARY}" DIRECTORY)
+get_filename_component(FLUX_FFMPEG_ROOT "${FLUX_FFMPEG_LIB_DIR}" DIRECTORY)
+set(FLUX_FFMPEG_BIN_DIR "${FLUX_FFMPEG_ROOT}/bin")
 target_link_libraries(flux-broadcaster-engine PUBLIC
     d3d12 dxgi d3d11 dxguid windowsapp
     mfplat mfreadwrite mf mfuuid windowscodecs dwmapi avrt ole32)
@@ -77,7 +108,7 @@ find_program(FLUX_FXC fxc
 set(FLUX_BROADCASTER_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/compositor.hlsl")
 set(FLUX_BROADCASTER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
 set(FLUX_BROADCASTER_SHADER_HEADERS)
-foreach(entry vs_quad ps_rgba ps_rgbx ps_nv12 ps_test_pattern ps_copy ps_crossfade)
+foreach(entry vs_quad ps_rgba ps_rgbx ps_nv12 ps_test_pattern ps_copy ps_crossfade ps_luma ps_chroma)
     if(entry MATCHES "^vs_")
         set(profile vs_5_1)
     else()
@@ -102,7 +133,8 @@ qt_add_executable(flux-broadcaster WIN32
 target_link_libraries(flux-broadcaster PRIVATE
     flux-broadcaster-engine
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
-    Qt6::GuiPrivate)  # <rhi/qrhi.h> before Qt 6.9 is exported from the private include tree
+    Qt6::GuiPrivate   # <rhi/qrhi.h> before Qt 6.9 is exported from the private include tree
+    crypt32)          # DPAPI for the stream key
 target_compile_definitions(flux-broadcaster PRIVATE
     FLUX_BROADCASTER_SEMANTIC_VERSION="${FLUX_BROADCASTER_SEMANTIC_VERSION}"
     FLUX_BROADCASTER_DEVELOPMENT_VERSION="${FLUX_BROADCASTER_DEVELOPMENT_VERSION}")
@@ -122,6 +154,9 @@ set(FLUX_BROADCASTER_QML
     qml/IconToggle.qml
     qml/NumberField.qml
     qml/AddSourcePopup.qml
+    qml/AudioStrip.qml
+    qml/AddAudioPopup.qml
+    qml/OutputSettingsPopup.qml
 )
 # The QML lives in qml/ but belongs to the module's root directory.
 foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)
@@ -140,6 +175,8 @@ qt_add_qml_module(flux-broadcaster
     SOURCES
         src/ui/gpu-status.cpp
         src/ui/gpu-status.h
+        src/ui/output-controller.cpp
+        src/ui/output-controller.h
         src/ui/engine-controller.cpp
         src/ui/engine-controller.h
         src/ui/video-monitor-item.cpp
@@ -165,6 +202,14 @@ else()
 endif()
 
 # Run from the build tree: copy the Qt runtime next to the executable.
+# FFmpeg's DLLs and what they load, next to the executable.
+set(FLUX_FFMPEG_RUNTIME avformat-62 avcodec-62 avutil-60 swresample-6 zlib librist srt libx264-164)
+foreach(dll IN LISTS FLUX_FFMPEG_RUNTIME)
+    add_custom_command(TARGET flux-broadcaster POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${FLUX_FFMPEG_BIN_DIR}/${dll}.dll" "$<TARGET_FILE_DIR:flux-broadcaster>"
+        VERBATIM)
+endforeach()
+
 find_program(FLUX_WINDEPLOYQT windeployqt HINTS "${QT6_INSTALL_PREFIX}/bin" "${Qt6_DIR}/../../../bin")
 option(FLUX_BROADCASTER_DEPLOY_QT "Run windeployqt after each build" ON)
 if(FLUX_BROADCASTER_DEPLOY_QT AND FLUX_WINDEPLOYQT)

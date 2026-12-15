@@ -81,7 +81,11 @@ int main(int argc, char *argv[])
             QQuickGraphicsConfiguration config = window->graphicsConfiguration();
             config.setTimestamps(true);
             window->setGraphicsConfiguration(config);
-            window->showMaximized();
+            /* FLUX_BROADCASTER_START_MINIMIZED=1: long unattended test runs. */
+            if (qEnvironmentVariableIntValue("FLUX_BROADCASTER_START_MINIMIZED") == 1)
+                window->showMinimized();
+            else
+                window->showMaximized();
         }
 
         result = app.exec();

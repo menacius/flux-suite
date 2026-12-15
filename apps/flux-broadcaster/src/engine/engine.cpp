@@ -1,5 +1,6 @@
 #include "engine.h"
 
+#include "media/media-clock.h"
 #include "sources/camera-source.h"
 #include "sources/generator-sources.h"
 #include "sources/graphics-capture-source.h"
@@ -8,6 +9,7 @@
 #include <avrt.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace flux::broadcaster::engine {
@@ -16,9 +18,7 @@ namespace {
 
 long long qpc()
 {
-    LARGE_INTEGER value;
-    QueryPerformanceCounter(&value);
-    return value.QuadPart;
+    return media::qpc_now();
 }
 
 std::string setting(const SourceSettings &settings, const char *key, const std::string &fallback = {})
@@ -37,10 +37,7 @@ Engine::Engine()
     throw_if_failed(m_context->device()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_interfaceFence)),
                     "CreateFence (interface)");
 
-    LARGE_INTEGER frequency;
-    QueryPerformanceFrequency(&frequency);
-    m_tickFrequency = frequency.QuadPart;
-    m_epochTicks = qpc();
+    m_tickFrequency = media::qpc_frequency();
 
     /* Outputs exist before the first frame, so the interface can wrap them
      * as soon as it starts. */
@@ -59,7 +56,89 @@ Engine::~Engine()
 
 double Engine::clock() const
 {
-    return double(qpc() - m_epochTicks) / double(m_tickFrequency);
+    return media::now_seconds();
+}
+
+void Engine::setVideoSinks(std::vector<std::shared_ptr<media::VideoFrameSink>> sinks)
+{
+    bool removed = false;
+    {
+        std::lock_guard lock(m_sinkMutex);
+        for (const auto &sink : m_sinks)
+            removed = removed || std::find(sinks.begin(), sinks.end(), sink) == sinks.end();
+        m_sinks = std::move(sinks);
+    }
+    /* Adding needs no wait. Removing: the render thread copies the list at
+     * the start of a frame; two more frames and no copy of the old list is
+     * left, so the caller may destroy the sink. */
+    if (!m_running || !removed)
+        return;
+    const std::uint64_t target = m_serial.load() + 2;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (m_serial.load() < target && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+}
+
+void Engine::convertForSinks(ID3D12GraphicsCommandList *list, ID3D12Resource *program,
+                             const std::vector<std::pair<media::VideoFrameSink *, ID3D12Resource *>> &targets)
+{
+    ID3D12Device *device = m_context->device();
+    const DescriptorRange srv = m_context->allocateShaderVisible(2);
+    D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+    srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srvDesc.Texture2D.MipLevels = 1;
+    for (UINT i = 0; i < 2; ++i) {
+        D3D12_CPU_DESCRIPTOR_HANDLE handle = srv.cpu;
+        handle.ptr += SIZE_T(i) * m_context->srvDescriptorSize();
+        device->CreateShaderResourceView(program, &srvDesc, handle);
+    }
+
+    ID3D12DescriptorHeap *heaps[] = {m_context->shaderVisibleHeap()};
+    list->SetDescriptorHeaps(1, heaps);
+    list->SetGraphicsRootSignature(m_pipelines->rootSignature());
+    list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter, srv.gpu);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+
+    /* Full-canvas quad: u, v in 0..1 with v down. */
+    DrawConstants constants{};
+    constants.row0[0] = 2.0f;
+    constants.row0[2] = -1.0f;
+    constants.row1[1] = -2.0f;
+    constants.row1[2] = 1.0f;
+    constants.uvRect[2] = 1.0f;
+    constants.uvRect[3] = 1.0f;
+    constants.params[0] = 1.0f;
+    list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(constants) / 4, &constants, 0);
+
+    for (const auto &[sink, texture] : targets) {
+        const D3D12_RESOURCE_DESC desc = texture->GetDesc();
+        const auto toTarget = transition_barrier(texture, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        list->ResourceBarrier(1, &toTarget);
+
+        for (UINT plane = 0; plane < 2; ++plane) {
+            D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
+            rtvDesc.Format = plane == 0 ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_R8G8_UNORM;
+            rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+            rtvDesc.Texture2D.PlaneSlice = plane;
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_context->allocateRtv();
+            device->CreateRenderTargetView(texture, &rtvDesc, rtv);
+
+            const UINT width = plane == 0 ? UINT(desc.Width) : UINT(desc.Width / 2);
+            const UINT height = plane == 0 ? desc.Height : desc.Height / 2;
+            const D3D12_VIEWPORT viewport{0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f};
+            const D3D12_RECT scissor{0, 0, LONG(width), LONG(height)};
+            list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+            list->RSSetViewports(1, &viewport);
+            list->RSSetScissorRects(1, &scissor);
+            list->SetPipelineState(m_pipelines->get(plane == 0 ? Pipeline::Luma : Pipeline::Chroma));
+            list->DrawInstanced(4, 1, 0, 0);
+        }
+
+        const auto toCommon = transition_barrier(texture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON);
+        list->ResourceBarrier(1, &toCommon);
+    }
 }
 
 D3D11Bridge &Engine::bridge()
@@ -141,6 +220,12 @@ void Engine::setState(std::shared_ptr<const RenderState> state)
 {
     std::lock_guard lock(m_stateMutex);
     m_state = std::move(state);
+}
+
+Canvas Engine::canvas() const
+{
+    std::lock_guard lock(m_stateMutex);
+    return m_state ? m_state->canvas : Canvas{};
 }
 
 void Engine::ensureOutputs(const Canvas &canvas)
@@ -296,9 +381,33 @@ void Engine::renderFrame(const RenderState &state, double time)
     }, targets);
     graph.execute(list);
 
+    /* Encoders: the program, now a shader resource, converted to NV12 into
+     * each sink's texture. */
+    std::vector<std::shared_ptr<media::VideoFrameSink>> sinks;
+    {
+        std::lock_guard lock(m_sinkMutex);
+        sinks = m_sinks;
+    }
+    std::vector<std::pair<media::VideoFrameSink *, ID3D12Resource *>> sinkTargets;
+    for (const auto &sink : sinks) {
+        ID3D12Resource *texture = sink->beginFrame(time);
+        if (!texture)
+            continue;
+        const D3D12_RESOURCE_DESC desc = texture->GetDesc();
+        if (desc.Width != m_ringWidth || desc.Height != m_ringHeight) {
+            sink->endFrame(nullptr, 0); /* size changed under a running encoder */
+            continue;
+        }
+        sinkTargets.emplace_back(sink.get(), texture);
+    }
+    if (!sinkTargets.empty())
+        convertForSinks(list, m_rings[0].textures[slot].Get(), sinkTargets);
+
     m_context->endGpuTimer(list);
     const std::uint64_t fence = m_context->endFrame();
     m_pool->endFrame(fence);
+    for (const auto &[sink, texture] : sinkTargets)
+        sink->endFrame(m_context->frameFence(), fence);
 
     /* Published after submission, with the fence value the interface's
      * queue waits for before sampling. */
@@ -348,7 +457,9 @@ void Engine::run()
         const long long period = m_tickFrequency / std::max<std::uint32_t>(1, current.canvas.fps);
 
         try {
-            renderFrame(current, clock());
+            /* The nominal time of the tick, not the time the thread woke:
+             * encoders stamp frames with it. */
+            renderFrame(current, media::seconds_from_qpc(next));
         } catch (const std::exception &) {
             /* A failed frame (device removed, out of memory) is skipped;
              * stats show the drop. */

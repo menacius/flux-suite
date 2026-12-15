@@ -70,13 +70,18 @@ bool capturable_window(HWND hwnd)
     DWORD cloaked = 0;
     if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked)
         return false;
-    return GetWindowTextLengthW(hwnd) > 0;
+    wchar_t first[2] = {};
+    return InternalGetWindowText(hwnd, first, 2) > 0;
 }
 
+/* InternalGetWindowText reads the stored title without sending WM_GETTEXT,
+ * so it never waits for the window's thread (the render thread looking up
+ * our own window while the UI thread waits for the render thread would
+ * otherwise block both). */
 std::wstring window_title(HWND hwnd)
 {
-    std::wstring title(static_cast<std::size_t>(GetWindowTextLengthW(hwnd)) + 1, L'\0');
-    title.resize(static_cast<std::size_t>(GetWindowTextW(hwnd, title.data(), int(title.size()))));
+    std::wstring title(512, L'\0');
+    title.resize(static_cast<std::size_t>(InternalGetWindowText(hwnd, title.data(), int(title.size()))));
     return title;
 }
 

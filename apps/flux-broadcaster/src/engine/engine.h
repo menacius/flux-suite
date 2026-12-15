@@ -16,6 +16,7 @@
 #include "compositor.h"
 #include "d3d12/d3d11-bridge.h"
 #include "d3d12/d3d12-context.h"
+#include "media/video-frame-sink.h"
 #include "render-graph.h"
 #include "scene.h"
 #include "sources/source.h"
@@ -26,6 +27,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace flux::broadcaster::engine {
 
@@ -54,8 +56,13 @@ public:
     void start();
     void stop();
 
-    /* Seconds on the engine clock (transitions are timed with it). */
+    /* Seconds on the media clock (transitions and timestamps use it). */
     double clock() const;
+
+    /* Encoders that receive every program frame as NV12. Returns once the
+     * render thread no longer uses sinks that were removed, so the caller
+     * may destroy them. */
+    void setVideoSinks(std::vector<std::shared_ptr<media::VideoFrameSink>> sinks);
 
     /* Sources. createSource returns 0 and sets error on failure. */
     SourceId createSource(SourceKind kind, const SourceSettings &settings, std::string &error,
@@ -66,6 +73,7 @@ public:
 
     /* The scenes to render from the next frame on. */
     void setState(std::shared_ptr<const RenderState> state);
+    Canvas canvas() const;
 
     /* Newest finished frame, for the interface. generation changes when the
      * ring is recreated (canvas size change). */
@@ -93,6 +101,8 @@ public:
 private:
     void run();
     void renderFrame(const RenderState &state, double time);
+    void convertForSinks(ID3D12GraphicsCommandList *list, ID3D12Resource *program,
+                         const std::vector<std::pair<media::VideoFrameSink *, ID3D12Resource *>> &targets);
     void ensureOutputs(const Canvas &canvas);
     D3D11Bridge &bridge();
 
@@ -105,8 +115,10 @@ private:
 
     std::thread m_thread;
     std::atomic<bool> m_running{false};
-    long long m_epochTicks = 0;
     long long m_tickFrequency = 1;
+
+    std::mutex m_sinkMutex;
+    std::vector<std::shared_ptr<media::VideoFrameSink>> m_sinks;
 
     mutable std::mutex m_sourceMutex;
     std::map<SourceId, std::shared_ptr<Source>> m_sources;

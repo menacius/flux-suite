@@ -25,12 +25,14 @@ enum class Pipeline {
     TestPattern,
     Copy,
     Crossfade,
+    Luma,          /* encoder input, plane 0 of NV12 (R8) */
+    Chroma,        /* encoder input, plane 1 of NV12 (R8G8) */
     Count
 };
 
 class CompositorPipelines {
 public:
-    /* Every pipeline renders to targetFormat. */
+    /* Every pipeline renders to targetFormat, except Luma and Chroma. */
     CompositorPipelines(ID3D12Device *device, DXGI_FORMAT targetFormat);
 
     ID3D12RootSignature *rootSignature() const { return m_root.Get(); }

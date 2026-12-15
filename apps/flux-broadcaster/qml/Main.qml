@@ -3,8 +3,8 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Flux.Broadcaster
 
-/* Scenes, sources, monitors and transitions are live (engine). Outputs and
- * audio are still sample data: nothing is encoded or sent yet (phase 2). */
+/* The main window: scenes and sources (EngineController), monitors, the
+ * audio mixer and the outputs (OutputController). */
 ApplicationWindow {
     id: window
     width: 1600
@@ -16,7 +16,7 @@ ApplicationWindow {
     title: "Flux Broadcaster " + fluxVersion + " — Development Version " + fluxDevelopmentVersion
 
     readonly property var stats: EngineController.stats
-    readonly property bool anyLive: outputs.liveCount > 0
+    readonly property bool anyLive: OutputController.streaming || OutputController.recording
 
     /* Redraw the monitors every display frame; the engine runs at its own
      * rate and the monitors show its newest frame. */
@@ -32,63 +32,18 @@ ApplicationWindow {
     Shortcut { sequence: "Space"; enabled: EngineController.studioMode; onActivated: EngineController.fade() }
     Shortcut { sequence: "Return"; enabled: EngineController.studioMode; onActivated: EngineController.cut() }
 
-    ListModel {
-        id: outputs
-        property int liveCount: 0
-        ListElement { kind: "stream"; name: "YouTube"; target: "rtmps://a.rtmp.youtube.com/live2"; format: "H.264 NVENC · 1080p60 · 9 Mb/s"; armed: true; running: false; seconds: 0 }
-        ListElement { kind: "stream"; name: "TikTok (vertical)"; target: "Canvas 1080×1920 · rtmps"; format: "H.264 NVENC · 1080×1920 · 6 Mb/s"; armed: true; running: false; seconds: 0 }
-        ListElement { kind: "stream"; name: "Studio return"; target: "srt://192.168.1.40:9000"; format: "HEVC NVENC · 1080p60 · 12 Mb/s"; armed: false; running: false; seconds: 0 }
-        ListElement { kind: "record"; name: "Program master"; target: "D:/Recordings · fragmented MP4"; format: "HEVC 10-bit · CQ 18"; armed: true; running: false; seconds: 0 }
-        ListElement { kind: "record"; name: "ISO — Camera 1"; target: "D:/Recordings/ISO"; format: "ProRes 422 HQ"; armed: false; running: false; seconds: 0 }
-
-        function countLive() {
-            let n = 0
-            for (let i = 0; i < count; ++i)
-                if (get(i).running) ++n
-            liveCount = n
-        }
-        function setRunning(index, running) {
-            setProperty(index, "running", running)
-            if (running) setProperty(index, "seconds", 0)
-            countLive()
-        }
-        function toggleKind(kind) {
-            let anyRunning = false
-            for (let i = 0; i < count; ++i)
-                if (get(i).kind === kind && get(i).running) anyRunning = true
-            for (let i = 0; i < count; ++i) {
-                const o = get(i)
-                if (o.kind !== kind) continue
-                if (anyRunning) setProperty(i, "running", false)
-                else if (o.armed) { setProperty(i, "running", true); setProperty(i, "seconds", 0) }
-            }
-            countLive()
-        }
-        function kindRunning(kind) {
-            for (let i = 0; i < count; ++i)
-                if (get(i).kind === kind && get(i).running) return true
-            return false
-        }
-    }
-    property bool streaming: false
-    property bool recording: false
+    property string toastMessage
     Connections {
-        target: outputs
-        function onLiveCountChanged() {
-            window.streaming = outputs.kindRunning("stream")
-            window.recording = outputs.kindRunning("record")
-        }
+        target: EngineController
+        function onLastErrorChanged() { window.toastMessage = EngineController.lastError; toast.show() }
     }
-    Timer {
-        interval: 1000
-        repeat: true
-        running: window.anyLive
-        onTriggered: {
-            for (let i = 0; i < outputs.count; ++i)
-                if (outputs.get(i).running)
-                    outputs.setProperty(i, "seconds", outputs.get(i).seconds + 1)
-        }
+    Connections {
+        target: OutputController
+        function onLastErrorChanged() { window.toastMessage = OutputController.lastError; toast.show() }
     }
+
+    OutputSettingsPopup { id: outputSettings }
+    AddAudioPopup { id: addAudio; x: 300; y: 560 }
 
     function apiName(api) {
         switch (api) {
@@ -101,6 +56,11 @@ ApplicationWindow {
         }
     }
     function ms(value) { return value !== undefined ? Number(value).toFixed(2) + " ms" : "—" }
+    function encoderSummary() {
+        const st = OutputController.settings
+        const codec = st.codec === "hevc" ? "HEVC" : st.codec === "av1" ? "AV1" : "H.264"
+        return "NVENC " + codec + " · " + (st.rateControl === "cqp" ? "CQ " + st.cq : st.bitrate + " kbps " + String(st.rateControl).toUpperCase())
+    }
 
     /* Top bar */
     header: Rectangle {
@@ -138,21 +98,21 @@ ApplicationWindow {
             }
             Rectangle { width: 1; height: 24; color: Theme.border }
             FluxButton {
-                text: window.recording ? qsTr("Stop recording") : qsTr("Record")
+                text: OutputController.recording ? qsTr("Stop recording") + "  " + (OutputController.record.time || "") : qsTr("Record")
                 iconName: "record"
-                tone: window.recording ? Theme.liveDim : Theme.button
-                textColor: window.recording ? Theme.bright : Theme.text
-                onClicked: outputs.toggleKind("record")
+                tone: OutputController.recording ? Theme.liveDim : Theme.button
+                textColor: OutputController.recording ? Theme.bright : Theme.text
+                onClicked: OutputController.toggleRecording()
             }
             FluxButton {
-                text: window.streaming ? qsTr("End stream") : qsTr("Go Live")
+                text: OutputController.streaming ? qsTr("End stream") + "  " + (OutputController.stream.time || "") : qsTr("Go Live")
                 iconName: "stream"
-                tone: window.streaming ? Theme.live : Theme.accent
-                toneHover: window.streaming ? Theme.liveHover : Theme.accentHover
+                tone: OutputController.streaming ? Theme.live : Theme.accent
+                toneHover: OutputController.streaming ? Theme.liveHover : Theme.accentHover
                 textColor: Theme.bright
-                onClicked: outputs.toggleKind("stream")
+                onClicked: OutputController.toggleStream()
             }
-            FluxButton { iconName: "settings"; ToolTip.visible: hovered; ToolTip.text: qsTr("Settings") }
+            FluxButton { iconName: "settings"; ToolTip.visible: hovered; ToolTip.text: qsTr("Output settings"); onClicked: outputSettings.open() }
         }
     }
 
@@ -349,65 +309,81 @@ ApplicationWindow {
                 spacing: 8
 
                 Panel {
-                    title: qsTr("Audio")
-                    Layout.preferredWidth: 340
+                    title: qsTr("Audio mixer")
+                    Layout.preferredWidth: Math.max(220, (OutputController.channels.length + 1) * 66 + 30)
+                    Layout.maximumWidth: 560
                     Layout.fillHeight: true
-                    Row {
+                    actions: FluxButton {
+                        iconName: "add"; compact: true; tone: "transparent"
+                        onClicked: addAudio.open()
+                    }
+                    Flickable {
                         anchors.fill: parent
-                        anchors.margins: 12
-                        spacing: 14
-                        Repeater {
-                            model: [qsTr("Mic 1"), qsTr("Mic 2"), qsTr("Camera 1"), qsTr("Desktop"), qsTr("Master")]
-                            delegate: Column {
-                                required property string modelData
-                                spacing: 6
-                                height: parent.height
-                                /* Meter; empty until the audio engine exists (phase 2). */
-                                Rectangle {
-                                    width: 14
-                                    height: parent.height - 44
-                                    radius: 3
-                                    color: Theme.input
-                                    border.color: Theme.border
-                                    anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.margins: 10
+                        contentWidth: mixerRow.implicitWidth
+                        clip: true
+                        Row {
+                            id: mixerRow
+                            height: parent.height
+                            spacing: 4
+                            Repeater {
+                                model: OutputController.channels
+                                delegate: AudioStrip {
+                                    required property var modelData
+                                    height: mixerRow.height
+                                    channelId: modelData.id
+                                    name: modelData.name
+                                    kind: modelData.kind
+                                    volumeDb: modelData.volumeDb
+                                    muted: modelData.muted
+                                    status: OutputController.channelStatus[modelData.id] || ""
+                                    level: OutputController.levels[modelData.id] || [-90, -90]
+                                    onVolumeMoved: (db) => OutputController.setChannelVolume(channelId, db)
+                                    onMuteClicked: OutputController.setChannelMuted(channelId, !muted)
+                                    onRemoveRequested: OutputController.removeAudioChannel(channelId)
                                 }
-                                FluxIcon { name: "audio-input"; size: 15; color: Theme.muted; anchors.horizontalCenter: parent.horizontalCenter }
-                                Text { text: modelData; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: 10; anchors.horizontalCenter: parent.horizontalCenter }
+                            }
+                            Rectangle { width: 1; height: parent.height; color: Theme.border }
+                            AudioStrip {
+                                height: mixerRow.height
+                                master: true
+                                name: qsTr("Master")
+                                level: OutputController.levels["master"] || [-90, -90]
                             }
                         }
                     }
                 }
                 Panel {
-                    title: qsTr("Outputs") + "  ·  " + qsTr("sample data until phase 2")
+                    title: qsTr("Outputs")
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    actions: FluxButton { iconName: "add"; compact: true; tone: "transparent" }
-                    Flickable {
+                    actions: FluxButton {
+                        iconName: "settings"; compact: true; tone: "transparent"
+                        onClicked: outputSettings.open()
+                    }
+                    Flow {
                         anchors.fill: parent
                         anchors.margins: 10
-                        contentWidth: outputFlow.width
-                        contentHeight: outputFlow.height
-                        clip: true
-                        Flow {
-                            id: outputFlow
-                            width: parent.parent.width - 20
-                            spacing: 8
-                            Repeater {
-                                model: outputs
-                                delegate: OutputCard {
-                                    required property int index
-                                    required property var model
-                                    kind: model.kind
-                                    name: model.name
-                                    target: model.target
-                                    format: model.format
-                                    armed: model.armed
-                                    running: model.running
-                                    seconds: model.seconds
-                                    onToggled: outputs.setRunning(index, !running)
-                                    onArmToggled: outputs.setProperty(index, "armed", !armed)
-                                }
-                            }
+                        spacing: 8
+                        OutputCard {
+                            kind: "stream"
+                            name: qsTr("Stream")
+                            target: OutputController.stream.target || ""
+                            detail: OutputController.encoder.label || window.encoderSummary()
+                            outputState: OutputController.streamState
+                            info: OutputController.stream
+                            onToggled: OutputController.toggleStream()
+                            onSettingsRequested: outputSettings.open()
+                        }
+                        OutputCard {
+                            kind: "record"
+                            name: qsTr("Recording")
+                            target: OutputController.record.target || ""
+                            detail: OutputController.encoder.label || window.encoderSummary()
+                            outputState: OutputController.recordState
+                            info: OutputController.record
+                            onToggled: OutputController.toggleRecording()
+                            onSettingsRequested: outputSettings.open()
                         }
                     }
                 }
@@ -484,7 +460,7 @@ ApplicationWindow {
             Panel {
                 title: qsTr("Performance")
                 Layout.fillWidth: true
-                Layout.preferredHeight: 250
+                Layout.preferredHeight: 318
                 Column {
                     anchors.fill: parent
                     anchors.margins: 14
@@ -512,7 +488,9 @@ ApplicationWindow {
                             [qsTr("Render passes"), (window.stats.executedPasses || 0) + " / " + (window.stats.passes || 0)],
                             [qsTr("Late frames"), String(window.stats.lateFrames || 0)],
                             [qsTr("Interface GPU / frame"), window.ms(programMonitor.gpuFrameMs)],
-                            [qsTr("Shared D3D12 device"), programMonitor.sharedDevice ? qsTr("Yes") : qsTr("No")]
+                            [qsTr("Shared D3D12 device"), programMonitor.sharedDevice ? qsTr("Yes") : qsTr("No")],
+                            [qsTr("Encoder / frame"), OutputController.encoder.active ? window.ms(OutputController.encoder.encodeMs) : qsTr("Idle")],
+                            [qsTr("Encoder skipped frames"), String(OutputController.encoder.skipped || 0)]
                         ]
                         delegate: RowLayout {
                             required property var modelData
@@ -539,13 +517,10 @@ ApplicationWindow {
         radius: Theme.radius
         color: Theme.liveDim
         border.color: Theme.live
-        Text { id: toastText; anchors.centerIn: parent; width: parent.width - 32; wrapMode: Text.WordWrap; text: EngineController.lastError; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
+        function show() { opacity = 1; toastTimer.restart() }
+        Text { id: toastText; anchors.centerIn: parent; width: parent.width - 32; wrapMode: Text.WordWrap; text: window.toastMessage; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
         Behavior on opacity { NumberAnimation { duration: 150 } }
-        Timer { id: toastTimer; interval: 5000; onTriggered: toast.opacity = 0 }
-        Connections {
-            target: EngineController
-            function onLastErrorChanged() { toast.opacity = 1; toastTimer.restart() }
-        }
+        Timer { id: toastTimer; interval: 6000; onTriggered: toast.opacity = 0 }
     }
 
     /* Status bar */
@@ -561,7 +536,16 @@ ApplicationWindow {
             Text { text: window.apiName(programMonitor.GraphicsInfo.api); color: Theme.accentText; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold }
             Text { text: GpuStatus.adapterName; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
             Text { text: Number(window.stats.fps || 0).toFixed(0) + " fps · GPU " + window.ms(window.stats.gpuMs); color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
-            Text { text: qsTr("Outputs and audio are sample data until phase 2"); color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+            Text {
+                visible: OutputController.encoder.active === true
+                text: (OutputController.encoder.label || "") + " · " + window.ms(OutputController.encoder.encodeMs)
+                color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize
+            }
+            Text {
+                visible: !OutputController.encoderAvailable
+                text: OutputController.encoderProblem
+                color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
+            }
             Item { Layout.fillWidth: true }
             Text { text: "Development Version " + fluxDevelopmentVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
         }

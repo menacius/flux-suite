@@ -80,7 +80,7 @@
 - Ο editor του Flux Motion ανοίγει από μέσα, και ο κατάλογος τίτλων/cues γίνεται dock.
 - Το live log (Cuer) έρχεται χωρίς plugin: κάθε cue και αλλαγή σκηνής γράφεται στο log της εγγραφής.
 
-### 3.4 Outputs (`src/outputs`)
+### 3.4 Outputs (`src/engine/media`)
 
 - Ένα **output** είναι: πηγή (program, σκηνή ή μεμονωμένη πηγή για ISO), canvas (ανάλυση, fps, προσανατολισμός),
   ρυθμίσεις encoder, audio buses, προορισμός.
