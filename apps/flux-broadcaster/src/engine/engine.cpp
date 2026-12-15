@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 
 namespace flux::broadcaster::engine {
 
@@ -441,7 +442,13 @@ void Engine::run()
     HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Games", &taskIndex);
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
 
-    long long next = qpc();
+    /* Tick k falls at origin + k * frequency / fps, computed exactly: a
+     * truncated per-frame period (10 MHz / 60 = 166666) runs fast by
+     * 4 ppm, which over minutes makes two ticks round to one timestamp. */
+    long long origin = qpc();
+    long long tick = 0;
+    std::uint32_t tickFps = 0;
+    long long next = origin;
     long long fpsWindowStart = next;
     std::uint64_t fpsWindowFrames = 0;
     std::uint64_t trimCounter = 0;
@@ -454,8 +461,14 @@ void Engine::run()
         }
         static const RenderState kEmpty{};
         const RenderState &current = state ? *state : kEmpty;
-        const long long period = m_tickFrequency / std::max<std::uint32_t>(1, current.canvas.fps);
+        const std::uint32_t fps = std::max<std::uint32_t>(1, current.canvas.fps);
+        if (fps != tickFps) {
+            origin = next;
+            tick = 0;
+            tickFps = fps;
+        }
 
+        const long long frameStart = qpc();
         try {
             /* The nominal time of the tick, not the time the thread woke:
              * encoders stamp frames with it. */
@@ -480,10 +493,19 @@ void Engine::run()
 
         /* Fixed cadence; when a frame runs late, skip the missed ticks
          * instead of rushing to catch up. */
-        next += period;
+        const auto tickTime = [&](long long k) { return origin + k * m_tickFrequency / tickFps; };
+        next = tickTime(++tick);
         if (now > next) {
-            const long long missed = (now - next) / period + 1;
-            next += missed * period;
+            const long long target = (now - origin) * tickFps / m_tickFrequency + 1;
+            const long long missed = target - tick;
+            tick = target;
+            next = tickTime(tick);
+            /* Long stalls are rare and worth a line: which tick, how long the
+             * frame itself took, and how many ticks were lost. */
+            if (missed > 1)
+                std::fprintf(stderr, "[engine] %.3f s: %lld ticks missed (frame took %.1f ms)\n",
+                             media::seconds_from_qpc(frameStart), missed,
+                             double(now - frameStart) * 1000.0 / double(m_tickFrequency));
             std::lock_guard lock(m_statsMutex);
             m_stats.lateFrames += std::uint64_t(missed);
         }
