@@ -139,7 +139,9 @@ void CameraSource::run()
         return;
     }
 
-    /* Native format: the largest up to 1920×1080, then the highest rate. */
+    /* Native format: smooth motion (29.97 fps or more) first, then the largest
+       size up to 1920×1080, then the highest rate. A 20 fps mode at a larger
+       size judders on a 60 fps canvas. */
     const DWORD stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
     ComPtr<IMFMediaType> best;
     UINT64 bestScore = 0;
@@ -153,7 +155,8 @@ void CameraSource::run()
         if (width * height > 1920u * 1080u || width == 0)
             continue;
         const UINT64 fps100 = den ? UINT64(num) * 100 / den : 0;
-        const UINT64 score = UINT64(width) * height * 100000 + std::min<UINT64>(fps100, 99999);
+        const UINT64 smooth = fps100 >= 2997 ? 1 : 0;
+        const UINT64 score = (smooth << 62) + UINT64(width) * height * 100000 + std::min<UINT64>(fps100, 99999);
         if (score > bestScore) {
             bestScore = score;
             best = type;

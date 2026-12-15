@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phase 1 (engine), Development Version 2. A D3D12 engine on its own render
+Phase 1 (engine), Development Version 3. A D3D12 engine on its own render
 thread shares the device with Qt Quick. It has a render graph (culling,
 automatic barriers, pooled textures), scenes with layers (transform, rotation,
 crop, opacity), studio mode with cut and fade, and these sources: display and
