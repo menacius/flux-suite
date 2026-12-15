@@ -1,0 +1,53 @@
+import QtQuick
+import QtQuick.Layouts
+
+/* A list row with an icon, a label and trailing toggles. */
+Rectangle {
+    id: row
+    property string iconName
+    property string label
+    property string detail
+    property bool selected: false
+    property bool live: false
+    property alias trailing: trailingRow.data
+    signal clicked()
+
+    height: 34
+    radius: 4
+    color: selected ? Theme.selection : mouse.containsMouse ? Theme.raised : "transparent"
+
+    MouseArea {
+        id: mouse
+        anchors.fill: parent
+        hoverEnabled: true
+        onClicked: row.clicked()
+    }
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 10
+        anchors.rightMargin: 6
+        spacing: 8
+        Rectangle {
+            visible: row.live
+            width: 6; height: 6; radius: 3
+            color: Theme.live
+        }
+        FluxIcon { name: row.iconName; size: 16; color: row.selected ? Theme.bright : Theme.muted }
+        Text {
+            text: row.label
+            color: row.selected ? Theme.bright : Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSize
+            elide: Text.ElideRight
+            Layout.fillWidth: true
+        }
+        Text {
+            visible: row.detail !== ""
+            text: row.detail
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.smallFontSize
+        }
+        Row { id: trailingRow; spacing: 2 }
+    }
+}

@@ -1,0 +1,134 @@
+# Flux Broadcaster — Σχέδιο
+
+Κατάσταση: ιδιωτικό branch `private/flux-broadcaster`, μόνο τοπικά (το push είναι μπλοκαρισμένο).
+Εφαρμογή: `apps/flux-broadcaster`, έκδοση `apps/flux-broadcaster/VERSION.txt`.
+
+## 1. Στόχος
+
+Εφαρμογή live παραγωγής και streaming που δουλεύει όπως το OBS (σκηνές, πηγές, preview/program, outputs),
+με τέσσερις διαφορές:
+
+1. **Ταχύτητα.** Όλη η ροή εικόνας μένει στη GPU: capture → σύνθεση → encoder, χωρίς αντιγραφές στη CPU
+   και χωρίς μετατροπές χρωμάτων που δεν χρειάζονται.
+2. **Flux Motion ενσωματωμένο.** Οι τίτλοι, τα live cues, οι κάμερες και οι μάσκες του Flux Motion είναι
+   πηγές πρώτης κατηγορίας, όχι plugin.
+3. **Πολλά outputs ταυτόχρονα.** Όσα streams και recordings χρειάζονται, το καθένα με δική του ανάλυση,
+   encoder, bitrate, ήχο και σκηνή (π.χ. οριζόντιο YouTube, κάθετο TikTok, ISO εγγραφές καμερών).
+4. **Σύγχρονα GPU APIs.** DX12 ως κύριο backend, Vulkan δεύτερο. Υποστήριξη DLSS/FSR/XeSS,
+   NVIDIA Maxine/Broadcast effects, HDR και 10-bit.
+
+Το interface πρέπει να είναι σύγχρονο και εύκολο, και κάθε ρύθμιση να μπορεί να αλλάξει και να αποθηκευτεί.
+
+## 2. Βασικές αποφάσεις
+
+| Απόφαση | Επιλογή | Γιατί |
+| --- | --- | --- |
+| Βάση | Δική μας μηχανή, όχι fork του OBS | Το libobs είναι χτισμένο γύρω από D3D11/OpenGL και GPL. DX12/Vulkan και μοιρασμένα encodes θέλουν άλλη αρχιτεκτονική. |
+| Γλώσσα | C++20 | Όπως το υπόλοιπο Flux Suite, και μοιράζεται κώδικα με το `flux-common`. |
+| Render | Δικό μας RHI: DX12 πρώτα, Vulkan μετά | Ένα επίπεδο αφαίρεσης, ώστε η σύνθεση να γράφεται μία φορά. |
+| UI | Qt 6 Quick (QML) με backend D3D12 | Ομαλά animations και docks που στήνει ο χρήστης. Το preview σχεδιάζεται στην ίδια συσκευή GPU με τη μηχανή. |
+| Encoding | NVENC / AMF / QSV απευθείας, FFmpeg για muxing και software encoders | Τα textures της σύνθεσης περνούν στον encoder χωρίς download. |
+| Ρυθμίσεις | JSON προφίλ (σκηνές, outputs, layout, hotkeys) | Εύκολα σε diff, backup και μεταφορά σε άλλο μηχάνημα. |
+
+## 3. Αρχιτεκτονική
+
+```
+ Πηγές (threads capture)            Μηχανή σύνθεσης (GPU timeline)              Outputs
+ ─────────────────────────          ──────────────────────────────              ──────────────────────
+ Οθόνη / παράθυρο (WGC)  ─┐         ┌─ Render graph ανά σκηνή ─┐               ┌─ Encode A (NVENC 1080p60 6 Mbps) ─┬─ Twitch RTMP
+ Κάμερες (Media Foundation)├─ GPU ─►│  layers, φίλτρα, LUT,     ├─► Program ─┬─►│                                   └─ Τοπική εγγραφή MKV
+ DeckLink / NDI           │  tex   │  transitions, upscale     │  frames    │  ├─ Encode B (NVENC 1080x1920 κάθετο) ─── TikTok
+ Media / εικόνες          │         └─ Flux Motion (titles) ────┘            │  └─ ISO εγγραφή κάμερας 1 (ProRes/HEVC)
+ Flux Motion τίτλοι      ─┘                                                  └─► Preview (Qt Quick, ίδια συσκευή D3D12)
+
+ Ήχος: ξεχωριστό thread, mixer με buses, κάθε output διαλέγει ποια buses παίρνει.
+ Ρολόι: ένα master clock (ήχος ή genlock). Η εικόνα και ο ήχος παίρνουν timestamp από αυτό.
+```
+
+### 3.1 Μηχανή (`src/engine`)
+
+- **GPU device:** ένα `ID3D12Device` για όλη την εφαρμογή, με ξεχωριστές ουρές για graphics, compute και copy.
+  Το Qt Quick χρησιμοποιεί την ίδια συσκευή μέσω `QQuickGraphicsDevice::fromAdapter` / `fromDeviceAndContext`,
+  ώστε το preview να διαβάζει απευθείας το texture της σύνθεσης.
+- **Render graph:** κάθε σκηνή γίνεται graph από passes. Ο graph βγάζει μόνος του barriers, ξαναχρησιμοποιεί
+  textures και παραλείπει όσα δεν φαίνονται. Μια σκηνή που εμφανίζεται σε πολλά outputs αποδίδεται μία φορά.
+- **Frame pacing:** ένα triple-buffered ring από program frames με fences, χωρίς blocking του UI thread.
+- **Χρώμα:** εσωτερικά linear FP16, έξοδος Rec.709 ή Rec.2100 PQ/HLG. Συνεπής μετατροπή NV12/P010 σε compute.
+- **Upscaling:** μέσω NVIDIA Streamline (DLSS SR, Frame Generation όπου έχει νόημα), FSR 3 και XeSS με fallback.
+  Χρήσεις: βαριές πηγές (3D τίτλοι, παιχνίδια) αποδίδονται σε μικρότερη ανάλυση. Κάμερες 1080p βγαίνουν σε 4K.
+- **Effects:** NVIDIA Maxine (αφαίρεση φόντου, eye contact, noise removal), με εναλλακτική σε ONNX Runtime DirectML.
+
+### 3.2 Πηγές (`src/sources`)
+
+| Πηγή | API |
+| --- | --- |
+| Οθόνη / παράθυρο | Windows Graphics Capture (zero-copy D3D11 → D3D12 shared handle) |
+| Παιχνίδι | WGC, και αργότερα hook D3D11/12/Vulkan |
+| Κάμερα / κάρτα capture | Media Foundation, DeckLink SDK |
+| Δίκτυο | NDI 6, SRT input, WHIP input |
+| Media | FFmpeg με hardware decode (D3D12 Video / NVDEC) |
+| Flux Motion | Το `flux-common` renderer μέσω των `editor_host` interfaces |
+| Browser | CEF με shared textures (φάση 3) |
+
+### 3.3 Flux Motion
+
+Το Flux Broadcaster γίνεται ένας ακόμη **host**, όπως το OBS plugin (`plugins/obs/flux-motion`):
+
+- Υλοποιεί τα `editor_host::*` interfaces (`packages/flux-common/Shared/editor-host-interfaces.h`):
+  λίστα πηγών τίτλων, program commands, live cues (`LiveCueEvent`), αλλαγές σκηνής.
+- Ο renderer του Flux Motion γράφει απευθείας σε texture της μηχανής, με την ίδια GPU συσκευή.
+- Ο editor του Flux Motion ανοίγει από μέσα, και ο κατάλογος τίτλων/cues γίνεται dock.
+- Το live log (Cuer) έρχεται χωρίς plugin: κάθε cue και αλλαγή σκηνής γράφεται στο log της εγγραφής.
+
+### 3.4 Outputs (`src/outputs`)
+
+- Ένα **output** είναι: πηγή (program, σκηνή ή μεμονωμένη πηγή για ISO), canvas (ανάλυση, fps, προσανατολισμός),
+  ρυθμίσεις encoder, audio buses, προορισμός.
+- Τα outputs με ίδιο canvas και ίδιες ρυθμίσεις encoder **μοιράζονται το ίδιο encode**. Ένα RTMP stream και
+  μια εγγραφή με ίδιες ρυθμίσεις κοστίζουν ένα encode.
+- Πρωτόκολλα: RTMP/RTMPS, SRT, WHIP (WebRTC), HLS, και Enhanced RTMP για HEVC/AV1.
+- Εγγραφή: MKV/MP4 (fragmented, ώστε να σώζεται σε crash), ISO ανά κάμερα, replay buffer.
+- Κάθε output ξεκινά/σταματά ανεξάρτητα, με αυτόματη επανασύνδεση και ένδειξη υγείας (bitrate, dropped frames, RTT).
+
+### 3.5 Interface (`qml/`)
+
+- **Layout:** σκηνές αριστερά, preview/program στο κέντρο (studio mode με ένα κλικ), πηγές και ιδιότητες δεξιά,
+  ήχος και outputs κάτω. Όλα είναι docks που μετακινούνται, κρύβονται και αποθηκεύονται σε προφίλ layout.
+- **Γραμμή outputs:** κάθε stream/εγγραφή έχει δική της κάρτα με κατάσταση, χρόνο, bitrate και κουμπί.
+  Το "Go Live" ξεκινά όσα outputs είναι επιλεγμένα.
+- **Command palette** (Ctrl+K) για κάθε ενέργεια, και hotkeys για όλα.
+- **Θέμα:** οι ουδέτεροι τόνοι του Flux Suite (`flux-theme-tokens.h`) με δικό του μπλε accent.
+- **Εικονίδια:** μόνο Tabler.
+- **Ελληνικά και αγγλικά** από την αρχή.
+- **Development Version** στη γραμμή τίτλου.
+
+### 3.6 Ήχος
+
+Mixer σε δικό του thread με 32-bit float. Ανά κανάλι: gain, mute, monitor, φίλτρα (gate, compressor, EQ,
+noise suppression). Buses με routing ανά output. Loudness meter (LUFS) για κάθε output.
+Υποστήριξη WASAPI, ASIO (προαιρετικά) και ήχου ανά εφαρμογή (process loopback).
+
+### 3.7 Παραμετροποίηση και επεκτάσεις
+
+- Κάθε ρύθμιση σε JSON προφίλ, με import/export.
+- Τοπικό API (WebSocket, συμβατό σε λογική με obs-websocket) για Stream Deck, Companion και scripts.
+- Δικό μας plugin SDK (C ABI) σε επόμενη φάση. Συμβατότητα με OBS plugins **δεν** είναι στόχος.
+
+## 4. Φάσεις
+
+| Φάση | Περιεχόμενο | Κριτήριο ολοκλήρωσης |
+| --- | --- | --- |
+| **0. Σκελετός** (αυτό το commit) | CMake target, παράθυρο QML σε D3D12, preview με test pattern στην GPU, πληροφορίες GPU, mock layout | Χτίζεται και ανοίγει. Η γραμμή κατάστασης δείχνει backend και GPU. |
+| **1. Μηχανή** | Δικό μας D3D12 device κοινό με το Qt, render graph, σκηνές με layers, capture οθόνης και κάμερας | 1080p60 program με 2 πηγές, < 1 ms GPU ανά frame. |
+| **2. Ένα output** | NVENC από texture, RTMP + εγγραφή MKV, mixer ήχου, sync | Stream 1 ώρας χωρίς dropped frames ή απόκλιση ήχου. |
+| **3. Πολλά outputs** | Μοιρασμένα encodes, πολλαπλά canvases (κάθετο), ISO, SRT/WHIP | 3 outputs ταυτόχρονα με 2 encodes. |
+| **4. Flux Motion** | Host interfaces, τίτλοι ως πηγές, dock cues, editor μέσα από την εφαρμογή | Live cue από το dock βγαίνει στο program στο επόμενο frame. |
+| **5. GPU features** | DLSS/FSR/XeSS, Maxine effects, HDR, Vulkan backend | Ίδια σκηνή σε DX12 και Vulkan με ίδιο αποτέλεσμα. |
+| **6. Ολοκλήρωση** | Docks, command palette, WebSocket API, plugin SDK, installer στο Flux Suite | Έτοιμο για alpha. |
+
+## 5. Ανοιχτά ερωτήματα
+
+1. Κοινό D3D12 device με το Qt, ή ξεχωριστό device με shared handles; Το κοινό είναι πιο γρήγορο. Το ξεχωριστό
+   είναι πιο ανθεκτικό, γιατί ένα crash του UI δεν ρίχνει το stream. Πρόταση: κοινό στη φάση 1, και μέτρηση.
+2. Linux: Vulkan και PipeWire capture, ή μόνο Windows στην αρχή; Πρόταση: μόνο Windows μέχρι τη φάση 3.
+3. Άδεια χρήσης και licensing των SDK (NVENC, Streamline, NDI, DeckLink) για διανομή μέσα στο Flux Suite.

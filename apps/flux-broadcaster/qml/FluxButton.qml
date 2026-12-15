@@ -1,0 +1,45 @@
+import QtQuick
+import QtQuick.Controls.Basic
+
+Button {
+    id: control
+    property string iconName
+    property color tone: Theme.button
+    property color toneHover: Theme.hover
+    property color textColor: Theme.text
+    property bool compact: false
+
+    implicitHeight: compact ? 28 : 32
+    leftPadding: text ? 12 : 7
+    rightPadding: text ? 12 : 7
+    font.family: Theme.fontFamily
+    font.pixelSize: Theme.fontSize
+    font.weight: Font.DemiBold
+    hoverEnabled: true
+
+    contentItem: Row {
+        spacing: 6
+        FluxIcon {
+            visible: control.iconName !== ""
+            name: control.iconName
+            size: control.compact ? 16 : 18
+            color: control.textColor
+            anchors.verticalCenter: parent.verticalCenter
+        }
+        Text {
+            visible: control.text !== ""
+            text: control.text
+            font: control.font
+            color: control.textColor
+            anchors.verticalCenter: parent.verticalCenter
+        }
+    }
+    background: Rectangle {
+        radius: Theme.radius
+        color: control.checked ? Theme.selection
+             : control.down ? Qt.darker(control.toneHover, 1.15)
+             : control.hovered ? control.toneHover : control.tone
+        border.color: control.checked ? Theme.accent : "transparent"
+        Behavior on color { ColorAnimation { duration: 90 } }
+    }
+}
