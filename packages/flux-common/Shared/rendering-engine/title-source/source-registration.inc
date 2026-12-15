@@ -21,7 +21,7 @@
         session->pending_base_frame = cached_prefix;
         session->base_frame_pending = true;
     }
-    session->frame_dirty = true;
+    session->frame_dirty = true; ++session->static_epoch;
     return true;
 }
 
@@ -149,6 +149,9 @@ static void title_gpu_render_session_prepare_auxiliary_layers(
         session->model_revision != model_revision || session->title.id != title.id;
     if (model_changed) {
         session->title = clone_title_snapshot(title);
+        if (!session->camera_override_id.empty())
+            session->title.render_camera_override_id =
+                session->camera_override_id;
         session->has_title = true;
         session->model_revision = model_revision;
     }
@@ -392,7 +395,7 @@ bool title_gpu_render_session_draw_transition_inputs(
     session->transition_input_width = input_width;
     session->transition_input_height = input_height;
     ++session->transition_input_generation;
-    session->frame_dirty = true;
+    session->frame_dirty = true; ++session->static_epoch;
     gs_texture_t *texture = render_gpu_session_locked(session);
     /* Manual Stinger composition already contains Scene A, Scene B and all
      * authored artwork. Replace the transition callback target so its alpha is
@@ -871,8 +874,18 @@ bool render_title_gpu_cache_submit_readback(
     configure_authored_title_render_request(acquired.first, title);
     title_gpu_render_session_update_range(
         acquired.first, title, time, acquired.second, 0, cache_end);
-    return title_gpu_render_session_submit_async_readback(
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::seconds(15);
+    bool submitted = title_gpu_render_session_submit_async_readback(
         acquired.first, cache_key, region, ticket);
+    /* The queue retries within milliseconds, far sooner than a shader
+     * compiles, so wait here instead of spending its retry budget. */
+    while (!submitted &&
+           wait_for_gpu_shader_compiles(acquired.first, deadline)) {
+        submitted = title_gpu_render_session_submit_async_readback(
+            acquired.first, cache_key, region, ticket);
+    }
+    return submitted;
 }
 
 QImage title_gpu_render_session_readback(TitleGpuRenderSession *session)
@@ -942,7 +955,7 @@ QImage render_title_gpu_frame_readback(const Title &title, double time,
     configure_authored_title_render_request(acquired.first, title);
     title_gpu_render_session_update(acquired.first, title, time,
                                     acquired.second);
-    return title_gpu_render_session_readback(acquired.first);
+    return readback_after_shader_compiles(acquired.first);
 }
 
 static const TitleSourceData::SceneMaskConfig *scene_mask_config_for_layer(
@@ -962,6 +975,26 @@ static obs_source_t *active_scene_mask_source_for_name(const TitleSourceData &da
             return active.source;
     }
     return nullptr;
+}
+
+/* A scene mask splits the OBS render into ranges only when it actually has a
+ * live OBS scene to composite. A mask with no scene (a placeholder authored
+ * for a person's position) must not stop the stack: the layers above it are
+ * ordinary content and would otherwise never be drawn. */
+static bool scene_mask_layer_has_live_scene(const TitleSourceData &data,
+                                            const Title &title,
+                                            std::size_t layer_index,
+                                            double title_time)
+{
+    if (layer_index >= title.layers.size() || !title.layers[layer_index])
+        return false;
+    const Layer &layer = *title.layers[layer_index];
+    if (!layer.use_as_scene_mask || !layer_type_can_be_scene_mask(layer.type) ||
+        !gpu_layer_chain_visible(title, layer, title_time))
+        return false;
+    const auto *cfg = scene_mask_config_for_layer(data, layer.id);
+    return cfg && !cfg->scene_name.empty() &&
+           active_scene_mask_source_for_name(data, cfg->scene_name) != nullptr;
 }
 
 struct HiddenSceneMaskItem {
@@ -1373,9 +1406,17 @@ static SceneMaskBoxLayout scene_mask_box_layout(
 static SceneMaskCapturePlan scene_mask_capture_plan(
     TitleGpuRenderSession *session, const Layer &layer, double title_time,
     const SceneMaskBoxLayout &layout, uint32_t full_width,
-    uint32_t full_height)
+    uint32_t full_height, const QSizeF &whole_scene = QSizeF())
 {
     SceneMaskCapturePlan plan;
+    /* A screen-fixed scene can be sampled anywhere: capture it unscaled. */
+    if (whole_scene.isValid()) {
+        plan.target_width = static_cast<uint32_t>(whole_scene.width());
+        plan.target_height = static_cast<uint32_t>(whole_scene.height());
+        plan.scene_span_width = whole_scene.width();
+        plan.scene_span_height = whole_scene.height();
+        return plan;
+    }
     plan.target_width = std::max(1u, full_width);
     plan.target_height = std::max(1u, full_height);
     plan.scene_span_width = static_cast<double>(plan.target_width);
@@ -1508,6 +1549,9 @@ uniform float2 logicalOrigin;
 uniform float2 logicalSize;
 uniform float2 sceneLocalOrigin;
 uniform float2 sceneScale;
+uniform float3 sceneProjectionX;
+uniform float3 sceneProjectionY;
+uniform float3 sceneProjectionW;
 sampler_state linearSampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
 struct VertDataIn { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 struct VertDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; };
@@ -1519,7 +1563,13 @@ VertDataOut VSDefault(VertDataIn v) {
 }
 float4 PSRuntimeSceneMask(VertDataOut v) : TARGET {
     float2 localPos = logicalOrigin + v.uv * logicalSize;
-    float2 scenePx = (localPos - sceneLocalOrigin) /
+    float3 localPoint = float3(localPos, 1.0);
+    float projectedW = dot(sceneProjectionW, localPoint);
+    if (abs(projectedW) < 0.000001)
+        return float4(0.0, 0.0, 0.0, 0.0);
+    float2 scenePoint = float2(dot(sceneProjectionX, localPoint),
+                               dot(sceneProjectionY, localPoint)) / projectedW;
+    float2 scenePx = (scenePoint - sceneLocalOrigin) /
         max(sceneScale, float2(0.0001, 0.0001));
     float2 sceneUv = (scenePx - sceneCaptureOrigin) /
         max(sceneCaptureSize, float2(0.0001, 0.0001));
@@ -1582,6 +1632,28 @@ static void clear_runtime_scene_mask_rasters(
     session->frame_dirty = true;
 }
 
+static bool scene_mask_layer_is_lit_3d(const Title &title, const Layer &layer)
+{
+    return title.lighting_enabled && layer.material_accepts_lights &&
+           fxm::transform3d::layer_supports_3d(layer) &&
+           fxm::transform3d::layer_or_ancestor_uses_3d(title, layer);
+}
+
+static bool scene_mask_local_to_canvas(
+    const Title &title, const Layer &layer, double title_time,
+    const QRectF &box, QTransform &local_to_canvas)
+{
+    if (!fxm::transform3d::layer_supports_3d(layer) ||
+        !fxm::transform3d::layer_or_ancestor_uses_3d(title, layer)) {
+        local_to_canvas = layer_world_transform_qt(title, layer, title_time);
+        return true;
+    }
+    const QPolygonF quad{box.topLeft(), box.topRight(),
+                         box.bottomRight(), box.bottomLeft()};
+    return fxm::transform3d::projected_local_quad_transform(
+        title, layer, title_time, quad, quad, local_to_canvas);
+}
+
 static bool set_runtime_scene_mask_raster(
     TitleGpuRenderSession *session, const Title &title, const Layer &layer,
     double title_time, gs_texture_t *scene_texture,
@@ -1633,7 +1705,14 @@ static bool set_runtime_scene_mask_raster(
     gs_eparam_t *scene_origin_param =
         fxm_effect_param(effect, "sceneLocalOrigin");
     gs_eparam_t *scale_param = fxm_effect_param(effect, "sceneScale");
-    if (!scene_param || !mask_param || !scene_bounds_param ||
+    gs_eparam_t *projection_x_param =
+        fxm_effect_param(effect, "sceneProjectionX");
+    gs_eparam_t *projection_y_param =
+        fxm_effect_param(effect, "sceneProjectionY");
+    gs_eparam_t *projection_w_param =
+        fxm_effect_param(effect, "sceneProjectionW");
+    if (!projection_x_param || !projection_y_param || !projection_w_param ||
+        !scene_param || !mask_param || !scene_bounds_param ||
         !scene_capture_origin_param || !scene_capture_size_param ||
         !origin_param || !size_param || !scene_origin_param || !scale_param) {
         gs_texrender_end(runtime.target);
@@ -1646,8 +1725,32 @@ static bool set_runtime_scene_mask_raster(
     const double box_y = -eval_origin_y(layer, local_time) * box_height;
     const SceneMaskBoxLayout layout = scene_mask_box_layout(
         cfg, box_width, box_height, scene_width, scene_height);
-    const double local_x = box_x + layout.x;
-    const double local_y = box_y + layout.y;
+    /* A scene that moves with its mask is mapped in layer-local space. A
+     * screen-fixed scene first projects each mask texel onto the canvas, so the
+     * raster can still be lit and depth-tested like any other 3D surface. */
+    QTransform scene_projection;
+    if (!cfg.move_with_mask &&
+        !scene_mask_local_to_canvas(title, layer, title_time,
+                                    QRectF(box_x, box_y, box_width, box_height),
+                                    scene_projection)) {
+        gs_texrender_end(runtime.target);
+        return false;
+    }
+    const double local_x = cfg.move_with_mask ? box_x + layout.x : layout.x;
+    const double local_y = cfg.move_with_mask ? box_y + layout.y : layout.y;
+    struct vec3 row;
+    vec3_set(&row, static_cast<float>(scene_projection.m11()),
+             static_cast<float>(scene_projection.m21()),
+             static_cast<float>(scene_projection.m31()));
+    gs_effect_set_vec3(projection_x_param, &row);
+    vec3_set(&row, static_cast<float>(scene_projection.m12()),
+             static_cast<float>(scene_projection.m22()),
+             static_cast<float>(scene_projection.m32()));
+    gs_effect_set_vec3(projection_y_param, &row);
+    vec3_set(&row, static_cast<float>(scene_projection.m13()),
+             static_cast<float>(scene_projection.m23()),
+             static_cast<float>(scene_projection.m33()));
+    gs_effect_set_vec3(projection_w_param, &row);
     struct vec2 value;
     gs_effect_set_texture(scene_param, scene_texture);
     gs_effect_set_texture(mask_param, source.texture);
@@ -1758,17 +1861,29 @@ static bool prepare_runtime_scene_mask_rasters(
      * Decide the legacy path before doing any captures that it would discard. */
     std::vector<std::string> mask_layer_ids;
     bool planar_eligible = true;
+    bool needs_lighting = false;
+    bool has_screen_fixed = false;
     for (const auto &layer : title.layers) {
         if (!layer || !layer->use_as_scene_mask ||
             !layer_type_can_be_scene_mask(layer->type) ||
             !gpu_layer_chain_visible(title, *layer, title_time))
             continue;
         const auto *cfg = scene_mask_config_for_layer(*data, layer->id);
-        if (!cfg || cfg->scene_name.empty() || !cfg->move_with_mask ||
-            !active_scene_mask_source_for_name(*data, cfg->scene_name))
+        /* A mask with no scene assigned is an empty placeholder: it neither
+         * takes part in the layer pipeline nor forces the screen-space path. */
+        if (!cfg || cfg->scene_name.empty())
+            continue;
+        if (!active_scene_mask_source_for_name(*data, cfg->scene_name))
             planar_eligible = false;
+        else if (!cfg->move_with_mask)
+            has_screen_fixed = true;
+        needs_lighting |= scene_mask_layer_is_lit_3d(title, *layer);
         mask_layer_ids.push_back(layer->id);
     }
+    /* Only the layer pipeline lights surfaces. Titles without a lit 3D mask
+     * keep the ordered screen-space compositor for screen-fixed scenes. */
+    if (has_screen_fixed && !needs_lighting)
+        planar_eligible = false;
     if (mask_layer_ids.empty()) {
         clear_runtime_scene_mask_rasters(data->gpu_render_session);
         return false;
@@ -1790,13 +1905,10 @@ static bool prepare_runtime_scene_mask_rasters(
             !layer_type_can_be_scene_mask(layer->type) ||
             !gpu_layer_chain_visible(title, *layer, title_time))
             continue;
-        ++expected;
         const auto *cfg = scene_mask_config_for_layer(*data, layer->id);
-        /* A fixed-screen scene cannot be represented as a planar 3D layer.
-         * Keep the complete mask stack on the legacy ordered compositor when
-         * any visible mask requests that behavior. */
-        if (!cfg || cfg->scene_name.empty() || !cfg->move_with_mask)
+        if (!cfg || cfg->scene_name.empty())
             continue;
+        ++expected;
         obs_source_t *scene =
             active_scene_mask_source_for_name(*data, cfg->scene_name);
         if (!scene)
@@ -1815,7 +1927,8 @@ static bool prepare_runtime_scene_mask_rasters(
             *cfg, box_width, box_height, scene_width, scene_height);
         const SceneMaskCapturePlan capture = scene_mask_capture_plan(
             data->gpu_render_session, *layer, title_time, scene_layout,
-            data->tex_w, data->tex_h);
+            data->tex_w, data->tex_h,
+            cfg->move_with_mask ? QSizeF() : QSizeF(scene_width, scene_height));
         auto &target = data->scene_mask_scene_texrenders[layer->id];
         if (!target)
             target = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
@@ -2083,9 +2196,7 @@ static void render_scene_masks_gpu(TitleSourceData *data, const Title &title, do
                  * position without drawing upper layers repeatedly. */
                 std::size_t next_scene_mask = title.layers.size();
                 for (std::size_t next = layer_index + 1; next < title.layers.size(); ++next) {
-                    if (title.layers[next] && title.layers[next]->use_as_scene_mask &&
-                        layer_type_can_be_scene_mask(title.layers[next]->type) &&
-                        gpu_layer_chain_visible(title, *title.layers[next], title_time)) {
+                    if (scene_mask_layer_has_live_scene(*data, title, next, title_time)) {
                         next_scene_mask = next;
                         break;
                     }
@@ -2204,6 +2315,7 @@ static void source_video_render(void *priv, gs_effect_t * /*effect*/)
     auto *data = static_cast<TitleSourceData *>(priv);
     if (!data)
         return;
+    GpuProfFrame gpu_prof_frame;
 
     const uint64_t source_render_serial = ++data->diagnostic_render_serial;
     const auto render_now = std::chrono::steady_clock::now();
@@ -2285,15 +2397,18 @@ static void source_video_render(void *priv, gs_effect_t * /*effect*/)
         source_requires_destination_compositing(*title, data->playhead);
     const bool scene_mask_cue_valid =
         title_has_valid_scene_mask_cue(data, *title);
-    const bool scene_masks_in_layer_pipeline =
-        prepare_runtime_scene_mask_rasters(data, *title, data->playhead);
+    bool scene_masks_in_layer_pipeline = false;
+    {
+        FXM_GPU_SCOPE_N(1, "mask-capture");
+        scene_masks_in_layer_pipeline =
+            prepare_runtime_scene_mask_rasters(data, *title, data->playhead);
+    }
+    FXM_GPU_SCOPE_N(2, "draw-total");
     bool rendered = false;
     std::size_t first_scene_mask = title->layers.size();
     for (std::size_t i = 0; scene_mask_cue_valid &&
                             i < title->layers.size(); ++i) {
-        if (title->layers[i] && title->layers[i]->use_as_scene_mask &&
-            layer_type_can_be_scene_mask(title->layers[i]->type) &&
-            gpu_layer_chain_visible(*title, *title->layers[i], data->playhead)) {
+        if (scene_mask_layer_has_live_scene(*data, *title, i, data->playhead)) {
             first_scene_mask = i;
             break;
         }
@@ -2516,6 +2631,29 @@ static void populate_title_property(obs_properties_t *props,
     }
 }
 
+static void add_camera_property_for_title(
+    obs_properties_t *props, const std::string &title_id,
+    const std::string &project_path = {})
+{
+    obs_properties_remove_by_name(props, PROP_CAMERA_OVERRIDE);
+    const auto title = property_title(project_path, title_id);
+    if (!title || title_source_selectable_camera_count(*title) < 2)
+        return;
+    obs_property_t *camera = obs_properties_add_list(
+        props, PROP_CAMERA_OVERRIDE, fxm_tr_c("OBSTitles.Camera"),
+        OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+    obs_property_set_long_description(
+        camera, fxm_tr_c("OBSTitles.CameraOverrideDescription"));
+    obs_property_list_add_string(
+        camera, fxm_tr_c("OBSTitles.CameraFollowTimeline"), "");
+    for (const auto &item : title->cameras) {
+        if (!item.asset_space_owner_id.empty())
+            continue;
+        const std::string name = item.name.empty() ? item.id : item.name;
+        obs_property_list_add_string(camera, name.c_str(), item.id.c_str());
+    }
+}
+
 static void add_scene_mask_properties_for_title(
     obs_properties_t *props, const std::string &title_id,
     const std::string &project_path = {})
@@ -2618,6 +2756,7 @@ static bool source_title_property_modified(obs_properties_t *props, obs_property
         obs_data_get_string(settings, PROP_PROJECT_PATH);
     set_scene_mask_property_defaults(
         settings, title_id, property_title(project_path, title_id));
+    add_camera_property_for_title(props, title_id, project_path);
     add_scene_mask_properties_for_title(
         props, title_id, project_path);
     return true;
@@ -2687,6 +2826,9 @@ static obs_properties_t *source_get_properties(void *priv)
     // Stable descriptions identify just these native widgets to the Qt layout adapter.
     obs_property_set_long_description(cue, "Flux Motion: Cue this source.");
     obs_property_set_long_description(uncue, "Flux Motion: Uncue this source.");
+    add_camera_property_for_title(
+        props, data ? data->title_id : std::string(),
+        data ? data->project_path : std::string());
     add_scene_mask_properties_for_title(
         props, data ? data->title_id : std::string(),
         data ? data->project_path : std::string());
@@ -2700,7 +2842,8 @@ static void source_get_defaults(obs_data_t *settings)
     obs_data_set_default_string(settings, PROP_PROJECT_PATH, "");
     obs_data_set_default_bool(settings, PROP_CUE_FIRST_ROW_WHEN_ACTIVE, false);
     obs_data_set_default_bool(settings, PROP_UNCUE_BEFORE_SCENE_TRANSITION, false);
-    obs_data_set_default_bool(settings, PROP_SCENE_MASK_CLIP_TO_BOUNDS, false);
+    obs_data_set_default_bool(settings, PROP_SCENE_MASK_CLIP_TO_BOUNDS, true);
+    obs_data_set_default_string(settings, PROP_CAMERA_OVERRIDE, "");
 }
 
 static void sync_media_transport_cue_state(TitleSourceData *data, bool cue)
@@ -2907,11 +3050,5 @@ void title_source_register()
 
     obs_register_source(&si);
 
-    /* Preserve scene collections created with Broadcast Graphics Live.  The
-     * installer can now remove that obsolete binary without turning legacy
-     * sources into placeholders in OBS. */
-    static obs_source_info legacy_si = si;
-    legacy_si.id = "broadcast_graphics_live_source";
-    obs_register_source(&legacy_si);
-    blog(LOG_INFO, "[Flux Motion] Source types registered (Flux Motion + legacy compatibility).");
+    blog(LOG_INFO, "[Flux Motion] Source type registered.");
 }

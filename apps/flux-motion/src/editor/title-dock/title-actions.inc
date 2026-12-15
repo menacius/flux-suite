@@ -190,29 +190,6 @@ void TitleDock::on_export()
     status_lbl_->setText(fxm_tr("OBSTitles.ExportedStatusFormat").arg(QFileInfo(path).fileName()));
 }
 
-void TitleDock::on_export_mogrt()
-{
-    auto title = TitleDataStore::instance().get_title_snapshot(selected_id());
-    if (!title) return;
-    fxm::mogrt::run_export_dialog(this, *title);
-}
-
-/* Outside the editor there is no playhead: start on the middle frame, where
- * entry transitions have usually finished. */
-void TitleDock::on_export_image()
-{
-    auto title = TitleDataStore::instance().get_title_snapshot(selected_id());
-    if (!title) return;
-    fxm::image_export::run_export_dialog(this, *title, title->duration * 0.5);
-}
-
-void TitleDock::on_export_kdenlive()
-{
-    auto title = TitleDataStore::instance().get_title_snapshot(selected_id());
-    if (!title) return;
-    fxm::kdenlive::run_export_dialog(this, *title, title->duration * 0.5);
-}
-
 static QString project_import_graphic_type_name(TitleGraphicType type)
 {
     switch (type) {

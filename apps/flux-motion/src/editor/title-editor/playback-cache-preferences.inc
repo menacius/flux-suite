@@ -948,6 +948,9 @@ bool TitleEditor::persist_title_changes(bool update_preview_screenshot, bool sho
 {
     if (!title_) return false;
 
+    if (!autosave_operation && fxm::baked_ao::bake_pending(*title_, TitlePreferences::ambient_occlusion_radius_px()) && canvas_)
+        canvas_->update();
+
     if (autosave_operation)
         show_editor_activity(fxm_tr("OBSTitles.AutosavingStatus"), 0);
     else if (show_saved_status)

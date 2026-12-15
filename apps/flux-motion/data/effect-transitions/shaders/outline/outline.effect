@@ -32,17 +32,20 @@ VertDataOut VSDefault(VertDataIn v_in)
 float4 PSOutline(VertDataOut v_in) : TARGET
 {
     float4 base = image.Sample(textureSampler, v_in.uv);
-    float r = clamp(width, 0.0, 96.0);
-    float2 s = texelSize * max(1.0, r);
+    float r = clamp(width, 1.0, 96.0);
     float expanded = base.a;
-    expanded = max(expanded, image.Sample(textureSampler, v_in.uv + float2( s.x, 0.0)).a);
-    expanded = max(expanded, image.Sample(textureSampler, v_in.uv + float2(-s.x, 0.0)).a);
-    expanded = max(expanded, image.Sample(textureSampler, v_in.uv + float2(0.0,  s.y)).a);
-    expanded = max(expanded, image.Sample(textureSampler, v_in.uv + float2(0.0, -s.y)).a);
-    expanded = max(expanded, image.Sample(textureSampler, v_in.uv + float2( s.x,  s.y)).a);
-    expanded = max(expanded, image.Sample(textureSampler, v_in.uv + float2(-s.x,  s.y)).a);
-    expanded = max(expanded, image.Sample(textureSampler, v_in.uv + float2( s.x, -s.y)).a);
-    expanded = max(expanded, image.Sample(textureSampler, v_in.uv + float2(-s.x, -s.y)).a);
+    /* Concentric rings with a sample every couple of pixels: a single ring of
+     * eight taps broke thick outlines into separate copies of the artwork. */
+    int rings = int(clamp(ceil(r / 8.0), 1.0, 4.0));
+    for (int ring = 1; ring <= rings; ++ring) {
+        float rr = r * float(ring) / float(rings);
+        int taps = int(clamp(ceil(rr * 3.0), 8.0, 48.0));
+        for (int i = 0; i < taps; ++i) {
+            float a = 6.2831853 * float(i) / float(taps);
+            float2 uv = v_in.uv + float2(cos(a), sin(a)) * texelSize * rr;
+            expanded = max(expanded, image.SampleLevel(textureSampler, uv, 0.0).a);
+        }
+    }
 
     float outline_a = clamp((expanded - base.a) * opacity * effectColor.a, 0.0, 1.0);
     float4 outline = float4(effectColor.rgb * outline_a, outline_a);

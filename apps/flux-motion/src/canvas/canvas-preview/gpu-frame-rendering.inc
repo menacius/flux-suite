@@ -69,6 +69,8 @@ void CanvasPreview::mouseMoveEvent(QMouseEvent *ev)
 
     if (update_editor_3d_navigation(ev) || update_3d_gizmo_drag(ev))
         return;
+    if (update_object3d_draw(ev))
+        return;
 
     if (ev->buttons() == Qt::NoButton)
         update_3d_gizmo_hover(ev->position());
@@ -520,6 +522,11 @@ void CanvasPreview::leaveEvent(QEvent *ev)
 
 void CanvasPreview::keyPressEvent(QKeyEvent *ev)
 {
+    if (ev && ev->key() == Qt::Key_Escape && object3d_drawing_active()) {
+        cancel_object3d_drawing();
+        ev->accept();
+        return;
+    }
     if (ev && inline_text_layer_id_.empty() &&
         !ev->modifiers().testFlag(Qt::ControlModifier) &&
         !ev->modifiers().testFlag(Qt::AltModifier)) {
@@ -669,6 +676,13 @@ void CanvasPreview::keyReleaseEvent(QKeyEvent *ev)
 
 void CanvasPreview::mouseReleaseEvent(QMouseEvent *ev)
 {
+    /* Once the drag state is cleared, draw the frame again with Motion Blur. */
+    QTimer::singleShot(0, this, [this]() {
+        if (shutting_down_ || !motion_blur_suspended_)
+            return;
+        dirty_ = true;
+        update();
+    });
     if (inline_text_mouse_selecting_ && ev->button() == Qt::LeftButton) {
         set_inline_text_cursor_from_view(ev->position(), true);
         inline_text_mouse_selecting_ = false;
@@ -677,6 +691,8 @@ void CanvasPreview::mouseReleaseEvent(QMouseEvent *ev)
     }
 
     if (finish_editor_3d_navigation(ev) || finish_3d_gizmo_drag(ev))
+        return;
+    if (finish_object3d_draw(ev))
         return;
 
     if (ev->button() == Qt::LeftButton && drag_mode_ == DragMode::ExtensionPoint) {

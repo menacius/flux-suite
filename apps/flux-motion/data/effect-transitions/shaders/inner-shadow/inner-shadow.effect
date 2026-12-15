@@ -11,6 +11,9 @@ struct VertDataIn { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 struct VertDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 VertDataOut VSDefault(VertDataIn v) { VertDataOut o; o.pos = mul(float4(v.pos.xyz, 1.0), ViewProj); o.uv = v.uv; return o; }
 
+uniform int blendMode;
+//FXM_BLEND_MODES
+
 float4 PSInnerShadow(VertDataOut v) : TARGET
 {
     float4 base = image.Sample(textureSampler, v.uv);
@@ -19,7 +22,7 @@ float4 PSInnerShadow(VertDataOut v) : TARGET
     float shiftedAlpha = blurredImage.Sample(textureSampler, v.uv - offset * texelSize).a;
     float mask = clamp((base.a - shiftedAlpha) * opacity * effectColor.a, 0.0, 1.0);
     float3 straight = base.rgb / max(base.a, 0.00001);
-    straight = lerp(straight, effectColor.rgb, mask);
+    straight = fxm_composite(straight, effectColor.rgb, mask, blendMode, v.uv);
     return float4(straight * base.a, base.a);
 }
 

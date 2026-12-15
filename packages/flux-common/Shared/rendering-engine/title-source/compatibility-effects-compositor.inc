@@ -315,7 +315,7 @@ static void apply_emboss_to_surface(cairo_surface_t *surface, const LayerEffect 
                 double v = (p[c] / 255.0) / a;
                 const double light = shade >= 0.0 ? 1.0 : 0.0;
                 const double amount = std::abs(shade);
-                v = blend_channel(v, light, effect.blend_mode) * amount + v * (1.0 - amount);
+                v = fxm_blend_channel(v, light, effect.blend_mode) * amount + v * (1.0 - amount);
                 p[c] = (uint8_t)std::lround(std::clamp(v, 0.0, 1.0) * a * 255.0);
             }
         }
@@ -580,23 +580,14 @@ static void set_gpu_surface_effect_params(gs_effect_t *effect, const ResolvedLay
     set_effect_float_param(effect, "contrast", resolved.contrast);
     set_effect_float_param(effect, "saturation", resolved.saturation);
     set_effect_int_param(effect, "blendMode", static_cast<int>(resolved.blend_mode));
-    if (resolved.type == LayerEffectType::LensFlare) {
-        /* Keep the lens-flare ghost count on a dedicated uniform.  Reusing
-         * the generic `samples` name made the effect depend on backend-specific
-         * shader parsing even though no texture sampling loop is involved. */
-        set_effect_float_param(effect, "ghostCount",
-            std::clamp(resolved.effect_complexity, 2.0f, 12.0f));
-    } else {
-        set_effect_float_param(effect, "samples",
-            static_cast<float>(std::clamp(resolved.effect_samples, 2, 64)));
-    }
+    set_effect_float_param(effect, "samples",
+        static_cast<float>(std::clamp(resolved.effect_samples, 2, 64)));
     set_effect_float_param(effect, "threshold", std::clamp(resolved.effect_spread, 0.0f, 1.0f));
     set_effect_float_param(effect, "intensity", std::max(0.0f, resolved.effect_falloff));
     set_effect_float_param(effect, "strength", std::max(0.0f, resolved.effect_size) / 32.0f);
     if (resolved.type == LayerEffectType::Emboss) {
         set_effect_float_param(effect, "depth", std::max(0.1f, resolved.effect_size));
         set_effect_float_param(effect, "height", std::max(0.1f, resolved.effect_distance));
-        set_effect_float_param(effect, "softness", std::max(0.0f, resolved.effect_spread));
     }
 
     const float radians = resolved.effect_angle * static_cast<float>(kPi / 180.0);
@@ -606,10 +597,7 @@ static void set_gpu_surface_effect_params(gs_effect_t *effect, const ResolvedLay
     set_effect_vec2_param(effect, "direction", std::cos(radians), std::sin(radians));
     set_effect_float_param(effect, "shadowLength", resolved.effect_distance);
     set_effect_float_param(effect, "distance", resolved.effect_distance);
-    if (resolved.type == LayerEffectType::LensFlare)
-        set_effect_float_param(effect, "profile", static_cast<float>(resolved.effect_profile));
-    else
-        set_effect_int_param(effect, "profile", resolved.effect_profile);
+    set_effect_int_param(effect, "profile", resolved.effect_profile);
     int forced_damage_profile = -1;
     if (resolved.type == LayerEffectType::FilmDistortion) forced_damage_profile = 0;
     else if (resolved.type == LayerEffectType::AnalogDistortion) forced_damage_profile = 1;
@@ -623,7 +611,10 @@ static void set_gpu_surface_effect_params(gs_effect_t *effect, const ResolvedLay
     set_effect_float_param(effect, "seed", static_cast<float>(resolved.effect_seed));
     set_effect_float_param(effect, "amount", resolved.effect_amount);
     set_effect_float_param(effect, "scale", resolved.effect_scale);
-    set_effect_float_param(effect, "softness", resolved.effect_softness);
+    /* The Emboss panel edits Softness through the spread property. */
+    set_effect_float_param(effect, "softness",
+        resolved.type == LayerEffectType::Emboss
+            ? std::max(0.0f, resolved.effect_spread) : resolved.effect_softness);
     set_effect_float_param(effect, "roundness", resolved.effect_roundness);
     set_effect_float_param(effect, "speed", resolved.effect_speed);
     set_effect_vec2_param(effect, "center", resolved.effect_center_x, resolved.effect_center_y);

@@ -299,6 +299,10 @@ void CanvasPreview::render_to_frame()
             const double adaptive_scale = adaptive_preview_scale();
             const bool adaptive_draft = adaptive_rendering_enabled_ &&
                 adaptive_scale < 0.999;
+            motion_blur_suspended_ = gizmo_drag_.active ||
+                (drag_mode_ != DragMode::None && drag_changed_);
+            title_gpu_render_session_set_editor_manipulation(
+                gpu_render_session_, motion_blur_suspended_);
             title_gpu_render_session_set_preview_quality(gpu_render_session_,
                                                          adaptive_scale,
                                                          adaptive_draft);
@@ -1025,7 +1029,12 @@ void CanvasPreview::paint_canvas(QPainter &p, CanvasPaintPass pass)
                          outline_style, Qt::SquareCap, Qt::RoundJoin);
         outline_pen.setCosmetic(true);
         p.setPen(outline_pen);
-        p.drawPolygon(layer_geometry.outline);
+        if (layer_geometry.box_edges.isEmpty()) {
+            p.drawPolygon(layer_geometry.outline);
+        } else {
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.drawLines(layer_geometry.box_edges);
+        }
         if (handles) {
             p.setPen(QPen(handle_stroke_color, 1.0));
             p.setBrush(QColor(255, 255, 255));
@@ -1172,6 +1181,7 @@ void CanvasPreview::paint_canvas(QPainter &p, CanvasPaintPass pass)
     draw_empty_layer_overlays(p);
     draw_3d_material_debug_overlay(p);
     draw_3d_gizmo(p);
+    draw_object3d_preview(p);
 
 #if !defined(FXM_CANVAS_WITH_OBS) || !FXM_CANVAS_WITH_OBS
     /* The OBS-backed canvas uploads these polygons as an inverse-blended GPU

@@ -922,30 +922,39 @@ static QString utf16_be(const QByteArray &bytes)
 
 static EffectBlendMode imported_blend(const QByteArray &key)
 {
-    /* FXM currently exposes six compositor modes. Preserve the visual family
-     * of Photoshop's extended modes instead of silently collapsing all of
-     * them to Normal. */
+    /* PSD layer keys and the descriptor names used by layer styles. */
+    static const struct { const char *key; EffectBlendMode mode; } modes[] = {
+        {"diss", EffectBlendMode::Dissolve}, {"dslv", EffectBlendMode::Dissolve},
+        {"dark", EffectBlendMode::Darken}, {"drkn", EffectBlendMode::Darken},
+        {"mul ", EffectBlendMode::Multiply}, {"mltp", EffectBlendMode::Multiply},
+        {"idiv", EffectBlendMode::ColorBurn}, {"cbrn", EffectBlendMode::ColorBurn},
+        {"lbrn", EffectBlendMode::LinearBurn}, {"linearburn", EffectBlendMode::LinearBurn},
+        {"dkcl", EffectBlendMode::DarkerColor}, {"darkercolor", EffectBlendMode::DarkerColor},
+        {"lite", EffectBlendMode::Lighten}, {"lghn", EffectBlendMode::Lighten},
+        {"scrn", EffectBlendMode::Screen},
+        {"div ", EffectBlendMode::ColorDodge}, {"cddg", EffectBlendMode::ColorDodge},
+        {"lddg", EffectBlendMode::Additive}, {"add ", EffectBlendMode::Additive},
+        {"lineardodge", EffectBlendMode::Additive},
+        {"lgcl", EffectBlendMode::LighterColor}, {"lightercolor", EffectBlendMode::LighterColor},
+        {"over", EffectBlendMode::Overlay}, {"ovrl", EffectBlendMode::Overlay},
+        {"slit", EffectBlendMode::SoftLight}, {"sftl", EffectBlendMode::SoftLight},
+        {"hlit", EffectBlendMode::HardLight}, {"hrdl", EffectBlendMode::HardLight},
+        {"vlit", EffectBlendMode::VividLight}, {"vividlight", EffectBlendMode::VividLight},
+        {"llit", EffectBlendMode::LinearLight}, {"linearlight", EffectBlendMode::LinearLight},
+        {"plit", EffectBlendMode::PinLight}, {"pinlight", EffectBlendMode::PinLight},
+        {"hmix", EffectBlendMode::HardMix}, {"hardmix", EffectBlendMode::HardMix},
+        {"diff", EffectBlendMode::Difference}, {"dfrn", EffectBlendMode::Difference},
+        {"smud", EffectBlendMode::Exclusion}, {"xclu", EffectBlendMode::Exclusion},
+        {"fsub", EffectBlendMode::Subtract}, {"fdiv", EffectBlendMode::Divide},
+        {"hue ", EffectBlendMode::Hue}, {"h   ", EffectBlendMode::Hue},
+        {"sat ", EffectBlendMode::Saturation}, {"strt", EffectBlendMode::Saturation},
+        {"colr", EffectBlendMode::Color}, {"clr ", EffectBlendMode::Color},
+        {"lum ", EffectBlendMode::Luminosity}, {"lmns", EffectBlendMode::Luminosity},
+    };
     const QByteArray mode = key.toLower();
-    if (mode == "mul " || mode == "mltp" || mode == "dark" || mode == "drkn" ||
-        mode == "dkcl" || mode == "idiv" || mode == "lbrn" ||
-        mode == "cbrn" || mode == "linearburn" || mode == "darkercolor")
-        return EffectBlendMode::Multiply;
-    if (mode == "scrn" || mode == "lite" || mode == "lghn" || mode == "lgcl" ||
-        mode == "div " || mode == "lddg" || mode == "cddg" ||
-        mode == "lightercolor")
-        return EffectBlendMode::Screen;
-    if (mode == "over" || mode == "ovrl" || mode == "slit" || mode == "sftl" ||
-        mode == "hlit" || mode == "hrdl" || mode == "vlit" ||
-        mode == "llit" || mode == "plit" || mode == "hmix" ||
-        mode == "vividlight" || mode == "linearlight" || mode == "pinlight" ||
-        mode == "hardmix" || mode == "diff" || mode == "dfrn" ||
-        mode == "xclu" || mode == "smud")
-        return EffectBlendMode::Overlay;
-    if (mode == "add " || mode == "lineardodge")
-        return EffectBlendMode::Additive;
-    if (mode == "hue " || mode == "h   " || mode == "sat " || mode == "strt" ||
-        mode == "colr" || mode == "clr " || mode == "lum " || mode == "lmns")
-        return EffectBlendMode::Color;
+    for (const auto &entry : modes)
+        if (mode == entry.key)
+            return entry.mode;
     return EffectBlendMode::Normal;
 }
 
@@ -1698,8 +1707,8 @@ static QString parse_gimp_text_parasite(const QByteArray &data, QString *font, d
 static EffectBlendMode xcf_blend(int mode)
 {
     /* Stable legacy GIMP mode ids; unknown/modern composite modes fall back
-     * to Normal because FXM deliberately exposes a smaller blend vocabulary. */
-    switch(mode){case 3:return EffectBlendMode::Multiply;case 4:return EffectBlendMode::Screen;case 5:return EffectBlendMode::Overlay;case 7:case 8:return EffectBlendMode::Additive;case 11:case 12:case 13:return EffectBlendMode::Color;default:return EffectBlendMode::Normal;}
+     * to Normal. */
+    switch(mode){case 1:return EffectBlendMode::Dissolve;case 3:return EffectBlendMode::Multiply;case 4:return EffectBlendMode::Screen;case 5:return EffectBlendMode::Overlay;case 6:return EffectBlendMode::Difference;case 7:return EffectBlendMode::Additive;case 8:return EffectBlendMode::Subtract;case 9:return EffectBlendMode::Darken;case 10:return EffectBlendMode::Lighten;case 11:return EffectBlendMode::Hue;case 12:return EffectBlendMode::Saturation;case 13:return EffectBlendMode::Color;case 14:return EffectBlendMode::Luminosity;case 15:return EffectBlendMode::Divide;case 16:return EffectBlendMode::ColorDodge;case 17:return EffectBlendMode::ColorBurn;case 18:return EffectBlendMode::HardLight;case 19:return EffectBlendMode::SoftLight;default:return EffectBlendMode::Normal;}
 }
 
 static ImportedDocument read_xcf(const QString &path)
@@ -1742,7 +1751,7 @@ static ImportedDocument read_xcf(const QString &path)
 
 static QPainter::CompositionMode painter_blend(EffectBlendMode mode)
 {
-    switch(mode){case EffectBlendMode::Multiply:return QPainter::CompositionMode_Multiply;case EffectBlendMode::Screen:return QPainter::CompositionMode_Screen;case EffectBlendMode::Overlay:return QPainter::CompositionMode_Overlay;case EffectBlendMode::Additive:return QPainter::CompositionMode_Plus;default:return QPainter::CompositionMode_SourceOver;}
+    switch(mode){case EffectBlendMode::Multiply:return QPainter::CompositionMode_Multiply;case EffectBlendMode::Screen:return QPainter::CompositionMode_Screen;case EffectBlendMode::Overlay:return QPainter::CompositionMode_Overlay;case EffectBlendMode::Additive:return QPainter::CompositionMode_Plus;case EffectBlendMode::Darken:return QPainter::CompositionMode_Darken;case EffectBlendMode::Lighten:return QPainter::CompositionMode_Lighten;case EffectBlendMode::ColorDodge:return QPainter::CompositionMode_ColorDodge;case EffectBlendMode::ColorBurn:return QPainter::CompositionMode_ColorBurn;case EffectBlendMode::HardLight:return QPainter::CompositionMode_HardLight;case EffectBlendMode::SoftLight:return QPainter::CompositionMode_SoftLight;case EffectBlendMode::Difference:return QPainter::CompositionMode_Difference;case EffectBlendMode::Exclusion:return QPainter::CompositionMode_Exclusion;default:return QPainter::CompositionMode_SourceOver;}
 }
 
 static QImage render_imported_children(const ImportedDocument &doc, int parent)

@@ -78,6 +78,22 @@ void TitleEditor::activate_editor_tool(EditorTool tool)
         case EditorTool::Chart:
             tools_sidebar_->activate_chart_tool();
             return;
+        case EditorTool::Object3D:
+            /* Restoring the tool must not ask for a model again. */
+            if (tools_sidebar_->selected_object3d_primitive() ==
+                Object3DPrimitive::Custom) {
+                if (canvas_ && !pending_object3d_model_path_.isEmpty()) {
+                    const auto info = fxm::object3d::read_model_info(
+                        pending_object3d_model_path_.toStdString(),
+                        pending_object3d_model_object_);
+                    canvas_->set_object3d_tool_active(
+                        Object3DPrimitive::Custom,
+                        QVector3D(info.size_x, info.size_y, info.size_z));
+                }
+                return;
+            }
+            tools_sidebar_->activate_object3d_tool();
+            return;
         }
     }
 
@@ -116,6 +132,9 @@ void TitleEditor::activate_editor_tool(EditorTool tool)
         break;
     case EditorTool::Chart:
         canvas_->set_box_tool_active(LayerType::Chart);
+        break;
+    case EditorTool::Object3D:
+        canvas_->set_object3d_tool_active(Object3DPrimitive::Cube);
         break;
     }
 }

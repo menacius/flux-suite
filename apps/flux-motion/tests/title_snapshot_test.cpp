@@ -169,6 +169,47 @@ int main()
         assert(program.title == unchanged_graph); // No graph copy in steady-state ticks.
     }
 
+    // A re-cue that plays the outgoing outro first keeps the on-air version
+    // for that outro; the edit arrives when the next cue starts.
+    {
+        auto handoff = clone_title_snapshot(shared_title);
+        handoff->layers[0]->name = "on air";
+        handoff->current_cue_row = 0;
+        handoff->pending_cue_row = -1;
+        handoff->cue_revision = 1;
+        TitleProgramSnapshot program_handoff;
+        assert(program_handoff.update(handoff, "v1"));
+        handoff->layers[0]->name = "edited";
+        assert(!program_handoff.update(handoff, "v2"));
+        assert(program_handoff.pending_changes);
+        handoff->pending_cue_row = 0; // reload: outro, then the same row
+        ++handoff->cue_revision;
+        for (int frame = 0; frame < 10; ++frame) {
+            assert(!program_handoff.update(handoff, "v2"));
+            assert(program_handoff.title->layers[0]->name == "on air");
+        }
+        handoff->pending_cue_row = -1; // the outro finished: the cue starts
+        assert(program_handoff.update(handoff, "v2"));
+        assert(program_handoff.captured_after_outro);
+        assert(!program_handoff.pending_changes);
+        assert(program_handoff.title->layers[0]->name == "edited");
+        assert(!program_handoff.update(handoff, "v2"));
+        assert(!program_handoff.captured_after_outro);
+
+        // An uncue during that outro cancels the deferred capture.
+        handoff->layers[0]->name = "edited again";
+        assert(!program_handoff.update(handoff, "v3"));
+        handoff->pending_cue_row = 0;
+        ++handoff->cue_revision;
+        assert(!program_handoff.update(handoff, "v3"));
+        handoff->pending_cue_row = -1;
+        handoff->cue_uncue_requested = true;
+        ++handoff->cue_revision;
+        assert(!program_handoff.update(handoff, "v3"));
+        assert(program_handoff.title->layers[0]->name == "edited");
+        assert(program_handoff.pending_changes);
+    }
+
     // An OBS source in Program is not necessarily an on-air title. Editing
     // its uncued authoring document must not create a pending Program change.
     auto off_air = clone_title_snapshot(shared_title);

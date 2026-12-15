@@ -227,6 +227,8 @@
             this, &TitleEditor::create_image_layer_from_canvas);
     connect(canvas_, &CanvasPreview::box_layer_drawn,
             this, &TitleEditor::create_box_layer_from_canvas);
+    connect(canvas_, &CanvasPreview::object3d_drawn,
+            this, &TitleEditor::create_object3d_layer_from_canvas);
     connect(canvas_, &CanvasPreview::external_image_layer_requested,
             this, &TitleEditor::create_image_layer_from_external_source);
     connect(canvas_, &CanvasPreview::external_file_import_requested,
@@ -295,6 +297,13 @@
             current_editor_tool_ = EditorTool::Chart;
             if (canvas_) canvas_->set_box_tool_active(LayerType::Chart);
         });
+        connect(tools_sidebar_, &ToolsSidebar::object3d_tool_requested, this,
+                [this](Object3DPrimitive primitive) {
+                    current_editor_tool_ = EditorTool::Object3D;
+                    if (canvas_) canvas_->set_object3d_tool_active(primitive);
+                });
+        connect(tools_sidebar_, &ToolsSidebar::object3d_model_requested, this,
+                [this]() { choose_object3d_model(); });
         connect(tools_sidebar_, &ToolsSidebar::gradient_tool_requested, this, [this]() {
             current_editor_tool_ = EditorTool::Gradient;
             if (canvas_) canvas_->set_gradient_tool_active();
@@ -993,6 +1002,7 @@ void TitleEditor::build_toolbar()
     rotation_degrees->setAlignment(Qt::AlignCenter);
     rotation_degrees->setFixedWidth(64);
     rotation_degrees->setFocusPolicy(Qt::ClickFocus);
+    toolbar_->addWidget(new FxmAngleDial(rotation_degrees, toolbar_));
     toolbar_->addWidget(rotation_degrees);
     auto add_rotate_action = [this, rotation_degrees](const char *icon_name, const QString &text, double direction) {
         QAction *action = toolbar_->addAction(obs_icon(icon_name), text);

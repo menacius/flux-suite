@@ -78,9 +78,6 @@ private slots:
     void on_rename();
     void on_delete();
     void on_export();
-    void on_export_mogrt();
-    void on_export_image();
-    void on_export_kdenlive();
     void on_import();
     void on_edit();
     void on_add_to_scene();

@@ -645,6 +645,7 @@ std::shared_ptr<Layer> TitleEditor::create_basic_layer(LayerType type, const QSt
                   (type == LayerType::Clock) ? editor_text_std("OBSTitles.Clock") :
                   (type == LayerType::Ticker) ? editor_text_std("OBSTitles.Ticker") :
                   (type == LayerType::Chart) ? editor_text_std("OBSTitles.Chart") :
+                  (type == LayerType::Object3D) ? editor_text_std("OBSTitles.Object3D") :
                   (type == LayerType::Image) ? editor_text_std("OBSTitles.Image") :
                   (type == LayerType::Video) ? editor_text_std("OBSTitles.Video") :
                   (type == LayerType::Audio) ? editor_text_std("OBSTitles.Audio") :

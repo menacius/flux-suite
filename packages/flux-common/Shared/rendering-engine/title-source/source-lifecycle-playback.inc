@@ -197,12 +197,47 @@
         current_is_a = !current_is_a;
     }
 
+    /* Flares that objects can hide are lens artefacts: they go over every
+     * layer, dimmed by how much of their light is covered. */
+    if (!session->flare_overlays.empty() && last >= layer_count) {
+        const std::vector<TitleGpuRenderSession::FlareOverlay> overlays =
+            std::move(session->flare_overlays);
+        session->flare_overlays.clear();
+        for (const TitleGpuRenderSession::FlareOverlay &overlay : overlays) {
+            const Layer *carrier = find_layer_by_id(session->title, overlay.layer_id);
+            if (!carrier)
+                continue;
+            session->flare_overlay_active = &overlay;
+            gs_texture_t *lit = apply_gpu_layer_effect_stack(
+                session, *carrier,
+                gpu_layer_render_time(session->title, *carrier, session->time),
+                frame, session->width, session->height, nullptr, false, frame, true);
+            session->flare_overlay_active = nullptr;
+            if (!lit || lit == frame)
+                continue;
+            gs_texrender_t *next = current_is_a ? session->frame_b : session->frame_a;
+            if (!copy_full_canvas_gpu_texture(session, lit, next))
+                continue;
+            frame = gs_texrender_get_texture(next);
+            current_is_a = !current_is_a;
+        }
+    }
+    session->flare_overlays.clear();
+
     if (destination_composite) {
         if (isolate_editor_background_from_effects) {
             gs_texrender_t *next = current_is_a ? session->frame_b : session->frame_a;
             if (composite_gpu_frame_layer(session, external_background, frame,
                                           EffectBlendMode::Normal, 1.0, next))
                 frame = gs_texrender_get_texture(next);
+        }
+        if (session->color_format != GS_BGRA) {
+            if (!session->hdr_resolve_target)
+                session->hdr_resolve_target =
+                    gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+            if (copy_full_canvas_gpu_texture(session, frame,
+                                             session->hdr_resolve_target))
+                frame = gs_texrender_get_texture(session->hdr_resolve_target);
         }
         prune_gpu_mask_texture_cache(session, frame);
         prune_gpu_effect_output_cache(session, frame);
@@ -216,10 +251,14 @@
         return gpu_session_has_published_frame_for_current_title(session)
             ? session->final_texture : nullptr;
     }
-    session->frame_dirty = false;
+    /* A pass whose first-use shader is still compiling is skipped, so this
+     * frame can lack whole layers. It may be shown, but it must stay dirty so
+     * that no readback caches it and the next draw rebuilds it. */
+    session->frame_dirty = session->last_draw_deferred;
     prune_gpu_mask_texture_cache(session, published);
     prune_gpu_effect_output_cache(session, published);
-    session->last_error = nullptr;
+    if (!session->last_draw_deferred)
+        session->last_error = nullptr;
     FXM_LOG_TRACE("RenderDiagnostics", QStringLiteral(
         "stage=session-render-end session=%1 render=%2 result=published time=%3 revision=%4 publish=%5 dirty=%6 depthRuns=%7 depthLayers=%8 extrusionPasses=%9")
         .arg(reinterpret_cast<quintptr>(session), 0, 16)
@@ -238,7 +277,7 @@
          * graph dirty for a later retry and expose the exact failure in the FXM
          * log instead of terminating the host process. */
         session->motion_temporal_depth = 0;
-        session->frame_dirty = true;
+        session->frame_dirty = true; ++session->static_epoch;
         session->last_draw_deferred = true;
         session->last_error_storage =
             std::string("GPU compositor exception: ") + error.what();
@@ -260,7 +299,7 @@
                    : nullptr);
     } catch (...) {
         session->motion_temporal_depth = 0;
-        session->frame_dirty = true;
+        session->frame_dirty = true; ++session->static_epoch;
         session->last_draw_deferred = true;
         session->last_error_storage = "Unknown GPU compositor exception.";
         session->last_error = session->last_error_storage.c_str();
@@ -440,7 +479,7 @@ void title_gpu_render_session_invalidate_presentation(
     session->base_frame_image_key = 0;
     session->base_frame_rect = QRect();
 
-    session->frame_dirty = true;
+    session->frame_dirty = true; ++session->static_epoch;
     session->last_error = nullptr;
 
     if (discard_model) {
@@ -533,8 +572,16 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
     session->adjustment_coverage_target = nullptr;
     destroy_target(session->effect_a);
     destroy_target(session->effect_b);
+    destroy_target(session->effect_mode_scratch);
     destroy_target(session->blur_a);
     destroy_target(session->blur_b);
+    destroy_target(session->flare_visibility);
+    destroy_target(session->flare_visibility_copy);
+    destroy_target(session->flare_scene_depth);
+    destroy_target(session->flare_coverage);
+    session->flare_renderer.reset();
+    for (gs_texrender_t *&streak_target : session->streak_targets)
+        destroy_target(streak_target);
     destroy_target(session->motion_sample_target);
     destroy_target(session->motion_accum_target);
     for (auto &entry : session->adjustment_motion_history) {
@@ -600,7 +647,8 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
                                    session->reflection_trace_target,
                                    session->reflection_blur_target,
                                    session->reflection_output_target,
-                                   session->depth_downsample_target}) {
+                                   session->depth_downsample_target,
+                                   session->hdr_resolve_target}) {
         if (target)
             gs_texrender_destroy(target);
     }
@@ -632,6 +680,8 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
         gs_effect_destroy(session->external_background_effect);
     if (session->runtime_scene_mask_effect)
         gs_effect_destroy(session->runtime_scene_mask_effect);
+    if (session->effect_mode_mix)
+        gs_effect_destroy(session->effect_mode_mix);
     if (session->effect_registry)
         session->effect_registry->reset();
     lock.unlock();
@@ -750,6 +800,9 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
         if (!updated_transform_snapshot) {
             session->title = clone_title_snapshot(title);
         }
+        if (!session->camera_override_id.empty())
+            session->title.render_camera_override_id =
+                session->camera_override_id;
         session->has_title = true;
         session->model_revision = model_revision;
         session->force_compatibility_raster_rebuild = false;
@@ -880,6 +933,9 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
     }
 
     bool raster_changed = false;
+    /* Rebuilds that left a layer without artwork (lights, cameras) do not
+     * change what the static scene shows. */
+    bool visible_raster_changed = false;
     std::unordered_set<std::string> live_ids;
     live_ids.reserve(needed_ids.size());
     const qint64 clock_second = QDateTime::currentSecsSinceEpoch();
@@ -936,6 +992,7 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
             entry.content_fingerprint_revision != session->model_revision) {
             entry.content_fingerprint = layer_render_fingerprint(base_key_layer);
             entry.content_fingerprint_revision = session->model_revision;
+            entry.effect_fingerprint.clear();
         }
         const double base_local_time = std::max(0.0, layer_time - layer.in_time);
         const bool preserve_effect_surface =
@@ -1271,6 +1328,9 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
         }
         entry.pending_upload = true;
         raster_changed = true;
+        if (!entry.pending_image.isNull() || entry.gpu_text ||
+            entry.gpu_primitive || entry.texture)
+            visible_raster_changed = true;
     }
 
     for (auto it = session->layers.begin(); it != session->layers.end();) {
@@ -1295,11 +1355,28 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
             it = session->layers.erase(it);
         }
         raster_changed = true;
+        visible_raster_changed = true;
     }
 
     session->frame_dirty = session->frame_dirty || was_submitted || had_base ||
                            model_changed || range_changed || time_changed ||
                            raster_changed || independent_asset_clock;
+    /* A camera switch advances the model revision without changing any
+     * content, so it must not retire the per-camera static caches. */
+    bool content_model_changed = false;
+    if (model_changed) {
+        const uint64_t content_revision =
+            session->model_revision - session->camera_switches;
+        if (forced_compatibility_rebuild ||
+            content_revision != session->last_content_revision) {
+            content_model_changed = true;
+            session->last_content_revision = content_revision;
+        }
+    }
+    if (was_submitted || had_base || content_model_changed || range_changed ||
+        time_changed || visible_raster_changed || independent_asset_clock) {
+        ++session->static_epoch;
+    }
 
     std::size_t pending_rasters = 0;
     std::size_t textured_rasters = 0;
@@ -1382,7 +1459,7 @@ void title_gpu_render_session_set_render_request(
     session->requested_output_width = output_width;
     session->requested_output_height = output_height;
     session->sample_duration_seconds = sample_duration;
-    session->frame_dirty = true;
+    session->frame_dirty = true; ++session->static_epoch;
     for (auto &pair : session->layers) {
         pair.second.effect_cache_key.clear();
         pair.second.key.clear();
@@ -1402,12 +1479,25 @@ void title_gpu_render_session_set_preview_quality(TitleGpuRenderSession *session
         session->editor_draft != editor_draft) {
         session->preview_quality_scale = resolved_scale;
         session->editor_draft = editor_draft;
-        session->frame_dirty = true;
+        session->frame_dirty = true; ++session->static_epoch;
         for (auto &pair : session->layers) {
             pair.second.effect_cache_key.clear();
             pair.second.key.clear();
         }
     }
+}
+
+void title_gpu_render_session_set_editor_manipulation(
+    TitleGpuRenderSession *session, bool manipulating)
+{
+    if (!session || session->destroying.load())
+        return;
+    std::lock_guard<std::mutex> lock(session->mutex);
+    if (session->destroying.load() ||
+        session->editor_manipulation == manipulating)
+        return;
+    session->editor_manipulation = manipulating;
+    session->frame_dirty = true; ++session->static_epoch;
 }
 
 void title_gpu_render_session_set_realtime_output(
@@ -1422,7 +1512,7 @@ void title_gpu_render_session_set_realtime_output(
         return;
     session->realtime_output.store(
         realtime_output, std::memory_order_relaxed);
-    session->frame_dirty = true;
+    session->frame_dirty = true; ++session->static_epoch;
     for (auto &pair : session->layers) {
         pair.second.effect_cache_key.clear();
         pair.second.key.clear();
@@ -1450,7 +1540,7 @@ void title_gpu_render_session_set_editor_video_decode_client(
     if (session->video_decode_client == next)
         return;
     session->video_decode_client = next;
-    session->frame_dirty = true;
+    session->frame_dirty = true; ++session->static_epoch;
     for (auto &pair : session->layers) {
         pair.second.effect_cache_key.clear();
         pair.second.key.clear();
@@ -1467,7 +1557,7 @@ void title_gpu_render_session_set_transition_input_preview(
         session->transition_input_preview_enabled == enabled)
         return;
     session->transition_input_preview_enabled = enabled;
-    session->frame_dirty = true;
+    session->frame_dirty = true; ++session->static_epoch;
 }
 
 
@@ -1481,11 +1571,29 @@ void title_gpu_render_session_set_scene_mask_placeholder_preview(
         session->scene_mask_placeholder_preview_enabled == enabled)
         return;
     session->scene_mask_placeholder_preview_enabled = enabled;
-    session->frame_dirty = true;
+    session->frame_dirty = true; ++session->static_epoch;
     for (auto &pair : session->layers) {
         if (pair.second.key.find("|scene-mask-placeholder-preview=") != std::string::npos)
             pair.second.key.clear();
     }
+}
+
+void title_gpu_render_session_set_camera_override(
+    TitleGpuRenderSession *session, const std::string &camera_id)
+{
+    if (!session || session->destroying.load())
+        return;
+    std::lock_guard<std::mutex> lock(session->mutex);
+    if (session->destroying.load() || session->camera_override_id == camera_id)
+        return;
+    session->camera_override_id = camera_id;
+    ++session->camera_switches;
+    /* The private title copy is rebuilt from the caller's next update, so the
+     * new camera reaches every layer, depth run and shadow map together.
+     * Layer artwork does not depend on the camera: rasters and effect results
+     * stay valid. */
+    session->model_revision = std::numeric_limits<uint64_t>::max();
+    session->frame_dirty = true;
 }
 
 void title_gpu_render_session_update(TitleGpuRenderSession *session,
@@ -1651,6 +1759,9 @@ bool title_gpu_render_session_submit_gpu_cached_frame(
         session->title.id != title.id;
     if (model_changed) {
         session->title = clone_title_snapshot(title);
+        if (!session->camera_override_id.empty())
+            session->title.render_camera_override_id =
+                session->camera_override_id;
         session->has_title = true;
         session->model_revision = model_revision;
     }
@@ -1667,7 +1778,7 @@ bool title_gpu_render_session_submit_gpu_cached_frame(
     session->base_frame_pending = false;
     session->first_layer = 0;
     session->last_layer = 0;
-    session->frame_dirty = true;
+    session->frame_dirty = true; ++session->static_epoch;
     return true;
 }
 
@@ -1711,7 +1822,7 @@ bool title_gpu_render_session_submit_gpu_cached_prefix(
     session->base_gpu_cache_key = cache_key;
     session->pending_base_frame = QImage();
     session->base_frame_pending = false;
-    session->frame_dirty = true;
+    session->frame_dirty = true; ++session->static_epoch;
     return true;
 }
 
@@ -1746,6 +1857,9 @@ bool title_gpu_render_session_submit_final_frame(TitleGpuRenderSession *session,
         session->model_revision != model_revision || session->title.id != title.id;
     if (model_changed) {
         session->title = clone_title_snapshot(title);
+        if (!session->camera_override_id.empty())
+            session->title.render_camera_override_id =
+                session->camera_override_id;
         session->has_title = true;
         session->model_revision = model_revision;
     }
@@ -1780,7 +1894,7 @@ bool title_gpu_render_session_submit_final_frame(TitleGpuRenderSession *session,
     }
     session->first_layer = 0;
     session->last_layer = 0;
-    session->frame_dirty = true;
+    session->frame_dirty = true; ++session->static_epoch;
     return true;
 }
 

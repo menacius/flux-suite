@@ -8,6 +8,7 @@
 #include "title-preferences.h"
 
 #include <algorithm>
+#include <obs-frontend-api.h>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -336,6 +337,13 @@ void show_plugin_preferences(QWidget *parent)
         "Finish their outros, then run the selected transition. Includes shared nested titles. "
         "Manual T-bar transitions remain manual."));
     transitionLayout->addWidget(uncueBeforeTransition);
+    /* Studio Mode only: outside it the option is greyed out but keeps its
+     * stored value, so it comes back as it was when Studio Mode returns. */
+    if (!obs_frontend_preview_program_mode_active()) {
+        uncueBeforeTransition->setEnabled(false);
+        uncueBeforeTransition->setToolTip(uncueBeforeTransition->toolTip() +
+            QStringLiteral(" Available only in Studio Mode (your choice is kept)."));
+    }
     root->addWidget(transitionGroup);
 
     auto *editorGroup=new QGroupBox(fxm_tr("OBSTitles.DockName"),&dialog);

@@ -611,7 +611,7 @@
     three_d_scene_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     three_d_scene_scroll->setWidget(title_props_->scene_controls_widget());
     three_d_scene_dock_ = create_editor_dock(QString::fromUtf8(kThreeDSceneDockObjectName),
-                                             QStringLiteral("3D Camera, Lights & Environment"),
+                                             fxm_tr("OBSTitles.DCameraLightsEnvironment"),
                                              three_d_scene_scroll);
     layer_props_dock_ = create_editor_dock(QString::fromUtf8(kLayerPropertiesDockObjectName),
                                            fxm_tr("OBSTitles.LayerProperties"),
@@ -915,6 +915,11 @@
                 if (canvas_ && frame == current_frame) canvas_->refresh_preview();
                 if (timeline_) timeline_->update();
                 try_start_playback_after_prerender();
+            });
+    connect(&CacheManager::instance(), &CacheManager::cacheEnabledChanged, this,
+            [this](bool) {
+                /* Adjustment and blend layers composite differently now. */
+                if (canvas_) canvas_->refresh_preview();
             });
     connect(&CacheManager::instance(), &CacheManager::cacheStatesChanged, this,
             [this](const QString &title_id, int, int) {
@@ -1372,6 +1377,31 @@
                 }
             });
 
+    connect(layers_, &LayerStack::camera_activate_requested,
+            this, [this](const std::string &owner_id) {
+                if (!title_) return;
+                const TitleCamera *picked =
+                    timeline_camera_from_owner(*title_, owner_id);
+                if (!picked) return;
+                const std::string camera_id = picked->id;
+                /* Same rule as a freshly added camera: an authored switch
+                 * track receives a key at the playhead, otherwise the base
+                 * value changes. */
+                if (title_->active_camera.is_animated())
+                    title_->active_camera.set(playhead_, camera_id);
+                else
+                    title_->active_camera.static_value = camera_id;
+                title_->active_camera_id = camera_id;
+                if (layers_) layers_->refresh();
+                if (timeline_) {
+                    timeline_->set_title(title_);
+                    timeline_->update();
+                }
+                if (title_props_) title_props_->set_title(title_);
+                force_next_title_visual_update();
+                on_title_modified();
+            });
+
     connect(layers_, &LayerStack::camera_expand_changed,
             this, [this](const std::string &owner_id, bool expanded) {
                 if (!title_) return;
@@ -1597,7 +1627,8 @@
                 if (!title_) return;
                 auto layer = title_->find_layer(lid);
                 if (!layer || layer->locked || layer_type_is_audio(layer->type) ||
-                    layer->type == LayerType::Adjustment || layer->dimension_mode == mode)
+                    layer->type == LayerType::Adjustment ||
+                    layer_type_is_object3d(layer->type) || layer->dimension_mode == mode)
                     return;
                 set_layer_dimension_mode_preserving_position_track(*layer, mode);
                 if (props_ && sel_layer_id_ == lid)

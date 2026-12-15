@@ -340,17 +340,6 @@ static void add_shadow_blur_items(QComboBox *combo)
     combo->addItem(fxm_tr("OBSTitles.AlphaMaskBlur"), (int)ShadowBlurType::AlphaMask);
 }
 
-static void add_blend_mode_items(QComboBox *combo)
-{
-    if (!combo) return;
-    combo->addItem(fxm_tr("OBSTitles.Normal"), (int)EffectBlendMode::Normal);
-    combo->addItem(fxm_tr("OBSTitles.BlendModeMultiply"), (int)EffectBlendMode::Multiply);
-    combo->addItem(fxm_tr("OBSTitles.BlendModeAdditive"), (int)EffectBlendMode::Additive);
-    combo->addItem(fxm_tr("OBSTitles.BlendModeScreen"), (int)EffectBlendMode::Screen);
-    combo->addItem(fxm_tr("OBSTitles.BlendModeOverlay"), (int)EffectBlendMode::Overlay);
-    combo->addItem(fxm_tr("OBSTitles.BlendModeColor"), (int)EffectBlendMode::Color);
-}
-
 static const LayerEffect *find_layer_effect(const Layer &layer, LayerEffectType type)
 {
     for (const auto &effect : layer.effects) {

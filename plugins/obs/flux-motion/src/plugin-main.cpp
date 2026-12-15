@@ -173,7 +173,7 @@ static void add_docks_menu_entry(QMainWindow *main)
     if (!g_scene_mask_dock || g_scene_mask_dock_menu_action)
         return;
     g_scene_mask_dock_menu_action = docks_menu->addAction(
-        fxm_brand_icon(), QStringLiteral("Flux Motion — Scene Masks"));
+        fxm_brand_icon(), fxm_tr("OBSTitles.FluxMotionSceneMasks"));
     g_scene_mask_dock_menu_action->setObjectName(
         "flux-motion-scene-masks-docks-menu-action");
     g_scene_mask_dock_menu_action->setCheckable(true);
@@ -409,10 +409,16 @@ static void on_frontend_event(obs_frontend_event event, void * /*priv*/)
     if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
         transition_cue_gate_set_enabled(fxm::obs_plugin::uncue_before_scene_transition());
         transition_cue_gate_set_duration(obs_frontend_get_transition_duration());
+        /* Uncue-before-transition only works with Studio Mode: outside it the
+         * gate stays out of the way (and OBS has no T-Bar to query). Manual
+         * T-Bar moves bypass it as well. */
         transition_cue_gate_start([] {
-            return QCoreApplication::instance() &&
-                QThread::currentThread() == QCoreApplication::instance()->thread() &&
-                obs_frontend_get_tbar_position() != 0;
+            if (!QCoreApplication::instance() ||
+                QThread::currentThread() != QCoreApplication::instance()->thread())
+                return true;
+            if (!obs_frontend_preview_program_mode_active())
+                return true;
+            return obs_frontend_get_tbar_position() != 0;
         });
         FXM_LOG_INFO("Plugin", QStringLiteral("Frontend finished loading"));
         refresh_transition_cue_gate_sources();
@@ -433,10 +439,16 @@ static void on_frontend_event(obs_frontend_event event, void * /*priv*/)
             g_dock = nullptr;
         });
         g_dock->setObjectName("FluxMotionDock");
-        g_dock->setWindowTitle(fxm_tr("OBSTitles.DockName") + QStringLiteral(" — ") + QStringLiteral(FXM_TITLEBAR_DISPLAY));
+        // The release year leads the version label; the full version is
+        // shown inside the dock, below this header.
+        g_dock->setWindowTitle(fxm_tr("OBSTitles.DockName") + QLatin1Char(' ') +
+            QStringLiteral(FXM_VERSION_LABEL).section(QLatin1Char(' '), 0, 0));
+
+        g_dock->setWindowIcon(fxm_brand_glyph_icon());
 
         obs_frontend_add_custom_qdock("flux-motion-dock", g_dock);
         g_scene_mask_dock = new SceneMaskDock(main);
+        g_scene_mask_dock->setWindowIcon(fxm_brand_glyph_icon());
         QObject::connect(g_scene_mask_dock, &QObject::destroyed, []() {
             g_scene_mask_dock = nullptr;
         });

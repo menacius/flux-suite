@@ -9,6 +9,8 @@ static QColor layer_type_color(LayerType type)
         return TitlePreferences::timeline_color(TitlePreferences::TimelineColorRole::TickerLayer);
     case LayerType::Chart:
         return QColor(QStringLiteral("#38BDF8"));
+    case LayerType::Object3D:
+        return QColor(QStringLiteral("#A78BFA"));
     case LayerType::SolidRect:
     case LayerType::Shape:
         return TitlePreferences::timeline_color(TitlePreferences::TimelineColorRole::ObjectLayer);
@@ -54,6 +56,7 @@ static const char *layer_type_icon_name(LayerType type)
     case LayerType::Clock: return "layer-type-clock.svg";
     case LayerType::Ticker: return "layer-type-ticker.svg";
     case LayerType::Chart: return "layer-type-chart.svg";
+    case LayerType::Object3D: return "layer-type-object3d.svg";
     case LayerType::SolidRect:
     case LayerType::Shape: return "layer-type-shape.svg";
     case LayerType::Image: return "layer-type-image.svg";

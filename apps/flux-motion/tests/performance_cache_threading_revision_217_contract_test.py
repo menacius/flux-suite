@@ -69,7 +69,7 @@ assert 'displayStatesForRange' in cache_h
 assert 'displayStaticFramesForRange' in cache_h
 assert 'state_tracker_.statesForRange(' in cache_policy
 assert 'const QString content_hash = contentHash(*title);' in cache_policy
-assert 'QHash<int, QString> visual_hashes;' in cache_policy
+assert 'QHash<int, QString> &visual_hashes = static_strip_hashes_;' in cache_policy
 assert 'displayStatesForRange(' in timeline
 assert 'displayStaticFramesForRange(' in timeline
 

@@ -346,6 +346,8 @@ bool layer_has_timeline_animation(const Layer &layer)
            layer.material_specular.is_animated() ||
            layer.material_metallic.is_animated() ||
            layer.material_roughness.is_animated() ||
+           layer.material_alpha.is_animated() ||
+           layer.material_ior.is_animated() ||
            layer.material_emissive_color_a.is_animated() ||
            layer.material_emissive_color_r.is_animated() ||
            layer.material_emissive_color_g.is_animated() ||

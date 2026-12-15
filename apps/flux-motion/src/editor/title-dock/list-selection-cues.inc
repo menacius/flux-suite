@@ -1358,6 +1358,19 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
 
     auto exposed_now = exposed_text_layers(title);
     normalize_live_text_rows(title, exposed_now);
+    /* Cueing a row again after its title changed on Program reloads it: it is
+     * never an uncue. Titles with an outro play it and the intro again, and
+     * with Background Persistence only the text goes out and comes back in;
+     * other playback modes restart. */
+    const bool reload_program_changes =
+        live_cue_row_needs_reload(*title, exposed_now.empty() ? 0 : row);
+    const bool reload_with_outro = reload_program_changes &&
+        (title->playback_mode == 1 || title->playback_mode == 2);
+    if (reload_program_changes) {
+        allow_uncue = false;
+        if (!reload_with_outro)
+            force_restart = true;
+    }
 
     ExternalDataLog::write_lazy(
         ExternalDataLogLevel::Info, "CueControl", [&]() {
@@ -1422,6 +1435,26 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
                 leavePreview();
             return enterPreview(title, row);
         }
+    }
+
+    if (exposed_now.empty() && reload_with_outro) {
+        updating_exposed_text_ = true;
+        cache_waiting_cue_row_ = -1;
+        cache_waiting_title_id_.clear();
+        apply_persistence_settings_to_title(title);
+        title->current_cue_row = 0;
+        title->pending_cue_row = 0;
+        title->cue_uncue_requested = false;
+        title->cue_persistence_transition = title->cue_background_persistence;
+        title->cue_persistent_text_columns.clear();
+        ++title->cue_revision;
+        TitleDataStore::instance().touch_runtime_change();
+        seen_store_revision_ = TitleDataStore::instance().revision();
+        updating_exposed_text_ = false;
+        if (selected_title)
+            update_live_text_runtime_status_fast(title, 0);
+        schedule_title_list_cache_icon_update(title_id);
+        return true;
     }
 
     if (exposed_now.empty()) {
@@ -1546,6 +1579,13 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
         title->cue_persistence_transition = false;
         title->cue_persistent_text_columns.clear();
         cue_decision = "uncue-outro";
+    } else if (reload_with_outro && title->current_cue_row == row) {
+        /* The row hands over to itself. Nothing is held as unchanged text:
+         * every column goes out and comes back in with the changes. */
+        title->pending_cue_row = row;
+        title->cue_persistence_transition = title->cue_background_persistence;
+        cue_decision = title->cue_background_persistence
+            ? "reload-persistence" : "reload-outro";
     } else if (can_persist_transition) {
         for (int col = 0; col < (int)exposed_now.size(); ++col) {
             auto &target = exposed_now[col];

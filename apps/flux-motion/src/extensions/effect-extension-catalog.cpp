@@ -2,6 +2,7 @@
 #include "build-info.h"
 #include "fxm-plugin-api.h"
 #include "effects/effect-runtime.h"
+#include "effects/blend-modes.h"
 #include "asset-path-provider.h"
 #include "host-context-provider.h"
 #include "logger.h"
@@ -181,17 +182,16 @@ void appendBuiltIns(std::vector<FxmEffectExtensionDefinition> &effects)
                 {QStringLiteral("type"), QStringLiteral("float")}, {QStringLiteral("label"), QStringLiteral("Opacity")},
                 {QStringLiteral("min"), 0.0}, {QStringLiteral("max"), 1.0}, {QStringLiteral("step"), 0.01},
                 {QStringLiteral("default"), 1.0}, {QStringLiteral("animatable"), true}});
+            /* The panel builds the grouped menu; these are the valid values. */
+            QJsonArray modes;
+            for (const BlendModeInfo &info : kBlendModes)
+                if (info.group != BlendModeGroup::Alpha)
+                    modes.append(QJsonObject{
+                        {QStringLiteral("label"), QString::fromLatin1(info.label_key)},
+                        {QStringLiteral("value"), static_cast<int>(info.mode)}});
             def.parameterSchema.insert(QStringLiteral("blendMode"), QJsonObject{
                 {QStringLiteral("type"), QStringLiteral("enum")}, {QStringLiteral("label"), QStringLiteral("Blending Mode")},
-                {QStringLiteral("default"), 0},
-                {QStringLiteral("options"), QJsonArray{
-                    QJsonObject{{QStringLiteral("label"), QStringLiteral("Normal")}, {QStringLiteral("value"), 0}},
-                    QJsonObject{{QStringLiteral("label"), QStringLiteral("Multiply")}, {QStringLiteral("value"), 1}},
-                    QJsonObject{{QStringLiteral("label"), QStringLiteral("Add")}, {QStringLiteral("value"), 2}},
-                    QJsonObject{{QStringLiteral("label"), QStringLiteral("Screen")}, {QStringLiteral("value"), 3}},
-                    QJsonObject{{QStringLiteral("label"), QStringLiteral("Overlay")}, {QStringLiteral("value"), 4}},
-                    QJsonObject{{QStringLiteral("label"), QStringLiteral("Color")}, {QStringLiteral("value"), 5}}
-                }}});
+                {QStringLiteral("default"), 0}, {QStringLiteral("options"), modes}});
             def.canvasHandles = QJsonArray{
                 QJsonObject{{QStringLiteral("path"), QStringLiteral("point1")}, {QStringLiteral("label"), QStringLiteral("1")}, {QStringLiteral("color"), QStringLiteral("#ff4a22")}},
                 QJsonObject{{QStringLiteral("path"), QStringLiteral("point2")}, {QStringLiteral("label"), QStringLiteral("2")}, {QStringLiteral("color"), QStringLiteral("#ffd11a")}},

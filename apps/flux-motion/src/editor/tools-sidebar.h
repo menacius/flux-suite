@@ -115,6 +115,10 @@ public:
     void activate_table_tool();
     void activate_chart_tool();
     ChartType selected_chart_type() const { return selected_chart_type_; }
+    /* 3D Objects are drawn on the canvas: a base, then pulled to a height. */
+    void activate_object3d_tool();
+    void set_selected_object3d_primitive(Object3DPrimitive primitive);
+    Object3DPrimitive selected_object3d_primitive() const { return selected_object3d_primitive_; }
     int table_rows() const { return table_rows_; }
     int table_columns() const { return table_columns_; }
 
@@ -130,6 +134,10 @@ signals:
     void gradient_tool_requested();
     void table_tool_requested();
     void chart_tool_requested();
+    void object3d_tool_requested(Object3DPrimitive primitive);
+    /* Custom model: the editor asks for an OBJ or .blend file (and a scene
+     * object), then starts the tool. */
+    void object3d_model_requested();
     void add_layer_requested(LayerType type);
     void insert_light_requested();
     void insert_camera_requested();
@@ -142,6 +150,7 @@ private:
     void rebuild_text_menu();
     void rebuild_table_menu();
     void rebuild_chart_menu();
+    void rebuild_object3d_menu();
     void set_selected_table_size(int rows, int columns);
     void set_selected_chart_type(ChartType type);
     void set_selected_canvas_layer_type(LayerType type);
@@ -164,6 +173,9 @@ private:
     QMenu *canvas_layer_menu_ = nullptr;
     QToolButton *table_button_ = nullptr;
     QToolButton *chart_button_ = nullptr;
+    QToolButton *object3d_button_ = nullptr;
+    QMenu *object3d_menu_ = nullptr;
+    Object3DPrimitive selected_object3d_primitive_ = Object3DPrimitive::Cube;
     QToolButton *canvas_layer_button_ = nullptr;
     int table_rows_ = 3;
     int table_columns_ = 3;

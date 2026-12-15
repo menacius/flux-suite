@@ -1389,6 +1389,8 @@ static std::vector<TimelinePropertyRef> timeline_properties(Layer &layer)
         props.push_back({&layer.material_specular, nullptr});
         props.push_back({&layer.material_metallic, nullptr});
         props.push_back({&layer.material_roughness, nullptr});
+        props.push_back({&layer.material_alpha, nullptr});
+        props.push_back({&layer.material_ior, nullptr});
         props.push_back(scalar_group_timeline_property(
             "material_emissive_color", {&layer.material_emissive_color_a,
                                          &layer.material_emissive_color_r,
@@ -2143,6 +2145,8 @@ static QString property_label(const std::string &name)
     if (name == "material_specular") return fxm_tr("OBSTitles.MaterialSpecular");
     if (name == "material_metallic") return fxm_tr("OBSTitles.MaterialMetallic");
     if (name == "material_roughness") return fxm_tr("OBSTitles.MaterialRoughness");
+    if (name == "material_alpha") return fxm_tr("OBSTitles.MaterialAlpha");
+    if (name == "material_ior") return fxm_tr("OBSTitles.MaterialIor");
     if (name == "material_emissive_color") return fxm_tr("OBSTitles.EmissiveColor");
     if (name == "material_emissive_intensity") return fxm_tr("OBSTitles.EmissionIntensity");
     if (name == "geometry_extrusion_depth") return fxm_tr("OBSTitles.ExtrusionDepth");

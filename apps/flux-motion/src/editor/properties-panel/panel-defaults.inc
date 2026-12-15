@@ -308,6 +308,11 @@ void PropertiesPanel::reset_panel_defaults(const QString &panel_key)
                            defaults.material_metallic.evaluate(0.0));
         set_animated_value(layer_->material_roughness, t,
                            defaults.material_roughness.evaluate(0.0));
+        set_animated_value(layer_->material_alpha, t,
+                           defaults.material_alpha.evaluate(0.0));
+        set_animated_value(layer_->material_ior, t,
+                           defaults.material_ior.evaluate(0.0));
+        layer_->material_alpha_shadows = defaults.material_alpha_shadows;
         layer_->material_shade_type = defaults.material_shade_type;
         set_animated_value(layer_->material_emissive_color_a, t,
                            defaults.material_emissive_color_a.evaluate(0.0));

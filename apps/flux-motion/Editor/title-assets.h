@@ -274,6 +274,13 @@ static inline QIcon fxm_brand_icon()
     return icon;
 }
 
+/* The brand mark's "F" alone (no tile), white by default: for places in
+ * OBS that sit on dark chrome, such as source properties and Flux docks. */
+static inline QIcon fxm_brand_glyph_icon(const QColor &color = QColor(Qt::white))
+{
+    return fxm_icon("flux-motion-glyph.svg", color);
+}
+
 static inline void fxm_apply_brand_icon(QWidget *window)
 {
     if (window)

@@ -45,7 +45,7 @@ constexpr int kCacheTileSize = fxm::cache_tile_payload::kTileSize;
  * visual cache identity and prevents stale prerenders from surviving renderer
  * fixes. */
 constexpr const char *kGpuRendererCacheAbi =
-    "gpu-renderer-v31-lens-flare-dx11-keyword-fix-v32-asset-layers-v33-effects-cleanup-4-color-gradient-v34-linux-alpha8-text-temporal-frame-alias-v35-layer-space-effects-stack-v36-text-transition-ink-gutter-shared-blur-v37-live-cue-transition-persistence-v38-camera-timeline-animation-static-compatible-v39-parent-bind-matrix-3d-pipeline-completion-v41-procedural-noise-schema3-detail-core-v43-obs-effect-entrypoint-fix-v44-source-aware-effects-v48-3d-lighting-materials-v49-legacy-slice-retired-transactional-presentation-v50-negative-rotation-target-reset-v51-single-3d-exact-publication-v52-light-control-no-artwork-v53-axis-space-double-sided-v54-per-light-source-size-shadows-scene-depth-v55-complete-3d-point-shadows-v56-matrix-exact-rgb24-point-shadows-v57-float32-receiver-plane-point-shadows-v58-shared-point-cube-projection-v59-distance-stable-point-shadows-v60-pcss-contact-hardening-v61-shadow-runtime-recovery-v62-stable-multiscale-poisson-shadows-v63-restored-3d-shadow-visibility-v64-signed-point-shadow-clip-depth-v65-realtime-receiver-matched-point-pcf-v66-compile-safe-receiver-matched-point-pcf-v67-async-shader-compile-progress-v68-conservative-text-shadow-alpha-min-source-size-v69-explicit-planar-basis-text-footprint-v70-close-point-text-shadow-projection-grid-v71-native-chart-layer-v72-light-timing-asset-clock-point-shadow-budget-v73-filtered-shadow-penumbra-v74-shape-extrusion-v75-text-extrusion-v76-solid-shadows-v77-per-range-all-caps-v78-text-gradient-parity-v79-cairo-conical-v80-3d-supersample-antialiasing-v81-motion-blur-depth-styles-v84-3d-lambert-material-maps-chisel-ao-v85-vector-motion-blur";
+    "gpu-renderer-v31-lens-flare-dx11-keyword-fix-v32-asset-layers-v33-effects-cleanup-4-color-gradient-v34-linux-alpha8-text-temporal-frame-alias-v35-layer-space-effects-stack-v36-text-transition-ink-gutter-shared-blur-v37-live-cue-transition-persistence-v38-camera-timeline-animation-static-compatible-v39-parent-bind-matrix-3d-pipeline-completion-v41-procedural-noise-schema3-detail-core-v43-obs-effect-entrypoint-fix-v44-source-aware-effects-v48-3d-lighting-materials-v49-legacy-slice-retired-transactional-presentation-v50-negative-rotation-target-reset-v51-single-3d-exact-publication-v52-light-control-no-artwork-v53-axis-space-double-sided-v54-per-light-source-size-shadows-scene-depth-v55-complete-3d-point-shadows-v56-matrix-exact-rgb24-point-shadows-v57-float32-receiver-plane-point-shadows-v58-shared-point-cube-projection-v59-distance-stable-point-shadows-v60-pcss-contact-hardening-v61-shadow-runtime-recovery-v62-stable-multiscale-poisson-shadows-v63-restored-3d-shadow-visibility-v64-signed-point-shadow-clip-depth-v65-realtime-receiver-matched-point-pcf-v66-compile-safe-receiver-matched-point-pcf-v67-async-shader-compile-progress-v68-conservative-text-shadow-alpha-min-source-size-v69-explicit-planar-basis-text-footprint-v70-close-point-text-shadow-projection-grid-v71-native-chart-layer-v72-light-timing-asset-clock-point-shadow-budget-v73-filtered-shadow-penumbra-v74-shape-extrusion-v75-text-extrusion-v76-solid-shadows-v77-per-range-all-caps-v78-text-gradient-parity-v79-cairo-conical-v80-3d-supersample-antialiasing-v81-motion-blur-depth-styles-v84-3d-lambert-material-maps-chisel-ao-v85-vector-motion-blur-v86-no-partial-shader-frames-v87-blend-modes-v88-layer-time-frame-dedup-v89-flux-flare-v90-natural-flare-scene-lights";
 
 static bool gpu_ram_frame_contains(const CacheFrameKey &key)
 {
@@ -60,12 +60,16 @@ static bool cache_ram_frame_contains(const RamFrameCache &cache,
     return cache.contains(key);
 }
 
-static uint64_t gpu_cache_model_revision(const CacheFrameKey &key)
+/* The render session re-reads its title when this changes, so it follows the
+ * title revision rather than the per-frame cache key. */
+static uint64_t gpu_cache_model_revision(const RenderQueueManager::Job &job)
 {
+    const CacheFrameKey &key = job.key;
+    const QString &source = job.revision.isEmpty() ? key.content_hash : job.revision;
     bool ok = false;
-    uint64_t revision = key.content_hash.left(16).toULongLong(&ok, 16);
+    uint64_t revision = source.left(16).toULongLong(&ok, 16);
     if (!ok || revision == 0)
-        revision = static_cast<uint64_t>(qHash(key.content_hash));
+        revision = static_cast<uint64_t>(qHash(source));
     revision ^= static_cast<uint64_t>(static_cast<uint32_t>(key.width)) << 32;
     revision ^= static_cast<uint64_t>(static_cast<uint32_t>(key.height));
     return revision == 0 ? 1 : revision;

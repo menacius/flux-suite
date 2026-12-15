@@ -30,7 +30,7 @@ for token in [
     "LayerEffectType::InnerShadow", "LayerEffectType::Glow",
     "LayerEffectType::InnerGlow", "LayerEffectType::ColorOverlay",
     "LayerEffectType::Outline", "LayerEffectType::Emboss", "layer->effects=source.effects",
-    'mode == "sftl"', 'mode == "hrdl"', 'mode == "lmns"',
+    '{"sftl", EffectBlendMode::SoftLight}', '{"hrdl", EffectBlendMode::HardLight}', '"lmns"',
 ]:
     assert token in importer, token
 

@@ -1,11 +1,16 @@
 #include "title-editor-internal.h"
+#include "../ui/fxm-angle-dial.h"
 #include "title-localization.h"
+#include "blend-mode-ui.h"
 #include "fxm-dock-bar.h"
 #include "fxm-modern-controls.h"
 #include "effect-preset-catalog.h"
 #include "effect-animation-utils.h"
 #include "effect-runtime.h"
 #include "effect-param-controls.h"
+#include "flux-flare-dialog.h"
+#include "title-frame-renderer.h"
+#include "title-source.h"
 #include "fxm-color-popup.h"
 #include "fxm-corner-glyphs.h"
 #include "fxm-gradient-popup.h"
@@ -1383,7 +1388,11 @@ QJsonArray EffectsPanel::extension_canvas_handles() const
         }
     }
 
-    if (effect->type == LayerEffectType::LensFlare ||
+    /* A flare placed by the camera or the lights has no point on the layer
+     * to drag. */
+    const bool flare_on_layer = effect->type != LayerEffectType::LensFlare ||
+        fxm::flare::effect_source(*effect).mode == fxm::flare::SourceMode::Manual;
+    if ((effect->type == LayerEffectType::LensFlare && flare_on_layer) ||
         effect->type == LayerEffectType::Vignette) {
         append_handle(QStringLiteral("__native.center"), fxm_tr("OBSTitles.Center"),
             panel_eval_effect_property(effect->center_x_prop, effect->effect_center_x, local_time),
@@ -1464,6 +1473,94 @@ void EffectsPanel::set_extension_canvas_handle_position(const QString &path,
     emit property_changed(final_change);
     publish_canvas_handles();
     update_bound_controls();
+}
+
+void EffectsPanel::open_flare_designer(int effect_index)
+{
+    if (!title_ || !layer_ || layer_->locked || effect_index < 0 ||
+        effect_index >= static_cast<int>(layer_->effects.size()))
+        return;
+    set_active_effect_index(effect_index);
+    const std::shared_ptr<Layer> layer = layer_;
+    const LayerEffect &effect = layer->effects[static_cast<size_t>(effect_index)];
+    const double time = current_local_time();
+
+    fxm::flare::Globals globals;
+    globals.brightness = panel_eval_effect_property(effect.amount_prop, effect.effect_amount, time);
+    globals.scale = panel_eval_effect_property(effect.scale_prop, effect.effect_scale, time);
+    globals.rotation = fxm::flare::effect_rotation(
+        effect, panel_eval_effect_property(effect.angle_prop, effect.effect_angle, time));
+    globals.x = panel_eval_effect_property(effect.center_x_prop, effect.effect_center_x, time);
+    globals.y = panel_eval_effect_property(effect.center_y_prop, effect.effect_center_y, time);
+    globals.tint = 0xFF000000u |
+        fxm::flare::effect_tint(effect, panel_eval_effect_color(effect, time)).rgb();
+
+    /* The preview draws over the title as it is without this flare. */
+    fxm::flare::PreviewContext context;
+    context.canvas = QSize(std::max(1, title_->width), std::max(1, title_->height));
+    context.opacity = panel_eval_effect_property(effect.opacity_prop, effect.effect_opacity, time);
+    context.blend_mode = static_cast<int>(effect.blend_mode);
+    context.time = time;
+    context.lens = fxm::flare::effect_lens(effect);
+    title_layer_effect_space(*title_, layer->id, playhead_, &context.origin,
+                             &context.axis_x, &context.axis_y);
+    {
+        /* Two renders: up to this layer without the flare, and what lies above. */
+        Title below = *title_;
+        Title above = *title_;
+        above.bg_color = 0;
+        bool past = false;
+        for (size_t i = 0; i < below.layers.size(); ++i) {
+            if (!below.layers[i])
+                continue;
+            const bool own = below.layers[i]->id == layer->id;
+            auto lower = std::make_shared<Layer>(*below.layers[i]);
+            auto upper = std::make_shared<Layer>(*above.layers[i]);
+            if (own && effect_index < static_cast<int>(lower->effects.size()))
+                lower->effects.erase(lower->effects.begin() + effect_index);
+            if (past)
+                lower->visible = false;
+            else
+                upper->visible = false;
+            past = past || own;
+            below.layers[i] = lower;
+            above.layers[i] = upper;
+        }
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        context.background = fxm::frame_export::TitleFrameRenderer(below).render(playhead_);
+        context.foreground = fxm::frame_export::TitleFrameRenderer(above).render(playhead_);
+        QApplication::restoreOverrideCursor();
+    }
+
+    const fxm::flare::Definition before = fxm::flare::effect_definition(effect);
+    fxm::flare::FlareDialog dialog(before, globals, context, window());
+    if (dialog.exec() != QDialog::Accepted || layer_ != layer ||
+        effect_index >= static_cast<int>(layer->effects.size()))
+        return;
+
+    LayerEffect &target = layer->effects[static_cast<size_t>(effect_index)];
+    const fxm::flare::Globals &after = dialog.globals();
+    fxm::flare::store_definition(target, dialog.definition());
+    const auto write = [&target, time](float LayerEffect::*field,
+                                       AnimatedProperty LayerEffect::*property,
+                                       double value, double previous) {
+        if (value == previous)
+            return;
+        target.*field = static_cast<float>(value);
+        set_animated_value(target.*property, time, value);
+    };
+    write(&LayerEffect::effect_amount, &LayerEffect::amount_prop, after.brightness, globals.brightness);
+    write(&LayerEffect::effect_scale, &LayerEffect::scale_prop, after.scale, globals.scale);
+    write(&LayerEffect::effect_angle, &LayerEffect::angle_prop, after.rotation, globals.rotation);
+    write(&LayerEffect::effect_center_x, &LayerEffect::center_x_prop, after.x, globals.x);
+    write(&LayerEffect::effect_center_y, &LayerEffect::center_y_prop, after.y, globals.y);
+    if (after.tint != globals.tint) {
+        target.effect_color = after.tint;
+        set_effect_color_channels_at(target, time, after.tint);
+    }
+    emit_effect_changed();
+    /* The button that opened the designer is rebuilt, so wait for it. */
+    QTimer::singleShot(0, this, [this]() { rebuild_stack(); });
 }
 
 void EffectsPanel::emit_effect_changed()
@@ -2282,6 +2379,12 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             }
         }
         form->addRow(label, field);
+        const bool angle_row = label_text == fxm_tr("OBSTitles.AngleLabel") ||
+                               label_text == fxm_tr("OBSTitles.ShutterAngleLabel");
+        for (QDoubleSpinBox *spin : spins)
+            if (angle_row || spin->property("fxmAngle").toBool() ||
+                spin->suffix().contains(QChar(0x00B0)))
+                fxm_attach_angle_dial(spin);
     };
 
     auto add_section = [box, form, current_form](const QString &text,
@@ -2349,11 +2452,14 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
             const QJsonObject meta = it.value().toObject();
             const QString type = meta.value(QStringLiteral("type")).toString();
             const QString label = meta.value(QStringLiteral("label")).toString(key);
-            if (type == QStringLiteral("float") || type == QStringLiteral("int")) {
+            if (type == QStringLiteral("float") || type == QStringLiteral("int") ||
+                type == QStringLiteral("angle")) {
                 auto *field = spin(meta.value(QStringLiteral("min")).toDouble(-100000.0),
                                    meta.value(QStringLiteral("max")).toDouble(100000.0),
                                    meta.value(QStringLiteral("step")).toDouble(type == QStringLiteral("int") ? 1.0 : 0.01));
                 field->setDecimals(type == QStringLiteral("int") ? 0 : 3);
+                if (type == QStringLiteral("angle"))
+                    field->setProperty("fxmAngle", true);
                 const QJsonValue numericFallback = state.value(key).isUndefined()
                     ? meta.value(QStringLiteral("default")) : state.value(key);
                 field->setValue(evaluate_extension_track(*effect, key, lt, numericFallback).toDouble(numericFallback.toDouble()));
@@ -2642,7 +2748,11 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
                 const QJsonValue fallback = state.value(key).isUndefined()
                     ? meta.value(QStringLiteral("default")) : state.value(key);
                 auto *field = combo();
-                for (const QJsonValue &option : meta.value(QStringLiteral("options")).toArray()) {
+                const bool blend_field = key == QStringLiteral("blendMode") &&
+                    effect->type == LayerEffectType::FourColorGradient;
+                if (blend_field)
+                    add_blend_mode_items(field);
+                for (const QJsonValue &option : blend_field ? QJsonArray() : meta.value(QStringLiteral("options")).toArray()) {
                     if (option.isObject()) {
                         const QJsonObject object = option.toObject();
                         field->addItem(object.value(QStringLiteral("label")).toString(),
@@ -2690,6 +2800,8 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
                     layout->addWidget(make_keyframe_controls(keyframeButton, row));
                     valueWidget = row;
                 }
+                if (blend_field)
+                    valueWidget->setProperty("fxmCompositingRow", true);
                 add_effect_row(label, valueWidget);
 
                 connect(field, QOverload<int>::of(&QComboBox::activated), this,
@@ -3717,15 +3829,12 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
         LayerEffect *effect = selected_effect();
         auto *color = color_button(panel_eval_effect_color(*effect, lt), [this, lt](uint32_t argb){ if (selected_effect()) { selected_effect()->effect_color = argb; selected_effect()->tint_color = argb; set_effect_color_channels_at(*selected_effect(), current_local_time(), argb); } });
         auto *opacity = spin(0.0, 1.0, 0.05); opacity->setDecimals(2); opacity->setValue(panel_eval_effect_property(effect->opacity_prop, effect->effect_opacity, lt));
-        auto *blend = combo(); add_blend_mode_items(blend); blend->setCurrentIndex(blend->findData((int)effect->blend_mode));
         bind_numeric(opacity, [](const LayerEffect &effect, double t) {
             return panel_eval_effect_property(effect.opacity_prop, effect.effect_opacity, t);
         });
         add_effect_row(fxm_tr("OBSTitles.ColorOverlayColorLabel"), wrap_color_keyframe(color, &LayerEffect::color_a, &LayerEffect::color_r, &LayerEffect::color_g, &LayerEffect::color_b));
         add_effect_row(fxm_tr("OBSTitles.OpacityLabel"), wrap_scalar_keyframe(opacity, &LayerEffect::opacity_prop));
-        add_effect_row(fxm_tr("OBSTitles.BlendingModeLabel"), blend);
         connect(opacity, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, lt](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_opacity = (float)v; selected_effect()->tint_amount = (float)v; set_animated_value(selected_effect()->opacity_prop, current_local_time(), v); emit_effect_changed(); }});
-        connect(blend, QOverload<int>::of(&QComboBox::activated), this, [this, blend](int){ if (!loading_values_ && selected_effect()) { selected_effect()->blend_mode = (EffectBlendMode)blend->currentData().toInt(); emit_effect_changed(); }});
     } else if (selected_effect()->type == LayerEffectType::Glow || selected_effect()->type == LayerEffectType::InnerGlow) {
         LayerEffect *effect = selected_effect();
         auto *color = color_button(panel_eval_effect_color(*effect, lt), [this, lt](uint32_t argb){ if (selected_effect()) { selected_effect()->effect_color = argb; set_effect_color_channels_at(*selected_effect(), current_local_time(), argb); } });
@@ -3943,83 +4052,212 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
         bind_value(dispersion, &LayerEffect::effect_softness, &LayerEffect::softness_prop);
     } else if (selected_effect()->type == LayerEffectType::LensFlare) {
         LayerEffect *effect = selected_effect();
-        auto *profile = combo();
-        profile->addItem(fxm_tr("OBSTitles.Classic35mm"), 0);
-        profile->addItem(fxm_tr("OBSTitles.AnamorphicBlue"), 1);
-        profile->addItem(fxm_tr("OBSTitles.CinematicWarm"), 2);
-        profile->addItem(fxm_tr("OBSTitles.ModernSciFi"), 3);
-        profile->addItem(fxm_tr("OBSTitles.SubtleNatural"), 4);
-        profile->setCurrentIndex(profile->findData(effect->effect_profile));
-        auto *primary = color_button(panel_eval_effect_color(*effect, lt), [this, lt](uint32_t argb) {
+        std::vector<fxm::flare::Definition> library = fxm::flare::builtin_presets();
+        for (fxm::flare::Definition &saved : fxm::flare::user_presets())
+            library.push_back(std::move(saved));
+        const fxm::flare::Definition current = fxm::flare::effect_definition(*effect);
+        const std::string current_json = fxm::flare::definition_to_json(current);
+        auto *preset = combo();
+        for (const fxm::flare::Definition &entry : library)
+            preset->addItem(entry.name, QString::fromStdString(fxm::flare::definition_to_json(entry)));
+        int match = preset->findData(QString::fromStdString(current_json));
+        if (match < 0) {
+            preset->addItem(fxm_tr("OBSTitles.Custom"), QString::fromStdString(current_json));
+            match = preset->count() - 1;
+        }
+        preset->setCurrentIndex(match);
+        auto *design = new QPushButton(fxm_icon("edit.svg"), fxm_tr("OBSTitles.FlareEdit"), box);
+        design->setProperty("fxmPreserveButtonMetrics", true);
+        design->setFixedHeight(26);
+        auto *tint = color_button(panel_eval_effect_color(*effect, lt), [this](uint32_t argb) {
             if (!selected_effect()) return;
             selected_effect()->effect_color = argb;
             set_effect_color_channels_at(*selected_effect(), current_local_time(), argb);
         });
-        auto *secondary = color_button(panel_eval_effect_secondary_color(*effect, lt), [this, lt](uint32_t argb) {
-            if (!selected_effect()) return;
-            selected_effect()->effect_secondary_color = argb;
-            set_effect_secondary_color_channels_at(*selected_effect(), current_local_time(), argb);
-        });
         auto *amount = spin(0.0, 10.0, 0.05); amount->setValue(panel_eval_effect_property(effect->amount_prop, effect->effect_amount, lt));
         auto *opacity = spin(0.0, 1.0, 0.05); opacity->setValue(panel_eval_effect_property(effect->opacity_prop, effect->effect_opacity, lt));
         auto *scale = spin(0.01, 20.0, 0.05); scale->setValue(panel_eval_effect_property(effect->scale_prop, effect->effect_scale, lt));
-        auto *radius = spin(0.001, 4.0, 0.01); radius->setValue(panel_eval_effect_property(effect->size_prop, effect->effect_size, lt));
-        auto *spread = spin(0.0, 4.0, 0.05); spread->setValue(panel_eval_effect_property(effect->spread_prop, effect->effect_spread, lt));
-        auto *falloff = spin(0.01, 16.0, 0.1); falloff->setValue(panel_eval_effect_property(effect->falloff_prop, effect->effect_falloff, lt));
         auto *angle = spin(-1000000000.0, 1000000000.0, 1.0); angle->setValue(panel_eval_effect_property(effect->angle_prop, effect->effect_angle, lt));
         auto *center_x = spin(-4.0, 4.0, 0.01); center_x->setValue(panel_eval_effect_property(effect->center_x_prop, effect->effect_center_x, lt));
         auto *center_y = spin(-4.0, 4.0, 0.01); center_y->setValue(panel_eval_effect_property(effect->center_y_prop, effect->effect_center_y, lt));
-        auto *ghosts = spin(2.0, 12.0, 1.0);
-        ghosts->setDecimals(0);
-        ghosts->setValue(panel_eval_effect_property(
-            effect->complexity_prop, effect->effect_complexity, lt));
-        bind_color(primary, [](const LayerEffect &e, double t) { return panel_eval_effect_color(e, t); });
-        bind_color(secondary, [](const LayerEffect &e, double t) { return panel_eval_effect_secondary_color(e, t); });
+        bind_color(tint, [](const LayerEffect &e, double t) { return panel_eval_effect_color(e, t); });
         bind_numeric(amount, [](const LayerEffect &e, double t){ return panel_eval_effect_property(e.amount_prop, e.effect_amount, t); });
         bind_numeric(opacity, [](const LayerEffect &e, double t){ return panel_eval_effect_property(e.opacity_prop, e.effect_opacity, t); });
         bind_numeric(scale, [](const LayerEffect &e, double t){ return panel_eval_effect_property(e.scale_prop, e.effect_scale, t); });
-        bind_numeric(radius, [](const LayerEffect &e, double t){ return panel_eval_effect_property(e.size_prop, e.effect_size, t); });
-        bind_numeric(spread, [](const LayerEffect &e, double t){ return panel_eval_effect_property(e.spread_prop, e.effect_spread, t); });
-        bind_numeric(falloff, [](const LayerEffect &e, double t){ return panel_eval_effect_property(e.falloff_prop, e.effect_falloff, t); });
         bind_numeric(angle, [](const LayerEffect &e, double t){ return panel_eval_effect_property(e.angle_prop, e.effect_angle, t); });
         bind_numeric(center_x, [](const LayerEffect &e, double t){ return panel_eval_effect_property(e.center_x_prop, e.effect_center_x, t); });
         bind_numeric(center_y, [](const LayerEffect &e, double t){ return panel_eval_effect_property(e.center_y_prop, e.effect_center_y, t); });
-        bind_numeric(ghosts, [](const LayerEffect &e, double t){ return panel_eval_effect_property(e.complexity_prop, e.effect_complexity, t); });
-        add_effect_row(fxm_tr("OBSTitles.EffectProfile"), profile);
-        add_effect_row(fxm_tr("OBSTitles.ColorLabel"), wrap_color_keyframe(primary, &LayerEffect::color_a, &LayerEffect::color_r, &LayerEffect::color_g, &LayerEffect::color_b));
-        add_effect_row(fxm_tr("OBSTitles.SecondaryColor"), wrap_color_keyframe(secondary, &LayerEffect::secondary_color_a, &LayerEffect::secondary_color_r, &LayerEffect::secondary_color_g, &LayerEffect::secondary_color_b));
-        add_effect_row(fxm_tr("OBSTitles.Amount"), wrap_scalar_keyframe(amount, &LayerEffect::amount_prop));
+        /* The look: the stack and how strongly it is drawn. */
+        add_section(fxm_tr("OBSTitles.FlareLook"));
+        add_effect_row(fxm_tr("OBSTitles.PresetPlaceholder"), preset);
+        add_effect_row(QString(), design);
+        add_effect_row(fxm_tr("OBSTitles.FlareTint"), wrap_color_keyframe(tint, &LayerEffect::color_a, &LayerEffect::color_r, &LayerEffect::color_g, &LayerEffect::color_b));
+        add_effect_row(fxm_tr("OBSTitles.FlareBrightness"), wrap_scalar_keyframe(amount, &LayerEffect::amount_prop));
         add_effect_row(fxm_tr("OBSTitles.OpacityLabel"), wrap_scalar_keyframe(opacity, &LayerEffect::opacity_prop));
         add_effect_row(fxm_tr("OBSTitles.Scale"), wrap_scalar_keyframe(scale, &LayerEffect::scale_prop));
-        add_effect_row(fxm_tr("OBSTitles.SizeRadiusLabel"), wrap_scalar_keyframe(radius, &LayerEffect::size_prop));
-        add_effect_row(fxm_tr("OBSTitles.SpreadLabel"), wrap_scalar_keyframe(spread, &LayerEffect::spread_prop));
-        add_effect_row(fxm_tr("OBSTitles.FalloffLabel"), wrap_scalar_keyframe(falloff, &LayerEffect::falloff_prop));
         add_effect_row(fxm_tr("OBSTitles.AngleLabel"), wrap_scalar_keyframe(angle, &LayerEffect::angle_prop));
-        add_effect_row(fxm_tr("OBSTitles.CenterX"), wrap_scalar_keyframe(center_x, &LayerEffect::center_x_prop));
-        add_effect_row(fxm_tr("OBSTitles.CenterY"), wrap_scalar_keyframe(center_y, &LayerEffect::center_y_prop));
-        add_effect_row(fxm_tr("OBSTitles.Ghosts"), wrap_scalar_keyframe(ghosts, &LayerEffect::complexity_prop));
-        connect(profile, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, profile](int){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_profile=profile->currentData().toInt(); emit_effect_changed(); }});
-        connect(ghosts, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
-                [this, lt](double v) {
-                    if (!loading_values_ && selected_effect()) {
-                        selected_effect()->effect_complexity = (float)v;
-                        selected_effect()->effect_samples = (int)std::round(v);
-                        set_animated_value(selected_effect()->complexity_prop, current_local_time(), v);
-                        emit_effect_changed();
+        /* The glass the flare is seen through. */
+        add_section(fxm_tr("OBSTitles.FlareLens"));
+        const fxm::flare::LensState lens = fxm::flare::effect_lens(*effect);
+        const auto lens_row = [&](const char *key, const char *tip, double value,
+                                  double fxm::flare::LensState::*member) {
+            auto *amount_spin = spin(0.0, 2.0, 0.05);
+            if (auto *param = dynamic_cast<fxm::effects::ui::ParamSpinBox *>(amount_spin))
+                param->setPercent();
+            amount_spin->setValue(value);
+            amount_spin->setToolTip(fxm_tr(tip));
+            add_effect_row(fxm_tr(key), amount_spin);
+            connect(amount_spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+                    [this, member](double v) {
+                if (loading_values_ || !selected_effect())
+                    return;
+                fxm::flare::LensState next = fxm::flare::effect_lens(*selected_effect());
+                next.*member = v;
+                fxm::flare::store_lens(*selected_effect(), next);
+                emit_effect_changed();
+            });
+        };
+        lens_row("OBSTitles.FlareLensDirt", "OBSTitles.FlareLensDirtTooltip", lens.dirt, &fxm::flare::LensState::dirt);
+        lens_row("OBSTitles.FlareLensDust", "OBSTitles.FlareLensDustTooltip", lens.dust, &fxm::flare::LensState::dust);
+        lens_row("OBSTitles.FlareLensDispersion", "OBSTitles.FlareLensDispersionTooltip", lens.dispersion, &fxm::flare::LensState::dispersion);
+        /* The frame gate: what the picture's edge does to a light crossing it. */
+        add_section(fxm_tr("OBSTitles.FlareEdgeSection"));
+        lens_row("OBSTitles.FlareEdgeFlash", "OBSTitles.FlareEdgeFlashTooltip", lens.edge_flash, &fxm::flare::LensState::edge_flash);
+        lens_row("OBSTitles.FlareEdgeStrike", "OBSTitles.FlareEdgeStrikeTooltip", lens.edge_strike, &fxm::flare::LensState::edge_strike);
+        /* Where the light is. */
+        add_section(fxm_tr("OBSTitles.FlareLightSection"));
+        /* Where the light comes from: the layer, a 3D point, or the scene's
+         * lights. Changing it rebuilds the panel with the matching rows. */
+        using fxm::flare::SourceMode;
+        const fxm::flare::SourceLink link = fxm::flare::effect_source(*effect);
+        auto *source_mode = combo();
+        source_mode->addItem(fxm_tr("OBSTitles.FlareSource2D"));
+        source_mode->addItem(fxm_tr("OBSTitles.FlareSource3D"));
+        source_mode->addItem(fxm_tr("OBSTitles.FlareSourceLights"));
+        source_mode->setCurrentIndex(static_cast<int>(link.mode));
+        add_effect_row(fxm_tr("OBSTitles.FlareSource"), source_mode);
+        const auto update_link = [this](std::function<void(fxm::flare::SourceLink &)> change, bool rebuild) {
+            if (loading_values_ || !selected_effect())
+                return;
+            fxm::flare::SourceLink next = fxm::flare::effect_source(*selected_effect());
+            change(next);
+            fxm::flare::store_source(*selected_effect(), next);
+            emit_effect_changed();
+            if (rebuild)
+                QTimer::singleShot(0, this, [this]() { rebuild_stack(); });
+        };
+        connect(source_mode, QOverload<int>::of(&QComboBox::activated), this, [this, update_link](int index) {
+            if (loading_values_ || !selected_effect())
+                return;
+            LayerEffect *target = selected_effect();
+            /* A new 3D flare starts on the canvas plane, where it is now. */
+            if (index == static_cast<int>(SourceMode::Point3D) && !target->distance_prop.is_animated()) {
+                target->effect_distance = 0.0f;
+                target->distance_prop.static_value = 0.0;
+            }
+            update_link([index](fxm::flare::SourceLink &l) { l.mode = static_cast<SourceMode>(index); }, true);
+        });
+        if (link.mode == SourceMode::SceneLights) {
+            auto *light_choice = combo();
+            light_choice->addItem(fxm_tr("OBSTitles.FlareAllLights"), QString());
+            int lights = 0;
+            if (title_)
+                for (const auto &candidate : title_->layers)
+                    if (candidate && candidate->type == LayerType::Light &&
+                        candidate->light.type != TitleLightType::Ambient) {
+                        light_choice->addItem(QString::fromStdString(candidate->name),
+                                              QString::fromStdString(candidate->id));
+                        ++lights;
                     }
-                });
+            const int chosen = light_choice->findData(QString::fromStdString(link.light_id));
+            light_choice->setCurrentIndex(std::max(0, chosen));
+            if (lights == 0)
+                light_choice->setToolTip(fxm_tr("OBSTitles.FlareNoLights"));
+            add_effect_row(fxm_tr("OBSTitles.FlareLight"), light_choice);
+            connect(light_choice, QOverload<int>::of(&QComboBox::activated), this,
+                    [light_choice, update_link](int index) {
+                const std::string id = light_choice->itemData(index).toString().toStdString();
+                update_link([id](fxm::flare::SourceLink &l) { l.light_id = id; }, false);
+            });
+            auto *light_color = new FxmSwitch(fxm_tr("OBSTitles.FlareLightColor"), box);
+            light_color->setChecked(link.light_color);
+            add_effect_row(QString(), light_color);
+            connect(light_color, &QCheckBox::toggled, this, [update_link](bool on) {
+                update_link([on](fxm::flare::SourceLink &l) { l.light_color = on; }, false);
+            });
+        }
+        if (link.mode != SourceMode::Manual) {
+            auto *depth_scale = new FxmSwitch(fxm_tr("OBSTitles.FlareDepthScale"), box);
+            depth_scale->setChecked(link.depth_scale);
+            add_effect_row(QString(), depth_scale);
+            connect(depth_scale, &QCheckBox::toggled, this, [update_link](bool on) {
+                update_link([on](fxm::flare::SourceLink &l) { l.depth_scale = on; }, false);
+            });
+        }
+        QDoubleSpinBox *center_z = nullptr;
+        if (link.mode == SourceMode::SceneLights) {
+            /* The lights place the flares; the position rows do not apply. */
+            center_x->hide();
+            center_y->hide();
+        } else {
+            add_effect_row(fxm_tr("OBSTitles.CenterX"), wrap_scalar_keyframe(center_x, &LayerEffect::center_x_prop));
+            add_effect_row(fxm_tr("OBSTitles.CenterY"), wrap_scalar_keyframe(center_y, &LayerEffect::center_y_prop));
+        }
+        if (link.mode == SourceMode::Point3D) {
+            center_z = spin(-100000.0, 100000.0, 1.0);
+            center_z->setDecimals(1);
+            center_z->setValue(panel_eval_effect_property(effect->distance_prop, effect->effect_distance, lt));
+            bind_numeric(center_z, [](const LayerEffect &e, double t){ return panel_eval_effect_property(e.distance_prop, e.effect_distance, t); });
+            add_effect_row(fxm_tr("OBSTitles.FlareCenterZ"), wrap_scalar_keyframe(center_z, &LayerEffect::distance_prop));
+        }
+        /* What may stand between the light and the lens. */
+        add_section(fxm_tr("OBSTitles.FlareOcclusionSection"));
+        auto *occlusion = new FxmSwitch(fxm_tr("OBSTitles.FlareOcclusion"), box);
+        occlusion->setChecked(link.occlusion);
+        occlusion->setToolTip(fxm_tr("OBSTitles.FlareOcclusionTooltip"));
+        add_effect_row(QString(), occlusion);
+        connect(occlusion, &QCheckBox::toggled, this, [update_link](bool on) {
+            update_link([on](fxm::flare::SourceLink &l) { l.occlusion = on; }, false);
+        });
+        auto *layer_order = new FxmSwitch(fxm_tr("OBSTitles.FlareLayerOrder"), box);
+        layer_order->setChecked(link.layer_order);
+        layer_order->setToolTip(fxm_tr("OBSTitles.FlareLayerOrderTooltip"));
+        add_effect_row(QString(), layer_order);
+        connect(layer_order, &QCheckBox::toggled, this, [update_link](bool on) {
+            update_link([on](fxm::flare::SourceLink &l) { l.layer_order = on; }, false);
+        });
+        auto *background_glow = new FxmSwitch(fxm_tr("OBSTitles.FlareBackgroundGlow"), box);
+        background_glow->setChecked(link.background_glow);
+        background_glow->setEnabled(link.occlusion);
+        background_glow->setToolTip(fxm_tr("OBSTitles.FlareBackgroundGlowTooltip"));
+        add_effect_row(QString(), background_glow);
+        connect(occlusion, &QCheckBox::toggled, background_glow, &QWidget::setEnabled);
+        connect(background_glow, &QCheckBox::toggled, this, [update_link](bool on) {
+            update_link([on](fxm::flare::SourceLink &l) { l.background_glow = on; }, false);
+        });
+        connect(preset, QOverload<int>::of(&QComboBox::activated), this, [this, preset](int index) {
+            fxm::flare::Definition chosen;
+            if (loading_values_ || !selected_effect() ||
+                !fxm::flare::definition_from_json(preset->itemData(index).toString().toStdString(), &chosen))
+                return;
+            fxm::flare::store_definition(*selected_effect(), chosen);
+            emit_effect_changed();
+            update_bound_controls();
+        });
+        connect(design, &QPushButton::clicked, this, [this, box]() {
+            open_flare_designer(effect_index_for_object(box));
+        });
         const auto bind_value = [this](QDoubleSpinBox *w, float LayerEffect::*field, AnimatedProperty LayerEffect::*prop) {
             connect(w, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, field, prop](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->*field=(float)v; set_animated_value(selected_effect()->*prop, current_local_time(), v); emit_effect_changed(); }});
         };
         bind_value(amount, &LayerEffect::effect_amount, &LayerEffect::amount_prop);
         bind_value(opacity, &LayerEffect::effect_opacity, &LayerEffect::opacity_prop);
         bind_value(scale, &LayerEffect::effect_scale, &LayerEffect::scale_prop);
-        bind_value(radius, &LayerEffect::effect_size, &LayerEffect::size_prop);
-        bind_value(spread, &LayerEffect::effect_spread, &LayerEffect::spread_prop);
-        bind_value(falloff, &LayerEffect::effect_falloff, &LayerEffect::falloff_prop);
         bind_value(angle, &LayerEffect::effect_angle, &LayerEffect::angle_prop);
         bind_value(center_x, &LayerEffect::effect_center_x, &LayerEffect::center_x_prop);
         bind_value(center_y, &LayerEffect::effect_center_y, &LayerEffect::center_y_prop);
+        if (center_z)
+            bind_value(center_z, &LayerEffect::effect_distance, &LayerEffect::distance_prop);
     } else if (selected_effect()->type == LayerEffectType::Vignette) {
         LayerEffect *effect = selected_effect();
         auto *color = color_button(panel_eval_effect_color(*effect, lt), [this, lt](uint32_t argb){ if (selected_effect()) { selected_effect()->effect_color=argb; set_effect_color_channels_at(*selected_effect(), current_local_time(), argb); }});
@@ -4831,6 +5069,20 @@ void EffectsPanel::build_effect_settings_panel(int effect_index)
         connect(blur, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, lt](double v){ if (!loading_values_ && selected_effect()) { selected_effect()->effect_size = (float)v; set_animated_value(selected_effect()->size_prop, current_local_time(), v); emit_effect_changed(); }});
     }
     if (LayerEffect *effect = selected_effect()) {
+        if (effect->type != LayerEffectType::FourColorGradient &&
+            effect_blend_support(effect->type) != EffectBlendSupport::None) {
+            auto *blend = combo();
+            add_blend_mode_items(blend);
+            blend->setCurrentIndex(blend->findData((int)effect->blend_mode));
+            blend->setProperty("fxmCompositingRow", true);
+            add_effect_row(fxm_tr("OBSTitles.BlendingModeLabel"), blend);
+            connect(blend, QOverload<int>::of(&QComboBox::activated), this, [this, blend](int) {
+                if (!loading_values_ && selected_effect()) {
+                    selected_effect()->blend_mode = (EffectBlendMode)blend->currentData().toInt();
+                    emit_effect_changed();
+                }
+            });
+        }
         const bool outside_capable = effect->type == LayerEffectType::DropShadow ||
                                      effect->type == LayerEffectType::LongShadow ||
                                      effect->type == LayerEffectType::Glow;

@@ -98,6 +98,7 @@ private:
     void move_effect(int effect_index, int delta);
     void sync_legacy_enabled_flags();
     void emit_effect_changed();
+    void open_flare_designer(int effect_index);
     bool choose_effect(LayerEffect *effect, int replace_index = -1);
     void copy_effect_to_clipboard(int effect_index) const;
     void copy_stack_to_clipboard() const;

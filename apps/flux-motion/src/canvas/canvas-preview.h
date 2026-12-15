@@ -194,6 +194,11 @@ public:
     void set_image_tool_active();
     /* A drawn box that becomes a table (LayerType::Group) or a chart. */
     void set_box_tool_active(LayerType type);
+    /* model_size: proportions of a Custom model, used for its third side. */
+    void set_object3d_tool_active(Object3DPrimitive primitive,
+                                  const QVector3D &model_size = QVector3D());
+    bool object3d_drawing_active() const;
+    void cancel_object3d_drawing();
     void set_color_picker_tool_active();
     void set_gradient_tool_active();
     void set_gradient_editor_active(bool active);
@@ -238,6 +243,10 @@ signals:
     /* `rect` is meaningful only when `has_size`; a plain click gives a point. */
     void box_layer_drawn(LayerType type, const QRectF &rect, const QPointF &canvas_pt,
                          bool has_size);
+    /* World-space centre and size (X, Y, Z) of a drawn 3D Object; `axis` is
+     * the axis it was pulled along. has_size is false for a plain click. */
+    void object3d_drawn(Object3DPrimitive primitive, const QVector3D &center,
+                        const QVector3D &size, int axis, bool has_size);
     void shape_drawing_changed(const QRectF &canvas_rect);
     void shape_drawing_finished(bool keep_layer);
     void pen_path_finished(const std::vector<BezierPathPoint> &canvas_points, bool closed);
@@ -352,7 +361,24 @@ private:
         TransformCornerBR,
         TransformCornerBL
     };
-    enum class CanvasTool { Selection, DirectSelection, FreeTransform, Shape, Pen, Text, Image, ColorPicker, Gradient };
+    enum class CanvasTool { Selection, DirectSelection, FreeTransform, Shape, Pen, Text, Image, ColorPicker, Gradient, Object3D };
+
+    /* SketchUp-style 3D Object drawing: a base on a plane chosen from the
+     * view, then pulled out of that plane to a height. */
+    struct Object3DDrawState {
+        enum class Phase { Idle, Base, Height };
+        Phase phase = Phase::Idle;
+        int axis = 2;                 /* plane normal: 0 X, 1 Y, 2 Z */
+        QVector3D normal;             /* unit, towards the camera */
+        QVector3D plane_point;
+        QVector3D base_start;
+        QVector3D base_end;
+        QPointF press_view;
+        QPointF height_start_view;
+        double height = 0.0;
+        double height_start = 0.0;
+        bool square = false;
+    };
 
     struct PathHit {
         DragMode mode = DragMode::None;
@@ -382,6 +408,8 @@ private:
         const Layer *layer = nullptr;
         bool editing_text_layer = false;
         QPolygonF outline;
+        /* A 3D Object draws its bounding cube instead of a flat frame. */
+        QVector<QLineF> box_edges;
         QPointF handles[8];
         bool handle_visible[8] = {false, false, false, false,
                                   false, false, false, false};
@@ -399,6 +427,7 @@ private:
         const Layer *layer = nullptr;
         bool hovered_is_selected = false;
         QPolygonF outline;
+        QVector<QLineF> box_edges;
     };
 
     void finish_pen_path(bool closed, bool keep = true);
@@ -497,6 +526,25 @@ private:
     bool update_3d_gizmo_drag(QMouseEvent *ev);
     bool finish_3d_gizmo_drag(QMouseEvent *ev);
     void draw_3d_gizmo(QPainter &p);
+
+    bool object3d_pick_plane(const QPointF &view_point, QVector3D &world) const;
+    bool object3d_view_point(const QVector3D &world, QPointF &view) const;
+    std::string object3d_camera_id() const;
+    bool object3d_clip_basis(const Layer &layer, QVector4D &center,
+                             QVector4D (&axes)[3]) const;
+    QPointF object3d_clip_to_view(const QVector4D &clip) const;
+    void object3d_bounding_cube(const Layer &layer, QVector<QLineF> &edges,
+                                QPolygonF &hull) const;
+    bool object3d_contains(const Layer &layer, const QPointF &view_pt,
+                           double *depth = nullptr) const;
+    bool begin_object3d_draw(QMouseEvent *ev);
+    bool update_object3d_draw(QMouseEvent *ev);
+    bool finish_object3d_draw(QMouseEvent *ev);
+    void update_object3d_height(const QPointF &view_point,
+                                Qt::KeyboardModifiers modifiers);
+    void commit_object3d_draw(bool has_size);
+    void object3d_draw_box(QVector3D &center, QVector3D &size) const;
+    void draw_object3d_preview(QPainter &p);
 
     void render_to_frame();
     void render_dirty_frame_if_due();
@@ -803,6 +851,9 @@ private:
     ShapeType active_shape_type_ = ShapeType::Rectangle;
     /* Anything but Shape: the shape tool is drawing that layer type's frame. */
     LayerType box_layer_type_ = LayerType::Shape;
+    Object3DPrimitive object3d_tool_primitive_ = Object3DPrimitive::Cube;
+    QVector3D object3d_tool_model_size_;
+    Object3DDrawState object3d_draw_;
     int free_transform_mode_ = 0; // 0=free transform, 1=perspective, 2=free distort
     LayerType active_text_layer_type_ = LayerType::Text;
     std::vector<BezierPathPoint> pen_path_points_; /* canvas-space while drawing */
@@ -923,6 +974,7 @@ private:
     int active_extension_handle_ = -1;
     DragMode drag_mode_ = DragMode::None;
     bool drag_changed_ = false;
+    bool motion_blur_suspended_ = false;
     bool alt_duplicate_pending_ = false;
     bool alt_duplicate_done_ = false;
     bool alt_duplicate_active_ = false;

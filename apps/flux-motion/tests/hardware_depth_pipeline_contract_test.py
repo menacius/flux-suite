@@ -30,7 +30,7 @@ assert int(re.search(r'kCurrentDevelopmentVersion\s*=\s*(\d+)', schema).group(1)
 assert "case 202:" in schema and "case 203:" in schema
 
 # A real color + depth/stencil attachment is owned by the GPU session.
-assert "gs_texrender_create(GS_BGRA, GS_Z24_S8)" in resources
+assert "session->color_format, GS_Z24_S8" in resources
 assert "gs_texrender_t *depth_target" in resources
 assert "destroy_target(session->depth_target)" in destroy
 # Z allocation is optional: unsupported backends retain the compatibility path.

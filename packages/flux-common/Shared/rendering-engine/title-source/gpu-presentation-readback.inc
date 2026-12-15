@@ -82,6 +82,31 @@ static QRectF gpu_effect_layer_uv_rect(
                                   texture_width, texture_height).bounds_uv;
 }
 
+bool title_layer_effect_space(const Title &title, const std::string &layer_id,
+                              double time, QPointF *origin, QPointF *axis_x,
+                              QPointF *axis_y)
+{
+    for (const auto &layer : title.layers) {
+        if (!layer || layer->id != layer_id || title.width <= 0 || title.height <= 0)
+            continue;
+        const double local_time = std::max(
+            0.0, gpu_layer_render_time(title, *layer, time) - layer->in_time);
+        const double width = std::max(0.0001, eval_box_width(*layer, local_time));
+        const double height = std::max(0.0001, eval_box_height(*layer, local_time));
+        const QPointF corner(-eval_origin_x(*layer, local_time) * width,
+                             -eval_origin_y(*layer, local_time) * height);
+        const QTransform world = layer_world_transform_qt(title, *layer, time);
+        const auto normalised = [&title](const QPointF &point) {
+            return QPointF(point.x() / title.width, point.y() / title.height);
+        };
+        *origin = normalised(world.map(corner));
+        *axis_x = normalised(world.map(corner + QPointF(width, 0.0))) - *origin;
+        *axis_y = normalised(world.map(corner + QPointF(0.0, height))) - *origin;
+        return true;
+    }
+    return false;
+}
+
 static void set_gpu_layer_space_params(
     gs_effect_t *effect, const TitleGpuRenderSession *session,
     const Layer &layer, const TitleGpuRenderSession::LayerRaster *entry,
@@ -266,6 +291,11 @@ static bool gpu_effect_is_provable_noop(const ResolvedLayerEffect &effect)
     };
     if (!effect.enabled)
         return true;
+    /* An unchanged copy still changes the layer once it is blended back. */
+    if (effect.blend_mode != EffectBlendMode::Normal &&
+        (effect.type == LayerEffectType::BrightnessContrast ||
+         effect.type == LayerEffectType::Saturation))
+        return false;
 
     switch (effect.type) {
     case LayerEffectType::BackgroundColor:
@@ -337,6 +367,509 @@ static bool gpu_effect_is_provable_noop(const ResolvedLayerEffect &effect)
     }
 }
 
+/* Four-colour gradient keeps its mode among its own parameters. */
+static bool uses_effect_blend_mode(LayerEffectType type)
+{
+    return type != LayerEffectType::FourColorGradient &&
+           effect_blend_support(type) != EffectBlendSupport::None;
+}
+
+/* ── Lens flare sources and occlusion ───────────────────────────────── */
+
+static bool gpu_flare_occluder_type(LayerType type)
+{
+    return type != LayerType::Light && type != LayerType::Audio &&
+           type != LayerType::Adjustment && type != LayerType::Empty &&
+           type != LayerType::TransitionInput;
+}
+
+static bool hardware_depth_candidate_for_gpu_session(
+    const TitleGpuRenderSession *session, const Title &title,
+    const Layer &layer, double title_time);
+
+/* A flare that objects can hide is drawn over the whole frame: the object
+ * covers the light, never the lens artefacts, and only dims them. */
+static bool gpu_flare_on_top(const LayerEffect &effect)
+{
+    if (effect.type != LayerEffectType::LensFlare)
+        return false;
+    const fxm::flare::SourceLink link = fxm::flare::effect_source(effect);
+    return link.occlusion &&
+           (link.layer_order || link.mode != fxm::flare::SourceMode::Manual);
+}
+
+static int gpu_flare_stack_index(const Title &title, const std::string &id)
+{
+    for (std::size_t i = 0; i < title.layers.size(); ++i)
+        if (title.layers[i] && title.layers[i]->id == id)
+            return static_cast<int>(i);
+    return -1;
+}
+
+/* Whether a flare's output changes with other layers, the camera or the
+ * lights, so the layer's effect output cannot be cached by its own state. */
+static bool gpu_flare_depends_on_scene(const Title &title, const Layer &carrier,
+                                       const LayerEffect &effect)
+{
+    if (effect.type != LayerEffectType::LensFlare)
+        return false;
+    const fxm::flare::SourceLink link = fxm::flare::effect_source(effect);
+    /* Drawn over the frame: the overlay is recorded each time the stack runs. */
+    if (link.mode != fxm::flare::SourceMode::Manual || gpu_flare_on_top(effect))
+        return true;
+    if (!link.occlusion || !link.layer_order)
+        return false;
+    /* A flare on the layer: only layers stacked above it can cover it. */
+    const int carrier_index = gpu_flare_stack_index(title, carrier.id);
+    for (std::size_t i = static_cast<std::size_t>(std::max(0, carrier_index + 1));
+         i < title.layers.size(); ++i)
+        if (title.layers[i] && gpu_flare_occluder_type(title.layers[i]->type))
+            return true;
+    return false;
+}
+
+static void record_gpu_flare_overlay(TitleGpuRenderSession *session, const Layer &carrier,
+                                     const ResolvedLayerEffect &resolved)
+{
+    if (!session || !session->has_title || !resolved.source)
+        return;
+    const Title &title = session->title;
+    const double scene_time = session->time;
+    const double layer_time = std::max(
+        0.0, gpu_layer_render_time(title, carrier, scene_time) - carrier.in_time);
+    const double box_width = std::max(0.0001, eval_box_width(carrier, layer_time));
+    const double box_height = std::max(0.0001, eval_box_height(carrier, layer_time));
+    const QPointF box_origin(-eval_origin_x(carrier, layer_time) * box_width,
+                             -eval_origin_y(carrier, layer_time) * box_height);
+    const QTransform world = layer_world_transform_qt(title, carrier, scene_time);
+    TitleGpuRenderSession::FlareOverlay overlay;
+    overlay.layer_id = carrier.id;
+    overlay.effect = resolved.source;
+    overlay.light = world.map(box_origin + QPointF(resolved.effect_center_x * box_width,
+                                                   resolved.effect_center_y * box_height));
+    overlay.middle = world.map(box_origin + QPointF(box_width * 0.5, box_height * 0.5));
+    const QRectF on_canvas = world.mapRect(QRectF(box_origin, QSizeF(box_width, box_height)));
+    overlay.frame_width = std::max(1.0, std::max(on_canvas.width(),
+                                                 on_canvas.height() * 16.0 / 9.0));
+    overlay.rotation = std::atan2(world.m12(), world.m11());
+    for (TitleGpuRenderSession::FlareOverlay &existing : session->flare_overlays) {
+        if (existing.layer_id == overlay.layer_id && existing.effect == overlay.effect) {
+            existing = overlay;
+            return;
+        }
+    }
+    session->flare_overlays.push_back(overlay);
+}
+
+/* Places the sources of a flare and measures how much of each one the layers
+ * in front of it cover. Layers in 3D are in front when they cross the line
+ * from the camera to the light before the light; other layers when they are
+ * stacked above the light (scene lights) or above the flare's own layer. The
+ * coverage is the silhouette of each such layer over the emitter's disc, so
+ * a light slides behind an edge smoothly and semi-transparent layers dim it
+ * partly. The result stays on the GPU: one texel of the visibility strip per
+ * source, read by every object of that source's flare. */
+/* Where a flare's lights are on the canvas and the radius of each one's hot
+ * core: the small saturated disc at the light, which is what an object in
+ * front covers. The rest of the flare is lens light and only dims with it. */
+static void place_gpu_flare_sources(const TitleGpuRenderSession *session, const Layer &carrier,
+                                    const LayerEffect &config,
+                                    const ResolvedLayerEffect &resolved,
+                                    std::vector<fxm::flare::SceneSource> &sources)
+{
+    sources.clear();
+    if (!session || !session->has_title)
+        return;
+    const Title &title = session->title;
+    if (title.width <= 0 || title.height <= 0)
+        return;
+    namespace t3 = fxm::transform3d;
+    const fxm::flare::SourceLink link = fxm::flare::effect_source(config);
+    const double scene_time = session->time;
+    const int carrier_index = gpu_flare_stack_index(title, carrier.id);
+    const double effect_scale = std::max(0.05f, resolved.effect_scale);
+
+    if (link.mode == fxm::flare::SourceMode::Manual) {
+        const double layer_time = std::max(
+            0.0, gpu_layer_render_time(title, carrier, scene_time) - carrier.in_time);
+        const double box_width = std::max(0.0001, eval_box_width(carrier, layer_time));
+        const double box_height = std::max(0.0001, eval_box_height(carrier, layer_time));
+        const QPointF box_origin(-eval_origin_x(carrier, layer_time) * box_width,
+                                 -eval_origin_y(carrier, layer_time) * box_height);
+        fxm::flare::SceneSource source;
+        source.canvas = layer_world_transform_qt(title, carrier, scene_time).map(
+            box_origin + QPointF(resolved.effect_center_x * box_width,
+                                 resolved.effect_center_y * box_height));
+        source.radius = std::max(2.0, title.width * 0.006 * effect_scale);
+        source.layer_index = carrier_index;
+        sources.push_back(source);
+    } else {
+        const QVector3D point(static_cast<float>(resolved.effect_center_x * title.width),
+                              static_cast<float>(resolved.effect_center_y * title.height),
+                              resolved.effect_distance);
+        sources = fxm::flare::scene_sources(
+            title, scene_time, link, point, [&title, scene_time](const Layer &light_layer) {
+                return gpu_layer_chain_visible(title, light_layer, scene_time);
+            });
+        if (sources.size() > 16)
+            sources.resize(16);
+        for (fxm::flare::SceneSource &source : sources) {
+            if (source.layer_index < 0)
+                source.layer_index = carrier_index;
+            if (link.mode == fxm::flare::SourceMode::Point3D)
+                source.radius *= effect_scale;
+        }
+    }
+    /* The hot core on the canvas: the frame width the flare is drawn with
+     * (the carrier's picture), the effect scale and the light's size. */
+    {
+        const double layer_time = std::max(
+            0.0, gpu_layer_render_time(title, carrier, scene_time) - carrier.in_time);
+        const double box_width = std::max(0.0001, eval_box_width(carrier, layer_time));
+        const double box_height = std::max(0.0001, eval_box_height(carrier, layer_time));
+        const QRectF box(-eval_origin_x(carrier, layer_time) * box_width,
+                         -eval_origin_y(carrier, layer_time) * box_height,
+                         box_width, box_height);
+        const QRectF on_canvas =
+            layer_world_transform_qt(title, carrier, scene_time).mapRect(box);
+        const double frame_width = std::max(
+            1.0, std::max(on_canvas.width(), on_canvas.height() * 16.0 / 9.0));
+        const fxm::flare::Definition definition = fxm::flare::effect_definition(config);
+        const double core = fxm::flare::glow_core_radius(definition) * frame_width * effect_scale;
+        const double glow = fxm::flare::background_glow_extent(definition) * frame_width * effect_scale;
+        for (fxm::flare::SceneSource &source : sources) {
+            const bool manual = link.mode == fxm::flare::SourceMode::Manual;
+            const double light_scale = manual
+                ? 1.0 : std::max(0.05, source.depth_scale * source.size);
+            source.radius = std::max(1.5, core * light_scale);
+            /* The background glow keeps its size; only distance scales it. */
+            source.glow_radius = glow * (manual ? 1.0 : std::max(0.05, source.depth_scale));
+        }
+    }
+}
+
+/* The target pixels the frame's flares will read from the scene depth: the
+ * hot cores of every flare 3D objects can occlude, with room for a light
+ * that moves before the next depth is drawn. Empty when there is none. */
+static QRect gpu_flare_depth_region(const TitleGpuRenderSession *session)
+{
+    QRect region;
+    if (!session || !session->has_title || session->title.width <= 0 ||
+        session->title.height <= 0)
+        return region;
+    const Title &title = session->title;
+    const double sx = static_cast<double>(session->width) / title.width;
+    const double sy = static_cast<double>(session->height) / title.height;
+    std::vector<fxm::flare::SceneSource> sources;
+    for (const auto &layer : title.layers) {
+        if (!layer)
+            continue;
+        const double local_time = std::max(
+            0.0, gpu_layer_render_time(title, *layer, session->time) - layer->in_time);
+        for (const LayerEffect &effect : layer->effects) {
+            if (effect.type != LayerEffectType::LensFlare ||
+                !eval_effect_enabled(effect, local_time))
+                continue;
+            const fxm::flare::SourceLink link = fxm::flare::effect_source(effect);
+            if (!link.occlusion || link.mode == fxm::flare::SourceMode::Manual)
+                continue;
+            place_gpu_flare_sources(session, *layer, effect,
+                                    resolve_gpu_layer_effect(effect, local_time), sources);
+            for (const fxm::flare::SceneSource &source : sources) {
+                if (!source.spatial)
+                    continue;
+                /* The background glow reads the depth wherever it reaches. */
+                const double r = std::max(source.radius * 2.0,
+                                          link.background_glow ? source.glow_radius : 0.0) + 8.0;
+                region |= QRectF((source.canvas.x() - r) * sx, (source.canvas.y() - r) * sy,
+                                 2.0 * r * sx, 2.0 * r * sy).toAlignedRect();
+            }
+        }
+    }
+    return region.intersected(QRect(0, 0, static_cast<int>(session->width),
+                                    static_cast<int>(session->height)));
+}
+
+static void prepare_gpu_flare_sources(TitleGpuRenderSession *session, const Layer &carrier,
+                                      const LayerEffect &config,
+                                      const ResolvedLayerEffect &resolved, gs_effect_t *effect,
+                                      double title_time,
+                                      std::vector<fxm::flare::SceneSource> &sources,
+                                      std::vector<int> &visibility_slots)
+{
+    visibility_slots.clear();
+    if (session)
+        session->flare_coverage_ready = false;
+    place_gpu_flare_sources(session, carrier, config, resolved, sources);
+    visibility_slots.assign(sources.size(), -1);
+    const fxm::flare::SourceLink link = fxm::flare::effect_source(config);
+    if (!session || !link.occlusion || !effect || sources.empty())
+        return;
+    /* Background glow: drawn over the frame with the rest of the flare, but
+     * hidden pixel by pixel wherever something stands in front of the light,
+     * so it glows around the objects as if behind them. */
+    bool split = session->flare_overlay_active && link.background_glow;
+    if (split) {
+        split = false;
+        for (const fxm::flare::SceneSource &source : sources)
+            split = split || source.glow_radius > 0.0;
+    }
+    const Title &title = session->title;
+    namespace t3 = fxm::transform3d;
+    const double scene_time = session->time;
+    const int carrier_index = gpu_flare_stack_index(title, carrier.id);
+
+    QVector3D eye(static_cast<float>(title.width) * 0.5f,
+                  static_cast<float>(title.height) * 0.5f, -1000.0f);
+    t3::CameraRenderState camera;
+    const bool have_camera = t3::camera_render_state(title, scene_time, camera);
+    if (have_camera) {
+        bool invertible = false;
+        const QMatrix4x4 inverse = camera.view.inverted(&invertible);
+        if (invertible)
+            eye = inverse.map(QVector3D());
+    }
+    std::unordered_set<std::string> carrier_ancestors;
+    for (const Layer *parent = find_layer_by_id(title, carrier.parent_id);
+         parent && carrier_ancestors.insert(parent->id).second;
+         parent = find_layer_by_id(title, parent->parent_id)) {}
+
+    /* Each occluder multiplies one texel of the strip. Blending cannot do
+     * the multiply reliably here, so the shader reads the previous strip from
+     * a copy and writes previous * uncovered. */
+    const auto ensure_strip = [](gs_texrender_t *&target) {
+        if (!target)
+            target = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+        return target != nullptr;
+    };
+    /* mask: a silhouette (alpha), or with light_depth > 0 the scene's view
+     * depth, where nearer than the light means covered. */
+    const auto write_slot = [&](int slot, gs_texture_t *mask, const QPointF &centre,
+                                double radius, double light_depth = 0.0) {
+        if (!ensure_strip(session->flare_visibility) ||
+            !ensure_strip(session->flare_visibility_copy))
+            return false;
+        gs_texture_t *previous = nullptr;
+        if (mask) {
+            gs_texture_t *strip = gs_texrender_get_texture(session->flare_visibility);
+            if (!strip)
+                return false;
+            gs_texrender_reset(session->flare_visibility_copy);
+            if (!gs_texrender_begin(session->flare_visibility_copy,
+                                    fxm::flare::kVisibilitySlots, 1))
+                return false;
+            gs_texrender_end(session->flare_visibility_copy);
+            previous = gs_texrender_get_texture(session->flare_visibility_copy);
+            if (!previous)
+                return false;
+            gs_copy_texture(previous, strip);
+        }
+        gs_texrender_reset(session->flare_visibility);
+        if (!gs_texrender_begin(session->flare_visibility, fxm::flare::kVisibilitySlots, 1))
+            return false;
+        gs_ortho(0.0f, static_cast<float>(fxm::flare::kVisibilitySlots), 0.0f, 1.0f, -100.0f, 100.0f);
+        gs_blend_state_push();
+        const gs_cull_mode previous_cull = gs_get_cull_mode();
+        gs_set_cull_mode(GS_NEITHER);
+        gs_enable_depth_test(false);
+        gs_enable_blending(false);
+        gs_enable_color(true, true, true, true);
+        if (gs_eparam_t *p = gs_effect_get_param_by_name(effect, "image"))
+            gs_effect_set_texture(p, mask);
+        if (gs_eparam_t *p = gs_effect_get_param_by_name(effect, "visibilityImage"))
+            gs_effect_set_texture(p, previous);
+        set_effect_float_param(effect, "visibilityU",
+                               (static_cast<float>(slot) + 0.5f) / fxm::flare::kVisibilitySlots);
+        set_effect_float_param(effect, "occlusionInit", mask ? 0.0f : 1.0f);
+        set_effect_float_param(effect, "occlusionDepth", static_cast<float>(light_depth));
+        set_effect_vec2_param(effect, "occlusionCenter",
+                              static_cast<float>(centre.x() / title.width),
+                              static_cast<float>(centre.y() / title.height));
+        set_effect_vec2_param(effect, "occlusionRadius",
+                              static_cast<float>(radius / title.width),
+                              static_cast<float>(radius / title.height));
+        gs_matrix_push();
+        gs_matrix_identity();
+        gs_matrix_translate3f(static_cast<float>(slot), 0.0f, 0.0f);
+        while (gs_effect_loop(effect, "Occlude"))
+            gs_draw_sprite(nullptr, 0, 1, 1);
+        gs_matrix_pop();
+        gs_set_cull_mode(previous_cull);
+        gs_blend_state_pop();
+        gs_texrender_end(session->flare_visibility);
+        return true;
+    };
+
+    /* Adds one cover (a silhouette, or the scene depth nearer than the light)
+     * to the frame's coverage. */
+    bool coverage_begun = false;
+    const auto add_coverage = [&](gs_texture_t *mask, double light_depth) {
+        if (!session->flare_coverage)
+            session->flare_coverage = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+        if (!session->flare_coverage)
+            return false;
+        gs_texrender_reset(session->flare_coverage);
+        if (!gs_texrender_begin(session->flare_coverage, session->width, session->height))
+            return false;
+        gs_ortho(0.0f, static_cast<float>(session->width), 0.0f,
+                 static_cast<float>(session->height), -100.0f, 100.0f);
+        gs_blend_state_push();
+        const gs_cull_mode previous_cull = gs_get_cull_mode();
+        gs_set_cull_mode(GS_NEITHER);
+        gs_enable_depth_test(false);
+        gs_enable_color(true, true, true, true);
+        if (!coverage_begun) {
+            vec4 clear;
+            vec4_zero(&clear);
+            gs_clear(GS_CLEAR_COLOR, &clear, 1.0f, 0);
+            coverage_begun = true;
+        }
+        if (mask) {
+            gs_enable_blending(true);
+            gs_blend_function(GS_BLEND_ONE, GS_BLEND_ONE);
+            if (gs_eparam_t *p = gs_effect_get_param_by_name(effect, "image"))
+                gs_effect_set_texture(p, mask);
+            set_effect_float_param(effect, "occlusionDepth", static_cast<float>(light_depth));
+            while (gs_effect_loop(effect, "Coverage"))
+                gs_draw_sprite(nullptr, 0, session->width, session->height);
+        }
+        gs_set_cull_mode(previous_cull);
+        gs_blend_state_pop();
+        gs_texrender_end(session->flare_coverage);
+        return true;
+    };
+    if (split)
+        session->flare_coverage_ready = add_coverage(nullptr, 0.0);
+    std::unordered_set<std::string> covered_by;
+
+    for (std::size_t s = 0; s < sources.size(); ++s) {
+        const fxm::flare::SceneSource &source = sources[s];
+        const QRectF disc(source.canvas - QPointF(source.radius, source.radius),
+                          QSizeF(source.radius * 2.0, source.radius * 2.0));
+        const double reach = split ? std::max(source.radius, source.glow_radius) : source.radius;
+        const QRectF glow_disc(source.canvas - QPointF(reach, reach), QSizeF(reach * 2.0, reach * 2.0));
+        QVector3D towards;
+        if (source.spatial) {
+            towards = source.world - eye;
+            if (towards.lengthSquared() > 0.000001f)
+                towards.normalize();
+        }
+        /* 3D layers drawn by the 3D pass occlude through its depth, pixel by
+         * pixel, by their real outline and z. */
+        gs_texture_t *scene_depth = nullptr;
+        double light_depth = 0.0;
+        if (source.spatial && have_camera && session->flare_scene_depth_valid &&
+            session->flare_scene_depth_revision == session->model_revision &&
+            session->flare_scene_depth) {
+            const QVector4D clip = camera.projection_matrix * camera.view *
+                                   QVector4D(source.world, 1.0f);
+            light_depth = camera.projection == CameraProjection::Orthographic
+                ? camera.near_clip + (camera.far_clip - camera.near_clip) *
+                      std::clamp(clip.w() != 0.0f ? clip.z() / clip.w() : 0.0f, 0.0f, 1.0f)
+                : std::abs(clip.w());
+            if (std::isfinite(light_depth) && light_depth > 0.0)
+                scene_depth = gs_texrender_get_texture(session->flare_scene_depth);
+        }
+        std::vector<const Layer *> occluders;
+        std::vector<bool> over_core;
+        for (std::size_t j = 0; j < title.layers.size() && occluders.size() < 8; ++j) {
+            const Layer *candidate = title.layers[j].get();
+            if (!candidate || candidate->id == carrier.id ||
+                !gpu_flare_occluder_type(candidate->type) ||
+                carrier_ancestors.count(candidate->id) ||
+                !gpu_layer_chain_visible(title, *candidate, scene_time))
+                continue;
+            /* Children are drawn, and so tested, by their group. */
+            if (const Layer *parent = find_layer_by_id(title, candidate->parent_id);
+                parent && layer_type_is_container(parent->type))
+                continue;
+            bool in_front = false;
+            if (scene_depth &&
+                hardware_depth_candidate_for_gpu_session(session, title, *candidate, scene_time))
+                continue;   /* already in the scene depth */
+            if (source.spatial && t3::layer_or_ancestor_uses_3d(title, *candidate)) {
+                const QMatrix4x4 world = t3::layer_world_matrix(title, *candidate, scene_time);
+                const QVector3D on_plane = world.map(QVector3D());
+                QVector3D normal = world.mapVector(QVector3D(0.0f, 0.0f, 1.0f));
+                if (normal.lengthSquared() <= 0.000001f)
+                    continue;
+                normal.normalize();
+                const double facing = QVector3D::dotProduct(normal, towards);
+                if (std::abs(facing) < 0.00001)
+                    continue;
+                const double along = QVector3D::dotProduct(normal, on_plane - eye) / facing;
+                in_front = along > 0.1 && along < source.distance - 0.5;
+            } else if (link.layer_order) {
+                in_front = static_cast<int>(j) > source.layer_index;
+            }
+            if (!in_front)
+                continue;
+            const double layer_time = std::max(
+                0.0, gpu_layer_render_time(title, *candidate, scene_time) - candidate->in_time);
+            const double w = std::max(0.0001, eval_box_width(*candidate, layer_time));
+            const double h = std::max(0.0001, eval_box_height(*candidate, layer_time));
+            QRectF bounds;
+            bool hits_core = true;
+            if (t3::projected_local_bounds(
+                    title, *candidate, scene_time,
+                    QRectF(-eval_origin_x(*candidate, layer_time) * w,
+                           -eval_origin_y(*candidate, layer_time) * h, w, h),
+                    bounds)) {
+                const QRectF padded = bounds.adjusted(-bounds.width() * 0.25, -bounds.height() * 0.25,
+                                                      bounds.width() * 0.25, bounds.height() * 0.25);
+                if (!padded.intersects(glow_disc))
+                    continue;
+                hits_core = padded.intersects(disc);
+            }
+            occluders.push_back(candidate);
+            over_core.push_back(hits_core);
+        }
+        if (split && session->flare_coverage_ready) {
+            if (scene_depth)
+                add_coverage(scene_depth, light_depth);
+            for (const Layer *occluder : occluders) {
+                if (!covered_by.insert(occluder->id).second)
+                    continue;
+                const std::string visit_key = carrier.id + "->flare->" + occluder->id;
+                if (!session->source_effect_visiting.insert(visit_key).second)
+                    continue;
+                gs_texture_t *mask = render_gpu_mask_graph_texture(
+                    session, title, *occluder, title_time, gpu_session_layer_id(*occluder),
+                    occluder->parent_id, GpuMaskGraphPurpose::EffectSource);
+                session->source_effect_visiting.erase(visit_key);
+                if (mask)
+                    add_coverage(mask, 0.0);
+            }
+        }
+        {
+            std::vector<const Layer *> core_occluders;
+            for (std::size_t k = 0; k < occluders.size(); ++k)
+                if (over_core[k])
+                    core_occluders.push_back(occluders[k]);
+            occluders.swap(core_occluders);
+        }
+        if (occluders.empty() && !scene_depth)
+            continue;
+        const int slot = session->flare_visibility_next++ % fxm::flare::kVisibilitySlots;
+        if (!write_slot(slot, nullptr, source.canvas, source.radius))
+            continue;
+        if (scene_depth)
+            write_slot(slot, scene_depth, source.canvas, source.radius, light_depth);
+        for (const Layer *occluder : occluders) {
+            const std::string visit_key = carrier.id + "->flare->" + occluder->id;
+            if (!session->source_effect_visiting.insert(visit_key).second)
+                continue;
+            gs_texture_t *mask = render_gpu_mask_graph_texture(
+                session, title, *occluder, title_time, gpu_session_layer_id(*occluder),
+                occluder->parent_id, GpuMaskGraphPurpose::EffectSource);
+            session->source_effect_visiting.erase(visit_key);
+            if (mask)
+                write_slot(slot, mask, source.canvas, source.radius);
+        }
+        visibility_slots[s] = slot;
+    }
+}
+
 static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session,
                                                    const Layer &layer,
                                                    double title_time,
@@ -363,7 +896,7 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
      * output before any shader/extension work. */
     const LayerTransitionVisualState transition = evaluate_layer_general_transitions(
         layer.transitions, layer.in_time, layer.out_time, title_time);
-    const bool transition_blur_selected =
+    const bool transition_blur_selected = !session->flare_overlay_active &&
         (execution_space_filter < 0 ||
          execution_space_filter == static_cast<int>(LayerEffectSpace::LayerSpace)) &&
         transition.active && transition.blur > 0.01;
@@ -380,20 +913,27 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
             (!adjustment_only && effect_config.affect_layers_behind))
             continue;
         has_selected_effect = true;
+        /* A flare that follows the camera or the lights changes with them,
+         * not with the layer's own parameters. */
         has_source_dependency = has_source_dependency ||
             effect_config.type == LayerEffectType::LightWrap ||
-            effect_config.type == LayerEffectType::DisplacementMap;
+            effect_config.type == LayerEffectType::DisplacementMap ||
+            gpu_flare_depends_on_scene(session->title, layer, effect_config);
     }
     const bool can_cache = has_selected_effect && cache_entry &&
                            input == cache_entry->texture &&
                            !cache_entry->key.empty() &&
                            !has_source_dependency;
+    /* Serializing the layer on every draw cost more than the cached draw. */
+    if (can_cache && cache_entry->effect_fingerprint.empty())
+        cache_entry->effect_fingerprint = layer_render_fingerprint(layer);
     const std::string desired_cache_key = can_cache
         ? cache_entry->key +
-              "|gpu-effects-v26-3d-lighting-materials-shadows-v27-per-light-source-size-shadows-v28-point-shadow-atlas-complete-3d-interactions-v29-matrix-exact-rgb24-point-shadows-v30-float32-receiver-plane-point-shadows-v31-shared-point-cube-projection-v32-distance-stable-point-shadows-v33-pcss-contact-hardening-v34-shadow-runtime-recovery-v35-stable-multiscale-poisson-shadows-v36-restored-3d-shadow-visibility-v37-signed-point-shadow-clip-depth-v38-realtime-receiver-matched-point-pcf-v39-compile-safe-receiver-matched-point-pcf-v40-async-shader-compile-progress-v41-d3d-planar-shadow-clip-v42-effect-cache-preflight-noop-elision-v43-conservative-text-shadow-alpha-min-source-size-v44-explicit-planar-basis-text-footprint-v45-close-point-text-shadow-projection-grid|" +
+              "|gpu-effects-v26-3d-lighting-materials-shadows-v27-per-light-source-size-shadows-v28-point-shadow-atlas-complete-3d-interactions-v29-matrix-exact-rgb24-point-shadows-v30-float32-receiver-plane-point-shadows-v31-shared-point-cube-projection-v32-distance-stable-point-shadows-v33-pcss-contact-hardening-v34-shadow-runtime-recovery-v35-stable-multiscale-poisson-shadows-v36-restored-3d-shadow-visibility-v37-signed-point-shadow-clip-depth-v38-realtime-receiver-matched-point-pcf-v39-compile-safe-receiver-matched-point-pcf-v40-async-shader-compile-progress-v41-d3d-planar-shadow-clip-v42-effect-cache-preflight-noop-elision-v43-conservative-text-shadow-alpha-min-source-size-v44-explicit-planar-basis-text-footprint-v45-close-point-text-shadow-projection-grid-v46-flux-flare-v47-natural-flare-scene-lights|" +
               effect_layer_cache_key(nullptr, session->title, layer, title_time,
                                      static_cast<int>(width), static_cast<int>(height),
-                                     false, false)
+                                     false, false,
+                                     &cache_entry->effect_fingerprint)
         : std::string();
     if (can_cache && cache_entry->effect_cache &&
         cache_entry->effect_cache_key == desired_cache_key) {
@@ -418,11 +958,16 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
         gs_effect_t *shader = nullptr;
         gs_texture_t *source_texture = nullptr;
         bool source_is_composition = false;
+        /* Lens flare: its sources and their texels in the visibility strip. */
+        std::vector<fxm::flare::SceneSource> flare_sources;
+        std::vector<int> flare_slots;
     };
     constexpr std::size_t kInlineEffectPasses = 16;
     std::array<GpuEffectPass, kInlineEffectPasses> inline_passes{};
     std::vector<GpuEffectPass> overflow_passes;
     std::size_t pass_count = 0;
+    /* Set while a shader is still compiling: such output must not be cached. */
+    bool incomplete = false;
     auto append_pass = [&](const GpuEffectPass &pass) {
         if (pass_count < kInlineEffectPasses)
             inline_passes[pass_count] = pass;
@@ -482,6 +1027,7 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
              * expose the error through the GPU status instead of dropping the
              * complete layer from editor/live output. */
             session->last_error = session->effect_registry->last_error();
+            incomplete = true;
             return;
         }
         gs_texture_t *source_texture = nullptr;
@@ -523,7 +1069,12 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
                 }
             }
         }
-        append_pass({resolved, effect, source_texture, source_is_composition});
+        GpuEffectPass pass{resolved, effect, source_texture, source_is_composition, {}, {}};
+        /* Occluders are rendered here, before any pass holds an effect target. */
+        if (resolved.type == LayerEffectType::LensFlare && resolved.source && effect)
+            prepare_gpu_flare_sources(session, layer, *resolved.source, resolved, effect,
+                                      title_time, pass.flare_sources, pass.flare_slots);
+        append_pass(pass);
     };
 
     for (const LayerEffect &effect_config : layer.effects) {
@@ -536,7 +1087,17 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
             (adjustment_only && !effect_config.affect_layers_behind) ||
             (!adjustment_only && effect_config.affect_layers_behind))
             continue;
+        /* The overlay pass draws one flare only; the layer's other effects
+         * are already in the frame. */
+        if (session->flare_overlay_active &&
+            &effect_config != session->flare_overlay_active->effect)
+            continue;
         ResolvedLayerEffect resolved = resolve_gpu_layer_effect(effect_config, local_time);
+        if (!session->flare_overlay_active && !adjustment_only &&
+            gpu_flare_on_top(effect_config)) {
+            record_gpu_flare_overlay(session, layer, resolved);
+            continue;
+        }
         const float physical_scale = static_cast<float>(
             gpu_session_raster_scale(session));
         if (std::abs(physical_scale - 1.0f) > 0.0001f) {
@@ -544,14 +1105,38 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
              * them to physical target pixels for both reduced previews and
              * supersampled/high-resolution output without changing topology. */
             switch (resolved.type) {
-            case LayerEffectType::Blur:
             case LayerEffectType::DropShadow:
+            case LayerEffectType::InnerShadow:
+            case LayerEffectType::Glare:
+            case LayerEffectType::Emboss:
+                resolved.effect_distance *= physical_scale;
+                resolved.effect_size *= physical_scale;
+                break;
+            case LayerEffectType::ChromaticAberration:
+            case LayerEffectType::Ripple:
+            case LayerEffectType::WaveWarp:
+                resolved.effect_amount *= physical_scale;
+                break;
+            case LayerEffectType::DisplacementMap:
+                resolved.effect_amount *= physical_scale;
+                resolved.effect_distance *= physical_scale;
+                break;
+            case LayerEffectType::Scanlines:
+                resolved.effect_scale *= physical_scale;
+                break;
+            case LayerEffectType::LightWrap:
+                resolved.effect_size *= physical_scale;
+                resolved.effect_spread *= physical_scale;
+                break;
+            case LayerEffectType::Blur:
             case LayerEffectType::Glow:
             case LayerEffectType::InnerGlow:
-            case LayerEffectType::InnerShadow:
             case LayerEffectType::Bloom:
             case LayerEffectType::Halation:
-            case LayerEffectType::Glare:
+            case LayerEffectType::Outline:
+            case LayerEffectType::Pixelate:
+            case LayerEffectType::EdgeDetect:
+            case LayerEffectType::MatteChoker:
             case LayerEffectType::DirectionalBlur:
             case LayerEffectType::ZoomBlur:
             case LayerEffectType::RadialBlur:
@@ -595,7 +1180,7 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
     }
 
     if (can_cache && !cache_entry->effect_cache)
-        cache_entry->effect_cache = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+        cache_entry->effect_cache = gs_texrender_create(session->color_format, GS_ZS_NONE);
     if (can_cache)
         cache_entry->effect_cache_key.clear();
 
@@ -614,6 +1199,134 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
         fxm::perf::add(fxm::perf::Counter::EffectPasses);
         gs_texture_t *blurred = nullptr;
         gs_texture_t *long_shadow = nullptr;
+        gs_texture_t *streak = nullptr;
+        fxm::flare::Definition flare_stack;
+        fxm::flare::Frame flare_frame;
+        if (resolved.type == LayerEffectType::LensFlare && resolved.source) {
+            /* The objects are summed first; this pass then composites them. */
+            flare_stack = fxm::flare::effect_definition(*resolved.source);
+            fxm::flare::apply_lens(flare_stack, fxm::flare::effect_lens(*resolved.source));
+            const GpuEffectLayerSpace space = gpu_effect_layer_space(
+                session, layer, cache_entry, width, height);
+            const auto to_pixels = [&](double x, double y) {
+                const QPointF uv = space.origin_uv + space.axis_x_uv * x +
+                                   space.axis_y_uv * y;
+                return QPointF(uv.x() * width, uv.y() * height);
+            };
+            flare_frame.width = width;
+            flare_frame.height = height;
+            flare_frame.light = to_pixels(resolved.effect_center_x,
+                                          resolved.effect_center_y);
+            flare_frame.middle = to_pixels(0.5, 0.5);
+            flare_frame.light_in_frame = QPointF(resolved.effect_center_x,
+                                                 resolved.effect_center_y);
+            flare_frame.frame_width = std::max(
+                space.pixel_size.x(), space.pixel_size.y() * 16.0 / 9.0);
+            flare_frame.rotation =
+                std::atan2(space.axis_x_uv.y() * height,
+                           space.axis_x_uv.x() * width) +
+                fxm::flare::effect_rotation(*resolved.source, resolved.effect_angle) *
+                    kPi / 180.0;
+            flare_frame.brightness = std::max(0.0f, resolved.effect_amount);
+            flare_frame.scale = std::max(0.0f, resolved.effect_scale);
+            flare_frame.tint = fxm::flare::effect_tint(*resolved.source,
+                                                       resolved.effect_color);
+            flare_frame.time = local_time;
+            flare_frame.frame_aspect = space.pixel_size.y() / std::max(1.0, space.pixel_size.x());
+            /* Over the finished frame: the input is the canvas itself, and the
+             * flare keeps the size and angle its layer gives it. */
+            const TitleGpuRenderSession::FlareOverlay *overlay = session->flare_overlay_active;
+            const double canvas_x = session->has_title && session->title.width > 0
+                ? static_cast<double>(width) / session->title.width : 1.0;
+            const double canvas_y = session->has_title && session->title.height > 0
+                ? static_cast<double>(height) / session->title.height : 1.0;
+            const auto canvas_to_frame = [&](const QPointF &canvas) {
+                return QPointF(canvas.x() * canvas_x, canvas.y() * canvas_y);
+            };
+            if (overlay) {
+                flare_frame.light = canvas_to_frame(overlay->light);
+                flare_frame.middle = canvas_to_frame(overlay->middle);
+                flare_frame.frame_width = overlay->frame_width * canvas_x;
+                flare_frame.rotation = overlay->rotation +
+                    fxm::flare::effect_rotation(*resolved.source, resolved.effect_angle) *
+                        kPi / 180.0;
+                flare_frame.frame_aspect = static_cast<double>(height) / std::max<uint32_t>(1, width);
+            }
+            std::vector<fxm::flare::Frame> flare_frames{flare_frame};
+            const fxm::flare::SourceLink flare_link =
+                fxm::flare::effect_source(*resolved.source);
+            if (flare_link.mode == fxm::flare::SourceMode::Manual) {
+                if (!pass.flare_slots.empty())
+                    flare_frames.front().visibility_slot = pass.flare_slots.front();
+            } else if (session->has_title && session->title.width > 0 &&
+                       session->title.height > 0) {
+                /* 3D and scene-light flares: the light is projected through the
+                 * active camera and the lens centre is the middle of the
+                 * picture, both mapped back into this layer's surface. */
+                const Title &title = session->title;
+                const double layer_time = std::max(
+                    0.0, gpu_layer_render_time(title, layer, session->time) - layer.in_time);
+                const double box_width = std::max(0.0001, eval_box_width(layer, layer_time));
+                const double box_height = std::max(0.0001, eval_box_height(layer, layer_time));
+                const QPointF box_origin(-eval_origin_x(layer, layer_time) * box_width,
+                                         -eval_origin_y(layer, layer_time) * box_height);
+                bool invertible = false;
+                const QTransform canvas_to_local =
+                    layer_world_transform_qt(title, layer, session->time).inverted(&invertible);
+                if (overlay)
+                    invertible = true;
+                const auto canvas_pixels = [&](const QPointF &canvas) {
+                    if (overlay)
+                        return canvas_to_frame(canvas);
+                    const QPointF local = canvas_to_local.map(canvas);
+                    return to_pixels((local.x() - box_origin.x()) / box_width,
+                                     (local.y() - box_origin.y()) / box_height);
+                };
+                flare_frames.clear();
+                for (std::size_t s = 0; invertible && s < pass.flare_sources.size(); ++s) {
+                    const fxm::flare::SceneSource &source = pass.flare_sources[s];
+                    fxm::flare::Frame each = flare_frame;
+                    each.light = canvas_pixels(source.canvas);
+                    each.middle = canvas_pixels(QPointF(title.width * 0.5, title.height * 0.5));
+                    each.light_in_frame = QPointF(source.canvas.x() / title.width,
+                                                  source.canvas.y() / title.height);
+                    each.frame_aspect = static_cast<double>(title.height) / title.width;
+                    each.brightness *= source.intensity * source.visibility;
+                    /* Distance scales everything on the light; the light's
+                     * own size scales only the hot core. */
+                    each.source_scale = source.depth_scale;
+                    each.core_scale = source.size;
+                    each.visibility_slot = s < pass.flare_slots.size() ? pass.flare_slots[s] : -1;
+                    if (flare_link.mode == fxm::flare::SourceMode::SceneLights &&
+                        flare_link.light_color)
+                        each.tint = QColor::fromRgbF(
+                            each.tint.redF() * source.color.redF(),
+                            each.tint.greenF() * source.color.greenF(),
+                            each.tint.blueF() * source.color.blueF());
+                    flare_frames.push_back(each);
+                }
+                /* No light in view: the pass still runs and adds nothing. */
+                if (flare_frames.empty()) {
+                    flare_frames.push_back(flare_frame);
+                    flare_frames.back().brightness = 0.0;
+                }
+            }
+            if (!session->flare_renderer)
+                session->flare_renderer = std::make_unique<fxm::flare::Renderer>();
+            session->flare_renderer->set_visibility(
+                session->flare_visibility ? gs_texrender_get_texture(session->flare_visibility)
+                                          : nullptr);
+            session->flare_renderer->set_coverage(
+                session->flare_overlay_active && session->flare_coverage_ready &&
+                        session->flare_coverage
+                    ? gs_texrender_get_texture(session->flare_coverage)
+                    : nullptr);
+            if (!session->flare_renderer->accumulate(pass_effect, flare_stack,
+                                                     flare_frames)) {
+                session->last_error = "Could not render the lens flare objects.";
+                continue;
+            }
+        }
         if (effect_uses_separable_gaussian(resolved.type)) {
             const int prefilter_mode =
                 (resolved.type == LayerEffectType::Bloom ||
@@ -623,6 +1336,9 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
                 session, current, width, height,
                 effect_gaussian_radius(resolved), prefilter_mode,
                 std::clamp(resolved.effect_spread, 0.0f, 1.0f));
+            if (resolved.type == LayerEffectType::Glare)
+                streak = render_glare_streak(
+                    session, pass_effect, resolved, blurred, width, height);
         } else if (resolved.type == LayerEffectType::LongShadow) {
             long_shadow = render_long_shadow_mask(
                 session, pass_effect, resolved, current, width, height);
@@ -632,9 +1348,23 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
                     resolved.effect_size, 0, 0.0f);
             }
         }
-        gs_texrender_t *target = last && can_cache && cache_entry->effect_cache
+        gs_texrender_t *output = last && can_cache && cache_entry->effect_cache
             ? cache_entry->effect_cache
             : (use_a ? session->effect_a : session->effect_b);
+        /* A filter with a compositing mode renders aside, then blends with its
+         * own input into the regular output. */
+        const bool wants_blend =
+            resolved.blend_mode != EffectBlendMode::Normal &&
+            effect_blend_support(resolved.type) == EffectBlendSupport::Mix;
+        const bool blend_with_input = wants_blend &&
+            ensure_session_shader_effect(
+                session, session->effect_mode_mix, "effect-mode-mix",
+                "Effect compositing mode",
+                gpu_blend_shader_source(kGpuEffectModeMixEffect),
+                "obs-fxm-effect-mode-mix.effect", &session->effect_mode_mix);
+        incomplete = incomplete || (wants_blend && !blend_with_input);
+        gs_texrender_t *target = blend_with_input
+            ? session->effect_mode_scratch : output;
         if (!target || !begin_gpu_target(target, width, height, clear)) {
             session->last_error = "Could not allocate an effect render target.";
             return current;
@@ -652,6 +1382,11 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
             if (gs_eparam_t *blurred_image =
                     fxm_effect_param(pass_effect, "blurredImage"))
                 gs_effect_set_texture(blurred_image, blurred);
+        }
+        if (streak) {
+            if (gs_eparam_t *streak_image =
+                    fxm_effect_param(pass_effect, "streakImage"))
+                gs_effect_set_texture(streak_image, streak);
         }
         if (long_shadow) {
             if (gs_eparam_t *shadow_image =
@@ -818,7 +1553,8 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
                             for (auto ep = element.begin(); ep != element.end(); ++ep)
                                 setUniform(QStringLiteral("element%1_%2").arg(ei).arg(ep.key()), ep.value());
                         }
-                    } else setUniform(it.key(), it.value());
+                    } else if (it.key() != QStringLiteral("blendMode") || !uses_effect_blend_mode(resolved.type))
+                        setUniform(it.key(), it.value());
                 }
             }
         }
@@ -826,6 +1562,9 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
             set_gpu_background_geometry_params(pass_effect, session,
                                                resolved, layer, title_time,
                                                cache_entry, width, height);
+        if (resolved.type == LayerEffectType::LensFlare && session->flare_renderer)
+            session->flare_renderer->bind_composite(pass_effect, flare_stack,
+                                                    flare_frame);
         gs_enable_blending(false);
         const char *technique = gpu_effect_primary_technique(resolved, blurred != nullptr);
         int executed_passes = 0;
@@ -836,10 +1575,9 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
         if (resolved.type == LayerEffectType::LensFlare) {
             if (!session->lens_flare_pass_logged) {
                 FXM_LOG_INFO("Effects", QStringLiteral(
-                    "Lens flare GPU pass active passes=%1 size=%2x%3 profile=%4 radius=%5 amount=%6 opacity=%7")
+                    "Lens flare GPU pass active passes=%1 size=%2x%3 objects=%4 amount=%5 opacity=%6")
                     .arg(executed_passes).arg(width).arg(height)
-                    .arg(resolved.effect_profile)
-                    .arg(resolved.effect_size)
+                    .arg(static_cast<int>(flare_stack.objects.size()))
                     .arg(resolved.effect_amount)
                     .arg(resolved.effect_opacity));
                 session->lens_flare_pass_logged = true;
@@ -864,14 +1602,32 @@ static gs_texture_t *apply_gpu_layer_effect_stack(TitleGpuRenderSession *session
             continue;
         }
         gs_texrender_end(target);
-        current = gs_texrender_get_texture(target);
+        if (blend_with_input) {
+            gs_texture_t *effected = gs_texrender_get_texture(target);
+            gs_eparam_t *original_param = fxm_effect_param(session->effect_mode_mix, "originalImage");
+            gs_eparam_t *effected_param = fxm_effect_param(session->effect_mode_mix, "effectedImage");
+            gs_eparam_t *mode_param = fxm_effect_param(session->effect_mode_mix, "blendMode");
+            if (!effected || !original_param || !effected_param || !mode_param ||
+                !begin_gpu_target(output, width, height, clear)) {
+                session->last_error = "Could not apply the effect compositing mode.";
+                return current;
+            }
+            gs_effect_set_texture(original_param, current);
+            gs_effect_set_texture(effected_param, effected);
+            gs_effect_set_int(mode_param, static_cast<int>(resolved.blend_mode));
+            gs_enable_blending(false);
+            while (gs_effect_loop(session->effect_mode_mix, "Draw"))
+                gs_draw_sprite(current, 0, width, height);
+            gs_texrender_end(output);
+        }
+        current = gs_texrender_get_texture(output);
         if (!current)
             return input;
         if (!(last && can_cache))
             use_a = !use_a;
     }
 
-    if (can_cache && cache_entry->effect_cache &&
+    if (can_cache && !incomplete && cache_entry->effect_cache &&
         current == gs_texrender_get_texture(cache_entry->effect_cache)) {
         cache_entry->effect_cache_key = desired_cache_key;
         cache_entry->effect_cache_last_used = ++session->effect_cache_tick;
@@ -1108,7 +1864,7 @@ static gs_texture_t *mix_gpu_adjustment_layer(
     if (!session->adjustment_mix_effect &&
         !ensure_session_shader_effect(
             session, session->adjustment_mix_effect, "core:adjustment-mix",
-            "Adjustment mix", kGpuAdjustmentMixEffect,
+            "Adjustment mix", gpu_blend_shader_source(kGpuAdjustmentMixEffect),
             "obs-fxm-adjustment-mix.effect",
             &session->adjustment_mix_effect))
         return original;
@@ -1427,10 +2183,36 @@ static bool set_gpu_layer_lighting_params(
     gs_texture_t *fallback_texture, const Title &title, const Layer &layer,
     double title_time, double local_time, const QPointF &origin,
     double logical_width, double logical_height, double sx, double sy,
-    double local_z_offset, double transform_time)
+    double local_z_offset, double transform_time,
+    const fxm::object3d::ModelMaterial *model_material = nullptr)
 {
     if (!session || !effect || !fallback_texture)
         return false;
+    /* A model's own material replaces the layer's material values; the
+     * layer still decides lighting and shadows. */
+    const fxm::object3d::ModelMaterial *mm = model_material;
+    const double specular_value = mm
+        ? (mm->has_specular ? mm->specular : 0.5)
+        : layer.material_specular.evaluate(local_time);
+    const double metallic_value = mm
+        ? (mm->has_metallic ? mm->metallic : 0.0)
+        : layer.material_metallic.evaluate(local_time);
+    const double roughness_value = mm
+        ? (mm->has_roughness ? mm->roughness : 0.5)
+        : layer.material_roughness.evaluate(local_time);
+    const double emission_value = mm
+        ? (mm->has_emission || !mm->emission_map.empty() ? 1.0 : 0.0)
+        : layer.material_emissive_intensity.evaluate(local_time);
+    double ior_scale = material_ior_reflectance_scale(layer, local_time);
+    if (mm) {
+        const double ior = mm->has_ior ? std::clamp(mm->ior, 1.0, 4.0) : 1.5;
+        ior_scale = ((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0)) / 0.04;
+    }
+    const uint32_t emissive = mm
+        ? (mm->has_emission ? mm->emission_color : 0xFFFFFFFFu)
+        : evaluated_material_emissive_color(layer, local_time);
+    const double normal_strength = mm ? mm->normal_strength
+                                      : layer.material_normal_strength;
 
     auto param = [effect](const char *name) {
         return fxm_effect_param(effect, name);
@@ -1511,19 +2293,15 @@ static bool set_gpu_layer_lighting_params(
                  session->mirror_clip.w());
 
     set_vec4(material_primary,
-             static_cast<float>(std::clamp(
-                 layer.material_specular.evaluate(local_time), 0.0, 1.0)),
-             shadeless ? 1.0f : 0.0f, 0.0f, 0.0f);
+             static_cast<float>(std::clamp(specular_value, 0.0, 1.0)),
+             shadeless ? 1.0f : 0.0f,
+             static_cast<float>(ior_scale),
+             0.0f);
     set_vec4(material_pbr,
-             static_cast<float>(std::clamp(
-                 layer.material_metallic.evaluate(local_time), 0.0, 1.0)),
-             static_cast<float>(std::clamp(
-                 layer.material_roughness.evaluate(local_time), 0.02, 1.0)),
+             static_cast<float>(std::clamp(metallic_value, 0.0, 1.0)),
+             static_cast<float>(std::clamp(roughness_value, 0.02, 1.0)),
              0.0f,
-             static_cast<float>(std::clamp(
-                 layer.material_emissive_intensity.evaluate(local_time),
-                 0.0, 16.0)));
-    const uint32_t emissive = evaluated_material_emissive_color(layer, local_time);
+             static_cast<float>(std::clamp(emission_value, 0.0, 16.0)));
     set_vec4(material_emissive,
              static_cast<float>((emissive >> 16) & 0xFFu) / 255.0f,
              static_cast<float>((emissive >> 8) & 0xFFu) / 255.0f,
@@ -1641,9 +2419,11 @@ static bool set_gpu_layer_lighting_params(
         set_vec3(environment_uniform, map_ready ? QVector3D() : environment);
         gs_effect_set_texture(environment_radiance,
             map_ready ? map.radiance : fallback_texture);
+        /* A 3D Object shows its diffuse map with scene lighting off too. */
         const TitleGpuRenderSession::MaterialAtlasGpu *atlas =
-            enabled || shadeless
-                    ? ensure_gpu_material_atlas(session, layer, map_ready)
+            enabled || shadeless || layer.type == LayerType::Object3D
+                    ? (mm ? ensure_gpu_material_atlas(session, *mm, map_ready)
+                          : ensure_gpu_material_atlas(session, layer, map_ready))
                     : nullptr;
         gs_effect_set_texture(material_atlas,
             atlas ? atlas->texture
@@ -1656,8 +2436,7 @@ static bool set_gpu_layer_lighting_params(
         };
         set_vec4(material_map_flags, has(0), has(1), has(2), has(3));
         set_vec4(material_map_flags2, has(4), has(5),
-                 static_cast<float>(std::clamp(
-                     layer.material_normal_strength, 0.0, 4.0)),
+                 static_cast<float>(std::clamp(normal_strength, 0.0, 4.0)),
                  has(6));
         const double box_width =
             std::max(0.0001, eval_box_width(layer, local_time));
@@ -1842,6 +2621,8 @@ static void release_gpu_extrusion_mesh(GpuExtrusionBuffers &mesh,
             gs_vertexbuffer_destroy(mesh.vertices);
         if (mesh.indices)
             gs_indexbuffer_destroy(mesh.indices);
+        if (mesh.ao_atlas)
+            gs_texture_destroy(mesh.ao_atlas);
     }
     mesh = {};
     key.clear();
@@ -1862,26 +2643,44 @@ static QPainterPath gpu_extrusion_outline(const Layer &layer, double local_time,
     return fill.united(stroker.createStroke(fill));
 }
 
+/* With `atlas`, every triangle gets its own three vertices so each can carry
+ * the atlas position of its tile as a second UV set; without it that set is
+ * unused but still present, because the mesh effect always reads it. */
 static GpuExtrusionBuffers create_gpu_extrusion_mesh(
-    const fxm::extrusion::IndexedMesh &mesh, const QRectF &raster_rect)
+    const fxm::extrusion::IndexedMesh &mesh, const QRectF &raster_rect,
+    const BakedAmbientOcclusion *atlas = nullptr,
+    const fxm::extrusion::IndexedMesh *layout_mesh = nullptr)
 {
-    const std::vector<fxm::extrusion::SideVertex> &vertices = mesh.vertices;
-    if (vertices.empty() || mesh.indices.empty())
+    const std::vector<fxm::extrusion::SideVertex> &source_vertices = mesh.vertices;
+    if (source_vertices.empty() || mesh.indices.empty())
         return {};
+    fxm::baked_ao::Layout ao_layout;
+    if (atlas)
+        ao_layout = fxm::baked_ao::build_layout(
+            layout_mesh ? *layout_mesh : mesh, atlas->radius);
+    const bool baked = atlas && atlas->valid() && ao_layout.valid() &&
+        ao_layout.width == atlas->width && ao_layout.height == atlas->height &&
+        mesh.indices.size() % 3 == 0;
+    const std::size_t vertex_count =
+        baked ? mesh.indices.size() : source_vertices.size();
     gs_vb_data *data = gs_vbdata_create();
     if (!data)
         return {};
-    data->num = vertices.size();
+    data->num = vertex_count;
     data->points = static_cast<vec3 *>(bzalloc(sizeof(vec3) * data->num));
     data->normals = static_cast<vec3 *>(bzalloc(sizeof(vec3) * data->num));
-    data->num_tex = 1;
+    data->num_tex = 2;
     data->tvarray = static_cast<gs_tvertarray *>(
-        bzalloc(sizeof(gs_tvertarray)));
-    data->tvarray[0].width = 2;
-    data->tvarray[0].array = bzalloc(sizeof(vec2) * data->num);
+        bzalloc(sizeof(gs_tvertarray) * 2));
+    for (int set = 0; set < 2; ++set) {
+        data->tvarray[set].width = 2;
+        data->tvarray[set].array = bzalloc(sizeof(vec2) * data->num);
+    }
     auto *uvs = static_cast<vec2 *>(data->tvarray[0].array);
-    for (std::size_t i = 0; i < vertices.size(); ++i) {
-        const fxm::extrusion::SideVertex &v = vertices[i];
+    auto *ao_uvs = static_cast<vec2 *>(data->tvarray[1].array);
+    for (std::size_t i = 0; i < vertex_count; ++i) {
+        const fxm::extrusion::SideVertex &v =
+            baked ? source_vertices[mesh.indices[i]] : source_vertices[i];
         vec3_set(&data->points[i], v.x, v.y, v.z);
         vec3_set(&data->normals[i], v.normal_x, v.normal_y, v.normal_z);
         vec2_set(&uvs[i],
@@ -1889,6 +2688,12 @@ static GpuExtrusionBuffers create_gpu_extrusion_mesh(
                                raster_rect.width()),
             static_cast<float>((v.sample_y - raster_rect.y()) /
                                raster_rect.height()));
+        if (baked) {
+            float u = 0.0f, w = 0.0f;
+            fxm::baked_ao::corner_uv(ao_layout, i / 3,
+                                     static_cast<int>(i % 3), u, w);
+            vec2_set(&ao_uvs[i], u, w);
+        }
     }
     /* Both buffers take ownership of their data. */
     GpuExtrusionBuffers buffers;
@@ -1897,12 +2702,28 @@ static GpuExtrusionBuffers create_gpu_extrusion_mesh(
         gs_vbdata_destroy(data);
         return {};
     }
-    const std::size_t bytes = mesh.indices.size() * sizeof(std::uint32_t);
-    void *indices = bmemdup(mesh.indices.data(), bytes);
+    std::vector<std::uint32_t> sequential;
+    if (baked) {
+        sequential.resize(vertex_count);
+        for (std::size_t i = 0; i < sequential.size(); ++i)
+            sequential[i] = static_cast<std::uint32_t>(i);
+    }
+    const std::vector<std::uint32_t> &index_source =
+        baked ? sequential : mesh.indices;
+    if (baked) {
+        const std::uint8_t *texels = atlas->texels.data();
+        buffers.ao_atlas = gs_texture_create(
+            static_cast<uint32_t>(atlas->width),
+            static_cast<uint32_t>(atlas->height), GS_R8, 1, &texels, 0);
+    }
+    const std::size_t bytes = index_source.size() * sizeof(std::uint32_t);
+    void *indices = bmemdup(index_source.data(), bytes);
     buffers.indices = gs_indexbuffer_create(
-        GS_UNSIGNED_LONG, indices, mesh.indices.size(), 0);
+        GS_UNSIGNED_LONG, indices, index_source.size(), 0);
     if (!buffers.indices) {
         gs_vertexbuffer_destroy(buffers.vertices);
+        if (buffers.ao_atlas)
+            gs_texture_destroy(buffers.ao_atlas);
         return {};
     }
     return buffers;
@@ -2512,6 +3333,105 @@ static void remember_chart_mesh(TitleGpuRenderSession *session,
     prebuild.frames.emplace(quantum, std::move(frame));
 }
 
+/* The mesh of a 3D Object layer. The unit mesh is uploaded once; the layer box
+ * and the Z size only move uniforms, so resizing rebuilds nothing. */
+static bool ensure_gpu_object3d_mesh(
+    TitleGpuRenderSession::LayerRaster &raster, const Layer &layer,
+    const QRectF &raster_rect, double depth, double local_time)
+{
+    std::string unit_key;
+    const std::shared_ptr<const fxm::object3d::Mesh> unit =
+        fxm::object3d::layer_unit_mesh(layer, &unit_key);
+    if (!unit || unit->indices.empty())
+        return false;
+    const double box_width = std::max(0.0001, eval_box_width(layer, local_time));
+    const double box_height = std::max(0.0001, eval_box_height(layer, local_time));
+    const double left = -eval_origin_x(layer, local_time) * box_width;
+    const double top = -eval_origin_y(layer, local_time) * box_height;
+    /* A Custom model keeps its own depth; only Scale sizes it. */
+    const double size_z = std::max(0.0001, fxm::object3d::layer_mesh_depth(
+        layer, box_width, box_height, depth));
+    const double front_z =
+        fxm::transform3d::layer_extrusion_front_z(layer, size_z);
+    raster.mesh_placement.offset = QVector3D(
+        static_cast<float>(left + box_width * 0.5),
+        static_cast<float>(top + box_height * 0.5),
+        static_cast<float>(front_z + size_z * 0.5));
+    raster.mesh_placement.scale = QVector3D(
+        static_cast<float>(box_width), static_cast<float>(box_height),
+        static_cast<float>(size_z));
+    raster.mesh_placement.parts = unit->parts;
+    /* The UVs pick the fill out of the box part of the raster. */
+    raster.mesh_placement.uv = QVector4D(
+        static_cast<float>((left - raster_rect.x()) / raster_rect.width()),
+        static_cast<float>((top - raster_rect.y()) / raster_rect.height()),
+        static_cast<float>(box_width / raster_rect.width()),
+        static_cast<float>(box_height / raster_rect.height()));
+
+    std::string key = "object3d|" + unit_key;
+    const bool has_atlas = layer.baked_ambient_occlusion &&
+        layer.baked_ambient_occlusion->valid();
+    if (has_atlas)
+        key += "|ao" + layer.baked_ambient_occlusion->signature + "|" +
+               std::to_string(static_cast<long long>(std::lround(box_width * 8))) +
+               "x" + std::to_string(static_cast<long long>(std::lround(box_height * 8))) +
+               "x" + std::to_string(static_cast<long long>(std::lround(size_z * 8)));
+    double ao_radius_px = 0.0;
+    const bool bake_now = fxm::baked_ao::bake_requested(layer.id, &ao_radius_px);
+    if (raster.extrusion_mesh && raster.extrusion_mesh_key == key && !bake_now)
+        return true;
+    release_gpu_extrusion_mesh(raster.extrusion_mesh, raster.extrusion_mesh_key);
+    fxm::extrusion::IndexedMesh mesh;
+    mesh.vertices.reserve(unit->vertices.size());
+    for (const fxm::object3d::Vertex &v : unit->vertices) {
+        fxm::extrusion::SideVertex out;
+        out.x = v.x;
+        out.y = v.y;
+        out.z = v.z;
+        out.normal_x = v.nx;
+        out.normal_y = v.ny;
+        out.normal_z = v.nz;
+        out.sample_x = v.u;
+        out.sample_y = v.v;
+        mesh.vertices.push_back(out);
+    }
+    mesh.indices = unit->indices;
+    /* The occlusion is traced on the mesh as it stands in the layer, the
+     * unit mesh scaled by the box and the Z size and moved by the placement. */
+    fxm::extrusion::IndexedMesh placed;
+    std::shared_ptr<const BakedAmbientOcclusion> atlas;
+    if (bake_now || has_atlas) {
+        placed = mesh;
+        for (fxm::extrusion::SideVertex &vertex : placed.vertices) {
+            vertex.x = static_cast<float>(
+                raster.mesh_placement.offset.x() +
+                vertex.x * raster.mesh_placement.scale.x());
+            vertex.y = static_cast<float>(
+                raster.mesh_placement.offset.y() +
+                vertex.y * raster.mesh_placement.scale.y());
+            vertex.z = static_cast<float>(
+                raster.mesh_placement.offset.z() +
+                vertex.z * raster.mesh_placement.scale.z());
+        }
+        if (bake_now) {
+            std::shared_ptr<const BakedAmbientOcclusion> baked;
+            if (!fxm::baked_ao::layer_geometry_is_animated(layer))
+                baked = fxm::baked_ao::bake(
+                    placed, fxm::baked_ao::radius_for(size_z, ao_radius_px));
+            fxm::baked_ao::store_result(layer.id, std::move(baked));
+        }
+        atlas = fxm::baked_ao::matching_atlas(layer, placed);
+        if (!atlas && has_atlas)
+            fxm::baked_ao::mark_stale(layer.id);
+    }
+    raster.extrusion_mesh = create_gpu_extrusion_mesh(
+        mesh, QRectF(0.0, 0.0, 1.0, 1.0), atlas.get(), &placed);
+    if (!raster.extrusion_mesh)
+        return false;
+    raster.extrusion_mesh_key = key;
+    return true;
+}
+
 /* Builds or refreshes the wall mesh of a solid layer. The shadow pass and the
  * colour pass share it. Returns false when the layer has no walls. */
 static bool ensure_gpu_extrusion_mesh(
@@ -2524,6 +3444,10 @@ static bool ensure_gpu_extrusion_mesh(
     const QRectF raster_rect(sx * origin.x(), sy * origin.y(),
                              std::max(0.0001, sx * logical_width),
                              std::max(0.0001, sy * logical_height));
+    raster.mesh_placement = GpuMeshPlacement{};
+    if (layer.type == LayerType::Object3D)
+        return ensure_gpu_object3d_mesh(raster, layer, raster_rect, depth,
+                                        local_time);
     const bool is_shape = layer.type == LayerType::Shape;
     const bool is_chart = layer.type == LayerType::Chart;
     if (!is_shape && !is_chart && !raster.solid_text)
@@ -2610,9 +3534,16 @@ static bool ensure_gpu_extrusion_mesh(
     } else {
         key_stream << "text|" << raster.solid_text->content;
     }
+    if (layer.baked_ambient_occlusion && layer.baked_ambient_occlusion->valid())
+        key_stream << "|ao" << layer.baked_ambient_occlusion->signature;
     const std::string key = key_stream.str();
     const double fxm_prof_prep = fxm_prof_total.nsecsElapsed() / 1e6;
-    if (!raster.extrusion_mesh || raster.extrusion_mesh_key != key) {
+    /* A save asked for this layer's occlusion: build the mesh once more and
+     * bake it, even when the cached mesh is current. */
+    double ao_radius_px = 0.0;
+    const bool bake_now = !is_chart &&
+        fxm::baked_ao::bake_requested(layer.id, &ao_radius_px);
+    if (!raster.extrusion_mesh || raster.extrusion_mesh_key != key || bake_now) {
         QElapsedTimer fxm_prof_build; fxm_prof_build.start();
         release_gpu_extrusion_mesh(raster.extrusion_mesh,
                                    raster.extrusion_mesh_key);
@@ -2630,7 +3561,19 @@ static bool ensure_gpu_extrusion_mesh(
         if (is_chart)
             remember_chart_mesh(session, layer, local_time, depth, walls);
         const double fxm_prof_walls = fxm_prof_build.nsecsElapsed() / 1e6;
-        raster.extrusion_mesh = create_gpu_extrusion_mesh(walls, raster_rect);
+        if (bake_now) {
+            std::shared_ptr<const BakedAmbientOcclusion> baked;
+            if (!fxm::baked_ao::layer_geometry_is_animated(layer))
+                baked = fxm::baked_ao::bake(
+                    walls, fxm::baked_ao::radius_for(depth, ao_radius_px));
+            fxm::baked_ao::store_result(layer.id, std::move(baked));
+        }
+        const std::shared_ptr<const BakedAmbientOcclusion> atlas =
+            is_chart ? nullptr : fxm::baked_ao::matching_atlas(layer, walls);
+        if (!atlas && layer.baked_ambient_occlusion && !is_chart)
+            fxm::baked_ao::mark_stale(layer.id);
+        raster.extrusion_mesh =
+            create_gpu_extrusion_mesh(walls, raster_rect, atlas.get());
         {
             QFile f(QDir::temp().filePath("fxm-mesh-profile.txt"));
             if (f.open(QIODevice::Append | QIODevice::Text)) {
@@ -2698,6 +3641,16 @@ static bool draw_gpu_extrusion_walls(
             sy, depth, local_time))
         return true;
 
+    /* A model with its own materials is drawn one material at a time. */
+    const bool model_materials =
+        fxm::object3d::layer_uses_model_materials(layer);
+    fxm::object3d::ModelInfo model_info;
+    if (model_materials)
+        model_info = fxm::object3d::read_layer_model_info(layer);
+    static const fxm::object3d::ModelMaterial kPlainMaterial;
+    auto draw_part = [&](const fxm::object3d::ModelMaterial *material,
+                         std::uint32_t first_index, std::uint32_t index_count,
+                         bool whole) -> bool {
     gs_eparam_t *image = fxm_effect_param(effect, "image");
     gs_eparam_t *weight_param = fxm_effect_param(effect, "weight");
     gs_eparam_t *mask = fxm_effect_param(effect, "postProjectionMask");
@@ -2718,20 +3671,70 @@ static bool draw_gpu_extrusion_walls(
         !set_gpu_layer_lighting_params(
             session, effect, texture, title, layer, title_time, local_time,
             origin, logical_width, logical_height, sx, sy, 0.0,
-            transform_time))
+            transform_time,
+            model_materials ? (material ? material : &kPlainMaterial) : nullptr))
         return false;
     const bool use_mask =
         projected_mask && projected_mask_mode != MaskMode::None;
     gs_eparam_t *raster_size = fxm_effect_param(effect, "meshRasterSize");
-    if (!raster_size)
+    gs_eparam_t *unfold = fxm_effect_param(effect, "meshUnfold");
+    if (!raster_size || !unfold)
         return false;
+    /* Extrusion walls unfold the face artwork and maps outwards; a 3D
+     * Object's UVs already say where everything goes. */
+    gs_effect_set_float(unfold,
+                        layer.type == LayerType::Object3D ? 0.0f : 1.0f);
     struct vec2 raster_value;
     vec2_set(&raster_value,
              static_cast<float>(std::max(0.0001, sx * logical_width)),
              static_cast<float>(std::max(0.0001, sy * logical_height)));
     gs_effect_set_vec2(raster_size, &raster_value);
+    gs_eparam_t *mesh_scale = fxm_effect_param(effect, "meshScale");
+    gs_eparam_t *mesh_offset = fxm_effect_param(effect, "meshOffset");
+    gs_eparam_t *mesh_uv = fxm_effect_param(effect, "meshUvTransform");
+    if (!mesh_scale || !mesh_offset || !mesh_uv)
+        return false;
+    {
+        const GpuMeshPlacement &placement = raster.mesh_placement;
+        struct vec3 value;
+        vec3_set(&value, placement.scale.x(), placement.scale.y(),
+                 placement.scale.z());
+        gs_effect_set_vec3(mesh_scale, &value);
+        vec3_set(&value, placement.offset.x(), placement.offset.y(),
+                 placement.offset.z());
+        gs_effect_set_vec3(mesh_offset, &value);
+        struct vec4 uv_value;
+        vec4_set(&uv_value, placement.uv.x(), placement.uv.y(),
+                 placement.uv.z(), placement.uv.w());
+        gs_effect_set_vec4(mesh_uv, &uv_value);
+    }
+    {
+        const bool has_ao = raster.extrusion_mesh.ao_atlas != nullptr;
+        if (gs_eparam_t *ao_atlas = fxm_effect_param(effect, "aoAtlas"))
+            gs_effect_set_texture(ao_atlas, raster.extrusion_mesh.ao_atlas);
+        if (gs_eparam_t *ao_amount = fxm_effect_param(effect, "aoAmount"))
+            gs_effect_set_float(ao_amount, has_ao ? 1.0f : 0.0f);
+    }
     gs_effect_set_texture(image, texture);
-    gs_effect_set_float(weight_param, weight);
+    gs_effect_set_float(weight_param,
+        weight * static_cast<float>(material && material->has_alpha
+                                        ? std::clamp(material->alpha, 0.0, 1.0)
+                                        : 1.0));
+    if (gs_eparam_t *tint = fxm_effect_param(effect, "meshTint")) {
+        /* A texture shows as it is; without one the material colour. */
+        float r = 1.0f, g = 1.0f, b = 1.0f;
+        if (material && material->has_diffuse_color &&
+            material->diffuse_map.empty()) {
+            r = static_cast<float>((material->diffuse_color >> 16) & 0xFFu) / 255.0f;
+            g = static_cast<float>((material->diffuse_color >> 8) & 0xFFu) / 255.0f;
+            b = static_cast<float>(material->diffuse_color & 0xFFu) / 255.0f;
+        }
+        struct vec4 value;
+        vec4_set(&value, r, g, b, 1.0f);
+        gs_effect_set_vec4(tint, &value);
+    }
+    if (gs_eparam_t *replace = fxm_effect_param(effect, "meshTintReplace"))
+        gs_effect_set_float(replace, model_materials ? 1.0f : 0.0f);
     gs_effect_set_texture(mask, use_mask ? projected_mask : texture);
     gs_effect_set_int(mask_enabled, use_mask ? 1 : 0);
     gs_effect_set_int(mask_mode, static_cast<int>(projected_mask_mode));
@@ -2759,9 +3762,26 @@ static bool draw_gpu_extrusion_walls(
     gs_matrix_push();
     gs_matrix_set(&model_view);
     while (gs_effect_loop(effect, "Mesh")) {
-        raster.extrusion_mesh.draw();
+        if (whole)
+            raster.extrusion_mesh.draw();
+        else
+            raster.extrusion_mesh.draw_range(first_index, index_count);
     }
     gs_matrix_pop();
+    return true;
+    };
+    const std::vector<fxm::object3d::MeshPart> &parts = raster.mesh_placement.parts;
+    if (!model_materials || parts.empty())
+        return draw_part(nullptr, 0, 0, true);
+    for (const fxm::object3d::MeshPart &part : parts) {
+        const fxm::object3d::ModelMaterial *material =
+            part.material >= 0 &&
+                    part.material < static_cast<int>(model_info.materials.size())
+                ? &model_info.materials[static_cast<std::size_t>(part.material)]
+                : nullptr;
+        if (!draw_part(material, part.first_index, part.index_count, false))
+            return false;
+    }
     return true;
 }
 
@@ -2800,7 +3820,11 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
             title, layer,
             gpu_layer_transform_time(title, layer, title_time)) &&
         (layer.type == LayerType::Shape || layer.type == LayerType::Chart ||
-         raster_entry->solid_text);
+         layer.type == LayerType::Object3D || raster_entry->solid_text);
+    /* A 3D Object is only its mesh; its raster is the fill the UVs sample,
+     * never a flat face. */
+    if (layer.type == LayerType::Object3D && !solid)
+        return true;
     /* A chart's solids get both faces from the mesh. The flat artwork (grid,
      * axes, labels, legend) is drawn once, on the plane the extrusion
      * direction names: behind the front bevel for Backwards, the layer plane
@@ -3216,7 +4240,8 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
         gs_matrix_translate3f(0.0f, 0.0f, static_cast<float>(face_z));
     /* A face of a solid seen from behind is hidden. Drawing it anyway lets its
      * antialiased rim bleed along the silhouette. */
-    bool face_hidden = chart_solid && back_cap_depth > 0.0;
+    bool face_hidden = (chart_solid && back_cap_depth > 0.0) ||
+        layer.type == LayerType::Object3D;
     if (!face_hidden && hardware_depth &&
         fxm::transform3d::layer_has_extrusion(title, layer, transform_time)) {
         bool invertible = false;
@@ -3448,7 +4473,7 @@ static gs_texture_t *apply_gpu_adjustment_motion_blur(
             title_gpu_render_session_is_realtime_output(session) ? 6 : 12);
         std::size_t slot = history.frames.size();
         if (slot < static_cast<std::size_t>(history_cap)) {
-            history.frames.push_back(gs_texrender_create(GS_BGRA, GS_ZS_NONE));
+            history.frames.push_back(gs_texrender_create(session->color_format, GS_ZS_NONE));
             history.times.push_back(-1.0);
         } else {
             slot = history.next % history.frames.size();
@@ -4206,6 +5231,7 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
             .arg(layer.asset_owner_id.empty() ? 0 : 1));
     }
     if (!persistence_motion_bypass && motion_config &&
+        !session->editor_manipulation &&
         motion.effect_opacity > 0.0f &&
         motion.effect_size > 0.0f) {
         GpuLayerMotionPlan plan = plan_gpu_layer_motion(
@@ -4240,7 +5266,25 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
          * each shutter time. Full temporal rendering remains for animated Trim
          * Paths, active text transitions, animated source/effect geometry,
          * ticker content, active transition blur and screen-space effects. */
-        if (!requires_full_temporal_pipeline) {
+        /* Re-rasterizing a layer for every shutter sample is CPU work that can
+         * take the whole frame. Live output spends at most this much on it;
+         * layers past the budget get the GPU transform blur of their current
+         * raster instead. Export and prerender are not limited. */
+        constexpr double kMotionRasterBudgetMs = 6.0;
+        const bool budgeted_raster = requires_full_temporal_pipeline &&
+            temporal_base_raster && session->motion_temporal_depth == 0 &&
+            entry.texture && title_gpu_render_session_is_realtime_output(session);
+        int affordable_samples = 64;
+        if (budgeted_raster) {
+            const auto learnt =
+                session->motion_sample_cost_ms.find(resolved_raster_id);
+            const double cost = learnt != session->motion_sample_cost_ms.end()
+                ? std::max(0.05, learnt->second) : 1.0;
+            affordable_samples = static_cast<int>(std::clamp(
+                (kMotionRasterBudgetMs - session->motion_budget_spent_ms) / cost,
+                0.0, 64.0));
+        }
+        if (!requires_full_temporal_pipeline || affordable_samples < 2) {
             if (travel < 0.01) {
                 return render_gpu_layer_to_target(
                     session, title, temporal_layer, title_time, target,
@@ -4292,14 +5336,17 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
             const double density = temporal_base_raster
                 ? (projected_motion ? 0.18 : 0.12)
                 : (projected_motion ? 0.42 : 0.30);
-            const int samples = gpu_motion_sampling_count(
-                session, motion.effect_samples, travel, density, sample_cap);
+            const int samples = std::min(affordable_samples,
+                gpu_motion_sampling_count(
+                    session, motion.effect_samples, travel, density,
+                    sample_cap));
+            const auto raster_started = std::chrono::steady_clock::now();
 
             gs_texrender_t *local_motion_sample_target = nullptr;
             gs_texrender_t *local_motion_accum_target = nullptr;
             const bool nested_temporal_pass = session->motion_temporal_depth > 0;
             if (nested_temporal_pass) {
-                local_motion_sample_target = fxm_create_motion_blur_sample_target();
+                local_motion_sample_target = fxm_create_motion_blur_sample_target(session->color_format);
                 local_motion_accum_target = fxm_create_motion_blur_accumulation_target();
                 if (!local_motion_sample_target ||
                     !local_motion_accum_target) {
@@ -4456,6 +5503,17 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
                 }
             }
             release_temporal_resources();
+            if (budgeted_raster) {
+                const double elapsed_ms =
+                    std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - raster_started)
+                        .count();
+                session->motion_budget_spent_ms += elapsed_ms;
+                double &cost = session->motion_sample_cost_ms
+                    .try_emplace(resolved_raster_id, elapsed_ms / samples)
+                    .first->second;
+                cost += (elapsed_ms / samples - cost) * 0.1;
+            }
             if (!accumulation_ok) {
                 /* A transition sample may fail because its dynamic text raster
                  * throws, a first-use temporal shader is still compiling, or a
@@ -4559,7 +5617,7 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
         gs_texrender_t *local_motion_accum_target = nullptr;
         const bool nested_temporal_pass = session->motion_temporal_depth > 0;
         if (nested_temporal_pass) {
-            local_motion_sample_target = fxm_create_motion_blur_sample_target();
+            local_motion_sample_target = fxm_create_motion_blur_sample_target(session->color_format);
             local_motion_accum_target = fxm_create_motion_blur_accumulation_target();
             if (!local_motion_sample_target || !local_motion_accum_target) {
                 if (local_motion_sample_target)
@@ -4716,7 +5774,7 @@ static gs_texture_t *apply_gpu_mask(TitleGpuRenderSession *session,
               session->masked_target_resource->texture())
         : nullptr;
     if (masked_storage && layer_texture == masked_storage) {
-        layer_snapshot = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+        layer_snapshot = gs_texrender_create(session->color_format, GS_ZS_NONE);
         if (!layer_snapshot ||
             !copy_full_canvas_gpu_texture(session, layer_texture, layer_snapshot)) {
             if (layer_snapshot)
@@ -4726,7 +5784,7 @@ static gs_texture_t *apply_gpu_mask(TitleGpuRenderSession *session,
         layer_texture = gs_texrender_get_texture(layer_snapshot);
     }
     if (masked_storage && mask_texture == masked_storage) {
-        mask_snapshot = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+        mask_snapshot = gs_texrender_create(session->color_format, GS_ZS_NONE);
         if (!mask_snapshot ||
             !copy_full_canvas_gpu_texture(session, mask_texture, mask_snapshot)) {
             if (layer_snapshot)
@@ -4825,6 +5883,10 @@ static bool replace_full_canvas_gpu_texture(TitleGpuRenderSession *session,
         gs_texture_get_width(texture) != session->width ||
         gs_texture_get_height(texture) != session->height)
         return false;
+    /* A resource copy cannot convert: draw a floating-point frame into the
+     * 8-bit surface instead. */
+    if (gs_texture_get_color_format(texture) == GS_RGBA16F)
+        return copy_full_canvas_gpu_texture(session, texture, target);
 
     /* Publication is not a composition pass. Allocate and canonically clear
      * the inactive presentation target, then replace its complete resource.

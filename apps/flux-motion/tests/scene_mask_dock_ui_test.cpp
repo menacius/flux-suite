@@ -10,6 +10,7 @@
 
 /* Icons are not under test; the panels are built without the asset package. */
 QString fxm_asset_path(const char *) { return {}; }
+const char *fxm_tr_c(const char *key) { return key; }
 
 static QString settings_file;
 

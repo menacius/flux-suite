@@ -26,6 +26,10 @@ QImage render_title_to_image_obs(const Title &title, double time,
                                  uint64_t model_revision = 0);
 QImage render_title_to_image_scaled(const Title &title, double time,
                                     double scale, bool editor_draft = false);
+/* The box a layer's effects are placed in, as canvas coordinates 0..1. */
+bool title_layer_effect_space(const Title &title, const std::string &layer_id,
+                              double time, QPointF *origin, QPointF *axis_x,
+                              QPointF *axis_y);
 QImage render_title_region_to_image(const Title &title, double time,
                                     const QRect &region,
                                     uint64_t model_revision = 0);
@@ -76,6 +80,15 @@ using SceneMaskControlsOpener = void (*)(obs_source_t *source,
  * controls without coupling the shared source implementation to Qt widgets. */
 void title_source_set_scene_mask_controls_opener(
     SceneMaskControlsOpener opener);
+/* Operator camera selection for OBS sources. A graphic with more than one
+ * camera can be viewed through any of its own cameras (Asset Layer cameras
+ * are internal and excluded). An empty or unknown id follows the title's
+ * authored camera and camera switches. */
+int title_source_selectable_camera_count(const Title &title);
+bool title_source_camera_is_selectable(const Title &title,
+                                       const std::string &camera_id);
+std::string title_source_effective_camera_override(
+    const Title &title, const std::string &requested_camera_id);
 void release_title_gpu_render_resources();
 /* Invalidates every live source presentation at a frontend lifecycle boundary
  * (most importantly scene-collection cleanup/change).  The next video tick
@@ -190,6 +203,9 @@ void title_gpu_render_session_update(TitleGpuRenderSession *session, const Title
                                      bool transform_only_update = false);
 void title_gpu_render_session_set_preview_quality(TitleGpuRenderSession *session,
                                                    double scale, bool editor_draft);
+/* Suspends Motion Blur while the editor canvas drags a layer or a handle. */
+void title_gpu_render_session_set_editor_manipulation(
+    TitleGpuRenderSession *session, bool manipulating);
 void title_gpu_render_session_set_render_request(
     TitleGpuRenderSession *session, const TitleGpuRenderRequest &request);
 void title_gpu_render_session_set_realtime_output(
@@ -202,6 +218,11 @@ void title_gpu_render_session_set_transition_input_preview(
     TitleGpuRenderSession *session, bool enabled);
 void title_gpu_render_session_set_scene_mask_placeholder_preview(
     TitleGpuRenderSession *session, bool enabled);
+/* Renders every layer of the session's title through `camera_id` (the same
+ * runtime override the editor's 3D views use). Empty restores the authored
+ * camera. The session's private title copy is changed; the store is not. */
+void title_gpu_render_session_set_camera_override(
+    TitleGpuRenderSession *session, const std::string &camera_id);
 void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
                                            const Title &title, double time,
                                            uint64_t model_revision,
@@ -291,3 +312,4 @@ bool title_gpu_render_session_submit_gpu_cached_prefix(
 #define PROP_SCENE_MASKS_GROUP "scene_masks"
 #define PROP_SCENE_MASK_PREFIX "scene_mask_"
 #define PROP_SCENE_MASK_CLIP_TO_BOUNDS "scene_masks_clip_to_bounds"
+#define PROP_CAMERA_OVERRIDE "camera_override"

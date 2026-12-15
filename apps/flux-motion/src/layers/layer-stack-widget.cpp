@@ -1,5 +1,6 @@
 #include "title-editor-internal.h"
 #include "title-localization.h"
+#include "blend-mode-ui.h"
 #include "fxm-dock-bar.h"
 #include "fxm-modern-controls.h"
 #include "effect-runtime.h"
@@ -406,6 +407,27 @@ static QColor layer_row_widget_foreground(const QWidget *widget,
         return fxm_icon_color();
     return widget->palette().color(
         widget->isEnabled() ? QPalette::Active : QPalette::Disabled, role);
+}
+
+/* The camera that renders at `time`: the animated switch track when the
+ * title has one, otherwise the authored active camera. */
+static std::string layer_stack_camera_id_from_owner(const std::string &owner_id)
+{
+    static const std::string prefix = "camera:";
+    return owner_id.rfind(prefix, 0) == 0 ? owner_id.substr(prefix.size())
+                                          : owner_id;
+}
+
+static std::string layer_stack_active_camera_id(const Title &title, double time)
+{
+    std::string id = title.active_camera.is_animated()
+        ? title.active_camera.evaluate(std::max(0.0, time))
+        : title.active_camera_id;
+    if (id.empty())
+        id = title.active_camera_id;
+    if (id.empty())
+        id = QStringLiteral("default").toStdString();
+    return id;
 }
 
 static void set_layer_row_button_icon(QToolButton *button,
@@ -1371,6 +1393,27 @@ void LayerStack::update_property_rows()
         QListWidgetItem *item = list_->item(row);
         if (!item) continue;
         const QString row_kind = item->data(Qt::UserRole + 1).toString();
+        if (row_kind == QStringLiteral("camera")) {
+            QWidget *camera_widget = list_->itemWidget(item);
+            auto *eye = camera_widget
+                ? camera_widget->findChild<QToolButton *>(
+                      QStringLiteral("cameraActiveButton"))
+                : nullptr;
+            if (eye) {
+                const bool active = layer_stack_active_camera_id(
+                    *title_, playhead_) ==
+                    layer_stack_camera_id_from_owner(
+                        item->data(Qt::UserRole).toString().toStdString());
+                if (eye->isChecked() != active) {
+                    QSignalBlocker blocker(eye);
+                    eye->setChecked(active);
+                    set_layer_row_button_icon(
+                        eye, active ? "visibility-normal.svg"
+                                    : "no-visibility.svg");
+                }
+            }
+            continue;
+        }
         if (row_kind != QStringLiteral("property") &&
             row_kind != QStringLiteral("property_channel"))
             continue;
@@ -1745,6 +1788,28 @@ void LayerStack::populate()
                             *title_, timeline_row.owner_id);
                         return camera && camera->timeline_expanded;
                     })();
+            if (!is_light && !timeline_row.is_camera_switch) {
+                /* The eye is lit for the camera that renders at the playhead.
+                 * Clicking another camera makes it the render camera. */
+                auto *eye = new LayerRowIconButton(row_widget);
+                eye->setObjectName(QStringLiteral("cameraActiveButton"));
+                eye->setCheckable(true);
+                eye->setChecked(layer_stack_active_camera_id(*title_, playhead_) ==
+                                layer_stack_camera_id_from_owner(timeline_row.owner_id));
+                set_layer_row_button_icon(
+                    eye, eye->isChecked() ? "visibility-normal.svg"
+                                          : "no-visibility.svg");
+                eye->setToolTip(fxm_tr("OBSTitles.CameraActiveTooltip"));
+                eye->setFixedSize(kLayerVisibilityWidth, 20);
+                eye->setIconSize(QSize(kLayerRowIconExtent, kLayerRowIconExtent));
+                eye->setAutoRaise(true);
+                eye->setStyleSheet(row_button_style);
+                connect(eye, &QToolButton::clicked, this,
+                        [this, owner = timeline_row.owner_id]() {
+                    emit camera_activate_requested(owner);
+                });
+                layout->addWidget(eye);
+            }
             auto *caret = new FxmCaretButton(row_widget);
             caret->setCaretState(expanded ? 2 : 0);
             caret->setFixedSize(20, 20);
@@ -2302,12 +2367,7 @@ void LayerStack::populate()
         mode->setStyleSheet(layer_combo_style);
         enforce_layer_row_compact_field(mode);
         mode->setToolTip(fxm_tr("OBSTitles.LayerModesTooltip"));
-        mode->addItem(fxm_tr("OBSTitles.Normal"), (int)EffectBlendMode::Normal);
-        mode->addItem(fxm_tr("OBSTitles.BlendModeMultiply"), (int)EffectBlendMode::Multiply);
-        mode->addItem(fxm_tr("OBSTitles.BlendModeAdditive"), (int)EffectBlendMode::Additive);
-        mode->addItem(fxm_tr("OBSTitles.BlendModeScreen"), (int)EffectBlendMode::Screen);
-        mode->addItem(fxm_tr("OBSTitles.BlendModeOverlay"), (int)EffectBlendMode::Overlay);
-        mode->addItem(fxm_tr("OBSTitles.BlendModeColor"), (int)EffectBlendMode::Color);
+        add_blend_mode_items(mode, true);
         int mode_idx = mode->findData((int)l->blend_mode);
         mode->setCurrentIndex(mode_idx >= 0 ? mode_idx : 0);
         mode->setEnabled(!is_non_raster_layer);
@@ -2497,12 +2557,16 @@ void LayerStack::populate()
         dimension_toggle->setCheckable(true);
         dimension_toggle->setChecked(supports_3d &&
             l->dimension_mode == LayerDimensionMode::ThreeD);
-        dimension_toggle->setEnabled(supports_3d && !l->locked);
+        /* A 3D Object has no 2D form, so its switch stays on 3D. */
+        const bool always_3d = layer_type_is_object3d(l->type);
+        dimension_toggle->setEnabled(supports_3d && !l->locked && !always_3d);
         dimension_toggle->setFixedSize(24, 24);
         dimension_toggle->setIconSize(QSize(kLayerRowIconExtent, kLayerRowIconExtent));
         dimension_toggle->setAutoRaise(false);
         dimension_toggle->setCursor(supports_3d ? Qt::PointingHandCursor : Qt::ArrowCursor);
-        dimension_toggle->setToolTip(supports_3d
+        dimension_toggle->setToolTip(always_3d
+            ? fxm_tr("OBSTitles.Object3DAlways3D")
+            : supports_3d
             ? fxm_tr("OBSTitles.ToggleThisLayerBetweenTheLegacy2D")
             : fxm_tr("OBSTitles.ThisLayerTypeDoesNotSupport3D"));
         auto update_dimension_toggle = [dimension_toggle, supports_3d](bool is_3d) {

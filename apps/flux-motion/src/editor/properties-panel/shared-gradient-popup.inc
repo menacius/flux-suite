@@ -91,6 +91,7 @@ bool fxm_edit_gradient_popup(QWidget *anchor, const QString &title,
     grid->addWidget(type, 0, 1);
     grid->addWidget(new QLabel(fxm_tr("OBSTitles.Angle"), form), 0, 2);
     grid->addWidget(angle, 0, 3);
+    fxm_attach_angle_dial(angle);
     grid->addWidget(new QLabel(fxm_tr("OBSTitles.SpreadLabel"), form), 1, 0);
     grid->addWidget(spread, 1, 1);
     grid->addWidget(reverse, 1, 2, 1, 2);

@@ -1,5 +1,6 @@
 #include "effect-preset-catalog.h"
 #include "effect-runtime.h"
+#include "flux-flare.h"
 #include "preset-category-path.h"
 #include "extensions/effect-extension-catalog.h"
 #include "asset-path-provider.h"
@@ -147,7 +148,7 @@ void apply_parameter_overrides(LayerEffect &effect, const QJsonObject &p)
     effect.blend_mode = static_cast<EffectBlendMode>(
         std::clamp(integer("blendMode", static_cast<int>(effect.blend_mode)),
                    static_cast<int>(EffectBlendMode::Normal),
-                   static_cast<int>(EffectBlendMode::Color)));
+                   static_cast<int>(EffectBlendMode::AlphaAdd)));
 
     effect.effect_fill_type = integer("fillType", effect.effect_fill_type);
     effect.effect_join_style = integer("joinStyle", effect.effect_join_style);
@@ -226,7 +227,8 @@ void apply_parameter_overrides(LayerEffect &effect, const QJsonObject &p)
     effect.effect_speed = finite_clamp(effect.effect_speed, -100.0f, 100.0f, 1.0f);
     effect.effect_center_x = finite_clamp(effect.effect_center_x, -4.0f, 4.0f, 0.5f);
     effect.effect_center_y = finite_clamp(effect.effect_center_y, -4.0f, 4.0f, 0.5f);
-    effect.effect_complexity = finite_clamp(effect.effect_complexity, 1.0f, 12.0f, 4.0f);
+    effect.effect_complexity = finite_clamp(effect.effect_complexity, 1.0f,
+        effect.type == LayerEffectType::Posterize ? 64.0f : 12.0f, 4.0f);
     if ((effect.type == LayerEffectType::Noise || effect.type == LayerEffectType::Grain ||
         effect.type == LayerEffectType::FilmDistortion || effect.type == LayerEffectType::AnalogDistortion ||
         effect.type == LayerEffectType::DigitalDistortion) && effect.extension_schema_version >= 1) {
@@ -397,7 +399,7 @@ LayerEffect make_default_layer_effect(LayerEffectType type)
         effect.effect_opacity = 0.45f;
         break;
     case LayerEffectType::ColorOverlay:
-        effect.blend_mode = EffectBlendMode::Color;
+        effect.blend_mode = EffectBlendMode::Normal;
         effect.effect_color = effect.tint_color;
         effect.effect_opacity = effect.tint_amount;
         break;
@@ -413,7 +415,6 @@ LayerEffect make_default_layer_effect(LayerEffectType type)
         effect.effect_blur_type = static_cast<int>(ShadowBlurType::Gaussian);
         break;
     case LayerEffectType::Bloom:
-        effect.blend_mode = EffectBlendMode::Screen;
         effect.effect_color = 0xFFFFFFFF;
         effect.effect_opacity = 0.8f;
         effect.effect_size = 24.0f;
@@ -427,7 +428,6 @@ LayerEffect make_default_layer_effect(LayerEffectType type)
         effect.effect_angle = 135.0f;
         effect.effect_opacity = 0.8f;
         effect.effect_spread = 0.5f;
-        effect.blend_mode = EffectBlendMode::Overlay;
         break;
     case LayerEffectType::MotionBlur:
         effect.effect_size = 180.0f;
@@ -439,18 +439,13 @@ LayerEffect make_default_layer_effect(LayerEffectType type)
     case LayerEffectType::LensFlare:
         effect.blend_mode = EffectBlendMode::Screen;
         effect.effect_profile = 0;
-        effect.effect_color = 0xFFFFD59A;
-        effect.effect_secondary_color = 0xFF4EA3FF;
-        effect.effect_opacity = 0.85f;
+        effect.effect_color = 0xFFFFFFFF;
+        effect.effect_opacity = 1.0f;
         effect.effect_amount = 1.0f;
         effect.effect_scale = 1.0f;
-        effect.effect_size = 0.22f;
-        effect.effect_spread = 0.8f;
-        effect.effect_falloff = 2.0f;
-        effect.effect_center_x = 0.5f;
-        effect.effect_center_y = 0.5f;
-        effect.effect_samples = 6;
-        effect.effect_complexity = 6.0f;
+        effect.effect_center_x = 0.3f;
+        effect.effect_center_y = 0.34f;
+        fxm::flare::initialize_effect(effect);
         break;
     case LayerEffectType::Vignette:
         effect.blend_mode = EffectBlendMode::Multiply;
@@ -608,7 +603,6 @@ LayerEffect make_default_layer_effect(LayerEffectType type)
         effect.effect_affect_alpha = true;
         break;
     case LayerEffectType::Glare:
-        effect.blend_mode = EffectBlendMode::Screen;
         effect.effect_color = 0xFFFFE6C0;
         effect.effect_secondary_color = 0xFF78AFFF;
         effect.effect_opacity = 0.85f;
@@ -622,7 +616,6 @@ LayerEffect make_default_layer_effect(LayerEffectType type)
         effect.effect_softness = 0.28f;
         break;
     case LayerEffectType::Halation:
-        effect.blend_mode = EffectBlendMode::Screen;
         effect.effect_color = 0xFFFF5A30;
         effect.effect_secondary_color = 0xFFFF9A52;
         effect.effect_opacity = 0.58f;

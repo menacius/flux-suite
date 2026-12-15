@@ -1053,7 +1053,8 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     btn_light_color_->setFixedHeight(24);
     btn_light_color_->setToolTip(fxm_tr("OBSTitles.LightColorTooltip"));
     style_push_button(btn_light_color_);
-    add_form_row(light_form, fxm_tr("OBSTitles.Color"), btn_light_color_);
+    add_form_row(light_form, fxm_tr("OBSTitles.Color"),
+                 with_kf(btn_light_color_, btn_kf_light_color_ = mk_kf_button(QStringLiteral("Toggle light colour keyframe"))));
 
     spn_light_intensity_ = mk_dspin(0.0, 100000.0, 1.0);
     spn_light_intensity_->setDecimals(2);
@@ -1061,7 +1062,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     spn_light_intensity_->setToolTip(
         fxm_tr("OBSTitles.LightBrightnessTooltip"));
     add_form_row(light_form, fxm_tr("OBSTitles.LightBrightness"),
-                 spn_light_intensity_);
+                 with_kf(spn_light_intensity_, btn_kf_light_intensity_ = mk_kf_button(QStringLiteral("Toggle brightness keyframe"))));
 
     spn_light_source_size_ = mk_dspin(0.1, 100000.0, 0.1);
     spn_light_source_size_->setDecimals(2);
@@ -1069,7 +1070,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     spn_light_source_size_->setToolTip(
         fxm_tr("OBSTitles.LightSourceSizeTooltip"));
     add_form_row(light_form, fxm_tr("OBSTitles.LightSourceSize"),
-                 spn_light_source_size_);
+                 with_kf(spn_light_source_size_, btn_kf_light_source_size_ = mk_kf_button(QStringLiteral("Toggle source size keyframe"))));
 
     cmb_light_falloff_ = new QComboBox(light_options_box_);
     cmb_light_falloff_->addItem(fxm_tr("OBSTitles.None"),
@@ -1093,18 +1094,22 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     spn_light_falloff_distance_->setDecimals(2);
     spn_light_falloff_distance_->setSuffix(QStringLiteral(" px"));
     add_form_row(light_form, fxm_tr("OBSTitles.LightFalloffDistance"),
-                 spn_light_falloff_distance_);
+                 with_kf(spn_light_falloff_distance_, btn_kf_light_falloff_distance_ = mk_kf_button(QStringLiteral("Toggle falloff distance keyframe"))));
 
+    for (QDoubleSpinBox *angle_field : {spn_rot_x_, spn_rot_y_, spn_rot_,
+                                        spn_orientation_x_, spn_orientation_y_, spn_orientation_z_})
+        fxm_attach_angle_dial(angle_field);
     spn_light_cone_angle_ = mk_dspin(0.1, 179.0, 0.5);
     spn_light_cone_angle_->setDecimals(2);
     spn_light_cone_angle_->setSuffix(QStringLiteral("°"));
     add_form_row(light_form, fxm_tr("OBSTitles.LightConeAngle"),
-                 spn_light_cone_angle_);
+                 with_kf(spn_light_cone_angle_, btn_kf_light_cone_angle_ = mk_kf_button(QStringLiteral("Toggle cone angle keyframe"))));
+    fxm_attach_angle_dial(spn_light_cone_angle_);
     spn_light_cone_feather_ = mk_dspin(0.0, 100.0, 1.0);
     spn_light_cone_feather_->setDecimals(2);
     spn_light_cone_feather_->setSuffix(QStringLiteral(" %"));
     add_form_row(light_form, fxm_tr("OBSTitles.LightConeFeather"),
-                 spn_light_cone_feather_);
+                 with_kf(spn_light_cone_feather_, btn_kf_light_cone_feather_ = mk_kf_button(QStringLiteral("Toggle cone feather keyframe"))));
 
     spn_light_target_x_ = mk_dspin(-1000000.0, 1000000.0, 1.0);
     spn_light_target_y_ = mk_dspin(-1000000.0, 1000000.0, 1.0);
@@ -1126,7 +1131,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         light_target_layout->addWidget(component.second, 1);
     }
     add_form_row(light_form, fxm_tr("OBSTitles.LightTarget"),
-                 row_light_target_);
+                 with_kf(row_light_target_, btn_kf_light_target_ = mk_kf_button(QStringLiteral("Toggle light target keyframe"))));
 
     chk_light_casts_shadows_ = new FxmSwitch(
         fxm_tr("OBSTitles.LightCastsShadows"), light_options_box_);
@@ -1136,15 +1141,15 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     spn_light_shadow_darkness_->setDecimals(2);
     spn_light_shadow_darkness_->setSuffix(QStringLiteral(" %"));
     add_form_row(light_form, fxm_tr("OBSTitles.LightShadowDarkness"),
-                 spn_light_shadow_darkness_);
+                 with_kf(spn_light_shadow_darkness_, btn_kf_light_shadow_darkness_ = mk_kf_button(QStringLiteral("Toggle shadow darkness keyframe"))));
     spn_light_shadow_softness_ = mk_dspin(0.0, 32.0, 0.5);
     spn_light_shadow_softness_->setDecimals(2);
     add_form_row(light_form, fxm_tr("OBSTitles.LightShadowSoftness"),
-                 spn_light_shadow_softness_);
+                 with_kf(spn_light_shadow_softness_, btn_kf_light_shadow_softness_ = mk_kf_button(QStringLiteral("Toggle shadow softness keyframe"))));
     spn_light_shadow_bias_ = mk_dspin(0.0, 0.25, 0.0001);
     spn_light_shadow_bias_->setDecimals(6);
     add_form_row(light_form, fxm_tr("OBSTitles.LightShadowBias"),
-                 spn_light_shadow_bias_);
+                 with_kf(spn_light_shadow_bias_, btn_kf_light_shadow_bias_ = mk_kf_button(QStringLiteral("Toggle shadow bias keyframe"))));
 
     fxm_add_panel_section(vl, light_options_box_,
                           fxm_tr("OBSTitles.LightProperties"));
@@ -1260,6 +1265,11 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     auto *material_form = new QFormLayout(material_options_box_);
     material_form_ = material_form;
     style_form(material_form);
+    lbl_material_from_model_ = new QLabel(
+        fxm_tr("OBSTitles.MaterialFromModelFile"), material_options_box_);
+    lbl_material_from_model_->setWordWrap(true);
+    lbl_material_from_model_->setVisible(false);
+    material_form->addRow(lbl_material_from_model_);
 
     auto make_option_kf_row = [&](QPushButton *&button, const QString &tip,
                                   QWidget *control, QWidget *parent) {
@@ -1300,17 +1310,16 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     material_switch_layout->setContentsMargins(0, 0, 0, 0);
     material_switch_layout->setHorizontalSpacing(10);
     material_switch_layout->setVerticalSpacing(3);
-    chk_material_shadeless_ = new FxmSwitch(fxm_tr("OBSTitles.Shadeless"), material_switches);
+    chk_material_accepts_lights_ = new FxmSwitch(fxm_tr("OBSTitles.AcceptsLights"), material_switches);
     chk_material_casts_shadows_ = new FxmSwitch(fxm_tr("OBSTitles.CastsShadows"), material_switches);
     chk_material_accepts_shadows_ = new FxmSwitch(fxm_tr("OBSTitles.AcceptsShadows"), material_switches);
-    chk_material_shadeless_->setToolTip(QStringLiteral(
-        "Show the artwork colour as it is, without lights or reflections."));
+    chk_material_accepts_lights_->setToolTip(fxm_tr("OBSTitles.AcceptsLightsTooltip"));
     chk_material_casts_shadows_->setToolTip(fxm_tr("OBSTitles.LetThisLayerCastShadowsTooltip"));
     chk_material_accepts_shadows_->setToolTip(fxm_tr("OBSTitles.LetThisLayerReceiveShadowsTooltip"));
-    for (auto *check : {chk_material_shadeless_, chk_material_casts_shadows_,
+    for (auto *check : {chk_material_accepts_lights_, chk_material_casts_shadows_,
                         chk_material_accepts_shadows_})
         style_checkbox(check);
-    material_switch_layout->addWidget(chk_material_shadeless_, 0, 0);
+    material_switch_layout->addWidget(chk_material_accepts_lights_, 0, 0);
     material_switch_layout->addWidget(chk_material_casts_shadows_, 0, 1);
     material_switch_layout->addWidget(chk_material_accepts_shadows_, 1, 0);
     chk_material_self_shadow_ = new FxmSwitch(fxm_tr("OBSTitles.SelfShadow"), material_switches);
@@ -1325,6 +1334,11 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         "Reflections in Preferences > 3D."));
     style_checkbox(chk_material_planar_reflector_);
     material_switch_layout->addWidget(chk_material_planar_reflector_, 2, 0);
+    chk_material_alpha_shadows_ = new FxmSwitch(
+        fxm_tr("OBSTitles.AlphaShadows"), material_switches);
+    chk_material_alpha_shadows_->setToolTip(fxm_tr("OBSTitles.AlphaShadowsTooltip"));
+    style_checkbox(chk_material_alpha_shadows_);
+    material_switch_layout->addWidget(chk_material_alpha_shadows_, 2, 1);
     material_form->addRow(material_switches);
     seg_material_shade_ = new FxmSegmentedControl(material_options_box_);
     seg_material_shade_->addOption(fxm_tr("OBSTitles.Smooth"), nullptr,
@@ -1341,6 +1355,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         "How much of a curve one facet covers. Larger values give fewer, "
         "wider facets."));
     add_form_row(material_form, fxm_tr("OBSTitles.FacetAngle"), spn_geometry_facet_angle_);
+    fxm_attach_angle_dial(spn_geometry_facet_angle_);
 
     auto configure_material_spin = [](QDoubleSpinBox *spin, int decimals,
                                       const QString &tooltip) {
@@ -1351,6 +1366,8 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     spn_material_specular_ = mk_dspin(0.0, 1.0, 0.05);
     spn_material_metallic_ = mk_dspin(0.0, 1.0, 0.05);
     spn_material_roughness_ = mk_dspin(0.02, 1.0, 0.05);
+    spn_material_alpha_ = mk_dspin(0.0, 1.0, 0.05);
+    spn_material_ior_ = mk_dspin(1.0, 4.0, 0.01);
     spn_material_emissive_intensity_ = mk_dspin(0.0, 16.0, 0.1);
     configure_material_spin(spn_material_specular_, 2, QStringLiteral(
         "Reflectance of non-metals. 0.5 matches common materials."));
@@ -1359,6 +1376,8 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     configure_material_spin(spn_material_roughness_, 2, QStringLiteral(
         "Low: small sharp highlights and mirror reflections. High: broad and soft."));
     configure_material_spin(spn_material_emissive_intensity_, 2, fxm_tr("OBSTitles.SelfIlluminationIntensity"));
+    configure_material_spin(spn_material_alpha_, 2, fxm_tr("OBSTitles.MaterialAlphaTooltip"));
+    configure_material_spin(spn_material_ior_, 3, fxm_tr("OBSTitles.MaterialIorTooltip"));
 
     auto make_map_button = [&](std::size_t slot, QWidget *parent) {
         auto *button = new QToolButton(parent);
@@ -1391,6 +1410,10 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
                           btn_kf_material_metallic_, fxm_tr("OBSTitles.ToggleMetallicKeyframe"));
     add_material_property(QStringLiteral("Roughness"), spn_material_roughness_,
                           btn_kf_material_roughness_, fxm_tr("OBSTitles.ToggleRoughnessKeyframe"));
+    add_material_property(fxm_tr("OBSTitles.Alpha"), spn_material_alpha_,
+                          btn_kf_material_alpha_, fxm_tr("OBSTitles.ToggleMaterialAlphaKeyframe"));
+    add_material_property(fxm_tr("OBSTitles.Ior"), spn_material_ior_,
+                          btn_kf_material_ior_, fxm_tr("OBSTitles.ToggleMaterialIorKeyframe"));
     add_map_to_row(1, spn_material_specular_);
     add_map_to_row(2, spn_material_metallic_);
     add_map_to_row(3, spn_material_roughness_);
@@ -1438,6 +1461,84 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     auto *geometry_form = new QFormLayout(geometry_options_box_);
     geometry_form_ = geometry_form;
     style_form(geometry_form);
+
+    /* 3D Object: which mesh, and its resolution. */
+    cmb_object3d_primitive_ = new QComboBox(geometry_options_box_);
+    cmb_object3d_primitive_->setFixedHeight(24);
+    cmb_object3d_primitive_->setStyleSheet(control_style);
+    {
+        const std::pair<Object3DPrimitive, const char *> primitives[] = {
+            {Object3DPrimitive::Cube, "OBSTitles.Object3DCube"},
+            {Object3DPrimitive::Sphere, "OBSTitles.Object3DSphere"},
+            {Object3DPrimitive::Cylinder, "OBSTitles.Object3DCylinder"},
+            {Object3DPrimitive::Cone, "OBSTitles.Object3DCone"},
+            {Object3DPrimitive::Torus, "OBSTitles.Object3DTorus"},
+            {Object3DPrimitive::Pyramid, "OBSTitles.Object3DPyramid"},
+            {Object3DPrimitive::Plane, "OBSTitles.Object3DPlane"},
+            {Object3DPrimitive::Custom, "OBSTitles.Object3DCustomModel"},
+        };
+        for (const auto &entry : primitives)
+            cmb_object3d_primitive_->addItem(fxm_tr(entry.second),
+                                             static_cast<int>(entry.first));
+    }
+    add_form_row(geometry_form, fxm_tr("OBSTitles.Object3DShape"), cmb_object3d_primitive_);
+
+    row_object3d_model_ = new QWidget(geometry_options_box_);
+    row_object3d_model_->setStyleSheet(QStringLiteral("background:transparent;"));
+    {
+        auto *model_layout = new QHBoxLayout(row_object3d_model_);
+        model_layout->setContentsMargins(0, 0, 0, 0);
+        model_layout->setSpacing(4);
+        lbl_object3d_model_ = new QLabel(row_object3d_model_);
+        lbl_object3d_model_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        btn_object3d_model_ = new QPushButton(fxm_tr("OBSTitles.Browse"), row_object3d_model_);
+        btn_object3d_model_->setFixedHeight(24);
+        btn_object3d_model_->setToolTip(fxm_tr("OBSTitles.Object3DOpenModelTitle"));
+        model_layout->addWidget(lbl_object3d_model_, 1);
+        model_layout->addWidget(btn_object3d_model_, 0);
+    }
+    add_form_row(geometry_form, fxm_tr("OBSTitles.Object3DModel"), row_object3d_model_);
+
+    row_object3d_model_object_ = new QWidget(geometry_options_box_);
+    row_object3d_model_object_->setStyleSheet(QStringLiteral("background:transparent;"));
+    {
+        auto *object_layout = new QHBoxLayout(row_object3d_model_object_);
+        object_layout->setContentsMargins(0, 0, 0, 0);
+        object_layout->setSpacing(4);
+        lbl_object3d_model_object_ = new QLabel(row_object3d_model_object_);
+        lbl_object3d_model_object_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        btn_object3d_model_object_ = new QPushButton(
+            fxm_tr("OBSTitles.Object3DChooseObject"), row_object3d_model_object_);
+        btn_object3d_model_object_->setFixedHeight(24);
+        btn_object3d_model_object_->setToolTip(fxm_tr("OBSTitles.Object3DChooseObjectTooltip"));
+        object_layout->addWidget(lbl_object3d_model_object_, 1);
+        object_layout->addWidget(btn_object3d_model_object_, 0);
+    }
+    add_form_row(geometry_form, fxm_tr("OBSTitles.Object3DSceneObject"),
+                 row_object3d_model_object_);
+
+    spn_object3d_segments_ = new QSpinBox(geometry_options_box_);
+    spn_object3d_segments_->setRange(3, 256);
+    spn_object3d_segments_->setFixedHeight(24);
+    spn_object3d_segments_->setStyleSheet(control_style);
+    spn_object3d_segments_->setToolTip(fxm_tr("OBSTitles.Object3DSegmentsTooltip"));
+    add_form_row(geometry_form, fxm_tr("OBSTitles.Object3DSegments"), spn_object3d_segments_);
+
+    spn_object3d_torus_thickness_ = mk_dspin(5.0, 95.0, 1.0);
+    spn_object3d_torus_thickness_->setDecimals(0);
+    spn_object3d_torus_thickness_->setSuffix(QStringLiteral(" %"));
+    spn_object3d_torus_thickness_->setToolTip(fxm_tr("OBSTitles.Object3DThicknessTooltip"));
+    add_scrubbable_option_row(geometry_form, fxm_tr("OBSTitles.Object3DThickness"),
+                              spn_object3d_torus_thickness_, spn_object3d_torus_thickness_);
+
+    seg_object3d_axis_ = new FxmSegmentedControl(geometry_options_box_);
+    seg_object3d_axis_->addOption(QStringLiteral("X"), nullptr,
+                                  fxm_tr("OBSTitles.Object3DAxisTooltip"));
+    seg_object3d_axis_->addOption(QStringLiteral("Y"), nullptr,
+                                  fxm_tr("OBSTitles.Object3DAxisTooltip"));
+    seg_object3d_axis_->addOption(QStringLiteral("Z"), nullptr,
+                                  fxm_tr("OBSTitles.Object3DAxisTooltip"));
+    add_form_row(geometry_form, fxm_tr("OBSTitles.Object3DAxis"), seg_object3d_axis_);
     chk_geometry_extrusion_ = new FxmSwitch(fxm_tr("OBSTitles.Extrusion"), geometry_options_box_);
     style_checkbox(chk_geometry_extrusion_);
     geometry_form->addRow(chk_geometry_extrusion_);
@@ -1462,6 +1563,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
         spn_geometry_extrusion_depth_, geometry_options_box_);
     add_scrubbable_option_row(geometry_form, fxm_tr("OBSTitles.ExtrusionDepth"),
                               extrusion_depth_row, spn_geometry_extrusion_depth_);
+    geometry_extrusion_depth_row_ = extrusion_depth_row;
     seg_geometry_extrusion_direction_ = new FxmSegmentedControl(geometry_options_box_);
     seg_geometry_extrusion_direction_->addOption(
         QStringLiteral("Backward"), nullptr, QStringLiteral(
@@ -1561,6 +1663,10 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     style_checkbox(chk_geometry_bevel_back_);
     geometry_form->addRow(chk_geometry_bevel_front_);
     geometry_form->addRow(chk_geometry_bevel_back_);
+    chk_geometry_bake_ao_ = new FxmSwitch(fxm_tr("OBSTitles.BakeAmbientOcclusion"), geometry_options_box_);
+    chk_geometry_bake_ao_->setToolTip(fxm_tr("OBSTitles.BakeAmbientOcclusionTooltip"));
+    style_checkbox(chk_geometry_bake_ao_);
+    geometry_form->addRow(chk_geometry_bake_ao_);
     geometry_options_box_->setProperty("fxmPanelDefaultExpanded", false);
     fxm_add_panel_section(vl, geometry_options_box_, QStringLiteral("Geometry"));
 
@@ -2412,6 +2518,45 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     cmb_clock_preset_->addItem(fxm_tr("OBSTitles.FullDate"), QStringLiteral("l d F Y"));
     cmb_clock_preset_->addItem(fxm_tr("OBSTitles.UnixTimestamp"), QStringLiteral("U"));
     cmb_clock_preset_->addItem(fxm_tr("OBSTitles.Custom"), QStringLiteral("__custom__"));
+
+    cmb_clock_locale_ = new QComboBox(inner);
+    cmb_clock_locale_->setFixedHeight(24);
+    cmb_clock_locale_->setStyleSheet(control_style);
+    cmb_clock_locale_->setToolTip(fxm_tr("OBSTitles.ClockLanguageTooltip"));
+    {
+        const QLocale system = QLocale::system();
+        cmb_clock_locale_->addItem(
+            fxm_tr("OBSTitles.ClockLanguageAutomatic").arg(
+                system.nativeLanguageName().isEmpty()
+                    ? QLocale::languageToString(system.language())
+                    : system.nativeLanguageName()),
+            QString());
+        /* One entry per language that has month names, by its own name. */
+        struct Entry { QString label, name; };
+        std::vector<Entry> entries;
+        QSet<QString> seen;
+        for (int value = QLocale::Abkhazian; value <= QLocale::LastLanguage; ++value) {
+            const QLocale locale(static_cast<QLocale::Language>(value));
+            if (locale.language() != static_cast<QLocale::Language>(value) ||
+                locale.monthName(1).isEmpty())
+                continue;
+            const QString name = locale.name();
+            if (seen.contains(name))
+                continue;
+            seen.insert(name);
+            const QString native = locale.nativeLanguageName();
+            const QString english = QLocale::languageToString(locale.language());
+            QString label = native.isEmpty() ? english : native;
+            if (!native.isEmpty() && native.compare(english, Qt::CaseInsensitive) != 0)
+                label += QStringLiteral(" (%1)").arg(english);
+            entries.push_back({label, name});
+        }
+        std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
+            return QString::localeAwareCompare(a.label, b.label) < 0;
+        });
+        for (const Entry &entry : entries)
+            cmb_clock_locale_->addItem(entry.label, entry.name);
+    }
 
     cmb_font_ = new LazyFontComboBox(inner);
     cmb_font_->setFixedHeight(24);

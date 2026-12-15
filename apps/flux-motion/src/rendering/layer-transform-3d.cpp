@@ -1,6 +1,7 @@
 #include "layer-transform-3d.h"
 #include "asset-runtime.h"
 #include "effects/effect-runtime.h"
+#include "object3d-mesh.h"
 
 #include <QPolygonF>
 #include <QQuaternion>
@@ -467,6 +468,13 @@ bool effect_stack_has_active_non_motion_blur_space(
 bool simple_planar_3d_candidate(const Title &title, const Layer &layer,
                                 double title_time)
 {
+    if (layer.type == LayerType::Object3D) {
+        /* A mesh has no flat form to fall back to, so it always takes the
+         * depth path. Effects that run after the projection are not applied
+         * to it. */
+        return layer.opacity.evaluate(local_time(title, layer, title_time)) >
+               0.000001;
+    }
     if (!layer_supports_3d(layer) ||
         !layer_or_ancestor_uses_3d(title, layer) ||
         layer.depth_mode != LayerDepthMode::Automatic ||
@@ -511,7 +519,11 @@ bool simple_opaque_3d_candidate(const Title &title, const Layer &layer,
     const double resolved_time = resolved_layer_time(title, layer, title_time);
     const LayerTransitionVisualState transition = evaluate_layer_general_transitions(
         layer.transitions, layer.in_time, layer.out_time, resolved_time);
-    return layer.opacity.evaluate(t) >= 0.999 && transition.opacity >= 0.999;
+    const double material_alpha = fxm::object3d::layer_uses_model_materials(layer)
+        ? fxm::object3d::model_min_alpha(layer)
+        : evaluated_material_alpha(layer, t);
+    return layer.opacity.evaluate(t) * material_alpha >= 0.999 &&
+           transition.opacity >= 0.999;
 }
 
 bool simple_transparent_3d_candidate(const Title &title, const Layer &layer,
@@ -567,16 +579,7 @@ void sort_candidate_runs(std::vector<Item> &items, const Title &title,
         std::vector<Item> candidates;
     };
     std::map<std::string, CameraDepthSet> by_camera;
-    for (std::size_t slot = 0; slot < items.size(); ++slot) {
-        const Layer *layer = layer_for(items[slot]);
-        if (!layer || !depth_sort_candidate(title, *layer, title_time))
-            continue;
-        CameraDepthSet &set = by_camera[
-            effective_camera_id(title, *layer, title_time)];
-        set.positions.push_back(slot);
-        set.candidates.push_back(items[slot]);
-    }
-
+    auto sort_collected = [&]() {
     for (auto &[camera_id, set] : by_camera) {
         (void)camera_id;
         std::stable_sort(set.candidates.begin(), set.candidates.end(),
@@ -599,6 +602,28 @@ void sort_candidate_runs(std::vector<Item> &items, const Title &title,
         for (std::size_t index = 0; index < set.positions.size(); ++index)
             items[set.positions[index]] = std::move(set.candidates[index]);
     }
+    by_camera.clear();
+    };
+
+    for (std::size_t slot = 0; slot < items.size(); ++slot) {
+        const Layer *layer = layer_for(items[slot]);
+        if (!layer)
+            continue;
+        /* A live Adjustment Layer processes what is below it in the stack, so
+         * no plane may be depth-sorted from one side of it to the other. */
+        if (layer->type == LayerType::Adjustment && layer->visible &&
+            title_time >= layer->in_time && title_time < layer->out_time) {
+            sort_collected();
+            continue;
+        }
+        if (!depth_sort_candidate(title, *layer, title_time))
+            continue;
+        CameraDepthSet &set = by_camera[
+            effective_camera_id(title, *layer, title_time)];
+        set.positions.push_back(slot);
+        set.candidates.push_back(items[slot]);
+    }
+    sort_collected();
 }
 
 } // namespace
@@ -654,6 +679,11 @@ bool title_camera_has_animation(const Title &title)
 bool layer_has_extrusion(const Title &title, const Layer &layer,
                          double title_time)
 {
+    if (layer.type == LayerType::Object3D) {
+        /* Always a solid: the mesh fills the layer box and the Z size. */
+        return layer.geometry_extrusion_depth.evaluate(
+                   local_time(title, layer, title_time)) > 0.001;
+    }
     if (!layer.geometry_extrusion_enabled ||
         layer.dimension_mode != LayerDimensionMode::ThreeD)
         return false;
@@ -720,6 +750,9 @@ bool hardware_depth_candidate(const Title &title, const Layer &layer,
      * host placement second. OBS' single model-view hardware-depth pass cannot
      * represent that composition boundary, so these planes use the ordered
      * projected compositor within the asset instead. */
+    if (layer.type == LayerType::Object3D)
+        return !isolated_asset_owner(title, layer) &&
+               depth_compositor_surface_candidate(title, layer, title_time);
     return !isolated_asset_owner(title, layer) &&
            layer.blend_mode == EffectBlendMode::Normal &&
            (layer.depth_test || layer.write_to_depth) &&

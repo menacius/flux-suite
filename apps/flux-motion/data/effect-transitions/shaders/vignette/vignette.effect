@@ -53,6 +53,9 @@ float2 layer_space_uv(float2 surface_uv)
         (layerUvAxisX.x * delta.y - layerUvAxisX.y * delta.x) / determinant);
 }
 
+uniform int blendMode;
+//FXM_BLEND_MODES
+
 float4 PSVignette(VertDataOut v_in) : TARGET
 {
     float4 base = image.Sample(textureSampler, v_in.uv);
@@ -71,7 +74,7 @@ float4 PSVignette(VertDataOut v_in) : TARGET
     float mix_amount = saturate(mask * max(amount, 0.0) *
                                 clamp(opacity, 0.0, 1.0) * effectColor.a);
     float3 straight = base.a > 0.0001 ? base.rgb / base.a : float3(0.0, 0.0, 0.0);
-    straight = lerp(straight, effectColor.rgb, mix_amount);
+    straight = fxm_composite(straight, effectColor.rgb, mix_amount, blendMode, v_in.uv);
     return float4(clamp(straight, 0.0, 1.0) * base.a, base.a);
 }
 

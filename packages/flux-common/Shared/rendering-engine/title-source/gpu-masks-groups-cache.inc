@@ -21,6 +21,9 @@
     bool force_compatibility_raster_rebuild = false;
     Title title;
     bool has_title = false;
+    /* Operator-selected camera of an OBS source. Applied to the private title
+     * copy after every model refresh; never written back to the store. */
+    std::string camera_override_id;
     double time = 0.0;
     uint64_t model_revision = std::numeric_limits<uint64_t>::max();
     std::size_t first_layer = 0;
@@ -149,8 +152,12 @@
     gs_texrender_t *adjustment_coverage_target = nullptr;
     gs_texrender_t *effect_a = nullptr;
     gs_texrender_t *effect_b = nullptr;
+    gs_texrender_t *effect_mode_scratch = nullptr;
+    gs_effect_t *effect_mode_mix = nullptr;
     gs_texrender_t *blur_a = nullptr;
     gs_texrender_t *blur_b = nullptr;
+    /* Half-resolution ping-pong of the Real Glare streak passes. */
+    std::array<gs_texrender_t *, 2> streak_targets {};
     /* Complete effected/transitioned shutter samples use one isolated sample
      * target and one normalized in-place accumulation target. The former
      * ping-pong spare was removed in Development Version 288. */
@@ -160,6 +167,10 @@
      * Motion Blur exposure is still being accumulated. Nested passes use
      * isolated temporary targets instead of clearing the outer accumulation. */
     int motion_temporal_depth = 0;
+    /* Real-time Motion Blur budget: CPU time this frame spent re-rasterizing
+     * shutter samples, and the learnt cost of one such sample per layer. */
+    double motion_budget_spent_ms = 0.0;
+    std::unordered_map<std::string, double> motion_sample_cost_ms;
     struct AdjustmentMotionHistory {
         std::vector<gs_texrender_t *> frames;
         std::vector<double> times;
@@ -190,6 +201,39 @@
     uint64_t published_final_serial = 0;
     uint64_t draw_serial = 0;
     bool lens_flare_pass_logged = false;
+    std::unique_ptr<fxm::flare::Renderer> flare_renderer;
+    /* How uncovered each lens flare source is, one texel per source. */
+    gs_texrender_t *flare_visibility = nullptr;
+    gs_texrender_t *flare_visibility_copy = nullptr;
+    int flare_visibility_next = 0;
+    /* Flares that objects can cover are lens artefacts: they are drawn over
+     * the finished frame, after every layer, instead of inside their layer. */
+    struct FlareOverlay {
+        std::string layer_id;
+        const LayerEffect *effect = nullptr;
+        QPointF light;          /* manual source, canvas pixels */
+        QPointF middle;         /* the carrier's picture centre, canvas pixels */
+        double frame_width = 0.0;
+        double rotation = 0.0;  /* the carrier's own rotation, radians */
+    };
+    std::vector<FlareOverlay> flare_overlays;
+    const FlareOverlay *flare_overlay_active = nullptr;
+    /* The view depth of the 3D layers, written by the 3D pass itself for
+     * flares the scene can occlude: a light is covered where something is
+     * nearer to the camera than it. Valid once a 3D run drew this frame. */
+    gs_texrender_t *flare_scene_depth = nullptr;
+    /* Only the hot cores are read, so only their region is drawn. Empty
+     * when no flare needs the depth this frame. */
+    QRect flare_depth_region;
+    bool flare_scene_depth_fresh = false;   /* drawn during this frame */
+    /* A frame that reuses cached 3D layers draws no depth; the last one is
+     * still right for them, so it stays valid until the project changes. */
+    bool flare_scene_depth_valid = false;
+    uint64_t flare_scene_depth_revision = 0;
+    /* Background glow: how covered each pixel is by what stands in front of
+     * the light of the flare being drawn over the frame. */
+    gs_texrender_t *flare_coverage = nullptr;
+    bool flare_coverage_ready = false;
 
     gs_texture_t *base_frame_texture = nullptr;
     QImage pending_base_frame;
@@ -266,6 +310,45 @@
     gs_texrender_t *occlusion_depth_target = nullptr;
     gs_texrender_t *occlusion_target = nullptr;
     gs_texrender_t *occlusion_blur_target = nullptr;
+    /* Live OBS sources reuse the filtered occlusion while the pose is the
+     * same; a runtime scene mask changes pixels, not depth. */
+    std::string occlusion_cache_key;
+    /* Static-layer cache of live OBS sources. Everything that does not change
+     * between frames is drawn once into split_static_*; per frame only the
+     * layers fed by live content (runtime scene masks) are drawn into
+     * split_dyn_* and merged by depth. static_epoch advances whenever
+     * anything other than a runtime scene-mask raster changes. */
+    struct SplitSlot {
+        gs_texrender_t *color = nullptr;
+        gs_texrender_t *depth = nullptr;
+        std::string key;
+        uint64_t used = 0;
+    };
+    /* One slot per camera, so a camera switch finds its static scene ready;
+     * the other cameras are drawn ahead of time while the source is idle. */
+    std::vector<SplitSlot> split_slots;
+    uint64_t split_clock = 0;
+    gs_texrender_t *split_dyn_color = nullptr;
+    gs_texrender_t *split_dyn_depth = nullptr;
+    /* Set while a camera other than the shown one is drawn ahead of time. */
+    bool split_prewarm_only = false;
+    int split_prewarm_cooldown = 60;
+    std::size_t split_prewarm_cursor = 0;
+    bool split_last_eligible = false;
+    std::string split_prewarm_signature;
+    std::unordered_set<std::string> split_prewarm_done;
+    /* Camera switches seen so far: they advance model_revision without
+     * changing any content. */
+    uint64_t camera_switches = 0;
+    uint64_t last_content_revision = std::numeric_limits<uint64_t>::max();
+    uint64_t content_revision() const { return model_revision - camera_switches; }
+    /* Live OBS sources keep the shadow maps while nothing that feeds them
+     * has changed. */
+    std::string shadow_cache_key;
+    /* Surface data (depth, normal, reflectivity) of a live source's pose. */
+    std::string reflection_surface_key;
+    bool shadow_cache_result = false;
+    uint64_t static_epoch = 0;
     gs_effect_t *reflection_effect = nullptr;
     gs_texrender_t *reflection_surface_target = nullptr;
     gs_texrender_t *reflection_planar_target = nullptr;
@@ -333,6 +416,9 @@
     uint32_t stage_height = 0;
     float preview_quality_scale = 1.0f;
     bool editor_draft = false;
+    /* The canvas is dragging a layer or a handle. Motion Blur repeats the
+     * whole pass for every shutter sample, so it waits for the release. */
+    bool editor_manipulation = false;
     /* Set only for the display-rate canvas transform path. Reuse the last
      * complete shadow maps during the gesture; the settled model update
      * rebuilds exact shadows once without blocking overlay presentation. */
@@ -558,7 +644,7 @@ static void shader_compile_worker_loop(TitleGpuRenderSession *session)
             std::lock_guard<std::mutex> lock(session->mutex);
             if (!session->destroying.load(std::memory_order_acquire)) {
                 ++session->shader_generation;
-                session->frame_dirty = true;
+                session->frame_dirty = true; ++session->static_epoch;
                 session->last_draw_deferred = false;
                 if (ok) {
                     session->last_error = nullptr;
@@ -1242,10 +1328,18 @@ static MotionBaseRaster render_gpu_layer_base_raster(const Title &title,
         -eval_origin_x(layer, local_time) * eval_box_width(layer, local_time) - surface_rect.x(),
         -eval_origin_y(layer, local_time) * eval_box_height(layer, local_time) - surface_rect.y(),
         eval_box_width(layer, local_time), eval_box_height(layer, local_time));
-    const QRect bounds = image_alpha_bounds(canvas);
+    QRect bounds = image_alpha_bounds(canvas);
+    /* A lens flare generates its own light: a fully transparent layer is a
+     * normal carrier for it and must still reach the effect stack. */
+    const bool generates_light = std::any_of(
+        layer.effects.begin(), layer.effects.end(), [](const LayerEffect &effect) {
+            return effect.enabled && effect.type == LayerEffectType::LensFlare;
+        });
+    if ((!bounds.isValid() || bounds.isEmpty()) && generates_light && !canvas.isNull())
+        bounds = canvas.rect();
     if (!bounds.isValid() || bounds.isEmpty())
         return result;
-    const bool preserve_effect_surface = transition_blur_padding > 0 ||
+    const bool preserve_effect_surface = transition_blur_padding > 0 || generates_light ||
         layer_requires_preserved_effect_surface(layer, local_time);
     if (preserve_effect_surface || resolved_scale < 0.999) {
         result.image = canvas;
@@ -1607,23 +1701,132 @@ static bool prepare_gpu_text_raster(TitleGpuRenderSession *session,
     return true;
 }
 
+/* Emission above 1.0 is light brighter than display white. An 8-bit surface
+ * clips it before any effect can read it, so such a title composites in
+ * floating point; the published frame stays 8-bit BGRA.
+ *
+ * Titles with light-driven effects or lit 3D layers composite in floating
+ * point as well. Otherwise adding one emitter changed the surface format and
+ * with it the look of Glare or Bloom on every other object. */
+static bool gpu_title_needs_hdr(const Title &title)
+{
+    for (const auto &layer : title.layers) {
+        if (!layer)
+            continue;
+        for (const LayerEffect &effect : layer->effects) {
+            if (effect.enabled &&
+                (effect.type == LayerEffectType::Glare ||
+                 effect.type == LayerEffectType::Bloom ||
+                 effect.type == LayerEffectType::Halation ||
+                 effect.type == LayerEffectType::LensFlare))
+                return true;
+        }
+        if (!fxm::transform3d::layer_or_ancestor_uses_3d(title, *layer))
+            continue;
+        if (title.lighting_enabled && layer->material_accepts_lights &&
+            std::any_of(title.layers.begin(), title.layers.end(),
+                        [](const auto &other) {
+                            return other && other->type == LayerType::Light;
+                        }))
+            return true;
+        const AnimatedProperty &emission = layer->material_emissive_intensity;
+        if (!emission.is_animated()) {
+            if (emission.static_value > 1.0001)
+                return true;
+            continue;
+        }
+        for (const Keyframe &key : emission.keyframes) {
+            if (key.value > 1.0001)
+                return true;
+        }
+    }
+    return false;
+}
+
+/* A texrender keeps its format for life: drop every surface that carries
+ * composited colour so that it is recreated in the new one. */
+static void release_gpu_color_targets(TitleGpuRenderSession *session)
+{
+    auto destroy = [](gs_texrender_t *&target) {
+        if (target)
+            gs_texrender_destroy(target);
+        target = nullptr;
+    };
+    for (gs_texrender_t **target : {
+             &session->frame_a, &session->frame_b, &session->depth_target,
+             &session->depth_resolve_target, &session->depth_snapshot_target,
+             &session->depth_motion_target, &session->depth_downsample_target,
+             &session->layer_target, &session->mask_target,
+             &session->effect_a, &session->effect_b,
+             &session->effect_mode_scratch, &session->blur_a,
+             &session->blur_b, &session->motion_sample_target,
+             &session->occlusion_target, &session->occlusion_blur_target,
+             &session->reflection_planar_target,
+             &session->reflection_output_target,
+             &session->flare_visibility, &session->flare_visibility_copy,
+             &session->flare_scene_depth, &session->flare_coverage,
+             &session->split_dyn_color, &session->split_dyn_depth})
+        destroy(*target);
+    for (auto &slot : session->split_slots) {
+        destroy(slot.color);
+        destroy(slot.depth);
+    }
+    session->split_slots.clear();
+    session->occlusion_cache_key.clear();
+    for (gs_texrender_t *&target : session->motion_integrate_targets)
+        destroy(target);
+    session->flare_renderer.reset();
+    for (gs_texrender_t *&target : session->streak_targets)
+        destroy(target);
+    session->masked_target_resource.reset();
+    session->masked_target = nullptr;
+    for (auto &entry : session->adjustment_motion_history) {
+        for (gs_texrender_t *&target : entry.second.frames)
+            destroy(target);
+    }
+    session->adjustment_motion_history.clear();
+    for (auto &entry : session->mask_texture_cache) {
+        for (gs_texrender_t *&target : entry.second.targets)
+            destroy(target);
+    }
+    session->mask_texture_cache.clear();
+    session->mask_texture_cache_bytes = 0;
+    for (auto &entry : session->layers) {
+        destroy(entry.second.effect_cache);
+        entry.second.effect_cache_key.clear();
+        entry.second.effect_cache_last_used = 0;
+    }
+    session->effect_cache_bytes = 0;
+}
+
 static bool ensure_gpu_session_objects(TitleGpuRenderSession *session,
                                        uint32_t width, uint32_t height)
 {
     if (!session)
         return false;
-    auto create_target = [](gs_texrender_t *&target) {
+    const gs_color_format color_format =
+        gpu_title_needs_hdr(session->title) ? GS_RGBA16F : GS_BGRA;
+    if (color_format != session->color_format) {
+        release_gpu_color_targets(session);
+        session->color_format = color_format;
+    }
+    auto create_target = [session](gs_texrender_t *&target) {
+        if (!target)
+            target = gs_texrender_create(session->color_format, GS_ZS_NONE);
+        return target != nullptr;
+    };
+    auto create_published_target = [](gs_texrender_t *&target) {
         if (!target)
             target = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
         return target != nullptr;
     };
     auto create_backend_target = [width, height](
         std::unique_ptr<fxm::rendering::IRenderTarget> &resource,
-        gs_texrender_t *&target) {
+        gs_texrender_t *&target, fxm::rendering::TextureFormat format) {
         if (!resource) {
             const fxm::rendering::RenderTargetDescriptor descriptor {
                 {width, height},
-                fxm::rendering::TextureFormat::BGRA8,
+                format,
                 false,
             };
             resource =
@@ -1632,9 +1835,9 @@ static bool ensure_gpu_session_objects(TitleGpuRenderSession *session,
         target = fxm::obs_plugin::native_render_target(resource.get());
         return target != nullptr;
     };
-    auto create_motion_sample_target = [](gs_texrender_t *&target) {
+    auto create_motion_sample_target = [session](gs_texrender_t *&target) {
         if (!target)
-            target = fxm_create_motion_blur_sample_target();
+            target = fxm_create_motion_blur_sample_target(session->color_format);
         return target != nullptr;
     };
     auto create_motion_precision_target = [](gs_texrender_t *&target) {
@@ -1647,7 +1850,8 @@ static bool ensure_gpu_session_objects(TitleGpuRenderSession *session,
      * Z24/S8 attachment, preserve the established 2D/compatibility compositor
      * rather than making the entire source fail to render. */
     if (!session->depth_target && !session->depth_target_unavailable) {
-        session->depth_target = gs_texrender_create(GS_BGRA, GS_Z24_S8);
+        session->depth_target = gs_texrender_create(
+            session->color_format, GS_Z24_S8);
         session->depth_target_unavailable = session->depth_target == nullptr;
     }
     for (std::size_t index = 0; index < session->shadow_targets.size(); ++index) {
@@ -1676,17 +1880,21 @@ static bool ensure_gpu_session_objects(TitleGpuRenderSession *session,
         }
     }
     if (!create_target(session->frame_a) || !create_target(session->frame_b) ||
-        !create_target(session->presentation_targets[0]) ||
-        !create_target(session->presentation_targets[1]) ||
+        !create_published_target(session->presentation_targets[0]) ||
+        !create_published_target(session->presentation_targets[1]) ||
         !create_target(session->layer_target) || !create_target(session->mask_target) ||
         !create_backend_target(
             session->masked_target_resource,
-            session->masked_target) ||
+            session->masked_target,
+            session->color_format == GS_RGBA16F
+                ? fxm::rendering::TextureFormat::RGBA16Float
+                : fxm::rendering::TextureFormat::BGRA8) ||
         !create_backend_target(
             session->adjustment_coverage_target_resource,
-            session->adjustment_coverage_target) ||
+            session->adjustment_coverage_target,
+            fxm::rendering::TextureFormat::BGRA8) ||
         !create_target(session->effect_a) ||
-        !create_target(session->effect_b) || !create_target(session->blur_a) ||
+        !create_target(session->effect_b) || !create_target(session->effect_mode_scratch) || !create_target(session->blur_a) ||
         !create_target(session->blur_b) ||
         !create_motion_sample_target(session->motion_sample_target) ||
         !create_motion_precision_target(session->motion_accum_target)) {
@@ -1916,7 +2124,7 @@ static bool render_gpu_primitive_raster(TitleGpuRenderSession *session,
             &session->primitive_shape_effect)) {
         entry.gpu_primitive = true;
         entry.pending_upload = true;
-        session->last_error = "Shader compile pending: GPU primitive shape";
+        mark_shader_compile_pending(session, "GPU primitive shape");
         return entry.texture != nullptr;
     }
     if (!session->primitive_shape_effect) {
@@ -2260,6 +2468,57 @@ static gs_texture_t *render_separable_gaussian(
     gs_texrender_end(vertical_target);
     gs_texture_t *result = gs_texrender_get_texture(vertical_target);
     return result ? result : source;
+}
+
+/* Spreads the blurred highlights of Real Glare along its axis: three chained
+ * passes at half resolution, in floating point so faint tails do not band. */
+static gs_texture_t *render_glare_streak(
+    TitleGpuRenderSession *session, gs_effect_t *effect,
+    const ResolvedLayerEffect &resolved, gs_texture_t *source,
+    uint32_t width, uint32_t height)
+{
+    if (!session || !effect || !source)
+        return source;
+    const uint32_t streak_width = std::max(1u, width / 2u);
+    const uint32_t streak_height = std::max(1u, height / 2u);
+    for (gs_texrender_t *&target : session->streak_targets) {
+        if (!target)
+            target = gs_texrender_create(GS_RGBA16F, GS_ZS_NONE);
+        if (!target)
+            return source;
+    }
+    const float length = std::max(
+        {resolved.effect_distance, resolved.effect_size, 1.0f});
+    const float radians =
+        resolved.effect_angle * static_cast<float>(kPi / 180.0);
+    const float dispersion =
+        std::clamp(resolved.effect_softness, 0.0f, 1.0f);
+    struct vec4 clear;
+    vec4_zero(&clear);
+    gs_texture_t *current = source;
+    float spacing = length / 64.0f;
+    for (int pass = 0; pass < 3; ++pass, spacing *= 4.0f) {
+        gs_texrender_t *target = session->streak_targets[pass & 1];
+        if (!begin_gpu_target(target, streak_width, streak_height, clear))
+            return current;
+        if (gs_eparam_t *image = fxm_effect_param(effect, "image"))
+            gs_effect_set_texture(image, current);
+        set_effect_vec2_param(
+            effect, "streakStep",
+            std::cos(radians) * spacing / std::max(1u, width),
+            std::sin(radians) * spacing / std::max(1u, height));
+        set_effect_float_param(effect, "streakDecay", 0.35f);
+        set_effect_float_param(effect, "streakSpread",
+                               pass == 2 ? 0.45f * dispersion : 0.0f);
+        gs_enable_blending(false);
+        while (gs_effect_loop(effect, "Streak"))
+            gs_draw_sprite(current, 0, streak_width, streak_height);
+        gs_texrender_end(target);
+        current = gs_texrender_get_texture(target);
+        if (!current)
+            return source;
+    }
+    return current;
 }
 
 static gs_texture_t *render_long_shadow_mask(

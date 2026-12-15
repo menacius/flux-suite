@@ -66,7 +66,10 @@
                                 current_shape != ShapeType::Rectangle &&
                                 current_shape != ShapeType::RoundedRectangle;
     const bool show_transform_scale = !is_shape_geometry || is_three_d_transform;
-    const bool show_transform_size = is_shape_geometry && !is_three_d_transform;
+    /* A Custom 3D model's box is fixed to the model; only Scale sizes it. */
+    const bool show_transform_size = (is_shape_geometry && !is_three_d_transform) ||
+        (layer_->type == LayerType::Object3D &&
+         layer_->object3d_primitive != Object3DPrimitive::Custom);
     const bool show_transform_lock = show_transform_scale || show_transform_size;
     const bool show_shape_panel_size = !is_shape_geometry && (is_text_like || is_image || is_chart);
     auto set_visible = [](QWidget *widget, bool visible) {
@@ -210,7 +213,11 @@
         const int index = cmb_dimension_mode_->findData(
             static_cast<int>(layer_->dimension_mode));
         cmb_dimension_mode_->setCurrentIndex(index >= 0 ? index : 0);
-        cmb_dimension_mode_->setEnabled(supports_3d);
+        /* A 3D Object has no 2D form. */
+        cmb_dimension_mode_->setEnabled(supports_3d &&
+                                        !layer_type_is_object3d(layer_->type));
+        cmb_dimension_mode_->setToolTip(layer_type_is_object3d(layer_->type)
+            ? fxm_tr("OBSTitles.Object3DAlways3D") : QString());
     }
     if (cmb_transform_axis_space_) {
         QSignalBlocker blocker(cmb_transform_axis_space_);
@@ -258,14 +265,16 @@
     if (chk_write_depth_) chk_write_depth_->setEnabled(uses_scene_depth);
     if (chk_double_sided_) chk_double_sided_->setChecked(layer_->double_sided);
     if (chk_backface_culling_) chk_backface_culling_->setChecked(layer_->backface_culling);
-    if (chk_material_shadeless_)
-        chk_material_shadeless_->setChecked(!layer_->material_accepts_lights);
+    if (chk_material_accepts_lights_)
+        chk_material_accepts_lights_->setChecked(layer_->material_accepts_lights);
     if (chk_material_casts_shadows_)
         chk_material_casts_shadows_->setChecked(layer_->material_casts_shadows);
     if (chk_material_accepts_shadows_)
         chk_material_accepts_shadows_->setChecked(layer_->material_accepts_shadows);
     if (chk_material_self_shadow_)
         chk_material_self_shadow_->setChecked(layer_->material_self_shadow);
+    if (chk_material_alpha_shadows_)
+        chk_material_alpha_shadows_->setChecked(layer_->material_alpha_shadows);
     if (chk_material_planar_reflector_)
         chk_material_planar_reflector_->setChecked(
             layer_->material_planar_reflector);
@@ -297,6 +306,10 @@
         spn_material_metallic_->setValue(layer_->material_metallic.evaluate(lt));
     if (spn_material_roughness_)
         spn_material_roughness_->setValue(layer_->material_roughness.evaluate(lt));
+    if (spn_material_alpha_)
+        spn_material_alpha_->setValue(layer_->material_alpha.evaluate(lt));
+    if (spn_material_ior_)
+        spn_material_ior_->setValue(layer_->material_ior.evaluate(lt));
     if (spn_material_emissive_intensity_)
         spn_material_emissive_intensity_->setValue(
             layer_->material_emissive_intensity.evaluate(lt));
@@ -318,6 +331,8 @@
     }
     if (material_supported)
         refresh_material_preview();
+    else if (appearance_content_)
+        appearance_content_->setEnabled(true);
     if (layer_->type == LayerType::Light && light_options_box_) {
         TitleLight &light = layer_->light;
         chk_light_enabled_->setChecked(light.enabled);
@@ -391,7 +406,8 @@
             layer_->type == LayerType::Text ||
             layer_->type == LayerType::Clock ||
             layer_->type == LayerType::Ticker ||
-            layer_->type == LayerType::Chart;
+            layer_->type == LayerType::Chart ||
+            layer_->type == LayerType::Object3D;
         const bool geometry_visible = material_supported && extrudable_shape;
         geometry_options_box_->setVisible(geometry_visible);
         if (auto *panel = fxm_panel_for_content(geometry_options_box_))
@@ -406,6 +422,7 @@
     if (spn_geometry_bevel_segments_) spn_geometry_bevel_segments_->setValue(layer_->geometry_bevel_segments);
     if (spn_geometry_extrusion_segments_) spn_geometry_extrusion_segments_->setValue(layer_->geometry_extrusion_segments);
     if (chk_geometry_bevel_front_) chk_geometry_bevel_front_->setChecked(layer_->geometry_bevel_front);
+    if (chk_geometry_bake_ao_) chk_geometry_bake_ao_->setChecked(layer_->geometry_bake_ambient_occlusion);
     if (chk_geometry_bevel_back_) chk_geometry_bevel_back_->setChecked(layer_->geometry_bevel_back);
     if (spn_geometry_bevel_width_) spn_geometry_bevel_width_->setValue(layer_->geometry_bevel_width_percent);
     if (spn_geometry_bevel_curvature_) spn_geometry_bevel_curvature_->setValue(layer_->geometry_bevel_curvature);
@@ -419,7 +436,8 @@
                            ? layer_->opacity.evaluate(lt)
                            : layer_->opacity.static_value);
     if (spn_appearance_opacity_) spn_appearance_opacity_->setValue(spn_opacity_->value() * 100.0);
-    const bool supports_fill_appearance = is_text_like || is_rect;
+    const bool supports_fill_appearance = is_text_like || is_rect ||
+        layer_->type == LayerType::Object3D;
     if (btn_appearance_fill_color_) {
         if (is_scene_mask_layer) {
             style_scene_mask_placeholder_button(btn_appearance_fill_color_);
@@ -686,9 +704,33 @@
     set_prop_kf_icon(btn_kf_orientation_y_, layer_->orientation_y);
     set_prop_kf_icon(btn_kf_orientation_z_, layer_->orientation_z);
     set_prop_kf_icon(btn_kf_opacity_, layer_->opacity);
+    if (layer_->type == LayerType::Light) {
+        const TitleLight &light = layer_->light;
+        const double light_time = playhead_;
+        auto light_prop_icon = [&](QPushButton *button, const AnimatedProperty &prop) {
+            set_kf_icon(button, keyframe_at_time(prop, light_time), prop.is_animated());
+        };
+        light_prop_icon(btn_kf_light_intensity_, light.intensity);
+        light_prop_icon(btn_kf_light_source_size_, light.source_size);
+        light_prop_icon(btn_kf_light_falloff_distance_, light.falloff_distance);
+        light_prop_icon(btn_kf_light_cone_angle_, light.cone_angle);
+        light_prop_icon(btn_kf_light_cone_feather_, light.cone_feather);
+        light_prop_icon(btn_kf_light_shadow_darkness_, light.shadow_darkness);
+        light_prop_icon(btn_kf_light_shadow_softness_, light.shadow_softness);
+        light_prop_icon(btn_kf_light_shadow_bias_, light.shadow_bias);
+        const std::initializer_list<const AnimatedProperty *> light_color_props{
+            &light.color_a, &light.color_r, &light.color_g, &light.color_b};
+        set_kf_icon(btn_kf_light_color_,
+                    any_keyframe_at_time(light_color_props, light_time),
+                    any_keyframes(light_color_props));
+        set_kf_icon(btn_kf_light_target_, keyframe_at_time(light.target, light_time),
+                    light.target.is_animated());
+    }
     set_prop_kf_icon(btn_kf_material_specular_, layer_->material_specular);
     set_prop_kf_icon(btn_kf_material_metallic_, layer_->material_metallic);
     set_prop_kf_icon(btn_kf_material_roughness_, layer_->material_roughness);
+    set_prop_kf_icon(btn_kf_material_alpha_, layer_->material_alpha);
+    set_prop_kf_icon(btn_kf_material_ior_, layer_->material_ior);
     set_group_kf_icon(btn_kf_material_emissive_color_,
                       {&layer_->material_emissive_color_a,
                        &layer_->material_emissive_color_r,
@@ -753,6 +795,20 @@
             preset_index = cmb_clock_preset_->findData(QStringLiteral("__custom__"));
         QSignalBlocker preset_blocker(cmb_clock_preset_);
         cmb_clock_preset_->setCurrentIndex(std::max(0, preset_index));
+    }
+    if (cmb_clock_locale_) {
+        const QString name = QString::fromStdString(layer_->clock_locale);
+        int locale_index = cmb_clock_locale_->findData(name);
+        QSignalBlocker locale_blocker(cmb_clock_locale_);
+        if (locale_index < 0 && !name.isEmpty()) {
+            /* A language from another system: keep it, by its own name. */
+            const QLocale locale(name);
+            cmb_clock_locale_->addItem(locale.nativeLanguageName().isEmpty()
+                                           ? name : locale.nativeLanguageName(),
+                                       name);
+            locale_index = cmb_clock_locale_->count() - 1;
+        }
+        cmb_clock_locale_->setCurrentIndex(std::max(0, locale_index));
     }
     if (cmb_ticker_playback_mode_) {
         const int playback_idx = cmb_ticker_playback_mode_->findData(layer_->ticker_playback_mode);

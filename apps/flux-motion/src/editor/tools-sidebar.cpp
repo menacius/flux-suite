@@ -252,6 +252,8 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
     chart_button_ = make_tool_button(fxm_tr("OBSTitles.Chart"), fxm_icon("chart-type-bar.svg"),
                                      QString());
     table_button_ = make_tool_button(QStringLiteral("Table"), fxm_icon("table.svg"), QString());
+    object3d_button_ = make_tool_button(fxm_tr("OBSTitles.Object3D"),
+                                        fxm_icon("object3d-cube.svg"), QString());
     /* Insert buttons act at once; they are not canvas tools, so they never
      * stay checked. */
     add_tool_separator();
@@ -330,6 +332,9 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
     chart_action->setCheckable(true);
     auto *table_action = new QAction(fxm_icon("table.svg"), fxm_tr("OBSTitles.ChartTable"), this);
     table_action->setCheckable(true);
+    auto *object3d_action = new QAction(fxm_icon("object3d-cube.svg"),
+                                        fxm_tr("OBSTitles.Object3D"), this);
+    object3d_action->setCheckable(true);
     tool_group_->addAction(selection_action);
     tool_group_->addAction(direct_selection_action);
     tool_group_->addAction(free_transform_action);
@@ -341,6 +346,7 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
     tool_group_->addAction(gradient_action);
     tool_group_->addAction(chart_action);
     tool_group_->addAction(table_action);
+    tool_group_->addAction(object3d_action);
     selection_button_->setDefaultAction(selection_action);
     direct_selection_button_->setDefaultAction(direct_selection_action);
     free_transform_button_->setDefaultAction(free_transform_action);
@@ -352,6 +358,18 @@ ToolsSidebar::ToolsSidebar(QWidget *parent) : QWidget(parent)
     gradient_button_->setDefaultAction(gradient_action);
     chart_button_->setDefaultAction(chart_action);
     table_button_->setDefaultAction(table_action);
+    object3d_button_->setDefaultAction(object3d_action);
+    object3d_menu_ = new QMenu(object3d_button_);
+    object3d_button_->setMenu(object3d_menu_);
+    rebuild_object3d_menu();
+    set_selected_object3d_primitive(selected_object3d_primitive_);
+    object3d_action->setChecked(false);
+    connect(object3d_action, &QAction::triggered, this, [this]() {
+        if (selected_object3d_primitive_ == Object3DPrimitive::Custom)
+            emit object3d_model_requested();
+        else
+            emit object3d_tool_requested(selected_object3d_primitive_);
+    });
     chart_menu_ = new QMenu(chart_button_);
     chart_button_->setMenu(chart_menu_);
     rebuild_chart_menu();
@@ -527,6 +545,78 @@ void ToolsSidebar::set_selected_chart_type(ChartType type)
     chart_button_->setToolTip(QStringLiteral(
         "Chart: drag on the canvas to draw it, or click for the default size. "
         "Hold for other chart types."));
+}
+
+static const char *object3d_icon_name(Object3DPrimitive primitive)
+{
+    switch (primitive) {
+    case Object3DPrimitive::Cube: return "object3d-cube.svg";
+    case Object3DPrimitive::Sphere: return "object3d-sphere.svg";
+    case Object3DPrimitive::Cylinder: return "object3d-cylinder.svg";
+    case Object3DPrimitive::Cone: return "object3d-cone.svg";
+    case Object3DPrimitive::Torus: return "object3d-torus.svg";
+    case Object3DPrimitive::Pyramid: return "object3d-pyramid.svg";
+    case Object3DPrimitive::Plane: return "object3d-plane.svg";
+    case Object3DPrimitive::Custom: return "object3d-model.svg";
+    }
+    return "object3d-cube.svg";
+}
+
+static QString object3d_display_name(Object3DPrimitive primitive)
+{
+    switch (primitive) {
+    case Object3DPrimitive::Cube: return fxm_tr("OBSTitles.Object3DCube");
+    case Object3DPrimitive::Sphere: return fxm_tr("OBSTitles.Object3DSphere");
+    case Object3DPrimitive::Cylinder: return fxm_tr("OBSTitles.Object3DCylinder");
+    case Object3DPrimitive::Cone: return fxm_tr("OBSTitles.Object3DCone");
+    case Object3DPrimitive::Torus: return fxm_tr("OBSTitles.Object3DTorus");
+    case Object3DPrimitive::Pyramid: return fxm_tr("OBSTitles.Object3DPyramid");
+    case Object3DPrimitive::Plane: return fxm_tr("OBSTitles.Object3DPlane");
+    case Object3DPrimitive::Custom: return fxm_tr("OBSTitles.Object3DCustomModel");
+    }
+    return fxm_tr("OBSTitles.Object3D");
+}
+
+void ToolsSidebar::set_selected_object3d_primitive(Object3DPrimitive primitive)
+{
+    selected_object3d_primitive_ = primitive;
+    if (!object3d_button_ || !object3d_button_->defaultAction())
+        return;
+    const QIcon icon = fxm_icon(object3d_icon_name(primitive));
+    object3d_button_->defaultAction()->setIcon(icon);
+    object3d_button_->setIcon(icon);
+    object3d_button_->setToolTip(fxm_tr("OBSTitles.Object3DToolTooltip")
+                                     .arg(object3d_display_name(primitive)));
+}
+
+void ToolsSidebar::rebuild_object3d_menu()
+{
+    object3d_menu_->clear();
+    for (const Object3DPrimitive primitive :
+         {Object3DPrimitive::Cube, Object3DPrimitive::Sphere,
+          Object3DPrimitive::Cylinder, Object3DPrimitive::Cone,
+          Object3DPrimitive::Torus, Object3DPrimitive::Pyramid,
+          Object3DPrimitive::Plane}) {
+        connect(object3d_menu_->addAction(fxm_icon(object3d_icon_name(primitive)),
+                                          object3d_display_name(primitive)),
+                &QAction::triggered, this, [this, primitive]() {
+                    set_selected_object3d_primitive(primitive);
+                    activate_object3d_tool();
+                });
+    }
+    object3d_menu_->addSeparator();
+    connect(object3d_menu_->addAction(fxm_icon("object3d-model.svg"),
+                                      fxm_tr("OBSTitles.Object3DCustomModelMenu")),
+            &QAction::triggered, this, [this]() {
+                set_selected_object3d_primitive(Object3DPrimitive::Custom);
+                activate_object3d_tool();
+            });
+}
+
+void ToolsSidebar::activate_object3d_tool()
+{
+    if (object3d_button_ && object3d_button_->defaultAction())
+        object3d_button_->defaultAction()->trigger();
 }
 
 void ToolsSidebar::rebuild_chart_menu()

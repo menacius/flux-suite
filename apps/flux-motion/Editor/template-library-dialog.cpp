@@ -31,6 +31,9 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
+#include <QProgressDialog>
+#include <QCoreApplication>
+#include <QEventLoop>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSet>
@@ -1011,8 +1014,39 @@ void show_template_library(QWidget *parent, const QString &root_path, LibraryHos
             return;
         }
     }
+    /* The first opening writes every built-in template with its preview, which
+     * takes a while: show a progress window only when there is work to do. */
+    QPointer<QProgressDialog> progress_dialog;
+    const auto report = [&progress_dialog, parent](int done, int total, const QString &what) {
+        if (total <= 0)
+            return;
+        if (!progress_dialog) {
+            progress_dialog = new QProgressDialog(parent);
+            progress_dialog->setWindowTitle(QObject::tr("Template Library"));
+            progress_dialog->setCancelButton(nullptr);
+            progress_dialog->setWindowModality(Qt::ApplicationModal);
+            progress_dialog->setMinimumDuration(0);
+            progress_dialog->setAutoClose(false);
+            progress_dialog->setAutoReset(false);
+            progress_dialog->setMinimumWidth(420);
+            progress_dialog->setRange(0, total);
+            progress_dialog->show();
+        }
+        progress_dialog->setMaximum(total);
+        progress_dialog->setLabelText(
+            what.isEmpty()
+                ? QObject::tr("Finishing the built-in templates...")
+                : QObject::tr("Preparing built-in templates (first time only)...\n%1 of %2: %3")
+                      .arg(std::min(done + 1, total)).arg(total).arg(what));
+        progress_dialog->setValue(std::min(done, total));
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    };
+    fxm::templates::install_builtin_templates(root_path, built_in_screenshot, report);
+    if (progress_dialog) {
+        progress_dialog->close();
+        progress_dialog->deleteLater();
+    }
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    fxm::templates::install_builtin_templates(root_path, built_in_screenshot);
     auto *window = new LibraryDialog(parent, root_path, std::move(host));
     QApplication::restoreOverrideCursor();
     window->show();

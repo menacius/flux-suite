@@ -1,4 +1,5 @@
 #include "title-editor-internal.h"
+#include "../ui/fxm-angle-dial.h"
 #include "fxm-static-regex.h"
 #include "fxm-color-popup.h"
 #include "fxm-corner-glyphs.h"
@@ -31,6 +32,8 @@
 #include <QJsonObject>
 #include <QFile>
 #include <QFileDialog>
+#include "object3d-mesh.h"
+#include "model-object-picker.h"
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QInputDialog>

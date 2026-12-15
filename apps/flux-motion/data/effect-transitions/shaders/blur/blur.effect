@@ -12,6 +12,9 @@ uniform float opacity;
 uniform float4 effectColor;
 uniform float2 offset;
 uniform float intensity;
+uniform texture2d hardMask;
+uniform int outsideHardAlpha;
+uniform int outsideHardAlphaInvert;
 
 sampler_state textureSampler {
     Filter   = Linear;
@@ -46,6 +49,9 @@ float4 prefilter_sample(float4 value)
     }
     return value;
 }
+
+uniform int blendMode;
+//FXM_BLEND_MODES
 
 float4 PSSeparableGaussian(VertDataOut v_in) : TARGET
 {
@@ -84,13 +90,23 @@ float4 PSComposite(VertDataOut v_in) : TARGET
     return lerp(base, blurred, clamp(opacity, 0.0, 1.0));
 }
 
+/* "Outside hard alpha" keeps the style strictly outside (inverted: inside)
+ * the untouched artwork silhouette instead of behind its soft alpha. */
+float style_remaining(float2 uv, float base_alpha)
+{
+    if (outsideHardAlpha == 0)
+        return 1.0 - base_alpha;
+    float inside = step(0.5, hardMask.Sample(textureSampler, uv).a);
+    return outsideHardAlphaInvert != 0 ? inside : 1.0 - inside;
+}
+
 float4 PSDropShadowComposite(VertDataOut v_in) : TARGET
 {
     float4 base = image.Sample(textureSampler, v_in.uv);
     float alpha = blurredImage.Sample(textureSampler, v_in.uv - offset * texelSize).a;
     float shadowAlpha = clamp(alpha * opacity * effectColor.a, 0.0, 1.0);
     float3 shadowRgb = effectColor.rgb * shadowAlpha;
-    float remaining = 1.0 - base.a;
+    float remaining = style_remaining(v_in.uv, base.a);
     return float4(base.rgb + shadowRgb * remaining,
                   base.a + shadowAlpha * remaining);
 }
@@ -99,9 +115,10 @@ float4 PSGlowComposite(VertDataOut v_in) : TARGET
 {
     float4 base = image.Sample(textureSampler, v_in.uv);
     float blurredAlpha = blurredImage.Sample(textureSampler, v_in.uv).a;
-    float glowAlpha = clamp(max(blurredAlpha - base.a, 0.0) *
-                            opacity * effectColor.a, 0.0, 1.0);
-    float remaining = 1.0 - base.a;
+    float coverage = outsideHardAlpha != 0 ? blurredAlpha
+                                           : max(blurredAlpha - base.a, 0.0);
+    float glowAlpha = clamp(coverage * opacity * effectColor.a, 0.0, 1.0);
+    float remaining = style_remaining(v_in.uv, base.a);
     return float4(base.rgb + effectColor.rgb * glowAlpha * remaining,
                   base.a + glowAlpha * remaining);
 }
@@ -115,7 +132,7 @@ float4 PSInnerGlowComposite(VertDataOut v_in) : TARGET
     float mask = clamp((base.a - blurredAlpha) * opacity * effectColor.a,
                        0.0, 1.0);
     float3 straight = base.rgb / max(base.a, 0.00001);
-    straight = lerp(straight, effectColor.rgb, mask);
+    straight = fxm_composite(straight, effectColor.rgb, mask, blendMode, v_in.uv);
     return float4(straight * base.a, base.a);
 }
 
@@ -129,7 +146,7 @@ float4 PSInnerShadowComposite(VertDataOut v_in) : TARGET
     float mask = clamp((base.a - shiftedAlpha) * opacity * effectColor.a,
                        0.0, 1.0);
     float3 straight = base.rgb / max(base.a, 0.00001);
-    straight = lerp(straight, effectColor.rgb, mask);
+    straight = fxm_composite(straight, effectColor.rgb, mask, blendMode, v_in.uv);
     return float4(straight * base.a, base.a);
 }
 
@@ -141,8 +158,8 @@ float4 PSBloomComposite(VertDataOut v_in) : TARGET
                  effectColor.a;
     float3 added = bloom.rgb * effectColor.rgb * gain;
     float addedAlpha = bloom.a * gain;
-    return float4(min(base.rgb + added, float3(1.0, 1.0, 1.0)),
-                  max(base.a, addedAlpha));
+    /* An 8-bit target clips by itself; an HDR target keeps the highlights. */
+    return float4(base.rgb + added, saturate(max(base.a, addedAlpha)));
 }
 
 /* Compatibility technique for older surface paths. The unified compositor

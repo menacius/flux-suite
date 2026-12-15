@@ -69,21 +69,47 @@ struct TitleProgramSnapshot {
     std::string authored_identity;
     uint64_t command_revision = 0;
     bool pending_changes = false;
+    /* A hand-off that plays the outgoing outro first: the incoming cue is
+     * captured only when the outro has finished and the next cue starts. */
+    bool capture_after_outro = false;
+    /* Set by update() when that deferred capture happened this tick. */
+    bool captured_after_outro = false;
 
     bool update(const std::shared_ptr<Title> &authored, const std::string &identity,
                 bool on_air = true)
     {
         if (!authored) return false;
+        captured_after_outro = false;
+        const bool same_title = title && title->id == authored->id;
         const bool new_cue = authored->cue_revision != command_revision &&
             !authored->cue_uncue_requested &&
             (authored->current_cue_row >= 0 || authored->pending_cue_row >= 0);
+        // The outgoing cue's outro keeps playing the version that is on air;
+        // changes made meanwhile arrive with the cue that follows it.
+        const bool outro_first = same_title && new_cue &&
+            authored->current_cue_row >= 0 && authored->pending_cue_row >= 0;
+        if (outro_first)
+            capture_after_outro = true;
+        bool outro_finished = false;
+        if (capture_after_outro && !outro_first) {
+            if (!same_title || authored->cue_uncue_requested ||
+                authored->current_cue_row < 0) {
+                capture_after_outro = false; // the hand-off was cancelled
+            } else if (authored->pending_cue_row < 0) {
+                capture_after_outro = false;
+                outro_finished = true;
+            }
+        }
         // A source can remain in the Program scene while its title is uncued.
         // Edits made in that state are ordinary authoring updates, not changes
         // withheld from an on-air cue. Keep a previously pending outgoing
         // snapshot through its uncue/end frame until the next positive cue.
         const bool uncued_edit = !on_air && !pending_changes &&
             identity != authored_identity;
-        const bool capture = !title || title->id != authored->id || new_cue || uncued_edit;
+        const bool capture = !same_title ||
+            (new_cue && !outro_first && !capture_after_outro) ||
+            outro_finished || uncued_edit;
+        captured_after_outro = capture && outro_finished;
         if (capture) {
             title = clone_title_snapshot(authored);
             authored_identity = identity;

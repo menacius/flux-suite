@@ -222,7 +222,10 @@ CacheManager::CacheManager(QObject *parent)
                  * unaffected cancelled frame (or cue row) can remain Queued
                  * forever with no worker responsible for it. */
                 resetCancelledWorkState(title_id);
-                state_tracker_.markRange(title_id, first, last, FrameCacheState::Stale);
+                const QSet<CacheFrameKey> retained =
+                    retained_keys_by_title_.take(title_id);
+                state_tracker_.markRange(title_id, first, last, FrameCacheState::Stale,
+                                         &retained);
                 wakeWorker();
             });
     const quint64 initial_ram_budget =
@@ -408,12 +411,13 @@ bool CacheManager::jobIsCurrent(const RenderQueueManager::Job &job) const
 }
 
 std::shared_ptr<Title> CacheManager::snapshotForJob(const std::shared_ptr<Title> &title,
+                                                    const QString &revision,
                                                     const CacheFrameKey &key)
 {
     if (!title)
         return nullptr;
     const QString snapshot_key = QStringLiteral("%1|%2|%3x%4")
-        .arg(key.title_id, key.content_hash)
+        .arg(key.title_id, revision)
         .arg(key.width)
         .arg(key.height);
     {
@@ -471,7 +475,50 @@ double CacheManager::timeForFrame(int frame) const
     return cache_time_for_frame(frame, effectiveFrameRate());
 }
 
+QString CacheManager::frameContentHash(const Title &title, const QString &revision,
+                                       int frame) const
+{
+    const double fps = std::max(1.0, effectiveFrameRate());
+    const QString table_key = QStringLiteral("%1|%2|%3")
+        .arg(QString::fromStdString(title.id), revision)
+        .arg(fps, 0, 'f', 3);
+    QMutexLocker lock(&frame_signature_mutex_);
+    std::shared_ptr<FrameSignatureTable> table =
+        frame_signature_tables_.value(table_key);
+    if (!table) {
+        table = std::make_shared<FrameSignatureTable>();
+        serializeVisualState(title, &table->source);
+        table->source.margin = table->source.margin > 0.0 ? 4.0 / fps : 0.0;
+        /* Memoize only under the revision this content really has. */
+        if (contentHash(title) == revision) {
+            frame_signature_tables_.insert(table_key, table);
+            frame_signature_order_.push_back(table_key);
+            while (frame_signature_order_.size() > 256)
+                frame_signature_tables_.remove(frame_signature_order_.takeFirst());
+        }
+    }
+    const auto known = table->frames.constFind(frame);
+    if (known != table->frames.cend())
+        return known.value();
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    hash.addData(QByteArray(kGpuRendererCacheAbi));
+    hash.addData(fxm::cache_signature::frame_digest(
+        table->source, static_cast<double>(frame) / fps));
+    const QString result = QString::fromLatin1(hash.result().toHex());
+    table->frames.insert(frame, result);
+    return result;
+}
+
 QString CacheManager::contentHash(const Title &title) const
+{
+    return serializeVisualState(title, nullptr);
+}
+
+/* The one enumeration of everything that reaches a rendered pixel. With
+ * `slices` it fills the per-frame pieces (see cache-frame-signature.h) from the
+ * same fields instead of returning the whole-title hash. */
+QString CacheManager::serializeVisualState(
+    const Title &title, fxm::cache_signature::Source *slices) const
 {
     QCryptographicHash hash(QCryptographicHash::Sha1);
     hash.addData(kGpuRendererCacheAbi);
@@ -482,8 +529,30 @@ QString CacheManager::contentHash(const Title &title) const
     QDataStream stream(&bytes, QIODevice::WriteOnly);
     stream.setVersion(QDataStream::Qt_5_15);
     stream.setByteOrder(QDataStream::LittleEndian);
+    QDataStream *out = &stream;
     auto add = [&](const auto &value) {
-        stream << value;
+        *out << value;
+    };
+    /* Slicing: a keyframed property is recorded as a track at the offset it
+     * would occupy instead of being written into the stream. */
+    std::vector<std::pair<qsizetype, fxm::cache_signature::Track>> tracks;
+    bool title_clock = true;
+    bool whole_tracks = false;
+    auto capture = [&](const auto &write) {
+        QByteArray data;
+        QDataStream scoped(&data, QIODevice::WriteOnly);
+        scoped.setVersion(QDataStream::Qt_5_15);
+        scoped.setByteOrder(QDataStream::LittleEndian);
+        QDataStream *previous = out;
+        out = &scoped;
+        write();
+        out = previous;
+        return data;
+    };
+    auto record = [&](fxm::cache_signature::Track &&track) {
+        track.title_clock = title_clock;
+        track.whole = track.whole || whole_tracks;
+        tracks.emplace_back(bytes.size(), std::move(track));
     };
     auto add_fill = [&](const RichTextFill &f) {
         add(f.type); add((quint32)f.color); add(f.gradient_type); add(f.gradient_spread);
@@ -555,27 +624,63 @@ QString CacheManager::contentHash(const Title &title) const
         if (mask & RichTextParagraphHyphenate) add(f.hyphenate);
     };
     auto add_anim = [&](const AnimatedProperty &p) {
-        add(p.static_value); add((quint64)p.keyframes.size());
-        for (const auto &k : p.keyframes) {
+        auto write_key = [&](const auto &k) {
             add(k.time); add(k.value); add((int)k.easing); add(k.cx1); add(k.cy1); add(k.cx2); add(k.cy2);
             add((int)k.temporal_mode); add(k.incoming_influence); add(k.outgoing_influence);
             add(k.incoming_speed); add(k.outgoing_speed); add(k.temporal_tangents_linked);
             add(k.temporal_velocity_explicit);
+        };
+        if (!slices) {
+            add(p.static_value); add((quint64)p.keyframes.size());
+            for (const auto &k : p.keyframes) write_key(k);
+            return;
         }
+        if (p.keyframes.empty()) {
+            add((quint8)'H'); add(p.static_value);
+            return;
+        }
+        fxm::cache_signature::Track track;
+        for (const auto &k : p.keyframes) {
+            track.times.push_back(k.time);
+            track.keys.push_back(capture([&]() { write_key(k); }));
+            track.values.push_back(capture([&]() { add(k.value); }));
+            track.reach.push_back(
+                k.temporal_velocity_explicit &&
+                k.temporal_mode == TemporalInterpolationMode::AutoBezier ? 1 : 0);
+        }
+        record(std::move(track));
     };
     auto add_discrete = [&](const AnimatedDiscreteProperty &p) {
-        add(QString::fromStdString(p.static_value));
-        add((quint64)p.keyframes.size());
-        for (const auto &k : p.keyframes) {
+        auto write_key = [&](const auto &k) {
             add(k.time);
             add(QString::fromStdString(k.value));
+        };
+        if (!slices) {
+            add(QString::fromStdString(p.static_value));
+            add((quint64)p.keyframes.size());
+            for (const auto &k : p.keyframes) write_key(k);
+            return;
         }
-    };
-    auto add_anim_vec2 = [&](const AnimatedVec2Property &p) {
-        add(p.static_value.x); add(p.static_value.y); add(p.static_value.z);
-        add((quint64)p.keyframes.size());
+        if (p.keyframes.empty()) {
+            add((quint8)'H'); add(QString::fromStdString(p.static_value));
+            return;
+        }
+        fxm::cache_signature::Track track;
+        track.discrete = true;
+        track.fallback = capture([&]() { add(QString::fromStdString(p.static_value)); });
         for (const auto &k : p.keyframes) {
-            add(k.time); add(k.value.x); add(k.value.y); add(k.value.z);
+            track.times.push_back(k.time);
+            track.keys.push_back(capture([&]() { write_key(k); }));
+            track.values.push_back(capture([&]() { add(QString::fromStdString(k.value)); }));
+        }
+        record(std::move(track));
+    };
+    auto add_anim_vec = [&](const auto &p) {
+        auto write_value = [&](const auto &value) {
+            add(value.x); add(value.y); add(value.z);
+        };
+        auto write_key = [&](const auto &k) {
+            add(k.time); write_value(k.value);
             add((int)k.easing); add(k.cx1); add(k.cy1); add(k.cx2); add(k.cy2);
             add((int)k.temporal_mode); add(k.incoming_influence); add(k.outgoing_influence);
             add(k.incoming_speed); add(k.outgoing_speed); add(k.temporal_tangents_linked);
@@ -584,23 +689,32 @@ QString CacheManager::contentHash(const Title &title) const
             add(k.outgoing_tangent.x); add(k.outgoing_tangent.y); add(k.outgoing_tangent.z);
             add((int)k.spatial_mode); add(k.spatial_tangents_linked);
             add(k.rove_across_time);
+        };
+        if (!slices) {
+            write_value(p.static_value);
+            add((quint64)p.keyframes.size());
+            for (const auto &k : p.keyframes) write_key(k);
+            return;
         }
-    };
-    auto add_anim_vec3 = [&](const AnimatedVec3Property &p) {
-        add(p.static_value.x); add(p.static_value.y); add(p.static_value.z);
-        add((quint64)p.keyframes.size());
+        if (p.keyframes.empty()) {
+            add((quint8)'H'); write_value(p.static_value);
+            return;
+        }
+        fxm::cache_signature::Track track;
         for (const auto &k : p.keyframes) {
-            add(k.time); add(k.value.x); add(k.value.y); add(k.value.z);
-            add((int)k.easing); add(k.cx1); add(k.cy1); add(k.cx2); add(k.cy2);
-            add((int)k.temporal_mode); add(k.incoming_influence); add(k.outgoing_influence);
-            add(k.incoming_speed); add(k.outgoing_speed); add(k.temporal_tangents_linked);
-            add(k.temporal_velocity_explicit);
-            add(k.incoming_tangent.x); add(k.incoming_tangent.y); add(k.incoming_tangent.z);
-            add(k.outgoing_tangent.x); add(k.outgoing_tangent.y); add(k.outgoing_tangent.z);
-            add((int)k.spatial_mode); add(k.spatial_tangents_linked);
-            add(k.rove_across_time);
+            track.whole = track.whole || k.rove_across_time;
+            track.times.push_back(k.time);
+            track.keys.push_back(capture([&]() { write_key(k); }));
+            track.values.push_back(capture([&]() { write_value(k.value); }));
+            track.reach.push_back(
+                k.temporal_velocity_explicit &&
+                k.temporal_mode == TemporalInterpolationMode::AutoBezier ? 2
+                : k.spatial_mode == SpatialInterpolationMode::AutoBezier ? 1 : 0);
         }
+        record(std::move(track));
     };
+    auto add_anim_vec2 = [&](const AnimatedVec2Property &p) { add_anim_vec(p); };
+    auto add_anim_vec3 = [&](const AnimatedVec3Property &p) { add_anim_vec(p); };
     auto add_gradient_stops = [&](const std::vector<GradientStop> &stops) {
         add((quint64)stops.size());
         for (const auto &stop : stops) { add((quint32)stop.color); add(stop.position); add(stop.opacity); }
@@ -734,13 +848,19 @@ QString CacheManager::contentHash(const Title &title) const
     add((int)title.graphic_type);
     if (title.graphic_type == TitleGraphicType::Stinger)
         add((int)title.stinger_switch_mode);
-    add(title.duration);
-    add(title.loop_start);
-    add(title.loop_end);
-    add(title.pause_time);
-    add(title.playback_mode);
-    add(title.loop_type);
-    add(title.cue_end_behavior);
+    /* Playback controls choose which frame is shown, not what it looks like,
+     * except while cue persistence samples a time derived from them. */
+    if (!slices || (title.cue_background_persistence &&
+                    title.cue_persistence_transition &&
+                    title.current_cue_row >= 0 && !title.live_text_rows.empty())) {
+        add(title.duration);
+        add(title.loop_start);
+        add(title.loop_end);
+        add(title.pause_time);
+        add(title.playback_mode);
+        add(title.loop_type);
+        add(title.cue_end_behavior);
+    }
     add(title.cue_background_persistence);
     add(title.cue_text_persistence);
     add(title.cue_persistence_transition);
@@ -809,9 +929,26 @@ QString CacheManager::contentHash(const Title &title) const
         add_anim(camera.focal_length); add_anim(camera.field_of_view); add_anim(camera.zoom);
         add_anim(camera.near_clip); add_anim(camera.far_clip); add_anim(camera.projection_mode);
     }
-    add((quint64)title.layers.size());
+    if (!slices)
+        add((quint64)title.layers.size());
+    const qsizetype global_size = bytes.size();
+    const size_t global_track_count = tracks.size();
+    struct LayerSpan {
+        const Layer *layer;
+        qsizetype begin, end;
+        size_t first_track, end_track;
+        bool asset_clock;
+    };
+    std::vector<LayerSpan> spans;
     for (const auto &layer : title.layers) {
         if (!layer) continue;
+        const qsizetype layer_begin = bytes.size();
+        const size_t layer_first_track = tracks.size();
+        const bool asset_clock = layer->type == LayerType::Asset ||
+            !layer->asset_owner_id.empty() ||
+            fxm::asset_runtime::layer_uses_independent_playback(*layer);
+        title_clock = false;
+        whole_tracks = asset_clock;
         add(QString::fromStdString(layer->id));
         add((int)layer->type);
         if (layer->type == LayerType::TransitionInput)
@@ -846,8 +983,10 @@ QString CacheManager::contentHash(const Title &title) const
         add(layer->effect_stack_respects_masks);
         add(layer->expose_text);
         add(layer->ignore_persistence);
-        add(layer->in_time);
-        add(layer->out_time);
+        if (!slices) {
+            add(layer->in_time);
+            add(layer->out_time);
+        }
 
         add((int)layer->dimension_mode);
         add((int)layer->transform_axis_space);
@@ -863,6 +1002,8 @@ QString CacheManager::contentHash(const Title &title) const
         add(layer->geometry_bevel_curvature);
         add(layer->geometry_bevel_width_percent);
         add(layer->geometry_bevel_chisel); add(layer->material_shade_type);
+        add(layer->geometry_bake_ambient_occlusion);
+        add(QString::fromStdString(layer->baked_ambient_occlusion ? layer->baked_ambient_occlusion->signature : std::string()));
         add(layer->geometry_bevel_enabled);
         add(layer->geometry_bevel_custom);
         add(layer->geometry_bevel_sample_straight);
@@ -873,6 +1014,7 @@ QString CacheManager::contentHash(const Title &title) const
         add(layer->geometry_extrusion_direction);
         add(layer->geometry_facet_angle);
         add(layer->material_self_shadow);
+        add(layer->material_alpha_shadows);
         add(layer->material_planar_reflector);
         add(layer->material_normal_strength);
         for (const std::string *map : {&layer->material_diffuse_map,
@@ -893,6 +1035,7 @@ QString CacheManager::contentHash(const Title &title) const
         add(layer->material_accepts_shadows);
         add_anim(layer->material_specular);
         add_anim(layer->material_metallic); add_anim(layer->material_roughness);
+        add_anim(layer->material_alpha); add_anim(layer->material_ior);
         add_anim(layer->material_emissive_color_a);
         add_anim(layer->material_emissive_color_r);
         add_anim(layer->material_emissive_color_g);
@@ -900,12 +1043,14 @@ QString CacheManager::contentHash(const Title &title) const
         add_anim(layer->material_emissive_intensity);
         if (layer->type == LayerType::Light) {
             const TitleLight &light = layer->light;
+            title_clock = true; // lights are sampled on the title clock
             add((int)light.type); add(light.enabled); add_anim_vec3(light.position); add_anim_vec3(light.target);
             add_anim(light.color_a); add_anim(light.color_r); add_anim(light.color_g); add_anim(light.color_b);
             add_anim(light.intensity); add_anim(light.source_size);
             add((int)light.falloff); add_anim(light.falloff_distance);
             add_anim(light.cone_angle); add_anim(light.cone_feather); add(light.casts_shadows);
             add_anim(light.shadow_darkness); add_anim(light.shadow_softness); add_anim(light.shadow_bias);
+            title_clock = false;
         }
         add_anim_vec2(layer->position);
         add_anim(layer->position_z);
@@ -1005,6 +1150,7 @@ QString CacheManager::contentHash(const Title &title) const
             add(QString::fromStdString(fxm::chart::data_fingerprint(*layer)));
         }
         add(QString::fromStdString(layer->clock_format));
+        add(QString::fromStdString(layer->clock_locale));
         add(layer->ticker_style); add(layer->ticker_speed); add(layer->ticker_line_hold); add(layer->ticker_direction);
         add(layer->ticker_playback_mode);
         add(layer->ticker_completion);
@@ -1174,10 +1320,89 @@ QString CacheManager::contentHash(const Title &title) const
                 add(matte_info.lastModified().toMSecsSinceEpoch());
             }
         }
+        if (slices) {
+            /* A layer's edges only matter to the extent that something is
+             * timed against them; otherwise a trim changes just the frames it
+             * adds or removes. */
+            const bool timed_by_edges = asset_clock || enabled_transition_count > 0 ||
+                layer->type == LayerType::Clock || layer->type == LayerType::Ticker ||
+                layer->type == LayerType::Video || layer->type == LayerType::Chart;
+            const bool timed_by_start = timed_by_edges ||
+                std::any_of(layer->effects.begin(), layer->effects.end(),
+                            [](const LayerEffect &effect) {
+                                return effect_is_time_variant(effect) ||
+                                       !effect.extension_keyframes_json.empty();
+                            });
+            if (timed_by_start)
+                add(layer->in_time);
+            if (timed_by_edges)
+                add(layer->out_time);
+            spans.push_back({layer.get(), layer_begin, bytes.size(),
+                             layer_first_track, tracks.size(), asset_clock});
+        }
     }
     /* Source proxy state, schema/development metadata and collapsed-dock UI
      * state are deliberately excluded: none of them changes rendered pixels,
      * so they must not invalidate the full-title visual cache. */
+    if (slices) {
+        auto take_chunk = [&](fxm::cache_signature::Chunk &chunk, qsizetype begin,
+                              qsizetype end, size_t first_track, size_t end_track) {
+            chunk.bytes = bytes.mid(begin, end - begin);
+            chunk.tracks.reserve(end_track - first_track);
+            for (size_t i = first_track; i < end_track; ++i)
+                chunk.tracks.emplace_back(tracks[i].first - begin,
+                                          std::move(tracks[i].second));
+        };
+        take_chunk(slices->global, 0, global_size, 0, global_track_count);
+        slices->layers.reserve(spans.size());
+        for (const LayerSpan &span : spans) {
+            fxm::cache_signature::LayerChunk entry;
+            take_chunk(entry.chunk, span.begin, span.end,
+                       span.first_track, span.end_track);
+            entry.in_time = span.layer->in_time;
+            entry.out_time = span.layer->out_time;
+            entry.visible = span.layer->visible;
+            entry.always = span.asset_clock || span.layer->type == LayerType::Light;
+            if (cache_layer_uses_cue_persistence(title, *span.layer))
+                entry.hold_time = cache_cue_persistence_hold_time(title);
+            if (std::any_of(span.layer->effects.begin(), span.layer->effects.end(),
+                            [](const LayerEffect &effect) {
+                                return effect.type == LayerEffectType::MotionBlur;
+                            }))
+                slices->margin = 1.0;
+            slices->layers.push_back(std::move(entry));
+        }
+        /* Find references by looking for another layer's id anywhere in the
+         * serialized data, which also covers effect parameters. */
+        /* Index the ids by their encoded bytes and walk each chunk once, so
+         * the cost grows with the data rather than with layers squared. */
+        QHash<QByteArray, int> ids;
+        QSet<qsizetype> id_sizes;
+        for (size_t i = 0; i < spans.size(); ++i) {
+            const QString id = QString::fromStdString(spans[i].layer->id);
+            if (id.isEmpty())
+                continue;
+            const QByteArray encoded(reinterpret_cast<const char *>(id.utf16()),
+                                     id.size() * qsizetype(sizeof(char16_t)));
+            ids.insert(encoded, static_cast<int>(i));
+            id_sizes.insert(encoded.size());
+        }
+        for (size_t i = 0; i < slices->layers.size(); ++i) {
+            const QByteArray &data = slices->layers[i].chunk.bytes;
+            std::vector<int> &references = slices->layers[i].references;
+            for (qsizetype size : id_sizes) {
+                for (qsizetype at = 0; at + size <= data.size(); ++at) {
+                    const auto found = ids.constFind(
+                        QByteArray::fromRawData(data.constData() + at, size));
+                    if (found != ids.cend() && found.value() != static_cast<int>(i) &&
+                        std::find(references.begin(), references.end(),
+                                  found.value()) == references.end())
+                        references.push_back(found.value());
+                }
+            }
+        }
+        return QString();
+    }
     hash.addData(bytes);
     return QString::fromLatin1(hash.result().toHex());
 }
@@ -1233,7 +1458,7 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add_anim(e.stroke_color_r); add_anim(e.stroke_color_g); add_anim(e.stroke_color_b);
         add_anim(e.secondary_color_a); add_anim(e.secondary_color_r);
         add_anim(e.secondary_color_g); add_anim(e.secondary_color_b);
-        if ((e.type == LayerEffectType::Noise || e.type == LayerEffectType::Grain || e.type == LayerEffectType::FilmDistortion || e.type == LayerEffectType::AnalogDistortion || e.type == LayerEffectType::DigitalDistortion) && e.effect_animated && e.enabled)
+        if ((e.type == LayerEffectType::Noise || e.type == LayerEffectType::Grain || e.type == LayerEffectType::FilmDistortion || e.type == LayerEffectType::AnalogDistortion || e.type == LayerEffectType::DigitalDistortion || e.type == LayerEffectType::LensFlare) && e.effect_animated && e.enabled)
             add(sample_time);
     };
 
@@ -1307,6 +1532,8 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         /* Visibility boundaries are renderer state even when no numeric
          * property is animated. Hash the resolved active flag, not raw time. */
         add(layer->visible && sample_time >= layer->in_time && sample_time <= layer->out_time);
+        const double layer_time = sample_time;
+        sample_time = std::max(0.0, layer_time - layer->in_time);
         add_vec(layer->position); add_anim(layer->position_z);
         if (layer->position_3d_path_enabled)
             add_vec3(layer->position_3d);
@@ -1322,6 +1549,8 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add(layer->geometry_bevel_curvature);
         add(layer->geometry_bevel_width_percent);
         add(layer->geometry_bevel_chisel); add(layer->material_shade_type);
+        add(layer->geometry_bake_ambient_occlusion);
+        add(QString::fromStdString(layer->baked_ambient_occlusion ? layer->baked_ambient_occlusion->signature : std::string()));
         add(layer->geometry_bevel_enabled);
         add(layer->geometry_bevel_custom);
         add(layer->geometry_bevel_sample_straight);
@@ -1332,6 +1561,7 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add(layer->geometry_extrusion_direction);
         add(layer->geometry_facet_angle);
         add(layer->material_self_shadow);
+        add(layer->material_alpha_shadows);
         add(layer->material_planar_reflector);
         add(layer->material_normal_strength);
         for (const std::string *map : {&layer->material_diffuse_map,
@@ -1354,6 +1584,7 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add_anim(layer->opacity);
         add_anim(layer->material_specular);
         add_anim(layer->material_metallic); add_anim(layer->material_roughness);
+        add_anim(layer->material_alpha); add_anim(layer->material_ior);
         add_anim(layer->material_emissive_color_a);
         add_anim(layer->material_emissive_color_r);
         add_anim(layer->material_emissive_color_g);
@@ -1392,7 +1623,7 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         for (const auto &transition : layer->transitions) {
             if (!transition.enabled)
                 continue;
-            add(layer_transition_progress(transition, layer->in_time, layer->out_time, sample_time));
+            add(layer_transition_progress(transition, layer->in_time, layer->out_time, layer_time));
         }
     }
     return QString::fromLatin1(hash.result().toHex());
@@ -1466,6 +1697,6 @@ QString CacheManager::adaptiveVisualStateHash(const Title &title, double time,
         add_anim(e.secondary_color_r, 1.0 / 255.0);
         add_anim(e.secondary_color_g, 1.0 / 255.0);
         add_anim(e.secondary_color_b, 1.0 / 255.0);
-        if ((e.type == LayerEffectType::Noise || e.type == LayerEffectType::Grain || e.type == LayerEffectType::FilmDistortion || e.type == LayerEffectType::AnalogDistortion || e.type == LayerEffectType::DigitalDistortion) && e.effect_animated && e.enabled)
+        if ((e.type == LayerEffectType::Noise || e.type == LayerEffectType::Grain || e.type == LayerEffectType::FilmDistortion || e.type == LayerEffectType::AnalogDistortion || e.type == LayerEffectType::DigitalDistortion || e.type == LayerEffectType::LensFlare) && e.effect_animated && e.enabled)
             add(quant(sample_time, 1.0 / 240.0));
     };

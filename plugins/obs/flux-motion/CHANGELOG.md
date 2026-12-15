@@ -1,3 +1,90 @@
+# 2027 - v.0.8.60-alpha — Development Version 589
+
+- Cameras and Masks: show the graphic through any camera, or follow the
+  timeline. Camera hotkeys and refreshable camera previews.
+- 3D Objects, Blender scenes, Flux Flare, baked ambient occlusion and virtual sets
+  render in OBS as in the Editor.
+- Release summary of Development Versions 536 to 589: cue reload and outro
+  fixes, cue motion windows and dock changes. See docs/releases/v0.8.60-alpha.md.
+
+# 2027 - v.0.8.50-alpha — Development Version 568
+
+- Blender scenes: lights that a scene shows only through a mask, such as lit
+  windows, stay inside the mask. The alpha channel of a texture is ignored
+  unless the material uses it, as in Blender.
+- 3D models whose textures repeat (UVs outside the image) are no longer
+  partly see-through.
+- Imported Blender cameras keep their lens shift.
+
+# 2027 - v.0.8.50-alpha — Development Version 567
+
+- Blender models render in OBS as in the editor, with modifiers applied, text
+  objects and the fuller material reading.
+
+# 2027 - v.0.8.50-alpha — Development Version 566
+
+- Custom 3D models from Blender scenes (.blend), whole or one object, render
+  in OBS too.
+
+# 2027 - v.0.8.50-alpha — Development Version 552
+
+- Multi-material 3D models and the Clock Language setting of the editor render
+  in OBS too. A Clock on Automatic uses the language of the computer running
+  OBS.
+
+# 2027 - v.0.8.50-alpha — Development Version 551
+
+- The outro of an on-air cue now plays the version that went on air. Changes
+  made meanwhile arrive with the cue that follows, also when a row hands over to
+  another row.
+- New cue icons: play for cueing, restart for reloading a changed cue.
+
+# 2027 - v.0.8.50-alpha — Development Version 550
+
+- A live text cue whose title changed while on air now blinks with a reload
+  icon instead of the arrow. Clicking it, or cueing the title again, uncues and
+  re-cues the row with the changes: titles with an outro play it and the intro
+  again, with Background Persistence only the text goes out and comes back, and
+  other playback modes restart.
+- The 3D model, material and Alpha Shadows changes of the editor (Material
+  Alpha and IOR, Accepts Lights, model materials) render in OBS too.
+
+# 2027 - v.0.8.50-alpha — Development Version 538
+
+- An edit now re-renders only the cached frames it can change. A change to a
+  layer affects the frames where that layer takes part, and a change to a
+  keyframe affects the frames around it. Title-wide changes (background, size,
+  lights and environment settings) still re-render the whole timeline.
+- Undo and redo reuse frames that were already cached.
+- Fixed cached animation freezing on layers that do not start at 0 s: identical
+  frames were detected using timeline time instead of layer time.
+- The existing frame cache is rebuilt once after updating.
+
+# 2027 - v.0.8.50-alpha — Development Version 537
+
+- Layer and effect blending modes now cover the full standard set, grouped as
+  Normal, Darken, Lighten, Contrast, Comparative and Component; layers also have
+  the Alpha group (stencil, silhouette and alpha add). The old layer "Color"
+  mode rendered as Hue, so projects that used it now show "Hue".
+- Effects that composite over the layer have a Blending Mode list under
+  Compositing. Effects drawn outside the layer, such as Drop Shadow, Long
+  Shadow, Glow, Outline and Background Color, do not have one yet.
+- Angle fields have a rotary dial. Drag to turn, hold Shift to snap to 15
+  degrees.
+- Cache rendering pauses while you drag objects on the canvas.
+- Effects & Presets folders have their own icons, and panel names use "&".
+- A 3D scene mask that accepts lights is now lit by the scene also when the
+  scene is fixed to the screen instead of moving with the mask.
+
+# 2027 - v.0.8.50-alpha — Development Version 536
+
+- With the cache on, adjustment layers, blend modes and effects that affect
+  layers behind now work on the layers below them inside the graphic. They no
+  longer reach what is behind the graphic, and these graphics now play from the
+  cache.
+- Fixed the empty frame in looping playback with the cache on. Frames rendered
+  while a shader was still compiling were cached with layers missing.
+
 # 2027 - v.0.8.50-alpha — Development Version 535
 
 - The built-in 3D object styles now use physically based materials: plastics,

@@ -49,6 +49,8 @@
     add_character_row("FxmCharacterTextRow", fxm_tr("OBSTitles.TextLabel"),
                       txt_content_, btn_text_external_binding_);
     add_character_row("FxmCharacterPresetRow", "Preset", cmb_clock_preset_);
+    add_character_row("FxmCharacterClockLocaleRow", fxm_tr("OBSTitles.ClockLanguage"),
+                      cmb_clock_locale_);
 
     /* Font family and style span the complete inspector width so long names are
      * not truncated by a redundant label column. */
@@ -1596,6 +1598,7 @@
     add_form_row(gfl, fxm_tr("OBSTitles.EndOpacityLabel"), spn_gradient_end_opacity_);
     add_form_row(gfl, fxm_tr("OBSTitles.OpacityLabel"), spn_gradient_opacity_);
     add_form_row(gfl, fxm_tr("OBSTitles.AngleLabel"), spn_gradient_angle_);
+    fxm_attach_angle_dial(spn_gradient_angle_);
     add_form_row(gfl, fxm_tr("OBSTitles.CenterXLabel"), spn_gradient_center_x_);
     add_form_row(gfl, fxm_tr("OBSTitles.CenterYLabel"), spn_gradient_center_y_);
     add_form_row(gfl, fxm_tr("OBSTitles.ScaleLabel"), spn_gradient_scale_);
