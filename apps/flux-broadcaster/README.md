@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phase 2 (one output), Development Version 4.
+Phase 2 (one output), Development Version 5.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -26,7 +26,8 @@ Outputs (phase 2):
   fragmented MP4) at the same time, from the same encode. A stream
   reconnects on its own and drops video up to the next keyframe when the
   network falls more than 3 s behind.
-- Audio mixer: desktop audio (WASAPI loopback), microphones and a test tone,
+- Audio mixer: desktop audio (WASAPI loopback, kept running with a silent
+  stream so its time line never stops), microphones and a test tone,
   48 kHz stereo, with meters, faders in dB and mute; AAC-LC.
 - Sync: video and audio are stamped on one clock (QPC). Device clock drift
   is corrected one sample at a time.
@@ -42,6 +43,8 @@ Environment variables for development:
   starts outputs automatically and stops them.
 - `FLUX_BROADCASTER_START_MINIMIZED=1`: starts minimised, for long
   unattended runs.
+- `FLUX_BROADCASTER_AUDIO_STATS=1`: prints each audio input's timing at exit
+  (sample rate against the media clock, drift corrections, jumps).
 
 To check sync, put the test pattern in program and add the test tone: the
 pattern flashes a white square during the first 100 ms of every second, the

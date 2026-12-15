@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 using namespace flux::broadcaster;
 using media::OutputKind;
@@ -154,6 +155,21 @@ OutputController::OutputController(QObject *parent) : QObject(parent)
 
 OutputController::~OutputController()
 {
+    /* FLUX_BROADCASTER_AUDIO_STATS=1: timing of each audio input, for tests. */
+    if (qEnvironmentVariableIntValue("FLUX_BROADCASTER_AUDIO_STATS") == 1) {
+        for (const Channel &channel : m_channels) {
+            if (!channel.input)
+                continue;
+            const media::AudioInputStats st = channel.input->stats();
+            const double span = st.lastTime - st.firstTime;
+            const double ppm = span > 0 ? 1e6 * (double(st.inserted) - double(st.removed)) / (span * media::kAudioRate) : 0;
+            std::fprintf(stderr,
+                         "[audio] %s: %llu samples over %.1f s (%.1f Hz), +%llu/-%llu corrections (%.0f ppm), %llu resyncs, max error %.1f ms, status %s\n",
+                         qPrintable(channel.name), (unsigned long long)st.frames, span, span > 0 ? st.frames / span : 0.0,
+                         (unsigned long long)st.inserted, (unsigned long long)st.removed, ppm,
+                         (unsigned long long)st.resyncs, st.maxError * 1000.0, channel.input->status().c_str());
+        }
+    }
     if (m_saveTimer.isActive())
         save();
     m_manager.reset();

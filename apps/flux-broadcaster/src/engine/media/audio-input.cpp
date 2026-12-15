@@ -145,8 +145,18 @@ void AudioInput::pushSilence(std::uint32_t frames, double time)
     push(zeros.data(), frames, time);
 }
 
+AudioInputStats AudioInput::stats() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_stats;
+}
+
 void AudioInput::pushLocked(const float *samples, std::uint32_t frames, double time)
 {
+    if (m_stats.frames == 0)
+        m_stats.firstTime = time;
+    m_stats.frames += frames;
+    m_stats.lastTime = time;
     const auto append = [&] { m_buffer.insert(m_buffer.end(), samples, samples + std::size_t(frames) * kAudioChannels); };
     const std::size_t buffered = m_buffer.size() / kAudioChannels;
 
@@ -160,7 +170,9 @@ void AudioInput::pushLocked(const float *samples, std::uint32_t frames, double t
 
     const double expected = m_frontTime + double(buffered) / kAudioRate;
     const double error = time - expected;
+    m_stats.maxError = std::max(m_stats.maxError, std::abs(error));
     if (std::abs(error) > kResyncSeconds) {
+        ++m_stats.resyncs;
         if (error > 0) {
             /* A gap (the device stalled): silence keeps later samples on time. */
             const std::size_t gap = std::size_t(std::llround(error * kAudioRate));
@@ -182,9 +194,11 @@ void AudioInput::pushLocked(const float *samples, std::uint32_t frames, double t
         for (std::uint32_t c = 0; c < kAudioChannels; ++c)
             m_buffer.push_back(m_buffer[m_buffer.size() - kAudioChannels]);
         m_error -= 1.0 / kAudioRate;
+        ++m_stats.inserted;
     } else if (m_error < -kDriftSeconds && m_buffer.size() > kAudioChannels) {
         m_buffer.resize(m_buffer.size() - kAudioChannels);
         m_error += 1.0 / kAudioRate;
+        ++m_stats.removed;
     }
 
     /* Nobody reads (no mixer yet): keep the newest seconds only. */
@@ -318,6 +332,26 @@ bool WasapiInput::captureOnce()
         setStatus("Device unavailable");
         return false;
     }
+    /* Loopback only delivers while something plays. A silent stream of our
+     * own on the same device keeps it delivering, so the capture time line
+     * never stops and restarts when sound comes and goes (inaudible). */
+    ComPtr<IAudioClient> silenceClient;
+    ComPtr<IAudioRenderClient> silence;
+    UINT32 silenceFrames = 0;
+    if (loopback && SUCCEEDED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &silenceClient))) {
+        if (SUCCEEDED(silenceClient->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                                                1'000'000 /* 100 ms */, 0, reinterpret_cast<WAVEFORMATEX *>(&format), nullptr)) &&
+            SUCCEEDED(silenceClient->GetBufferSize(&silenceFrames)) &&
+            SUCCEEDED(silenceClient->GetService(IID_PPV_ARGS(&silence)))) {
+            BYTE *data = nullptr;
+            if (SUCCEEDED(silence->GetBuffer(silenceFrames, &data)))
+                silence->ReleaseBuffer(silenceFrames, AUDCLNT_BUFFERFLAGS_SILENT);
+            silenceClient->Start();
+        } else {
+            silence.Reset();
+        }
+    }
     setStatus("Capturing");
 
     bool ok = true;
@@ -325,6 +359,13 @@ bool WasapiInput::captureOnce()
     while (!m_stopping && ok) {
         /* Loopback only signals while something plays; poll as well. */
         WaitForMultipleObjects(2, handles, FALSE, 10);
+        if (silence) {
+            UINT32 padding = 0;
+            BYTE *data = nullptr;
+            if (SUCCEEDED(silenceClient->GetCurrentPadding(&padding)) && padding < silenceFrames &&
+                SUCCEEDED(silence->GetBuffer(silenceFrames - padding, &data)))
+                silence->ReleaseBuffer(silenceFrames - padding, AUDCLNT_BUFFERFLAGS_SILENT);
+        }
         UINT32 packet = 0;
         while (!m_stopping && SUCCEEDED(hr = capture->GetNextPacketSize(&packet)) && packet > 0) {
             BYTE *data = nullptr;
@@ -349,6 +390,8 @@ bool WasapiInput::captureOnce()
         }
     }
     client->Stop();
+    if (silenceClient)
+        silenceClient->Stop();
     CloseHandle(ready);
     return ok;
 }

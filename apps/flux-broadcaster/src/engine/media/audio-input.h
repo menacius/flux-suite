@@ -26,6 +26,16 @@ inline constexpr std::uint32_t kAudioBlock = 1024; /* samples per mixer block = 
 
 enum class AudioInputKind { OutputCapture, InputCapture, Tone };
 
+/* How the input's timing behaved: drift corrections and jumps. */
+struct AudioInputStats {
+    std::uint64_t frames = 0;       /* samples received (per channel) */
+    std::uint64_t inserted = 0;     /* samples added for drift */
+    std::uint64_t removed = 0;      /* samples dropped for drift */
+    std::uint64_t resyncs = 0;      /* jumps after a large error */
+    double maxError = 0;            /* largest |error| seen, seconds */
+    double firstTime = 0, lastTime = 0;
+};
+
 const char *audio_input_kind_id(AudioInputKind kind);
 bool audio_input_kind_from_id(const std::string &id, AudioInputKind &kind);
 
@@ -46,6 +56,8 @@ public:
     /* "Capturing", "Waiting for device", an error... */
     virtual std::string status() const = 0;
 
+    AudioInputStats stats() const;
+
 protected:
     /* Capture thread: interleaved stereo, time of the first sample. */
     void push(const float *samples, std::uint32_t frames, double time);
@@ -60,6 +72,7 @@ private:
     double m_frontTime = 0;     /* time of m_buffer.front() */
     bool m_haveTime = false;
     double m_error = 0;         /* smoothed: reported time - continuous time */
+    AudioInputStats m_stats;
 };
 
 /* WASAPI shared mode: a capture endpoint, or a render endpoint in loopback
