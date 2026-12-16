@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done, Development Version 12.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done, Development Version 13.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -74,6 +74,13 @@ cmake --preset broadcaster-windows -DCMAKE_PREFIX_PATH=C:/path/to/Qt/6.8.3/msvc2
 cmake --build --preset broadcaster-windows
 & "out/build/broadcaster-windows/apps/flux-broadcaster/RelWithDebInfo/Flux Broadcaster.exe"
 ```
+
+WHIP streams need an FFmpeg built with OpenSSL. The obs-deps FFmpeg uses Schannel, and its DTLS handshake fails against WebRTC servers. To build one:
+
+1. Run `scripts/build-ffmpeg-openssl.sh` in WSL or on Linux. It needs MinGW-w64, NASM and the autotools. It makes FFmpeg 8.1.4 with OpenSSL, Opus and SRT built into its DLLs.
+2. Configure with `-DFLUX_BROADCASTER_FFMPEG=<its bin/include/lib folder>`.
+
+The NVENC headers still come from `FLUX_BROADCASTER_DEPS`.
 
 `FLUX_BROADCASTER_RHI=vulkan` (or `d3d11`, `opengl`) picks another graphics
 backend for the interface.

@@ -57,17 +57,27 @@ void Muxer::finish()
 {
     m_stopping = true;
     m_wake.notify_all();
-    /* A stream stuck in a network call gives up at once; a file is
-     * finished first. */
+    /* A stream gets 2 s to close properly (WHIP tells the server with an
+     * HTTP DELETE, RTMP and SRT say goodbye too); one stuck in a network
+     * call gives up then. A file is always finished. */
     if (m_settings.network)
-        m_abort = true;
+        m_abortAtMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
     if (m_thread.joinable())
         m_thread.join();
 }
 
 int Muxer::interrupt(void *opaque)
 {
-    return static_cast<Muxer *>(opaque)->m_abort ? 1 : 0;
+    const auto *muxer = static_cast<Muxer *>(opaque);
+    if (muxer->m_abort)
+        return 1;
+    const std::int64_t deadline = muxer->m_abortAtMs.load();
+    return deadline != 0 &&
+                   std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch()).count() >= deadline
+               ? 1
+               : 0;
 }
 
 void Muxer::setState(MuxerState state, std::string error)

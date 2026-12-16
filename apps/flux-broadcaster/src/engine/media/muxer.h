@@ -13,6 +13,7 @@
 #include "packet.h"
 
 #include <atomic>
+#include <cstdint>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -84,6 +85,8 @@ private:
     bool m_dropUntilKeyframe = false;
     std::atomic<bool> m_stopping{false};
     std::atomic<bool> m_abort{false};
+    /* steady_clock ms after which network calls give up; 0: no deadline */
+    std::atomic<std::int64_t> m_abortAtMs{0};
     std::thread m_thread;
 
     /* Writer thread */

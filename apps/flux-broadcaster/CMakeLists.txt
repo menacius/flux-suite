@@ -84,13 +84,29 @@ add_library(flux-broadcaster-engine STATIC
 )
 target_include_directories(flux-broadcaster-engine PUBLIC src)
 
-# FFmpeg (muxing, RTMP/SRT, AAC) and the NVENC headers (ffnvcodec), from the
-# OBS dependency package (obs-deps, "windows-deps" x64).
+# FFmpeg (muxing, RTMP/SRT/WHIP, AAC, Opus) and the NVENC headers (ffnvcodec),
+# from the OBS dependency package (obs-deps, "windows-deps" x64).
+# FLUX_BROADCASTER_FFMPEG may name another FFmpeg 8.1 build (include, lib, bin):
+# the obs-deps one does TLS with Schannel, which cannot do WHIP's DTLS. The
+# build from scripts/build-ffmpeg-openssl.sh uses OpenSSL and carries its
+# libraries (OpenSSL, Opus, SRT, zlib) inside the FFmpeg DLLs.
 set(FLUX_BROADCASTER_DEPS "" CACHE PATH "obs-deps folder with FFmpeg and ffnvcodec (include, lib, bin)")
-find_path(FLUX_FFMPEG_INCLUDE_DIR libavformat/avformat.h HINTS "${FLUX_BROADCASTER_DEPS}/include" REQUIRED)
+set(FLUX_BROADCASTER_FFMPEG "" CACHE PATH "Optional FFmpeg 8.1 build to use instead of the obs-deps one (include, lib, bin)")
+set(FLUX_FFMPEG_SEARCH "${FLUX_BROADCASTER_DEPS}")
+if(FLUX_BROADCASTER_FFMPEG)
+    set(FLUX_FFMPEG_SEARCH "${FLUX_BROADCASTER_FFMPEG}")
+endif()
+if(NOT "${FLUX_FFMPEG_SEARCH}" STREQUAL "${FLUX_FFMPEG_SEARCH_USED}")
+    unset(FLUX_FFMPEG_INCLUDE_DIR CACHE)
+    foreach(component avformat avcodec avutil)
+        unset(FLUX_${component}_LIBRARY CACHE)
+    endforeach()
+    set(FLUX_FFMPEG_SEARCH_USED "${FLUX_FFMPEG_SEARCH}" CACHE INTERNAL "")
+endif()
+find_path(FLUX_FFMPEG_INCLUDE_DIR libavformat/avformat.h PATHS "${FLUX_FFMPEG_SEARCH}/include" NO_DEFAULT_PATH REQUIRED)
 find_path(FLUX_NVENC_INCLUDE_DIR ffnvcodec/nvEncodeAPI.h HINTS "${FLUX_BROADCASTER_DEPS}/include" REQUIRED)
 foreach(component avformat avcodec avutil)
-    find_library(FLUX_${component}_LIBRARY ${component} HINTS "${FLUX_BROADCASTER_DEPS}/lib" REQUIRED)
+    find_library(FLUX_${component}_LIBRARY ${component} PATHS "${FLUX_FFMPEG_SEARCH}/lib" NO_DEFAULT_PATH REQUIRED)
 endforeach()
 target_include_directories(flux-broadcaster-engine SYSTEM PRIVATE "${FLUX_FFMPEG_INCLUDE_DIR}" "${FLUX_NVENC_INCLUDE_DIR}")
 target_link_libraries(flux-broadcaster-engine PUBLIC
@@ -210,7 +226,11 @@ endif()
 
 # Run from the build tree: copy the Qt runtime next to the executable.
 # FFmpeg's DLLs and what they load, next to the executable.
-set(FLUX_FFMPEG_RUNTIME avformat-62 avcodec-62 avutil-60 swresample-6 zlib librist srt libx264-164)
+if(FLUX_BROADCASTER_FFMPEG)
+    set(FLUX_FFMPEG_RUNTIME avformat-62 avcodec-62 avutil-60 swresample-6)
+else()
+    set(FLUX_FFMPEG_RUNTIME avformat-62 avcodec-62 avutil-60 swresample-6 zlib librist srt libx264-164)
+endif()
 foreach(dll IN LISTS FLUX_FFMPEG_RUNTIME)
     add_custom_command(TARGET flux-broadcaster POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${FLUX_FFMPEG_BIN_DIR}/${dll}.dll" "$<TARGET_FILE_DIR:flux-broadcaster>"
