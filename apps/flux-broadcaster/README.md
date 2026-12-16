@@ -44,8 +44,10 @@ Environment variables for development:
 - `FLUX_BROADCASTER_START_MINIMIZED=1`: starts minimised, for long
   unattended runs.
 - `FLUX_BROADCASTER_AUDIO_STATS=1`: prints each audio input's timing at exit
-- `FLUX_BROADCASTER_CAMERA_LOG=<folder>`: writes `camera-N.csv` per camera with the driver timestamp, arrival and engine tick of every frame (QPC seconds since start), for measuring cadence and sync
   (sample rate against the media clock, drift corrections, jumps).
+- `FLUX_BROADCASTER_CAMERA_LOG=<folder>`: writes `camera-N.csv` per camera with
+  the driver timestamp, arrival and engine tick of every frame, for measuring
+  cadence and sync between devices.
 
 To check sync, put the test pattern in program and add the test tone: the
 pattern flashes a white square during the first 100 ms of every second, the
