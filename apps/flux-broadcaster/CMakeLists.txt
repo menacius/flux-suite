@@ -186,6 +186,12 @@ set(FLUX_BROADCASTER_QML
     qml/OutputSettingsPopup.qml
     qml/TitlesDock.qml
     qml/CommandPalette.qml
+    qml/DockManager.qml
+    qml/DockArea.qml
+    qml/DockMenu.qml
+    qml/LayoutMenu.qml
+    qml/HotkeysDialog.qml
+    qml/TabGroup.qml
 )
 # The QML lives in qml/ but belongs to the module's root directory.
 foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)
@@ -208,6 +214,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/output-controller.h
         src/ui/engine-controller.cpp
         src/ui/engine-controller.h
+        src/ui/layout-store.cpp
+        src/ui/layout-store.h
         src/ui/video-monitor-item.cpp
         src/ui/video-monitor-item.h
 )

@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR done; phase 6 in progress. Development Version 16.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR done; phase 6 in progress. Development Version 17.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -55,6 +55,15 @@ Interface (phase 6, in progress):
   Hotkeys: Ctrl+1 to Ctrl+9 scenes, Space/Enter fade/cut in studio mode,
   Ctrl+Shift+M studio mode, Ctrl+Shift+L go live, Ctrl+Shift+R record,
   Ctrl+Shift+B save replays, Ctrl+N add source, Ctrl+Shift+N add scene.
+- Docks: every panel has a title bar to drag it by and a menu (⋮). Drop it
+  on the left, right or bottom area, between other docks, or on the middle
+  of a dock to make tabs. Tabs show text, an icon or both, and sit on any
+  side (right-click a tab). The Layout button in the header shows or hides
+  docks, saves the layout as a named profile, applies or deletes profiles,
+  resets it, and edits the hotkeys (click a field and press the keys;
+  Backspace clears it, conflicts are marked). Layouts, profiles and hotkeys
+  are in `layouts.json` next to the collection (`FLUX_BROADCASTER_LAYOUTS`
+  overrides the path).
 - The app icon is the Flux Suite icon in orange, and orange is the default
   theme's accent (`kBroadcasterAccent` in `flux-theme-tokens.h`).
 

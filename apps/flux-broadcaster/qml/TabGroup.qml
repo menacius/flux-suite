@@ -1,0 +1,215 @@
+import QtQuick
+import QtQuick.Controls.Basic
+
+/* One place in a dock area: a dock, or several docks as tabs. The tabs sit
+ * on any side and show text, an icon or both; right-click them to change
+ * that. A tab drags out like a dock's title bar. DockManager creates these. */
+Item {
+    id: slot
+    property var manager // DockManager (var: the types refer to each other)
+    property string area
+    property int groupIndex
+    property var group: ({ docks: [] })
+    property bool fill
+    property real size: -1
+
+    readonly property bool horizontal: area === "bottom"
+    SplitView.fillWidth: horizontal && fill
+    SplitView.fillHeight: !horizontal && fill
+    SplitView.preferredWidth: horizontal ? (size > 0 ? size : 300) : -1
+    SplitView.preferredHeight: !horizontal ? (size > 0 ? size : 240) : -1
+    SplitView.minimumWidth: horizontal ? 180 : 0
+    SplitView.minimumHeight: horizontal ? 0 : 110
+
+    readonly property var shown: (group.docks || []).filter(id => !manager.isHidden(id))
+    property string current: shown.indexOf(group.current) >= 0 ? group.current : (shown[0] || "")
+    readonly property bool tabbed: shown.length > 1
+    readonly property string tabPosition: group.tabPosition || "top"
+    readonly property string tabStyle: group.tabs || "both"
+    readonly property bool sideTabs: tabPosition === "left" || tabPosition === "right"
+    readonly property int stripSize: sideTabs ? (tabStyle === "icon" ? 36 : 124) : 30
+
+    function select(id) {
+        current = id
+        manager.setCurrent(area, groupIndex, id)
+    }
+    /* The current dock in the content, the others back in the holder. */
+    function place() {
+        for (const id of (group.docks || [])) {
+            const dock = manager.docks[id]
+            if (!dock) continue
+            if (id === current) {
+                dock.parent = content
+                dock.anchors.fill = content
+            } else if (dock.parent === content) {
+                manager.releaseDock(id)
+            }
+        }
+    }
+    onCurrentChanged: place()
+    Component.onCompleted: place()
+    Component.onDestruction: {
+        for (const id of (group.docks || []))
+            if (manager.docks[id] && manager.docks[id].parent === content)
+                manager.releaseDock(id)
+    }
+
+    Rectangle {
+        id: strip
+        visible: slot.tabbed
+        color: Theme.gutter
+        radius: Theme.radius
+        x: slot.tabPosition === "right" ? slot.width - width : 0
+        y: slot.tabPosition === "bottom" ? slot.height - height : 0
+        width: slot.sideTabs ? slot.stripSize : slot.width
+        height: slot.sideTabs ? slot.height : slot.stripSize
+
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: (point) => tabMenu.openAt(strip, point.position)
+        }
+
+        Flickable {
+            anchors.fill: parent
+            anchors.margins: 2
+            contentWidth: tabs.width
+            contentHeight: tabs.height
+            clip: true
+            flickableDirection: slot.sideTabs ? Flickable.VerticalFlick : Flickable.HorizontalFlick
+            Grid {
+                id: tabs
+                rows: slot.sideTabs ? -1 : 1
+                columns: slot.sideTabs ? 1 : -1
+                spacing: 2
+                Repeater {
+                    model: slot.shown
+                    delegate: Rectangle {
+                        id: tab
+                        required property string modelData
+                        readonly property bool active: modelData === slot.current
+                        readonly property string name: slot.manager.dockNames[modelData] || modelData
+                        width: slot.sideTabs ? strip.width - 4 : tabRow.implicitWidth + 20
+                        height: 26
+                        radius: 4
+                        color: active ? Theme.window : tabHover.hovered ? Theme.hover : "transparent"
+                        /* The active tab's mark, on the side facing the dock. */
+                        Rectangle {
+                            visible: tab.active
+                            color: Theme.accent
+                            radius: 1
+                            width: slot.sideTabs ? 2 : parent.width - 8
+                            height: slot.sideTabs ? parent.height - 8 : 2
+                            x: slot.tabPosition === "left" ? parent.width - 2
+                             : slot.tabPosition === "right" ? 0 : 4
+                            y: slot.tabPosition === "top" ? parent.height - 2
+                             : slot.tabPosition === "bottom" ? 0 : 4
+                        }
+                        Row {
+                            id: tabRow
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.horizontalCenter: slot.sideTabs && slot.tabStyle !== "icon" ? undefined : parent.horizontalCenter
+                            x: 8
+                            spacing: 6
+                            FluxIcon {
+                                visible: slot.tabStyle !== "text"
+                                name: slot.manager.dockIcons[tab.modelData] || "layout"
+                                size: 15
+                                color: tab.active ? Theme.accentBright : Theme.muted
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            Text {
+                                visible: slot.tabStyle !== "icon"
+                                text: tab.name
+                                width: slot.sideTabs ? Math.min(implicitWidth, strip.width - 40) : implicitWidth
+                                elide: Text.ElideRight
+                                color: tab.active ? Theme.bright : Theme.text
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.smallFontSize
+                                font.weight: tab.active ? Font.DemiBold : Font.Normal
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+                        HoverHandler { id: tabHover }
+                        ToolTip.visible: tabHover.hovered && slot.tabStyle === "icon"
+                        ToolTip.text: tab.name
+                        ToolTip.delay: 400
+                        TapHandler { onTapped: slot.select(tab.modelData) }
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: (point) => tabMenu.openAt(tab, point.position)
+                        }
+                        DragHandler {
+                            target: null
+                            onCentroidChanged: if (active) slot.manager.dragMoved(tab.modelData, centroid.scenePosition)
+                            onActiveChanged: if (!active) slot.manager.dragFinished(tab.modelData, centroid.scenePosition)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Item {
+        id: content
+        anchors.fill: parent
+        anchors.topMargin: slot.tabbed && slot.tabPosition === "top" ? slot.stripSize + 3 : 0
+        anchors.bottomMargin: slot.tabbed && slot.tabPosition === "bottom" ? slot.stripSize + 3 : 0
+        anchors.leftMargin: slot.tabbed && slot.tabPosition === "left" ? slot.stripSize + 3 : 0
+        anchors.rightMargin: slot.tabbed && slot.tabPosition === "right" ? slot.stripSize + 3 : 0
+    }
+
+    /* Right-click on the tabs. */
+    Popup {
+        id: tabMenu
+        function openAt(item, position) {
+            const p = item.mapToItem(slot, position.x, position.y)
+            x = Math.max(0, Math.min(p.x, slot.width - width))
+            y = p.y + 4
+            open()
+        }
+        padding: 4
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        component Heading: Text {
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.smallFontSize
+            font.weight: Font.Bold
+            font.capitalization: Font.AllUppercase
+            leftPadding: 8
+            topPadding: 6
+            bottomPadding: 4
+        }
+        contentItem: Column {
+            width: 210
+            Heading { text: qsTr("Tab position") }
+            Repeater {
+                model: [["top", qsTr("Top")], ["bottom", qsTr("Bottom")], ["left", qsTr("Left")], ["right", qsTr("Right")]]
+                delegate: SelectableRow {
+                    required property var modelData
+                    width: 210
+                    iconName: slot.tabPosition === modelData[0] ? "check" : ""
+                    label: modelData[1]
+                    onClicked: { tabMenu.close(); slot.manager.setGroupOption(slot.area, slot.groupIndex, "tabPosition", modelData[0]) }
+                }
+            }
+            Heading { text: qsTr("Tabs show") }
+            Repeater {
+                model: [["text", qsTr("Text")], ["icon", qsTr("Icon")], ["both", qsTr("Text and icon")]]
+                delegate: SelectableRow {
+                    required property var modelData
+                    width: 210
+                    iconName: slot.tabStyle === modelData[0] ? "check" : ""
+                    label: modelData[1]
+                    onClicked: { tabMenu.close(); slot.manager.setGroupOption(slot.area, slot.groupIndex, "tabs", modelData[0]) }
+                }
+            }
+            Rectangle { width: 210; height: 1; color: Theme.border }
+            SelectableRow {
+                width: 210
+                iconName: "layout"
+                label: qsTr("Detach %1").arg(slot.manager.dockNames[slot.current] || "")
+                onClicked: { tabMenu.close(); slot.manager.detach(slot.current) }
+            }
+        }
+    }
+}
