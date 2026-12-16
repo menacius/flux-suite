@@ -590,6 +590,11 @@ ApplicationWindow {
                         NumberField { width: parent.width; label: qsTr("Top"); suffix: "px"; value: props.current.cropTop || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropTop", v) }
                         NumberField { width: parent.width; label: qsTr("Right"); suffix: "px"; value: props.current.cropRight || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropRight", v) }
                         NumberField { width: parent.width; label: qsTr("Bottom"); suffix: "px"; value: props.current.cropBottom || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropBottom", v) }
+
+                        /* Cameras: extra delay to line one up with the others and with the sound. */
+                        Item { width: 1; height: 4; visible: props.current.live === true }
+                        Text { visible: props.current.live === true; text: qsTr("Sync"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold; font.capitalization: Font.AllUppercase }
+                        NumberField { visible: props.current.live === true; width: parent.width; label: qsTr("Delay"); suffix: "ms"; value: props.current.syncOffsetMs || 0; onCommitted: (v) => EngineController.setSyncOffset(v) }
                     }
                 }
             }

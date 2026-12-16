@@ -9,6 +9,7 @@
 #include <avrt.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -165,6 +166,8 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
             source = std::make_shared<ImageSource>(setting(settings, "path"));
             break;
         }
+        if (source)
+            source->setSyncOffset(std::atof(setting(settings, "syncOffsetMs", "0").c_str()) / 1000.0);
     } catch (const std::exception &e) {
         error = e.what();
         return 0;
@@ -198,6 +201,14 @@ std::string Engine::sourceStatus(SourceId id) const
     std::lock_guard lock(m_sourceMutex);
     const auto found = m_sources.find(id);
     return found == m_sources.end() ? std::string("Missing") : found->second->status();
+}
+
+void Engine::setSourceSyncOffset(SourceId id, double seconds)
+{
+    std::lock_guard lock(m_sourceMutex);
+    const auto found = m_sources.find(id);
+    if (found != m_sources.end())
+        found->second->setSyncOffset(seconds);
 }
 
 std::pair<std::uint32_t, std::uint32_t> Engine::sourceSize(SourceId id) const

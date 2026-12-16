@@ -8,6 +8,7 @@
 #include <mfreadwrite.h>
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -99,6 +100,12 @@ std::vector<CameraDevice> list_cameras()
     return cameras;
 }
 
+/* Latency of every open camera, for sharedLatency(). */
+namespace {
+std::mutex g_latencyMutex;
+std::map<const void *, double> g_latencies;
+} // namespace
+
 CameraSource::CameraSource(D3D12Context &context, const std::string &id) : m_context(context), m_id(id)
 {
     /* Development timing log: one CSV per camera with every captured frame
@@ -123,6 +130,10 @@ CameraSource::~CameraSource()
     m_stop = true;
     if (m_thread.joinable())
         m_thread.join();
+    {
+        std::lock_guard lock(g_latencyMutex);
+        g_latencies.erase(this);
+    }
     if (m_log)
         std::fclose(m_log);
 }
@@ -261,132 +272,129 @@ void CameraSource::run()
         if (FAILED(sample->ConvertToContiguousBuffer(&buffer)))
             continue;
 
-        std::lock_guard lock(m_mutex);
-        m_buffer = std::move(buffer);
-        m_frameWidth = width;
-        m_frameHeight = height;
-        ++m_frameSerial;
-        m_frameArrival = arrival;
-        m_frameDevice = device;
-        if (m_log)
-            std::fprintf(m_log, "c,%llu,%.6f,%.6f,%.6f,\n", (unsigned long long)m_frameSerial, arrival, device,
-                         double(sampleTime) / 1e7);
+        const double capture = device > 0 ? device : arrival;
+        double latency = 0;
+        {
+            std::lock_guard lock(m_mutex);
+            /* The maximum, decaying by 0.05 ms a frame (about 1 ms/s): one late
+             * frame raises the delay at once, a calmer driver lowers it slowly
+             * enough that the chosen frame never flips back and forth. */
+            const double observed = std::clamp(arrival - capture, 0.0, 0.5);
+            m_latency = std::max(observed, m_latency - 0.00005);
+            latency = m_latency;
+            m_frameWidth = width;
+            m_frameHeight = height;
+            ++m_frameSerial;
+            m_pending.push_back({std::move(buffer), m_frameSerial, capture, arrival, device});
+            /* The engine takes them every tick; if it stalls, keep the newest. */
+            while (m_pending.size() > 8)
+                m_pending.pop_front();
+            if (m_log)
+                std::fprintf(m_log, "c,%llu,%.6f,%.6f,%.6f,\n", (unsigned long long)m_frameSerial, arrival, device,
+                             double(sampleTime) / 1e7);
+        }
+        publishLatency(latency);
     }
     {
         std::lock_guard lock(m_mutex);
-        m_buffer.Reset();
+        m_pending.clear();
     }
     reader.Reset();
     source->Shutdown();
+}
+
+void CameraSource::publishLatency(double latency)
+{
+    std::lock_guard lock(g_latencyMutex);
+    g_latencies[this] = latency;
+}
+
+double CameraSource::sharedLatency()
+{
+    std::lock_guard lock(g_latencyMutex);
+    double latency = 0;
+    for (const auto &[camera, value] : g_latencies)
+        latency = std::max(latency, value);
+    return latency;
 }
 
 bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
 {
     std::erase_if(m_retired, [&](const auto &entry) { return entry.second <= frame.context.completedFrameValue(); });
 
-    std::unique_lock lock(m_mutex);
-    if (m_frameSerial == 0 || (!m_buffer && m_uploadedSerial != m_frameSerial))
+    std::deque<Pending> arrived;
+    std::uint32_t width = 0, height = 0;
+    double fps = 0;
+    {
+        std::lock_guard lock(m_mutex);
+        arrived.swap(m_pending);
+        width = m_frameWidth;
+        height = m_frameHeight;
+        fps = m_fps;
+    }
+    if (width == 0 || height == 0)
         return false;
-    const std::uint32_t width = m_frameWidth;
-    const std::uint32_t height = m_frameHeight;
+
+    /* Delay from capture to program: the slowest camera's latency, a margin
+     * for its jitter, and the user's offset. */
+    const double interval = fps > 1 ? 1.0 / fps : 1.0 / 30.0;
+    const double delay = std::max(0.0, sharedLatency() + 0.004 + m_syncOffset.load());
 
     ID3D12Device *device = frame.context.device();
-    D3D12_RESOURCE_STATES current = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    if (!m_texture || m_textureWidth != width || m_textureHeight != height) {
-        if (m_texture)
-            m_retired.emplace_back(m_texture, frame.frameFenceValue);
-        m_texture = create_texture_2d(device, width, height, DXGI_FORMAT_NV12, D3D12_RESOURCE_FLAG_NONE,
-                                      D3D12_RESOURCE_STATE_COPY_DEST, L"Flux Broadcaster camera frame");
+    if (m_textureWidth != width || m_textureHeight != height) {
+        for (auto &slot : m_ring)
+            if (slot.texture)
+                m_retired.emplace_back(slot.texture, frame.frameFenceValue);
+        m_ring.clear();
         m_textureWidth = width;
         m_textureHeight = height;
-        m_uploadedSerial = 0;
-        current = D3D12_RESOURCE_STATE_COPY_DEST;
+    }
+    /* Enough frames to reach back by the delay, plus the frame being shown
+     * and one arriving; at most about 400 MB of textures. */
+    const std::size_t frameBytes = std::size_t(width) * height * 3 / 2;
+    const std::size_t cap = std::max<std::size_t>(3, (400u << 20) / std::max<std::size_t>(frameBytes, 1));
+    const std::size_t wanted = std::min(cap, std::size_t(std::ceil((delay + 2 * interval) / interval)) + 1);
+    while (m_ring.size() < wanted) {
+        Slot slot;
+        slot.texture = create_texture_2d(device, width, height, DXGI_FORMAT_NV12, D3D12_RESOURCE_FLAG_NONE,
+                                         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                         L"Flux Broadcaster camera frame");
+        m_ring.push_back(std::move(slot));
     }
 
-    if (m_uploadedSerial != m_frameSerial) {
-        D3D12_RESOURCE_DESC desc = m_texture->GetDesc();
-        D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[2];
-        UINT rows[2];
-        UINT64 rowSizes[2];
-        UINT64 total = 0;
-        device->GetCopyableFootprints(&desc, 0, 2, 0, layouts, rows, rowSizes, &total);
-
-        ComPtr<IMFMediaBuffer> buffer = m_buffer;
-        const std::uint64_t serial = m_frameSerial;
-        if (m_log)
-            std::fprintf(m_log, "p,%llu,%.6f,%.6f,,%.6f\n", (unsigned long long)serial, m_frameArrival,
-                         m_frameDevice, frame.timeSeconds);
-        lock.unlock();
-
-        /* Y rows, then interleaved CbCr rows, at the buffer's own pitch. */
-        ComPtr<IMF2DBuffer> buffer2d;
-        BYTE *scanline = nullptr;
-        LONG pitch = 0;
-        const bool locked2d = SUCCEEDED(buffer.As(&buffer2d)) && SUCCEEDED(buffer2d->Lock2D(&scanline, &pitch));
-        if (!locked2d) {
-            BYTE *data = nullptr;
-            DWORD length = 0;
-            if (FAILED(buffer->Lock(&data, nullptr, &length)) || length < DWORD(width) * height * 3 / 2) {
-                if (data)
-                    buffer->Unlock();
-                return m_uploadedSerial != 0 && importPicture(frame, picture, width, height, current);
-            }
-            scanline = data;
-            pitch = LONG(width);
-        }
-        if (pitch <= 0) {
-            /* Bottom-up buffers do not occur for NV12. */
-            if (locked2d)
-                buffer2d->Unlock2D();
-            else
-                buffer->Unlock();
-            return m_uploadedSerial != 0 && importPicture(frame, picture, width, height, current);
-        }
-
-        auto upload = frame.context.allocateUpload(total);
-        const std::uint8_t *src = scanline;
-        for (int plane = 0; plane < 2; ++plane) {
-            for (UINT row = 0; row < rows[plane]; ++row) {
-                std::memcpy(static_cast<std::uint8_t *>(upload.cpu) + layouts[plane].Offset +
-                                std::size_t(row) * layouts[plane].Footprint.RowPitch,
-                            src, width);
-                src += pitch;
-            }
-        }
-        if (locked2d)
-            buffer2d->Unlock2D();
-        else
-            buffer->Unlock();
-        m_uploadedSerial = serial;
-
-        ID3D12GraphicsCommandList *list = frame.list;
-        if (current != D3D12_RESOURCE_STATE_COPY_DEST) {
-            const auto barrier = transition_barrier(m_texture.Get(), current, D3D12_RESOURCE_STATE_COPY_DEST);
-            list->ResourceBarrier(1, &barrier);
-            current = D3D12_RESOURCE_STATE_COPY_DEST;
-        }
-        for (UINT plane = 0; plane < 2; ++plane) {
-            D3D12_TEXTURE_COPY_LOCATION dst{};
-            dst.pResource = m_texture.Get();
-            dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-            dst.SubresourceIndex = plane;
-            D3D12_TEXTURE_COPY_LOCATION srcLocation{};
-            srcLocation.pResource = upload.buffer;
-            srcLocation.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-            srcLocation.PlacedFootprint = layouts[plane];
-            srcLocation.PlacedFootprint.Offset += upload.offset;
-            list->CopyTextureRegion(&dst, 0, 0, 0, &srcLocation, nullptr);
-        }
-    } else {
-        lock.unlock();
+    /* Every arrived frame goes into the slot holding the oldest one. More
+     * than the ring holds can only happen after a stall: keep the newest. */
+    while (arrived.size() > m_ring.size())
+        arrived.pop_front();
+    for (const auto &pending : arrived) {
+        auto oldest = std::min_element(m_ring.begin(), m_ring.end(),
+                                       [](const Slot &a, const Slot &b) { return a.serial < b.serial; });
+        upload(frame, *oldest, pending, width, height);
     }
-    return importPicture(frame, picture, width, height, current);
-}
 
-bool CameraSource::importPicture(SourceFrameContext &frame, SourcePicture &picture, std::uint32_t width,
-                                 std::uint32_t height, D3D12_RESOURCE_STATES current)
-{
-    picture.texture = frame.graph.importTexture(m_texture.Get(), {width, height, DXGI_FORMAT_NV12}, current,
+    /* The newest frame captured at least the delay before this tick; before
+     * one exists (just opened), the oldest there is. */
+    const Slot *chosen = nullptr;
+    const Slot *oldest = nullptr;
+    for (const auto &slot : m_ring) {
+        if (slot.serial == 0)
+            continue;
+        if (!oldest || slot.serial < oldest->serial)
+            oldest = &slot;
+        if (slot.capture + delay <= frame.timeSeconds && (!chosen || slot.serial > chosen->serial))
+            chosen = &slot;
+    }
+    if (!chosen)
+        chosen = oldest;
+    if (!chosen)
+        return false;
+    if (m_log && chosen->serial != m_shownSerial)
+        std::fprintf(m_log, "p,%llu,%.6f,%.6f,,%.6f\n", (unsigned long long)chosen->serial, chosen->arrival,
+                     chosen->device, frame.timeSeconds);
+    m_shownSerial = chosen->serial;
+
+    picture.texture = frame.graph.importTexture(chosen->texture.Get(), {width, height, DXGI_FORMAT_NV12},
+                                                D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Camera");
     picture.layout = PixelLayout::Nv12;
     picture.format = DXGI_FORMAT_NV12;
@@ -395,10 +403,94 @@ bool CameraSource::importPicture(SourceFrameContext &frame, SourcePicture &pictu
     return true;
 }
 
+bool CameraSource::upload(SourceFrameContext &frame, Slot &slot, const Pending &pending, std::uint32_t width,
+                          std::uint32_t height)
+{
+    ID3D12Device *device = frame.context.device();
+    D3D12_RESOURCE_DESC desc = slot.texture->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[2];
+    UINT rows[2];
+    UINT64 rowSizes[2];
+    UINT64 total = 0;
+    device->GetCopyableFootprints(&desc, 0, 2, 0, layouts, rows, rowSizes, &total);
+
+    /* Y rows, then interleaved CbCr rows, at the buffer's own pitch. */
+    IMFMediaBuffer *buffer = pending.buffer.Get();
+    ComPtr<IMF2DBuffer> buffer2d;
+    BYTE *scanline = nullptr;
+    LONG pitch = 0;
+    const bool locked2d =
+        SUCCEEDED(pending.buffer.As(&buffer2d)) && SUCCEEDED(buffer2d->Lock2D(&scanline, &pitch));
+    if (!locked2d) {
+        BYTE *data = nullptr;
+        DWORD length = 0;
+        if (FAILED(buffer->Lock(&data, nullptr, &length)) || length < DWORD(width) * height * 3 / 2) {
+            if (data)
+                buffer->Unlock();
+            return false;
+        }
+        scanline = data;
+        pitch = LONG(width);
+    }
+    const auto unlock = [&] {
+        if (locked2d)
+            buffer2d->Unlock2D();
+        else
+            buffer->Unlock();
+    };
+    if (pitch <= 0) {
+        /* Bottom-up buffers do not occur for NV12. */
+        unlock();
+        return false;
+    }
+
+    auto staging = frame.context.allocateUpload(total);
+    const std::uint8_t *src = scanline;
+    for (int plane = 0; plane < 2; ++plane) {
+        for (UINT row = 0; row < rows[plane]; ++row) {
+            std::memcpy(static_cast<std::uint8_t *>(staging.cpu) + layouts[plane].Offset +
+                            std::size_t(row) * layouts[plane].Footprint.RowPitch,
+                        src, width);
+            src += pitch;
+        }
+    }
+    unlock();
+
+    ID3D12GraphicsCommandList *list = frame.list;
+    auto barrier = transition_barrier(slot.texture.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                      D3D12_RESOURCE_STATE_COPY_DEST);
+    list->ResourceBarrier(1, &barrier);
+    for (UINT plane = 0; plane < 2; ++plane) {
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = slot.texture.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        dst.SubresourceIndex = plane;
+        D3D12_TEXTURE_COPY_LOCATION srcLocation{};
+        srcLocation.pResource = staging.buffer;
+        srcLocation.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        srcLocation.PlacedFootprint = layouts[plane];
+        srcLocation.PlacedFootprint.Offset += staging.offset;
+        list->CopyTextureRegion(&dst, 0, 0, 0, &srcLocation, nullptr);
+    }
+    barrier = transition_barrier(slot.texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    list->ResourceBarrier(1, &barrier);
+
+    slot.serial = pending.serial;
+    slot.capture = pending.capture;
+    slot.arrival = pending.arrival;
+    slot.device = pending.device;
+    return true;
+}
+
 std::string CameraSource::status() const
 {
     std::lock_guard lock(m_mutex);
-    return m_status;
+    if (m_frameSerial == 0)
+        return m_status;
+    /* What the picture waits for: the shared delay plus this camera's offset. */
+    const double delay = sharedLatency() + 0.004 + m_syncOffset.load();
+    return m_status + " · " + std::to_string(int(std::lround(delay * 1000))) + " ms";
 }
 
 } // namespace flux::broadcaster::engine

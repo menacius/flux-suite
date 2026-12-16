@@ -254,6 +254,12 @@ QVariantMap EngineController::layer() const
         {QStringLiteral("cropTop"), qRound(t.cropTop)},
         {QStringLiteral("cropRight"), qRound(t.cropRight)},
         {QStringLiteral("cropBottom"), qRound(t.cropBottom)},
+        {QStringLiteral("live"), source && source->kind == SourceKind::Camera},
+        {QStringLiteral("syncOffsetMs"),
+         source ? QString::fromStdString(source->settings.count("syncOffsetMs") ? source->settings.at("syncOffsetMs")
+                                                                                 : std::string("0"))
+                      .toDouble()
+                : 0.0},
     };
 }
 
@@ -744,6 +750,23 @@ void EngineController::setLayerProperty(const QString &key, double value)
     else return;
     emit selectionChanged();
     commit(false);
+}
+
+void EngineController::setSyncOffset(double milliseconds)
+{
+    Layer *layer = selected();
+    if (!layer || !g_engine)
+        return;
+    const SourceId id = layer->source;
+    const auto record = std::find_if(m_sources.begin(), m_sources.end(),
+                                     [id](const SourceRecord &r) { return r.id == id; });
+    if (record == m_sources.end())
+        return;
+    milliseconds = std::clamp(std::round(milliseconds), -500.0, 2000.0);
+    record->settings["syncOffsetMs"] = std::to_string(int(milliseconds));
+    g_engine->setSourceSyncOffset(id, milliseconds / 1000.0);
+    emit selectionChanged();
+    save();
 }
 
 void EngineController::fitLayer()

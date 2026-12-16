@@ -63,6 +63,10 @@ public:
      * "Waiting for the camera"). */
     virtual std::string status() const = 0;
 
+    /* Any thread: extra delay before the source's pictures show, seconds,
+     * to line it up with other sources. Only live sources use it. */
+    virtual void setSyncOffset(double /*seconds*/) {}
+
     /* Size of the picture, 0×0 until known. */
     std::uint32_t width() const { return m_width.load(); }
     std::uint32_t height() const { return m_height.load(); }

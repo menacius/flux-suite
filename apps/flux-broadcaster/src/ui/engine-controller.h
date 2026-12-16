@@ -99,6 +99,9 @@ public:
      * cropRight, cropBottom. */
     Q_INVOKABLE void setLayerProperty(const QString &key, double value);
     Q_INVOKABLE void fitLayer();
+    /* Delay of the selected layer's source (cameras), milliseconds, to line
+     * it up with other cameras and the audio. Saved with the source. */
+    Q_INVOKABLE void setSyncOffset(double milliseconds);
 
     /* Canvases. addCanvas("vertical") adds a 1080x1920 canvas. */
     Q_INVOKABLE void addCanvas(const QString &preset);

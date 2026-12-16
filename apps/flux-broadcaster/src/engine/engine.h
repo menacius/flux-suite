@@ -73,6 +73,8 @@ public:
                           SourceId id = 0);
     void destroySource(SourceId id);
     std::string sourceStatus(SourceId id) const;
+    /* Extra delay for a live source (camera), seconds; see Source. */
+    void setSourceSyncOffset(SourceId id, double seconds);
     std::pair<std::uint32_t, std::uint32_t> sourceSize(SourceId id) const;
 
     /* The scenes to render from the next frame on. */
