@@ -12,6 +12,7 @@
  * cue sent before a tick shows in that tick's frame. If the server falls
  * behind, the frame shows its newest finished picture instead. */
 
+#include <atomic>
 #include "source.h"
 #include "../motion/motion-link.h"
 
@@ -43,6 +44,14 @@ private:
     void requestAttach();
     void onAttached(const MotionLink::Attachment &attachment);
     void onFailed(const std::string &message);
+    void onDetached(const std::string &message);
+
+public:
+    /* Engine thread, every frame: whether the title is in the program, so
+     * its sound is heard. */
+    void setOnProgram(bool on);
+
+private:
 
     D3D12Context &m_context;
     std::shared_ptr<MotionLink> m_link;
@@ -66,6 +75,8 @@ private:
     int m_resultState = 0;
     /* Engine thread: how many frames in a row the server's frame for the
      * tick did not come in time, and when to wait for it again after three. */
+    std::atomic<bool> m_onProgram{false};
+    std::shared_ptr<std::atomic<bool>> m_audioGate;
     int m_lateFrames = 0;
     double m_waitAgainAt = 0.0;
     /* The frames shown lately: server value, tick time. */

@@ -82,6 +82,10 @@ public:
      * (waits for the server), and live control of a title source. */
     std::shared_ptr<MotionLink> motion();
     std::vector<MotionTitle> motionTitles(std::string *error);
+    /* MotionLink::storeChanges() of a running link; 0 before one starts. */
+    std::uint64_t motionStoreChanges();
+    /* Render thread: which titles are in the program, for their sound. */
+    void updateTitleAudio(const RenderState &state);
     bool cueTitle(SourceId id, bool on, int row = -1);
     /* The tick grid as {origin in QPC nanoseconds, fps}; fps 0 before the
      * render thread starts. */

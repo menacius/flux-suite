@@ -51,7 +51,7 @@ public:
 
     /* Mixer thread: interleaved stereo samples for [start, start + frames /
      * kAudioRate), silence where there are none. */
-    void read(double start, std::uint32_t frames, float *out);
+    virtual void read(double start, std::uint32_t frames, float *out);
 
     /* "Capturing", "Waiting for device", an error... */
     virtual std::string status() const = 0;

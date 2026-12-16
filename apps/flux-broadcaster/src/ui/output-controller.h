@@ -94,6 +94,9 @@ public:
     Q_INVOKABLE QVariantList audioDevices(const QString &kind) const;
     Q_INVOKABLE void addAudioChannel(const QString &kind, const QString &device, const QString &name);
     Q_INVOKABLE void removeAudioChannel(const QString &id);
+    /* Adds the "Flux Motion titles" channel when there is none: called when
+     * the scene collection has a title source. */
+    Q_INVOKABLE void ensureTitlesChannel();
     Q_INVOKABLE void setChannelVolume(const QString &id, double db);
     Q_INVOKABLE void setChannelMuted(const QString &id, bool muted);
 

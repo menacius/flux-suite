@@ -15,6 +15,7 @@
 
 #include "../d3d12/d3d12-context.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -31,6 +32,7 @@ struct MotionTitle {
     std::string name;
     std::uint32_t width = 0, height = 0;
     double duration = 0;
+    std::vector<std::string> rows; // cue rows, exposed values joined; empty for a single-cue title
 };
 
 struct MotionCueStatus {
@@ -46,6 +48,7 @@ public:
         std::uint32_t width = 0, height = 0;
         HANDLE textures[3] = {}; /* ours, duplicated from the server */
         HANDLE readyFence = nullptr;
+        HANDLE audio = nullptr; /* the title's sound (title-audio-ring.h); may be null */
     };
     struct Listener {
         std::function<void(const Attachment &)> attached; /* handles: the listener closes them */
@@ -54,6 +57,9 @@ public:
         /* Serial of the first frame in a new cue state: 0 off, 1 on air,
          * 2 outro. */
         std::function<void(std::uint64_t, int)> cueFrame;
+        /* The server dropped the title (its size changed in the editor):
+         * attach it again. */
+        std::function<void(const std::string &)> detached;
     };
 
     MotionLink(LUID adapter, std::uint32_t fps);
@@ -80,6 +86,10 @@ public:
     /* Where the renderer is: FLUX_BROADCASTER_MOTION_RENDERER, else the
      * Flux Suite install. Empty when not found. */
     static std::wstring rendererPath();
+
+    /* Counts the editor's saves of the title store the server saw: when it
+     * changes, list the titles again. */
+    std::uint64_t storeChanges() const { return m_storeChanges.load(); }
 
 private:
     bool ensureRunning(std::string *error);
@@ -108,6 +118,7 @@ private:
     std::vector<MotionTitle> m_titles;
     std::vector<MotionTitle> m_incoming;
     std::uint64_t m_titlesSerial = 0;
+    std::atomic<std::uint64_t> m_storeChanges{0};
 
     std::map<std::string, Listener> m_listeners;
 };

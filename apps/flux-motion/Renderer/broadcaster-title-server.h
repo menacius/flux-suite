@@ -23,18 +23,25 @@
  *   list
  *   attach <key> <title id, or a .fxm/.fxmt file to import> <release fence handle>
  *   detach <key>
- *   cue <key> <row, -1 for the current one>   (applied at once, not queued)
+ *   cue <key> <row, -1 for the last one cued>   (a title with cue rows is cued in
+ *     the store, as the Flux Motion dock does: every source of the title follows)
  *   uncue <key>
  *   grid <tick origin, QPC ns> <fps>   (the broadcaster's tick grid changed)
  *   quit
  * Server -> broadcaster:
  *   ready <protocol version>
  *   title <id> <name> <width> <height> <duration s>   (one per title, after list)
+ *   row <id> <index> <label>                        (after its title: the cue rows,
+ *                                                    exposed values joined; at most 1000)
  *   titles-end
- *   attached <key> <width> <height> <texture 0> <texture 1> <texture 2> <ready fence>
+ *   attached <key> <width> <height> <texture 0> <texture 1> <texture 2> <ready fence> <audio>
+ *     (audio: a file mapping with the title's sound, broadcaster-title-audio.h;
+ *     0 when it could not be created)
  *   failed <key> <message>
  *   status <key> <active> <ending> <pending> <remaining s>
- *   cue-frame <key> <value> <state>   (first frame on air 1, in the outro 2, off 0)
+ *   cue-frame <key> <value> <state>
+ *   titles-changed   (the editor saved the store; list again)
+ *   detached <key> <message>   (dropped, e.g. its size changed; attach again)   (first frame on air 1, in the outro 2, off 0)
  *
  * Handles are this process's NT handle values; the broadcaster duplicates
  * them. The release fence is the broadcaster's: it signals, after each of its

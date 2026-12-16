@@ -1,5 +1,7 @@
 #include "output-controller.h"
 
+#include "../engine/motion/titles-audio.h"
+
 #include "engine-controller.h"
 
 #include <QCoreApplication>
@@ -78,6 +80,8 @@ QString kind_label(const QString &kind)
         return OutputController::tr("Desktop audio");
     if (kind == QLatin1String("tone"))
         return OutputController::tr("Test tone");
+    if (kind == QLatin1String("titles"))
+        return OutputController::tr("Flux Motion titles");
     return OutputController::tr("Microphone");
 }
 
@@ -841,6 +845,10 @@ void OutputController::openInput(Channel &channel)
         channel.input = std::make_shared<media::ToneInput>();
         return;
     }
+    if (channel.kind == QLatin1String("titles")) {
+        channel.input = engine::TitlesAudioInput::instance();
+        return;
+    }
     const auto kind = channel.kind == QLatin1String("desktop") ? media::AudioInputKind::OutputCapture
                                                                 : media::AudioInputKind::InputCapture;
     channel.input = std::make_shared<media::WasapiInput>(kind, channel.device.toStdString());
@@ -898,6 +906,14 @@ void OutputController::addAudioChannel(const QString &kind, const QString &devic
     m_channels.push_back(std::move(channel));
     applyChannels();
     scheduleSave();
+}
+
+void OutputController::ensureTitlesChannel()
+{
+    for (const Channel &channel : m_channels)
+        if (channel.kind == QLatin1String("titles"))
+            return;
+    addAudioChannel(QStringLiteral("titles"), {}, {});
 }
 
 void OutputController::removeAudioChannel(const QString &id)

@@ -1,5 +1,7 @@
 #include "title-source.h"
 
+#include "../motion/titles-audio.h"
+
 #include "../media/media-clock.h"
 
 #include <algorithm>
@@ -18,6 +20,7 @@ TitleSource::TitleSource(D3D12Context &context, std::shared_ptr<MotionLink> link
 
 TitleSource::~TitleSource()
 {
+    TitlesAudioInput::instance()->remove(m_key);
     m_link->detach(m_key);
     if (m_readyEvent)
         CloseHandle(m_readyEvent);
@@ -61,11 +64,17 @@ void TitleSource::requestAttach()
                         CloseHandle(handle);
                 if (attachment.readyFence)
                     CloseHandle(attachment.readyFence);
+                if (attachment.audio)
+                    CloseHandle(attachment.audio);
             }
         };
         listener.failed = [weak](const std::string &message) {
             if (auto self = weak.lock())
                 self->onFailed(message);
+        };
+        listener.detached = [weak](const std::string &message) {
+            if (auto self = weak.lock())
+                self->onDetached(message);
         };
         listener.cueFrame = [weak](std::uint64_t serial, int state) {
             if (auto self = weak.lock()) {
@@ -111,11 +120,22 @@ void TitleSource::onAttached(const MotionLink::Attachment &attachment)
     if (attachment.readyFence)
         CloseHandle(attachment.readyFence);
     if (!ok) {
+        if (attachment.audio)
+            CloseHandle(attachment.audio);
         onFailed("Could not open the title's shared textures");
         return;
     }
+    /* Its sound goes to the mixer's "Flux Motion titles" channel. */
+    std::shared_ptr<std::atomic<bool>> audioGate;
+    if (attachment.audio)
+        audioGate = TitlesAudioInput::instance()->add(m_key, attachment.audio);
+    else
+        TitlesAudioInput::instance()->remove(m_key);
+    if (audioGate)
+        audioGate->store(m_onProgram.load());
 
     std::lock_guard lock(m_mutex);
+    m_audioGate = audioGate;
     for (auto &texture : m_textures)
         if (texture)
             m_stale.push_back(texture);
@@ -135,15 +155,38 @@ void TitleSource::onAttached(const MotionLink::Attachment &attachment)
     setSize(m_width, m_height);
 }
 
+void TitleSource::setOnProgram(bool on)
+{
+    if (m_onProgram.exchange(on) == on)
+        return;
+    std::lock_guard lock(m_mutex);
+    if (m_audioGate)
+        m_audioGate->store(on);
+}
+
 void TitleSource::onFailed(const std::string &message)
 {
+    TitlesAudioInput::instance()->remove(m_key);
     std::lock_guard lock(m_mutex);
+    m_audioGate.reset();
     m_attached = false;
     m_attaching = false;
     m_cue = {};
     m_status = message.empty() ? std::string("Flux Motion unavailable") : message;
     /* Try again in a while: the server may be restarting. */
     m_retryAt = media::now_seconds() + 5.0;
+}
+
+void TitleSource::onDetached(const std::string &message)
+{
+    TitlesAudioInput::instance()->remove(m_key);
+    std::lock_guard lock(m_mutex);
+    m_audioGate.reset();
+    m_attached = false;
+    m_attaching = false;
+    m_cue = {};
+    m_status = message;
+    m_retryAt = 0.0; /* attach again on the next frame */
 }
 
 bool TitleSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)

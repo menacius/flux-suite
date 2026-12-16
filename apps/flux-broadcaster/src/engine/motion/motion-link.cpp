@@ -284,6 +284,10 @@ void MotionLink::handleLine(const std::string &line)
         m_incoming.push_back({fields[1], fields[2], std::uint32_t(std::strtoul(fields[3].c_str(), nullptr, 10)),
                               std::uint32_t(std::strtoul(fields[4].c_str(), nullptr, 10)),
                               std::atof(fields[5].c_str())});
+    } else if (type == "row" && fields.size() >= 4) {
+        std::lock_guard lock(m_mutex);
+        if (!m_incoming.empty() && m_incoming.back().id == fields[1])
+            m_incoming.back().rows.push_back(fields[3]);
     } else if (type == "titles-end") {
         {
             std::lock_guard lock(m_mutex);
@@ -306,9 +310,28 @@ void MotionLink::handleLine(const std::string &line)
             for (int slot = 0; slot < 3; ++slot)
                 attachment.textures[slot] = duplicateFromServer(std::strtoull(fields[4 + slot].c_str(), nullptr, 10));
             attachment.readyFence = duplicateFromServer(std::strtoull(fields[7].c_str(), nullptr, 10));
+            if (fields.size() >= 9 && fields[8] != "0")
+                attachment.audio = duplicateFromServer(std::strtoull(fields[8].c_str(), nullptr, 10));
         }
         if (listener.attached)
             listener.attached(attachment);
+    } else if (type == "titles-changed") {
+        ++m_storeChanges;
+    } else if (type == "detached" && fields.size() >= 2) {
+        Listener listener;
+        {
+            std::lock_guard lock(m_mutex);
+            const auto found = m_listeners.find(fields[1]);
+            if (found == m_listeners.end())
+                return;
+            listener = found->second;
+            m_listeners.erase(found);
+        }
+        const std::string message = fields.size() >= 3 ? fields[2] : std::string("Title detached");
+        if (listener.detached)
+            listener.detached(message);
+        else if (listener.failed)
+            listener.failed(message);
     } else if (type == "failed" && fields.size() >= 2) {
         Listener listener;
         {

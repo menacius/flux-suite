@@ -9,6 +9,7 @@
 #include "engine/engine.h"
 
 #include <QObject>
+#include <QHash>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
@@ -129,10 +130,13 @@ public:
 
     /* Flux Motion. refreshMotionTitles() starts the title server if needed
      * and fills motionTitles when it answers. cueTitle takes the title's
-     * current cue to program; uncueTitle plays its out. editTitle opens the
+     * current cue to program, cueTitleRow one of its cue rows; uncueTitle
+     * plays its out. editTitle opens the
      * source's title in the Flux Motion editor. */
     Q_INVOKABLE void refreshMotionTitles();
+    Q_INVOKABLE bool hasTitleSources() const;
     Q_INVOKABLE void cueTitle(int source);
+    Q_INVOKABLE void cueTitleRow(int source, int row);
     Q_INVOKABLE void uncueTitle(int source);
     Q_INVOKABLE void editTitle(int source);
 
@@ -146,6 +150,7 @@ signals:
     void lastErrorChanged();
     void canvasesChanged();
     void motionTitlesChanged();
+    void titleSourceAdded();
     void titleCuesChanged();
 
 private:
@@ -213,7 +218,9 @@ private:
     QString m_lastError;
     QVariantList m_motionTitles;
     QString m_motionState;
+    std::uint64_t m_motionStoreChanges = 0;
     QVariantList m_titleCues;
+    QHash<int, int> m_cuedRows; // source -> the cue row last taken from the dock
     QTimer m_statsTimer;
     QTimer m_saveTimer;
     QTimer m_transitionTimer;

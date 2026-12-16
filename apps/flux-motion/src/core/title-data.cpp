@@ -1124,24 +1124,33 @@ static bool restore_embedded_image_asset(const json &j, std::string &image_path)
     return true;
 }
 
+/* Reads the whole file, then closes it; defined at the end of this file. On
+ * Windows the file is shared for delete too: another process (the Flux Motion
+ * editor while the broadcaster's title server reloads the store) can replace
+ * it atomically while it is being read. 0 read, 1 could not open, 2 too large,
+ * 3 read error. */
+static int read_whole_file_shared(const std::string &path, std::int64_t max_bytes,
+                                  std::string &out);
+
 static bool read_json_file(const std::string &path, json &out, std::string *error)
 {
-    std::ifstream f(fxm::filesystem_path_from_utf8(path), std::ios::binary);
-    if (!f.is_open()) {
+    std::string bytes;
+    switch (read_whole_file_shared(path, kMaxJsonFileBytes, bytes)) {
+    case 0:
+        break;
+    case 1:
         if (error) *error = "Could not open the file.";
         return false;
-    }
-
-    f.seekg(0, std::ios::end);
-    const std::streamoff size = f.tellg();
-    if (size < 0 || size > kMaxJsonFileBytes) {
+    case 2:
         if (error) *error = "File is too large for a title template.";
         return false;
+    default:
+        if (error) *error = "Could not read the file.";
+        return false;
     }
-    f.seekg(0, std::ios::beg);
 
     try {
-        f >> out;
+        out = json::parse(bytes);
     } catch (const std::exception &e) {
         if (error) *error = e.what();
         return false;
@@ -9636,3 +9645,67 @@ void TitleDataStore::load()
                 .arg(QString::fromUtf8(e.what())));
     }
 }
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+
+static int read_whole_file_shared(const std::string &path, std::int64_t max_bytes,
+                                  std::string &out)
+{
+    out.clear();
+#ifdef _WIN32
+    HANDLE file = CreateFileW(fxm::filesystem_path_from_utf8(path).c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+                              nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return 1;
+    LARGE_INTEGER size{};
+    int result = 0;
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0) {
+        result = 3;
+    } else if (size.QuadPart > max_bytes) {
+        result = 2;
+    } else {
+        out.resize(static_cast<size_t>(size.QuadPart));
+        size_t done = 0;
+        while (done < out.size()) {
+            DWORD chunk = 0;
+            const DWORD want = static_cast<DWORD>(
+                std::min<size_t>(out.size() - done, 64u * 1024u * 1024u));
+            if (!ReadFile(file, out.data() + done, want, &chunk, nullptr) || chunk == 0)
+                break;
+            done += chunk;
+        }
+        out.resize(done);
+    }
+    CloseHandle(file);
+    return result;
+#else
+    std::ifstream f(fxm::filesystem_path_from_utf8(path), std::ios::binary);
+    if (!f.is_open())
+        return 1;
+    f.seekg(0, std::ios::end);
+    const std::streamoff size = f.tellg();
+    if (size < 0)
+        return 3;
+    if (size > max_bytes)
+        return 2;
+    f.seekg(0, std::ios::beg);
+    out.resize(static_cast<size_t>(size));
+    if (size > 0 && !f.read(out.data(), size))
+        out.resize(static_cast<size_t>(f.gcount()));
+    return 0;
+#endif
+}
+
+} // namespace

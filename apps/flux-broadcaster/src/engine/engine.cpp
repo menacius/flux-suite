@@ -233,10 +233,44 @@ std::shared_ptr<MotionLink> Engine::motion()
     return m_motion;
 }
 
+/* A title's sound is heard while it is in the program: a visible layer of
+ * the program scene (on any canvas), or of the scene a transition leaves. */
+void Engine::updateTitleAudio(const RenderState &state)
+{
+    std::vector<SourceId> heard;
+    const auto collect = [&](SceneId id) {
+        const Scene *scene = state.find(id);
+        if (!scene)
+            return;
+        const auto add = [&](const std::vector<Layer> &layers) {
+            for (const Layer &layer : layers)
+                if (layer.visible)
+                    heard.push_back(layer.source);
+        };
+        add(scene->layers);
+        for (const auto &[canvas, layers] : scene->canvasLayers)
+            add(layers);
+    };
+    collect(state.program);
+    if (state.transitionActive)
+        collect(state.transition.from);
+    std::lock_guard lock(m_sourceMutex);
+    for (const auto &[id, source] : m_sources)
+        if (source && source->kind() == SourceKind::Title)
+            static_cast<TitleSource *>(source.get())
+                ->setOnProgram(std::find(heard.begin(), heard.end(), id) != heard.end());
+}
+
 std::pair<std::int64_t, std::uint32_t> Engine::tickGrid() const
 {
     const long double origin = static_cast<long double>(m_gridOrigin.load());
     return {static_cast<std::int64_t>(origin * 1e9L / static_cast<long double>(m_tickFrequency)), m_gridFps.load()};
+}
+
+std::uint64_t Engine::motionStoreChanges()
+{
+    std::lock_guard lock(m_motionMutex);
+    return m_motion ? m_motion->storeChanges() : 0;
 }
 
 std::vector<MotionTitle> Engine::motionTitles(std::string *error)
@@ -581,6 +615,7 @@ void Engine::run()
             /* The nominal time of the tick, not the time the thread woke:
              * encoders stamp frames with it. */
             renderFrame(current, media::seconds_from_qpc(next));
+            updateTitleAudio(current);
         } catch (const std::exception &) {
             /* A failed frame (device removed, out of memory) is skipped;
              * stats show the drop. */

@@ -104,17 +104,20 @@ EngineController::EngineController(QObject *parent) : QObject(parent)
     connect(&m_statsTimer, &QTimer::timeout, this, &EngineController::pollStats);
     m_statsTimer.start();
 
-    /* Development hook: FLUX_BROADCASTER_TEST_CUE="cue@5,uncue@10,..." cues
-     * or uncues every title source at those seconds after start. */
+    /* Development hook: FLUX_BROADCASTER_TEST_CUE="cue@5,cue:2@8,uncue@10,..."
+     * cues (cue row 2, counted from 1) or uncues every title source at those
+     * seconds after start. */
     for (const QString &step : qEnvironmentVariable("FLUX_BROADCASTER_TEST_CUE").split(QLatin1Char(','), Qt::SkipEmptyParts)) {
         const QStringList parts = step.split(QLatin1Char('@'));
         if (parts.size() != 2)
             continue;
-        const bool on = parts[0] == QLatin1String("cue");
-        QTimer::singleShot(int(parts[1].toDouble() * 1000), Qt::PreciseTimer, this, [this, on] {
+        const QStringList command = parts[0].split(QLatin1Char(':'));
+        const bool on = command[0] == QLatin1String("cue");
+        const int row = command.size() > 1 ? command[1].toInt() - 1 : -1;
+        QTimer::singleShot(int(parts[1].toDouble() * 1000), Qt::PreciseTimer, this, [this, on, row] {
             for (const SourceRecord &record : m_sources)
                 if (record.kind == SourceKind::Title)
-                    on ? cueTitle(int(record.id)) : uncueTitle(int(record.id));
+                    !on ? uncueTitle(int(record.id)) : row >= 0 ? cueTitleRow(int(record.id), row) : cueTitle(int(record.id));
         });
     }
 
@@ -633,7 +636,17 @@ SourceId EngineController::createSource(SourceKind kind, const SourceSettings &s
         return 0;
     }
     m_sources.push_back({created, kind, settings, name});
+    if (kind == SourceKind::Title) {
+        emit titleSourceAdded();
+        QTimer::singleShot(0, this, &EngineController::refreshMotionTitles); // the dock's cue rows
+    }
     return created;
+}
+
+bool EngineController::hasTitleSources() const
+{
+    return std::any_of(m_sources.begin(), m_sources.end(),
+                       [](const auto &source) { return source.kind == SourceKind::Title; });
 }
 
 void EngineController::addLayer(SourceId source)
@@ -864,6 +877,11 @@ void EngineController::pollStats()
         emit selectionChanged();
     }
     updateTitleCues();
+    /* The Flux Motion editor saved its titles: list them again. */
+    if (const std::uint64_t changes = g_engine->motionStoreChanges(); changes != m_motionStoreChanges) {
+        m_motionStoreChanges = changes;
+        refreshMotionTitles();
+    }
 }
 
 /* ---- Flux Motion ---- */
@@ -889,6 +907,16 @@ void EngineController::updateTitleCues()
         const auto source = g_engine->source(record.id);
         const auto *title = dynamic_cast<const TitleSource *>(source.get());
         const MotionCueStatus cue = title ? title->cueStatus() : MotionCueStatus{};
+        const auto titleId = record.settings.find("title");
+        QStringList rows;
+        if (titleId != record.settings.end())
+            for (const QVariant &entry : std::as_const(m_motionTitles)) {
+                const QVariantMap info = entry.toMap();
+                if (info.value(QStringLiteral("id")).toString() == QString::fromStdString(titleId->second)) {
+                    rows = info.value(QStringLiteral("rows")).toStringList();
+                    break;
+                }
+            }
         cues.append(QVariantMap{
             {QStringLiteral("source"), int(record.id)},
             {QStringLiteral("name"), record.name},
@@ -898,6 +926,8 @@ void EngineController::updateTitleCues()
             {QStringLiteral("pending"), cue.pending},
             {QStringLiteral("remaining"), cue.remaining},
             {QStringLiteral("inProgram"), inProgram.count(record.id) > 0},
+            {QStringLiteral("rows"), rows},
+            {QStringLiteral("row"), m_cuedRows.value(int(record.id), -1)},
         });
     }
     if (cues != m_titleCues) {
@@ -922,7 +952,13 @@ void EngineController::refreshMotionTitles()
             list.append(QVariantMap{{QStringLiteral("id"), QString::fromStdString(title.id)},
                                     {QStringLiteral("label"), QString::fromStdString(title.name)},
                                     {QStringLiteral("width"), int(title.width)},
-                                    {QStringLiteral("height"), int(title.height)}});
+                                    {QStringLiteral("height"), int(title.height)},
+                                    {QStringLiteral("rows"), [&title] {
+                                         QStringList rows;
+                                         for (const std::string &row : title.rows)
+                                             rows << QString::fromStdString(row);
+                                         return rows;
+                                     }()}});
         const QString state = titles.empty() && !error.empty() ? QString::fromStdString(error) : QString();
         QMetaObject::invokeMethod(qApp, [self, list, state] {
             if (!self)
@@ -940,6 +976,16 @@ void EngineController::cueTitle(int source)
         return;
     const SourceRecord *record = findSource(SourceId(source));
     logEvent(QStringLiteral("cue\t%1").arg(record ? record->name : QString::number(source)));
+}
+
+void EngineController::cueTitleRow(int source, int row)
+{
+    if (!g_engine || row < 0 || !g_engine->cueTitle(SourceId(source), true, row))
+        return;
+    m_cuedRows.insert(source, row);
+    updateTitleCues();
+    const SourceRecord *record = findSource(SourceId(source));
+    logEvent(QStringLiteral("cue\t%1 row %2").arg(record ? record->name : QString::number(source)).arg(row + 1));
 }
 
 void EngineController::uncueTitle(int source)

@@ -1,9 +1,11 @@
 #include "broadcaster-title-server.h"
+#include "broadcaster-title-audio.h"
 
 #include "standalone-editor-host.h"
 #include "standalone-obs-graphics-runtime.h"
 
 #include "cache-manager.h"
+#include "live-text-cue-utils.h"
 #include "editor-host-interfaces.h"
 #include "effect-extension-catalog.h"
 #include "effect-runtime.h"
@@ -15,6 +17,7 @@
 #include "title-source.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QDir>
@@ -112,8 +115,77 @@ std::uint32_t adapter_index_for_luid(const QString &text)
     return 0;
 }
 
+/* A title's audio, in shared memory for the broadcaster (see
+ * broadcaster-title-audio.h). */
+struct AudioWriter {
+    HANDLE mapping = nullptr;
+    fxm::broadcaster::TitleAudioRing *ring = nullptr;
+    std::uint64_t framesWritten = 0;
+
+    bool create()
+    {
+        using namespace fxm::broadcaster;
+        const std::uint64_t size = sizeof(TitleAudioRing);
+        mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, DWORD(size >> 32),
+                                     DWORD(size & 0xffffffffu), nullptr);
+        if (!mapping)
+            return false;
+        void *view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, std::size_t(size));
+        if (!view) {
+            close();
+            return false;
+        }
+        /* The pages start zeroed. */
+        ring = static_cast<TitleAudioRing *>(view);
+        ring->rate = kTitleAudioRate;
+        ring->channels = kTitleAudioChannels;
+        ring->capacity = kTitleAudioCapacity;
+        ring->chunkCapacity = kTitleAudioChunks;
+        ring->version = kTitleAudioVersion;
+        ring->magic = kTitleAudioMagic;
+        return true;
+    }
+
+    void close()
+    {
+        if (ring)
+            UnmapViewOfFile(ring);
+        ring = nullptr;
+        if (mapping)
+            CloseHandle(mapping);
+        mapping = nullptr;
+    }
+
+    /* The source's audio thread: libobs' output format, planar float. */
+    static void capture(void *param, obs_source_t *, const struct audio_data *audio, bool muted)
+    {
+        using namespace fxm::broadcaster;
+        auto *self = static_cast<AudioWriter *>(param);
+        TitleAudioRing *ring = self->ring;
+        if (!ring || !audio || audio->frames == 0 || !audio->data[0])
+            return;
+        const auto *left = reinterpret_cast<const float *>(audio->data[0]);
+        const auto *right = audio->data[1] ? reinterpret_cast<const float *>(audio->data[1]) : left;
+        const std::uint32_t frames = std::min<std::uint32_t>(audio->frames, kTitleAudioCapacity / 2);
+        for (std::uint32_t i = 0; i < frames; ++i) {
+            const std::size_t at = std::size_t((self->framesWritten + i) % kTitleAudioCapacity) * 2;
+            ring->samples[at] = muted ? 0.0f : left[i];
+            ring->samples[at + 1] = muted ? 0.0f : right[i];
+        }
+        const std::uint64_t count = ring->chunkCount.load(std::memory_order_relaxed);
+        TitleAudioChunk &chunk = ring->chunks[count % kTitleAudioChunks];
+        chunk.firstFrame = self->framesWritten;
+        chunk.timeNs = std::int64_t(audio->timestamp);
+        chunk.frames = frames;
+        self->framesWritten += frames;
+        ring->chunkCount.store(count + 1, std::memory_order_release);
+    }
+};
+
 struct Attached {
     std::string key;
+    AudioWriter audio;
+    std::string titleId;
     obs_source_t *source = nullptr;
     gs_texrender_t *texrender = nullptr;
     std::uint32_t width = 0, height = 0;
@@ -127,6 +199,8 @@ struct Attached {
     std::uint64_t lastTickUs = 0;
     std::string lastStatus;
     int lastState = 0; /* 0 off, 1 on air, 2 outro */
+    /* The store was reloaded: renew the source once the title is off air. */
+    bool stale = false;
 };
 
 class TitleServer {
@@ -262,10 +336,18 @@ public:
             attach(fields[1], fields[2], std::strtoull(fields[3].c_str(), nullptr, 10));
         else if (command == "detach" && fields.size() >= 2)
             detach(fields[1]);
-        else if (command == "cue" && fields.size() >= 3)
-            with_source(fields[1], [&](obs_source_t *source) { title_source_cue(source, std::atoi(fields[2].c_str())); });
-        else if (command == "uncue" && fields.size() >= 2)
-            with_source(fields[1], [](obs_source_t *source) { title_source_uncue(source); });
+        else if (command == "cue" && fields.size() >= 3) {
+            /* Titles with cue rows are cued in the store: on the main thread. */
+            const std::string key = fields[1];
+            const int row = std::atoi(fields[2].c_str());
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [this, key, row] { cue_row(key, row); },
+                                      Qt::QueuedConnection);
+        }
+        else if (command == "uncue" && fields.size() >= 2) {
+            const std::string key = fields[1];
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [this, key] { uncue_row(key); },
+                                      Qt::QueuedConnection);
+        }
         else if (command == "grid" && fields.size() >= 3)
             set_grid(std::strtoll(fields[1].c_str(), nullptr, 10), std::uint32_t(std::strtoul(fields[2].c_str(), nullptr, 10)));
         else if (command == "quit")
@@ -276,10 +358,13 @@ public:
     void publish_status()
     {
         std::vector<std::string> lines;
+        std::vector<std::string> renew;
         {
             std::lock_guard lock(mutex_);
             for (auto &[key, title] : attached_) {
                 const TitleSourceCueStatus status = title_source_cue_status(title->source);
+                if (title->stale && !status.active && !status.pending && title->lastState == 0)
+                    renew.push_back(key);
                 char remaining[32];
                 std::snprintf(remaining, sizeof(remaining), "%.1f", status.remaining_seconds);
                 const std::string line = "status\t" + key + "\t" + (status.active ? "1" : "0") + "\t" +
@@ -294,15 +379,252 @@ public:
         }
         for (const auto &line : lines)
             send_line(line);
+        for (const std::string &key : renew)
+            renew_source(key);
+    }
+
+    /* A source created after the store was reloaded renders the reloaded
+     * title; one that existed keeps what it had cached. Swap in a new source
+     * for the same title, keeping the shared textures and fences. Main
+     * thread, with the title off air. */
+    void renew_source(const std::string &key)
+    {
+        std::string titleId;
+        {
+            std::lock_guard lock(mutex_);
+            const auto found = attached_.find(key);
+            if (found == attached_.end())
+                return;
+            titleId = found->second->titleId;
+        }
+        obs_data_t *settings = obs_data_create();
+        obs_data_set_string(settings, PROP_TITLE_ID, titleId.c_str());
+        const std::string name = "Flux Broadcaster " + key;
+        obs_source_t *fresh = obs_source_create("flux_motion_source", name.c_str(), settings, nullptr);
+        obs_data_release(settings);
+        if (!fresh)
+            return;
+        obs_source_inc_active(fresh);
+        obs_source_inc_showing(fresh);
+        obs_source_t *const installed = fresh;
+        obs_source_t *old = nullptr;
+        AudioWriter *audio = nullptr;
+        obs_enter_graphics();
+        {
+            std::lock_guard lock(mutex_);
+            const auto found = attached_.find(key);
+            if (found != attached_.end()) {
+                old = found->second->source;
+                audio = &found->second->audio;
+                found->second->source = fresh;
+                found->second->stale = false;
+                found->second->lastStatus.clear();
+                fresh = nullptr;
+            }
+        }
+        obs_leave_graphics();
+        /* The writer has one source at a time: the old one stops first. */
+        if (audio && audio->ring) {
+            if (old)
+                obs_source_remove_audio_capture_callback(old, &AudioWriter::capture, audio);
+            obs_source_add_audio_capture_callback(installed, &AudioWriter::capture, audio);
+        }
+        for (obs_source_t *source : {old, fresh}) {
+            if (!source)
+                continue;
+            obs_source_dec_showing(source);
+            obs_source_dec_active(source);
+            obs_source_release(source);
+        }
+        std::fprintf(stderr, "[title server] %.3f %s: renewed for the reloaded store\n", os_gettime_ns() / 1e9,
+                     key.c_str());
+    }
+
+    /* The Flux Motion editor saves the store in its own process: notice when
+     * the file changes, reload it, and tell the broadcaster. Titles whose
+     * size changed are dropped with "detached", so the broadcaster attaches
+     * them again at the new size. Main thread.
+     *
+     * The check reads only the file's attributes, twice a second: a
+     * QFileSystemWatcher on the file opens it on every change in the folder
+     * without sharing it for delete, and the editor's atomic save (replace
+     * by rename) then fails with access denied. */
+    void watch_store()
+    {
+        store_path_ = QString::fromStdString(TitleDataStore::data_path());
+        store_stamp_ = store_stamp();
+        QObject::connect(&store_poll_, &QTimer::timeout, [this] { poll_store(); });
+        store_poll_.start(500);
     }
 
 private:
+    QString store_stamp() const
+    {
+        WIN32_FILE_ATTRIBUTE_DATA data{};
+        if (!GetFileAttributesExW(reinterpret_cast<const wchar_t *>(store_path_.utf16()), GetFileExInfoStandard,
+                                  &data))
+            return {};
+        return QStringLiteral("%1:%2/%3:%4")
+            .arg(data.ftLastWriteTime.dwHighDateTime)
+            .arg(data.ftLastWriteTime.dwLowDateTime)
+            .arg(data.nFileSizeHigh)
+            .arg(data.nFileSizeLow);
+    }
+
+    /* Reload once the file has stopped changing for one check. */
+    void poll_store()
+    {
+        const QString stamp = store_stamp();
+        if (stamp.isEmpty() || stamp == store_stamp_) {
+            pending_stamp_.clear();
+            return;
+        }
+        if (stamp != pending_stamp_) {
+            pending_stamp_ = stamp;
+            return;
+        }
+        pending_stamp_.clear();
+        store_stamp_ = stamp;
+        reload_store();
+    }
+
+    void reload_store()
+    {
+        TitleDataStore::instance().load();
+        std::vector<std::string> resized;
+        {
+            std::lock_guard lock(mutex_);
+            for (const auto &[key, entry] : attached_) {
+                const std::shared_ptr<Title> title = TitleDataStore::instance().get_title_snapshot(entry->titleId);
+                if (title && (std::uint32_t(std::max(1, title->width)) != entry->width ||
+                              std::uint32_t(std::max(1, title->height)) != entry->height))
+                    resized.push_back(key);
+                else
+                    entry->stale = true;
+            }
+        }
+        std::fprintf(stderr, "[title server] %.3f store changed: reloaded, %d title(s) resized\n",
+                     os_gettime_ns() / 1e9, int(resized.size()));
+        for (const std::string &key : resized) {
+            detach(key);
+            send_line("detached\t" + key + "\tThe title's size changed");
+        }
+        send_line("titles-changed");
+    }
+
     template <typename F> void with_source(const std::string &key, F &&action)
     {
         std::lock_guard lock(mutex_);
         const auto found = attached_.find(key);
         if (found != attached_.end())
             action(found->second->source);
+    }
+
+    /* Plays the title shown by `key` out. Titles with cue rows are uncued in
+     * the store, as the Flux Motion dock does, so their cue state stays one;
+     * others through their source. Main thread. */
+    void uncue_row(const std::string &key)
+    {
+        std::string titleId;
+        {
+            std::lock_guard lock(mutex_);
+            const auto found = attached_.find(key);
+            if (found == attached_.end())
+                return;
+            titleId = found->second->titleId;
+        }
+        const auto title = TitleDataStore::instance().get_title(titleId);
+        if (!title || fxm::live_text::exposed_text_layers(title).empty()) {
+            with_source(key, [](obs_source_t *source) { title_source_uncue(source); });
+            return;
+        }
+        if (title->current_cue_row < 0 && title->pending_cue_row < 0)
+            return;
+        title->pending_cue_row = -1;
+        title->cue_uncue_requested = true;
+        title->cue_persistence_transition = false;
+        title->cue_persistent_text_columns.clear();
+        ++title->cue_revision;
+        TitleDataStore::instance().touch_runtime_change();
+    }
+
+    /* Takes cue row `row` (-1: the last one cued) of the title shown by `key` to air, the way the
+     * Flux Motion dock and its cue hotkeys do: the row goes into the title
+     * itself and its cue revision moves on, which every source of the title
+     * follows. In Loop and Pause titles a different row on air plays its out
+     * first. Main thread. */
+    void cue_row(const std::string &key, int row, int attempt = 0)
+    {
+        std::string titleId;
+        {
+            std::lock_guard lock(mutex_);
+            const auto found = attached_.find(key);
+            if (found == attached_.end())
+                return;
+            titleId = found->second->titleId;
+        }
+        const auto title = TitleDataStore::instance().get_title(titleId);
+        if (!title)
+            return;
+        const auto exposed = fxm::live_text::exposed_text_layers(title);
+        if (exposed.empty()) {
+            with_source(key, [](obs_source_t *source) { title_source_cue(source, -1); });
+            return;
+        }
+        fxm::live_text::normalize_live_text_rows(title, exposed);
+        if (row < 0)
+            row = std::max(0, title->last_cue_row);
+        if (row >= int(title->live_text_rows.size()))
+            return;
+        CacheManager &cache = CacheManager::instance();
+        if (cache.cacheEnabled() && cache.titleCacheability(title) != TitleCacheability::NonCacheable &&
+            !cache.prepareLiveCueForPlayback(title, row)) {
+            if (attempt < 200) /* 5 s */
+                QTimer::singleShot(25, QCoreApplication::instance(),
+                                   [this, key, row, attempt] { cue_row(key, row, attempt + 1); });
+            return;
+        }
+        const bool holds = title->playback_mode == 1 || title->playback_mode == 2;
+        title->cue_background_persistence = false;
+        title->cue_text_persistence = false;
+        title->cue_persistence_transition = false;
+        title->cue_persistent_text_columns.clear();
+        title->cue_uncue_requested = false;
+        if (holds && title->current_cue_row >= 0 && title->current_cue_row != row) {
+            title->pending_cue_row = row;
+        } else {
+            title_source_apply_cue_row(title, row);
+            title->current_cue_row = row;
+            title->pending_cue_row = -1;
+        }
+        ++title->cue_revision;
+        title->last_cue_row = row;
+        TitleDataStore::instance().touch_runtime_change();
+    }
+
+    /* The cue rows of a title, as the Flux Motion dock lists them: one line
+     * per row, its exposed values joined. Worked on a copy: normalizing the
+     * row order must not touch the store's title. */
+    void send_rows(const std::shared_ptr<Title> &title)
+    {
+        const auto exposed = fxm::live_text::exposed_text_layers(title);
+        if (exposed.empty())
+            return;
+        auto copy = std::make_shared<Title>(*title);
+        fxm::live_text::normalize_live_text_rows(copy, exposed);
+        constexpr std::size_t kMaxRows = 1000;
+        const std::size_t count = std::min(copy->live_text_rows.size(), kMaxRows);
+        for (std::size_t row = 0; row < count; ++row) {
+            std::string label;
+            for (const std::string &cell : copy->live_text_rows[row]) {
+                if (cell.empty())
+                    continue;
+                if (!label.empty())
+                    label += "  \xC2\xB7  ";
+                label += cell;
+            }
+            send_line("row\t" + clean(title->id) + "\t" + std::to_string(row) + "\t" + clean(label));
+        }
     }
 
     void list()
@@ -314,6 +636,7 @@ private:
             std::snprintf(duration, sizeof(duration), "%.3f", title->duration);
             send_line("title\t" + clean(title->id) + "\t" + clean(title->name) + "\t" +
                       std::to_string(title->width) + "\t" + std::to_string(title->height) + "\t" + duration);
+            send_rows(title);
         }
         send_line("titles-end");
     }
@@ -343,6 +666,7 @@ private:
         }
         auto entry = std::make_unique<Attached>();
         entry->key = key;
+        entry->titleId = title->id;
         entry->width = std::uint32_t(std::max(1, title->width));
         entry->height = std::uint32_t(std::max(1, title->height));
 
@@ -391,13 +715,17 @@ private:
          * cues and renders like a source in OBS's program. */
         obs_source_inc_active(entry->source);
         obs_source_inc_showing(entry->source);
+        /* Its audio; the title shows without it if this fails. */
+        if (entry->audio.create())
+            obs_source_add_audio_capture_callback(entry->source, &AudioWriter::capture, &entry->audio);
 
         const std::string reply = "attached\t" + key + "\t" + std::to_string(entry->width) + "\t" +
                                   std::to_string(entry->height) + "\t" +
                                   std::to_string(std::uintptr_t(entry->textureHandles[0])) + "\t" +
                                   std::to_string(std::uintptr_t(entry->textureHandles[1])) + "\t" +
                                   std::to_string(std::uintptr_t(entry->textureHandles[2])) + "\t" +
-                                  std::to_string(std::uintptr_t(entry->readyHandle));
+                                  std::to_string(std::uintptr_t(entry->readyHandle)) + "\t" +
+                                  std::to_string(std::uintptr_t(entry->audio.mapping));
         {
             std::lock_guard lock(mutex_);
             attached_[key] = std::move(entry);
@@ -423,6 +751,7 @@ private:
         if (!entry)
             return;
         if (entry->source) {
+            obs_source_remove_audio_capture_callback(entry->source, &AudioWriter::capture, &entry->audio);
             obs_source_dec_showing(entry->source);
             obs_source_dec_active(entry->source);
             obs_source_release(entry->source);
@@ -450,6 +779,7 @@ private:
         if (entry.readyHandle)
             CloseHandle(entry.readyHandle);
         entry.readyHandle = nullptr;
+        entry.audio.close();
     }
 
     static void render_callback(void *param, uint32_t, uint32_t)
@@ -546,6 +876,10 @@ private:
     ComPtr<ID3D11DeviceContext4> context4_;
     std::mutex mutex_;
     std::map<std::string, std::unique_ptr<Attached>> attached_;
+    QTimer store_poll_;
+    QString store_path_;
+    QString store_stamp_;
+    QString pending_stamp_;
 };
 
 } // namespace
@@ -608,20 +942,16 @@ int run_broadcaster_title_server(const QString &obs_bin_root, const QString &con
                 result = 42;
             } else {
                 server.align();
+                server.watch_store();
                 /* Commands arrive on stdin; a reader thread hands each line
-                 * to the main thread, except cue and uncue, which it applies
-                 * at once (they only queue a command for the source's next
-                 * tick). End of input means the broadcaster closed: quit. */
+                 * to the main thread. End of input means the broadcaster
+                 * closed: quit. */
                 std::thread reader([&server] {
                     char buffer[4096];
                     while (std::fgets(buffer, sizeof(buffer), stdin)) {
                         std::string line(buffer);
                         while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
                             line.pop_back();
-                        if (line.rfind("cue\t", 0) == 0 || line.rfind("uncue\t", 0) == 0) {
-                            server.handle(line);
-                            continue;
-                        }
                         QMetaObject::invokeMethod(
                             QCoreApplication::instance(), [&server, line] { server.handle(line); },
                             Qt::QueuedConnection);

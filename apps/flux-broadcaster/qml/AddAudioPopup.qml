@@ -45,7 +45,8 @@ Popup {
                 model: popup.kind === "" ? [
                     { k: "desktop", icon: "audio-desktop", label: qsTr("Desktop audio (what you hear)") },
                     { k: "input", icon: "audio-input", label: qsTr("Microphone / line in") },
-                    { k: "tone", icon: "audio-tone", label: qsTr("Test tone (sync beep)") }
+                    { k: "tone", icon: "audio-tone", label: qsTr("Test tone (sync beep)") },
+                    { k: "titles", icon: "source-title", label: qsTr("Flux Motion titles") }
                 ] : []
                 delegate: SelectableRow {
                     required property var modelData
@@ -53,8 +54,8 @@ Popup {
                     iconName: modelData.icon
                     label: modelData.label
                     onClicked: {
-                        if (modelData.k === "tone") {
-                            OutputController.addAudioChannel("tone", "", "")
+                        if (modelData.k === "tone" || modelData.k === "titles") {
+                            OutputController.addAudioChannel(modelData.k, "", "")
                             popup.close()
                         } else {
                             popup.kind = modelData.k

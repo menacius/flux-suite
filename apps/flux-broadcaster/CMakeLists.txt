@@ -61,6 +61,7 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/sources/title-source.cpp
     src/engine/sources/title-source.h
     src/engine/motion/motion-link.cpp
+    src/engine/motion/titles-audio.cpp
     src/engine/motion/motion-link.h
     src/engine/media/media-clock.cpp
     src/engine/media/media-clock.h

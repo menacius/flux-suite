@@ -36,7 +36,10 @@ ApplicationWindow {
     Connections {
         target: EngineController
         function onLastErrorChanged() { window.toastMessage = EngineController.lastError; toast.show() }
+        /* A title's sound needs the mixer's "Flux Motion titles" channel. */
+        function onTitleSourceAdded() { OutputController.ensureTitlesChannel() }
     }
+    Component.onCompleted: if (EngineController.hasTitleSources()) OutputController.ensureTitlesChannel()
     Connections {
         target: OutputController
         function onLastErrorChanged() { window.toastMessage = OutputController.lastError; toast.show() }
@@ -478,13 +481,17 @@ ApplicationWindow {
                         delegate: Rectangle {
                             id: cueRow
                             required property var modelData
+                            readonly property var rows: modelData.rows || []
                             width: ListView.view.width
-                            height: 50
+                            height: 50 + (rows.length > 0 ? Math.min(rows.length, 6) * 28 + 6 : 0)
                             radius: 4
                             color: modelData.active ? Qt.rgba(0.85, 0.2, 0.25, 0.18) : Theme.raised
                             border.color: modelData.active ? Theme.live : Theme.border
                             RowLayout {
-                                anchors.fill: parent
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                height: 50
                                 anchors.leftMargin: 10
                                 anchors.rightMargin: 6
                                 spacing: 6
@@ -524,6 +531,58 @@ ApplicationWindow {
                                     enabled: cueRow.modelData.active
                                     ToolTip.visible: hovered; ToolTip.text: qsTr("Uncue")
                                     onClicked: EngineController.uncueTitle(cueRow.modelData.source)
+                                }
+                            }
+                            /* The title's cue rows: take any one to program. */
+                            ListView {
+                                visible: cueRow.rows.length > 0
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.margins: 4
+                                anchors.leftMargin: 6
+                                height: Math.min(cueRow.rows.length, 6) * 28
+                                clip: true
+                                model: cueRow.rows
+                                ScrollBar.vertical: ScrollBar { policy: cueRow.rows.length > 6 ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
+                                delegate: Rectangle {
+                                    id: rowItem
+                                    required property string modelData
+                                    required property int index
+                                    readonly property bool onAir: cueRow.modelData.active && cueRow.modelData.row === index
+                                    width: ListView.view.width - (cueRow.rows.length > 6 ? 10 : 0)
+                                    height: 26
+                                    radius: 3
+                                    color: onAir ? Qt.rgba(0.85, 0.2, 0.25, 0.28) : rowHover.hovered ? Theme.hover : "transparent"
+                                    HoverHandler { id: rowHover }
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 6
+                                        anchors.rightMargin: 2
+                                        spacing: 6
+                                        Text {
+                                            text: rowItem.index + 1
+                                            color: rowItem.onAir ? Theme.live : Theme.muted
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.smallFontSize
+                                            horizontalAlignment: Text.AlignRight
+                                            Layout.preferredWidth: 18
+                                        }
+                                        Text {
+                                            text: rowItem.modelData.length ? rowItem.modelData : qsTr("(empty)")
+                                            color: rowItem.onAir ? Theme.bright : Theme.text
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.smallFontSize
+                                        }
+                                        FluxButton {
+                                            iconName: "cue"; compact: true
+                                            tone: rowItem.onAir ? Theme.button : "transparent"
+                                            ToolTip.visible: hovered; ToolTip.text: qsTr("Cue this row to program")
+                                            onClicked: EngineController.cueTitleRow(cueRow.modelData.source, rowItem.index)
+                                        }
+                                    }
                                 }
                             }
                         }

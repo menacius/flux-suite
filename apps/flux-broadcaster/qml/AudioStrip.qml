@@ -23,7 +23,7 @@ Item {
     readonly property real floorDb: -60
     function fraction(db) { return Math.max(0, Math.min(1, (db - floorDb) / -floorDb)) }
     function iconFor(kind) {
-        return kind === "desktop" ? "audio-desktop" : kind === "tone" ? "audio-tone" : kind === "master" ? "output" : "audio-input"
+        return kind === "desktop" ? "audio-desktop" : kind === "tone" ? "audio-tone" : kind === "titles" ? "source-title" : kind === "master" ? "output" : "audio-input"
     }
 
     ColumnLayout {
