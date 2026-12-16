@@ -9,6 +9,10 @@
 
 #include "source.h"
 
+#include <mfobjects.h>
+
+#include <cstdio>
+
 #include <atomic>
 #include <condition_variable>
 #include <mutex>
@@ -39,6 +43,8 @@ public:
 private:
     void run();
     void setStatus(std::string status);
+    bool importPicture(SourceFrameContext &frame, SourcePicture &picture, std::uint32_t width,
+                       std::uint32_t height, D3D12_RESOURCE_STATES current);
 
     D3D12Context &m_context;
     std::string m_id;
@@ -47,10 +53,12 @@ private:
 
     mutable std::mutex m_mutex;
     std::string m_status = "Opening";
-    /* Newest frame, tightly packed NV12 (Y rows then interleaved CbCr). */
-    std::vector<std::uint8_t> m_frame;
+    /* Newest frame: the sample's NV12 buffer (Y rows then interleaved CbCr). */
+    ComPtr<IMFMediaBuffer> m_buffer;
     std::uint32_t m_frameWidth = 0, m_frameHeight = 0;
     std::uint64_t m_frameSerial = 0;
+    double m_frameArrival = 0, m_frameDevice = 0; /* QPC seconds */
+    std::FILE *m_log = nullptr;
     double m_fps = 0;
 
     /* Engine thread only. */

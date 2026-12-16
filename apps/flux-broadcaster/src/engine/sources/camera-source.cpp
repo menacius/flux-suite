@@ -1,12 +1,19 @@
 #include "camera-source.h"
 
+#include "../media/media-clock.h"
+
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <map>
 
 namespace flux::broadcaster::engine {
 
@@ -77,9 +84,15 @@ std::vector<CameraDevice> list_cameras()
     UINT32 count = 0;
     if (FAILED(MFEnumDeviceSources(attributes.Get(), &devices, &count)))
         return cameras;
+    /* Two identical devices (two Cam Links) share a friendly name: number
+     * the second and later ones so the picker can tell them apart. */
+    std::map<std::string, int> seen;
     for (UINT32 i = 0; i < count; ++i) {
+        std::string name = attribute_string(devices[i], MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME);
+        if (const int n = ++seen[name]; n > 1)
+            name += " (" + std::to_string(n) + ")";
         cameras.push_back({attribute_string(devices[i], MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK),
-                           attribute_string(devices[i], MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME)});
+                           std::move(name)});
         devices[i]->Release();
     }
     CoTaskMemFree(devices);
@@ -88,6 +101,20 @@ std::vector<CameraDevice> list_cameras()
 
 CameraSource::CameraSource(D3D12Context &context, const std::string &id) : m_context(context), m_id(id)
 {
+    /* Development timing log: one CSV per camera with every captured frame
+     * ("c") and every frame the engine picked up ("p"), all times in QPC
+     * seconds, for measuring cadence and sync between devices. */
+    char *dir = nullptr;
+    std::size_t dirLength = 0;
+    if (_dupenv_s(&dir, &dirLength, "FLUX_BROADCASTER_CAMERA_LOG") == 0 && dir && *dir) {
+        static std::atomic<int> counter{0};
+        const std::string path = std::string(dir) + "/camera-" + std::to_string(++counter) + ".csv";
+        if (fopen_s(&m_log, path.c_str(), "w") != 0)
+            m_log = nullptr;
+        if (m_log)
+            std::fprintf(m_log, "# %s\nkind,serial,arrival,device,sample,tick\n", id.c_str());
+    }
+    std::free(dir);
     m_thread = std::thread([this] { run(); });
 }
 
@@ -96,6 +123,8 @@ CameraSource::~CameraSource()
     m_stop = true;
     if (m_thread.joinable())
         m_thread.join();
+    if (m_log)
+        std::fclose(m_log);
 }
 
 void CameraSource::setStatus(std::string status)
@@ -108,14 +137,25 @@ void CameraSource::run()
 {
     MediaFoundationScope scope;
 
+    /* The setting holds the device's symbolic link; when that device is gone
+     * (moved to another USB port gives it a new link) or the setting holds a
+     * name, the first device with that name opens instead. */
     std::string id = m_id;
-    if (id.empty()) {
+    {
         const auto cameras = list_cameras();
-        if (cameras.empty()) {
-            setStatus("No camera found");
-            return;
+        const auto byId = std::find_if(cameras.begin(), cameras.end(), [&](const auto &c) { return c.id == id; });
+        if (byId == cameras.end()) {
+            const auto byName =
+                std::find_if(cameras.begin(), cameras.end(), [&](const auto &c) { return c.name == id; });
+            if (byName != cameras.end())
+                id = byName->id;
+            else if (id.empty() && !cameras.empty())
+                id = cameras.front().id;
+            else if (cameras.empty() || id.empty()) {
+                setStatus("No camera found");
+                return;
+            }
         }
-        id = cameras.front().id;
     }
 
     ComPtr<IMFAttributes> sourceAttributes;
@@ -139,9 +179,9 @@ void CameraSource::run()
         return;
     }
 
-    /* Native format: smooth motion (29.97 fps or more) first, then the largest
-       size up to 1920×1080, then the highest rate. A 20 fps mode at a larger
-       size judders on a 60 fps canvas. */
+    /* Native format: smooth motion (24 fps or more) first, then the largest
+       size up to 3840×2160, then the highest rate. A 15 fps mode at a larger
+       size judders on any canvas. */
     const DWORD stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
     ComPtr<IMFMediaType> best;
     UINT64 bestScore = 0;
@@ -152,10 +192,10 @@ void CameraSource::run()
         UINT32 width = 0, height = 0, num = 0, den = 1;
         MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height);
         MFGetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, &num, &den);
-        if (width * height > 1920u * 1080u || width == 0)
+        if (width * height > 3840u * 2160u || width == 0)
             continue;
         const UINT64 fps100 = den ? UINT64(num) * 100 / den : 0;
-        const UINT64 smooth = fps100 >= 2997 ? 1 : 0;
+        const UINT64 smooth = fps100 >= 2397 ? 1 : 0;
         const UINT64 score = (smooth << 62) + UINT64(width) * height * 100000 + std::min<UINT64>(fps100, 99999);
         if (score > bestScore) {
             bestScore = score;
@@ -194,11 +234,12 @@ void CameraSource::run()
     }
     setSize(width, height);
 
-    std::vector<std::uint8_t> staging(std::size_t(width) * height * 3 / 2);
     while (!m_stop) {
         DWORD flags = 0;
+        LONGLONG sampleTime = 0;
         ComPtr<IMFSample> sample;
-        const HRESULT hr = reader->ReadSample(stream, 0, nullptr, &flags, nullptr, &sample);
+        const HRESULT hr = reader->ReadSample(stream, 0, nullptr, &flags, &sampleTime, &sample);
+        const double arrival = media::now_seconds();
         if (FAILED(hr) || (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM))) {
             setStatus("Camera stopped");
             break;
@@ -206,40 +247,34 @@ void CameraSource::run()
         if (!sample)
             continue;
 
+        /* The capture time the driver stamped: absolute QPC in 100 ns units,
+         * turned into media-clock seconds like every other time here. */
+        UINT64 deviceTimestamp = 0;
+        const double device =
+            SUCCEEDED(sample->GetUINT64(MFSampleExtension_DeviceTimestamp, &deviceTimestamp))
+                ? media::seconds_from_qpc(std::int64_t(double(deviceTimestamp) * double(media::qpc_frequency()) / 1e7))
+                : 0.0;
+
+        /* The engine copies straight out of the sample's buffer: one copy per
+         * frame instead of two, which matters at 4K (12 MB a frame). */
         ComPtr<IMFMediaBuffer> buffer;
         if (FAILED(sample->ConvertToContiguousBuffer(&buffer)))
             continue;
 
-        /* Pack Y and CbCr rows tightly, whatever pitch the buffer has. */
-        ComPtr<IMF2DBuffer> buffer2d;
-        BYTE *scanline = nullptr;
-        LONG pitch = 0;
-        BYTE *data = nullptr;
-        DWORD length = 0;
-        bool locked2d = SUCCEEDED(buffer.As(&buffer2d)) && SUCCEEDED(buffer2d->Lock2D(&scanline, &pitch));
-        if (!locked2d) {
-            if (FAILED(buffer->Lock(&data, nullptr, &length)))
-                continue;
-            scanline = data;
-            pitch = LONG(width);
-        }
-        if (pitch > 0) {
-            const std::size_t rows = std::size_t(height) * 3 / 2;
-            for (std::size_t row = 0; row < rows; ++row)
-                std::memcpy(staging.data() + row * width, scanline + row * std::size_t(pitch), width);
-        }
-        if (locked2d)
-            buffer2d->Unlock2D();
-        else
-            buffer->Unlock();
-
         std::lock_guard lock(m_mutex);
-        m_frame.swap(staging);
-        if (staging.size() != m_frame.size())
-            staging.resize(m_frame.size());
+        m_buffer = std::move(buffer);
         m_frameWidth = width;
         m_frameHeight = height;
         ++m_frameSerial;
+        m_frameArrival = arrival;
+        m_frameDevice = device;
+        if (m_log)
+            std::fprintf(m_log, "c,%llu,%.6f,%.6f,%.6f,\n", (unsigned long long)m_frameSerial, arrival, device,
+                         double(sampleTime) / 1e7);
+    }
+    {
+        std::lock_guard lock(m_mutex);
+        m_buffer.Reset();
     }
     reader.Reset();
     source->Shutdown();
@@ -250,7 +285,7 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
     std::erase_if(m_retired, [&](const auto &entry) { return entry.second <= frame.context.completedFrameValue(); });
 
     std::unique_lock lock(m_mutex);
-    if (m_frameSerial == 0)
+    if (m_frameSerial == 0 || (!m_buffer && m_uploadedSerial != m_frameSerial))
         return false;
     const std::uint32_t width = m_frameWidth;
     const std::uint32_t height = m_frameHeight;
@@ -276,19 +311,53 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
         UINT64 total = 0;
         device->GetCopyableFootprints(&desc, 0, 2, 0, layouts, rows, rowSizes, &total);
 
+        ComPtr<IMFMediaBuffer> buffer = m_buffer;
+        const std::uint64_t serial = m_frameSerial;
+        if (m_log)
+            std::fprintf(m_log, "p,%llu,%.6f,%.6f,,%.6f\n", (unsigned long long)serial, m_frameArrival,
+                         m_frameDevice, frame.timeSeconds);
+        lock.unlock();
+
+        /* Y rows, then interleaved CbCr rows, at the buffer's own pitch. */
+        ComPtr<IMF2DBuffer> buffer2d;
+        BYTE *scanline = nullptr;
+        LONG pitch = 0;
+        const bool locked2d = SUCCEEDED(buffer.As(&buffer2d)) && SUCCEEDED(buffer2d->Lock2D(&scanline, &pitch));
+        if (!locked2d) {
+            BYTE *data = nullptr;
+            DWORD length = 0;
+            if (FAILED(buffer->Lock(&data, nullptr, &length)) || length < DWORD(width) * height * 3 / 2) {
+                if (data)
+                    buffer->Unlock();
+                return m_uploadedSerial != 0 && importPicture(frame, picture, width, height, current);
+            }
+            scanline = data;
+            pitch = LONG(width);
+        }
+        if (pitch <= 0) {
+            /* Bottom-up buffers do not occur for NV12. */
+            if (locked2d)
+                buffer2d->Unlock2D();
+            else
+                buffer->Unlock();
+            return m_uploadedSerial != 0 && importPicture(frame, picture, width, height, current);
+        }
+
         auto upload = frame.context.allocateUpload(total);
-        const std::uint8_t *src = m_frame.data();
+        const std::uint8_t *src = scanline;
         for (int plane = 0; plane < 2; ++plane) {
-            /* Plane 1 rows hold interleaved CbCr: `width` bytes each. */
             for (UINT row = 0; row < rows[plane]; ++row) {
                 std::memcpy(static_cast<std::uint8_t *>(upload.cpu) + layouts[plane].Offset +
                                 std::size_t(row) * layouts[plane].Footprint.RowPitch,
                             src, width);
-                src += width;
+                src += pitch;
             }
         }
-        m_uploadedSerial = m_frameSerial;
-        lock.unlock();
+        if (locked2d)
+            buffer2d->Unlock2D();
+        else
+            buffer->Unlock();
+        m_uploadedSerial = serial;
 
         ID3D12GraphicsCommandList *list = frame.list;
         if (current != D3D12_RESOURCE_STATE_COPY_DEST) {
@@ -311,7 +380,12 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
     } else {
         lock.unlock();
     }
+    return importPicture(frame, picture, width, height, current);
+}
 
+bool CameraSource::importPicture(SourceFrameContext &frame, SourcePicture &picture, std::uint32_t width,
+                                 std::uint32_t height, D3D12_RESOURCE_STATES current)
+{
     picture.texture = frame.graph.importTexture(m_texture.Get(), {width, height, DXGI_FORMAT_NV12}, current,
                                                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Camera");
     picture.layout = PixelLayout::Nv12;

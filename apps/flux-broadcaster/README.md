@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phase 2 (one output) complete, Development Version 6.
+Phase 2 (one output) complete, Development Version 7.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -44,6 +44,7 @@ Environment variables for development:
 - `FLUX_BROADCASTER_START_MINIMIZED=1`: starts minimised, for long
   unattended runs.
 - `FLUX_BROADCASTER_AUDIO_STATS=1`: prints each audio input's timing at exit
+- `FLUX_BROADCASTER_CAMERA_LOG=<folder>`: writes `camera-N.csv` per camera with the driver timestamp, arrival and engine tick of every frame (QPC seconds since start), for measuring cadence and sync
   (sample rate against the media clock, drift corrections, jumps).
 
 To check sync, put the test pattern in program and add the test tone: the
