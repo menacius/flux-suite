@@ -185,6 +185,7 @@ set(FLUX_BROADCASTER_QML
     qml/AddAudioPopup.qml
     qml/OutputSettingsPopup.qml
     qml/TitlesDock.qml
+    qml/CommandPalette.qml
 )
 # The QML lives in qml/ but belongs to the module's root directory.
 foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)

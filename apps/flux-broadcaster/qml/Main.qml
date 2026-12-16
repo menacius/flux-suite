@@ -29,8 +29,123 @@ ApplicationWindow {
         }
     }
 
-    Shortcut { sequence: "Space"; enabled: EngineController.studioMode; onActivated: EngineController.fade() }
-    Shortcut { sequence: "Return"; enabled: EngineController.studioMode; onActivated: EngineController.cut() }
+    /* Hotkeys. Each one is also a command in the palette (paletteCommands
+     * lists the same key), so the palette is where they are found. */
+    readonly property var hotkeys: ({
+        palette: "Ctrl+K",
+        fade: "Space",
+        cut: "Return",
+        studio: "Ctrl+Shift+M",
+        live: "Ctrl+Shift+L",
+        record: "Ctrl+Shift+R",
+        replay: "Ctrl+Shift+B",
+        addSource: "Ctrl+N",
+        addScene: "Ctrl+Shift+N"
+    })
+    Shortcut { sequence: window.hotkeys.palette; onActivated: commandPalette.open() }
+    Shortcut { sequence: window.hotkeys.fade; enabled: EngineController.studioMode; onActivated: EngineController.fade() }
+    Shortcut { sequence: window.hotkeys.cut; enabled: EngineController.studioMode; onActivated: EngineController.cut() }
+    Shortcut { sequence: window.hotkeys.studio; onActivated: EngineController.studioMode = !EngineController.studioMode }
+    Shortcut { sequence: window.hotkeys.live; onActivated: OutputController.toggleLive() }
+    Shortcut { sequence: window.hotkeys.record; onActivated: OutputController.toggleKind("record") }
+    Shortcut { sequence: window.hotkeys.replay; onActivated: window.saveReplays() }
+    Shortcut { sequence: window.hotkeys.addSource; onActivated: addSource.open() }
+    Shortcut { sequence: window.hotkeys.addScene; onActivated: EngineController.addScene() }
+    /* Ctrl+1 to Ctrl+9: the first nine scenes (to preview in studio mode). */
+    Instantiator {
+        model: Math.min(9, EngineController.scenes.length)
+        delegate: Shortcut {
+            required property int index
+            sequence: "Ctrl+" + (index + 1)
+            onActivated: EngineController.activateScene(index)
+        }
+    }
+
+    function saveReplays() {
+        const outputs = OutputController.outputs
+        for (let i = 0; i < outputs.length; ++i) {
+            const info = OutputController.status[outputs[i].id] || {}
+            if (outputs[i].kind === "replay" && (info.state || "off") !== "off")
+                OutputController.saveReplay(outputs[i].id)
+        }
+    }
+
+    /* Everything the palette offers, built when it opens. */
+    function paletteCommands() {
+        const list = []
+        const add = (group, icon, label, run, shortcut, enabled) =>
+            list.push({ group: group, icon: icon, label: label, run: run,
+                        shortcut: shortcut || "", enabled: enabled !== false })
+        const studio = EngineController.studioMode
+        const general = qsTr("Broadcast")
+        add(general, "stream", OutputController.live ? qsTr("End the broadcast") : qsTr("Go live"),
+            () => OutputController.toggleLive(), hotkeys.live)
+        add(general, "record", OutputController.recording ? qsTr("Stop recording") : qsTr("Start recording"),
+            () => OutputController.toggleKind("record"), hotkeys.record)
+        add(general, "replay", qsTr("Save replay buffers"), () => window.saveReplays(), hotkeys.replay)
+        add(general, "remove", qsTr("Stop every output"), () => OutputController.stopAll(), "", OutputController.live
+            || OutputController.recording)
+        add(general, "studio-mode", studio ? qsTr("Leave studio mode") : qsTr("Enter studio mode"),
+            () => EngineController.studioMode = !studio, hotkeys.studio)
+        add(general, "transition", qsTr("Fade to program"), () => EngineController.fade(), studio ? hotkeys.fade : "", studio)
+        add(general, "transition", qsTr("Cut to program"), () => EngineController.cut(), studio ? hotkeys.cut : "", studio)
+
+        const scenes = EngineController.scenes
+        const sceneGroup = qsTr("Scene")
+        for (let i = 0; i < scenes.length; ++i) {
+            const index = i
+            add(sceneGroup, "scene", (studio ? qsTr("Preview %1") : qsTr("Switch to %1")).arg(scenes[i].name),
+                () => EngineController.activateScene(index), i < 9 ? "Ctrl+" + (i + 1) : "")
+        }
+        add(sceneGroup, "add", qsTr("Add scene"), () => EngineController.addScene(), hotkeys.addScene)
+        add(qsTr("Source"), "add", qsTr("Add source"), () => addSource.open(), hotkeys.addSource)
+        add(qsTr("Source"), "fit", qsTr("Fit the selected source to the canvas"), () => EngineController.fitLayer(), "",
+            EngineController.selectedLayer >= 0)
+        add(qsTr("Audio"), "add", qsTr("Add audio input"), () => addAudio.open())
+
+        const canvases = EngineController.canvases
+        for (let i = 0; i < canvases.length; ++i) {
+            const index = i
+            add(qsTr("Canvas"), i === 0 ? "canvas-main" : "canvas-vertical",
+                qsTr("Show the %1 canvas").arg(canvases[i].name || canvases[i].label || (i + 1)),
+                () => EngineController.viewCanvas(index), "", i !== EngineController.viewCanvasIndex)
+        }
+
+        const outputs = OutputController.outputs
+        const outputGroup = qsTr("Output")
+        for (let i = 0; i < outputs.length; ++i) {
+            const o = outputs[i]
+            const running = ((OutputController.status[o.id] || {}).state || "off") !== "off"
+            const icon = o.kind === "replay" ? "replay" : o.kind === "record" ? "record" : "stream"
+            add(outputGroup, icon, (running ? qsTr("Stop %1") : qsTr("Start %1")).arg(o.name),
+                () => OutputController.toggleOutput(o.id))
+            add(outputGroup, "settings", qsTr("Settings of %1").arg(o.name), () => outputSettings.edit(o.id))
+        }
+        for (const kind of [["stream", qsTr("Add stream output")], ["record", qsTr("Add recording output")],
+                            ["replay", qsTr("Add replay buffer")]]) {
+            const k = kind[0]
+            add(outputGroup, "add", kind[1], () => outputSettings.edit(OutputController.addOutput(k)))
+        }
+
+        const titles = EngineController.titleCues
+        const titleGroup = qsTr("Title")
+        for (let i = 0; i < titles.length; ++i) {
+            const t = titles[i]
+            add(titleGroup, "cue", qsTr("Cue %1").arg(t.name), () => EngineController.cueTitle(t.source))
+            const rows = t.rows || []
+            for (let r = 0; r < rows.length; ++r) {
+                const row = r
+                add(titleGroup, "cue", qsTr("Cue %1, row %2: %3").arg(t.name).arg(r + 1).arg(rows[r]),
+                    () => EngineController.cueTitleRow(t.source, row))
+            }
+            add(titleGroup, "uncue", qsTr("Uncue %1").arg(t.name), () => EngineController.uncueTitle(t.source), "",
+                t.active)
+            add(titleGroup, "edit", qsTr("Edit %1 in Flux Motion").arg(t.name), () => EngineController.editTitle(t.source))
+        }
+        add(titleGroup, "refresh", qsTr("Reload titles from Flux Motion"), () => EngineController.refreshMotionTitles())
+        return list
+    }
+    CommandPalette { id: commandPalette; provider: window.paletteCommands }
 
     property string toastMessage
     Connections {
@@ -89,6 +204,44 @@ ApplicationWindow {
             Column {
                 Text { text: "Flux Broadcaster"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.Bold }
                 Text { text: qsTr("Scene collection saved automatically"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+            }
+            Item { Layout.fillWidth: true }
+
+            /* Opens the command palette; shows its hotkey. */
+            Rectangle {
+                Layout.preferredWidth: 260
+                Layout.preferredHeight: 30
+                radius: Theme.radius
+                color: paletteHover.hovered ? Theme.hover : Theme.input
+                border.color: Theme.border
+                HoverHandler { id: paletteHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: commandPalette.open() }
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 6
+                    spacing: 8
+                    FluxIcon { name: "search"; size: 15; color: Theme.muted }
+                    Text {
+                        text: qsTr("Commands")
+                        color: Theme.muted
+                        Layout.fillWidth: true
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSize
+                    }
+                    Rectangle {
+                        width: hint.implicitWidth + 10; height: 20; radius: 4
+                        color: Theme.raised; border.color: Theme.borderStrong
+                        Text {
+                            id: hint
+                            anchors.centerIn: parent
+                            text: window.hotkeys.palette
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.smallFontSize
+                        }
+                    }
+                }
             }
             Item { Layout.fillWidth: true }
 

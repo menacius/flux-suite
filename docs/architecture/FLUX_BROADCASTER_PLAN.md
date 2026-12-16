@@ -286,8 +286,27 @@ nits, και πάρθηκε με window capture σε PQ (HEVC) και SDR (H.264
   γραμμής μετά την ενωμένη ετικέτα, και γραμμή `thumb` με τη μικρογραφία (PNG έως 192×108 σε base64). Ένας
   παλιός server δίνει μόνο τις ενωμένες γραμμές, και το dock τις δείχνει σε μία στήλη.
 
-**Επόμενα:** docks που μετακινούνται και αποθηκεύονται σε προφίλ, command palette (Ctrl+K) και hotkeys,
-WebSocket API, plugin SDK, και ο Broadcaster στο installer του Flux Suite.
+**Command palette και hotkeys (έγινε).** Ctrl+K, ή το πεδίο «Commands» στην κεφαλίδα, ανοίγει λίστα με κάθε
+ενέργεια: go live, εγγραφή, replay, studio mode, fade και cut, κάθε σκηνή, πηγές και ήχος, canvases, start/stop
+και ρυθμίσεις κάθε output, νέα outputs, cue/uncue/edit κάθε τίτλου και κάθε cue row του. Το φίλτρο θέλει
+όλες τις λέξεις και αγνοεί τόνους. Τα βελάκια μετακινούν, το Enter εκτελεί, το Esc κλείνει. Δίπλα σε κάθε
+εντολή φαίνεται το hotkey της:
+
+| Hotkey | Ενέργεια |
+| --- | --- |
+| Ctrl+K | Command palette |
+| Ctrl+1 … Ctrl+9 | Σκηνή 1–9 (στο preview σε studio mode) |
+| Space / Enter | Fade / cut (studio mode) |
+| Ctrl+Shift+M | Studio mode |
+| Ctrl+Shift+L | Go live / τέλος |
+| Ctrl+Shift+R | Εγγραφή |
+| Ctrl+Shift+B | Αποθήκευση replay buffers |
+| Ctrl+N / Ctrl+Shift+N | Νέα πηγή / νέα σκηνή |
+
+Τα hotkeys θα γίνουν ρυθμιζόμενα μαζί με τα προφίλ layout.
+
+**Επόμενα:** docks που μετακινούνται και αποθηκεύονται σε προφίλ (μαζί και ρυθμιζόμενα hotkeys), WebSocket
+API, plugin SDK, και ο Broadcaster στο installer του Flux Suite.
 
 ## 5. Ανοιχτά ερωτήματα
 

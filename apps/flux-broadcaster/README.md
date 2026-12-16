@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR done; phase 6 in progress. Development Version 15.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR done; phase 6 in progress. Development Version 16.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -50,6 +50,11 @@ Interface (phase 6, in progress):
   air, green queued, yellow while the outro plays, with the time left. The
   dock stacks its two sections when tall and puts them side by side in the
   bottom row; the boundary between the monitors and the bottom row drags.
+- Command palette (Ctrl+K, or "Commands" in the header): every action by
+  name, including each scene, output, title and cue row, with its hotkey.
+  Hotkeys: Ctrl+1 to Ctrl+9 scenes, Space/Enter fade/cut in studio mode,
+  Ctrl+Shift+M studio mode, Ctrl+Shift+L go live, Ctrl+Shift+R record,
+  Ctrl+Shift+B save replays, Ctrl+N add source, Ctrl+Shift+N add scene.
 - The app icon is the Flux Suite icon in orange, and orange is the default
   theme's accent (`kBroadcasterAccent` in `flux-theme-tokens.h`).
 
