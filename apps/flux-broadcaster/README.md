@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phase 2 (one output) complete, Development Version 7.
+Phase 2 (one output) complete, Development Version 8.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -39,12 +39,13 @@ Environment variables for development:
 - `FLUX_BROADCASTER_ADAPTER`: GPU adapter index.
 - `FLUX_BROADCASTER_COLLECTION`, `FLUX_BROADCASTER_OUTPUTS`: the scene
   collection and output settings files.
-- `FLUX_BROADCASTER_TEST_OUTPUT="record,stream;<start s>;<length s>[;quit]"`:
+- `FLUX_BROADCASTER_TEST_OUTPUT="<ids or kinds, or all>;<start s>;<length s>[;quit]"`:
   starts outputs automatically and stops them.
 - `FLUX_BROADCASTER_START_MINIMIZED=1`: starts minimised, for long
   unattended runs.
 - `FLUX_BROADCASTER_AUDIO_STATS=1`: prints each audio input's timing at exit
   (sample rate against the media clock, drift corrections, jumps).
+- `FLUX_BROADCASTER_TEST_REPLAY_SAVE_AT=<seconds>`: saves every replay buffer then.
 - `FLUX_BROADCASTER_CAMERA_LOG=<folder>`: writes `camera-N.csv` per camera with
   the driver timestamp, arrival and engine tick of every frame, for measuring
   cadence and sync between devices.

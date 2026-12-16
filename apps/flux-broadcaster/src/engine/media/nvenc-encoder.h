@@ -34,6 +34,9 @@ struct VideoEncoderSettings {
     double keyframeSeconds = 2.0;
     std::uint32_t width = 1920, height = 1080;
     std::uint32_t fpsNum = 60, fpsDen = 1;
+    VideoFeed feed; /* what the engine renders for it */
+
+    bool operator==(const VideoEncoderSettings &) const = default;
 };
 
 struct VideoEncoderStats {
@@ -62,6 +65,7 @@ public:
     /* True when the GPU and driver can run NVENC with D3D12 input. */
     static bool available(std::string *reason = nullptr);
 
+    VideoFeed feed() const override { return m_settings.feed; }
     ID3D12Resource *beginFrame(double time) override;
     void endFrame(ID3D12Fence *fence, std::uint64_t value) override;
 

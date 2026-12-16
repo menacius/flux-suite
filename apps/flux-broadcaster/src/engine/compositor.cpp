@@ -1,6 +1,8 @@
 #include "compositor.h"
 
+#include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace flux::broadcaster::engine {
 
@@ -45,6 +47,38 @@ DrawConstants full_target()
     return k;
 }
 
+/* Uniform scale and offset from one pixel space into another. */
+struct Placement {
+    float scale = 1, dx = 0, dy = 0;
+};
+
+Placement cover(const Canvas &from, const Canvas &to)
+{
+    const float s = std::max(float(to.width) / float(from.width), float(to.height) / float(from.height));
+    return {s, (float(to.width) - float(from.width) * s) * 0.5f, (float(to.height) - float(from.height) * s) * 0.5f};
+}
+
+Placement contain(const Canvas &from, const Canvas &to)
+{
+    const float s = std::min(float(to.width) / float(from.width), float(to.height) / float(from.height));
+    return {s, (float(to.width) - float(from.width) * s) * 0.5f, (float(to.height) - float(from.height) * s) * 0.5f};
+}
+
+/* a, then b. */
+Placement then(const Placement &a, const Placement &b)
+{
+    return {a.scale * b.scale, a.dx * b.scale + b.dx, a.dy * b.scale + b.dy};
+}
+
+LayerTransform place(LayerTransform t, const Placement &p)
+{
+    t.x = t.x * p.scale + p.dx;
+    t.y = t.y * p.scale + p.dy;
+    t.width *= p.scale;
+    t.height *= p.scale;
+    return t;
+}
+
 void bind_target(PassContext &pass, RGHandle target, const CompositorPipelines &pipelines)
 {
     ID3D12GraphicsCommandList *list = pass.list();
@@ -76,16 +110,32 @@ const SourcePicture *Compositor::picture(SourceFrameContext &frame, SourceId id,
     return found->second ? &*found->second : nullptr;
 }
 
-void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state, const Scene *scene,
-                             RGHandle target, const SourceLookup &sources)
+struct Compositor::Draw {
+    SourcePicture picture;
+    DrawConstants constants;
+};
+
+void Compositor::beginFrame()
 {
-    struct Draw {
-        SourcePicture picture;
-        DrawConstants constants;
-    };
+    m_pictures.clear();
+}
+
+void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state, const Scene *scene,
+                             CanvasId canvasId, RGHandle target, std::uint32_t width, std::uint32_t height,
+                             const SourceLookup &sources)
+{
     std::vector<Draw> draws;
     if (scene) {
-        for (auto layer = scene->layers.rbegin(); layer != scene->layers.rend(); ++layer) {
+        const Canvas canvas = state.canvasSize(canvasId);
+        bool own = false;
+        const std::vector<Layer> &layers = scene->layersFor(canvasId, &own);
+        /* Layers are laid out on `layout`; a canvas without its own layout
+         * shows the main one scaled to cover it. Then into the target. */
+        const Canvas layout = own ? canvas : state.canvas;
+        const Placement toCanvas = own ? Placement{} : cover(state.canvas, canvas);
+        const Canvas targetSize{width, height, canvas.fps};
+        const Placement total = then(toCanvas, contain(canvas, targetSize));
+        for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
             if (!layer->visible || layer->transform.opacity <= 0.0f)
                 continue;
             const SourcePicture *pic = picture(frame, layer->source, sources);
@@ -93,14 +143,18 @@ void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state
                 continue;
             LayerTransform transform = layer->transform;
             if (transform.fit)
-                transform = fit_to_canvas(state.canvas, pic->width, pic->height, transform);
-            draws.push_back({*pic, layer_constants(state.canvas, transform, *pic)});
+                transform = fit_to_canvas(layout, pic->width, pic->height, transform);
+            draws.push_back({*pic, layer_constants(targetSize, place(transform, total), *pic)});
         }
     }
+    drawPass(frame, scene ? "Scene " + scene->name : "Empty scene", std::move(draws), target);
+}
 
+void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, std::vector<Draw> draws,
+                          RGHandle target)
+{
     const CompositorPipelines &pipelines = frame.pipelines;
-    auto builder = frame.graph.addPass(scene ? "Scene " + scene->name : "Empty scene",
-                                       [draws, target, &pipelines](PassContext &pass) {
+    auto builder = frame.graph.addPass(name, [draws, target, &pipelines](PassContext &pass) {
         if (draws.empty())
             return;
         ID3D12GraphicsCommandList *list = pass.list();
@@ -134,11 +188,11 @@ void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state
         builder.read(draw.picture.texture);
 }
 
-void Compositor::build(SourceFrameContext &frame, const RenderState &state, const SourceLookup &sources,
-                       const Targets &targets)
+void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state, CanvasId canvas,
+                             const Targets &targets, std::uint32_t width, std::uint32_t height,
+                             const SourceLookup &sources)
 {
-    m_pictures.clear();
-    const RGTextureDesc canvas{state.canvas.width, state.canvas.height, DXGI_FORMAT_R8G8B8A8_UNORM};
+    const RGTextureDesc desc{width, height, DXGI_FORMAT_R8G8B8A8_UNORM};
     const CompositorPipelines &pipelines = frame.pipelines;
 
     double progress = 1.0;
@@ -146,10 +200,10 @@ void Compositor::build(SourceFrameContext &frame, const RenderState &state, cons
         progress = (frame.timeSeconds - state.transition.startSeconds) / state.transition.durationSeconds;
 
     if (progress < 1.0) {
-        const RGHandle from = frame.graph.createTexture(canvas, "Transition from");
-        const RGHandle to = frame.graph.createTexture(canvas, "Transition to");
-        renderScene(frame, state, state.find(state.transition.from), from, sources);
-        renderScene(frame, state, state.find(state.program), to, sources);
+        const RGHandle from = frame.graph.createTexture(desc, "Transition from");
+        const RGHandle to = frame.graph.createTexture(desc, "Transition to");
+        renderScene(frame, state, state.find(state.transition.from), canvas, from, width, height, sources);
+        renderScene(frame, state, state.find(state.program), canvas, to, width, height, sources);
         /* Smoothstep easing. */
         const float t = float(std::clamp(progress, 0.0, 1.0));
         const float mix = t * t * (3.0f - 2.0f * t);
@@ -167,15 +221,22 @@ void Compositor::build(SourceFrameContext &frame, const RenderState &state, cons
             list->DrawInstanced(4, 1, 0, 0);
         }).read(from).read(to).write(program);
     } else {
-        renderScene(frame, state, state.find(state.program), targets.program, sources);
+        renderScene(frame, state, state.find(state.program), canvas, targets.program, width, height, sources);
     }
 
-    if (state.previewEnabled && targets.preview.valid())
-        renderScene(frame, state, state.find(state.preview), targets.preview, sources);
+    if (targets.preview.valid())
+        renderScene(frame, state, state.find(state.preview), canvas, targets.preview, width, height, sources);
+}
 
-    frame.graph.markOutput(targets.program);
-    if (state.previewEnabled)
-        frame.graph.markOutput(targets.preview);
+void Compositor::buildSource(SourceFrameContext &frame, SourceId source, RGHandle target, std::uint32_t width,
+                             std::uint32_t height, const SourceLookup &sources)
+{
+    std::vector<Draw> draws;
+    if (const SourcePicture *pic = picture(frame, source, sources)) {
+        const Canvas targetSize{width, height, 0};
+        draws.push_back({*pic, layer_constants(targetSize, fit_to_canvas(targetSize, pic->width, pic->height), *pic)});
+    }
+    drawPass(frame, "Source " + std::to_string(source), std::move(draws), target);
 }
 
 } // namespace flux::broadcaster::engine

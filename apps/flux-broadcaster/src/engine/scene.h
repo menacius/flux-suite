@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,11 +18,24 @@ namespace flux::broadcaster::engine {
 using SourceId = std::uint64_t;
 using SceneId = std::uint64_t;
 using LayerId = std::uint64_t;
+/* 0 is the main canvas; other canvases (a vertical one for short-form
+ * platforms) have their own ids. */
+using CanvasId = std::uint64_t;
+constexpr CanvasId kMainCanvas = 0;
 
 struct Canvas {
     std::uint32_t width = 1920;
     std::uint32_t height = 1080;
     std::uint32_t fps = 60;
+};
+
+/* A further canvas: same scenes and frame rate as the main one, its own
+ * size and, per scene, optionally its own layout. */
+struct CanvasInfo {
+    CanvasId id = 0;
+    std::string name;
+    std::uint32_t width = 1080;
+    std::uint32_t height = 1920;
 };
 
 struct LayerTransform {
@@ -64,6 +78,26 @@ struct Scene {
     std::string name;
     /* Top first, as the interface lists them; drawn last to first. */
     std::vector<Layer> layers;
+    /* Layouts of further canvases. A canvas without one shows the main
+     * layout scaled to cover it (centred, edges cropped). */
+    std::map<CanvasId, std::vector<Layer>> canvasLayers;
+
+    /* The layers drawn on a canvas, and whether they are in that canvas's
+     * own coordinates (false: main-canvas coordinates, to be mapped). */
+    const std::vector<Layer> &layersFor(CanvasId canvas, bool *own = nullptr) const
+    {
+        if (canvas != kMainCanvas) {
+            const auto found = canvasLayers.find(canvas);
+            if (found != canvasLayers.end()) {
+                if (own)
+                    *own = true;
+                return found->second;
+            }
+        }
+        if (own)
+            *own = canvas == kMainCanvas;
+        return layers;
+    }
 };
 
 enum class TransitionKind { Cut, Fade };
@@ -76,6 +110,9 @@ struct ActiveTransition {
 
 struct RenderState {
     Canvas canvas;
+    std::vector<CanvasInfo> canvases; /* besides the main one */
+    /* The canvas the interface's program and preview monitors show. */
+    CanvasId viewCanvas = kMainCanvas;
     std::vector<Scene> scenes;
     SceneId program = 0;
     SceneId preview = 0;
@@ -83,6 +120,20 @@ struct RenderState {
     /* Program fades from this scene to `program` while active. */
     bool transitionActive = false;
     ActiveTransition transition;
+
+    /* Size of a canvas (the main one when the id is unknown); fps is shared. */
+    Canvas canvasSize(CanvasId id) const
+    {
+        for (const CanvasInfo &info : canvases)
+            if (info.id == id)
+                return Canvas{info.width, info.height, canvas.fps};
+        return canvas;
+    }
+    bool hasCanvas(CanvasId id) const
+    {
+        return id == kMainCanvas ||
+               std::any_of(canvases.begin(), canvases.end(), [id](const CanvasInfo &c) { return c.id == id; });
+    }
 
     const Scene *find(SceneId id) const
     {

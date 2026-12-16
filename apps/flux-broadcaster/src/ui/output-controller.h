@@ -1,10 +1,14 @@
 #pragma once
 
-/* Streaming, recording and the audio mixer, for QML.
+/* Outputs (streams, recordings, replay buffers) and the audio mixer, for
+ * QML.
  *
- * Owns the output manager (encoders, muxers, mixer) and its settings,
- * stored as JSON next to the scene collection. The stream key is encrypted
- * for the Windows user (DPAPI); it never appears in the file as text. */
+ * Owns the output manager (encoders, muxers, mixer) and the list of
+ * outputs, stored as JSON next to the scene collection. Each output has its
+ * own feed (a canvas, or one source for an ISO recording), size, target and
+ * encoder settings; outputs that end up with the same feed, size and
+ * encoder settings share one encode. Secrets (stream keys, WHIP tokens) are
+ * encrypted for the Windows user (DPAPI) and never reach the interface. */
 
 #include "engine/media/output-manager.h"
 
@@ -24,18 +28,25 @@ class OutputController : public QObject {
     QML_ELEMENT
     QML_SINGLETON
 
+    /* Each output's settings (no secrets): id, name, kind, goLive, protocol,
+     * server, hasKey, folder, format, feed, feedLabel, width, height, codec,
+     * rateControl, bitrate, cq, preset, keyframeSeconds, audioBitrate,
+     * replaySeconds. */
+    Q_PROPERTY(QVariantList outputs READ outputs NOTIFY outputsChanged)
+    /* Output id -> state (off, connecting, live, reconnecting, failed), time,
+     * kbps, dropped, droppedPercent, megabytes, error, target, encode
+     * ("A", "B"...), encodeLabel, shared (outputs in the same encode),
+     * lastSaved. */
+    Q_PROPERTY(QVariantMap status READ status NOTIFY statusChanged)
+    /* Running encodes: letter, label, feedLabel, outputs (names), encodeMs, skipped. */
+    Q_PROPERTY(QVariantList encodes READ encodes NOTIFY statusChanged)
     Q_PROPERTY(bool streaming READ streaming NOTIFY statusChanged)
     Q_PROPERTY(bool recording READ recording NOTIFY statusChanged)
-    /* off, connecting, live, reconnecting, failed */
-    Q_PROPERTY(QString streamState READ streamState NOTIFY statusChanged)
-    Q_PROPERTY(QString recordState READ recordState NOTIFY statusChanged)
-    Q_PROPERTY(QVariantMap stream READ stream NOTIFY statusChanged)
-    Q_PROPERTY(QVariantMap record READ record NOTIFY statusChanged)
-    Q_PROPERTY(QVariantMap encoder READ encoder NOTIFY statusChanged)
+    /* Some output that Go Live starts is running. */
+    Q_PROPERTY(bool live READ live NOTIFY statusChanged)
+    Q_PROPERTY(QString liveTime READ liveTime NOTIFY statusChanged)
     Q_PROPERTY(bool encoderAvailable READ encoderAvailable CONSTANT)
     Q_PROPERTY(QString encoderProblem READ encoderProblem CONSTANT)
-    Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
-    Q_PROPERTY(bool hasStreamKey READ hasStreamKey NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList channels READ channels NOTIFY channelsChanged)
     /* Channel id -> "Capturing", "Device not found"... */
     Q_PROPERTY(QVariantMap channelStatus READ channelStatus NOTIFY statusChanged)
@@ -48,31 +59,36 @@ public:
     ~OutputController() override;
     static OutputController *create(QQmlEngine *, QJSEngine *);
 
+    QVariantList outputs() const;
+    QVariantMap status() const;
+    QVariantList encodes() const;
     bool streaming() const;
     bool recording() const;
-    QString streamState() const;
-    QString recordState() const;
-    QVariantMap stream() const;
-    QVariantMap record() const;
-    QVariantMap encoder() const;
+    bool live() const;
+    QString liveTime() const;
     bool encoderAvailable() const { return m_encoderAvailable; }
     QString encoderProblem() const { return m_encoderProblem; }
-    QVariantMap settings() const;
-    bool hasStreamKey() const { return !m_streamKey.isEmpty(); }
     QVariantList channels() const;
     QVariantMap channelStatus() const;
     QVariantMap levels() const { return m_levels; }
     QString lastError() const { return m_lastError; }
 
-    Q_INVOKABLE void toggleStream();
-    Q_INVOKABLE void toggleRecording();
+    /* kind: stream, record, replay. Returns the new output's id. */
+    Q_INVOKABLE QString addOutput(const QString &kind);
+    Q_INVOKABLE void removeOutput(const QString &id);
+    Q_INVOKABLE void toggleOutput(const QString &id);
+    /* Starts every output marked for Go Live, or stops them when some run. */
+    Q_INVOKABLE void toggleLive();
+    /* Starts every output of a kind (record, replay), or stops them when some run. */
+    Q_INVOKABLE void toggleKind(const QString &kind);
     Q_INVOKABLE void stopAll();
+    Q_INVOKABLE void saveReplay(const QString &id);
 
-    /* Keys: streamServer, recordFolder, recordFormat, codec, rateControl,
-     * bitrate, cq, preset, keyframeSeconds, audioBitrate. */
-    Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
-    Q_INVOKABLE void setStreamKey(const QString &key);
-    Q_INVOKABLE void openRecordingsFolder() const;
+    /* Keys as in `outputs`. Encoder settings apply the next time the output starts. */
+    Q_INVOKABLE void setOutputSetting(const QString &id, const QString &key, const QVariant &value);
+    /* Stream key, SRT stream id or WHIP bearer token. */
+    Q_INVOKABLE void setOutputSecret(const QString &id, const QString &secret);
+    Q_INVOKABLE void openOutputFolder(const QString &id) const;
 
     /* Audio: kind is desktop, input or tone; device "" is the default. */
     Q_INVOKABLE QVariantList audioDevices(const QString &kind) const;
@@ -82,13 +98,41 @@ public:
     Q_INVOKABLE void setChannelMuted(const QString &id, bool muted);
 
 signals:
+    void outputsChanged();
     void statusChanged();
-    void settingsChanged();
     void channelsChanged();
     void levelsChanged();
     void lastErrorChanged();
 
 private:
+    struct Output {
+        QString id;
+        QString name;
+        QString kind = QStringLiteral("stream"); /* stream, record, replay */
+        bool goLive = true;
+        /* Stream */
+        QString protocol = QStringLiteral("rtmp"); /* rtmp, srt, whip */
+        QString server;
+        QString secret;
+        /* Record and replay */
+        QString folder;
+        QString format = QStringLiteral("mkv"); /* mkv, mp4, hls */
+        double replaySeconds = 30;
+        /* Feed and encoder */
+        QString feed = QStringLiteral("canvas:0");
+        int width = 0, height = 0; /* 0: the feed's own size */
+        QString codec = QStringLiteral("h264");
+        QString rateControl = QStringLiteral("cbr");
+        int bitrate = 6000;
+        int cq = 20;
+        int preset = 5;
+        double keyframeSeconds = 2.0;
+        int audioBitrate = 160;
+
+        QString path;      /* the file being recorded */
+        QString lastError; /* surfaced once */
+    };
+
     struct Channel {
         QString id;
         QString kind;
@@ -101,34 +145,28 @@ private:
 
     QString settingsPath() const;
     void load();
+    void loadVersion1(const QJsonObject &root);
     void save();
     void scheduleSave();
     void applyChannels();
     void openInput(Channel &channel);
     void setError(const QString &error);
     void updateLevels();
-    flux::broadcaster::media::EncoderSettings encoderSettings() const;
-    QString streamUrl() const;
-    QVariantMap outputMap(flux::broadcaster::media::OutputKind kind) const;
-    QString stateName(flux::broadcaster::media::OutputKind kind) const;
+    void pollStatus();
+    Output *find(const QString &id);
+    const Output *find(const QString &id) const;
+    Output makeOutput(const QString &kind);
+    bool startOutput(Output &output);
+    QString stateName(const flux::broadcaster::media::OutputStatus &status) const;
+    QString targetText(const Output &output) const;
 
     std::unique_ptr<flux::broadcaster::media::OutputManager> m_manager;
     bool m_encoderAvailable = false;
     QString m_encoderProblem;
+    QString m_defaultFolder;
 
-    /* Settings */
-    QString m_streamServer;
-    QString m_streamKey;
-    QString m_recordFolder;
-    QString m_recordFormat = QStringLiteral("mkv");
-    QString m_codec = QStringLiteral("h264");
-    QString m_rateControl = QStringLiteral("cbr");
-    int m_bitrate = 6000;
-    int m_cq = 20;
-    int m_preset = 5;
-    double m_keyframeSeconds = 2.0;
-    int m_audioBitrate = 160;
-    QString m_recordPath; /* the file being recorded */
+    std::vector<Output> m_outputs;
+    int m_nextOutput = 1;
 
     std::vector<Channel> m_channels;
     int m_nextChannel = 1;
@@ -138,6 +176,4 @@ private:
     QTimer m_statusTimer;
     QTimer m_levelTimer;
     QTimer m_saveTimer;
-    QString m_lastStreamError;
-    QString m_lastRecordError;
 };

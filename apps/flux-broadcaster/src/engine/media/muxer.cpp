@@ -23,6 +23,7 @@ AVCodecID codec_id(const std::string &codec)
     if (codec == "hevc") return AV_CODEC_ID_HEVC;
     if (codec == "av1") return AV_CODEC_ID_AV1;
     if (codec == "aac") return AV_CODEC_ID_AAC;
+    if (codec == "opus") return AV_CODEC_ID_OPUS;
     return AV_CODEC_ID_NONE;
 }
 
@@ -48,6 +49,11 @@ Muxer::Muxer(MuxerSettings settings, StreamInfo video, StreamInfo audio, std::fu
 }
 
 Muxer::~Muxer()
+{
+    finish();
+}
+
+void Muxer::finish()
 {
     m_stopping = true;
     m_wake.notify_all();
@@ -176,6 +182,8 @@ bool Muxer::open()
     av_dict_free(&options);
 
     AVDictionary *header = nullptr;
+    for (const auto &[key, value] : m_settings.options)
+        av_dict_set(&header, key.c_str(), value.c_str(), 0);
     if (m_settings.format == "mp4" || m_settings.format == "mov")
         av_dict_set(&header, "movflags", "frag_keyframe+empty_moov+default_base_moof", 0);
     if (m_settings.format == "flv")
@@ -338,7 +346,11 @@ void Muxer::run()
         }
     }
 
-    /* Stopping: a file gets everything still queued, then its index. */
+    /* Stopping: a file gets everything still queued, then its index; one
+     * stopped before it was opened (a replay save hands over everything at
+     * once) is opened now. A file that failed to open returned above. */
+    if (!m_context && !m_settings.network && !open())
+        return;
     if (m_context && !m_settings.network) {
         std::deque<PacketPtr> rest;
         {

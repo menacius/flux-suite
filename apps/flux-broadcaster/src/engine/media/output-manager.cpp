@@ -3,9 +3,61 @@
 #include "../engine.h"
 #include "media-clock.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <tuple>
 
 namespace flux::broadcaster::media {
+
+struct OutputManager::Group {
+    /* What makes two outputs share this encode. */
+    VideoEncoderSettings video;
+    std::string audioCodec;
+    std::uint32_t audioBitrateKbps = 0;
+
+    std::shared_ptr<NvencEncoder> encoder;
+    std::unique_ptr<AudioEncoder> audio;
+    int audioListener = 0;
+
+    std::mutex mutex; /* members and origin; taken by the encoder threads */
+    bool haveOrigin = false;
+    struct Member {
+        OutputKind kind = OutputKind::Stream;
+        std::shared_ptr<Muxer> muxer;
+        std::shared_ptr<ReplayBuffer> replay;
+        double startedAt = 0;
+    };
+    std::map<std::string, Member> members;
+
+    bool matches(const VideoEncoderSettings &v, const std::string &codec, std::uint32_t bitrate) const
+    {
+        return video == v && audioCodec == codec && audioBitrateKbps == bitrate;
+    }
+
+    void dispatch(const PacketPtr &packet)
+    {
+        std::vector<std::shared_ptr<Muxer>> muxers;
+        std::vector<std::shared_ptr<ReplayBuffer>> replays;
+        {
+            std::lock_guard lock(mutex);
+            if (packet->type == MediaType::Video && !haveOrigin && audio) {
+                /* Time zero for audio: when video frame 0 was (or would have been). */
+                audio->setOrigin(packet->time - double(packet->pts) * video.fpsDen / video.fpsNum);
+                haveOrigin = true;
+            }
+            for (const auto &[id, member] : members) {
+                if (member.muxer)
+                    muxers.push_back(member.muxer);
+                if (member.replay)
+                    replays.push_back(member.replay);
+            }
+        }
+        for (const auto &muxer : muxers)
+            muxer->push(packet);
+        for (const auto &replay : replays)
+            replay->push(packet);
+    }
+};
 
 OutputManager::OutputManager(engine::Engine &engine) : m_engine(engine), m_mixer(std::make_unique<AudioMixer>()) {}
 
@@ -15,145 +67,249 @@ OutputManager::~OutputManager()
     m_mixer.reset();
 }
 
-bool OutputManager::startEncoders(const EncoderSettings &settings, std::string &error)
+void OutputManager::updateSinks()
 {
-    const engine::Canvas canvas = m_engine.canvas();
-    EncoderSettings actual = settings;
-    actual.video.width = canvas.width;
-    actual.video.height = canvas.height;
-    actual.video.fpsNum = canvas.fps;
-    actual.video.fpsDen = 1;
+    std::vector<std::shared_ptr<VideoFrameSink>> sinks;
+    for (const auto &group : m_groups)
+        sinks.push_back(group->encoder);
+    m_engine.setVideoSinks(std::move(sinks));
+}
+
+std::string OutputManager::encoderLabel(const VideoEncoderSettings &v)
+{
+    const std::string codec = v.codec == "hevc" ? "HEVC" : v.codec == "av1" ? "AV1" : "H.264";
+    char text[160];
+    if (v.rateControl == "cqp")
+        std::snprintf(text, sizeof(text), "NVENC %s · %u×%u · CQ %u · P%d", codec.c_str(), v.width, v.height, v.cq,
+                      v.preset);
+    else
+        std::snprintf(text, sizeof(text), "NVENC %s · %u×%u · %u kbps %s · P%d", codec.c_str(), v.width, v.height,
+                      v.bitrateKbps, v.rateControl == "vbr" ? "VBR" : "CBR", v.preset);
+    return text;
+}
+
+std::shared_ptr<OutputManager::Group> OutputManager::startGroup(const OutputConfig &config, std::string &error)
+{
+    auto group = std::make_shared<Group>();
+    group->video = config.video;
+    group->audioCodec = config.audioCodec;
+    group->audioBitrateKbps = config.audioBitrateKbps;
+    Group *raw = group.get();
     try {
-        m_haveOrigin = false;
-        m_audio = std::make_unique<AacEncoder>(actual.audioBitrateKbps, [this](const PacketPtr &p) { dispatch(p); });
-        m_audioListener = m_mixer->addListener([this](const float *samples, std::uint32_t frames, double time) {
-            m_audio->push(samples, frames, time);
-        });
-        m_video = std::make_shared<NvencEncoder>(m_engine.context(), actual.video,
-                                                 [this](const PacketPtr &p) { dispatch(p); });
+        group->audio = std::make_unique<AudioEncoder>(config.audioCodec, config.audioBitrateKbps,
+                                                      [raw](const PacketPtr &p) { raw->dispatch(p); });
+        group->encoder = std::make_shared<NvencEncoder>(m_engine.context(), config.video,
+                                                        [raw](const PacketPtr &p) { raw->dispatch(p); });
     } catch (const std::exception &e) {
         error = e.what();
-        stopEncoders();
-        return false;
+        return nullptr;
     }
-    m_running = actual;
-    m_engine.setVideoSinks({m_video});
-    return true;
+    AudioEncoder *audio = group->audio.get();
+    group->audioListener = m_mixer->addListener(
+        [audio](const float *samples, std::uint32_t frames, double time) { audio->push(samples, frames, time); });
+    return group;
 }
 
-void OutputManager::stopEncoders()
+void OutputManager::stopGroup(const std::shared_ptr<Group> &group)
 {
-    /* The engine lets go of the encoder first, then the mixer. */
-    m_engine.setVideoSinks({});
-    if (m_audioListener) {
-        m_mixer->removeListener(m_audioListener);
-        m_audioListener = 0;
+    /* The engine has let go of the encoder (updateSinks waited); then the
+     * mixer lets go of the audio encoder. */
+    if (group->audioListener) {
+        m_mixer->removeListener(group->audioListener);
+        group->audioListener = 0;
     }
-    m_video.reset();
-    m_audio.reset();
+    group->encoder.reset();
+    group->audio.reset();
 }
 
-bool OutputManager::start(OutputKind kind, const MuxerSettings &target, const EncoderSettings &settings,
-                          std::string &error)
+bool OutputManager::start(const std::string &id, const OutputConfig &requested, std::string &error)
 {
-    std::lock_guard control(m_controlMutex);
-    const int index = int(kind);
-    {
-        std::lock_guard lock(m_dispatchMutex);
-        if (m_muxers[index])
+    std::lock_guard control(m_mutex);
+    for (const auto &group : m_groups) {
+        std::lock_guard lock(group->mutex);
+        if (group->members.count(id))
             return true;
     }
-    if (!m_video && !startEncoders(settings, error))
-        return false;
 
-    NvencEncoder *video = m_video.get();
-    auto muxer = std::make_shared<Muxer>(target, m_video->info(), m_audio->info(), [video] { video->requestKeyframe(); });
-    std::lock_guard lock(m_dispatchMutex);
-    m_muxers[index] = std::move(muxer);
-    m_startedAt[index] = now_seconds();
+    /* Size and rate: the feed's own size unless one is set, always even;
+     * the canvas's frame rate. */
+    OutputConfig config = requested;
+    VideoEncoderSettings &v = config.video;
+    const engine::Canvas canvas = m_engine.canvas();
+    if (v.width == 0 || v.height == 0) {
+        auto [w, h] = m_engine.feedSize(v.feed);
+        if (w == 0 || h == 0)
+            std::tie(w, h) = std::pair{canvas.width, canvas.height};
+        v.width = w;
+        v.height = h;
+    }
+    v.width = std::clamp<std::uint32_t>(v.width & ~1u, 64, 8192);
+    v.height = std::clamp<std::uint32_t>(v.height & ~1u, 64, 8192);
+    v.fpsNum = canvas.fps;
+    v.fpsDen = 1;
+
+    std::shared_ptr<Group> group;
+    for (const auto &candidate : m_groups)
+        if (candidate->matches(v, config.audioCodec, config.audioBitrateKbps))
+            group = candidate;
+    const bool created = !group;
+    if (created) {
+        group = startGroup(config, error);
+        if (!group)
+            return false;
+    }
+
+    Group::Member member;
+    member.kind = config.kind;
+    member.startedAt = now_seconds();
+    if (config.kind == OutputKind::Replay) {
+        member.replay =
+            std::make_shared<ReplayBuffer>(config.replaySeconds, group->encoder->info(), group->audio->info());
+        group->encoder->requestKeyframe();
+    } else {
+        NvencEncoder *encoder = group->encoder.get();
+        member.muxer = std::make_shared<Muxer>(config.target, group->encoder->info(), group->audio->info(),
+                                               [encoder] { encoder->requestKeyframe(); });
+    }
+    {
+        std::lock_guard lock(group->mutex);
+        group->members[id] = std::move(member);
+    }
+    if (created) {
+        m_groups.push_back(group);
+        updateSinks();
+    }
     return true;
 }
 
-void OutputManager::stop(OutputKind kind)
+void OutputManager::stop(const std::string &id)
 {
-    std::lock_guard control(m_controlMutex);
-    std::shared_ptr<Muxer> muxer;
-    bool any = false;
+    std::shared_ptr<Group> emptied;
+    Group::Member member;
     {
-        std::lock_guard lock(m_dispatchMutex);
-        muxer = std::move(m_muxers[int(kind)]);
-        for (const auto &other : m_muxers)
-            any = any || other;
+        std::lock_guard control(m_mutex);
+        for (auto it = m_groups.begin(); it != m_groups.end(); ++it) {
+            std::shared_ptr<Group> group = *it;
+            bool empty = false;
+            {
+                std::lock_guard lock(group->mutex);
+                const auto found = group->members.find(id);
+                if (found == group->members.end())
+                    continue;
+                member = std::move(found->second);
+                group->members.erase(found);
+                empty = group->members.empty();
+            }
+            if (empty) {
+                m_groups.erase(it);
+                updateSinks();
+                emptied = group;
+            }
+            break;
+        }
     }
-    muxer.reset(); /* finishes the file or closes the connection */
-    if (!any)
-        stopEncoders();
+    /* Finishes the file or closes the connection, outside the lock. */
+    member.muxer.reset();
+    member.replay.reset();
+    if (emptied)
+        stopGroup(emptied);
 }
 
 void OutputManager::stopAll()
 {
-    stop(OutputKind::Stream);
-    stop(OutputKind::Record);
+    std::vector<std::string> ids;
+    {
+        std::lock_guard control(m_mutex);
+        for (const auto &group : m_groups) {
+            std::lock_guard lock(group->mutex);
+            for (const auto &[id, member] : group->members)
+                ids.push_back(id);
+        }
+    }
+    for (const std::string &id : ids)
+        stop(id);
 }
 
-OutputStatus OutputManager::status(OutputKind kind) const
+bool OutputManager::active(const std::string &id) const
 {
-    std::lock_guard lock(m_dispatchMutex);
+    std::lock_guard control(m_mutex);
+    for (const auto &group : m_groups) {
+        std::lock_guard lock(group->mutex);
+        if (group->members.count(id))
+            return true;
+    }
+    return false;
+}
+
+OutputStatus OutputManager::status(const std::string &id) const
+{
+    std::lock_guard control(m_mutex);
     OutputStatus status;
-    const auto &muxer = m_muxers[int(kind)];
-    if (muxer) {
+    for (std::size_t index = 0; index < m_groups.size(); ++index) {
+        const auto &group = m_groups[index];
+        std::lock_guard lock(group->mutex);
+        const auto found = group->members.find(id);
+        if (found == group->members.end())
+            continue;
+        const Group::Member &member = found->second;
         status.active = true;
-        status.target = muxer->settings();
-        status.stats = muxer->stats();
-        status.startedAt = m_startedAt[int(kind)];
+        status.kind = member.kind;
+        status.startedAt = member.startedAt;
+        status.encode = int(index);
+        if (member.muxer) {
+            status.target = member.muxer->settings();
+            status.stats = member.muxer->stats();
+        } else if (member.replay) {
+            status.stats = member.replay->stats();
+            status.lastSaved = member.replay->lastSaved();
+        }
+        break;
     }
     return status;
 }
 
+std::vector<EncodeInfo> OutputManager::encodes() const
+{
+    std::lock_guard control(m_mutex);
+    std::vector<EncodeInfo> list;
+    for (const auto &group : m_groups) {
+        EncodeInfo info;
+        info.label = encoderLabel(group->video);
+        info.feed = group->video.feed;
+        info.width = group->video.width;
+        info.height = group->video.height;
+        info.stats = group->encoder ? group->encoder->stats() : VideoEncoderStats{};
+        std::lock_guard lock(group->mutex);
+        for (const auto &[id, member] : group->members)
+            info.outputs.push_back(id);
+        list.push_back(std::move(info));
+    }
+    return list;
+}
+
 bool OutputManager::encoding() const
 {
-    std::lock_guard control(m_controlMutex);
-    return m_video != nullptr;
+    std::lock_guard control(m_mutex);
+    return !m_groups.empty();
 }
 
-VideoEncoderStats OutputManager::videoStats() const
+bool OutputManager::saveReplay(const std::string &id, const MuxerSettings &target, std::string &error)
 {
-    std::lock_guard control(m_controlMutex);
-    return m_video ? m_video->stats() : VideoEncoderStats{};
-}
-
-std::string OutputManager::encoderLabel() const
-{
-    std::lock_guard control(m_controlMutex);
-    if (!m_video)
-        return {};
-    const VideoEncoderSettings &v = m_running.video;
-    std::string codec = v.codec == "hevc" ? "HEVC" : v.codec == "av1" ? "AV1" : "H.264";
-    char text[160];
-    if (v.rateControl == "cqp")
-        std::snprintf(text, sizeof(text), "NVENC %s · CQ %u · P%d", codec.c_str(), v.cq, v.preset);
-    else
-        std::snprintf(text, sizeof(text), "NVENC %s · %u kbps %s · P%d", codec.c_str(), v.bitrateKbps,
-                      v.rateControl == "vbr" ? "VBR" : "CBR", v.preset);
-    return text;
-}
-
-void OutputManager::dispatch(const PacketPtr &packet)
-{
-    std::array<std::shared_ptr<Muxer>, 2> muxers;
+    std::shared_ptr<ReplayBuffer> replay;
     {
-        std::lock_guard lock(m_dispatchMutex);
-        if (packet->type == MediaType::Video && !m_haveOrigin && m_audio && m_video) {
-            /* Time zero for audio: when video frame 0 was (or would have been). */
-            const VideoEncoderSettings &v = m_running.video;
-            m_audio->setOrigin(packet->time - double(packet->pts) * v.fpsDen / v.fpsNum);
-            m_haveOrigin = true;
+        std::lock_guard control(m_mutex);
+        for (const auto &group : m_groups) {
+            std::lock_guard lock(group->mutex);
+            const auto found = group->members.find(id);
+            if (found != group->members.end())
+                replay = found->second.replay;
         }
-        muxers = m_muxers;
     }
-    for (const auto &muxer : muxers)
-        if (muxer)
-            muxer->push(packet);
+    if (!replay) {
+        error = "The replay buffer is not running";
+        return false;
+    }
+    return replay->save(target, error);
 }
 
 } // namespace flux::broadcaster::media

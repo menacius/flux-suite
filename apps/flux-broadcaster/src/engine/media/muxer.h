@@ -16,6 +16,7 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -25,9 +26,12 @@ struct AVFormatContext;
 namespace flux::broadcaster::media {
 
 struct MuxerSettings {
-    std::string url;    /* file path or rtmp(s):// / srt:// URL */
-    std::string format; /* FFmpeg muxer: flv, matroska, mp4, mpegts */
+    std::string url;    /* file path, rtmp(s)://, srt:// or a WHIP endpoint */
+    std::string format; /* FFmpeg muxer: flv, matroska, mp4, mpegts, hls, whip */
     bool network = false;
+    /* Muxer options (FFmpeg names), e.g. WHIP's "authorization" or HLS's
+     * "hls_time". */
+    std::map<std::string, std::string> options;
 };
 
 enum class MuxerState { Connecting, Active, Reconnecting, Failed, Stopped };
@@ -48,6 +52,8 @@ public:
     Muxer(MuxerSettings settings, StreamInfo video, StreamInfo audio, std::function<void()> requestKeyframe);
     /* Finishes the file (or closes the connection) and returns. */
     ~Muxer();
+    /* The same, leaving stats() readable: the final state and error. */
+    void finish();
 
     Muxer(const Muxer &) = delete;
     Muxer &operator=(const Muxer &) = delete;

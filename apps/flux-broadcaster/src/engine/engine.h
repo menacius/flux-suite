@@ -59,10 +59,14 @@ public:
     /* Seconds on the media clock (transitions and timestamps use it). */
     double clock() const;
 
-    /* Encoders that receive every program frame as NV12. Returns once the
-     * render thread no longer uses sinks that were removed, so the caller
-     * may destroy them. */
+    /* Encoders that receive every frame of their feed as NV12. Returns once
+     * the render thread no longer uses sinks that were removed, so the
+     * caller may destroy them. */
     void setVideoSinks(std::vector<std::shared_ptr<media::VideoFrameSink>> sinks);
+
+    /* The natural size of a feed: the canvas's, or the source's (0 x 0 while
+     * a source has no picture yet). */
+    std::pair<std::uint32_t, std::uint32_t> feedSize(const media::VideoFeed &feed) const;
 
     /* Sources. createSource returns 0 and sets error on failure. */
     SourceId createSource(SourceKind kind, const SourceSettings &settings, std::string &error,
@@ -73,7 +77,7 @@ public:
 
     /* The scenes to render from the next frame on. */
     void setState(std::shared_ptr<const RenderState> state);
-    Canvas canvas() const;
+    Canvas canvas() const; /* the main canvas */
 
     /* Newest finished frame, for the interface. generation changes when the
      * ring is recreated (canvas size change). */
@@ -101,8 +105,8 @@ public:
 private:
     void run();
     void renderFrame(const RenderState &state, double time);
-    void convertForSinks(ID3D12GraphicsCommandList *list, ID3D12Resource *program,
-                         const std::vector<std::pair<media::VideoFrameSink *, ID3D12Resource *>> &targets);
+    void addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle nv12, std::uint32_t width,
+                           std::uint32_t height);
     void ensureOutputs(const Canvas &canvas);
     D3D11Bridge &bridge();
 

@@ -56,10 +56,14 @@ ApplicationWindow {
         }
     }
     function ms(value) { return value !== undefined ? Number(value).toFixed(2) + " ms" : "—" }
-    function encoderSummary() {
-        const st = OutputController.settings
-        const codec = st.codec === "hevc" ? "HEVC" : st.codec === "av1" ? "AV1" : "H.264"
-        return "NVENC " + codec + " · " + (st.rateControl === "cqp" ? "CQ " + st.cq : st.bitrate + " kbps " + String(st.rateControl).toUpperCase())
+    function encodesSummary() {
+        const list = OutputController.encodes
+        if (list.length === 0)
+            return ""
+        let worst = 0
+        for (let i = 0; i < list.length; ++i)
+            worst = Math.max(worst, list[i].encodeMs || 0)
+        return qsTr("%n encode(s)", "", list.length) + " · " + window.ms(worst)
     }
 
     /* Top bar */
@@ -98,21 +102,22 @@ ApplicationWindow {
             }
             Rectangle { width: 1; height: 24; color: Theme.border }
             FluxButton {
-                text: OutputController.recording ? qsTr("Stop recording") + "  " + (OutputController.record.time || "") : qsTr("Record")
+                text: OutputController.recording ? qsTr("Stop recording") : qsTr("Record")
                 iconName: "record"
                 tone: OutputController.recording ? Theme.liveDim : Theme.button
                 textColor: OutputController.recording ? Theme.bright : Theme.text
-                onClicked: OutputController.toggleRecording()
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Starts or stops every recording output")
+                onClicked: OutputController.toggleKind("record")
             }
             FluxButton {
-                text: OutputController.streaming ? qsTr("End stream") + "  " + (OutputController.stream.time || "") : qsTr("Go Live")
+                text: OutputController.live ? qsTr("End") + "  " + OutputController.liveTime : qsTr("Go Live")
                 iconName: "stream"
-                tone: OutputController.streaming ? Theme.live : Theme.accent
-                toneHover: OutputController.streaming ? Theme.liveHover : Theme.accentHover
+                tone: OutputController.live ? Theme.live : Theme.accent
+                toneHover: OutputController.live ? Theme.liveHover : Theme.accentHover
                 textColor: Theme.bright
-                onClicked: OutputController.toggleStream()
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Starts or stops every output marked for Go Live")
+                onClicked: OutputController.toggleLive()
             }
-            FluxButton { iconName: "settings"; ToolTip.visible: hovered; ToolTip.text: qsTr("Output settings"); onClicked: outputSettings.open() }
         }
     }
 
@@ -200,9 +205,45 @@ ApplicationWindow {
                     x: parent.width - width - 4
                     y: 4
                 }
+                /* On a further canvas: whether this scene has a layout of its own there. */
+                Rectangle {
+                    id: layoutBanner
+                    visible: EngineController.layout !== "main"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 4
+                    height: visible ? layoutColumn.implicitHeight + 16 : 0
+                    radius: 6
+                    color: Theme.selection
+                    Column {
+                        id: layoutColumn
+                        x: 8; y: 8
+                        width: parent.width - 16
+                        spacing: 6
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            text: EngineController.layout === "follows"
+                                  ? qsTr("This canvas shows the main layout, scaled to fill it. New sources go to the main layout.")
+                                  : qsTr("This scene has its own layout on this canvas.")
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.smallFontSize
+                        }
+                        FluxButton {
+                            text: EngineController.layout === "follows" ? qsTr("Customise for this canvas") : qsTr("Follow the main layout")
+                            compact: true
+                            onClicked: EngineController.layout === "follows" ? EngineController.customizeLayout() : EngineController.followMainLayout()
+                        }
+                    }
+                }
                 ListView {
                     anchors.fill: parent
                     anchors.margins: 4
+                    anchors.topMargin: layoutBanner.visible ? layoutBanner.height + 8 : 4
+                    enabled: EngineController.layout !== "follows"
+                    opacity: enabled ? 1 : 0.55
                     model: EngineController.layers
                     spacing: 2
                     clip: true
@@ -254,9 +295,77 @@ ApplicationWindow {
                 radius: Theme.radius
                 border.color: Theme.border
 
-                RowLayout {
+                ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 12
+                    spacing: 8
+
+                /* Canvases: the monitors show and the Sources list edits the chosen one. */
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Repeater {
+                        model: EngineController.canvases
+                        delegate: Rectangle {
+                            id: canvasTab
+                            required property int index
+                            required property var modelData
+                            readonly property bool current: index === EngineController.viewCanvasIndex
+                            height: 26
+                            width: tabRow.implicitWidth + 20
+                            radius: 13
+                            color: current ? Theme.selection : tabMouse.containsMouse ? Theme.hover : "transparent"
+                            border.color: current ? Theme.accent : Theme.border
+                            Row {
+                                id: tabRow
+                                anchors.centerIn: parent
+                                spacing: 6
+                                FluxIcon { name: canvasTab.modelData.width >= canvasTab.modelData.height ? "canvas-main" : "canvas-vertical"; size: 14; color: canvasTab.current ? Theme.accentText : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
+                                Text { text: canvasTab.modelData.name; color: canvasTab.current ? Theme.bright : Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                                Text { text: canvasTab.modelData.label; color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: 10; anchors.verticalCenter: parent.verticalCenter }
+                            }
+                            MouseArea {
+                                id: tabMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                onClicked: (mouse) => {
+                                    if (mouse.button === Qt.RightButton && canvasTab.index > 0)
+                                        canvasMenu.popupFor(canvasTab.index)
+                                    else
+                                        EngineController.viewCanvas(canvasTab.index)
+                                }
+                            }
+                        }
+                    }
+                    FluxButton {
+                        visible: EngineController.canvases.length < 2
+                        text: qsTr("Vertical canvas")
+                        iconName: "add"
+                        compact: true
+                        tone: "transparent"
+                        ToolTip.visible: hovered; ToolTip.text: qsTr("Adds a 1080×1920 canvas for Shorts, Reels and TikTok, from the same scenes")
+                        onClicked: EngineController.addCanvas("vertical")
+                    }
+                    Item { Layout.fillWidth: true }
+                    Popup {
+                        id: canvasMenu
+                        property int canvasIndex: -1
+                        function popupFor(i) { canvasIndex = i; x = 0; y = 30; open() }
+                        padding: 4
+                        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+                        contentItem: SelectableRow {
+                            width: 200
+                            iconName: "remove"
+                            label: qsTr("Remove canvas")
+                            onClicked: { EngineController.removeCanvas(canvasMenu.canvasIndex); canvasMenu.close() }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
                     spacing: 12
 
                     Monitor {
@@ -298,6 +407,7 @@ ApplicationWindow {
                         onAir: window.anyLive
                         output: VideoMonitorItem.Program
                     }
+                }
                 }
             }
 
@@ -354,36 +464,62 @@ ApplicationWindow {
                     }
                 }
                 Panel {
+                    id: outputsPanel
                     title: qsTr("Outputs")
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     actions: FluxButton {
-                        iconName: "settings"; compact: true; tone: "transparent"
-                        onClicked: outputSettings.open()
+                        iconName: "add"; compact: true; tone: "transparent"
+                        ToolTip.visible: hovered; ToolTip.text: qsTr("Add output")
+                        onClicked: addOutputMenu.open()
                     }
-                    Flow {
+                    Popup {
+                        id: addOutputMenu
+                        x: outputsPanel.width - width - 8
+                        y: 4
+                        padding: 4
+                        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+                        contentItem: Column {
+                            width: 220
+                            Repeater {
+                                model: [
+                                    { kind: "stream", icon: "stream", label: qsTr("Stream") },
+                                    { kind: "record", icon: "record", label: qsTr("Recording") },
+                                    { kind: "replay", icon: "replay", label: qsTr("Replay buffer") }
+                                ]
+                                delegate: SelectableRow {
+                                    required property var modelData
+                                    width: 220
+                                    iconName: modelData.icon
+                                    label: modelData.label
+                                    onClicked: {
+                                        addOutputMenu.close()
+                                        outputSettings.edit(OutputController.addOutput(modelData.kind))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Flickable {
                         anchors.fill: parent
                         anchors.margins: 10
-                        spacing: 8
-                        OutputCard {
-                            kind: "stream"
-                            name: qsTr("Stream")
-                            target: OutputController.stream.target || ""
-                            detail: OutputController.encoder.label || window.encoderSummary()
-                            outputState: OutputController.streamState
-                            info: OutputController.stream
-                            onToggled: OutputController.toggleStream()
-                            onSettingsRequested: outputSettings.open()
-                        }
-                        OutputCard {
-                            kind: "record"
-                            name: qsTr("Recording")
-                            target: OutputController.record.target || ""
-                            detail: OutputController.encoder.label || window.encoderSummary()
-                            outputState: OutputController.recordState
-                            info: OutputController.record
-                            onToggled: OutputController.toggleRecording()
-                            onSettingsRequested: outputSettings.open()
+                        contentHeight: outputFlow.implicitHeight
+                        clip: true
+                        Flow {
+                            id: outputFlow
+                            width: parent.width
+                            spacing: 8
+                            Repeater {
+                                model: OutputController.outputs
+                                delegate: OutputCard {
+                                    required property var modelData
+                                    output: modelData
+                                    info: OutputController.status[modelData.id] || ({})
+                                    onToggled: OutputController.toggleOutput(modelData.id)
+                                    onSettingsRequested: outputSettings.edit(modelData.id)
+                                    onSaveRequested: OutputController.saveReplay(modelData.id)
+                                }
+                            }
                         }
                     }
                 }
@@ -488,15 +624,32 @@ ApplicationWindow {
                             [qsTr("Render passes"), (window.stats.executedPasses || 0) + " / " + (window.stats.passes || 0)],
                             [qsTr("Late frames"), String(window.stats.lateFrames || 0)],
                             [qsTr("Interface GPU / frame"), window.ms(programMonitor.gpuFrameMs)],
-                            [qsTr("Shared D3D12 device"), programMonitor.sharedDevice ? qsTr("Yes") : qsTr("No")],
-                            [qsTr("Encoder / frame"), OutputController.encoder.active ? window.ms(OutputController.encoder.encodeMs) : qsTr("Idle")],
-                            [qsTr("Encoder skipped frames"), String(OutputController.encoder.skipped || 0)]
+                            [qsTr("Shared D3D12 device"), programMonitor.sharedDevice ? qsTr("Yes") : qsTr("No")]
                         ]
                         delegate: RowLayout {
                             required property var modelData
                             width: parent.width
                             Text { text: modelData[0]; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; Layout.fillWidth: true }
                             Text { text: modelData[1]; color: Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
+                        }
+                    }
+                    RowLayout {
+                        visible: OutputController.encodes.length === 0
+                        width: parent.width
+                        Text { text: qsTr("Encoders"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; Layout.fillWidth: true }
+                        Text { text: qsTr("Idle"); color: Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
+                    }
+                    /* One row per running encode: what it carries and what it costs. */
+                    Repeater {
+                        model: OutputController.encodes
+                        delegate: RowLayout {
+                            required property var modelData
+                            width: parent.width
+                            ToolTip.visible: encodeHover.hovered
+                            ToolTip.text: modelData.label + "\n" + modelData.feedLabel + "\n" + modelData.outputs
+                            HoverHandler { id: encodeHover }
+                            Text { text: qsTr("Encode %1").arg(modelData.letter) + " · " + modelData.feedLabel; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; Layout.fillWidth: true; elide: Text.ElideRight }
+                            Text { text: window.ms(modelData.encodeMs) + (modelData.skipped > 0 ? " · " + qsTr("%1 skipped").arg(modelData.skipped) : ""); color: modelData.skipped > 0 ? Theme.warning : Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
                         }
                     }
                 }
@@ -537,8 +690,8 @@ ApplicationWindow {
             Text { text: GpuStatus.adapterName; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
             Text { text: Number(window.stats.fps || 0).toFixed(0) + " fps · GPU " + window.ms(window.stats.gpuMs); color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
             Text {
-                visible: OutputController.encoder.active === true
-                text: (OutputController.encoder.label || "") + " · " + window.ms(OutputController.encoder.encodeMs)
+                visible: OutputController.encodes.length > 0
+                text: window.encodesSummary()
                 color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize
             }
             Text {

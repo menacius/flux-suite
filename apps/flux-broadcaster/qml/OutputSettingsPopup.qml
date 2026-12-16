@@ -4,28 +4,41 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import Flux.Broadcaster
 
-/* Stream, recording and encoder settings. Encoder settings apply the next
- * time the encoders start (when no output is running). */
+/* Settings of one output: where it goes, what it carries, how it is
+ * encoded. Encoder settings apply the next time the output starts; outputs
+ * that end up with the same feed, size and encoder settings share an encode. */
 Popup {
     id: settingsPopup
-    width: 560
-    height: Math.min(body.implicitHeight + 32, parent ? parent.height - 80 : 700)
+    property string outputId
+    width: 580
+    height: Math.min(body.implicitHeight + 32, parent ? parent.height - 80 : 760)
     anchors.centerIn: Overlay.overlay
     padding: 16
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-    readonly property var s: OutputController.settings
-    readonly property bool locked: OutputController.encoder.active === true
+    function edit(id) { outputId = id; feedChoices = EngineController.feedChoices(); open() }
+
+    readonly property var s: {
+        const list = OutputController.outputs
+        for (let i = 0; i < list.length; ++i)
+            if (list[i].id === outputId)
+                return list[i]
+        return ({})
+    }
+    readonly property var st: OutputController.status[outputId] || ({})
+    readonly property bool running: (st.state || "off") !== "off"
+    property var feedChoices: []
+    function set(key, value) { OutputController.setOutputSetting(outputId, key, value) }
 
     background: Rectangle { color: Theme.window; radius: 8; border.color: Theme.borderStrong }
     Overlay.modal: Rectangle { color: "#99000000" }
 
     FolderDialog {
         id: folderDialog
-        title: qsTr("Recordings folder")
-        onAccepted: OutputController.setSetting("recordFolder", selectedFolder)
+        title: qsTr("Folder")
+        onAccepted: settingsPopup.set("folder", selectedFolder)
     }
 
     component SectionTitle: Text {
@@ -56,16 +69,18 @@ Popup {
         Layout.fillWidth: true
         background: Rectangle { radius: 4; color: Theme.input; border.color: parent.activeFocus ? Theme.accent : Theme.border }
     }
+    /* values: what is stored; model: what is shown. */
     component Choice: ComboBox {
         id: combo
         property string settingKey
         property var values: []
+        property var current: settingsPopup.s[settingKey]
         implicitHeight: 28
         Layout.fillWidth: true
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize
-        currentIndex: Math.max(0, values.indexOf(settingsPopup.s[settingKey]))
-        onActivated: (i) => OutputController.setSetting(settingKey, values[i])
+        currentIndex: Math.max(0, values.indexOf(current))
+        onActivated: (i) => settingsPopup.set(settingKey, values[i])
         background: Rectangle { radius: 4; color: combo.enabled ? Theme.input : Theme.gutter; border.color: combo.activeFocus ? Theme.accent : Theme.border }
         contentItem: Text {
             leftPadding: 8
@@ -73,6 +88,7 @@ Popup {
             color: combo.enabled ? Theme.text : Theme.disabled
             font: combo.font
             verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
         }
         delegate: ItemDelegate {
             required property int index
@@ -81,7 +97,7 @@ Popup {
             text: modelData
             font: combo.font
             highlighted: combo.highlightedIndex === index
-            contentItem: Text { text: modelData; color: Theme.text; font: combo.font; verticalAlignment: Text.AlignVCenter }
+            contentItem: Text { text: modelData; color: Theme.text; font: combo.font; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
             background: Rectangle { color: highlighted ? Theme.selection : Theme.raised }
         }
         popup.background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 4 }
@@ -97,44 +113,138 @@ Popup {
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: qsTr("Output settings"); color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 16; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                FluxIcon { name: settingsPopup.s.kind === "replay" ? "replay" : settingsPopup.s.kind === "record" ? "record" : "stream"; size: 20; color: Theme.accentText }
+                Field {
+                    text: settingsPopup.s.name || ""
+                    font.pixelSize: 15
+                    onEditingFinished: settingsPopup.set("name", text)
+                }
                 FluxButton { text: qsTr("Done"); compact: true; tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.bright; onClicked: settingsPopup.close() }
             }
-
-            SectionTitle { text: qsTr("Stream") }
-            RowLayout {
+            Text {
+                visible: settingsPopup.running
+                text: qsTr("This output is running: changes apply the next time it starts.")
+                color: Theme.warning
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.smallFontSize
                 Layout.fillWidth: true
-                Label { text: qsTr("Server") }
-                Field {
-                    text: settingsPopup.s.streamServer || ""
-                    placeholderText: "rtmp://live.twitch.tv/app  ·  rtmps://a.rtmp.youtube.com/live2  ·  srt://host:port"
-                    onEditingFinished: OutputController.setSetting("streamServer", text)
+            }
+            CheckBox {
+                id: goLive
+                checked: settingsPopup.s.goLive === true
+                onToggled: settingsPopup.set("goLive", checked)
+                contentItem: Text {
+                    leftPadding: goLive.indicator.width + 8
+                    text: qsTr("Starts and stops with Go Live")
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+
+            /* Stream */
+            SectionTitle { visible: settingsPopup.s.kind === "stream"; text: qsTr("Destination") }
+            RowLayout {
+                visible: settingsPopup.s.kind === "stream"
+                Layout.fillWidth: true
+                Label { text: qsTr("Protocol") }
+                Choice {
+                    settingKey: "protocol"
+                    values: ["rtmp", "srt", "whip"]
+                    model: [qsTr("RTMP / RTMPS"), qsTr("SRT"), qsTr("WHIP (WebRTC)")]
                 }
             }
             RowLayout {
+                visible: settingsPopup.s.kind === "stream"
                 Layout.fillWidth: true
-                Label { text: qsTr("Stream key") }
+                Label { text: settingsPopup.s.protocol === "whip" ? qsTr("Endpoint") : qsTr("Server") }
+                Field {
+                    text: settingsPopup.s.server || ""
+                    placeholderText: settingsPopup.s.protocol === "srt" ? "srt://host:port?latency=200000"
+                                   : settingsPopup.s.protocol === "whip" ? "https://host/whip/endpoint"
+                                   : "rtmps://a.rtmp.youtube.com/live2  ·  rtmp://live.twitch.tv/app"
+                    onEditingFinished: settingsPopup.set("server", text)
+                }
+            }
+            RowLayout {
+                visible: settingsPopup.s.kind === "stream"
+                Layout.fillWidth: true
+                Label { text: settingsPopup.s.protocol === "whip" ? qsTr("Bearer token") : settingsPopup.s.protocol === "srt" ? qsTr("Stream ID") : qsTr("Stream key") }
                 Field {
                     echoMode: TextInput.Password
-                    placeholderText: OutputController.hasStreamKey ? qsTr("Saved (encrypted) — type to replace") : qsTr("From your platform's dashboard")
-                    onEditingFinished: if (text !== "") { OutputController.setStreamKey(text); text = "" }
+                    placeholderText: settingsPopup.s.hasKey ? qsTr("Saved (encrypted): type to replace")
+                                   : settingsPopup.s.protocol === "rtmp" ? qsTr("From your platform's dashboard") : qsTr("Optional")
+                    onEditingFinished: if (text !== "") { OutputController.setOutputSecret(settingsPopup.outputId, text); text = "" }
                 }
             }
+            Text {
+                visible: settingsPopup.s.kind === "stream" && settingsPopup.s.protocol === "whip"
+                text: qsTr("WebRTC carries Opus audio; the video keyframe interval is at most 2 s.")
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.smallFontSize
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+            }
 
-            SectionTitle { text: qsTr("Recording") }
+            /* Record and replay */
+            SectionTitle { visible: settingsPopup.s.kind !== "stream"; text: settingsPopup.s.kind === "replay" ? qsTr("Replay buffer") : qsTr("Recording") }
             RowLayout {
+                visible: settingsPopup.s.kind !== "stream"
                 Layout.fillWidth: true
                 Label { text: qsTr("Folder") }
-                Field { text: settingsPopup.s.recordFolder || ""; readOnly: true }
+                Field { text: settingsPopup.s.folder || ""; readOnly: true }
                 FluxButton { iconName: "folder"; compact: true; onClicked: folderDialog.open() }
             }
             RowLayout {
+                visible: settingsPopup.s.kind === "record"
                 Layout.fillWidth: true
                 Label { text: qsTr("Container") }
                 Choice {
-                    settingKey: "recordFormat"
+                    settingKey: "format"
+                    values: ["mkv", "mp4", "hls"]
+                    model: [qsTr("MKV (survives a crash)"), qsTr("MP4 (fragmented, survives a crash)"), qsTr("HLS (playlist and segments)")]
+                }
+            }
+            RowLayout {
+                visible: settingsPopup.s.kind === "replay"
+                Layout.fillWidth: true
+                Label { text: qsTr("Container") }
+                Choice {
+                    settingKey: "format"
                     values: ["mkv", "mp4"]
-                    model: [qsTr("MKV (survives a crash)"), qsTr("MP4 (fragmented)")]
+                    model: ["MKV", "MP4"]
+                }
+            }
+            NumberField {
+                visible: settingsPopup.s.kind === "replay"
+                Layout.fillWidth: true
+                label: qsTr("Length")
+                suffix: "s"
+                value: settingsPopup.s.replaySeconds || 30
+                onCommitted: (v) => settingsPopup.set("replaySeconds", v)
+            }
+
+            /* Feed */
+            SectionTitle { text: qsTr("Picture") }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: qsTr("Source") }
+                Choice {
+                    settingKey: "feed"
+                    values: settingsPopup.feedChoices.map(f => f.id)
+                    model: settingsPopup.feedChoices.map(f => f.label)
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: qsTr("Size") }
+                Choice {
+                    settingKey: "size"
+                    current: settingsPopup.s.width > 0 ? settingsPopup.s.width + "x" + settingsPopup.s.height : ""
+                    values: ["", "3840x2160", "2560x1440", "1920x1080", "1280x720", "1080x1920", "720x1280"]
+                    model: [qsTr("Same as the source"), "3840×2160", "2560×1440", "1920×1080", "1280×720", qsTr("1080×1920 (vertical)"), qsTr("720×1280 (vertical)")]
                 }
             }
 
@@ -146,14 +256,6 @@ Popup {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
                 wrapMode: Text.WordWrap
-                Layout.fillWidth: true
-            }
-            Text {
-                visible: settingsPopup.locked
-                text: qsTr("The encoder is running: changes apply the next time it starts.")
-                color: Theme.warning
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.smallFontSize
                 Layout.fillWidth: true
             }
             RowLayout {
@@ -176,14 +278,14 @@ Popup {
                 label: qsTr("Bitrate")
                 suffix: "kbps"
                 value: settingsPopup.s.bitrate || 6000
-                onCommitted: (v) => OutputController.setSetting("bitrate", Math.round(v))
+                onCommitted: (v) => settingsPopup.set("bitrate", Math.round(v))
             }
             NumberField {
                 Layout.fillWidth: true
                 visible: settingsPopup.s.rateControl === "cqp"
                 label: qsTr("Quality (CQ, lower is better)")
                 value: settingsPopup.s.cq || 20
-                onCommitted: (v) => OutputController.setSetting("cq", Math.round(v))
+                onCommitted: (v) => settingsPopup.set("cq", Math.round(v))
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -199,10 +301,10 @@ Popup {
                 label: qsTr("Keyframe interval")
                 suffix: "s"
                 value: settingsPopup.s.keyframeSeconds || 2
-                onCommitted: (v) => OutputController.setSetting("keyframeSeconds", v)
+                onCommitted: (v) => settingsPopup.set("keyframeSeconds", v)
             }
 
-            SectionTitle { text: qsTr("Audio encoder (AAC)") }
+            SectionTitle { text: settingsPopup.s.kind === "stream" && settingsPopup.s.protocol === "whip" ? qsTr("Audio encoder (Opus)") : qsTr("Audio encoder (AAC)") }
             RowLayout {
                 Layout.fillWidth: true
                 Label { text: qsTr("Bitrate") }
@@ -210,6 +312,25 @@ Popup {
                     settingKey: "audioBitrate"
                     values: [96, 128, 160, 192, 256, 320]
                     model: ["96 kbps", "128 kbps", qsTr("160 kbps (default)"), "192 kbps", "256 kbps", "320 kbps"]
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.topMargin: 8; height: 1; color: Theme.border }
+            RowLayout {
+                Layout.fillWidth: true
+                FluxButton {
+                    text: qsTr("Remove output")
+                    iconName: "remove"
+                    compact: true
+                    onClicked: { const id = settingsPopup.outputId; settingsPopup.close(); OutputController.removeOutput(id) }
+                }
+                Item { Layout.fillWidth: true }
+                FluxButton {
+                    visible: settingsPopup.s.kind !== "stream"
+                    text: qsTr("Open folder")
+                    iconName: "folder"
+                    compact: true
+                    onClicked: OutputController.openOutputFolder(settingsPopup.outputId)
                 }
             }
         }

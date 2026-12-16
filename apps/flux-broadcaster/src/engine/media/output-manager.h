@@ -1,21 +1,26 @@
 #pragma once
 
-/* Outputs and the encoders they share.
+/* Outputs and the encodes they share.
  *
- * The first output to start brings up one video encoder (NVENC, fed by the
- * engine) and one AAC encoder (fed by the mixer); every output then muxes
- * the same packets, so streaming and recording together cost one encode.
- * The last output to stop shuts the encoders down. Video and audio share
- * time zero: the media clock time of the first encoded frame. */
+ * An output is a stream, a recording or a replay buffer of one feed (a
+ * canvas, or one source for an ISO recording). Outputs whose feed, size and
+ * encoder settings are the same share one encode: one NVENC session and
+ * one audio encoder, whose packets every output of the group muxes. The
+ * first output of a group brings its encoders up; the last one to stop
+ * shuts them down. Within a group, video and audio share time zero: the
+ * media clock time of the group's first frame. */
 
-#include "aac-encoder.h"
+#include "audio-encoder.h"
 #include "audio-mixer.h"
 #include "muxer.h"
 #include "nvenc-encoder.h"
+#include "replay-buffer.h"
 
-#include <array>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <string>
+#include <vector>
 
 namespace flux::broadcaster::engine {
 class Engine;
@@ -23,18 +28,33 @@ class Engine;
 
 namespace flux::broadcaster::media {
 
-enum class OutputKind { Stream = 0, Record = 1 };
+enum class OutputKind { Stream = 0, Record = 1, Replay = 2 };
 
-struct EncoderSettings {
-    VideoEncoderSettings video; /* size and rate are the canvas's */
+struct OutputConfig {
+    OutputKind kind = OutputKind::Stream;
+    MuxerSettings target;  /* stream and record; replay: the format of saves */
+    VideoEncoderSettings video; /* feed and codec; size 0 x 0 means the feed's own, fps the canvas's */
+    std::string audioCodec = "aac"; /* aac, opus (WHIP) */
     std::uint32_t audioBitrateKbps = 160;
+    double replaySeconds = 30;
 };
 
 struct OutputStatus {
     bool active = false;
+    OutputKind kind = OutputKind::Stream;
     MuxerSettings target;
     MuxerStats stats;
     double startedAt = 0; /* media clock */
+    int encode = -1;      /* index into encodes() */
+    std::string lastSaved; /* replay */
+};
+
+struct EncodeInfo {
+    std::string label;
+    VideoFeed feed;
+    std::uint32_t width = 0, height = 0;
+    VideoEncoderStats stats;
+    std::vector<std::string> outputs;
 };
 
 class OutputManager {
@@ -47,36 +67,35 @@ public:
 
     AudioMixer &mixer() { return *m_mixer; }
 
-    /* Starts an output. When encoders are already running for another
-     * output, their settings stay as they are. Returns false and sets error
-     * when the encoders cannot start. */
-    bool start(OutputKind kind, const MuxerSettings &target, const EncoderSettings &settings, std::string &error);
-    void stop(OutputKind kind);
+    /* Starts output `id` (any string the caller keeps stable). It joins the
+     * running encode with the same settings, or starts a new one. Returns
+     * false and sets error when the encoders cannot start. */
+    bool start(const std::string &id, const OutputConfig &config, std::string &error);
+    void stop(const std::string &id);
     void stopAll();
 
-    OutputStatus status(OutputKind kind) const;
+    bool active(const std::string &id) const;
+    OutputStatus status(const std::string &id) const;
+    std::vector<EncodeInfo> encodes() const;
     bool encoding() const;
-    VideoEncoderStats videoStats() const;
-    std::string encoderLabel() const;
+
+    /* Replay buffer `id`: writes the buffered seconds to target. */
+    bool saveReplay(const std::string &id, const MuxerSettings &target, std::string &error);
+
+    static std::string encoderLabel(const VideoEncoderSettings &video);
 
 private:
-    bool startEncoders(const EncoderSettings &settings, std::string &error);
-    void stopEncoders();
-    void dispatch(const PacketPtr &packet);
+    struct Group;
+
+    void updateSinks();
+    std::shared_ptr<Group> startGroup(const OutputConfig &config, std::string &error);
+    void stopGroup(const std::shared_ptr<Group> &group);
 
     engine::Engine &m_engine;
     std::unique_ptr<AudioMixer> m_mixer;
 
-    mutable std::mutex m_controlMutex; /* start/stop */
-    std::shared_ptr<NvencEncoder> m_video;
-    std::unique_ptr<AacEncoder> m_audio;
-    int m_audioListener = 0;
-    EncoderSettings m_running;
-
-    mutable std::mutex m_dispatchMutex;
-    std::array<std::shared_ptr<Muxer>, 2> m_muxers;
-    std::array<double, 2> m_startedAt{};
-    bool m_haveOrigin = false;
+    mutable std::mutex m_mutex; /* groups and their membership */
+    std::vector<std::shared_ptr<Group>> m_groups;
 };
 
 } // namespace flux::broadcaster::media

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Flux.Broadcaster
 
-/* A 16:9 monitor showing one of the engine's outputs. */
+/* A monitor showing one of the engine's outputs, in the viewed canvas's shape. */
 Item {
     id: root
     property string label
@@ -46,9 +46,10 @@ Item {
             Layout.fillHeight: true
 
             Rectangle {
-                readonly property real fit: Math.min(parent.width / 16, parent.height / 9)
-                width: fit * 16
-                height: fit * 9
+                readonly property real aspect: EngineController.canvasAspect > 0 ? EngineController.canvasAspect : 16 / 9
+                readonly property real fit: Math.min(parent.width / aspect, parent.height)
+                width: fit * aspect
+                height: fit
                 anchors.centerIn: parent
                 color: "black"
                 border.width: 2

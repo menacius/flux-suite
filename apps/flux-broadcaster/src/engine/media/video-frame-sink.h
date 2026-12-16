@@ -1,6 +1,7 @@
 #pragma once
 
-/* What the render thread hands encoded outputs: each program frame,
+/* What the render thread hands encoded outputs: each frame of a feed (a
+ * canvas, or one source on its own), rendered at the sink's size and
  * converted to NV12 on the GPU into a texture the sink owns. */
 
 #include <d3d12.h>
@@ -9,12 +10,23 @@
 
 namespace flux::broadcaster::media {
 
+struct VideoFeed {
+    enum class Kind { Canvas, Source };
+    Kind kind = Kind::Canvas;
+    std::uint64_t id = 0; /* canvas id (0: main) or source id */
+
+    bool operator==(const VideoFeed &) const = default;
+    auto operator<=>(const VideoFeed &) const = default;
+};
+
 class VideoFrameSink {
 public:
     virtual ~VideoFrameSink() = default;
 
-    /* Render thread, once per tick. Returns the NV12 texture (canvas size,
-     * D3D12_RESOURCE_STATE_COMMON, render-target capable) to convert this
+    virtual VideoFeed feed() const = 0;
+
+    /* Render thread, once per tick. Returns the NV12 texture (any even size,
+     * D3D12_RESOURCE_STATE_COMMON, render-target capable) to render this
      * frame into, or nullptr to skip the frame. time is the nominal media
      * clock time of the tick. */
     virtual ID3D12Resource *beginFrame(double time) = 0;

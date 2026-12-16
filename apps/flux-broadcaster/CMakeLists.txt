@@ -68,12 +68,14 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/audio-input.h
     src/engine/media/audio-mixer.cpp
     src/engine/media/audio-mixer.h
-    src/engine/media/aac-encoder.cpp
-    src/engine/media/aac-encoder.h
+    src/engine/media/audio-encoder.cpp
+    src/engine/media/audio-encoder.h
     src/engine/media/muxer.cpp
     src/engine/media/muxer.h
     src/engine/media/output-manager.cpp
     src/engine/media/output-manager.h
+    src/engine/media/replay-buffer.cpp
+    src/engine/media/replay-buffer.h
 )
 target_include_directories(flux-broadcaster-engine PUBLIC src)
 

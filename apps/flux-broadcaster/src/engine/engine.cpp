@@ -80,66 +80,58 @@ void Engine::setVideoSinks(std::vector<std::shared_ptr<media::VideoFrameSink>> s
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
-void Engine::convertForSinks(ID3D12GraphicsCommandList *list, ID3D12Resource *program,
-                             const std::vector<std::pair<media::VideoFrameSink *, ID3D12Resource *>> &targets)
+void Engine::addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle nv12, std::uint32_t width,
+                               std::uint32_t height)
 {
-    ID3D12Device *device = m_context->device();
-    const DescriptorRange srv = m_context->allocateShaderVisible(2);
-    D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-    srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    srvDesc.Texture2D.MipLevels = 1;
-    for (UINT i = 0; i < 2; ++i) {
-        D3D12_CPU_DESCRIPTOR_HANDLE handle = srv.cpu;
-        handle.ptr += SIZE_T(i) * m_context->srvDescriptorSize();
-        device->CreateShaderResourceView(program, &srvDesc, handle);
-    }
-
-    ID3D12DescriptorHeap *heaps[] = {m_context->shaderVisibleHeap()};
-    list->SetDescriptorHeaps(1, heaps);
-    list->SetGraphicsRootSignature(m_pipelines->rootSignature());
-    list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter, srv.gpu);
-    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-
-    /* Full-canvas quad: u, v in 0..1 with v down. */
-    DrawConstants constants{};
-    constants.row0[0] = 2.0f;
-    constants.row0[2] = -1.0f;
-    constants.row1[1] = -2.0f;
-    constants.row1[2] = 1.0f;
-    constants.uvRect[2] = 1.0f;
-    constants.uvRect[3] = 1.0f;
-    constants.params[0] = 1.0f;
-    list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(constants) / 4, &constants, 0);
-
-    for (const auto &[sink, texture] : targets) {
-        const D3D12_RESOURCE_DESC desc = texture->GetDesc();
-        const auto toTarget = transition_barrier(texture, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_RENDER_TARGET);
-        list->ResourceBarrier(1, &toTarget);
-
+    /* RGBA -> NV12 (BT.709 limited): luma into plane 0, then CbCr at half
+     * size into plane 1, sampling the feed with a full-target quad. */
+    const CompositorPipelines &pipelines = *m_pipelines;
+    D3D12Context &context = *m_context;
+    graph.addPass("NV12", [feed, nv12, width, height, &pipelines, &context](PassContext &pass) {
+        ID3D12GraphicsCommandList *list = pass.list();
+        ID3D12Resource *texture = pass.resource(nv12);
+        list->SetGraphicsRootSignature(pipelines.rootSignature());
+        list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                             pass.srvTable({pass.srv(feed), pass.srv(feed)}));
+        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        DrawConstants constants{};
+        constants.row0[0] = 2.0f;
+        constants.row0[2] = -1.0f;
+        constants.row1[1] = -2.0f;
+        constants.row1[2] = 1.0f;
+        constants.uvRect[2] = 1.0f;
+        constants.uvRect[3] = 1.0f;
+        constants.params[0] = 1.0f;
+        list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(constants) / 4,
+                                            &constants, 0);
         for (UINT plane = 0; plane < 2; ++plane) {
             D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
             rtvDesc.Format = plane == 0 ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_R8G8_UNORM;
             rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
             rtvDesc.Texture2D.PlaneSlice = plane;
-            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_context->allocateRtv();
-            device->CreateRenderTargetView(texture, &rtvDesc, rtv);
-
-            const UINT width = plane == 0 ? UINT(desc.Width) : UINT(desc.Width / 2);
-            const UINT height = plane == 0 ? desc.Height : desc.Height / 2;
-            const D3D12_VIEWPORT viewport{0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f};
-            const D3D12_RECT scissor{0, 0, LONG(width), LONG(height)};
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = context.allocateRtv();
+            context.device()->CreateRenderTargetView(texture, &rtvDesc, rtv);
+            const UINT w = plane == 0 ? width : width / 2;
+            const UINT h = plane == 0 ? height : height / 2;
+            const D3D12_VIEWPORT viewport{0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f};
+            const D3D12_RECT scissor{0, 0, LONG(w), LONG(h)};
             list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
             list->RSSetViewports(1, &viewport);
             list->RSSetScissorRects(1, &scissor);
-            list->SetPipelineState(m_pipelines->get(plane == 0 ? Pipeline::Luma : Pipeline::Chroma));
+            list->SetPipelineState(pipelines.get(plane == 0 ? Pipeline::Luma : Pipeline::Chroma));
             list->DrawInstanced(4, 1, 0, 0);
         }
+    }).read(feed).write(nv12);
+    graph.markOutput(nv12);
+}
 
-        const auto toCommon = transition_barrier(texture, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COMMON);
-        list->ResourceBarrier(1, &toCommon);
-    }
+std::pair<std::uint32_t, std::uint32_t> Engine::feedSize(const media::VideoFeed &feed) const
+{
+    if (feed.kind == media::VideoFeed::Kind::Source)
+        return sourceSize(SourceId(feed.id));
+    std::lock_guard lock(m_stateMutex);
+    const Canvas canvas = m_state ? m_state->canvasSize(CanvasId(feed.id)) : Canvas{};
+    return {canvas.width, canvas.height};
 }
 
 D3D11Bridge &Engine::bridge()
@@ -327,7 +319,10 @@ void Engine::stop()
 
 void Engine::renderFrame(const RenderState &state, double time)
 {
-    ensureOutputs(state.canvas);
+    /* The monitors show the canvas being viewed (edited) in the interface. */
+    const CanvasId view = state.hasCanvas(state.viewCanvas) ? state.viewCanvas : kMainCanvas;
+    const Canvas viewSize = state.canvasSize(view);
+    ensureOutputs(viewSize);
 
     {
         std::lock_guard lock(m_sourceMutex);
@@ -376,38 +371,67 @@ void Engine::renderFrame(const RenderState &state, double time)
                                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Preview");
 
     SourceFrameContext frame{*m_context, list, graph, *m_pipelines, m_context->pendingFrameFenceValue(), time};
-    m_compositor.build(frame, state, [&sources](SourceId id) -> Source * {
+    const auto lookup = [&sources](SourceId id) -> Source * {
         const auto found = sources.find(id);
         return found == sources.end() ? nullptr : found->second.get();
-    }, targets);
-    graph.execute(list);
+    };
+    m_compositor.beginFrame();
+    if (!state.previewEnabled)
+        targets.preview = {};
+    m_compositor.buildCanvas(frame, state, view, targets, m_ringWidth, m_ringHeight, lookup);
+    graph.markOutput(targets.program);
+    if (targets.preview.valid())
+        graph.markOutput(targets.preview);
 
-    /* Encoders: the program, now a shader resource, converted to NV12 into
-     * each sink's texture. */
+    /* Encoders: each feed (canvas or source, at a size) is rendered once and
+     * converted to NV12 for every sink that takes it. The viewed canvas at
+     * monitor size reuses the program monitor's frame. */
     std::vector<std::shared_ptr<media::VideoFrameSink>> sinks;
     {
         std::lock_guard lock(m_sinkMutex);
         sinks = m_sinks;
     }
-    std::vector<std::pair<media::VideoFrameSink *, ID3D12Resource *>> sinkTargets;
+    struct FeedKey {
+        media::VideoFeed feed;
+        std::uint32_t width, height;
+        auto operator<=>(const FeedKey &) const = default;
+    };
+    std::map<FeedKey, RGHandle> feeds;
+    std::vector<media::VideoFrameSink *> drawnSinks;
     for (const auto &sink : sinks) {
         ID3D12Resource *texture = sink->beginFrame(time);
         if (!texture)
             continue;
         const D3D12_RESOURCE_DESC desc = texture->GetDesc();
-        if (desc.Width != m_ringWidth || desc.Height != m_ringHeight) {
-            sink->endFrame(nullptr, 0); /* size changed under a running encoder */
-            continue;
+        const FeedKey key{sink->feed(), std::uint32_t(desc.Width), std::uint32_t(desc.Height)};
+        auto found = feeds.find(key);
+        if (found == feeds.end()) {
+            RGHandle handle;
+            if (key.feed.kind == media::VideoFeed::Kind::Canvas && CanvasId(key.feed.id) == view &&
+                key.width == m_ringWidth && key.height == m_ringHeight) {
+                handle = targets.program;
+            } else {
+                handle = graph.createTexture({key.width, key.height, DXGI_FORMAT_R8G8B8A8_UNORM}, "Feed");
+                if (key.feed.kind == media::VideoFeed::Kind::Canvas)
+                    m_compositor.buildCanvas(frame, state, CanvasId(key.feed.id), {handle, {}}, key.width,
+                                             key.height, lookup);
+                else
+                    m_compositor.buildSource(frame, SourceId(key.feed.id), handle, key.width, key.height, lookup);
+            }
+            found = feeds.emplace(key, handle).first;
         }
-        sinkTargets.emplace_back(sink.get(), texture);
+        const RGHandle nv12 = graph.importTexture(texture, {key.width, key.height, DXGI_FORMAT_NV12},
+                                                  D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON,
+                                                  "Encoder input");
+        addConversionPass(graph, found->second, nv12, key.width, key.height);
+        drawnSinks.push_back(sink.get());
     }
-    if (!sinkTargets.empty())
-        convertForSinks(list, m_rings[0].textures[slot].Get(), sinkTargets);
+    graph.execute(list);
 
     m_context->endGpuTimer(list);
     const std::uint64_t fence = m_context->endFrame();
     m_pool->endFrame(fence);
-    for (const auto &[sink, texture] : sinkTargets)
+    for (media::VideoFrameSink *sink : drawnSinks)
         sink->endFrame(m_context->frameFence(), fence);
 
     /* Published after submission, with the fence value the interface's

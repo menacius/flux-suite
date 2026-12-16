@@ -36,7 +36,15 @@ class EngineController : public QObject {
     Q_PROPERTY(int transitionMs READ transitionMs WRITE setTransitionMs NOTIFY transitionChanged)
     Q_PROPERTY(bool transitioning READ transitioning NOTIFY transitionChanged)
     Q_PROPERTY(QVariantMap stats READ stats NOTIFY statsChanged)
-    Q_PROPERTY(QString canvasLabel READ canvasLabel CONSTANT)
+    /* The canvas the monitors show and the Sources list edits. */
+    Q_PROPERTY(QString canvasLabel READ canvasLabel NOTIFY canvasesChanged)
+    Q_PROPERTY(double canvasAspect READ canvasAspect NOTIFY canvasesChanged)
+    /* [{id, name, label, width, height}], the main canvas first (id 0). */
+    Q_PROPERTY(QVariantList canvases READ canvases NOTIFY canvasesChanged)
+    Q_PROPERTY(int viewCanvasIndex READ viewCanvasIndex NOTIFY canvasesChanged)
+    /* The edited scene on the viewed canvas: "main" (the main canvas), "own"
+     * (a layout of its own) or "follows" (the main layout, scaled). */
+    Q_PROPERTY(QString layout READ layout NOTIFY layersChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
 public:
@@ -44,6 +52,7 @@ public:
     static void setEngine(flux::broadcaster::engine::Engine *engine);
     static flux::broadcaster::engine::Engine *engine();
     static EngineController *create(QQmlEngine *, QJSEngine *);
+    static EngineController *instance();
 
     QVariantList scenes() const;
     int programIndex() const { return indexOf(m_program); }
@@ -59,6 +68,10 @@ public:
     bool transitioning() const { return m_transitionActive; }
     QVariantMap stats() const { return m_stats; }
     QString canvasLabel() const;
+    double canvasAspect() const;
+    QVariantList canvases() const;
+    int viewCanvasIndex() const;
+    QString layout() const;
     QString lastError() const { return m_lastError; }
 
     /* Scenes */
@@ -87,6 +100,20 @@ public:
     Q_INVOKABLE void setLayerProperty(const QString &key, double value);
     Q_INVOKABLE void fitLayer();
 
+    /* Canvases. addCanvas("vertical") adds a 1080x1920 canvas. */
+    Q_INVOKABLE void addCanvas(const QString &preset);
+    Q_INVOKABLE void removeCanvas(int index);
+    Q_INVOKABLE void viewCanvas(int index);
+    /* On a further canvas: give the edited scene a layout of its own,
+     * starting from the main layout as it shows there; or go back to it. */
+    Q_INVOKABLE void customizeLayout();
+    Q_INVOKABLE void followMainLayout();
+
+    /* What an output can carry: canvases, and each source on its own (ISO).
+     * [{id: "canvas:0" | "source:<id>", label}] */
+    Q_INVOKABLE QVariantList feedChoices() const;
+    QString feedLabel(const QString &feed) const;
+
 signals:
     void scenesChanged();
     void layersChanged();
@@ -95,6 +122,7 @@ signals:
     void transitionChanged();
     void statsChanged();
     void lastErrorChanged();
+    void canvasesChanged();
 
 private:
     explicit EngineController(QObject *parent = nullptr);
@@ -112,6 +140,12 @@ private:
     int indexOf(flux::broadcaster::engine::SceneId id) const;
     const SourceRecord *findSource(flux::broadcaster::engine::SourceId id) const;
     flux::broadcaster::engine::Layer *selected();
+    /* Layers of the edited scene on the viewed canvas; null where the
+     * canvas follows the main layout (nothing to edit there). */
+    std::vector<flux::broadcaster::engine::Layer> *editLayers();
+    const std::vector<flux::broadcaster::engine::Layer> &shownLayers() const;
+    flux::broadcaster::engine::Canvas viewSize() const;
+    bool sourceUsed(flux::broadcaster::engine::SourceId source) const;
 
     flux::broadcaster::engine::SourceId createSource(flux::broadcaster::engine::SourceKind kind,
                                                      const flux::broadcaster::engine::SourceSettings &settings,
@@ -137,6 +171,9 @@ private:
     flux::broadcaster::engine::SceneId m_nextSceneId = 1;
     flux::broadcaster::engine::LayerId m_nextLayerId = 1;
     flux::broadcaster::engine::Canvas m_canvas;
+    std::vector<flux::broadcaster::engine::CanvasInfo> m_canvases;
+    flux::broadcaster::engine::CanvasId m_viewCanvas = flux::broadcaster::engine::kMainCanvas;
+    flux::broadcaster::engine::CanvasId m_nextCanvasId = 1;
     bool m_studioMode = true;
     int m_transitionMs = 300;
     bool m_transitionActive = false;
