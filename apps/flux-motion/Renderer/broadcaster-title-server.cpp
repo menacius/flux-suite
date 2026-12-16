@@ -16,10 +16,12 @@
 #include "title-preview-renderer.h"
 #include "title-source.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QImage>
 #include <QDir>
 #include <QThread>
 #include <QTimer>
@@ -602,29 +604,77 @@ private:
         TitleDataStore::instance().touch_runtime_change();
     }
 
-    /* The cue rows of a title, as the Flux Motion dock lists them: one line
-     * per row, its exposed values joined. Worked on a copy: normalizing the
+    /* Header of an exposed column, as the Flux Motion dock labels it. */
+    static std::string column_header(const std::vector<std::shared_ptr<Layer>> &exposed, std::size_t col)
+    {
+        const auto &layer = exposed[col];
+        std::string name = layer ? layer->name : std::string();
+        if (name.empty() && layer)
+            name = layer->type == LayerType::Image
+                ? QFileInfo(QString::fromStdString(layer->image_path)).fileName().toStdString()
+                : layer->text_content.substr(0, layer->text_content.find('\n'));
+        if (name.empty())
+            name = layer && layer->type == LayerType::Image ? "Image" : "Text";
+        const fxm::live_text::CueSlot slot = fxm::live_text::cue_slot_at(exposed, col);
+        if (slot.valid())
+            name = "[" + std::to_string(slot.value + 1) + "] " + fxm::live_text::chart_slot_part_name(slot.part);
+        return name;
+    }
+
+    /* The cue rows of a title, as the Flux Motion dock lists them: a
+     * "columns" line with the exposed layers' headers, then one "row" line
+     * per row with its values joined (field 3) and each cell after it.
+     * Image cells carry the file name. Worked on a copy: normalizing the
      * row order must not touch the store's title. */
     void send_rows(const std::shared_ptr<Title> &title)
     {
         const auto exposed = fxm::live_text::exposed_text_layers(title);
         if (exposed.empty())
             return;
+        std::string columns = "columns\t" + clean(title->id);
+        for (std::size_t col = 0; col < exposed.size(); ++col)
+            columns += "\t" + clean(column_header(exposed, col));
+        send_line(columns);
         auto copy = std::make_shared<Title>(*title);
         fxm::live_text::normalize_live_text_rows(copy, exposed);
         constexpr std::size_t kMaxRows = 1000;
         const std::size_t count = std::min(copy->live_text_rows.size(), kMaxRows);
         for (std::size_t row = 0; row < count; ++row) {
             std::string label;
-            for (const std::string &cell : copy->live_text_rows[row]) {
+            std::string cells;
+            const auto &values = copy->live_text_rows[row];
+            for (std::size_t col = 0; col < values.size(); ++col) {
+                std::string cell = values[col];
+                if (col < exposed.size() && exposed[col] && exposed[col]->type == LayerType::Image && !cell.empty())
+                    cell = QFileInfo(QString::fromStdString(cell)).fileName().toStdString();
+                cells += "\t" + clean(cell);
                 if (cell.empty())
                     continue;
                 if (!label.empty())
                     label += "  \xC2\xB7  ";
                 label += cell;
             }
-            send_line("row\t" + clean(title->id) + "\t" + std::to_string(row) + "\t" + clean(label));
+            send_line("row\t" + clean(title->id) + "\t" + std::to_string(row) + "\t" + clean(label) + cells);
         }
+    }
+
+    /* The title's stored screenshot, as the dock's thumbnail: a small PNG
+     * in base64 on a "thumb" line. Nothing when the title has none. */
+    void send_thumbnail(const std::shared_ptr<Title> &title)
+    {
+        if (title->preview_screenshot_png_base64.empty())
+            return;
+        QImage image;
+        if (!image.loadFromData(QByteArray::fromBase64(QByteArray::fromStdString(title->preview_screenshot_png_base64)),
+                                "PNG"))
+            return;
+        image = image.scaled(QSize(192, 108), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        if (!image.save(&buffer, "PNG"))
+            return;
+        send_line("thumb\t" + clean(title->id) + "\t" + png.toBase64().toStdString());
     }
 
     void list()
@@ -637,6 +687,7 @@ private:
             send_line("title\t" + clean(title->id) + "\t" + clean(title->name) + "\t" +
                       std::to_string(title->width) + "\t" + std::to_string(title->height) + "\t" + duration);
             send_rows(title);
+            send_thumbnail(title);
         }
         send_line("titles-end");
     }

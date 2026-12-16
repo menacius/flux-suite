@@ -41,6 +41,9 @@ struct EngineStats {
     std::uint64_t frames = 0;
     std::uint64_t lateFrames = 0; /* ticks the render thread missed */
     std::size_t pooledTextures = 0;
+    /* Since start, for FLUX_BROADCASTER_ENGINE_STATS. */
+    double gpuFrameMsTotal = 0;
+    double gpuFrameMsMax = 0;
 };
 
 enum class EngineOutput { Program, Preview };
@@ -122,8 +125,9 @@ public:
 private:
     void run();
     void renderFrame(const RenderState &state, double time);
-    void addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle nv12, std::uint32_t width,
-                           std::uint32_t height);
+    void addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle target, media::VideoColor color,
+                           std::uint32_t width, std::uint32_t height);
+    void addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor);
     void ensureOutputs(const Canvas &canvas);
     D3D11Bridge &bridge();
 

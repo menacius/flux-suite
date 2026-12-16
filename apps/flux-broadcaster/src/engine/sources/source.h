@@ -29,6 +29,7 @@ enum class PixelLayout {
     RgbaPremultiplied,
     Rgbx, /* alpha ignored */
     Nv12, /* two planes of one texture, BT.709 limited */
+    ScRgb, /* linear FP16, Rec.709 primaries (HDR capture); alpha ignored */
 };
 
 struct SourcePicture {
@@ -37,6 +38,10 @@ struct SourcePicture {
     DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM; /* SRV format, single-plane */
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+    /* ScRgb: multiplier to canvas units (1.0 = SDR white), and the brightest
+     * the source shows, in canvas units (tone mapping into SDR). */
+    float scale = 1.0f;
+    float peak = 1.0f;
 };
 
 struct SourceFrameContext {

@@ -154,11 +154,16 @@ bool Muxer::open()
         if (info->type == MediaType::Video) {
             par->width = int(info->width);
             par->height = int(info->height);
-            par->format = 23; /* AV_PIX_FMT_NV12 */
+            par->format = is_10bit(info->color) ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
             par->color_range = AVCOL_RANGE_MPEG;
-            par->color_primaries = AVCOL_PRI_BT709;
-            par->color_trc = AVCOL_TRC_BT709;
-            par->color_space = AVCOL_SPC_BT709;
+            const bool hdr = is_hdr(info->color);
+            par->color_primaries = hdr ? AVCOL_PRI_BT2020 : AVCOL_PRI_BT709;
+            par->color_trc = info->color == VideoColor::Pq    ? AVCOL_TRC_SMPTE2084
+                             : info->color == VideoColor::Hlg ? AVCOL_TRC_ARIB_STD_B67
+                                                              : AVCOL_TRC_BT709;
+            par->color_space = hdr ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709;
+            if (is_10bit(info->color))
+                par->bits_per_raw_sample = 10;
             par->chroma_location = AVCHROMA_LOC_LEFT;
             stream->avg_frame_rate = AVRational{int(info->fpsNum), int(info->fpsDen)};
             stream->r_frame_rate = stream->avg_frame_rate;

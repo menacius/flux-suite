@@ -31,18 +31,21 @@ public:
     /* Declares the passes for a canvas's program (with a running transition)
      * and preview into frame.graph, rendered straight at width x height: a
      * smaller output draws the sources at its own size instead of scaling
-     * the canvas afterwards. A size of another aspect is letterboxed. */
+     * the canvas afterwards. A size of another aspect is letterboxed.
+     * toneMapHdr: the canvas is for SDR (monitors, SDR outputs), so HDR
+     * sources are tone mapped into SDR range; SDR sources are unchanged. */
     void buildCanvas(SourceFrameContext &frame, const RenderState &state, CanvasId canvas, const Targets &targets,
-                     std::uint32_t width, std::uint32_t height, const SourceLookup &sources);
+                     std::uint32_t width, std::uint32_t height, const SourceLookup &sources, bool toneMapHdr);
 
     /* One source fitted into the target (an ISO recording). */
     void buildSource(SourceFrameContext &frame, SourceId source, RGHandle target, std::uint32_t width,
-                     std::uint32_t height, const SourceLookup &sources);
+                     std::uint32_t height, const SourceLookup &sources, bool toneMapHdr);
 
 private:
     struct Draw;
     void renderScene(SourceFrameContext &frame, const RenderState &state, const Scene *scene, CanvasId canvas,
-                     RGHandle target, std::uint32_t width, std::uint32_t height, const SourceLookup &sources);
+                     RGHandle target, std::uint32_t width, std::uint32_t height, const SourceLookup &sources,
+                     bool toneMapHdr);
     void drawPass(SourceFrameContext &frame, const std::string &name, std::vector<Draw> draws, RGHandle target);
     const SourcePicture *picture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources);
 

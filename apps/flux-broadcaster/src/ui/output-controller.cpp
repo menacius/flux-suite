@@ -296,6 +296,7 @@ void OutputController::load()
             output.width = o.value(QStringLiteral("width")).toInt(0);
             output.height = o.value(QStringLiteral("height")).toInt(0);
             output.codec = o.value(QStringLiteral("codec")).toString(output.codec);
+            output.color = o.value(QStringLiteral("color")).toString(output.color);
             output.rateControl = o.value(QStringLiteral("rateControl")).toString(output.rateControl);
             output.bitrate = o.value(QStringLiteral("bitrate")).toInt(output.bitrate);
             output.cq = o.value(QStringLiteral("cq")).toInt(output.cq);
@@ -342,6 +343,7 @@ void OutputController::save()
             {QStringLiteral("width"), o.width},
             {QStringLiteral("height"), o.height},
             {QStringLiteral("codec"), o.codec},
+            {QStringLiteral("color"), o.color},
             {QStringLiteral("rateControl"), o.rateControl},
             {QStringLiteral("bitrate"), o.bitrate},
             {QStringLiteral("cq"), o.cq},
@@ -379,6 +381,9 @@ void OutputController::scheduleSave()
 
 void OutputController::setError(const QString &error)
 {
+    /* Also on stderr, so unattended test runs show why an output failed. */
+    if (!error.isEmpty())
+        std::fprintf(stderr, "[outputs] %s\n", error.toUtf8().constData());
     m_lastError = error;
     emit lastErrorChanged();
 }
@@ -431,6 +436,7 @@ QVariantList OutputController::outputs() const
             {QStringLiteral("width"), o.width},
             {QStringLiteral("height"), o.height},
             {QStringLiteral("codec"), o.codec},
+            {QStringLiteral("color"), o.color},
             {QStringLiteral("rateControl"), o.rateControl},
             {QStringLiteral("bitrate"), o.bitrate},
             {QStringLiteral("cq"), o.cq},
@@ -583,6 +589,7 @@ QString OutputController::addOutput(const QString &kind)
         output.width = first.width;
         output.height = first.height;
         output.codec = first.codec;
+        output.color = first.color;
         output.rateControl = first.rateControl;
         output.bitrate = first.bitrate;
         output.cq = first.cq;
@@ -620,6 +627,7 @@ bool OutputController::startOutput(Output &o)
     v.width = std::uint32_t(std::max(0, o.width));
     v.height = std::uint32_t(std::max(0, o.height));
     v.codec = o.codec.toStdString();
+    v.color = media::video_color_from_id(o.color.toStdString());
     v.rateControl = o.rateControl.toStdString();
     v.bitrateKbps = std::uint32_t(std::clamp(o.bitrate, 500, 200000));
     v.cq = std::uint32_t(std::clamp(o.cq, 1, 51));
@@ -800,8 +808,16 @@ void OutputController::setOutputSetting(const QString &id, const QString &key, c
         const QStringList parts = value.toString().split(QLatin1Char('x'));
         o->width = parts.size() == 2 ? parts[0].toInt() : 0;
         o->height = parts.size() == 2 ? parts[1].toInt() : 0;
-    } else if (key == QLatin1String("codec"))
+    } else if (key == QLatin1String("codec")) {
         o->codec = value.toString();
+        /* 10-bit and HDR need HEVC or AV1. */
+        if (o->codec == QLatin1String("h264"))
+            o->color = QStringLiteral("sdr");
+    } else if (key == QLatin1String("color")) {
+        o->color = value.toString();
+        if (o->color != QLatin1String("sdr") && o->codec == QLatin1String("h264"))
+            o->codec = QStringLiteral("hevc");
+    }
     else if (key == QLatin1String("rateControl"))
         o->rateControl = value.toString();
     else if (key == QLatin1String("bitrate"))

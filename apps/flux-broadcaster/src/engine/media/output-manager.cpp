@@ -78,13 +78,15 @@ void OutputManager::updateSinks()
 std::string OutputManager::encoderLabel(const VideoEncoderSettings &v)
 {
     const std::string codec = v.codec == "hevc" ? "HEVC" : v.codec == "av1" ? "AV1" : "H.264";
+    const char *color = v.color == VideoColor::Pq ? " · HDR PQ" : v.color == VideoColor::Hlg ? " · HDR HLG"
+                        : v.color == VideoColor::Sdr10 ? " · 10-bit" : "";
     char text[160];
     if (v.rateControl == "cqp")
-        std::snprintf(text, sizeof(text), "NVENC %s · %u×%u · CQ %u · P%d", codec.c_str(), v.width, v.height, v.cq,
-                      v.preset);
+        std::snprintf(text, sizeof(text), "NVENC %s%s · %u×%u · CQ %u · P%d", codec.c_str(), color, v.width,
+                      v.height, v.cq, v.preset);
     else
-        std::snprintf(text, sizeof(text), "NVENC %s · %u×%u · %u kbps %s · P%d", codec.c_str(), v.width, v.height,
-                      v.bitrateKbps, v.rateControl == "vbr" ? "VBR" : "CBR", v.preset);
+        std::snprintf(text, sizeof(text), "NVENC %s%s · %u×%u · %u kbps %s · P%d", codec.c_str(), color, v.width,
+                      v.height, v.bitrateKbps, v.rateControl == "vbr" ? "VBR" : "CBR", v.preset);
     return text;
 }
 

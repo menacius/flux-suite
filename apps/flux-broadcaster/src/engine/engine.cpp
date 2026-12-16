@@ -35,7 +35,7 @@ std::string setting(const SourceSettings &settings, const char *key, const std::
 Engine::Engine()
 {
     m_context = std::make_unique<D3D12Context>();
-    m_pipelines = std::make_unique<CompositorPipelines>(m_context->device(), DXGI_FORMAT_R8G8B8A8_UNORM);
+    m_pipelines = std::make_unique<CompositorPipelines>(m_context->device());
     m_pool = std::make_unique<TexturePool>(*m_context);
     throw_if_failed(m_context->device()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&m_interfaceFence)),
                     "CreateFence (interface)");
@@ -82,33 +82,52 @@ void Engine::setVideoSinks(std::vector<std::shared_ptr<media::VideoFrameSink>> s
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
-void Engine::addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle nv12, std::uint32_t width,
-                               std::uint32_t height)
+namespace {
+
+/* A full-target draw: the unit quad over the whole viewport. */
+DrawConstants full_target_constants()
 {
-    /* RGBA -> NV12 (BT.709 limited): luma into plane 0, then CbCr at half
-     * size into plane 1, sampling the feed with a full-target quad. */
+    DrawConstants constants{};
+    constants.row0[0] = 2.0f;
+    constants.row0[2] = -1.0f;
+    constants.row1[1] = -2.0f;
+    constants.row1[2] = 1.0f;
+    constants.uvRect[2] = 1.0f;
+    constants.uvRect[3] = 1.0f;
+    constants.params[0] = 1.0f;
+    return constants;
+}
+
+} // namespace
+
+void Engine::addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle target, media::VideoColor color,
+                               std::uint32_t width, std::uint32_t height)
+{
+    /* Linear canvas -> Y'CbCr 4:2:0 in the output's colour format: luma
+     * into plane 0, then CbCr at half size into plane 1, sampling the feed
+     * with a full-target quad. */
     const CompositorPipelines &pipelines = *m_pipelines;
     D3D12Context &context = *m_context;
-    graph.addPass("NV12", [feed, nv12, width, height, &pipelines, &context](PassContext &pass) {
+    graph.addPass("Encoder input", [feed, target, color, width, height, &pipelines, &context](PassContext &pass) {
         ID3D12GraphicsCommandList *list = pass.list();
-        ID3D12Resource *texture = pass.resource(nv12);
+        ID3D12Resource *texture = pass.resource(target);
+        const bool tenBit = media::is_10bit(color);
         list->SetGraphicsRootSignature(pipelines.rootSignature());
         list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
                                              pass.srvTable({pass.srv(feed), pass.srv(feed)}));
         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        DrawConstants constants{};
-        constants.row0[0] = 2.0f;
-        constants.row0[2] = -1.0f;
-        constants.row1[1] = -2.0f;
-        constants.row1[2] = 1.0f;
-        constants.uvRect[2] = 1.0f;
-        constants.uvRect[3] = 1.0f;
-        constants.params[0] = 1.0f;
+        DrawConstants constants = full_target_constants();
+        constants.color[0] = color == media::VideoColor::Pq ? 1.0f : color == media::VideoColor::Hlg ? 2.0f : 0.0f;
+        constants.color[1] = tenBit ? 1.0f : 0.0f;
+        constants.color[2] = media::kSdrWhiteNits;
         list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(constants) / 4,
                                             &constants, 0);
         for (UINT plane = 0; plane < 2; ++plane) {
             D3D12_RENDER_TARGET_VIEW_DESC rtvDesc{};
-            rtvDesc.Format = plane == 0 ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_R8G8_UNORM;
+            if (tenBit)
+                rtvDesc.Format = plane == 0 ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R16G16_UNORM;
+            else
+                rtvDesc.Format = plane == 0 ? DXGI_FORMAT_R8_UNORM : DXGI_FORMAT_R8G8_UNORM;
             rtvDesc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
             rtvDesc.Texture2D.PlaneSlice = plane;
             const D3D12_CPU_DESCRIPTOR_HANDLE rtv = context.allocateRtv();
@@ -120,11 +139,38 @@ void Engine::addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle nv12,
             list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
             list->RSSetViewports(1, &viewport);
             list->RSSetScissorRects(1, &scissor);
-            list->SetPipelineState(pipelines.get(plane == 0 ? Pipeline::Luma : Pipeline::Chroma));
+            const Pipeline pipeline = plane == 0 ? (tenBit ? Pipeline::Luma10 : Pipeline::Luma)
+                                                 : (tenBit ? Pipeline::Chroma10 : Pipeline::Chroma);
+            list->SetPipelineState(pipelines.get(pipeline));
             list->DrawInstanced(4, 1, 0, 0);
         }
-    }).read(feed).write(nv12);
-    graph.markOutput(nv12);
+    }).read(feed).write(target);
+    graph.markOutput(target);
+}
+
+void Engine::addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor)
+{
+    const CompositorPipelines &pipelines = *m_pipelines;
+    graph.addPass("Monitor", [canvas, monitor, &pipelines](PassContext &pass) {
+        ID3D12GraphicsCommandList *list = pass.list();
+        const RGTextureDesc &desc = pass.desc(monitor);
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = pass.rtv(monitor);
+        const D3D12_VIEWPORT viewport{0.0f, 0.0f, float(desc.width), float(desc.height), 0.0f, 1.0f};
+        const D3D12_RECT scissor{0, 0, LONG(desc.width), LONG(desc.height)};
+        list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        list->RSSetViewports(1, &viewport);
+        list->RSSetScissorRects(1, &scissor);
+        list->SetGraphicsRootSignature(pipelines.rootSignature());
+        list->SetPipelineState(pipelines.get(Pipeline::Monitor));
+        list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                             pass.srvTable({pass.srv(canvas), pass.srv(canvas)}));
+        const DrawConstants constants = full_target_constants();
+        list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(constants) / 4,
+                                            &constants, 0);
+        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        list->DrawInstanced(4, 1, 0, 0);
+    }).read(canvas).write(monitor);
+    graph.markOutput(monitor);
 }
 
 std::pair<std::uint32_t, std::uint32_t> Engine::feedSize(const media::VideoFeed &feed) const
@@ -158,7 +204,8 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
         case SourceKind::Display:
         case SourceKind::Window:
             source = std::make_shared<GraphicsCaptureSource>(bridge(), kind, setting(settings, "target"),
-                                                             setting(settings, "cursor", "1") == "1");
+                                                             setting(settings, "cursor", "1") == "1",
+                                                             setting(settings, "captureFormat", "auto"));
             break;
         case SourceKind::Camera:
             source = std::make_shared<CameraSource>(*m_context, setting(settings, "device"));
@@ -340,9 +387,9 @@ void Engine::ensureOutputs(const Canvas &canvas)
             if (texture)
                 m_retiredOutputs.emplace_back(texture, retireAt);
             D3D12_CLEAR_VALUE clear{};
-            clear.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            clear.Format = kSdrFormat;
             clear.Color[3] = 1.0f;
-            texture = create_texture_2d(m_context->device(), canvas.width, canvas.height, DXGI_FORMAT_R8G8B8A8_UNORM,
+            texture = create_texture_2d(m_context->device(), canvas.width, canvas.height, kSdrFormat,
                                         D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
                                         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, L"Flux Broadcaster output",
                                         D3D12_HEAP_FLAG_NONE, &clear);
@@ -421,6 +468,18 @@ void Engine::stop()
         return;
     if (m_thread.joinable())
         m_thread.join();
+    /* FLUX_BROADCASTER_ENGINE_STATS=1: GPU cost of the run, for tests. */
+    char *print = nullptr;
+    std::size_t length = 0;
+    const bool enabled = _dupenv_s(&print, &length, "FLUX_BROADCASTER_ENGINE_STATS") == 0 && print &&
+                         std::string(print) == "1";
+    std::free(print);
+    if (enabled) {
+        const EngineStats s = stats();
+        std::fprintf(stderr, "[engine] %llu frames, GPU %.3f ms average, %.3f ms max, %llu late, %u/%u passes\n",
+                     static_cast<unsigned long long>(s.frames), s.frames ? s.gpuFrameMsTotal / double(s.frames) : 0.0,
+                     s.gpuFrameMsMax, static_cast<unsigned long long>(s.lateFrames), s.executedPasses, s.passes);
+    }
 }
 
 void Engine::renderFrame(const RenderState &state, double time)
@@ -467,14 +526,20 @@ void Engine::renderFrame(const RenderState &state, double time)
         if (m_slotStates[slot].interfaceValue)
             m_context->queue()->Wait(m_interfaceFence.Get(), m_slotStates[slot].interfaceValue);
     }
-    const RGTextureDesc outputDesc{m_ringWidth, m_ringHeight, DXGI_FORMAT_R8G8B8A8_UNORM};
+    /* The monitors are 8-bit sRGB views of linear canvases composited in
+     * the frame. */
+    const RGTextureDesc monitorDesc{m_ringWidth, m_ringHeight, kSdrFormat};
+    const RGHandle programMonitor = graph.importTexture(m_rings[0].textures[slot].Get(), monitorDesc,
+                                                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Program monitor");
+    const RGHandle previewMonitor = graph.importTexture(m_rings[1].textures[slot].Get(), monitorDesc,
+                                                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Preview monitor");
+    const RGTextureDesc canvasDesc{m_ringWidth, m_ringHeight, kCanvasFormat};
     Compositor::Targets targets;
-    targets.program = graph.importTexture(m_rings[0].textures[slot].Get(), outputDesc,
-                                          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Program");
-    targets.preview = graph.importTexture(m_rings[1].textures[slot].Get(), outputDesc,
-                                          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Preview");
+    targets.program = graph.createTexture(canvasDesc, "Program");
+    if (state.previewEnabled)
+        targets.preview = graph.createTexture(canvasDesc, "Preview");
 
     SourceFrameContext frame{*m_context, list, graph, *m_pipelines, m_context->pendingFrameFenceValue(), time};
     const auto lookup = [&sources](SourceId id) -> Source * {
@@ -482,24 +547,26 @@ void Engine::renderFrame(const RenderState &state, double time)
         return found == sources.end() ? nullptr : found->second.get();
     };
     m_compositor.beginFrame();
-    if (!state.previewEnabled)
-        targets.preview = {};
-    m_compositor.buildCanvas(frame, state, view, targets, m_ringWidth, m_ringHeight, lookup);
-    graph.markOutput(targets.program);
+    /* The monitors are SDR: HDR sources are tone mapped in this canvas. */
+    m_compositor.buildCanvas(frame, state, view, targets, m_ringWidth, m_ringHeight, lookup, true);
+    addMonitorPass(graph, targets.program, programMonitor);
     if (targets.preview.valid())
-        graph.markOutput(targets.preview);
+        addMonitorPass(graph, targets.preview, previewMonitor);
 
     /* Encoders: each feed (canvas or source, at a size) is rendered once and
-     * converted to NV12 for every sink that takes it. The viewed canvas at
+     * converted to the colour format of every sink that takes it. The viewed canvas at
      * monitor size reuses the program monitor's frame. */
     std::vector<std::shared_ptr<media::VideoFrameSink>> sinks;
     {
         std::lock_guard lock(m_sinkMutex);
         sinks = m_sinks;
     }
+    /* SDR outputs get HDR sources tone mapped, HDR outputs as they are:
+     * the same feed is composited once for each kind it is needed in. */
     struct FeedKey {
         media::VideoFeed feed;
         std::uint32_t width, height;
+        bool sdr;
         auto operator<=>(const FeedKey &) const = default;
     };
     std::map<FeedKey, RGHandle> feeds;
@@ -509,27 +576,30 @@ void Engine::renderFrame(const RenderState &state, double time)
         if (!texture)
             continue;
         const D3D12_RESOURCE_DESC desc = texture->GetDesc();
-        const FeedKey key{sink->feed(), std::uint32_t(desc.Width), std::uint32_t(desc.Height)};
+        const media::VideoColor color = sink->color();
+        const FeedKey key{sink->feed(), std::uint32_t(desc.Width), std::uint32_t(desc.Height),
+                          !media::is_hdr(color)};
         auto found = feeds.find(key);
         if (found == feeds.end()) {
             RGHandle handle;
-            if (key.feed.kind == media::VideoFeed::Kind::Canvas && CanvasId(key.feed.id) == view &&
+            if (key.sdr && key.feed.kind == media::VideoFeed::Kind::Canvas && CanvasId(key.feed.id) == view &&
                 key.width == m_ringWidth && key.height == m_ringHeight) {
                 handle = targets.program;
             } else {
-                handle = graph.createTexture({key.width, key.height, DXGI_FORMAT_R8G8B8A8_UNORM}, "Feed");
+                handle = graph.createTexture({key.width, key.height, kCanvasFormat}, "Feed");
                 if (key.feed.kind == media::VideoFeed::Kind::Canvas)
                     m_compositor.buildCanvas(frame, state, CanvasId(key.feed.id), {handle, {}}, key.width,
-                                             key.height, lookup);
+                                             key.height, lookup, key.sdr);
                 else
-                    m_compositor.buildSource(frame, SourceId(key.feed.id), handle, key.width, key.height, lookup);
+                    m_compositor.buildSource(frame, SourceId(key.feed.id), handle, key.width, key.height, lookup,
+                                             key.sdr);
             }
             found = feeds.emplace(key, handle).first;
         }
-        const RGHandle nv12 = graph.importTexture(texture, {key.width, key.height, DXGI_FORMAT_NV12},
-                                                  D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON,
-                                                  "Encoder input");
-        addConversionPass(graph, found->second, nv12, key.width, key.height);
+        const RGHandle input = graph.importTexture(
+            texture, {key.width, key.height, media::is_10bit(color) ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12},
+            D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON, "Encoder input");
+        addConversionPass(graph, found->second, input, color, key.width, key.height);
         drawnSinks.push_back(sink.get());
     }
     graph.execute(list);
@@ -555,6 +625,8 @@ void Engine::renderFrame(const RenderState &state, double time)
     std::lock_guard lock(m_statsMutex);
     m_stats.cpuFrameMs = m_stats.cpuFrameMs * 0.9 + cpuMs * 0.1;
     m_stats.gpuFrameMs = m_context->lastGpuFrameMs();
+    m_stats.gpuFrameMsTotal += m_stats.gpuFrameMs;
+    m_stats.gpuFrameMsMax = std::max(m_stats.gpuFrameMsMax, m_stats.gpuFrameMs);
     m_stats.passes = graph.passCount();
     m_stats.executedPasses = graph.executedPassCount();
     m_stats.pooledTextures = m_pool->size();

@@ -286,8 +286,18 @@ void MotionLink::handleLine(const std::string &line)
                               std::atof(fields[5].c_str())});
     } else if (type == "row" && fields.size() >= 4) {
         std::lock_guard lock(m_mutex);
-        if (!m_incoming.empty() && m_incoming.back().id == fields[1])
+        if (!m_incoming.empty() && m_incoming.back().id == fields[1]) {
             m_incoming.back().rows.push_back(fields[3]);
+            m_incoming.back().cells.emplace_back(fields.begin() + 4, fields.end());
+        }
+    } else if (type == "columns" && fields.size() >= 2) {
+        std::lock_guard lock(m_mutex);
+        if (!m_incoming.empty() && m_incoming.back().id == fields[1])
+            m_incoming.back().columns.assign(fields.begin() + 2, fields.end());
+    } else if (type == "thumb" && fields.size() >= 3) {
+        std::lock_guard lock(m_mutex);
+        if (!m_incoming.empty() && m_incoming.back().id == fields[1])
+            m_incoming.back().thumbnail = fields[2];
     } else if (type == "titles-end") {
         {
             std::lock_guard lock(m_mutex);

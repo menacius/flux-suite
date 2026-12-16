@@ -265,6 +265,24 @@ Popup {
             }
             RowLayout {
                 Layout.fillWidth: true
+                Label { text: qsTr("Colour") }
+                Choice {
+                    settingKey: "color"
+                    values: ["sdr", "sdr10", "pq", "hlg"]
+                    model: [qsTr("SDR (Rec.709, 8-bit)"), qsTr("SDR 10-bit"), qsTr("HDR10 (PQ)"), qsTr("HDR HLG")]
+                }
+            }
+            Text {
+                visible: settingsPopup.s.color !== undefined && settingsPopup.s.color !== "sdr"
+                text: qsTr("10-bit and HDR use HEVC or AV1.")
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.smallFontSize
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
                 Label { text: qsTr("Rate control") }
                 Choice {
                     settingKey: "rateControl"

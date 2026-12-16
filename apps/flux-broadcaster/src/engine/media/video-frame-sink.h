@@ -2,7 +2,10 @@
 
 /* What the render thread hands encoded outputs: each frame of a feed (a
  * canvas, or one source on its own), rendered at the sink's size and
- * converted to NV12 on the GPU into a texture the sink owns. */
+ * converted on the GPU to the sink's colour format (NV12 or P010) into a
+ * texture the sink owns. */
+
+#include "video-color.h"
 
 #include <d3d12.h>
 
@@ -25,7 +28,11 @@ public:
 
     virtual VideoFeed feed() const = 0;
 
-    /* Render thread, once per tick. Returns the NV12 texture (any even size,
+    /* The colour format of the texture: NV12 for VideoColor::Sdr, P010
+     * otherwise. */
+    virtual VideoColor color() const = 0;
+
+    /* Render thread, once per tick. Returns the NV12/P010 texture (any even size,
      * D3D12_RESOURCE_STATE_COMMON, render-target capable) to render this
      * frame into, or nullptr to skip the frame. time is the nominal media
      * clock time of the tick. */

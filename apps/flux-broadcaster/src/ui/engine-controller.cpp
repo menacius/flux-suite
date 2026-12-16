@@ -908,15 +908,16 @@ void EngineController::updateTitleCues()
         const auto *title = dynamic_cast<const TitleSource *>(source.get());
         const MotionCueStatus cue = title ? title->cueStatus() : MotionCueStatus{};
         const auto titleId = record.settings.find("title");
-        QStringList rows;
+        QVariantMap info;
         if (titleId != record.settings.end())
             for (const QVariant &entry : std::as_const(m_motionTitles)) {
-                const QVariantMap info = entry.toMap();
-                if (info.value(QStringLiteral("id")).toString() == QString::fromStdString(titleId->second)) {
-                    rows = info.value(QStringLiteral("rows")).toStringList();
+                const QVariantMap candidate = entry.toMap();
+                if (candidate.value(QStringLiteral("id")).toString() == QString::fromStdString(titleId->second)) {
+                    info = candidate;
                     break;
                 }
             }
+        const QStringList rows = info.value(QStringLiteral("rows")).toStringList();
         cues.append(QVariantMap{
             {QStringLiteral("source"), int(record.id)},
             {QStringLiteral("name"), record.name},
@@ -927,6 +928,9 @@ void EngineController::updateTitleCues()
             {QStringLiteral("remaining"), cue.remaining},
             {QStringLiteral("inProgram"), inProgram.count(record.id) > 0},
             {QStringLiteral("rows"), rows},
+            {QStringLiteral("columns"), info.value(QStringLiteral("columns"))},
+            {QStringLiteral("cells"), info.value(QStringLiteral("cells"))},
+            {QStringLiteral("thumbnail"), info.value(QStringLiteral("thumbnail"))},
             {QStringLiteral("row"), m_cuedRows.value(int(record.id), -1)},
         });
     }
@@ -958,7 +962,32 @@ void EngineController::refreshMotionTitles()
                                          for (const std::string &row : title.rows)
                                              rows << QString::fromStdString(row);
                                          return rows;
-                                     }()}});
+                                     }()},
+                                    {QStringLiteral("columns"), [&title] {
+                                         QStringList columns;
+                                         for (const std::string &column : title.columns)
+                                             columns << QString::fromStdString(column);
+                                         return columns;
+                                     }()},
+                                    /* Each row's cells, padded to the columns: the
+                                     * protocol drops trailing empty values. */
+                                    {QStringLiteral("cells"), [&title] {
+                                         QVariantList cells;
+                                         for (const auto &row : title.cells) {
+                                             QStringList values;
+                                             for (const std::string &value : row)
+                                                 values << QString::fromStdString(value);
+                                             while (values.size() < qsizetype(title.columns.size()))
+                                                 values << QString();
+                                             cells.append(values);
+                                         }
+                                         return cells;
+                                     }()},
+                                    {QStringLiteral("thumbnail"),
+                                     title.thumbnail.empty()
+                                         ? QString()
+                                         : QStringLiteral("data:image/png;base64,") +
+                                               QString::fromStdString(title.thumbnail)}});
         const QString state = titles.empty() && !error.empty() ? QString::fromStdString(error) : QString();
         QMetaObject::invokeMethod(qApp, [self, list, state] {
             if (!self)

@@ -3,7 +3,7 @@
 /* NVENC on the engine's Direct3D 12 device.
  *
  * Frames never leave the GPU: the render thread converts the program into
- * one of the encoder's NV12 textures, and NVENC waits on the engine's frame
+ * one of the encoder's NV12 or P010 textures, and NVENC waits on the engine's frame
  * fence on the GPU before reading it. The bitstream comes back in a
  * readback buffer guarded by the encoder's own fence. The encode thread
  * only submits pictures and copies out bitstreams. */
@@ -34,6 +34,8 @@ struct VideoEncoderSettings {
     double keyframeSeconds = 2.0;
     std::uint32_t width = 1920, height = 1080;
     std::uint32_t fpsNum = 60, fpsDen = 1;
+    /* Colour format; 10-bit and HDR need HEVC or AV1. */
+    VideoColor color = VideoColor::Sdr;
     VideoFeed feed; /* what the engine renders for it */
 
     bool operator==(const VideoEncoderSettings &) const = default;
@@ -66,6 +68,7 @@ public:
     static bool available(std::string *reason = nullptr);
 
     VideoFeed feed() const override { return m_settings.feed; }
+    VideoColor color() const override { return m_settings.color; }
     ID3D12Resource *beginFrame(double time) override;
     void endFrame(ID3D12Fence *fence, std::uint64_t value) override;
 
@@ -95,6 +98,7 @@ private:
     struct Api;
     std::unique_ptr<Api> m_api;
     void *m_session = nullptr;
+    int m_bufferFormat = 0; /* NV_ENC_BUFFER_FORMAT of the inputs */
 
     std::array<std::unique_ptr<Slot>, kSlots> m_slots;
     ComPtr<ID3D12Fence> m_outputFence;

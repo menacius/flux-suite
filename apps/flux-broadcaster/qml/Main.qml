@@ -81,14 +81,10 @@ ApplicationWindow {
             anchors.rightMargin: 12
             spacing: 10
 
-            Rectangle {
-                width: 28; height: 28; radius: 7
-                gradient: Gradient {
-                    orientation: Gradient.Horizontal
-                    GradientStop { position: 0; color: Theme.accent }
-                    GradientStop { position: 1; color: "#7838f5" }
-                }
-                FluxIcon { anchors.centerIn: parent; name: "stream"; size: 18; color: Theme.bright }
+            Image {
+                source: "qrc:/flux-broadcaster-icon.svg"
+                sourceSize: Qt.size(28, 28)
+                width: 28; height: 28
             }
             Column {
                 Text { text: "Flux Broadcaster"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.Bold }
@@ -285,15 +281,27 @@ ApplicationWindow {
             }
         }
 
-        /* Centre: monitors above, audio and outputs below */
-        ColumnLayout {
+        /* Centre: monitors above, audio, titles and outputs below; the
+         * boundary drags. */
+        SplitView {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 8
+            orientation: Qt.Vertical
+            handle: Item {
+                implicitHeight: 8
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 48
+                    height: 3
+                    radius: 1.5
+                    color: SplitHandle.pressed ? Theme.accent : Theme.borderStrong
+                    visible: SplitHandle.hovered || SplitHandle.pressed
+                }
+            }
 
             Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                SplitView.fillHeight: true
+                SplitView.minimumHeight: 240
                 color: Theme.window
                 radius: Theme.radius
                 border.color: Theme.border
@@ -415,10 +423,8 @@ ApplicationWindow {
             }
 
             RowLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: false
-                Layout.preferredHeight: 262
-                Layout.maximumHeight: 262
+                SplitView.preferredHeight: 262
+                SplitView.minimumHeight: 170
                 spacing: 8
 
                 Panel {
@@ -467,126 +473,11 @@ ApplicationWindow {
                     }
                 }
                 /* Flux Motion titles: take a cue to program, play it out. */
-                Panel {
-                    title: qsTr("Titles")
+                TitlesDock {
                     visible: EngineController.titleCues.length > 0
-                    Layout.preferredWidth: 270
+                    Layout.preferredWidth: 640
+                    Layout.minimumWidth: 420
                     Layout.fillHeight: true
-                    ListView {
-                        anchors.fill: parent
-                        anchors.margins: 6
-                        model: EngineController.titleCues
-                        spacing: 4
-                        clip: true
-                        delegate: Rectangle {
-                            id: cueRow
-                            required property var modelData
-                            readonly property var rows: modelData.rows || []
-                            width: ListView.view.width
-                            height: 50 + (rows.length > 0 ? Math.min(rows.length, 6) * 28 + 6 : 0)
-                            radius: 4
-                            color: modelData.active ? Qt.rgba(0.85, 0.2, 0.25, 0.18) : Theme.raised
-                            border.color: modelData.active ? Theme.live : Theme.border
-                            RowLayout {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                height: 50
-                                anchors.leftMargin: 10
-                                anchors.rightMargin: 6
-                                spacing: 6
-                                Rectangle {
-                                    width: 8; height: 8; radius: 4
-                                    color: cueRow.modelData.active ? Theme.live : cueRow.modelData.pending ? Theme.accent : Theme.border
-                                }
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-                                    Text {
-                                        text: cueRow.modelData.name
-                                        color: Theme.bright
-                                        elide: Text.ElideRight
-                                        Layout.fillWidth: true
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: Theme.fontSize
-                                    }
-                                    Text {
-                                        text: cueRow.modelData.inProgram ? cueRow.modelData.status
-                                                                         : qsTr("Not in the program scene")
-                                        color: Theme.muted
-                                        elide: Text.ElideRight
-                                        Layout.fillWidth: true
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: Theme.smallFontSize
-                                    }
-                                }
-                                FluxButton {
-                                    iconName: "cue"; compact: true
-                                    tone: cueRow.modelData.active ? Theme.button : Theme.accent
-                                    ToolTip.visible: hovered; ToolTip.text: qsTr("Cue to program")
-                                    onClicked: EngineController.cueTitle(cueRow.modelData.source)
-                                }
-                                FluxButton {
-                                    iconName: "uncue"; compact: true; tone: "transparent"
-                                    enabled: cueRow.modelData.active
-                                    ToolTip.visible: hovered; ToolTip.text: qsTr("Uncue")
-                                    onClicked: EngineController.uncueTitle(cueRow.modelData.source)
-                                }
-                            }
-                            /* The title's cue rows: take any one to program. */
-                            ListView {
-                                visible: cueRow.rows.length > 0
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                anchors.margins: 4
-                                anchors.leftMargin: 6
-                                height: Math.min(cueRow.rows.length, 6) * 28
-                                clip: true
-                                model: cueRow.rows
-                                ScrollBar.vertical: ScrollBar { policy: cueRow.rows.length > 6 ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
-                                delegate: Rectangle {
-                                    id: rowItem
-                                    required property string modelData
-                                    required property int index
-                                    readonly property bool onAir: cueRow.modelData.active && cueRow.modelData.row === index
-                                    width: ListView.view.width - (cueRow.rows.length > 6 ? 10 : 0)
-                                    height: 26
-                                    radius: 3
-                                    color: onAir ? Qt.rgba(0.85, 0.2, 0.25, 0.28) : rowHover.hovered ? Theme.hover : "transparent"
-                                    HoverHandler { id: rowHover }
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 6
-                                        anchors.rightMargin: 2
-                                        spacing: 6
-                                        Text {
-                                            text: rowItem.index + 1
-                                            color: rowItem.onAir ? Theme.live : Theme.muted
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.smallFontSize
-                                            horizontalAlignment: Text.AlignRight
-                                            Layout.preferredWidth: 18
-                                        }
-                                        Text {
-                                            text: rowItem.modelData.length ? rowItem.modelData : qsTr("(empty)")
-                                            color: rowItem.onAir ? Theme.bright : Theme.text
-                                            elide: Text.ElideRight
-                                            Layout.fillWidth: true
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.smallFontSize
-                                        }
-                                        FluxButton {
-                                            iconName: "cue"; compact: true
-                                            tone: rowItem.onAir ? Theme.button : "transparent"
-                                            ToolTip.visible: hovered; ToolTip.text: qsTr("Cue this row to program")
-                                            onClicked: EngineController.cueTitleRow(cueRow.modelData.source, rowItem.index)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
                 Panel {
                     id: outputsPanel

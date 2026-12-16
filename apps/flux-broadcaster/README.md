@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done, Development Version 13.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR done; phase 6 in progress. Development Version 15.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -19,9 +19,16 @@ pattern and colour. A 1080p60 program uses about 0.05 ms of GPU time per frame.
 
 Outputs (phase 2):
 - NVENC (H.264, HEVC, AV1) reads the program directly on the GPU: the engine
-  converts it to NV12 (BT.709, limited range) into the encoder's textures,
-  and NVENC waits on the engine's fence. CBR, VBR or constant quality,
-  presets P1 to P7.
+  converts it into the encoder's textures, and NVENC waits on the engine's
+  fence. CBR, VBR or constant quality, presets P1 to P7. AV1 does not work
+  yet: NVENC rejects locking its bitstream with D3D12 input.
+- Colour (phase 5): scenes are composited in linear light (FP16, Rec.709
+  primaries, 1.0 = SDR white). Each output picks SDR Rec.709 8-bit (NV12),
+  SDR 10-bit, HDR10 (PQ) or HLG (Rec.2100, P010, Main10; HEVC or AV1). SDR
+  white is 203 nits in HDR (ITU-R BT.2408). The monitors show 8-bit sRGB.
+  Display and window capture on a display in HDR mode is linear FP16, scaled
+  so the desktop's SDR white is the canvas's SDR white. The source setting
+  `captureFormat` (auto, sdr, fp16) forces a format for tests.
 - One stream (RTMP/RTMPS as FLV, or SRT as MPEG-TS) and one recording (MKV or
   fragmented MP4) at the same time, from the same encode. A stream
   reconnects on its own and drops video up to the next keyframe when the
@@ -34,6 +41,18 @@ Outputs (phase 2):
 - Settings are in `outputs.json` next to the scene collection; the stream key
   is encrypted with Windows DPAPI.
 
+Interface (phase 6, in progress):
+- The Titles dock follows the Flux Motion dock in OBS: the title sources with
+  their thumbnails (the screenshot stored with each title) and a search field,
+  then the selected title's live text cues, one row per cue and one column per
+  exposed value. Each row has its cue button; double-click a row to take it,
+  or step through the rows. Cue states use the OBS dock's colours: red on
+  air, green queued, yellow while the outro plays, with the time left. The
+  dock stacks its two sections when tall and puts them side by side in the
+  bottom row; the boundary between the monitors and the bottom row drags.
+- The app icon is the Flux Suite icon in orange, and orange is the default
+  theme's accent (`kBroadcasterAccent` in `flux-theme-tokens.h`).
+
 Environment variables for development:
 - `FLUX_BROADCASTER_D3D12_DEBUG=1`: D3D12 debug layer.
 - `FLUX_BROADCASTER_ADAPTER`: GPU adapter index.
@@ -43,6 +62,8 @@ Environment variables for development:
   starts outputs automatically and stops them.
 - `FLUX_BROADCASTER_START_MINIMIZED=1`: starts minimised, for long
   unattended runs.
+- `FLUX_BROADCASTER_ENGINE_STATS=1`: prints frames, average and maximum GPU
+  time per frame and late frames at exit.
 - `FLUX_BROADCASTER_AUDIO_STATS=1`: prints each audio input's timing at exit
   (sample rate against the media clock, drift corrections, jumps).
 - `FLUX_BROADCASTER_TEST_REPLAY_SAVE_AT=<seconds>`: saves every replay buffer then.

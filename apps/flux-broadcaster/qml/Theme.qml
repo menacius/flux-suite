@@ -1,8 +1,9 @@
 pragma Singleton
 import QtQuick
 
-/* Flux Suite workspace neutrals (packages/flux-common/Shared/flux-theme-tokens.h)
- * with the Broadcaster's blue accent. */
+/* The default theme: Flux Suite workspace neutrals with the Broadcaster's
+ * orange accent (kBroadcasterAccent in
+ * packages/flux-common/Shared/flux-theme-tokens.h, and the app icon). */
 QtObject {
     readonly property color gutter: "#121214"
     readonly property color input: "#17171a"
@@ -19,11 +20,12 @@ QtObject {
     readonly property color success: "#55b87a"
     readonly property color warning: "#d6a94d"
 
-    readonly property color accent: "#2b7de9"
-    readonly property color accentHover: "#3d8cf0"
-    readonly property color accentPressed: "#1f66c4"
-    readonly property color accentText: "#8cbcff"
-    readonly property color selection: "#1d3f6e"
+    readonly property color accent: "#e2711a"
+    readonly property color accentHover: "#ef7d1c"
+    readonly property color accentPressed: "#c45f12"
+    readonly property color accentText: "#ffb978"
+    readonly property color accentBright: "#ffa94d"
+    readonly property color selection: "#6b3a12"
 
     /* On air and recording. */
     readonly property color live: "#d92d20"

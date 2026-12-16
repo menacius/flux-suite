@@ -4,6 +4,8 @@
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
 
+#include <dxgi1_6.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
@@ -113,7 +115,81 @@ ComPtr<T> dxgi_interface(const winrt::Windows::Foundation::IInspectable &object)
     return result;
 }
 
+/* Desktop SDR white of a monitor in HDR mode, from the display
+ * configuration (in units of 80 nits / 1000), and whether it supports
+ * HDR at all. */
+float sdr_white_nits(HMONITOR monitor, bool *capable = nullptr)
+{
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(monitor, &info))
+        return 80.0f;
+    UINT32 pathCount = 0, modeCount = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS)
+        return 80.0f;
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr) !=
+        ERROR_SUCCESS)
+        return 80.0f;
+    for (UINT32 i = 0; i < pathCount; ++i) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        source.header.size = sizeof(source);
+        source.header.adapterId = paths[i].sourceInfo.adapterId;
+        source.header.id = paths[i].sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS ||
+            std::wstring(source.viewGdiDeviceName) != info.szDevice)
+            continue;
+        if (capable) {
+            DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO advanced{};
+            advanced.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+            advanced.header.size = sizeof(advanced);
+            advanced.header.adapterId = paths[i].targetInfo.adapterId;
+            advanced.header.id = paths[i].targetInfo.id;
+            *capable = DisplayConfigGetDeviceInfo(&advanced.header) == ERROR_SUCCESS &&
+                       advanced.advancedColorSupported;
+        }
+        DISPLAYCONFIG_SDR_WHITE_LEVEL white{};
+        white.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
+        white.header.size = sizeof(white);
+        white.header.adapterId = paths[i].targetInfo.adapterId;
+        white.header.id = paths[i].targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS && white.SDRWhiteLevel > 0)
+            return float(white.SDRWhiteLevel) / 1000.0f * 80.0f;
+    }
+    return 80.0f;
+}
+
 } // namespace
+
+DisplayColor display_color(HMONITOR monitor)
+{
+    DisplayColor color;
+    if (!monitor)
+        return color;
+    ComPtr<IDXGIFactory6> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
+        return color;
+    ComPtr<IDXGIAdapter1> adapter;
+    for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; ++a) {
+        ComPtr<IDXGIOutput> output;
+        for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; ++o) {
+            ComPtr<IDXGIOutput6> output6;
+            DXGI_OUTPUT_DESC1 desc{};
+            if (SUCCEEDED(output.As(&output6)) && SUCCEEDED(output6->GetDesc1(&desc)) && desc.Monitor == monitor) {
+                color.hdr = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+                const float white = sdr_white_nits(monitor, &color.hdrCapable);
+                if (desc.MaxLuminance > 80.0f)
+                    color.maxNits = desc.MaxLuminance;
+                if (color.hdr)
+                    color.sdrWhiteNits = white;
+                return color;
+            }
+        }
+    }
+    return color;
+}
 
 std::vector<CaptureTarget> list_capture_displays()
 {
@@ -147,8 +223,8 @@ std::vector<CaptureTarget> list_capture_windows()
 }
 
 GraphicsCaptureSource::GraphicsCaptureSource(D3D11Bridge &bridge, SourceKind kind, const std::string &target,
-                                             bool cursor)
-    : m_bridge(bridge), m_kind(kind), m_target(target), m_cursor(cursor)
+                                             bool cursor, const std::string &format)
+    : m_bridge(bridge), m_kind(kind), m_target(target), m_cursor(cursor), m_format(format)
 {
     if (!wgc::GraphicsCaptureSession::IsSupported())
         throw std::runtime_error("Windows Graphics Capture is not supported on this system");
@@ -178,12 +254,24 @@ bool GraphicsCaptureSource::tryStart()
             }
             if (!monitor)
                 return false;
+            m_window = nullptr;
+            const DisplayColor color = captureColor(monitor);
+            m_hdrCapable = color.hdrCapable;
+            m_hdr = color.hdr;
+            m_sdrWhiteNits = color.sdrWhiteNits;
+            m_maxNits = color.maxNits;
             winrt::check_hresult(interop->CreateForMonitor(monitor, winrt::guid_of<wgc::GraphicsCaptureItem>(),
                                                            winrt::put_abi(item)));
         } else {
             HWND window = find_window(widen(m_target));
             if (!window)
                 return false;
+            m_window = window;
+            const DisplayColor color = captureColor(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST));
+            m_hdrCapable = color.hdrCapable;
+            m_hdr = color.hdr;
+            m_sdrWhiteNits = color.sdrWhiteNits;
+            m_maxNits = color.maxNits;
             winrt::check_hresult(interop->CreateForWindow(window, winrt::guid_of<wgc::GraphicsCaptureItem>(),
                                                           winrt::put_abi(item)));
         }
@@ -191,7 +279,9 @@ bool GraphicsCaptureSource::tryStart()
         m_item = item;
         m_poolSize = m_item.Size();
         m_pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(
-            m_bridge.winrtDevice(), wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, m_poolSize);
+            m_bridge.winrtDevice(),
+            m_hdr ? wdx::DirectXPixelFormat::R16G16B16A16Float : wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2,
+            m_poolSize);
         m_frameToken = m_pool.FrameArrived([this](const wgc::Direct3D11CaptureFramePool &pool, const auto &) {
             onFrameArrived(pool);
         });
@@ -213,6 +303,11 @@ bool GraphicsCaptureSource::tryStart()
         }
         m_session.StartCapture();
         m_capturing = true;
+        std::fprintf(stderr, "[capture] %s: %s\n", m_target.empty() ? "primary display" : m_target.c_str(),
+                     m_hdr ? ("HDR, SDR white " + std::to_string(int(m_sdrWhiteNits.load() + 0.5f)) + " nits, peak " +
+                              std::to_string(int(m_maxNits.load() + 0.5f)) + " nits")
+                                 .c_str()
+                           : (m_hdrCapable ? "SDR (HDR available)" : "SDR"));
         return true;
     } catch (...) {
         stopCapture();
@@ -241,16 +336,36 @@ void GraphicsCaptureSource::stopCapture()
     m_item = nullptr;
 }
 
-void GraphicsCaptureSource::ensureSlot(Slot &slot, std::uint32_t width, std::uint32_t height)
+DisplayColor GraphicsCaptureSource::captureColor(HMONITOR monitor) const
 {
-    if (slot.texture.d3d12 && slot.width == width && slot.height == height)
+    if (m_format == "sdr")
+        return {};
+    DisplayColor color = display_color(monitor);
+    if (m_format == "fp16")
+        color.hdr = true; /* on an SDR display sdrWhiteNits stays 80: scale 1 */
+    return color;
+}
+
+HMONITOR GraphicsCaptureSource::currentMonitor() const
+{
+    if (m_kind == SourceKind::Window)
+        return m_window ? MonitorFromWindow(m_window, MONITOR_DEFAULTTONEAREST) : nullptr;
+    for (const MonitorEntry &entry : enumerate_monitors())
+        if (narrow(entry.device) == m_target || (m_target.empty() && entry.primary))
+            return entry.monitor;
+    return nullptr;
+}
+
+void GraphicsCaptureSource::ensureSlot(Slot &slot, std::uint32_t width, std::uint32_t height, DXGI_FORMAT format)
+{
+    if (slot.texture.d3d12 && slot.width == width && slot.height == height && slot.format == format)
         return;
     if (slot.texture.d3d12)
         m_retired.emplace_back(slot.texture, slot.readUntil);
-    slot.texture = m_bridge.createSharedTexture(width, height, DXGI_FORMAT_B8G8R8A8_UNORM,
-                                                L"Flux Broadcaster capture slot");
+    slot.texture = m_bridge.createSharedTexture(width, height, format, L"Flux Broadcaster capture slot");
     slot.width = width;
     slot.height = height;
+    slot.format = format;
     slot.writtenValue = 0;
     slot.readUntil = 0;
     slot.state = D3D12_RESOURCE_STATE_COMMON;
@@ -279,7 +394,11 @@ void GraphicsCaptureSource::onFrameArrived(const wgc::Direct3D11CaptureFramePool
         if (target == m_reading)
             target = (target + 1) % kSlots;
         Slot &slot = m_slots[target];
-        ensureSlot(slot, width, height);
+        /* The frame's own format: a frame from before an HDR switch may
+         * still arrive. */
+        if (surfaceDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && surfaceDesc.Format != DXGI_FORMAT_R16G16B16A16_FLOAT)
+            return;
+        ensureSlot(slot, width, height, surfaceDesc.Format);
 
         ID3D11DeviceContext4 *context = m_bridge.context();
         /* GPU-side wait until the engine's last read of this slot is done. */
@@ -313,7 +432,10 @@ void GraphicsCaptureSource::onFrameArrived(const wgc::Direct3D11CaptureFramePool
      * pool so frames are not cropped. */
     if (size.Width != m_poolSize.Width || size.Height != m_poolSize.Height) {
         m_poolSize = size;
-        pool.Recreate(m_bridge.winrtDevice(), wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size);
+        pool.Recreate(m_bridge.winrtDevice(),
+                      m_hdr ? wdx::DirectXPixelFormat::R16G16B16A16Float
+                            : wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                      2, size);
     }
 }
 
@@ -332,6 +454,21 @@ bool GraphicsCaptureSource::addToGraph(SourceFrameContext &frame, SourcePicture 
             std::lock_guard lock(m_mutex);
             m_latest = -1; /* old frames belong to the previous target */
         }
+        m_lastColorCheck = frame.timeSeconds;
+    }
+
+    /* The display may switch HDR on or off, its SDR white may change, and a
+     * window may move to another display: check every two seconds. A
+     * switch restarts the capture in the other format. */
+    if (m_session && frame.timeSeconds - m_lastColorCheck >= 2.0) {
+        m_lastColorCheck = frame.timeSeconds;
+        const DisplayColor color = captureColor(currentMonitor());
+        m_sdrWhiteNits = color.sdrWhiteNits;
+        m_maxNits = color.maxNits;
+        if (color.hdr != m_hdr.load()) {
+            stopCapture();
+            tryStart();
+        }
     }
 
     std::lock_guard lock(m_mutex);
@@ -346,12 +483,16 @@ bool GraphicsCaptureSource::addToGraph(SourceFrameContext &frame, SourcePicture 
     slot.readUntil = frame.frameFenceValue;
 
     /* Shared textures decay to COMMON between uses on different devices. */
-    picture.texture = frame.graph.importTexture(slot.texture.d3d12.Get(),
-                                                {slot.width, slot.height, DXGI_FORMAT_B8G8R8A8_UNORM},
+    picture.texture = frame.graph.importTexture(slot.texture.d3d12.Get(), {slot.width, slot.height, slot.format},
                                                 D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON,
                                                 m_kind == SourceKind::Display ? "Display capture" : "Window capture");
-    picture.layout = PixelLayout::Rgbx;
-    picture.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    const bool hdr = slot.format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+    picture.layout = hdr ? PixelLayout::ScRgb : PixelLayout::Rgbx;
+    picture.format = slot.format;
+    /* scRGB 1.0 is 80 nits; the canvas's 1.0 is the desktop's SDR white. */
+    const float white = std::max(1.0f, m_sdrWhiteNits.load());
+    picture.scale = hdr ? 80.0f / white : 1.0f;
+    picture.peak = hdr ? std::max(1.0f, m_maxNits.load() / white) : 1.0f;
     picture.width = slot.width;
     picture.height = slot.height;
     return true;
@@ -364,7 +505,11 @@ std::string GraphicsCaptureSource::status() const
         return m_kind == SourceKind::Window ? "Waiting for the window" : "Waiting for the display";
     if (m_latest < 0)
         return "Waiting for the first frame";
-    return std::to_string(width()) + "×" + std::to_string(height());
+    std::string text = std::to_string(width()) + "×" + std::to_string(height());
+    if (m_hdr)
+        text += " · HDR (SDR white " + std::to_string(int(m_sdrWhiteNits.load() + 0.5f)) + " nits, peak " +
+                std::to_string(int(m_maxNits.load() + 0.5f)) + ")";
+    return text;
 }
 
 } // namespace flux::broadcaster::engine

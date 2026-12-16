@@ -10,7 +10,8 @@ namespace {
 
 constexpr float kPi = 3.14159265358979f;
 
-DrawConstants layer_constants(const Canvas &canvas, const LayerTransform &t, const SourcePicture &picture)
+DrawConstants layer_constants(const Canvas &canvas, const LayerTransform &t, const SourcePicture &picture,
+                              bool toneMapHdr)
 {
     /* Unit quad (u, v) -> canvas pixels: centre + R * ((u - .5) w, (v - .5) h),
      * then pixels -> NDC with y up. */
@@ -34,6 +35,9 @@ DrawConstants layer_constants(const Canvas &canvas, const LayerTransform &t, con
     k.uvRect[3] = 1.0f - t.cropBottom / sh;
     k.params[0] = std::clamp(t.opacity, 0.0f, 1.0f);
     k.params[3] = W / H;
+    k.color[0] = picture.scale;
+    k.color[1] = toneMapHdr ? 1.0f : 0.0f;
+    k.color[2] = picture.peak;
     return k;
 }
 
@@ -122,7 +126,7 @@ void Compositor::beginFrame()
 
 void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state, const Scene *scene,
                              CanvasId canvasId, RGHandle target, std::uint32_t width, std::uint32_t height,
-                             const SourceLookup &sources)
+                             const SourceLookup &sources, bool toneMapHdr)
 {
     std::vector<Draw> draws;
     if (scene) {
@@ -144,7 +148,7 @@ void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state
             LayerTransform transform = layer->transform;
             if (transform.fit)
                 transform = fit_to_canvas(layout, pic->width, pic->height, transform);
-            draws.push_back({*pic, layer_constants(targetSize, place(transform, total), *pic)});
+            draws.push_back({*pic, layer_constants(targetSize, place(transform, total), *pic, toneMapHdr)});
         }
     }
     drawPass(frame, scene ? "Scene " + scene->name : "Empty scene", std::move(draws), target);
@@ -176,6 +180,10 @@ void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, st
                 pipeline = Pipeline::LayerRgbaPremultiplied;
                 srvs = {{texture, draw.picture.format, 0}, {texture, draw.picture.format, 0}};
                 break;
+            case PixelLayout::ScRgb:
+                pipeline = Pipeline::LayerScRgb;
+                srvs = {{texture, draw.picture.format, 0}, {texture, draw.picture.format, 0}};
+                break;
             case PixelLayout::Rgba:
                 srvs = {{texture, draw.picture.format, 0}, {texture, draw.picture.format, 0}};
                 break;
@@ -194,9 +202,9 @@ void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, st
 
 void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state, CanvasId canvas,
                              const Targets &targets, std::uint32_t width, std::uint32_t height,
-                             const SourceLookup &sources)
+                             const SourceLookup &sources, bool toneMapHdr)
 {
-    const RGTextureDesc desc{width, height, DXGI_FORMAT_R8G8B8A8_UNORM};
+    const RGTextureDesc desc{width, height, kCanvasFormat};
     const CompositorPipelines &pipelines = frame.pipelines;
 
     double progress = 1.0;
@@ -206,8 +214,9 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
     if (progress < 1.0) {
         const RGHandle from = frame.graph.createTexture(desc, "Transition from");
         const RGHandle to = frame.graph.createTexture(desc, "Transition to");
-        renderScene(frame, state, state.find(state.transition.from), canvas, from, width, height, sources);
-        renderScene(frame, state, state.find(state.program), canvas, to, width, height, sources);
+        renderScene(frame, state, state.find(state.transition.from), canvas, from, width, height, sources,
+                    toneMapHdr);
+        renderScene(frame, state, state.find(state.program), canvas, to, width, height, sources, toneMapHdr);
         /* Smoothstep easing. */
         const float t = float(std::clamp(progress, 0.0, 1.0));
         const float mix = t * t * (3.0f - 2.0f * t);
@@ -225,20 +234,23 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
             list->DrawInstanced(4, 1, 0, 0);
         }).read(from).read(to).write(program);
     } else {
-        renderScene(frame, state, state.find(state.program), canvas, targets.program, width, height, sources);
+        renderScene(frame, state, state.find(state.program), canvas, targets.program, width, height, sources,
+                    toneMapHdr);
     }
 
     if (targets.preview.valid())
-        renderScene(frame, state, state.find(state.preview), canvas, targets.preview, width, height, sources);
+        renderScene(frame, state, state.find(state.preview), canvas, targets.preview, width, height, sources,
+                    toneMapHdr);
 }
 
 void Compositor::buildSource(SourceFrameContext &frame, SourceId source, RGHandle target, std::uint32_t width,
-                             std::uint32_t height, const SourceLookup &sources)
+                             std::uint32_t height, const SourceLookup &sources, bool toneMapHdr)
 {
     std::vector<Draw> draws;
     if (const SourcePicture *pic = picture(frame, source, sources)) {
         const Canvas targetSize{width, height, 0};
-        draws.push_back({*pic, layer_constants(targetSize, fit_to_canvas(targetSize, pic->width, pic->height), *pic)});
+        draws.push_back({*pic, layer_constants(targetSize, fit_to_canvas(targetSize, pic->width, pic->height), *pic,
+                                                       toneMapHdr)});
     }
     drawPass(frame, "Source " + std::to_string(source), std::move(draws), target);
 }

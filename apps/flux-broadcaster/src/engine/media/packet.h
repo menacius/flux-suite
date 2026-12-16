@@ -4,6 +4,8 @@
  * One encoder feeds any number of outputs: a packet is immutable and passed
  * by shared pointer. */
 
+#include "video-color.h"
+
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -24,6 +26,7 @@ struct StreamInfo {
     /* Video */
     std::uint32_t width = 0, height = 0;
     std::uint32_t fpsNum = 0, fpsDen = 1;
+    VideoColor color = VideoColor::Sdr;
     /* Audio */
     std::uint32_t sampleRate = 0, channels = 0;
     std::uint32_t frameSize = 0; /* samples per packet */

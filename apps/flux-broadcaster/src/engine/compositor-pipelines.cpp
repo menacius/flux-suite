@@ -6,10 +6,12 @@
 #include "compositor_ps_chroma.h"
 #include "compositor_ps_crossfade.h"
 #include "compositor_ps_luma.h"
+#include "compositor_ps_monitor.h"
 #include "compositor_ps_nv12.h"
 #include "compositor_ps_rgba.h"
 #include "compositor_ps_rgba_premultiplied.h"
 #include "compositor_ps_rgbx.h"
+#include "compositor_ps_scrgb.h"
 #include "compositor_ps_test_pattern.h"
 
 namespace flux::broadcaster::engine {
@@ -23,7 +25,7 @@ D3D12_SHADER_BYTECODE bytecode(const void *data, std::size_t size)
 
 } // namespace
 
-CompositorPipelines::CompositorPipelines(ID3D12Device *device, DXGI_FORMAT targetFormat)
+CompositorPipelines::CompositorPipelines(ID3D12Device *device)
 {
     D3D12_DESCRIPTOR_RANGE textures{};
     textures.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
@@ -94,16 +96,21 @@ CompositorPipelines::CompositorPipelines(ID3D12Device *device, DXGI_FORMAT targe
                         "CreateGraphicsPipelineState");
     };
 
-    create(Pipeline::LayerRgba, bytecode(g_ps_rgba, sizeof(g_ps_rgba)), true, targetFormat);
+    const DXGI_FORMAT canvas = kCanvasFormat;
+    create(Pipeline::LayerRgba, bytecode(g_ps_rgba, sizeof(g_ps_rgba)), true, canvas);
     create(Pipeline::LayerRgbaPremultiplied, bytecode(g_ps_rgba_premultiplied, sizeof(g_ps_rgba_premultiplied)), true,
-           targetFormat);
-    create(Pipeline::LayerRgbx, bytecode(g_ps_rgbx, sizeof(g_ps_rgbx)), true, targetFormat);
-    create(Pipeline::LayerNv12, bytecode(g_ps_nv12, sizeof(g_ps_nv12)), true, targetFormat);
-    create(Pipeline::TestPattern, bytecode(g_ps_test_pattern, sizeof(g_ps_test_pattern)), false, targetFormat);
-    create(Pipeline::Copy, bytecode(g_ps_copy, sizeof(g_ps_copy)), false, targetFormat);
-    create(Pipeline::Crossfade, bytecode(g_ps_crossfade, sizeof(g_ps_crossfade)), false, targetFormat);
+           canvas);
+    create(Pipeline::LayerRgbx, bytecode(g_ps_rgbx, sizeof(g_ps_rgbx)), true, canvas);
+    create(Pipeline::LayerNv12, bytecode(g_ps_nv12, sizeof(g_ps_nv12)), true, canvas);
+    create(Pipeline::LayerScRgb, bytecode(g_ps_scrgb, sizeof(g_ps_scrgb)), true, canvas);
+    create(Pipeline::TestPattern, bytecode(g_ps_test_pattern, sizeof(g_ps_test_pattern)), false, kSdrFormat);
+    create(Pipeline::Copy, bytecode(g_ps_copy, sizeof(g_ps_copy)), false, canvas);
+    create(Pipeline::Crossfade, bytecode(g_ps_crossfade, sizeof(g_ps_crossfade)), false, canvas);
+    create(Pipeline::Monitor, bytecode(g_ps_monitor, sizeof(g_ps_monitor)), false, kSdrFormat);
     create(Pipeline::Luma, bytecode(g_ps_luma, sizeof(g_ps_luma)), false, DXGI_FORMAT_R8_UNORM);
     create(Pipeline::Chroma, bytecode(g_ps_chroma, sizeof(g_ps_chroma)), false, DXGI_FORMAT_R8G8_UNORM);
+    create(Pipeline::Luma10, bytecode(g_ps_luma, sizeof(g_ps_luma)), false, DXGI_FORMAT_R16_UNORM);
+    create(Pipeline::Chroma10, bytecode(g_ps_chroma, sizeof(g_ps_chroma)), false, DXGI_FORMAT_R16G16_UNORM);
 }
 
 } // namespace flux::broadcaster::engine

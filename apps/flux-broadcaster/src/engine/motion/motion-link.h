@@ -33,6 +33,9 @@ struct MotionTitle {
     std::uint32_t width = 0, height = 0;
     double duration = 0;
     std::vector<std::string> rows; // cue rows, exposed values joined; empty for a single-cue title
+    std::vector<std::string> columns;            // headers of the exposed values
+    std::vector<std::vector<std::string>> cells; // each row's values, per column
+    std::string thumbnail;                       // the stored screenshot: PNG in base64, may be empty
 };
 
 struct MotionCueStatus {

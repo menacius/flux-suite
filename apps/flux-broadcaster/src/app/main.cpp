@@ -2,6 +2,7 @@
 #include "ui/engine-controller.h"
 
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickGraphicsConfiguration>
@@ -39,6 +40,7 @@ int main(int argc, char *argv[])
     QGuiApplication::setApplicationName(QStringLiteral("Flux Broadcaster"));
     QGuiApplication::setOrganizationName(QStringLiteral("Flux Suite"));
     QGuiApplication::setApplicationVersion(QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION));
+    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/flux-broadcaster-icon.svg")));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     /* The engine owns the GPU device; it outlives the interface, which is

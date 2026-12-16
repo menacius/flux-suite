@@ -114,16 +114,38 @@ GUID preset_guid(int preset)
     }
 }
 
-/* BT.709, limited range: what the luma/chroma shaders write. */
-template <typename Vui> void set_bt709(Vui &vui)
+struct ColorTags {
+    NV_ENC_VUI_COLOR_PRIMARIES primaries;
+    NV_ENC_VUI_TRANSFER_CHARACTERISTIC transfer;
+    NV_ENC_VUI_MATRIX_COEFFS matrix;
+};
+
+/* What the luma/chroma shaders write, always limited range. */
+ColorTags color_tags(VideoColor color)
 {
+    switch (color) {
+    case VideoColor::Pq:
+        return {NV_ENC_VUI_COLOR_PRIMARIES_BT2020, NV_ENC_VUI_TRANSFER_CHARACTERISTIC_SMPTE2084,
+                NV_ENC_VUI_MATRIX_COEFFS_BT2020_NCL};
+    case VideoColor::Hlg:
+        return {NV_ENC_VUI_COLOR_PRIMARIES_BT2020, NV_ENC_VUI_TRANSFER_CHARACTERISTIC_ARIB_STD_B67,
+                NV_ENC_VUI_MATRIX_COEFFS_BT2020_NCL};
+    default:
+        return {NV_ENC_VUI_COLOR_PRIMARIES_BT709, NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709,
+                NV_ENC_VUI_MATRIX_COEFFS_BT709};
+    }
+}
+
+template <typename Vui> void set_vui(Vui &vui, VideoColor color)
+{
+    const ColorTags tags = color_tags(color);
     vui.videoSignalTypePresentFlag = 1;
     vui.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
     vui.videoFullRangeFlag = 0;
     vui.colourDescriptionPresentFlag = 1;
-    vui.colourPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_BT709;
-    vui.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
-    vui.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS_BT709;
+    vui.colourPrimaries = tags.primaries;
+    vui.transferCharacteristics = tags.transfer;
+    vui.colourMatrix = tags.matrix;
 }
 
 } // namespace
@@ -155,6 +177,13 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
     m_api->fn.version = NV_ENCODE_API_FUNCTION_LIST_VER;
     check(create(&m_api->fn), "NvEncodeAPICreateInstance");
     auto &fn = m_api->fn;
+
+    const bool tenBit = is_10bit(settings.color);
+    if (tenBit && settings.codec != "hevc" && settings.codec != "av1")
+        throw std::runtime_error("10-bit and HDR outputs need HEVC or AV1.");
+    const NV_ENC_BUFFER_FORMAT bufferFormat = tenBit ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT : NV_ENC_BUFFER_FORMAT_NV12;
+    const NV_ENC_BIT_DEPTH bitDepth = tenBit ? NV_ENC_BIT_DEPTH_10 : NV_ENC_BIT_DEPTH_8;
+    m_bufferFormat = bufferFormat;
 
     try {
         NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS open{};
@@ -202,26 +231,37 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
             rc.vbvInitialDelay = bitrate;
         }
         rc.multiPass = NV_ENC_TWO_PASS_QUARTER_RESOLUTION;
+        /* One packet per picture: the slowest presets turn on lookahead,
+         * which holds pictures back ("need more input"). */
+        rc.enableLookahead = 0;
+        rc.lookaheadDepth = 0;
 
         if (settings.codec == "hevc") {
             auto &hevc = config.encodeCodecConfig.hevcConfig;
             hevc.idrPeriod = gop;
             hevc.repeatSPSPPS = 1;
-            set_bt709(hevc.hevcVUIParameters);
+            hevc.inputBitDepth = bitDepth;
+            hevc.outputBitDepth = bitDepth;
+            if (tenBit)
+                config.profileGUID = NV_ENC_HEVC_PROFILE_MAIN10_GUID;
+            set_vui(hevc.hevcVUIParameters, settings.color);
         } else if (settings.codec == "av1") {
             auto &av1 = config.encodeCodecConfig.av1Config;
             av1.idrPeriod = gop;
             av1.repeatSeqHdr = 1;
             av1.chromaFormatIDC = 1;
-            av1.colorPrimaries = NV_ENC_VUI_COLOR_PRIMARIES_BT709;
-            av1.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
-            av1.matrixCoefficients = NV_ENC_VUI_MATRIX_COEFFS_BT709;
+            av1.inputBitDepth = bitDepth;
+            av1.outputBitDepth = bitDepth;
+            const ColorTags tags = color_tags(settings.color);
+            av1.colorPrimaries = tags.primaries;
+            av1.transferCharacteristics = tags.transfer;
+            av1.matrixCoefficients = tags.matrix;
             av1.colorRange = 0;
         } else {
             auto &h264 = config.encodeCodecConfig.h264Config;
             h264.idrPeriod = gop;
             h264.repeatSPSPPS = 1;
-            set_bt709(h264.h264VUIParameters);
+            set_vui(h264.h264VUIParameters, settings.color);
         }
 
         NV_ENC_INITIALIZE_PARAMS init{};
@@ -239,7 +279,7 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
         init.maxEncodeWidth = settings.width;
         init.maxEncodeHeight = settings.height;
         init.tuningInfo = tuning;
-        init.bufferFormat = NV_ENC_BUFFER_FORMAT_NV12;
+        init.bufferFormat = bufferFormat;
         check(fn.nvEncInitializeEncoder(m_session, &init), "initialize");
 
         /* Codec configuration for the containers. */
@@ -263,14 +303,16 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
         m_info.timeBaseDen = int(settings.fpsNum);
         m_info.bitrate = settings.rateControl == "cqp" ? 0 : std::int64_t(bitrate);
         m_info.extradata = std::move(header);
+        m_info.color = settings.color;
 
-        /* Inputs: NV12 textures the render thread draws into. Outputs:
+        /* Inputs: NV12 or P010 textures the render thread draws into. Outputs:
          * readback buffers large enough for any picture. */
         ID3D12Device *device = context.device();
         const std::uint64_t bitstreamSize = std::uint64_t(settings.width) * settings.height * 2 + 1024 * 1024;
         for (int i = 0; i < kSlots; ++i) {
             auto slot = std::make_unique<Slot>();
-            slot->input = engine::create_texture_2d(device, settings.width, settings.height, DXGI_FORMAT_NV12,
+            slot->input = engine::create_texture_2d(device, settings.width, settings.height,
+                                                    tenBit ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12,
                                                     D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
                                                     D3D12_RESOURCE_STATE_COMMON, L"Flux Broadcaster encoder input");
 
@@ -295,7 +337,7 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
             reg.width = settings.width;
             reg.height = settings.height;
             reg.resourceToRegister = slot->input.Get();
-            reg.bufferFormat = NV_ENC_BUFFER_FORMAT_NV12;
+            reg.bufferFormat = bufferFormat;
             reg.bufferUsage = NV_ENC_INPUT_IMAGE;
             check(fn.nvEncRegisterResource(m_session, &reg), "register input");
             slot->inputRegistered = reg.registeredResource;
@@ -512,7 +554,7 @@ void NvencEncoder::encode(const Pending &pending, bool deliver)
     pic.inputPitch = m_settings.width;
     pic.inputBuffer = &slot.inputResource;
     pic.outputBitstream = &slot.outputResource;
-    pic.bufferFmt = NV_ENC_BUFFER_FORMAT_NV12;
+    pic.bufferFmt = NV_ENC_BUFFER_FORMAT(m_bufferFormat);
     pic.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
     pic.inputTimeStamp = std::uint64_t(pending.pts);
     if (m_forceKeyframe.exchange(false))

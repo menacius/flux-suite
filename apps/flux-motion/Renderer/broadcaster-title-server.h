@@ -31,8 +31,12 @@
  * Server -> broadcaster:
  *   ready <protocol version>
  *   title <id> <name> <width> <height> <duration s>   (one per title, after list)
- *   row <id> <index> <label>                        (after its title: the cue rows,
- *                                                    exposed values joined; at most 1000)
+ *   columns <id> <header>...                        (after its title, when it has cue rows:
+ *                                                    the exposed layers' column headers)
+ *   row <id> <index> <label> <cell>...              (the cue rows: exposed values joined,
+ *                                                    then each value; at most 1000)
+ *   thumb <id> <PNG in base64>                      (the title's stored screenshot, 192x108
+ *                                                    at most; none when it has none)
  *   titles-end
  *   attached <key> <width> <height> <texture 0> <texture 1> <texture 2> <ready fence> <audio>
  *     (audio: a file mapping with the title's sound, broadcaster-title-audio.h;

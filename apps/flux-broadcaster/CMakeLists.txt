@@ -15,6 +15,8 @@ flux_extract_semver("${FLUX_BROADCASTER_VERSION_LABEL}"
                     FLUX_BROADCASTER_SEMANTIC_VERSION)
 flux_read_development_version("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
                               FLUX_BROADCASTER_DEVELOPMENT_VERSION)
+flux_generate_rc_version_header("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -66,6 +68,7 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/media-clock.cpp
     src/engine/media/media-clock.h
     src/engine/media/packet.h
+    src/engine/media/video-color.h
     src/engine/media/video-frame-sink.h
     src/engine/media/nvenc-encoder.cpp
     src/engine/media/nvenc-encoder.h
@@ -131,7 +134,7 @@ find_program(FLUX_FXC fxc
 set(FLUX_BROADCASTER_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/compositor.hlsl")
 set(FLUX_BROADCASTER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
 set(FLUX_BROADCASTER_SHADER_HEADERS)
-foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_nv12 ps_test_pattern ps_copy ps_crossfade ps_luma ps_chroma)
+foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_test_pattern ps_copy ps_crossfade ps_monitor ps_luma ps_chroma)
     if(entry MATCHES "^vs_")
         set(profile vs_5_1)
     else()
@@ -152,6 +155,7 @@ target_include_directories(flux-broadcaster-engine PRIVATE "${FLUX_BROADCASTER_S
 
 qt_add_executable(flux-broadcaster WIN32
     src/app/main.cpp
+    resources/flux-broadcaster.rc   # exe icon and version information
 )
 target_link_libraries(flux-broadcaster PRIVATE
     flux-broadcaster-engine
@@ -163,7 +167,7 @@ target_compile_definitions(flux-broadcaster PRIVATE
     FLUX_BROADCASTER_DEVELOPMENT_VERSION="${FLUX_BROADCASTER_DEVELOPMENT_VERSION}")
 set_target_properties(flux-broadcaster PROPERTIES OUTPUT_NAME "Flux Broadcaster")
 # The generated QML type registrations include the headers by file name.
-target_include_directories(flux-broadcaster PRIVATE src src/ui)
+target_include_directories(flux-broadcaster PRIVATE src src/ui "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 set(FLUX_BROADCASTER_QML
     qml/Main.qml
@@ -180,6 +184,7 @@ set(FLUX_BROADCASTER_QML
     qml/AudioStrip.qml
     qml/AddAudioPopup.qml
     qml/OutputSettingsPopup.qml
+    qml/TitlesDock.qml
 )
 # The QML lives in qml/ but belongs to the module's root directory.
 foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)
@@ -210,6 +215,12 @@ qt_add_resources(flux-broadcaster "flux_broadcaster_icons"
     PREFIX "/icons"
     BASE resources/icons
     FILES ${FLUX_BROADCASTER_ICONS})
+# The app icon (window, taskbar, header): the Flux Suite icon in the
+# Broadcaster's orange, from apps/flux-suite-installer/tools/generate_brand_icons.py.
+qt_add_resources(flux-broadcaster "flux_broadcaster_app_icon"
+    PREFIX "/"
+    BASE resources
+    FILES resources/flux-broadcaster-icon.svg)
 
 # Shaders: compiled at build time when Qt Shader Tools is installed, otherwise
 # the baked copies next to the sources (made with: qsb --glsl "100 es,120,150"

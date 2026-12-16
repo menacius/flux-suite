@@ -29,7 +29,7 @@ class OutputController : public QObject {
     QML_SINGLETON
 
     /* Each output's settings (no secrets): id, name, kind, goLive, protocol,
-     * server, hasKey, folder, format, feed, feedLabel, width, height, codec,
+     * server, hasKey, folder, format, feed, feedLabel, width, height, codec, color,
      * rateControl, bitrate, cq, preset, keyframeSeconds, audioBitrate,
      * replaySeconds. */
     Q_PROPERTY(QVariantList outputs READ outputs NOTIFY outputsChanged)
@@ -125,6 +125,7 @@ private:
         QString feed = QStringLiteral("canvas:0");
         int width = 0, height = 0; /* 0: the feed's own size */
         QString codec = QStringLiteral("h264");
+        QString color = QStringLiteral("sdr"); /* sdr, sdr10, pq, hlg */
         QString rateControl = QStringLiteral("cbr");
         int bitrate = 6000;
         int cq = 20;
