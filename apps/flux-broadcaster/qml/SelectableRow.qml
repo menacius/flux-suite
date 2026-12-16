@@ -1,7 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
 
-/* A list row with an icon, a label and trailing toggles. */
+/* A list row with an icon (or a leading item, such as a thumbnail), a
+ * label and trailing toggles. */
 Rectangle {
     id: row
     property string iconName
@@ -10,6 +11,7 @@ Rectangle {
     property bool selected: false
     property bool live: false
     property alias trailing: trailingRow.data
+    property Component leading: null
     signal clicked()
 
     height: 34
@@ -32,7 +34,8 @@ Rectangle {
             width: 6; height: 6; radius: 3
             color: Theme.live
         }
-        FluxIcon { name: row.iconName; size: 16; color: row.selected ? Theme.bright : Theme.muted }
+        Loader { active: row.leading !== null; visible: active; sourceComponent: row.leading }
+        FluxIcon { visible: row.leading === null; name: row.iconName; size: 16; color: row.selected ? Theme.bright : Theme.muted }
         Text {
             text: row.label
             color: row.selected ? Theme.bright : Theme.text

@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR done; phase 6 in progress. Development Version 17.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR done; phase 6 in progress. Development Version 18.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -64,6 +64,10 @@ Interface (phase 6, in progress):
   Backspace clears it, conflicts are marked). Layouts, profiles and hotkeys
   are in `layouts.json` next to the collection (`FLUX_BROADCASTER_LAYOUTS`
   overrides the path).
+- Scenes dock views (its view button): a list, a list with thumbnails, or a
+  grid, with a size slider. While thumbnails are shown, the engine draws one
+  scene every fourth frame in turn at up to 320 px, reads it back, and the
+  interface shows it through `image://scenes/<id>`.
 - The app icon is the Flux Suite icon in orange, and orange is the default
   theme's accent (`kBroadcasterAccent` in `flux-theme-tokens.h`).
 

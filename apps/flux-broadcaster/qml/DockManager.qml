@@ -74,6 +74,14 @@ Item {
         return keys
     }
     property var hotkeyOverrides: ({})
+    /* View options of docks (the scenes dock's thumbnails), by dock. */
+    property var views: ({})
+    function setView(key, value) {
+        const next = Object.assign({}, views)
+        next[key] = value
+        views = next
+        saveTimer.restart()
+    }
     readonly property var hotkeys: Object.assign({}, defaultHotkeys, hotkeyOverrides)
 
     function setHotkey(command, sequence) {
@@ -347,12 +355,13 @@ Item {
         profiles = data.profiles || {}
         profile = data.profile || ""
         hotkeyOverrides = data.hotkeys || {}
+        views = data.views || {}
         layout = normalized(data.current)
         apply()
     }
     function store() {
         LayoutStore.save(JSON.stringify({ current: layout, profiles: profiles, profile: profile,
-                                          hotkeys: hotkeyOverrides }))
+                                          hotkeys: hotkeyOverrides, views: views }))
     }
     /* After the user drags a boundary. */
     function sizesChanged() { saveTimer.restart() }

@@ -192,6 +192,7 @@ set(FLUX_BROADCASTER_QML
     qml/LayoutMenu.qml
     qml/HotkeysDialog.qml
     qml/TabGroup.qml
+    qml/ScenesDock.qml
 )
 # The QML lives in qml/ but belongs to the module's root directory.
 foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)

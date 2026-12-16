@@ -314,7 +314,14 @@ outputs) έχει γραμμή τίτλου για σύρσιμο και μεν�
 τα προφίλ και οι αλλαγές στα hotkeys γράφονται στο `layouts.json` δίπλα στη συλλογή
 (`FLUX_BROADCASTER_LAYOUTS` για άλλη διαδρομή), με ατομική εγγραφή.
 
-**Επόμενα:** μικρογραφίες σκηνών, WebSocket API, plugin SDK, και ο Broadcaster στο installer του Flux Suite.
+**Μικρογραφίες σκηνών (έγινε).** Το dock σκηνών έχει τρεις προβολές (λίστα, λίστα με μικρογραφίες, πλέγμα)
+και μέγεθος, που κρατιούνται στο `layouts.json` (`views.scenes`). Όσο φαίνονται μικρογραφίες, ο engine συνθέτει
+κάθε τέταρτο frame μία σκηνή του canvas που βλέπουμε, με τη σειρά, έως 320 px στη μεγάλη πλευρά (HDR με tone
+mapping όπως τα monitors), τη μετατρέπει σε 8-bit sRGB και την αντιγράφει σε readback buffer (τρία slots, με
+το fence του frame). Το interface τη διαβάζει από image provider (`image://scenes/<id>?<serial>`). Όταν το dock
+κρύβεται ή η προβολή είναι απλή λίστα, ο engine σταματά.
+
+**Επόμενα:** WebSocket API, plugin SDK, και ο Broadcaster στο installer του Flux Suite.
 
 ## 5. Ανοιχτά ερωτήματα
 

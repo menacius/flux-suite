@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace flux::broadcaster::engine {
 
@@ -482,6 +483,128 @@ void Engine::stop()
     }
 }
 
+void Engine::setSceneThumbnails(bool on)
+{
+    m_thumbsOn = on;
+}
+
+bool Engine::sceneThumbnail(SceneId id, SceneThumbnail &out) const
+{
+    std::lock_guard lock(m_thumbMutex);
+    const auto found = m_thumbs.find(id);
+    if (found == m_thumbs.end())
+        return false;
+    out = found->second;
+    return true;
+}
+
+std::map<SceneId, std::uint64_t> Engine::thumbnailSerials() const
+{
+    std::lock_guard lock(m_thumbMutex);
+    std::map<SceneId, std::uint64_t> serials;
+    for (const auto &[id, thumb] : m_thumbs)
+        serials.emplace(id, thumb.serial);
+    return serials;
+}
+
+/* Publishes the thumbnails whose copies have finished, and forgets those of
+ * scenes that are gone. */
+void Engine::collectThumbnails(const RenderState &state)
+{
+    const std::uint64_t completed = m_context->completedFrameValue();
+    bool changed = false;
+    for (ThumbSlot &slot : m_thumbSlots) {
+        if (!slot.pending || slot.fence > completed)
+            continue;
+        slot.pending = false;
+        SceneThumbnail thumb;
+        thumb.width = slot.width;
+        thumb.height = slot.height;
+        thumb.rgba.resize(std::size_t(slot.width) * slot.height * 4);
+        const D3D12_RANGE range{0, std::size_t(slot.rowPitch) * slot.height};
+        void *mapped = nullptr;
+        if (FAILED(slot.readback->Map(0, &range, &mapped)))
+            continue;
+        for (std::uint32_t y = 0; y < slot.height; ++y)
+            std::memcpy(thumb.rgba.data() + std::size_t(y) * slot.width * 4,
+                        static_cast<const std::uint8_t *>(mapped) + std::size_t(y) * slot.rowPitch,
+                        std::size_t(slot.width) * 4);
+        const D3D12_RANGE noWrite{0, 0};
+        slot.readback->Unmap(0, &noWrite);
+        thumb.serial = m_thumbSerial.load() + 1;
+        std::lock_guard lock(m_thumbMutex);
+        m_thumbs[slot.scene] = std::move(thumb);
+        changed = true;
+    }
+    {
+        std::lock_guard lock(m_thumbMutex);
+        changed |= std::erase_if(m_thumbs, [&](const auto &entry) { return !state.find(entry.first); }) > 0;
+    }
+    if (changed)
+        ++m_thumbSerial;
+}
+
+/* Every fourth frame while thumbnails are on, the next scene in turn into a
+ * free slot: composited at thumbnail size (HDR tone mapped, like the
+ * monitors), converted to 8-bit sRGB, and copied to the slot's readback
+ * buffer after the graph runs. */
+Engine::ThumbSlot *Engine::addThumbnailPass(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state,
+                                            CanvasId view, const Compositor::SourceLookup &lookup)
+{
+    if (!m_thumbsOn.load() || state.scenes.empty() || m_thumbFrame++ % 4 != 0)
+        return nullptr;
+    const auto free = std::find_if(m_thumbSlots.begin(), m_thumbSlots.end(),
+                                   [](const ThumbSlot &slot) { return !slot.pending; });
+    if (free == m_thumbSlots.end())
+        return nullptr;
+    ThumbSlot &slot = *free;
+
+    const Canvas canvas = state.canvasSize(view);
+    if (!canvas.width || !canvas.height)
+        return nullptr;
+    const double scale = double(kThumbnailSize) / double(std::max(canvas.width, canvas.height));
+    const std::uint32_t width = std::max<std::uint32_t>(2, std::uint32_t(canvas.width * scale + 0.5)) & ~1u;
+    const std::uint32_t height = std::max<std::uint32_t>(2, std::uint32_t(canvas.height * scale + 0.5)) & ~1u;
+    if (slot.width != width || slot.height != height || !slot.texture) {
+        D3D12_CLEAR_VALUE clear{};
+        clear.Format = kSdrFormat;
+        clear.Color[3] = 1.0f;
+        slot.texture = create_texture_2d(m_context->device(), width, height, kSdrFormat,
+                                         D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                         L"Flux Broadcaster scene thumbnail", D3D12_HEAP_FLAG_NONE, &clear);
+        slot.rowPitch = (width * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
+                        ~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width = std::uint64_t(slot.rowPitch) * height;
+        desc.Height = 1;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.SampleDesc.Count = 1;
+        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        slot.readback.Reset();
+        if (FAILED(m_context->device()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                                IID_PPV_ARGS(&slot.readback)))) {
+            slot.texture.Reset();
+            return nullptr;
+        }
+        slot.width = width;
+        slot.height = height;
+    }
+
+    slot.scene = state.scenes[m_thumbNext++ % state.scenes.size()].id;
+    const RGHandle canvasTexture = graph.createTexture({width, height, kCanvasFormat}, "Thumbnail canvas");
+    m_compositor.buildScene(frame, state, slot.scene, view, canvasTexture, width, height, lookup, true);
+    const RGHandle thumb = graph.importTexture(slot.texture.Get(), {width, height, kSdrFormat},
+                                               D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                               "Scene thumbnail");
+    addMonitorPass(graph, canvasTexture, thumb);
+    return &slot;
+}
+
 void Engine::renderFrame(const RenderState &state, double time)
 {
     /* The monitors show the canvas being viewed (edited) in the interface. */
@@ -496,6 +619,7 @@ void Engine::renderFrame(const RenderState &state, double time)
         m_pendingDestroy.clear();
     }
     std::erase_if(m_graveyard, [&](const auto &entry) { return entry.second <= m_context->completedFrameValue(); });
+    collectThumbnails(state);
     {
         std::lock_guard lock(m_ringMutex);
         std::erase_if(m_retiredOutputs,
@@ -552,6 +676,7 @@ void Engine::renderFrame(const RenderState &state, double time)
     addMonitorPass(graph, targets.program, programMonitor);
     if (targets.preview.valid())
         addMonitorPass(graph, targets.preview, previewMonitor);
+    ThumbSlot *thumbSlot = addThumbnailPass(graph, frame, state, view, lookup);
 
     /* Encoders: each feed (canvas or source, at a size) is rendered once and
      * converted to the colour format of every sink that takes it. The viewed canvas at
@@ -603,9 +728,24 @@ void Engine::renderFrame(const RenderState &state, double time)
         drawnSinks.push_back(sink.get());
     }
     graph.execute(list);
+    if (thumbSlot) {
+        D3D12_TEXTURE_COPY_LOCATION source{};
+        source.pResource = thumbSlot->texture.Get();
+        source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        D3D12_TEXTURE_COPY_LOCATION destination{};
+        destination.pResource = thumbSlot->readback.Get();
+        destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        destination.PlacedFootprint.Footprint = {kSdrFormat, thumbSlot->width, thumbSlot->height, 1,
+                                                 thumbSlot->rowPitch};
+        list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+    }
 
     m_context->endGpuTimer(list);
     const std::uint64_t fence = m_context->endFrame();
+    if (thumbSlot) {
+        thumbSlot->fence = fence;
+        thumbSlot->pending = true;
+    }
     for (const auto &[signal, value] : frame.afterSubmit)
         m_context->queue()->Signal(signal.Get(), value);
     m_pool->endFrame(fence);

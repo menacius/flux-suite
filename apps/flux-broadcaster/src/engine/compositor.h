@@ -41,6 +41,11 @@ public:
     void buildSource(SourceFrameContext &frame, SourceId source, RGHandle target, std::uint32_t width,
                      std::uint32_t height, const SourceLookup &sources, bool toneMapHdr);
 
+    /* One scene as the canvas shows it, at width x height (a thumbnail). */
+    void buildScene(SourceFrameContext &frame, const RenderState &state, SceneId scene, CanvasId canvas,
+                    RGHandle target, std::uint32_t width, std::uint32_t height, const SourceLookup &sources,
+                    bool toneMapHdr);
+
 private:
     struct Draw;
     void renderScene(SourceFrameContext &frame, const RenderState &state, const Scene *scene, CanvasId canvas,

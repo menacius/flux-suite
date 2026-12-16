@@ -154,6 +154,13 @@ void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state
     drawPass(frame, scene ? "Scene " + scene->name : "Empty scene", std::move(draws), target);
 }
 
+void Compositor::buildScene(SourceFrameContext &frame, const RenderState &state, SceneId scene, CanvasId canvas,
+                            RGHandle target, std::uint32_t width, std::uint32_t height,
+                            const SourceLookup &sources, bool toneMapHdr)
+{
+    renderScene(frame, state, state.find(scene), canvas, target, width, height, sources, toneMapHdr);
+}
+
 void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, std::vector<Draw> draws,
                           RGHandle target)
 {

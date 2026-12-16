@@ -10,6 +10,7 @@
 
 #include <QObject>
 #include <QHash>
+#include <QQuickImageProvider>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
@@ -54,6 +55,11 @@ class EngineController : public QObject {
     /* Every title source: [{source, name, status, active, ending, pending,
      * remaining, inProgram}], for the cues dock. */
     Q_PROPERTY(QVariantList titleCues READ titleCues NOTIFY titleCuesChanged)
+    /* Scene thumbnails: on while a view shows them. thumbnails maps a scene
+     * id (string) to the serial of its newest picture, served as
+     * image://scenes/<id>?<serial>. */
+    Q_PROPERTY(bool sceneThumbnails READ sceneThumbnails WRITE setSceneThumbnails NOTIFY thumbnailsChanged)
+    Q_PROPERTY(QVariantMap thumbnails READ thumbnails NOTIFY thumbnailsChanged)
 
 public:
     /* The engine must outlive the controller; main() creates both. */
@@ -63,6 +69,9 @@ public:
     static EngineController *instance();
 
     QVariantList scenes() const;
+    bool sceneThumbnails() const { return m_sceneThumbnails; }
+    void setSceneThumbnails(bool on);
+    QVariantMap thumbnails() const { return m_thumbnails; }
     int programIndex() const { return indexOf(m_program); }
     int previewIndex() const { return indexOf(m_preview); }
     int editIndex() const { return indexOf(editSceneId()); }
@@ -152,6 +161,7 @@ signals:
     void motionTitlesChanged();
     void titleSourceAdded();
     void titleCuesChanged();
+    void thumbnailsChanged();
 
 private:
     explicit EngineController(QObject *parent = nullptr);
@@ -221,7 +231,19 @@ private:
     std::uint64_t m_motionStoreChanges = 0;
     QVariantList m_titleCues;
     QHash<int, int> m_cuedRows; // source -> the cue row last taken from the dock
+    bool m_sceneThumbnails = false;
+    QVariantMap m_thumbnails;
+    std::uint64_t m_thumbnailSerial = 0;
+    QTimer m_thumbnailTimer;
     QTimer m_statsTimer;
     QTimer m_saveTimer;
     QTimer m_transitionTimer;
+};
+
+/* image://scenes/<scene id>?<serial>: the engine's newest thumbnail of a
+ * scene (the serial only makes the URL change). */
+class SceneThumbnailProvider : public QQuickImageProvider {
+public:
+    SceneThumbnailProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
+    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
 };

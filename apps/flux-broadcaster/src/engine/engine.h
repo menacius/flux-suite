@@ -122,6 +122,22 @@ public:
 
     EngineStats stats() const;
 
+    /* Scene thumbnails: while on, the render thread draws one scene of the
+     * viewed canvas every few frames, in turn, at most kThumbnailSize on the
+     * long side, and reads it back. thumbnailSerial() changes whenever one
+     * arrives; sceneThumbnail() copies the newest of a scene (RGBA, sRGB,
+     * opaque). */
+    static constexpr std::uint32_t kThumbnailSize = 320;
+    struct SceneThumbnail {
+        std::uint32_t width = 0, height = 0;
+        std::vector<std::uint8_t> rgba;
+        std::uint64_t serial = 0;
+    };
+    void setSceneThumbnails(bool on);
+    std::uint64_t thumbnailSerial() const { return m_thumbSerial.load(); }
+    bool sceneThumbnail(SceneId id, SceneThumbnail &out) const;
+    std::map<SceneId, std::uint64_t> thumbnailSerials() const;
+
 private:
     void run();
     void renderFrame(const RenderState &state, double time);
@@ -129,6 +145,10 @@ private:
                            std::uint32_t width, std::uint32_t height);
     void addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor);
     void ensureOutputs(const Canvas &canvas);
+    void collectThumbnails(const RenderState &state);
+    struct ThumbSlot;
+    ThumbSlot *addThumbnailPass(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state,
+                                CanvasId view, const Compositor::SourceLookup &lookup);
     D3D11Bridge &bridge();
 
     std::unique_ptr<D3D12Context> m_context;
@@ -183,6 +203,23 @@ private:
 
     mutable std::mutex m_statsMutex;
     EngineStats m_stats;
+
+    /* Thumbnails: the render thread owns the slots. */
+    struct ThumbSlot {
+        ComPtr<ID3D12Resource> texture;  /* kSdrFormat, rests in COPY_SOURCE */
+        ComPtr<ID3D12Resource> readback; /* rowPitch x height */
+        std::uint32_t width = 0, height = 0, rowPitch = 0;
+        SceneId scene = 0;
+        std::uint64_t fence = 0; /* in flight until the frame fence reaches it */
+        bool pending = false;
+    };
+    std::array<ThumbSlot, 3> m_thumbSlots;
+    std::atomic<bool> m_thumbsOn{false};
+    std::uint64_t m_thumbFrame = 0;
+    std::size_t m_thumbNext = 0;
+    mutable std::mutex m_thumbMutex;
+    std::map<SceneId, SceneThumbnail> m_thumbs;
+    std::atomic<std::uint64_t> m_thumbSerial{0};
 };
 
 } // namespace flux::broadcaster::engine

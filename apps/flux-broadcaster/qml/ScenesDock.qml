@@ -1,0 +1,273 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+
+/* The scenes dock: a list, a list with thumbnails, or a grid of thumbnails,
+ * with a size for the thumbnails. The engine draws thumbnails only while
+ * this dock shows them. The view is kept in layouts.json ("views.scenes"). */
+Panel {
+    id: dock
+    property var manager
+
+    readonly property var view: Object.assign({ mode: "thumbs", listSize: 48, gridSize: 170 },
+                                              (manager && manager.views && manager.views.scenes) || {})
+    readonly property string mode: view.mode
+    readonly property real aspect: EngineController.canvasAspect > 0 ? EngineController.canvasAspect : 16 / 9
+
+    function setView(change) {
+        if (manager)
+            manager.setView("scenes", Object.assign({}, view, change))
+    }
+
+    Binding {
+        target: EngineController
+        property: "sceneThumbnails"
+        value: dock.mode !== "list" && dock.visible
+    }
+
+    actions: [
+        FluxButton { id: viewButton
+                     iconName: dock.mode === "grid" ? "view-grid" : dock.mode === "thumbs" ? "view-thumbs" : "view-list"
+                     compact: true; tone: "transparent"
+                     ToolTip.visible: hovered && !viewMenu.visible; ToolTip.text: qsTr("View")
+                     onClicked: viewMenu.visible ? viewMenu.close() : viewMenu.open() },
+        FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: EngineController.scenes.length > 1
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Remove scene")
+                     onClicked: EngineController.removeScene(EngineController.editIndex) },
+        FluxButton { iconName: "add"; compact: true; tone: "transparent"
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Add scene")
+                     onClicked: EngineController.addScene() }
+    ]
+
+    /* View options, under the view button. */
+    Popup {
+        id: viewMenu
+        x: dock.width - width - 4
+        y: 4
+        width: 230
+        padding: 6
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        contentItem: Column {
+            spacing: 0
+            Repeater {
+                model: [
+                    { mode: "list", icon: "view-list", label: qsTr("List") },
+                    { mode: "thumbs", icon: "view-thumbs", label: qsTr("List with thumbnails") },
+                    { mode: "grid", icon: "view-grid", label: qsTr("Grid") }
+                ]
+                delegate: SelectableRow {
+                    required property var modelData
+                    width: viewMenu.width - 12
+                    iconName: modelData.icon
+                    label: modelData.label
+                    selected: dock.mode === modelData.mode
+                    onClicked: dock.setView({ mode: modelData.mode })
+                }
+            }
+            Rectangle { width: viewMenu.width - 12; height: 1; color: Theme.border }
+            RowLayout {
+                width: viewMenu.width - 12
+                height: 34
+                spacing: 8
+                opacity: dock.mode === "list" ? 0.4 : 1
+                Text {
+                    Layout.leftMargin: 10
+                    text: qsTr("Size")
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                }
+                Slider {
+                    id: sizeSlider
+                    Layout.fillWidth: true
+                    Layout.rightMargin: 6
+                    enabled: dock.mode !== "list"
+                    from: dock.mode === "grid" ? 100 : 28
+                    to: dock.mode === "grid" ? 340 : 110
+                    stepSize: 2
+                    value: dock.mode === "grid" ? dock.view.gridSize : dock.view.listSize
+                    onMoved: dock.setView(dock.mode === "grid" ? { gridSize: value } : { listSize: value })
+                    background: Rectangle {
+                        x: sizeSlider.leftPadding
+                        y: sizeSlider.topPadding + sizeSlider.availableHeight / 2 - height / 2
+                        width: sizeSlider.availableWidth
+                        height: 3
+                        radius: 1.5
+                        color: Theme.border
+                        Rectangle { width: sizeSlider.visualPosition * parent.width; height: parent.height; radius: 1.5; color: Theme.accent }
+                    }
+                    handle: Rectangle {
+                        x: sizeSlider.leftPadding + sizeSlider.visualPosition * (sizeSlider.availableWidth - width)
+                        y: sizeSlider.topPadding + sizeSlider.availableHeight / 2 - height / 2
+                        width: 12; height: 12; radius: 6
+                        color: sizeSlider.pressed ? Theme.bright : Theme.text
+                        border.color: Theme.gutter
+                    }
+                }
+            }
+        }
+    }
+
+    /* The newest thumbnail of a scene, or its icon until one arrives. */
+    component SceneThumb: Rectangle {
+        id: thumb
+        property string sceneId
+        readonly property string serial: EngineController.thumbnails[sceneId] || ""
+        color: "#0b0b0d"
+        radius: 3
+        Image {
+            anchors.fill: parent
+            anchors.margins: 1
+            source: thumb.serial ? "image://scenes/" + thumb.sceneId + "?" + thumb.serial : ""
+            cache: false
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            mipmap: true
+        }
+        FluxIcon { visible: !thumb.serial; anchors.centerIn: parent; name: "scene"; size: 18; color: Theme.disabled }
+    }
+
+    /* Double-click on a scene: rename it in place. */
+    component RenameField: TextField {
+        property int sceneIndex: -1
+        visible: false
+        color: Theme.bright
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSize
+        background: Rectangle { color: Theme.input; radius: 4; border.color: Theme.accent }
+        function start(name) { text = name; visible = true; forceActiveFocus(); selectAll() }
+        onEditingFinished: { if (visible) EngineController.renameScene(sceneIndex, text); visible = false }
+        Keys.onEscapePressed: visible = false
+    }
+
+    ListView {
+        id: list
+        visible: dock.mode !== "grid"
+        anchors.fill: parent
+        anchors.margins: 4
+        model: EngineController.scenes
+        spacing: 2
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        onContentHeightChanged: Qt.callLater(() => list.positionViewAtIndex(Math.max(0, EngineController.editIndex), ListView.Contain))
+        delegate: SelectableRow {
+            id: sceneRow
+            required property int index
+            required property var modelData
+            readonly property bool thumbs: dock.mode === "thumbs"
+            width: ListView.view.width
+            height: thumbs ? dock.view.listSize + 8 : 34
+            iconName: thumbs ? "" : "scene"
+            label: modelData.name
+            detail: modelData.layerCount
+            selected: index === EngineController.editIndex
+            live: index === EngineController.programIndex
+            leading: thumbs ? thumbComponent : null
+            onClicked: EngineController.activateScene(index)
+
+            Component {
+                id: thumbComponent
+                SceneThumb {
+                    sceneId: sceneRow.modelData.id
+                    implicitHeight: dock.view.listSize
+                    implicitWidth: dock.view.listSize * dock.aspect
+                    border.width: sceneRow.live ? 2 : 0
+                    border.color: Theme.live
+                }
+            }
+            TapHandler {
+                acceptedButtons: Qt.LeftButton
+                onDoubleTapped: rowRename.start(sceneRow.modelData.name)
+            }
+            RenameField {
+                id: rowRename
+                sceneIndex: sceneRow.index
+                anchors.fill: parent
+                anchors.leftMargin: sceneRow.thumbs ? dock.view.listSize * dock.aspect + 30 : 30
+            }
+        }
+    }
+
+    GridView {
+        id: grid
+        visible: dock.mode === "grid"
+        anchors.fill: parent
+        anchors.margins: 4
+        readonly property int columns: Math.max(1, Math.floor(width / dock.view.gridSize))
+        cellWidth: Math.floor(width / columns)
+        cellHeight: Math.round((cellWidth - 8) / dock.aspect) + 30
+        /* A new cell size leaves the old scroll position: keep the edited scene in view. */
+        onCellHeightChanged: Qt.callLater(() => grid.positionViewAtIndex(Math.max(0, EngineController.editIndex), GridView.Contain))
+        model: EngineController.scenes
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        delegate: Item {
+            id: tile
+            required property int index
+            required property var modelData
+            readonly property bool selected: index === EngineController.editIndex
+            readonly property bool live: index === EngineController.programIndex
+            width: grid.cellWidth
+            height: grid.cellHeight
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                radius: 5
+                color: tile.selected ? Theme.selection : tileMouse.containsMouse ? Theme.raised : "transparent"
+            }
+            SceneThumb {
+                id: tileThumb
+                sceneId: tile.modelData.id
+                x: 4
+                y: 4
+                width: tile.width - 8
+                height: Math.round(width / dock.aspect)
+                border.width: tile.live ? 2 : tile.selected ? 1 : 0
+                border.color: tile.live ? Theme.live : Theme.accent
+            }
+            RowLayout {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: tileThumb.bottom
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 6
+                anchors.rightMargin: 6
+                spacing: 6
+                Rectangle { visible: tile.live; width: 6; height: 6; radius: 3; color: Theme.live }
+                Text {
+                    Layout.fillWidth: true
+                    text: tile.modelData.name
+                    color: tile.selected ? Theme.bright : Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                    elide: Text.ElideRight
+                }
+                Text {
+                    text: tile.modelData.layerCount
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.smallFontSize
+                }
+            }
+            MouseArea {
+                id: tileMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: EngineController.activateScene(tile.index)
+                onDoubleClicked: tileRename.start(tile.modelData.name)
+            }
+            RenameField {
+                id: tileRename
+                sceneIndex: tile.index
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 2
+                height: 26
+            }
+        }
+    }
+}

@@ -480,54 +480,11 @@ ApplicationWindow {
         id: dockHolder
         visible: false
 
-        Panel {
+        ScenesDock {
             id: scenesDock
             dockId: "scenes"
             title: qsTr("Scenes")
-            actions: [
-                FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: EngineController.scenes.length > 1
-                             ToolTip.visible: hovered; ToolTip.text: qsTr("Remove scene")
-                             onClicked: EngineController.removeScene(EngineController.editIndex) },
-                FluxButton { iconName: "add"; compact: true; tone: "transparent"
-                             ToolTip.visible: hovered; ToolTip.text: qsTr("Add scene")
-                             onClicked: EngineController.addScene() }
-            ]
-            ListView {
-                anchors.fill: parent
-                anchors.margins: 4
-                model: EngineController.scenes
-                spacing: 2
-                clip: true
-                delegate: SelectableRow {
-                    id: sceneRow
-                    required property int index
-                    required property var modelData
-                    width: ListView.view.width
-                    iconName: "scene"
-                    label: modelData.name
-                    detail: modelData.layerCount
-                    selected: index === EngineController.editIndex
-                    live: index === EngineController.programIndex
-                    onClicked: EngineController.activateScene(index)
-
-                    TapHandler {
-                        acceptedButtons: Qt.LeftButton
-                        onDoubleTapped: { rename.text = sceneRow.modelData.name; rename.visible = true; rename.forceActiveFocus(); rename.selectAll() }
-                    }
-                    TextField {
-                        id: rename
-                        visible: false
-                        anchors.fill: parent
-                        anchors.leftMargin: 30
-                        color: Theme.bright
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSize
-                        background: Rectangle { color: Theme.input; radius: 4; border.color: Theme.accent }
-                        onEditingFinished: { EngineController.renameScene(sceneRow.index, text); visible = false }
-                        Keys.onEscapePressed: visible = false
-                    }
-                }
-            }
+            manager: dockManager
         }
         Panel {
             id: sourcesDock

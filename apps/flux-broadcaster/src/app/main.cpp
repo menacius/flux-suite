@@ -67,6 +67,7 @@ int main(int argc, char *argv[])
                                               QStringLiteral(FLUX_BROADCASTER_DEVELOPMENT_VERSION));
         QObject::connect(&qml, &QQmlApplicationEngine::objectCreationFailed, &app,
                          [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+        qml.addImageProvider(QStringLiteral("scenes"), new SceneThumbnailProvider);
         qml.loadFromModule("Flux.Broadcaster", "Main");
         if (qml.rootObjects().isEmpty()) {
             engine->stop();

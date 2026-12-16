@@ -100,6 +100,21 @@ EngineController::EngineController(QObject *parent) : QObject(parent)
         commit(false);
     });
 
+    /* New thumbnails arrive every few frames while they are on. */
+    m_thumbnailTimer.setInterval(100);
+    connect(&m_thumbnailTimer, &QTimer::timeout, this, [this] {
+        if (!g_engine || g_engine->thumbnailSerial() == m_thumbnailSerial)
+            return;
+        m_thumbnailSerial = g_engine->thumbnailSerial();
+        QVariantMap serials;
+        for (const auto &[id, serial] : g_engine->thumbnailSerials())
+            serials.insert(QString::number(id), QString::number(serial));
+        if (serials != m_thumbnails) {
+            m_thumbnails = serials;
+            emit thumbnailsChanged();
+        }
+    });
+
     m_statsTimer.setInterval(250);
     connect(&m_statsTimer, &QTimer::timeout, this, &EngineController::pollStats);
     m_statsTimer.start();
@@ -226,11 +241,46 @@ QVariantList EngineController::scenes() const
     QVariantList list;
     for (const Scene &scene : m_scenes) {
         list.append(QVariantMap{
+            {QStringLiteral("id"), QString::number(scene.id)},
             {QStringLiteral("name"), QString::fromStdString(scene.name)},
             {QStringLiteral("layerCount"), int(scene.layers.size())},
         });
     }
     return list;
+}
+
+void EngineController::setSceneThumbnails(bool on)
+{
+    if (on == m_sceneThumbnails)
+        return;
+    m_sceneThumbnails = on;
+    if (g_engine)
+        g_engine->setSceneThumbnails(on);
+    if (on)
+        m_thumbnailTimer.start();
+    else
+        m_thumbnailTimer.stop();
+    emit thumbnailsChanged();
+}
+
+QImage SceneThumbnailProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
+{
+    Engine *engine = EngineController::engine();
+    Engine::SceneThumbnail thumb;
+    const SceneId scene = id.section(QLatin1Char('?'), 0, 0).toULongLong();
+    if (!engine || !engine->sceneThumbnail(scene, thumb) || thumb.rgba.empty()) {
+        if (size)
+            *size = QSize();
+        return {};
+    }
+    QImage image = QImage(thumb.rgba.data(), int(thumb.width), int(thumb.height), int(thumb.width) * 4,
+                          QImage::Format_RGBX8888)
+                       .copy();
+    if (size)
+        *size = image.size();
+    if (requestedSize.width() > 0 && requestedSize.height() > 0 && requestedSize != image.size())
+        image = image.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    return image;
 }
 
 QVariantList EngineController::layers() const
