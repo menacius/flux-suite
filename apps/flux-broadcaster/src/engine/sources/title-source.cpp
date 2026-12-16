@@ -2,6 +2,7 @@
 
 #include "../media/media-clock.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <thread>
@@ -18,6 +19,8 @@ TitleSource::TitleSource(D3D12Context &context, std::shared_ptr<MotionLink> link
 TitleSource::~TitleSource()
 {
     m_link->detach(m_key);
+    if (m_readyEvent)
+        CloseHandle(m_readyEvent);
 }
 
 void TitleSource::start()
@@ -123,6 +126,9 @@ void TitleSource::onAttached(const MotionLink::Attachment &attachment)
     m_ready = ready;
     m_width = attachment.width;
     m_height = attachment.height;
+    m_lateFrames = 0;
+    m_shownCount = 0;
+    std::fill(std::begin(m_shown), std::end(m_shown), std::pair<std::uint64_t, double>{});
     m_attached = true;
     m_attaching = false;
     m_status = std::to_string(m_width) + "×" + std::to_string(m_height);
@@ -155,19 +161,60 @@ bool TitleSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
             requestAttach();
         return false;
     }
+    /* The server's frames carry the tick they belong to (value = 4 x tick
+     * in microseconds + texture index). Wait for this tick's, which the
+     * server renders 0.5 ms after the tick; give up 8 ms after the tick.
+     * After three late frames in a row, stop waiting for a second, then
+     * try again. */
+    /* The tick on the QPC clock (the server's), in microseconds, with 50 us
+     * of slack: both sides round it. */
+    const long double tickUs = static_cast<long double>(media::qpc_from_seconds(frame.timeSeconds)) * 1e6L /
+                               static_cast<long double>(media::qpc_frequency());
+    const std::uint64_t target = std::uint64_t(std::llroundl(tickUs) - 50) * 4;
+    std::uint64_t serial = m_ready->GetCompletedValue();
+    if (serial < target && m_lateFrames < 3) {
+        if (!m_readyEvent)
+            m_readyEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        /* A registration left from an earlier tick that timed out can set
+         * the event later: reset it first, and recheck after every wake. */
+        while (m_readyEvent && serial < target) {
+            const double remaining = frame.timeSeconds + 0.008 - media::now_seconds();
+            if (remaining <= 0)
+                break;
+            ResetEvent(m_readyEvent);
+            if (FAILED(m_ready->SetEventOnCompletion(target, m_readyEvent)))
+                break;
+            WaitForSingleObject(m_readyEvent, DWORD(remaining * 1000.0) + 1);
+            serial = m_ready->GetCompletedValue();
+        }
+        m_lateFrames = serial < target ? m_lateFrames + 1 : 0;
+        if (m_lateFrames == 3)
+            m_waitAgainAt = frame.timeSeconds + 1.0;
+    } else if (serial >= target) {
+        m_lateFrames = 0;
+    } else if (frame.timeSeconds >= m_waitAgainAt) {
+        m_lateFrames = 0;
+    }
     /* The newest frame the server finished; 0 before its first. */
-    const std::uint64_t serial = m_ready->GetCompletedValue();
     if (serial == 0 || serial == UINT64_MAX)
         return false;
-    /* The frame a cue changed reaches the program now: log how long after
-     * the command (the phase 4 criterion is the next engine frame). */
-    if (m_resultSerial && serial >= m_resultSerial) {
-        const double delay = frame.timeSeconds - m_commandTime;
-        std::fprintf(stderr, "[motion] %s on program at %.3f s: %.1f ms after the command\n",
-                     m_resultState == 1 ? "cue" : "uncue", frame.timeSeconds, delay * 1000.0);
-        m_resultSerial = 0;
+    /* When the first frame a cue changed reached the program, log how long
+     * after the command (the phase 4 criterion is the next engine frame).
+     * The server reports that frame after drawing it, possibly after this
+     * engine already showed it: look it up in the frames shown lately. */
+    m_shown[m_shownCount++ % std::size(m_shown)] = {serial, frame.timeSeconds};
+    if (m_resultSerial) {
+        double shownAt = 0.0;
+        for (const auto &[value, time] : m_shown)
+            if (value >= m_resultSerial && (shownAt == 0.0 || time < shownAt))
+                shownAt = time;
+        if (shownAt != 0.0) {
+            std::fprintf(stderr, "[motion] %s on program at %.3f s: %.1f ms after the command\n",
+                         m_resultState == 1 ? "cue" : "uncue", shownAt, (shownAt - m_commandTime) * 1000.0);
+            m_resultSerial = 0;
+        }
     }
-    ID3D12Resource *texture = m_textures[serial % 3].Get();
+    ID3D12Resource *texture = m_textures[serial % 4].Get();
     picture.texture = frame.graph.importTexture(texture, {m_width, m_height, DXGI_FORMAT_R8G8B8A8_UNORM},
                                                 D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON,
                                                 "Flux Motion title");

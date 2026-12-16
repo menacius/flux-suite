@@ -83,6 +83,9 @@ public:
     std::shared_ptr<MotionLink> motion();
     std::vector<MotionTitle> motionTitles(std::string *error);
     bool cueTitle(SourceId id, bool on, int row = -1);
+    /* The tick grid as {origin in QPC nanoseconds, fps}; fps 0 before the
+     * render thread starts. */
+    std::pair<std::int64_t, std::uint32_t> tickGrid() const;
     std::pair<std::uint32_t, std::uint32_t> sourceSize(SourceId id) const;
 
     /* The scenes to render from the next frame on. */
@@ -133,6 +136,10 @@ private:
     std::thread m_thread;
     std::atomic<bool> m_running{false};
     long long m_tickFrequency = 1;
+    /* The tick grid, for helpers that keep in phase with it (the title
+     * server): tick k falls at origin + k * frequency / fps, in QPC ticks. */
+    std::atomic<long long> m_gridOrigin{0};
+    std::atomic<std::uint32_t> m_gridFps{0};
 
     std::mutex m_sinkMutex;
     std::vector<std::shared_ptr<media::VideoFrameSink>> m_sinks;

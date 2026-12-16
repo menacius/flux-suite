@@ -17,6 +17,8 @@
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QDir>
+#include <QThread>
 #include <QTimer>
 
 #include <obs.h>
@@ -120,14 +122,100 @@ struct Attached {
     ComPtr<ID3D11Fence> ready;
     HANDLE readyHandle = nullptr;
     ComPtr<ID3D11Fence> release;
-    std::uint64_t serial = 0;
+    std::uint64_t writes = 0;   /* frames written */
+    std::uint64_t values[2] = {}; /* the last two frames' values, newest first */
+    std::uint64_t lastTickUs = 0;
     std::string lastStatus;
     int lastState = 0; /* 0 off, 1 on air, 2 outro */
 };
 
 class TitleServer {
 public:
-    explicit TitleServer(std::uint32_t fps) : fps_(fps) {}
+    TitleServer(std::uint32_t fps, std::int64_t tick_origin_ns, QString graphics_module)
+        : fps_(fps), origin_(tick_origin_ns), module_(std::move(graphics_module))
+    {
+    }
+
+    /* Puts libobs' video clock (which ticks the title sources and calls
+     * render()) 0.5 ms after the broadcaster's ticks. Its video thread starts
+     * its cadence when it starts; a reset first waits for the old thread's
+     * next frame, so run that at 1000 fps for a moment (it then stops within
+     * a millisecond), reset at the right moment, measure, and correct. No
+     * frames are published meanwhile. Main thread. */
+    bool align()
+    {
+        if (!origin_ || !fps_)
+            return false;
+        const double period = 1e9 / double(fps_);
+        const QByteArray module = QDir::toNativeSeparators(module_).toUtf8();
+        const QString previous = QDir::currentPath();
+        QDir::setCurrent(QFileInfo(module_).absolutePath());
+        aligning_ = true;
+        const auto reset = [&](std::uint32_t fps) {
+            obs_video_info video{};
+            obs_get_video_info(&video);
+            video.graphics_module = module.constData();
+            video.fps_num = fps;
+            video.fps_den = 1;
+            const int result = obs_reset_video(&video);
+            if (result != OBS_VIDEO_SUCCESS)
+                std::fprintf(stderr, "[title server] video reset failed (%d)\n", result);
+            return result == OBS_VIDEO_SUCCESS;
+        };
+        double correction = 0.0;
+        double error = 0.0;
+        bool aligned = false;
+        int attempts = 0;
+        for (; attempts < 8 && !aligned; ++attempts) {
+            if (!reset(1000))
+                break;
+            QThread::msleep(20);
+            const double from = double(os_gettime_ns()) + 20e6 - double(origin_) - kPhaseOffsetNs;
+            const double target = double(origin_) + kPhaseOffsetNs + std::ceil(from / period) * period - correction;
+            os_sleepto_ns(std::uint64_t(target));
+            if (!reset(fps_))
+                break;
+            QThread::msleep(50);
+            error = phase_error_ns();
+            aligned = std::abs(error) < 250000.0; /* the frame stays after the tick */
+            correction += error;
+        }
+        aligning_ = false;
+        QDir::setCurrent(previous);
+        std::fprintf(stderr, "[title server] tick phase %s: %+.3f ms from the target (%d fps, %d attempt(s))\n",
+                     aligned ? "aligned" : "NOT aligned", error / 1e6, int(fps_), attempts);
+        return aligned;
+    }
+
+    /* Every 10 s: libobs' integer-nanosecond frame interval runs a little
+     * fast (about 0.15 ms an hour at 60 fps); realign when it has drifted,
+     * while no title is on air. */
+    void check_phase()
+    {
+        if (!origin_)
+            return;
+        const double error = phase_error_ns();
+        if (std::abs(error) < 400000.0)
+            return;
+        {
+            std::lock_guard lock(mutex_);
+            for (const auto &[key, entry] : attached_)
+                if (entry->lastState != 0)
+                    return;
+        }
+        std::fprintf(stderr, "[title server] tick phase drifted %+.3f ms: realigning\n", error / 1e6);
+        align();
+    }
+
+    void set_grid(std::int64_t origin_ns, std::uint32_t fps)
+    {
+        {
+            std::lock_guard lock(mutex_); /* render() reads them */
+            origin_ = origin_ns;
+            fps_ = std::max<std::uint32_t>(1, fps);
+        }
+        align();
+    }
 
     bool start(std::string *error)
     {
@@ -178,6 +266,8 @@ public:
             with_source(fields[1], [&](obs_source_t *source) { title_source_cue(source, std::atoi(fields[2].c_str())); });
         else if (command == "uncue" && fields.size() >= 2)
             with_source(fields[1], [](obs_source_t *source) { title_source_uncue(source); });
+        else if (command == "grid" && fields.size() >= 3)
+            set_grid(std::strtoll(fields[1].c_str(), nullptr, 10), std::uint32_t(std::strtoul(fields[2].c_str(), nullptr, 10)));
         else if (command == "quit")
             QCoreApplication::quit();
     }
@@ -371,13 +461,27 @@ private:
      * context held. */
     void render()
     {
+        if (aligning_)
+            return;
         std::lock_guard lock(mutex_);
+        /* The broadcaster tick this frame belongs to: the nearest grid point
+         * 0.5 ms before libobs' frame time (or the frame time itself without
+         * a grid). */
+        const std::int64_t frameTime = std::int64_t(obs_get_video_frame_time());
+        std::int64_t tick = frameTime;
+        if (origin_ && fps_) {
+            const double period = 1e9 / double(fps_);
+            const double k = std::round((double(frameTime - origin_) - kPhaseOffsetNs) / period);
+            tick = origin_ + std::int64_t(std::llround(k * period));
+        }
+        const std::uint64_t tick_us = std::uint64_t(std::max<std::int64_t>(tick / 1000, 1));
         bool submitted = false;
         for (auto &[key, entry] : attached_) {
-            const std::uint64_t next = entry->serial + 1;
-            /* Writing serial s reuses the index of s - 3: only once the
-             * broadcaster has seen s - 2 can no frame of its still read it. */
-            if (next > 2 && entry->release->GetCompletedValue() + 2 < next)
+            /* Frame n goes in texture n % 3, which held frame n - 3: only once
+             * the broadcaster has finished with frame n - 2 can none of its
+             * frames still read it. */
+            const std::uint64_t slot = entry->writes % kTextures;
+            if (entry->writes >= 2 && entry->release->GetCompletedValue() < entry->values[1])
                 continue;
             gs_texrender_reset(entry->texrender);
             if (!gs_texrender_begin(entry->texrender, entry->width, entry->height))
@@ -396,9 +500,14 @@ private:
             auto *source = texture ? static_cast<ID3D11Texture2D *>(gs_texture_get_obj(texture)) : nullptr;
             if (!source)
                 continue;
-            context_->CopyResource(entry->textures[next % kTextures].Get(), source);
+            std::uint64_t tickUs = std::max(tick_us, entry->lastTickUs + 1);
+            const std::uint64_t next = tickUs * 4 + slot;
+            context_->CopyResource(entry->textures[slot].Get(), source);
             context4_->Signal(entry->ready.Get(), next);
-            entry->serial = next;
+            entry->lastTickUs = tickUs;
+            entry->values[1] = entry->values[0];
+            entry->values[0] = next;
+            ++entry->writes;
             submitted = true;
             /* The first frame drawn in a new cue state (on air, outro, off):
              * the broadcaster measures when it reaches the program. */
@@ -413,7 +522,25 @@ private:
             context_->Flush();
     }
 
+    /* How far the current libobs frame is from 0.5 ms after the nearest
+     * broadcaster tick, in nanoseconds (negative: earlier). */
+    double phase_error_ns() const
+    {
+        const double period = 1e9 / double(fps_);
+        const double x = double(std::int64_t(obs_get_video_frame_time()) - origin_) - kPhaseOffsetNs;
+        double error = std::fmod(x, period);
+        if (error < 0)
+            error += period;
+        if (error > period / 2)
+            error -= period;
+        return error;
+    }
+
+    static constexpr double kPhaseOffsetNs = 500000.0;
+    std::atomic<bool> aligning_{false};
     std::uint32_t fps_;
+    std::int64_t origin_ = 0;
+    QString module_;
     ComPtr<ID3D11Device5> device_;
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11DeviceContext4> context4_;
@@ -425,7 +552,7 @@ private:
 
 int run_broadcaster_title_server(const QString &obs_bin_root, const QString &config_root,
                                  const QString &project_scope, const QString &data_root,
-                                 const QString &adapter_luid, double fps)
+                                 const QString &adapter_luid, double fps, std::int64_t tick_origin_ns)
 {
     if (_setmode(_fileno(stdout), _O_BINARY) == -1 || _setmode(_fileno(stdin), _O_BINARY) == -1)
         return 40;
@@ -474,21 +601,27 @@ int run_broadcaster_title_server(const QString &obs_bin_root, const QString &con
             (void)builtin_effect_descriptors();
             title_source_register();
 
-            TitleServer server(rate);
+            TitleServer server(rate, tick_origin_ns, graphics->graphics_module_path());
             std::string error;
             if (!server.start(&error)) {
                 std::fprintf(stderr, "%s\n", error.c_str());
                 result = 42;
             } else {
+                server.align();
                 /* Commands arrive on stdin; a reader thread hands each line
-                 * to the main thread. End of input means the broadcaster
-                 * closed: quit. */
+                 * to the main thread, except cue and uncue, which it applies
+                 * at once (they only queue a command for the source's next
+                 * tick). End of input means the broadcaster closed: quit. */
                 std::thread reader([&server] {
                     char buffer[4096];
                     while (std::fgets(buffer, sizeof(buffer), stdin)) {
                         std::string line(buffer);
                         while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
                             line.pop_back();
+                        if (line.rfind("cue\t", 0) == 0 || line.rfind("uncue\t", 0) == 0) {
+                            server.handle(line);
+                            continue;
+                        }
                         QMetaObject::invokeMethod(
                             QCoreApplication::instance(), [&server, line] { server.handle(line); },
                             Qt::QueuedConnection);
@@ -501,6 +634,9 @@ int run_broadcaster_title_server(const QString &obs_bin_root, const QString &con
                 QTimer status;
                 QObject::connect(&status, &QTimer::timeout, [&server] { server.publish_status(); });
                 status.start(50);
+                QTimer phase;
+                QObject::connect(&phase, &QTimer::timeout, [&server] { server.check_phase(); });
+                phase.start(10000);
                 send_line("ready\t" + std::to_string(kProtocolVersion));
                 QCoreApplication::exec();
                 status.stop();
@@ -525,7 +661,7 @@ int run_broadcaster_title_server(const QString &obs_bin_root, const QString &con
 #else
 
 int run_broadcaster_title_server(const QString &, const QString &, const QString &, const QString &,
-                                 const QString &, double)
+                                 const QString &, double, std::int64_t)
 {
     return 40;
 }

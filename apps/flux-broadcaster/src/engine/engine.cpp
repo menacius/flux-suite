@@ -228,8 +228,15 @@ std::shared_ptr<MotionLink> Engine::motion()
                 fps = m_state->canvas.fps;
         }
         m_motion = std::make_shared<MotionLink>(m_context->adapterLuid(), fps);
+        m_motion->setGrid(tickGrid());
     }
     return m_motion;
+}
+
+std::pair<std::int64_t, std::uint32_t> Engine::tickGrid() const
+{
+    const long double origin = static_cast<long double>(m_gridOrigin.load());
+    return {static_cast<std::int64_t>(origin * 1e9L / static_cast<long double>(m_tickFrequency)), m_gridFps.load()};
 }
 
 std::vector<MotionTitle> Engine::motionTitles(std::string *error)
@@ -557,6 +564,16 @@ void Engine::run()
             origin = next;
             tick = 0;
             tickFps = fps;
+            m_gridOrigin.store(origin);
+            m_gridFps.store(fps);
+            /* A running title server follows the new grid. */
+            std::shared_ptr<MotionLink> motion;
+            {
+                std::lock_guard lock(m_motionMutex);
+                motion = m_motion;
+            }
+            if (motion)
+                motion->setGrid(tickGrid());
         }
 
         const long long frameStart = qpc();

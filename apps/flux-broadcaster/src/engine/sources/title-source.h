@@ -5,7 +5,12 @@
  * The server writes frame serial s into shared texture s % 3 and signals the
  * shared ready fence with s. Each engine frame shows the newest completed
  * serial and, once the frame is submitted, signals our release fence with
- * it; the server only reuses a texture after that, so frames never tear. */
+ * it; the server only reuses a texture after that, so frames never tear.
+ *
+ * The server ticks 0.5 ms after each engine tick (MotionLink::setGrid), and
+ * each engine frame waits up to 8 ms for the server's frame of its tick: a
+ * cue sent before a tick shows in that tick's frame. If the server falls
+ * behind, the frame shows its newest finished picture instead. */
 
 #include "source.h"
 #include "../motion/motion-link.h"
@@ -59,6 +64,14 @@ private:
     double m_commandTime = 0;
     std::uint64_t m_resultSerial = 0;
     int m_resultState = 0;
+    /* Engine thread: how many frames in a row the server's frame for the
+     * tick did not come in time, and when to wait for it again after three. */
+    int m_lateFrames = 0;
+    double m_waitAgainAt = 0.0;
+    /* The frames shown lately: server value, tick time. */
+    std::pair<std::uint64_t, double> m_shown[16] = {};
+    std::size_t m_shownCount = 0;
+    HANDLE m_readyEvent = nullptr;
     /* Replaced resources the GPU may still read; engine thread retires them. */
     std::vector<ComPtr<ID3D12Pageable>> m_stale;
     std::vector<std::pair<ComPtr<ID3D12Pageable>, std::uint64_t>> m_retired;

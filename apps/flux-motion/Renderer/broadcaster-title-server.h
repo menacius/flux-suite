@@ -2,6 +2,8 @@
 
 #include <QString>
 
+#include <cstdint>
+
 /* Title server for Flux Broadcaster.
  *
  * Flux Broadcaster starts the renderer with --broadcaster-title-server and
@@ -10,15 +12,20 @@
  * here (the same source, cue logic and GPU compositor as the OBS plugin). It
  * renders every frame of this process's libobs video clock into one of three
  * D3D11 textures shared with the broadcaster's D3D12 engine on the same GPU,
- * and signals a shared fence with the frame's serial; no pixels cross the
+ * and signals a shared fence with the frame's value; no pixels cross the
  * CPU.
+ *
+ * A frame's value is 4 x (its broadcaster tick, in microseconds of the QPC
+ * clock) + the index of the texture it is in: values only grow, and the
+ * broadcaster knows which frame belongs to which of its ticks.
  *
  * Broadcaster -> server:
  *   list
  *   attach <key> <title id, or a .fxm/.fxmt file to import> <release fence handle>
  *   detach <key>
- *   cue <key> <row, -1 for the current one>
+ *   cue <key> <row, -1 for the current one>   (applied at once, not queued)
  *   uncue <key>
+ *   grid <tick origin, QPC ns> <fps>   (the broadcaster's tick grid changed)
  *   quit
  * Server -> broadcaster:
  *   ready <protocol version>
@@ -27,13 +34,19 @@
  *   attached <key> <width> <height> <texture 0> <texture 1> <texture 2> <ready fence>
  *   failed <key> <message>
  *   status <key> <active> <ending> <pending> <remaining s>
- *   cue-frame <key> <serial> <state>   (first frame on air 1, in the outro 2, off 0)
+ *   cue-frame <key> <value> <state>   (first frame on air 1, in the outro 2, off 0)
  *
  * Handles are this process's NT handle values; the broadcaster duplicates
  * them. The release fence is the broadcaster's: it signals, after each of its
- * frames, the newest serial it had seen, and the server writes serial s only
- * once that reached s - 2, so it never overwrites a texture being read. */
+ * frames, the newest value it had seen, and the server reuses a texture only
+ * once that reached the value written two frames before, so it never
+ * overwrites a texture being read.
+ *
+ * libobs' video clock, which ticks the title sources and renders them, runs
+ * 0.5 ms after each broadcaster tick (--tick-origin-ns, grid), and the
+ * broadcaster waits (up to 8 ms) for the frame of its tick: a cue sent before
+ * a tick is in that tick's frame. */
 /* Without config_root, the store is the Flux Motion editor's. */
 int run_broadcaster_title_server(const QString &obs_bin_root, const QString &config_root,
                                  const QString &project_scope, const QString &data_root,
-                                 const QString &adapter_luid, double fps);
+                                 const QString &adapter_luid, double fps, std::int64_t tick_origin_ns);

@@ -70,6 +70,11 @@ public:
                 std::string *error);
     void detach(const std::string &key);
     void cue(const std::string &key, int row = -1);
+
+    /* The engine's tick grid {origin in QPC nanoseconds, fps}: the server
+     * ticks 0.5 ms after every engine tick, so a cue sent before a tick is
+     * in that tick's frame. Sent to a running server too. */
+    void setGrid(std::pair<std::int64_t, std::uint32_t> grid);
     void uncue(const std::string &key);
 
     /* Where the renderer is: FLUX_BROADCASTER_MOTION_RENDERER, else the
@@ -86,6 +91,7 @@ private:
 
     LUID m_adapter;
     std::uint32_t m_fps;
+    std::int64_t m_gridOrigin = 0;
 
     std::mutex m_startMutex;
     std::mutex m_mutex;

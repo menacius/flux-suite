@@ -126,7 +126,8 @@ bool MotionLink::ensureRunning(std::string *error)
     wchar_t luid[64];
     swprintf_s(luid, L"%lx:%lx", static_cast<unsigned long>(m_adapter.HighPart), m_adapter.LowPart);
     std::wstring command = L"\"" + renderer + L"\" --broadcaster-title-server --adapter-luid " + luid +
-                           L" --render-frame-rate " + std::to_wstring(m_fps);
+                           L" --render-frame-rate " + std::to_wstring(m_fps) + L" --tick-origin-ns " +
+                           std::to_wstring(m_gridOrigin);
     /* FLUX_BROADCASTER_MOTION_CONFIG: a title store of its own (tests). */
     const std::wstring config = environment(L"FLUX_BROADCASTER_MOTION_CONFIG");
     if (!config.empty())
@@ -395,6 +396,21 @@ void MotionLink::detach(const std::string &key)
             return;
     }
     send("detach\t" + clean(key));
+}
+
+void MotionLink::setGrid(std::pair<std::int64_t, std::uint32_t> grid)
+{
+    if (grid.second == 0)
+        return;
+    bool running = false;
+    {
+        std::lock_guard lock(m_mutex);
+        running = m_ready && (grid.first != m_gridOrigin || grid.second != m_fps);
+        m_gridOrigin = grid.first;
+        m_fps = grid.second;
+    }
+    if (running)
+        send("grid\t" + std::to_string(grid.first) + "\t" + std::to_string(grid.second));
 }
 
 void MotionLink::cue(const std::string &key, int row)

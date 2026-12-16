@@ -111,7 +111,7 @@ EngineController::EngineController(QObject *parent) : QObject(parent)
         if (parts.size() != 2)
             continue;
         const bool on = parts[0] == QLatin1String("cue");
-        QTimer::singleShot(int(parts[1].toDouble() * 1000), this, [this, on] {
+        QTimer::singleShot(int(parts[1].toDouble() * 1000), Qt::PreciseTimer, this, [this, on] {
             for (const SourceRecord &record : m_sources)
                 if (record.kind == SourceKind::Title)
                     on ? cueTitle(int(record.id)) : uncueTitle(int(record.id));
