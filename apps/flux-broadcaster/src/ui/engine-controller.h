@@ -46,6 +46,13 @@ class EngineController : public QObject {
      * (a layout of its own) or "follows" (the main layout, scaled). */
     Q_PROPERTY(QString layout READ layout NOTIFY layersChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
+    /* Flux Motion: titles in its project store [{id, label, width, height}],
+     * and how fetching them went: "" (done), "loading" or an error. */
+    Q_PROPERTY(QVariantList motionTitles READ motionTitles NOTIFY motionTitlesChanged)
+    Q_PROPERTY(QString motionState READ motionState NOTIFY motionTitlesChanged)
+    /* Every title source: [{source, name, status, active, ending, pending,
+     * remaining, inProgram}], for the cues dock. */
+    Q_PROPERTY(QVariantList titleCues READ titleCues NOTIFY titleCuesChanged)
 
 public:
     /* The engine must outlive the controller; main() creates both. */
@@ -73,6 +80,9 @@ public:
     int viewCanvasIndex() const;
     QString layout() const;
     QString lastError() const { return m_lastError; }
+    QVariantList motionTitles() const { return m_motionTitles; }
+    QString motionState() const { return m_motionState; }
+    QVariantList titleCues() const { return m_titleCues; }
 
     /* Scenes */
     Q_INVOKABLE void addScene();
@@ -117,6 +127,15 @@ public:
     Q_INVOKABLE QVariantList feedChoices() const;
     QString feedLabel(const QString &feed) const;
 
+    /* Flux Motion. refreshMotionTitles() starts the title server if needed
+     * and fills motionTitles when it answers. cueTitle takes the title's
+     * current cue to program; uncueTitle plays its out. editTitle opens the
+     * source's title in the Flux Motion editor. */
+    Q_INVOKABLE void refreshMotionTitles();
+    Q_INVOKABLE void cueTitle(int source);
+    Q_INVOKABLE void uncueTitle(int source);
+    Q_INVOKABLE void editTitle(int source);
+
 signals:
     void scenesChanged();
     void layersChanged();
@@ -126,6 +145,8 @@ signals:
     void statsChanged();
     void lastErrorChanged();
     void canvasesChanged();
+    void motionTitlesChanged();
+    void titleCuesChanged();
 
 private:
     explicit EngineController(QObject *parent = nullptr);
@@ -157,6 +178,10 @@ private:
     void addLayer(flux::broadcaster::engine::SourceId source);
     void transitionTo(flux::broadcaster::engine::SceneId scene, bool animate);
     void setError(const QString &error);
+    /* Live log: cues and program scene changes, one line each with the wall
+     * clock and the engine clock, in logs/live-<date>.log. */
+    void logEvent(const QString &event) const;
+    void updateTitleCues();
 
     /* Pushes a snapshot to the engine and schedules a save. */
     void commit(bool layersToo = true);
@@ -186,6 +211,9 @@ private:
     QVariantMap m_stats;
     QStringList m_lastStatuses;
     QString m_lastError;
+    QVariantList m_motionTitles;
+    QString m_motionState;
+    QVariantList m_titleCues;
     QTimer m_statsTimer;
     QTimer m_saveTimer;
     QTimer m_transitionTimer;

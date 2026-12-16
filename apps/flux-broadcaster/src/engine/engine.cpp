@@ -5,6 +5,7 @@
 #include "sources/generator-sources.h"
 #include "sources/graphics-capture-source.h"
 #include "sources/image-source.h"
+#include "sources/title-source.h"
 
 #include <avrt.h>
 
@@ -165,6 +166,12 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
         case SourceKind::Image:
             source = std::make_shared<ImageSource>(setting(settings, "path"));
             break;
+        case SourceKind::Title: {
+            auto title = std::make_shared<TitleSource>(*m_context, motion(), setting(settings, "title"));
+            title->start();
+            source = std::move(title);
+            break;
+        }
         }
         if (source)
             source->setSyncOffset(std::atof(setting(settings, "syncOffsetMs", "0").c_str()) / 1000.0);
@@ -196,11 +203,58 @@ void Engine::destroySource(SourceId id)
     m_sources.erase(found);
 }
 
+std::shared_ptr<Source> Engine::source(SourceId id) const
+{
+    std::lock_guard lock(m_sourceMutex);
+    const auto found = m_sources.find(id);
+    return found == m_sources.end() ? nullptr : found->second;
+}
+
 std::string Engine::sourceStatus(SourceId id) const
 {
     std::lock_guard lock(m_sourceMutex);
     const auto found = m_sources.find(id);
     return found == m_sources.end() ? std::string("Missing") : found->second->status();
+}
+
+std::shared_ptr<MotionLink> Engine::motion()
+{
+    std::lock_guard lock(m_motionMutex);
+    if (!m_motion) {
+        std::uint32_t fps = 60;
+        {
+            std::lock_guard stateLock(m_stateMutex);
+            if (m_state && m_state->canvas.fps)
+                fps = m_state->canvas.fps;
+        }
+        m_motion = std::make_shared<MotionLink>(m_context->adapterLuid(), fps);
+    }
+    return m_motion;
+}
+
+std::vector<MotionTitle> Engine::motionTitles(std::string *error)
+{
+    return motion()->titles(15000, error);
+}
+
+bool Engine::cueTitle(SourceId id, bool on, int row)
+{
+    std::shared_ptr<Source> source;
+    {
+        std::lock_guard lock(m_sourceMutex);
+        const auto found = m_sources.find(id);
+        if (found == m_sources.end())
+            return false;
+        source = found->second;
+    }
+    auto *title = dynamic_cast<TitleSource *>(source.get());
+    if (!title)
+        return false;
+    if (on)
+        title->cue(row);
+    else
+        title->uncue();
+    return true;
 }
 
 void Engine::setSourceSyncOffset(SourceId id, double seconds)
@@ -441,6 +495,8 @@ void Engine::renderFrame(const RenderState &state, double time)
 
     m_context->endGpuTimer(list);
     const std::uint64_t fence = m_context->endFrame();
+    for (const auto &[signal, value] : frame.afterSubmit)
+        m_context->queue()->Signal(signal.Get(), value);
     m_pool->endFrame(fence);
     for (media::VideoFrameSink *sink : drawnSinks)
         sink->endFrame(m_context->frameFence(), fence);

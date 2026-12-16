@@ -8,6 +8,7 @@
 #include "compositor_ps_luma.h"
 #include "compositor_ps_nv12.h"
 #include "compositor_ps_rgba.h"
+#include "compositor_ps_rgba_premultiplied.h"
 #include "compositor_ps_rgbx.h"
 #include "compositor_ps_test_pattern.h"
 
@@ -94,6 +95,8 @@ CompositorPipelines::CompositorPipelines(ID3D12Device *device, DXGI_FORMAT targe
     };
 
     create(Pipeline::LayerRgba, bytecode(g_ps_rgba, sizeof(g_ps_rgba)), true, targetFormat);
+    create(Pipeline::LayerRgbaPremultiplied, bytecode(g_ps_rgba_premultiplied, sizeof(g_ps_rgba_premultiplied)), true,
+           targetFormat);
     create(Pipeline::LayerRgbx, bytecode(g_ps_rgbx, sizeof(g_ps_rgbx)), true, targetFormat);
     create(Pipeline::LayerNv12, bytecode(g_ps_nv12, sizeof(g_ps_nv12)), true, targetFormat);
     create(Pipeline::TestPattern, bytecode(g_ps_test_pattern, sizeof(g_ps_test_pattern)), false, targetFormat);

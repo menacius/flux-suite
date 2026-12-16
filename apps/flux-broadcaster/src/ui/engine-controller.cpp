@@ -2,8 +2,13 @@
 
 #include "engine/sources/camera-source.h"
 #include "engine/sources/graphics-capture-source.h"
+#include "engine/sources/title-source.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QPointer>
+#include <QProcess>
+#include <QTextStream>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -18,6 +23,8 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
+#include <thread>
 
 using namespace flux::broadcaster::engine;
 
@@ -35,6 +42,7 @@ QString kind_label(SourceKind kind)
     case SourceKind::Window: return QObject::tr("Window capture");
     case SourceKind::Camera: return QObject::tr("Camera");
     case SourceKind::Image: return QObject::tr("Image");
+    case SourceKind::Title: return QObject::tr("Flux Motion title");
     }
     return {};
 }
@@ -48,6 +56,7 @@ QString kind_icon(SourceKind kind)
     case SourceKind::Image: return QStringLiteral("source-image");
     case SourceKind::Color: return QStringLiteral("source-color");
     case SourceKind::TestPattern: return QStringLiteral("source-test-pattern");
+    case SourceKind::Title: return QStringLiteral("source-title");
     }
     return QStringLiteral("scene");
 }
@@ -94,6 +103,20 @@ EngineController::EngineController(QObject *parent) : QObject(parent)
     m_statsTimer.setInterval(250);
     connect(&m_statsTimer, &QTimer::timeout, this, &EngineController::pollStats);
     m_statsTimer.start();
+
+    /* Development hook: FLUX_BROADCASTER_TEST_CUE="cue@5,uncue@10,..." cues
+     * or uncues every title source at those seconds after start. */
+    for (const QString &step : qEnvironmentVariable("FLUX_BROADCASTER_TEST_CUE").split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        const QStringList parts = step.split(QLatin1Char('@'));
+        if (parts.size() != 2)
+            continue;
+        const bool on = parts[0] == QLatin1String("cue");
+        QTimer::singleShot(int(parts[1].toDouble() * 1000), this, [this, on] {
+            for (const SourceRecord &record : m_sources)
+                if (record.kind == SourceKind::Title)
+                    on ? cueTitle(int(record.id)) : uncueTitle(int(record.id));
+        });
+    }
 
     load();
     commit();
@@ -255,6 +278,8 @@ QVariantMap EngineController::layer() const
         {QStringLiteral("cropRight"), qRound(t.cropRight)},
         {QStringLiteral("cropBottom"), qRound(t.cropBottom)},
         {QStringLiteral("live"), source && source->kind == SourceKind::Camera},
+        {QStringLiteral("title"), source && source->kind == SourceKind::Title},
+        {QStringLiteral("source"), int(layer.source)},
         {QStringLiteral("syncOffsetMs"),
          source ? QString::fromStdString(source->settings.count("syncOffsetMs") ? source->settings.at("syncOffsetMs")
                                                                                  : std::string("0"))
@@ -536,6 +561,10 @@ void EngineController::transitionTo(SceneId scene, bool animate)
         return;
     const SceneId from = m_program;
     m_program = scene;
+    if (const Scene *to = findScene(scene))
+        logEvent(QStringLiteral("scene\t%1\t%2").arg(QString::fromStdString(to->name),
+                                                        animate && m_transitionMs > 0 ? QStringLiteral("fade")
+                                                                                     : QStringLiteral("cut")));
     if (animate && m_transitionMs > 0 && g_engine) {
         m_transition.from = from;
         m_transition.startSeconds = g_engine->clock();
@@ -648,6 +677,9 @@ void EngineController::addSource(const QString &kind, const QString &target, con
     case SourceKind::Image:
         settings["path"] = target.toStdString();
         name = QFileInfo(target).fileName();
+        break;
+    case SourceKind::Title:
+        settings["title"] = target.toStdString();
         break;
     case SourceKind::TestPattern:
         break;
@@ -831,6 +863,122 @@ void EngineController::pollStats()
         emit layersChanged();
         emit selectionChanged();
     }
+    updateTitleCues();
+}
+
+/* ---- Flux Motion ---- */
+
+void EngineController::updateTitleCues()
+{
+    if (!g_engine)
+        return;
+    std::set<SourceId> inProgram;
+    if (const Scene *program = findScene(m_program)) {
+        for (const Layer &layer : program->layers)
+            if (layer.visible)
+                inProgram.insert(layer.source);
+        for (const auto &[canvas, layers] : program->canvasLayers)
+            for (const Layer &layer : layers)
+                if (layer.visible)
+                    inProgram.insert(layer.source);
+    }
+    QVariantList cues;
+    for (const SourceRecord &record : m_sources) {
+        if (record.kind != SourceKind::Title)
+            continue;
+        const auto source = g_engine->source(record.id);
+        const auto *title = dynamic_cast<const TitleSource *>(source.get());
+        const MotionCueStatus cue = title ? title->cueStatus() : MotionCueStatus{};
+        cues.append(QVariantMap{
+            {QStringLiteral("source"), int(record.id)},
+            {QStringLiteral("name"), record.name},
+            {QStringLiteral("status"), QString::fromStdString(g_engine->sourceStatus(record.id))},
+            {QStringLiteral("active"), cue.active},
+            {QStringLiteral("ending"), cue.ending},
+            {QStringLiteral("pending"), cue.pending},
+            {QStringLiteral("remaining"), cue.remaining},
+            {QStringLiteral("inProgram"), inProgram.count(record.id) > 0},
+        });
+    }
+    if (cues != m_titleCues) {
+        m_titleCues = cues;
+        emit titleCuesChanged();
+    }
+}
+
+void EngineController::refreshMotionTitles()
+{
+    if (!g_engine || m_motionState == QLatin1String("loading"))
+        return;
+    m_motionState = QStringLiteral("loading");
+    emit motionTitlesChanged();
+    /* The server may take seconds to start: ask on a thread. */
+    QPointer<EngineController> self(this);
+    std::thread([self] {
+        std::string error;
+        const auto titles = g_engine->motionTitles(&error);
+        QVariantList list;
+        for (const MotionTitle &title : titles)
+            list.append(QVariantMap{{QStringLiteral("id"), QString::fromStdString(title.id)},
+                                    {QStringLiteral("label"), QString::fromStdString(title.name)},
+                                    {QStringLiteral("width"), int(title.width)},
+                                    {QStringLiteral("height"), int(title.height)}});
+        const QString state = titles.empty() && !error.empty() ? QString::fromStdString(error) : QString();
+        QMetaObject::invokeMethod(qApp, [self, list, state] {
+            if (!self)
+                return;
+            self->m_motionTitles = list;
+            self->m_motionState = state;
+            emit self->motionTitlesChanged();
+        });
+    }).detach();
+}
+
+void EngineController::cueTitle(int source)
+{
+    if (!g_engine || !g_engine->cueTitle(SourceId(source), true))
+        return;
+    const SourceRecord *record = findSource(SourceId(source));
+    logEvent(QStringLiteral("cue\t%1").arg(record ? record->name : QString::number(source)));
+}
+
+void EngineController::uncueTitle(int source)
+{
+    if (!g_engine || !g_engine->cueTitle(SourceId(source), false))
+        return;
+    const SourceRecord *record = findSource(SourceId(source));
+    logEvent(QStringLiteral("uncue\t%1").arg(record ? record->name : QString::number(source)));
+}
+
+void EngineController::editTitle(int source)
+{
+    const SourceRecord *record = findSource(SourceId(source));
+    if (!record || record->kind != SourceKind::Title)
+        return;
+    /* The editor sits next to the renderer the title server runs. */
+    const QString renderer = QString::fromStdWString(MotionLink::rendererPath());
+    const QString editor = QFileInfo(renderer).absolutePath() + QStringLiteral("/Flux Motion.exe");
+    if (renderer.isEmpty() || !QFileInfo::exists(editor)) {
+        setError(tr("The Flux Motion editor was not found."));
+        return;
+    }
+    const auto found = record->settings.find("title");
+    const QString titleId = found == record->settings.end() ? QString() : QString::fromStdString(found->second);
+    if (!QProcess::startDetached(editor, {QStringLiteral("--title-id"), titleId}, QFileInfo(editor).absolutePath()))
+        setError(tr("The Flux Motion editor could not be started."));
+}
+
+void EngineController::logEvent(const QString &event) const
+{
+    const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/logs");
+    QDir().mkpath(folder);
+    const QDateTime now = QDateTime::currentDateTime();
+    QFile file(folder + QStringLiteral("/live-%1.log").arg(now.toString(QStringLiteral("yyyy-MM-dd"))));
+    if (!file.open(QIODevice::Append | QIODevice::Text))
+        return;
+    QTextStream out(&file);
+    out << now.toString(Qt::ISODateWithMs) << '\t' << QString::number(g_engine ? g_engine->clock() : 0.0, 'f', 3)
+        << '\t' << event << '\n';
 }
 
 /* ---- persistence ---- */

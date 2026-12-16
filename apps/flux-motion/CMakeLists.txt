@@ -1308,7 +1308,8 @@ endforeach()
 # line modes or export state to the interactive Flux Motion application.
 set(OBS_FXM_STANDALONE_RENDERER_SOURCES ${OBS_FXM_STANDALONE_EDITOR_SOURCES})
 list(REMOVE_ITEM OBS_FXM_STANDALONE_RENDERER_SOURCES Editor/main.cpp)
-list(APPEND OBS_FXM_STANDALONE_RENDERER_SOURCES Renderer/main.cpp)
+list(APPEND OBS_FXM_STANDALONE_RENDERER_SOURCES Renderer/main.cpp
+    Renderer/broadcaster-title-server.cpp)
 add_executable(flux-motion-renderer WIN32
     ${OBS_FXM_STANDALONE_RENDERER_SOURCES}
     ${OBS_FXM_SHARED_HEADERS}
@@ -1343,6 +1344,10 @@ target_link_libraries(flux-motion-renderer PRIVATE
     ${OBS_FXM_LZ4_TARGET}
     ${OBS_FXM_BLEND_CODEC_TARGETS})
 target_include_directories(flux-motion-renderer PRIVATE "${FLUX_EDITOR_VERSION_INCLUDE_DIR}")
+if(WIN32)
+    # Broadcaster title server: D3D11 shared textures and fences.
+    target_link_libraries(flux-motion-renderer PRIVATE d3d11 dxgi)
+endif()
 target_compile_definitions(flux-motion-renderer PRIVATE
     FXM_CANVAS_WITH_OBS=1
     FXM_HAVE_QT_MULTIMEDIA=1

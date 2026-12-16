@@ -58,6 +58,10 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/sources/camera-source.h
     src/engine/sources/image-source.cpp
     src/engine/sources/image-source.h
+    src/engine/sources/title-source.cpp
+    src/engine/sources/title-source.h
+    src/engine/motion/motion-link.cpp
+    src/engine/motion/motion-link.h
     src/engine/media/media-clock.cpp
     src/engine/media/media-clock.h
     src/engine/media/packet.h
@@ -110,7 +114,7 @@ find_program(FLUX_FXC fxc
 set(FLUX_BROADCASTER_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/compositor.hlsl")
 set(FLUX_BROADCASTER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
 set(FLUX_BROADCASTER_SHADER_HEADERS)
-foreach(entry vs_quad ps_rgba ps_rgbx ps_nv12 ps_test_pattern ps_copy ps_crossfade ps_luma ps_chroma)
+foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_nv12 ps_test_pattern ps_copy ps_crossfade ps_luma ps_chroma)
     if(entry MATCHES "^vs_")
         set(profile vs_5_1)
     else()

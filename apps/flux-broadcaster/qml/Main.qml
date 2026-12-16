@@ -463,6 +463,72 @@ ApplicationWindow {
                         }
                     }
                 }
+                /* Flux Motion titles: take a cue to program, play it out. */
+                Panel {
+                    title: qsTr("Titles")
+                    visible: EngineController.titleCues.length > 0
+                    Layout.preferredWidth: 270
+                    Layout.fillHeight: true
+                    ListView {
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        model: EngineController.titleCues
+                        spacing: 4
+                        clip: true
+                        delegate: Rectangle {
+                            id: cueRow
+                            required property var modelData
+                            width: ListView.view.width
+                            height: 50
+                            radius: 4
+                            color: modelData.active ? Qt.rgba(0.85, 0.2, 0.25, 0.18) : Theme.raised
+                            border.color: modelData.active ? Theme.live : Theme.border
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 6
+                                spacing: 6
+                                Rectangle {
+                                    width: 8; height: 8; radius: 4
+                                    color: cueRow.modelData.active ? Theme.live : cueRow.modelData.pending ? Theme.accent : Theme.border
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+                                    Text {
+                                        text: cueRow.modelData.name
+                                        color: Theme.bright
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.fontSize
+                                    }
+                                    Text {
+                                        text: cueRow.modelData.inProgram ? cueRow.modelData.status
+                                                                         : qsTr("Not in the program scene")
+                                        color: Theme.muted
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.smallFontSize
+                                    }
+                                }
+                                FluxButton {
+                                    iconName: "cue"; compact: true
+                                    tone: cueRow.modelData.active ? Theme.button : Theme.accent
+                                    ToolTip.visible: hovered; ToolTip.text: qsTr("Cue to program")
+                                    onClicked: EngineController.cueTitle(cueRow.modelData.source)
+                                }
+                                FluxButton {
+                                    iconName: "uncue"; compact: true; tone: "transparent"
+                                    enabled: cueRow.modelData.active
+                                    ToolTip.visible: hovered; ToolTip.text: qsTr("Uncue")
+                                    onClicked: EngineController.uncueTitle(cueRow.modelData.source)
+                                }
+                            }
+                        }
+                    }
+                }
                 Panel {
                     id: outputsPanel
                     title: qsTr("Outputs")
@@ -594,6 +660,13 @@ ApplicationWindow {
                         /* Cameras: extra delay to line one up with the others and with the sound. */
                         Item { width: 1; height: 4; visible: props.current.live === true }
                         Text { visible: props.current.live === true; text: qsTr("Sync"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold; font.capitalization: Font.AllUppercase }
+                        FluxButton {
+                            visible: props.current.title === true
+                            text: qsTr("Edit in Flux Motion")
+                            iconName: "edit"
+                            compact: true
+                            onClicked: EngineController.editTitle(props.current.source)
+                        }
                         NumberField { visible: props.current.live === true; width: parent.width; label: qsTr("Delay"); suffix: "ms"; value: props.current.syncOffsetMs || 0; onCommitted: (v) => EngineController.setSyncOffset(v) }
                     }
                 }

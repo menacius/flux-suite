@@ -20,6 +20,7 @@ static_assert(sizeof(DrawConstants) == 64);
 
 enum class Pipeline {
     LayerRgba,     /* straight alpha */
+    LayerRgbaPremultiplied,
     LayerRgbx,     /* source alpha ignored */
     LayerNv12,
     TestPattern,

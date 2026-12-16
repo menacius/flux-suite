@@ -172,6 +172,10 @@ void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, st
                 pipeline = Pipeline::LayerRgbx;
                 srvs = {{texture, draw.picture.format, 0}, {texture, draw.picture.format, 0}};
                 break;
+            case PixelLayout::RgbaPremultiplied:
+                pipeline = Pipeline::LayerRgbaPremultiplied;
+                srvs = {{texture, draw.picture.format, 0}, {texture, draw.picture.format, 0}};
+                break;
             case PixelLayout::Rgba:
                 srvs = {{texture, draw.picture.format, 0}, {texture, draw.picture.format, 0}};
                 break;

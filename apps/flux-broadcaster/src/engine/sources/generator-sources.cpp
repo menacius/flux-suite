@@ -14,6 +14,7 @@ const char *source_kind_id(SourceKind kind)
     case SourceKind::Window: return "window";
     case SourceKind::Camera: return "camera";
     case SourceKind::Image: return "image";
+    case SourceKind::Title: return "title";
     }
     return "unknown";
 }
@@ -21,7 +22,7 @@ const char *source_kind_id(SourceKind kind)
 bool source_kind_from_id(const std::string &id, SourceKind &kind)
 {
     for (SourceKind candidate : {SourceKind::TestPattern, SourceKind::Color, SourceKind::Display,
-                                 SourceKind::Window, SourceKind::Camera, SourceKind::Image}) {
+                                 SourceKind::Window, SourceKind::Camera, SourceKind::Image, SourceKind::Title}) {
         if (id == source_kind_id(candidate)) {
             kind = candidate;
             return true;

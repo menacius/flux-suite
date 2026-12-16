@@ -14,7 +14,7 @@ public:
     explicit StandaloneObsGraphicsRuntime(
         QString obs_bin_root = {}, std::uint32_t canvas_width = 1920,
         std::uint32_t canvas_height = 1080, std::uint32_t fps_num = 60,
-        std::uint32_t fps_den = 1);
+        std::uint32_t fps_den = 1, std::uint32_t adapter = 0);
     ~StandaloneObsGraphicsRuntime();
 
     StandaloneObsGraphicsRuntime(const StandaloneObsGraphicsRuntime &) = delete;

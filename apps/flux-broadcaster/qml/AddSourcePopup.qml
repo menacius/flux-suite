@@ -24,6 +24,10 @@ Popup {
         } else if (k === "test_pattern" || k === "color") {
             EngineController.addSource(k, k === "color" ? "#202a44" : "", "")
             close()
+        } else if (k === "title") {
+            kind = k
+            choices = []
+            EngineController.refreshMotionTitles()
         } else {
             kind = k
             choices = EngineController.targets(k)
@@ -56,7 +60,8 @@ Popup {
             Text {
                 text: popup.kind === "" ? qsTr("Add a source") :
                       popup.kind === "display" ? qsTr("Choose a display") :
-                      popup.kind === "window" ? qsTr("Choose a window") : qsTr("Choose a camera")
+                      popup.kind === "window" ? qsTr("Choose a window") :
+                      popup.kind === "title" ? qsTr("Choose a Flux Motion title") : qsTr("Choose a camera")
                 color: Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
@@ -72,6 +77,7 @@ Popup {
                     { k: "display", icon: "source-display", label: qsTr("Display capture") },
                     { k: "window", icon: "source-window", label: qsTr("Window capture") },
                     { k: "camera", icon: "source-camera", label: qsTr("Camera / capture card") },
+                    { k: "title", icon: "source-title", label: qsTr("Flux Motion title") },
                     { k: "image", icon: "source-image", label: qsTr("Image…") },
                     { k: "color", icon: "source-color", label: qsTr("Colour") },
                     { k: "test_pattern", icon: "source-test-pattern", label: qsTr("Test pattern") }
@@ -86,11 +92,13 @@ Popup {
             }
 
             Repeater {
-                model: popup.choices
+                model: popup.kind === "title" ? EngineController.motionTitles : popup.choices
                 delegate: SelectableRow {
                     required property var modelData
                     width: contentColumn.width
-                    iconName: popup.kind === "camera" ? "source-camera" : popup.kind === "window" ? "source-window" : "source-display"
+                    iconName: popup.kind === "camera" ? "source-camera" : popup.kind === "window" ? "source-window" :
+                              popup.kind === "title" ? "source-title" : "source-display"
+                    detail: popup.kind === "title" ? modelData.width + "×" + modelData.height : ""
                     label: modelData.label
                     onClicked: {
                         EngineController.addSource(popup.kind, modelData.id, modelData.label)
@@ -99,8 +107,14 @@ Popup {
                 }
             }
             Text {
-                visible: popup.kind !== "" && popup.choices.length === 0
-                text: popup.kind === "camera" ? qsTr("No cameras found") : qsTr("Nothing to capture")
+                visible: popup.kind === "title" ? (EngineController.motionState !== "" || EngineController.motionTitles.length === 0)
+                                                : popup.kind !== "" && popup.choices.length === 0
+                wrapMode: Text.Wrap
+                width: contentColumn.width
+                text: popup.kind === "title" ? (EngineController.motionState === "loading" ? qsTr("Starting Flux Motion…")
+                                                : EngineController.motionState !== "" ? EngineController.motionState
+                                                : qsTr("No titles in Flux Motion yet"))
+                      : popup.kind === "camera" ? qsTr("No cameras found") : qsTr("Nothing to capture")
                 color: Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSize

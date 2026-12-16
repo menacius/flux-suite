@@ -13,10 +13,12 @@
 #include <atomic>
 #include <map>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace flux::broadcaster::engine {
 
-enum class SourceKind { TestPattern, Color, Display, Window, Camera, Image };
+enum class SourceKind { TestPattern, Color, Display, Window, Camera, Image, Title };
 
 const char *source_kind_id(SourceKind kind);   /* stable, for saved files */
 bool source_kind_from_id(const std::string &id, SourceKind &kind);
@@ -24,6 +26,7 @@ bool source_kind_from_id(const std::string &id, SourceKind &kind);
 /* How the compositor must sample the picture. */
 enum class PixelLayout {
     Rgba, /* straight alpha */
+    RgbaPremultiplied,
     Rgbx, /* alpha ignored */
     Nv12, /* two planes of one texture, BT.709 limited */
 };
@@ -44,6 +47,9 @@ struct SourceFrameContext {
     /* The frame fence value this frame will signal when complete. */
     std::uint64_t frameFenceValue;
     double timeSeconds;
+    /* Fences to signal on the queue once the frame is submitted, with the
+     * value; the GPU sets them when the frame's work is done. */
+    std::vector<std::pair<ComPtr<ID3D12Fence>, std::uint64_t>> afterSubmit = {};
 };
 
 /* Settings are plain strings so they round-trip through the saved scene

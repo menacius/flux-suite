@@ -17,6 +17,7 @@
 #include "d3d12/d3d11-bridge.h"
 #include "d3d12/d3d12-context.h"
 #include "media/video-frame-sink.h"
+#include "motion/motion-link.h"
 #include "render-graph.h"
 #include "scene.h"
 #include "sources/source.h"
@@ -73,8 +74,15 @@ public:
                           SourceId id = 0);
     void destroySource(SourceId id);
     std::string sourceStatus(SourceId id) const;
+    std::shared_ptr<Source> source(SourceId id) const;
     /* Extra delay for a live source (camera), seconds; see Source. */
     void setSourceSyncOffset(SourceId id, double seconds);
+
+    /* Flux Motion: the title server link (started on first use), its titles
+     * (waits for the server), and live control of a title source. */
+    std::shared_ptr<MotionLink> motion();
+    std::vector<MotionTitle> motionTitles(std::string *error);
+    bool cueTitle(SourceId id, bool on, int row = -1);
     std::pair<std::uint32_t, std::uint32_t> sourceSize(SourceId id) const;
 
     /* The scenes to render from the next frame on. */
@@ -115,6 +123,9 @@ private:
     std::unique_ptr<D3D12Context> m_context;
     std::unique_ptr<CompositorPipelines> m_pipelines;
     std::unique_ptr<TexturePool> m_pool;
+    /* Before the sources: title sources keep using it until they are gone. */
+    std::shared_ptr<MotionLink> m_motion;
+    std::mutex m_motionMutex;
     std::unique_ptr<D3D11Bridge> m_bridge;
     std::mutex m_bridgeMutex;
     Compositor m_compositor;

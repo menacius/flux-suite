@@ -39,6 +39,15 @@ float4 ps_rgba(VSOut i) : SV_Target
     return float4(c.rgb, c.a * params.x);
 }
 
+// Premultiplied alpha (Flux Motion titles): back to straight alpha after
+// filtering, so the layer blends like every other one.
+float4 ps_rgba_premultiplied(VSOut i) : SV_Target
+{
+    float4 c = tex0.Sample(linearClamp, i.uv);
+    float3 rgb = c.a > 0.0 ? saturate(c.rgb / c.a) : 0.0.xxx;
+    return float4(rgb, c.a * params.x);
+}
+
 // Same, ignoring source alpha (display/window capture has undefined alpha).
 float4 ps_rgbx(VSOut i) : SV_Target
 {

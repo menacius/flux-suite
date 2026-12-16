@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phase 3 (multiple outputs, canvases) and camera sync, Development Version 9.
+Phase 3 (multiple outputs, canvases) and camera sync, Flux Motion titles (phase 4), Development Version 10.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -49,6 +49,14 @@ Environment variables for development:
 - `FLUX_BROADCASTER_CAMERA_LOG=<folder>`: writes `camera-N.csv` per camera with
   the driver timestamp, arrival and engine tick of every frame, for measuring
   cadence and sync between devices.
+- `FLUX_BROADCASTER_MOTION_RENDERER=<path>`: the `flux-motion-renderer.exe` that
+  runs Flux Motion titles (default: the Flux Suite install). Its log goes to
+  `%TEMP%\flux-broadcaster-motion.log`.
+- `FLUX_BROADCASTER_MOTION_CONFIG=<folder>`: a Flux Motion title store of its own
+  instead of the editor's (tests). A title source's `title` setting may also be a
+  `.fxm`/`.fxmt` file, imported into the store when shown.
+- `FLUX_BROADCASTER_TEST_CUE="cue@<s>,uncue@<s>,..."`: cues or uncues every title
+  source at those times; stderr shows when each result reached the program.
 
 To check sync, put the test pattern in program and add the test tone: the
 pattern flashes a white square during the first 100 ms of every second, the
