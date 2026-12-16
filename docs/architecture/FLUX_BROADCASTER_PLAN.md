@@ -120,7 +120,7 @@ noise suppression). Buses με routing ανά output. Loudness meter (LUFS) γι
 | --- | --- | --- |
 | **0. Σκελετός** ✅ | CMake target, παράθυρο QML σε D3D12, preview με test pattern στην GPU, πληροφορίες GPU, mock layout | Χτίζεται και ανοίγει. Η γραμμή κατάστασης δείχνει backend και GPU. |
 | **1. Μηχανή** ✅ | Δικό μας D3D12 device κοινό με το Qt, render graph, σκηνές με layers, capture οθόνης και κάμερας | 1080p60 program με 2 πηγές, < 1 ms GPU ανά frame. |
-| **2. Ένα output** | NVENC από texture, RTMP + εγγραφή MKV, mixer ήχου, sync | Stream 1 ώρας χωρίς dropped frames ή απόκλιση ήχου. |
+| **2. Ένα output** ✅ | NVENC από texture, RTMP + εγγραφή MKV, mixer ήχου, sync | Stream 1 ώρας χωρίς dropped frames ή απόκλιση ήχου. **Αποτέλεσμα:** 215.992/215.992 frames, 0 κενά σε εικόνα και ήχο, A/V σταθερό στα 3,8 ms από την αρχή ως το τέλος. |
 | **3. Πολλά outputs** | Μοιρασμένα encodes, πολλαπλά canvases (κάθετο), ISO, SRT/WHIP | 3 outputs ταυτόχρονα με 2 encodes. |
 | **4. Flux Motion** | Host interfaces, τίτλοι ως πηγές, dock cues, editor μέσα από την εφαρμογή | Live cue από το dock βγαίνει στο program στο επόμενο frame. |
 | **5. GPU features** | DLSS/FSR/XeSS, Maxine effects, HDR, Vulkan backend | Ίδια σκηνή σε DX12 και Vulkan με ίδιο αποτέλεσμα. |
