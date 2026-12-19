@@ -223,15 +223,25 @@ std::vector<CaptureTarget> list_capture_windows()
 }
 
 GraphicsCaptureSource::GraphicsCaptureSource(D3D11Bridge &bridge, SourceKind kind, const std::string &target,
-                                             bool cursor, const std::string &format)
+                                             bool cursor, const std::string &format, bool audio)
     : m_bridge(bridge), m_kind(kind), m_target(target), m_cursor(cursor), m_format(format)
 {
+    if (audio && kind == SourceKind::Window)
+        m_audio = std::make_shared<media::SwitchableInput>();
     if (!wgc::GraphicsCaptureSession::IsSupported())
         throw std::runtime_error("Windows Graphics Capture is not supported on this system");
     m_fence = m_bridge.createSharedFence();
     /* A window that is not open yet (or a display that is off) is not an
      * error: addToGraph() retries until it appears. */
     tryStart();
+}
+
+GraphicsCaptureSource::GraphicsCaptureSource(D3D11Bridge &bridge, ItemMaker item)
+    : m_bridge(bridge), m_kind(SourceKind::Browser), m_makeItem(std::move(item)), m_cursor(false), m_format("sdr")
+{
+    if (!wgc::GraphicsCaptureSession::IsSupported())
+        throw std::runtime_error("Windows Graphics Capture is not supported on this system");
+    m_fence = m_bridge.createSharedFence();
 }
 
 GraphicsCaptureSource::~GraphicsCaptureSource()
@@ -246,7 +256,11 @@ bool GraphicsCaptureSource::tryStart()
     try {
         auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
         wgc::GraphicsCaptureItem item{nullptr};
-        if (m_kind == SourceKind::Display) {
+        if (m_makeItem) {
+            item = m_makeItem();
+            if (!item)
+                return false;
+        } else if (m_kind == SourceKind::Display) {
             HMONITOR monitor = nullptr;
             for (const MonitorEntry &entry : enumerate_monitors()) {
                 if (narrow(entry.device) == m_target || (m_target.empty() && entry.primary))
@@ -267,6 +281,14 @@ bool GraphicsCaptureSource::tryStart()
             if (!window)
                 return false;
             m_window = window;
+            if (m_audio) {
+                DWORD process = 0;
+                GetWindowThreadProcessId(window, &process);
+                if (process && process != m_audioProcess) {
+                    m_audioProcess = process;
+                    m_audio->set(std::make_shared<media::ProcessLoopbackInput>(process));
+                }
+            }
             const DisplayColor color = captureColor(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST));
             m_hdrCapable = color.hdrCapable;
             m_hdr = color.hdr;
@@ -303,7 +325,7 @@ bool GraphicsCaptureSource::tryStart()
         }
         m_session.StartCapture();
         m_capturing = true;
-        std::fprintf(stderr, "[capture] %s: %s\n", m_target.empty() ? "primary display" : m_target.c_str(),
+        std::fprintf(stderr, "[capture] %s: %s\n", m_makeItem ? "browser page" : m_target.empty() ? "primary display" : m_target.c_str(),
                      m_hdr ? ("HDR, SDR white " + std::to_string(int(m_sdrWhiteNits.load() + 0.5f)) + " nits, peak " +
                               std::to_string(int(m_maxNits.load() + 0.5f)) + " nits")
                                  .c_str()
@@ -460,7 +482,7 @@ bool GraphicsCaptureSource::addToGraph(SourceFrameContext &frame, SourcePicture 
     /* The display may switch HDR on or off, its SDR white may change, and a
      * window may move to another display: check every two seconds. A
      * switch restarts the capture in the other format. */
-    if (m_session && frame.timeSeconds - m_lastColorCheck >= 2.0) {
+    if (m_session && !m_makeItem && frame.timeSeconds - m_lastColorCheck >= 2.0) {
         m_lastColorCheck = frame.timeSeconds;
         const DisplayColor color = captureColor(currentMonitor());
         m_sdrWhiteNits = color.sdrWhiteNits;
@@ -485,9 +507,11 @@ bool GraphicsCaptureSource::addToGraph(SourceFrameContext &frame, SourcePicture 
     /* Shared textures decay to COMMON between uses on different devices. */
     picture.texture = frame.graph.importTexture(slot.texture.d3d12.Get(), {slot.width, slot.height, slot.format},
                                                 D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON,
-                                                m_kind == SourceKind::Display ? "Display capture" : "Window capture");
+                                                m_makeItem                      ? "Browser page"
+                                                : m_kind == SourceKind::Display ? "Display capture"
+                                                                                : "Window capture");
     const bool hdr = slot.format == DXGI_FORMAT_R16G16B16A16_FLOAT;
-    picture.layout = hdr ? PixelLayout::ScRgb : PixelLayout::Rgbx;
+    picture.layout = hdr ? PixelLayout::ScRgb : m_makeItem ? PixelLayout::RgbaPremultiplied : PixelLayout::Rgbx;
     picture.format = slot.format;
     /* scRGB 1.0 is 80 nits; the canvas's 1.0 is the desktop's SDR white. */
     const float white = std::max(1.0f, m_sdrWhiteNits.load());

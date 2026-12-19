@@ -30,7 +30,7 @@ if(MSVC)
 endif()
 
 # QQuickRhiItem needs Qt 6.7.
-find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 Widgets Svg)
 find_package(Qt6 QUIET OPTIONAL_COMPONENTS ShaderTools)
 qt_standard_project_setup(REQUIRES 6.7)
 
@@ -62,6 +62,20 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/sources/image-source.h
     src/engine/sources/title-source.cpp
     src/engine/sources/title-source.h
+    src/engine/sources/audio-source.cpp
+    src/engine/sources/audio-source.h
+    src/engine/sources/queued-video-source.cpp
+    src/engine/sources/queued-video-source.h
+    src/engine/sources/media-source.cpp
+    src/engine/sources/media-source.h
+    src/engine/sources/ndi-source.cpp
+    src/engine/sources/ndi-source.h
+    src/engine/sources/browser-source.cpp
+    src/engine/sources/browser-source.h
+    src/engine/sources/whip-server.cpp
+    src/engine/sources/whip-server.h
+    src/engine/sources/whip-source.cpp
+    src/engine/sources/whip-source.h
     src/engine/motion/motion-link.cpp
     src/engine/motion/titles-audio.cpp
     src/engine/motion/motion-link.h
@@ -74,8 +88,16 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/nvenc-encoder.h
     src/engine/media/audio-input.cpp
     src/engine/media/audio-input.h
+    src/engine/media/asio-input.cpp
+    src/engine/media/asio-input.h
     src/engine/media/audio-mixer.cpp
+    src/engine/media/audio-filters.cpp
+    src/engine/media/audio-filters.h
+    src/engine/media/loudness-meter.cpp
+    src/engine/media/loudness-meter.h
+    src/engine/media/audio-monitor.cpp
     src/engine/media/audio-mixer.h
+    src/engine/media/audio-monitor.h
     src/engine/media/audio-encoder.cpp
     src/engine/media/audio-encoder.h
     src/engine/media/muxer.cpp
@@ -84,8 +106,13 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/output-manager.h
     src/engine/media/replay-buffer.cpp
     src/engine/media/replay-buffer.h
+    src/engine/plugins/plugin-manager.cpp
+    src/engine/plugins/plugin-manager.h
+    sdk/include/flux-broadcaster-plugin.h
 )
-target_include_directories(flux-broadcaster-engine PUBLIC src)
+target_include_directories(flux-broadcaster-engine PUBLIC src sdk/include)
+target_compile_definitions(flux-broadcaster-engine PRIVATE
+    FLUX_BROADCASTER_SEMANTIC_VERSION="${FLUX_BROADCASTER_SEMANTIC_VERSION}")
 
 # FFmpeg (muxing, RTMP/SRT/WHIP, AAC, Opus) and the NVENC headers (ffnvcodec),
 # from the OBS dependency package (obs-deps, "windows-deps" x64).
@@ -101,25 +128,55 @@ if(FLUX_BROADCASTER_FFMPEG)
 endif()
 if(NOT "${FLUX_FFMPEG_SEARCH}" STREQUAL "${FLUX_FFMPEG_SEARCH_USED}")
     unset(FLUX_FFMPEG_INCLUDE_DIR CACHE)
-    foreach(component avformat avcodec avutil)
+    foreach(component avformat avcodec avutil swscale swresample)
         unset(FLUX_${component}_LIBRARY CACHE)
     endforeach()
     set(FLUX_FFMPEG_SEARCH_USED "${FLUX_FFMPEG_SEARCH}" CACHE INTERNAL "")
 endif()
 find_path(FLUX_FFMPEG_INCLUDE_DIR libavformat/avformat.h PATHS "${FLUX_FFMPEG_SEARCH}/include" NO_DEFAULT_PATH REQUIRED)
 find_path(FLUX_NVENC_INCLUDE_DIR ffnvcodec/nvEncodeAPI.h HINTS "${FLUX_BROADCASTER_DEPS}/include" REQUIRED)
-foreach(component avformat avcodec avutil)
+foreach(component avformat avcodec avutil swscale swresample)
     find_library(FLUX_${component}_LIBRARY ${component} PATHS "${FLUX_FFMPEG_SEARCH}/lib" NO_DEFAULT_PATH REQUIRED)
 endforeach()
 target_include_directories(flux-broadcaster-engine SYSTEM PRIVATE "${FLUX_FFMPEG_INCLUDE_DIR}" "${FLUX_NVENC_INCLUDE_DIR}")
+# Noise suppression: RNNoise and SpeexDSP, static, from obs-deps.
+find_library(FLUX_RNNOISE_LIBRARY rnnoise PATHS "${FLUX_BROADCASTER_DEPS}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(FLUX_SPEEXDSP_LIBRARY speexdsp PATHS "${FLUX_BROADCASTER_DEPS}/lib" NO_DEFAULT_PATH REQUIRED)
+# Only the filters see obs-deps' include folder: it has another FFmpeg's headers.
+set_source_files_properties(src/engine/media/audio-filters.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${FLUX_BROADCASTER_DEPS}/include")
+target_link_libraries(flux-broadcaster-engine PUBLIC "${FLUX_RNNOISE_LIBRARY}" "${FLUX_SPEEXDSP_LIBRARY}")
 target_link_libraries(flux-broadcaster-engine PUBLIC
-    "${FLUX_avformat_LIBRARY}" "${FLUX_avcodec_LIBRARY}" "${FLUX_avutil_LIBRARY}")
+    "${FLUX_avformat_LIBRARY}" "${FLUX_avcodec_LIBRARY}" "${FLUX_avutil_LIBRARY}"
+    "${FLUX_swscale_LIBRARY}" "${FLUX_swresample_LIBRARY}")
+# WHIP input: libdatachannel (WebRTC), from obs-deps.
+find_library(FLUX_DATACHANNEL_LIBRARY datachannel PATHS "${FLUX_BROADCASTER_DEPS}/lib" NO_DEFAULT_PATH REQUIRED)
+set_source_files_properties(src/engine/sources/whip-server.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${FLUX_BROADCASTER_DEPS}/include")
+target_link_libraries(flux-broadcaster-engine PUBLIC "${FLUX_DATACHANNEL_LIBRARY}" ws2_32 iphlpapi)
+# Browser source: the WebView2 SDK (NuGet Microsoft.Web.WebView2). Its loader is
+# linked in; the runtime is part of Windows 11.
+file(GLOB FLUX_WEBVIEW2_PACKAGES LIST_DIRECTORIES true
+     "$ENV{USERPROFILE}/.nuget/packages/microsoft.web.webview2/*")
+list(SORT FLUX_WEBVIEW2_PACKAGES COMPARE NATURAL ORDER DESCENDING)
+set(FLUX_WEBVIEW2_ROOT "" CACHE PATH "Microsoft.Web.WebView2 NuGet package folder (has build/native)")
+find_path(FLUX_WEBVIEW2_INCLUDE_DIR WebView2.h
+    PATHS "${FLUX_WEBVIEW2_ROOT}" ${FLUX_WEBVIEW2_PACKAGES}
+    PATH_SUFFIXES build/native/include NO_DEFAULT_PATH REQUIRED)
+find_library(FLUX_WEBVIEW2_LIBRARY WebView2LoaderStatic
+    PATHS "${FLUX_WEBVIEW2_INCLUDE_DIR}/../x64" NO_DEFAULT_PATH REQUIRED)
+target_include_directories(flux-broadcaster-engine SYSTEM PRIVATE "${FLUX_WEBVIEW2_INCLUDE_DIR}")
+target_link_libraries(flux-broadcaster-engine PUBLIC "${FLUX_WEBVIEW2_LIBRARY}" CoreMessaging version shlwapi)
+# NDI 6 SDK headers (the runtime is loaded when an NDI source opens).
+find_path(FLUX_NDI_INCLUDE_DIR Processing.NDI.Lib.h
+    PATHS "$ENV{NDI_SDK_DIR}/Include" "C:/Program Files/NDI/NDI 6 SDK/Include" NO_DEFAULT_PATH REQUIRED)
+target_include_directories(flux-broadcaster-engine SYSTEM PRIVATE "${FLUX_NDI_INCLUDE_DIR}")
 get_filename_component(FLUX_FFMPEG_LIB_DIR "${FLUX_avformat_LIBRARY}" DIRECTORY)
 get_filename_component(FLUX_FFMPEG_ROOT "${FLUX_FFMPEG_LIB_DIR}" DIRECTORY)
 set(FLUX_FFMPEG_BIN_DIR "${FLUX_FFMPEG_ROOT}/bin")
 target_link_libraries(flux-broadcaster-engine PUBLIC
     d3d12 dxgi d3d11 dxguid windowsapp
-    mfplat mfreadwrite mf mfuuid windowscodecs dwmapi avrt ole32)
+    mfplat mfreadwrite mf mfuuid windowscodecs dwmapi avrt ole32 mmdevapi cfgmgr32)
 target_compile_definitions(flux-broadcaster-engine PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 if(MSVC)
     target_compile_options(flux-broadcaster-engine PRIVATE /bigobj /W4 /wd4100)
@@ -134,7 +191,7 @@ find_program(FLUX_FXC fxc
 set(FLUX_BROADCASTER_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/compositor.hlsl")
 set(FLUX_BROADCASTER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
 set(FLUX_BROADCASTER_SHADER_HEADERS)
-foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_test_pattern ps_copy ps_crossfade ps_monitor ps_luma ps_chroma)
+foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_linear ps_filter ps_test_pattern ps_copy ps_crossfade ps_monitor ps_luma ps_chroma ps_fsr_easu ps_fsr_rcas)
     if(entry MATCHES "^vs_")
         set(profile vs_5_1)
     else()
@@ -153,21 +210,46 @@ endforeach()
 target_sources(flux-broadcaster-engine PRIVATE ${FLUX_BROADCASTER_SHADER_HEADERS})
 target_include_directories(flux-broadcaster-engine PRIVATE "${FLUX_BROADCASTER_SHADER_DIR}")
 
+# Tests of the engine parts that need no GPU (ctest -C RelWithDebInfo).
+enable_testing()
+add_executable(flux-broadcaster-tests tests/engine-tests.cpp)
+target_link_libraries(flux-broadcaster-tests PRIVATE flux-broadcaster-engine)
+target_include_directories(flux-broadcaster-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+add_test(NAME flux-broadcaster-engine COMMAND flux-broadcaster-tests)
+
+# The plugin SDK's example (sdk/examples), in C. Built beside the program,
+# not into its plugins folder: the tests load it from where it is built.
+enable_language(C)
+add_library(flux-broadcaster-example-plugin MODULE sdk/examples/example-plugin.c)
+target_include_directories(flux-broadcaster-example-plugin PRIVATE sdk/include)
+set_target_properties(flux-broadcaster-example-plugin PROPERTIES
+    OUTPUT_NAME "flux-example-plugin"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sdk-examples")
+add_dependencies(flux-broadcaster-tests flux-broadcaster-example-plugin)
+target_compile_definitions(flux-broadcaster-tests PRIVATE
+    FLUX_TEST_PLUGIN_DIR="$<TARGET_FILE_DIR:flux-broadcaster-example-plugin>")
+# A test NDI sender ("Flux Test": a flash and a beep every second).
+add_executable(flux-broadcaster-ndi-send tests/ndi-send.cpp)
+target_include_directories(flux-broadcaster-ndi-send SYSTEM PRIVATE "${FLUX_NDI_INCLUDE_DIR}")
+
 qt_add_executable(flux-broadcaster WIN32
     src/app/main.cpp
     resources/flux-broadcaster.rc   # exe icon and version information
 )
 target_link_libraries(flux-broadcaster PRIVATE
     flux-broadcaster-engine
-    Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    Qt6::Widgets Qt6::Svg   # the Flux Suite splash card (flux-brand-card.h)
     Qt6::GuiPrivate   # <rhi/qrhi.h> before Qt 6.9 is exported from the private include tree
+    pdh               # GPU usage counters
     crypt32)          # DPAPI for the stream key
 target_compile_definitions(flux-broadcaster PRIVATE
     FLUX_BROADCASTER_SEMANTIC_VERSION="${FLUX_BROADCASTER_SEMANTIC_VERSION}"
     FLUX_BROADCASTER_DEVELOPMENT_VERSION="${FLUX_BROADCASTER_DEVELOPMENT_VERSION}")
 set_target_properties(flux-broadcaster PROPERTIES OUTPUT_NAME "Flux Broadcaster")
 # The generated QML type registrations include the headers by file name.
-target_include_directories(flux-broadcaster PRIVATE src src/ui "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_include_directories(flux-broadcaster PRIVATE src src/ui src/remote "${CMAKE_CURRENT_BINARY_DIR}/generated"
+    "${FLUX_SUITE_COMMON_DIR}/Shared")
 
 set(FLUX_BROADCASTER_QML
     qml/Main.qml
@@ -182,9 +264,16 @@ set(FLUX_BROADCASTER_QML
     qml/NumberField.qml
     qml/AddSourcePopup.qml
     qml/AudioStrip.qml
-    qml/AddAudioPopup.qml
+    qml/FiltersView.qml
+    qml/FilterList.qml
+    qml/FilterParams.qml
+    qml/SettingRow.qml
+    qml/SettingChoice.qml
+    qml/FluxColorPicker.qml
+    qml/FluxColorPopup.qml
+    qml/FluxSlider.qml
     qml/OutputSettingsPopup.qml
-    qml/TitlesDock.qml
+    qml/GraphicsDock.qml
     qml/CommandPalette.qml
     qml/DockManager.qml
     qml/DockArea.qml
@@ -193,6 +282,33 @@ set(FLUX_BROADCASTER_QML
     qml/HotkeysDialog.qml
     qml/TabGroup.qml
     qml/ScenesDock.qml
+    qml/WorkspaceMenu.qml
+    qml/MonitorPopup.qml
+    qml/SettingsDialog.qml
+    qml/FluxWindow.qml
+    qml/DockStack.qml
+    qml/FluxSwitch.qml
+    qml/SourceSettingsWindow.qml
+    qml/SceneSettingsWindow.qml
+    qml/FormCheck.qml
+    qml/FormChoice.qml
+    qml/FormField.qml
+    qml/FormHeading.qml
+    qml/FormHint.qml
+    qml/FormLabel.qml
+    qml/FormNumberBox.qml
+    qml/FormTabs.qml
+    qml/FormTableRow.qml
+    qml/GraphicsCalls.qml
+    qml/DataSourcesWindow.qml
+    qml/TableMappingWindow.qml
+    qml/VariablesWindow.qml
+    qml/TemplateLibraryWindow.qml
+    qml/Sparkline.qml
+    qml/StatTile.qml
+    qml/PerformanceView.qml
+    qml/ProjectorWindow.qml
+    qml/ProjectorManager.qml
 )
 # The QML lives in qml/ but belongs to the module's root directory.
 foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)
@@ -211,14 +327,26 @@ qt_add_qml_module(flux-broadcaster
     SOURCES
         src/ui/gpu-status.cpp
         src/ui/gpu-status.h
+        src/ui/performance-monitor.cpp
+        src/ui/performance-monitor.h
         src/ui/output-controller.cpp
         src/ui/output-controller.h
         src/ui/engine-controller.cpp
         src/ui/engine-controller.h
         src/ui/layout-store.cpp
         src/ui/layout-store.h
+        src/ui/app-settings.cpp
+        src/ui/app-settings.h
+        src/ui/workspace.cpp
+        src/ui/workspace.h
         src/ui/video-monitor-item.cpp
         src/ui/video-monitor-item.h
+        src/ui/source-preview-item.cpp
+        src/ui/source-preview-item.h
+        src/remote/websocket-server.cpp
+        src/remote/websocket-server.h
+        src/remote/remote-server.cpp
+        src/remote/remote-server.h
 )
 
 qt_add_resources(flux-broadcaster "flux_broadcaster_icons"
@@ -248,13 +376,19 @@ endif()
 # Run from the build tree: copy the Qt runtime next to the executable.
 # FFmpeg's DLLs and what they load, next to the executable.
 if(FLUX_BROADCASTER_FFMPEG)
-    set(FLUX_FFMPEG_RUNTIME avformat-62 avcodec-62 avutil-60 swresample-6)
+    set(FLUX_FFMPEG_RUNTIME avformat-62 avcodec-62 avutil-60 swresample-6 swscale-9)
 else()
-    set(FLUX_FFMPEG_RUNTIME avformat-62 avcodec-62 avutil-60 swresample-6 zlib librist srt libx264-164)
+    set(FLUX_FFMPEG_RUNTIME avformat-62 avcodec-62 avutil-60 swresample-6 swscale-9 zlib librist srt libx264-164)
 endif()
 foreach(dll IN LISTS FLUX_FFMPEG_RUNTIME)
     add_custom_command(TARGET flux-broadcaster POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${FLUX_FFMPEG_BIN_DIR}/${dll}.dll" "$<TARGET_FILE_DIR:flux-broadcaster>"
+        VERBATIM)
+endforeach()
+
+foreach(target IN ITEMS flux-broadcaster flux-broadcaster-tests)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${FLUX_BROADCASTER_DEPS}/bin/datachannel.dll" "$<TARGET_FILE_DIR:${target}>"
         VERBATIM)
 endforeach()
 

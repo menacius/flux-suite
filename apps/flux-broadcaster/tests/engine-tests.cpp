@@ -1,0 +1,598 @@
+/* Tests of the engine parts that need no GPU or devices: audio filters,
+ * the WebSocket API's framing, and the like. Each test returns an error
+ * message, empty when it passed. */
+
+#include "engine/media/asio-input.h"
+#include "engine/media/audio-filters.h"
+#include "engine/media/audio-mixer.h"
+#include "engine/media/media-clock.h"
+#include "engine/scene.h"
+#include "engine/sources/media-source.h"
+#include "engine/plugins/plugin-manager.h"
+
+#include <windows.h>
+#include <filesystem>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <cstdio>
+#include <functional>
+#include <random>
+#include <thread>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+using namespace flux::broadcaster;
+
+namespace {
+
+double rms(const std::vector<float> &samples, std::size_t from)
+{
+    double sum = 0;
+    for (std::size_t i = from; i < samples.size(); ++i)
+        sum += double(samples[i]) * samples[i];
+    return std::sqrt(sum / double(std::max<std::size_t>(1, samples.size() - from)));
+}
+
+std::vector<float> run_filter(const std::string &kind, std::map<std::string, double> values, std::vector<float> in)
+{
+    media::AudioFilterChain chain({media::AudioFilterSpec{kind, kind, true, std::move(values)}});
+    for (std::size_t at = 0; at < in.size(); at += media::kAudioBlock * media::kAudioChannels)
+        chain.process(in.data() + at,
+                      std::uint32_t(std::min<std::size_t>(media::kAudioBlock * media::kAudioChannels, in.size() - at) /
+                                    media::kAudioChannels));
+    return in;
+}
+
+std::string noise_suppression_reduces_noise()
+{
+    std::mt19937 random(7);
+    std::normal_distribution<float> noise(0.0f, 0.05f);
+    std::vector<float> in(std::size_t(media::kAudioRate) * 3 * media::kAudioChannels);
+    for (float &s : in)
+        s = noise(random);
+    /* After a second of learning the noise (-26 dBFS white noise), Speex
+     * takes it 10 dB down; RNNoise, trained on speech and real noise, less
+     * on synthetic white noise: 3 dB. */
+    std::string error;
+    for (const auto &[kind, most] : {std::pair{"noise_suppress", 0.708}, std::pair{"noise_suppress_speex", 0.316}}) {
+        const auto out = run_filter(kind, {}, in);
+        const double before = rms(in, in.size() / 3), after = rms(out, out.size() / 3);
+        std::printf("  %s: %.1f dB\n", kind, 20 * std::log10(after / before));
+        if (!(after < before * most))
+            error += std::string(kind) + " too little; ";
+    }
+    return error;
+}
+
+std::string noise_suppression_delay_is_10ms()
+{
+    /* An impulse comes out 480 samples later (RNNoise at mix 0: the dry path). */
+    std::vector<float> in(std::size_t(media::kAudioBlock) * 4 * media::kAudioChannels, 0.0f);
+    in[100 * media::kAudioChannels] = 1.0f;
+    const auto out = run_filter("noise_suppress", {{"mix", 0.0}}, in);
+    const std::size_t at = (100 + 480) * media::kAudioChannels;
+    if (std::abs(out[at] - 1.0f) > 1e-5f)
+        return "impulse at " + std::to_string(at) + " is " + std::to_string(out[at]);
+    return {};
+}
+
+/* FLUX_TEST_MEDIA names a video file: it decodes on the GPU and queues
+ * pictures. Skipped without it. */
+std::string media_source_decodes_on_gpu()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    engine::MediaSettings settings;
+    settings.path = path;
+    engine::MediaSource source(settings);
+    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    const std::string status = source.status();
+    std::printf("  status: %s, %zu queued\n", status.c_str(), source.queued());
+    if (status.find("(GPU)") == std::string::npos)
+        return "not decoded on the GPU: " + status;
+    if (source.queued() == 0)
+        return "no pictures queued";
+    return {};
+}
+
+/* A file that starts after the transition: ready on its first picture and
+ * silent until then, and started by the end of the transition; back to the
+ * start when it leaves the program. FLUX_TEST_MEDIA, with sound. */
+std::string media_source_waits_for_the_transition()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    engine::MediaSettings settings;
+    settings.path = path;
+    settings.start = engine::MediaStart::AfterTransition;
+    engine::MediaSource source(settings);
+    const auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    pause(1200);
+    auto state = source.state();
+    std::printf("  waiting: %s, position %.3f, %zu queued, %.0f%% in memory\n", source.status().c_str(), state.position,
+                source.queued(), state.preloaded * 100);
+    if (!state.waiting || state.position > 0.001)
+        return "does not wait at the start";
+    if (state.preloaded < 1.0)
+        return "not in memory";
+    if (source.queued() < 2)
+        return "the first pictures are not ready";
+    source.setOnAir(engine::OnAir::Entering, media::now_seconds());
+    pause(300);
+    if (!source.state().waiting)
+        return "started with the transition, not after it";
+    const double start = media::now_seconds();
+    source.setOnAir(engine::OnAir::On, start);
+    pause(700);
+    state = source.state();
+    const double expected = media::now_seconds() - start;
+    std::printf("  started: position %.3f after %.3f s\n", state.position, expected);
+    if (state.waiting || std::abs(state.position - expected) > 0.02)
+        return "did not start when the transition ended";
+    source.setOnAir(engine::OnAir::Off, media::now_seconds());
+    pause(700);
+    state = source.state();
+    if (!state.waiting || state.position > 0.001)
+        return "did not go back to the start when it left the program";
+    return {};
+}
+
+/* Restart off: held while out of the program and resumed; close when
+ * inactive: the file is let go and opened again. FLUX_TEST_MEDIA. */
+std::string media_source_holds_and_closes()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    engine::MediaSettings settings;
+    settings.path = path;
+    settings.start = engine::MediaStart::WithProgram;
+    settings.restartOnActive = false;
+    settings.closeWhenInactive = true;
+    engine::MediaSource source(settings);
+    const auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    pause(300);
+    if (source.state().preloaded >= 0 || source.status().find("Closed") == std::string::npos)
+        return "opened though nothing shows it: " + source.status();
+    source.setInUse(true); /* in the preview */
+    pause(1200);
+    if (!source.state().waiting)
+        return "does not wait in the preview";
+    source.setOnAir(engine::OnAir::On, media::now_seconds());
+    pause(900);
+    source.setOnAir(engine::OnAir::Off, media::now_seconds());
+    pause(500);
+    const double held = source.state().position;
+    pause(400);
+    if (!source.state().paused || std::abs(source.state().position - held) > 0.001 || held < 0.5)
+        return "not held where it was: " + std::to_string(held);
+    source.setOnAir(engine::OnAir::On, media::now_seconds());
+    pause(600);
+    const double on = source.state().position;
+    std::printf("  held at %.3f, %.3f after 0.6 s more\n", held, on);
+    if (on < held + 0.3 || on > held + 0.8)
+        return "did not go on from where it was";
+    source.setInUse(false);
+    pause(500);
+    if (source.status().find("Closed") == std::string::npos || source.state().preloaded >= 0 || source.queued() != 0)
+        return "not closed: " + source.status();
+    source.setInUse(true);
+    pause(1000);
+    if (source.status().find("Closed") != std::string::npos || source.state().preloaded < 1.0)
+        return "not opened again: " + source.status();
+    return {};
+}
+
+/* Settings changed while a file plays: it goes on where it was, hardware
+ * decoding and preload included, with no gap in its sound. */
+std::string media_settings_change_in_place()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    engine::MediaSettings settings;
+    settings.path = path;
+    engine::MediaSource source(settings);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    std::vector<float> block(media::kAudioBlock * 2);
+    double at = media::now_seconds() - 0.06;
+    const double started = media::now_seconds();
+    const double from = source.state().position;
+    std::size_t holes = 0, run = 0;
+    for (int i = 0; i < 190; ++i) { /* 4 s */
+        if (i == 20)
+            settings.loop = false;
+        else if (i == 40)
+            settings.hardware = false;
+        else if (i == 90)
+            settings.preload = false;
+        else if (i == 140)
+            settings.hardware = true;
+        if (i == 20 || i == 40 || i == 90 || i == 140)
+            source.apply(settings);
+        while (media::now_seconds() - 0.06 < at + double(media::kAudioBlock) / media::kAudioRate)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        source.audio()->read(at, media::kAudioBlock, block.data());
+        at += double(media::kAudioBlock) / media::kAudioRate;
+        for (std::size_t f = 0; f < media::kAudioBlock; ++f) {
+            if (block[f * 2] == 0.0f) {
+                if (++run == 24)
+                    ++holes;
+            } else {
+                run = 0;
+            }
+        }
+    }
+    const double moved = source.state().position - from, passed = media::now_seconds() - started;
+    std::printf("  moved %.3f s in %.3f s, %zu holes\n", moved, passed, holes);
+    if (std::abs(moved - passed) > 0.15)
+        return "did not play on: " + std::to_string(moved) + " in " + std::to_string(passed) + " " + source.status();
+    if (holes)
+        return "holes in the sound";
+    settings.hardware = false;
+    source.pause();
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    const double held = source.state().position;
+    source.apply(settings);
+    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    if (!source.state().paused || std::abs(source.state().position - held) > 0.05)
+        return "did not stay paused: " + std::to_string(source.state().position) + " from " + std::to_string(held);
+    return {};
+}
+
+/* A file's sound, read as the mixer reads it, has no holes, with the
+ * picture decoded on the GPU or not. FLUX_TEST_MEDIA: a file with a tone. */
+std::string media_sound_is_continuous()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    std::string failed;
+    for (const bool hardware : {false, true}) {
+        engine::MediaSettings settings;
+        settings.path = path;
+        settings.hardware = hardware;
+        engine::MediaSource source(settings);
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        std::vector<float> block(media::kAudioBlock * 2);
+        double at = media::now_seconds() - 0.06;
+        std::size_t holes = 0, silent = 0, run = 0;
+        double lead = 1e9;
+        for (int i = 0; i < 280; ++i) { /* 6 s */
+            while (media::now_seconds() - 0.06 < at + double(media::kAudioBlock) / media::kAudioRate)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            lead = std::min(lead, source.audio()->stats().lastTime - at);
+            source.audio()->read(at, media::kAudioBlock, block.data());
+            at += double(media::kAudioBlock) / media::kAudioRate;
+            for (std::size_t f = 0; f < media::kAudioBlock; ++f) {
+                if (block[f * 2] == 0.0f) {
+                    ++silent;
+                    if (++run == 24)
+                        ++holes;
+                } else {
+                    run = 0;
+                }
+            }
+        }
+        const auto stats = source.audio()->stats();
+        std::printf("  %s: %zu holes, %zu silent samples, %llu resyncs, lead %.0f ms\n", hardware ? "GPU" : "CPU", holes, silent,
+                    static_cast<unsigned long long>(stats.resyncs), lead * 1000);
+        if (holes > 0)
+            failed += std::string(hardware ? " GPU" : " CPU") + " has holes;";
+    }
+    return failed;
+}
+
+/* ---- transitions and the mixer ---- */
+
+std::string transition_sound_follows_the_picture()
+{
+    using engine::TransitionKind;
+    for (const double at : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+        for (const TransitionKind kind : {TransitionKind::Fade, TransitionKind::Wipe, TransitionKind::Slide}) {
+            const auto l = engine::transition_levels(kind, at);
+            /* Two different sounds keep their joint loudness. */
+            if (std::abs(l.out * l.out + l.in * l.in - 1.0f) > 1e-3f)
+                return "a crossfade is not of equal power at " + std::to_string(at);
+        }
+        const auto l = engine::transition_levels(TransitionKind::FadeBlack, at);
+        if (l.out > 1e-4f && l.in > 1e-4f)
+            return "through black, both scenes are heard at once";
+    }
+    const auto start = engine::transition_levels(TransitionKind::Fade, 0), end = engine::transition_levels(TransitionKind::Fade, 1);
+    if (start.out != 1.0f || start.in > 1e-4f || end.out > 1e-4f || std::abs(end.in - 1.0f) > 1e-4f)
+        return "a crossfade does not go from one scene to the other";
+
+    media::LevelEnvelope envelope;
+    for (int i = 0; i <= 600; ++i) /* longer than it remembers */
+        envelope.set(i / 60.0, i < 540 ? 0.0f : float(i - 540) / 60.0f);
+    if (std::abs(envelope.at(9.508) - 0.508f) > 1e-3f || envelope.at(20.0) != 1.0f)
+        return "the level between two pictures is " + std::to_string(envelope.at(9.508));
+    return {};
+}
+
+/* A steady sound through the real mixer; returns the last block's left and right. */
+std::array<float, 2> mixed(const std::function<void(media::AudioChannel &)> &setUp, float left, float right)
+{
+    auto input = std::make_shared<engine::MediaAudioInput>();
+    const double now = media::now_seconds();
+    std::vector<float> samples(std::size_t(media::kAudioRate) * media::kAudioChannels);
+    for (std::size_t i = 0; i < samples.size(); i += 2) {
+        samples[i] = left;
+        samples[i + 1] = right;
+    }
+    input->pushSamples(samples.data(), media::kAudioRate, now - 0.2);
+    media::AudioChannel channel;
+    channel.id = "test";
+    channel.input = input;
+    setUp(channel);
+    media::AudioMixer mixer;
+    std::mutex mutex;
+    std::array<float, 2> last{};
+    const int id = mixer.addListener([&](const float *s, std::uint32_t frames, double) {
+        std::lock_guard lock(mutex);
+        last = {s[(frames - 1) * 2], s[(frames - 1) * 2 + 1]};
+    });
+    mixer.setChannels({channel});
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    mixer.removeListener(id);
+    std::lock_guard lock(mutex);
+    return last;
+}
+
+std::string mixer_mono_and_pan()
+{
+    const auto is = [](std::array<float, 2> got, float l, float r) {
+        return std::abs(got[0] - l) < 2e-3f && std::abs(got[1] - r) < 2e-3f;
+    };
+    const auto text = [](const char *what, std::array<float, 2> got) {
+        return std::string(what) + " gives " + std::to_string(got[0]) + ", " + std::to_string(got[1]);
+    };
+    auto got = mixed([](media::AudioChannel &) {}, 0.5f, 0.1f);
+    if (!is(got, 0.5f, 0.1f))
+        return text("no change", got);
+    got = mixed([](media::AudioChannel &c) { c.mono = true; }, 0.5f, 0.1f);
+    if (!is(got, 0.3f, 0.3f))
+        return text("mono", got);
+    got = mixed([](media::AudioChannel &c) { c.pan = -1.0f; }, 0.5f, 0.1f);
+    if (!is(got, 0.5f, 0.0f))
+        return text("pan left", got);
+    got = mixed([](media::AudioChannel &c) { c.mono = true; c.pan = 1.0f; }, 0.5f, 0.1f);
+    if (!is(got, 0.05f, 0.05f))
+        return text("mono stays mono when panned", got);
+    /* A quarter of the way into a transition. */
+    got = mixed([](media::AudioChannel &c) {
+        c.presence = std::make_shared<media::AudioPresence>();
+        c.presence->program.set(media::now_seconds(), 0.25f);
+    }, 0.4f, 0.4f);
+    if (!is(got, 0.1f, 0.1f))
+        return text("a level of 0.25", got);
+    return {};
+}
+
+/* FLUX_TEST_ASIO names an installed ASIO driver (part of its name): it opens
+ * and delivers sound. Skipped without it. */
+std::string asio_device_captures()
+{
+    char wanted[256] = {};
+    std::size_t length = 0;
+    for (const auto &device : media::list_asio_devices())
+        std::printf("  %s\n", device.name.c_str());
+    if (getenv_s(&length, wanted, sizeof wanted, "FLUX_TEST_ASIO") != 0 || length == 0)
+        return {};
+    for (const auto &device : media::list_asio_devices()) {
+        if (device.name.find(wanted) == std::string::npos)
+            continue;
+        media::AsioInput pair(device.id, "1-2"), one(device.id, "1");
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        const double now = media::now_seconds();
+        std::vector<float> block(48000 * 2);
+        pair.read(now - 1.1, 48000, block.data());
+        const double level = rms(block, 0);
+        std::printf("  %s: %s, %.1f dB\n", device.name.c_str(), pair.status().c_str(), 20 * std::log10(level + 1e-9));
+        const auto stats = pair.stats();
+        std::printf("  %llu samples, %llu resyncs, error %.1f ms\n", static_cast<unsigned long long>(stats.frames),
+                    static_cast<unsigned long long>(stats.resyncs), stats.maxError * 1000);
+        if (pair.monoSound() || !one.monoSound())
+            return "one input is mono, a pair is not";
+        if (stats.frames < 48000 || one.stats().frames < 48000)
+            return pair.status();
+        return {};
+    }
+    return "no such ASIO driver";
+}
+
+/* ---- plugins: the SDK's example (sdk/examples/example-plugin.c) ---- */
+
+std::string plugin_loads_and_registers()
+{
+    auto &plugins = engine::PluginManager::instance();
+    plugins.loadFolder(FLUX_TEST_PLUGIN_DIR);
+    /* A DLL that is not a plugin is refused, with the reason. */
+    const std::filesystem::path other = std::filesystem::temp_directory_path() / "flux-plugin-test";
+    std::filesystem::create_directories(other);
+    std::error_code ec;
+    std::filesystem::copy_file("C:/Windows/System32/version.dll", other / "not-a-plugin.dll",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    plugins.loadFolder(other.string());
+
+    bool example = false, refused = false;
+    for (const auto &p : plugins.plugins()) {
+        std::printf("  %s: %s %s\n", p.name.c_str(), p.loaded ? "loaded" : "not loaded", p.error.c_str());
+        example |= p.name == "flux-example-plugin" && p.loaded && p.offers.size() == 3;
+        refused |= p.name == "not-a-plugin" && !p.loaded && p.error.find("flux_plugin_load") != std::string::npos;
+    }
+    if (!example)
+        return "the example did not load with its three offers";
+    if (!refused)
+        return "a DLL that is not a plugin was not refused";
+    if (!media::audio_filter_kind_known("com.flux.example.tremolo"))
+        return "the tremolo filter is not known";
+    if (!plugins.hasSourceKind("com.flux.example.plasma"))
+        return "the plasma source is not known";
+    return {};
+}
+
+std::string plugin_audio_filter_runs()
+{
+    /* Tremolo at 2 Hz, full depth, on a steady signal: it swings from 1 to 0. */
+    std::vector<float> in(std::size_t(media::kAudioRate) * media::kAudioChannels, 0.5f);
+    const auto out = run_filter("com.flux.example.tremolo", {{"rate", 2.0}, {"depth", 100.0}}, in);
+    const auto [lo, hi] = std::minmax_element(out.begin(), out.end());
+    std::printf("  tremolo: %.3f to %.3f\n", *lo, *hi);
+    if (*lo > 0.01f || *hi < 0.49f)
+        return "no swing";
+    return {};
+}
+
+std::string plugin_source_pushes_pictures()
+{
+    engine::PluginSource source("com.flux.example.plasma", {{"plugin", "com.flux.example.plasma"}});
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    std::printf("  status: %s, %zu queued, audio %s\n", source.status().c_str(), source.queued(),
+                source.audio() ? "yes" : "no");
+    if (source.queued() < 3)
+        return "too few pictures";
+    if (!source.audio())
+        return "no sound";
+    engine::PluginSource missing("com.example.nothing", {});
+    if (missing.status().find("not installed") == std::string::npos)
+        return "a missing plugin's source does not say so: " + missing.status();
+    return {};
+}
+
+std::string plugin_vendor_requests()
+{
+    auto &plugins = engine::PluginManager::instance();
+    std::string response, comment;
+    bool found = false;
+    const bool ok = plugins.callVendor("example", "Ping", "{}", response, comment, found);
+    std::printf("  Ping: %s\n", response.c_str());
+    if (!ok || !found || response.find("\"pong\": true") == std::string::npos)
+        return "Ping failed";
+    std::string event;
+    plugins.setVendorEventSink([&event](const std::string &v, const std::string &t, const std::string &j) { event = v + " " + t + " " + j; });
+    plugins.callVendor("example", "Announce", "{}", response, comment, found);
+    plugins.setVendorEventSink({});
+    if (event.find("example Announced") != 0)
+        return "no VendorEvent: " + event;
+    if (plugins.callVendor("example", "Nope", "{}", response, comment, found) || comment.empty())
+        return "an unknown request did not fail with a comment";
+    plugins.callVendor("nobody", "Ping", "{}", response, comment, found);
+    if (found)
+        return "an unknown vendor was found";
+    return {};
+}
+
+
+/* The largest |x[n] - 2x[n-1] + x[n-2]| over frames [from, to) of the left
+ * channel: a click is a jump far above a sine's own curvature. */
+double max_curvature(const std::vector<float> &s, std::size_t from, std::size_t to)
+{
+    double most = 0;
+    for (std::size_t f = std::max<std::size_t>(from, 2); f < to; ++f) {
+        const std::size_t i = f * media::kAudioChannels;
+        most = std::max(most, std::abs(double(s[i]) - 2.0 * s[i - 2] + s[i - 4]));
+    }
+    return most;
+}
+
+/* A setting changed while sound plays must not click: each filter takes new
+ * values in place and moves to them smoothly. (Before, every step built a new
+ * chain from silence.) A 1 kHz sine; new values at block 20; the curvature
+ * around the change may not exceed 1.5 times the larger steady one. */
+std::string filter_changes_do_not_click()
+{
+    const std::size_t block = media::kAudioBlock;
+    const std::size_t blocks = 60, change = 20;
+    std::vector<float> in(blocks * block * media::kAudioChannels);
+    for (std::size_t f = 0; f < blocks * block; ++f) {
+        const float v = 0.4f * float(std::sin(2.0 * 3.14159265358979 * 1000.0 * double(f) / media::kAudioRate));
+        in[f * 2] = v;
+        in[f * 2 + 1] = v;
+    }
+    struct Case {
+        const char *kind;
+        std::map<std::string, double> before, after;
+    };
+    const std::vector<Case> cases = {
+        {"gain", {{"db", 0.0}}, {{"db", -12.0}}},
+        {"compressor", {{"threshold_db", -18.0}}, {{"threshold_db", -30.0}, {"ratio", 4.0}, {"output_db", 6.0}}},
+        {"limiter", {{"threshold_db", -6.0}}, {{"threshold_db", -14.0}}},
+        {"expander", {{"threshold_db", -40.0}}, {{"threshold_db", -3.0}, {"ratio", 4.0}}},
+        {"eq3", {}, {{"low_db", 12.0}, {"mid_db", -9.0}, {"high_db", 6.0}}},
+        {"noise_gate", {}, {{"open_db", -20.0}, {"close_db", -24.0}}},
+        {"noise_suppress", {}, {{"mix", 0.3}}},
+        {"noise_suppress_speex", {}, {{"suppress_db", -50.0}}},
+    };
+    std::string error;
+    for (const Case &c : cases) {
+        double ratios[2];
+        for (int rebuild = 0; rebuild < 2; ++rebuild) {
+            std::vector<float> out = in;
+            std::vector<media::AudioFilterSpec> specs{{c.kind, c.kind, true, c.before}};
+            auto chain = std::make_unique<media::AudioFilterChain>(specs);
+            for (std::size_t b = 0; b < blocks; ++b) {
+                if (b == change) {
+                    specs[0].values = c.after;
+                    if (rebuild)
+                        chain = std::make_unique<media::AudioFilterChain>(specs);
+                    else if (chain->canUpdate(specs))
+                        chain->update(specs);
+                    else
+                        return std::string(c.kind) + ": cannot take new values in place";
+                }
+                chain->process(out.data() + b * block * media::kAudioChannels, std::uint32_t(block));
+            }
+            const double steady = std::max(max_curvature(out, 10 * block, change * block),
+                                           max_curvature(out, 40 * block, blocks * block));
+            const double around = max_curvature(out, change * block - 8, (change + 4) * block);
+            ratios[rebuild] = around / std::max(1e-9, steady);
+        }
+        std::printf("  %s: %.2f (a new chain: %.2f)\n", c.kind, ratios[0], ratios[1]);
+        if (ratios[0] > 1.5)
+            error += std::string(error.empty() ? "" : ", ") + c.kind + " clicks";
+    }
+    return error;
+}
+} // namespace
+
+int main()
+{
+    const std::vector<std::pair<const char *, std::function<std::string()>>> tests = {
+        {"noise suppression reduces noise", noise_suppression_reduces_noise},
+        {"noise suppression delay is 10 ms", noise_suppression_delay_is_10ms},
+        {"filter changes do not click", filter_changes_do_not_click},
+        {"media source decodes on the GPU", media_source_decodes_on_gpu},
+        {"media source waits for the transition", media_source_waits_for_the_transition},
+        {"media source holds and closes", media_source_holds_and_closes},
+        {"media sound is continuous", media_sound_is_continuous},
+        {"media settings change in place", media_settings_change_in_place},
+        {"transition sound follows the picture", transition_sound_follows_the_picture},
+        {"mixer mono and pan", mixer_mono_and_pan},
+        {"ASIO device captures", asio_device_captures},
+        {"plugin loads and registers", plugin_loads_and_registers},
+        {"plugin audio filter runs", plugin_audio_filter_runs},
+        {"plugin source pushes pictures", plugin_source_pushes_pictures},
+        {"plugin vendor requests", plugin_vendor_requests},
+    };
+    int failed = 0;
+    for (const auto &[name, test] : tests) {
+        const std::string error = test();
+        std::printf("%s %s%s%s\n", error.empty() ? "PASS" : "FAIL", name, error.empty() ? "" : ": ", error.c_str());
+        failed += error.empty() ? 0 : 1;
+    }
+    return failed == 0 ? 0 : 1;
+}

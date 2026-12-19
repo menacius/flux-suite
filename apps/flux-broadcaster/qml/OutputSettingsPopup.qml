@@ -7,16 +7,15 @@ import Flux.Broadcaster
 /* Settings of one output: where it goes, what it carries, how it is
  * encoded. Encoder settings apply the next time the output starts; outputs
  * that end up with the same feed, size and encoder settings share an encode. */
-Popup {
+FluxWindow {
     id: settingsPopup
     property string outputId
-    width: 580
-    height: Math.min(body.implicitHeight + 32, parent ? parent.height - 80 : 760)
-    anchors.centerIn: Overlay.overlay
+    title: qsTr("Output: %1").arg(s.name || "")
+    width: 600
+    height: Math.min(body.implicitHeight + 32, 800)
+    minimumWidth: 480
+    minimumHeight: 320
     padding: 16
-    modal: true
-    focus: true
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     function edit(id) { outputId = id; feedChoices = EngineController.feedChoices(); open() }
 
@@ -32,8 +31,6 @@ Popup {
     property var feedChoices: []
     function set(key, value) { OutputController.setOutputSetting(outputId, key, value) }
 
-    background: Rectangle { color: Theme.window; radius: 8; border.color: Theme.borderStrong }
-    Overlay.modal: Rectangle { color: "#99000000" }
 
     FolderDialog {
         id: folderDialog
@@ -103,7 +100,7 @@ Popup {
         popup.background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 4 }
     }
 
-    contentItem: Flickable {
+    windowContent: Flickable {
         contentHeight: body.implicitHeight
         clip: true
         ColumnLayout {
@@ -331,6 +328,23 @@ Popup {
                     values: [96, 128, 160, 192, 256, 320]
                     model: ["96 kbps", "128 kbps", qsTr("160 kbps (default)"), "192 kbps", "256 kbps", "320 kbps"]
                 }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: qsTr("Audio track") }
+                Choice {
+                    settingKey: "audioTrack"
+                    values: [1, 2, 3, 4, 5, 6]
+                    model: [qsTr("Track 1 (default)"), qsTr("Track 2"), qsTr("Track 3"), qsTr("Track 4"), qsTr("Track 5"), qsTr("Track 6")]
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("The output carries the sources routed to this track (a source's Audio page chooses its tracks).")
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.smallFontSize
             }
 
             Rectangle { Layout.fillWidth: true; Layout.topMargin: 8; height: 1; color: Theme.border }

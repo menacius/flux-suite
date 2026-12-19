@@ -15,6 +15,7 @@
 #include <atomic>
 #include "source.h"
 #include "../motion/motion-link.h"
+#include "../motion/titles-audio.h"
 
 #include <memory>
 #include <mutex>
@@ -39,6 +40,8 @@ public:
     void cue(int row = -1);
     void uncue();
     MotionCueStatus cueStatus() const;
+    /* Its sound, while the title server sends it. */
+    std::shared_ptr<media::AudioInput> audio() const override { return m_audio; }
 
 private:
     void requestAttach();
@@ -46,12 +49,6 @@ private:
     void onFailed(const std::string &message);
     void onDetached(const std::string &message);
 
-public:
-    /* Engine thread, every frame: whether the title is in the program, so
-     * its sound is heard. */
-    void setOnProgram(bool on);
-
-private:
 
     D3D12Context &m_context;
     std::shared_ptr<MotionLink> m_link;
@@ -75,8 +72,7 @@ private:
     int m_resultState = 0;
     /* Engine thread: how many frames in a row the server's frame for the
      * tick did not come in time, and when to wait for it again after three. */
-    std::atomic<bool> m_onProgram{false};
-    std::shared_ptr<std::atomic<bool>> m_audioGate;
+    std::shared_ptr<TitleAudioBuffer> m_audio = std::make_shared<TitleAudioBuffer>();
     int m_lateFrames = 0;
     double m_waitAgainAt = 0.0;
     /* The frames shown lately: server value, tick time. */

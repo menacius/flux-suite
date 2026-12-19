@@ -223,8 +223,9 @@ int main(int argc, char *argv[])
         int exitCode = 8;
         InstallEngine engine;
         QObject::connect(&engine, &InstallEngine::finished, &application,
-                         [&](const QString &, bool success, const QString &) {
+                         [&](const QString &, bool success, const QString &message) {
                              exitCode = success ? 0 : 8;
+                             if (!success) qCritical("%s", qPrintable(message));
                              QTimer::singleShot(0, &application, &QCoreApplication::quit);
                          });
         engine.start(*selected, QCoreApplication::applicationDirPath(), QFileInfo(target).absoluteFilePath());

@@ -198,6 +198,111 @@ float4 ps_nv12(VSOut i) : SV_Target
     return float4(srgb_to_linear(rgb), params.x);
 }
 
+// A filtered picture: canvas units with straight alpha.
+float4 ps_linear(VSOut i) : SV_Target
+{
+    float4 c = tex0.Sample(linearClamp, i.uv);
+    return float4(c.rgb, c.a * params.x);
+}
+
+// ---- Filters ----
+// Each filter pass reads the picture so far (tex0, canvas units, straight
+// alpha) whole and writes the next one. Its values are in uvRect (p0-p3),
+// params (p4-p7) and color (p8-p10); color.w is the kind.
+
+float3 rgb_from_hex(float hex)
+{
+    uint h = uint(hex);
+    return float3((h >> 16) & 255u, (h >> 8) & 255u, h & 255u) / 255.0;
+}
+
+float3 hue_rotate(float3 c, float degrees)
+{
+    // Rotation about the grey axis.
+    float a = radians(degrees);
+    float cosA = cos(a), sinA = sin(a);
+    float3 k = 0.57735026919;
+    return c * cosA + cross(k, c) * sinA + k * dot(k, c) * (1.0 - cosA);
+}
+
+// BT.709 Cb/Cr of a non-linear colour.
+float2 chroma_of(float3 e)
+{
+    float y = dot(e, float3(0.2126, 0.7152, 0.0722));
+    return float2((e.b - y) / 1.8556, (e.r - y) / 1.5748);
+}
+
+float4 ps_filter(VSOut i) : SV_Target
+{
+    float4 c = tex0.Sample(linearClamp, i.local);
+    float w0, h0;
+    tex0.GetDimensions(w0, h0);
+    float2 texel = 1.0 / float2(w0, h0);
+    float kind = color.w;
+    float4 p0 = uvRect, p1 = params;
+    float3 p2 = color.xyz;
+
+    [branch] if (kind < 1.5) {
+        // Colour correction, on the non-linear values as the eye sees them:
+        // gamma, contrast, brightness, saturation, hue, then multiply and opacity.
+        float3 e = linear_to_srgb(fit_sdr(c.rgb));
+        e = pow(max(e, 0.0), exp2(-p0.x));
+        e = (e - 0.5) * (p0.y + 1.0) + 0.5 + p0.z;
+        float y = dot(e, float3(0.2126, 0.7152, 0.0722));
+        e = lerp(y.xxx, e, p0.w + 1.0);
+        e = hue_rotate(e, p1.x);
+        e *= rgb_from_hex(p1.z);
+        return float4(srgb_to_linear(saturate(e)), c.a * p1.y);
+    } else if (kind < 2.5) {
+        // Chroma key (as OBS's): distance from the key colour in Cb/Cr.
+        float3 e = linear_to_srgb(fit_sdr(c.rgb));
+        float distance = length(chroma_of(e) - chroma_of(rgb_from_hex(p0.x)));
+        float base = distance - p0.y;
+        float mask = pow(saturate(base / max(p0.z, 1e-4)), 1.5);
+        float spill = pow(saturate(base / max(p0.w, 1e-4)), 1.5);
+        float grey = dot(e, float3(0.2126, 0.7152, 0.0722));
+        e = lerp(grey.xxx, e, spill);
+        return float4(srgb_to_linear(saturate(e)), c.a * mask);
+    } else if (kind < 3.5) {
+        // Colour key: distance from the key colour in RGB.
+        float3 e = linear_to_srgb(fit_sdr(c.rgb));
+        float distance = length(e - rgb_from_hex(p0.x));
+        float mask = saturate((distance - p0.y) / max(p0.z, 1e-4));
+        return float4(c.rgb, c.a * mask);
+    } else if (kind < 4.5) {
+        // Sharpen: unsharp mask over the four neighbours.
+        float3 around = tex0.Sample(linearClamp, i.local + float2(texel.x, 0)).rgb +
+                        tex0.Sample(linearClamp, i.local - float2(texel.x, 0)).rgb +
+                        tex0.Sample(linearClamp, i.local + float2(0, texel.y)).rgb +
+                        tex0.Sample(linearClamp, i.local - float2(0, texel.y)).rgb;
+        float3 sharp = c.rgb + (c.rgb - around * 0.25) * p0.x * 4.0;
+        return float4(max(sharp, 0.0), c.a);
+    } else if (kind < 5.5) {
+        // Blur: one direction (p0.yz) of a 13-tap Gaussian, radius p0.x pixels.
+        float2 step = p0.yz * texel * max(p0.x, 0.0) / 3.0;
+        float4 sum = c * 0.1964825501511404;
+        [unroll] for (int k = 1; k <= 3; ++k) {
+            float weight = k == 1 ? 0.2969069646728344 : k == 2 ? 0.09447039785044732 : 0.010381362401148057;
+            sum += (tex0.Sample(linearClamp, i.local + step * k) + tex0.Sample(linearClamp, i.local - step * k)) *
+                   (weight * 0.5);
+        }
+        sum /= 0.1964825501511404 + 0.2969069646728344 + 0.09447039785044732 + 0.010381362401148057;
+        return sum;
+    } else {
+        // LUT (.cube) in tex1: size N, laid out N*N wide (red, then blue
+        // slices) by N high (green), on the non-linear values.
+        float n = max(p0.y, 2.0);
+        float3 e = saturate(linear_to_srgb(fit_sdr(c.rgb)));
+        float3 at = e * (n - 1.0);
+        float slice = floor(at.b);
+        float t = at.b - slice;
+        float2 uv0 = float2((at.r + 0.5 + slice * n) / (n * n), (at.g + 0.5) / n);
+        float2 uv1 = uv0 + float2(min(1.0, n - 1.0 - slice) / n, 0.0);
+        float3 looked = lerp(tex1.Sample(linearClamp, uv0).rgb, tex1.Sample(linearClamp, uv1).rgb, t);
+        return float4(srgb_to_linear(saturate(lerp(e, looked, p0.x))), c.a);
+    }
+}
+
 // Colour bars with a moving sweep and ring, so a stall shows at once.
 float4 ps_test_pattern(VSOut i) : SV_Target
 {
@@ -234,12 +339,27 @@ float4 ps_copy(VSOut i) : SV_Target
     return float4(tex0.Sample(linearClamp, i.local).rgb, 1.0);
 }
 
-// Transition: from tex0 to tex1 by params.z.
+// Transition: from tex0 to tex1 by params.z, in the shape params.w: 0 mix,
+// 1 through black, 2 wipe from the left (a soft edge), 3 slide to the left.
 float4 ps_crossfade(VSOut i) : SV_Target
 {
-    float3 a = tex0.Sample(linearClamp, i.local).rgb;
-    float3 b = tex1.Sample(linearClamp, i.local).rgb;
-    return float4(lerp(a, b, params.z), 1.0);
+    float2 uv = i.local;
+    float mix = params.z;
+    if (params.w > 2.5) {
+        float x = uv.x + mix;
+        float3 moved = x < 1.0 ? tex0.SampleLevel(linearClamp, float2(x, uv.y), 0).rgb
+                               : tex1.SampleLevel(linearClamp, float2(x - 1.0, uv.y), 0).rgb;
+        return float4(moved, 1.0);
+    }
+    float3 a = tex0.Sample(linearClamp, uv).rgb;
+    float3 b = tex1.Sample(linearClamp, uv).rgb;
+    if (params.w > 1.5) {
+        const float soft = 0.02;
+        mix = saturate((mix * (1.0 + soft) - uv.x) / soft);
+    } else if (params.w > 0.5) {
+        return float4(mix < 0.5 ? a * (1.0 - 2.0 * mix) : b * (2.0 * mix - 1.0), 1.0);
+    }
+    return float4(lerp(a, b, mix), 1.0);
 }
 
 // Monitors: the linear canvas as 8-bit sRGB for the interface (HDR above
@@ -275,4 +395,153 @@ float2 ps_chroma(VSOut i) : SV_Target
     float y = dot(e, w);
     float kb = 2.0 * (1.0 - w.b), kr = 2.0 * (1.0 - w.r);
     return float2(quantize((e.b - y) / kb, 128.0, 224.0), quantize((e.r - y) / kr, 128.0, 224.0));
+}
+
+// ---- FSR 1 upscaling ----
+// AMD FidelityFX Super Resolution 1 (MIT): EASU, an edge-adaptive
+// Lanczos-like upscale, then RCAS, a contrast-adaptive sharpen. Written
+// here after AMD's published algorithm, for linear canvas pictures with
+// straight alpha: both passes work on premultiplied colour in a perceptual
+// space (square root of linear), and RCAS returns linear, straight alpha.
+
+// Input texel at integer position p, clamped to the crop rectangle,
+// premultiplied and perceptual; alpha separate.
+float4 fsr_load(int2 p, int4 rect)
+{
+    float4 c = tex0.Load(int3(clamp(p, rect.xy, rect.zw), 0));
+    return float4(sqrt(max(c.rgb * c.a, 0.0)), c.a);
+}
+
+float fsr_luma(float3 c) { return c.r * 0.5 + c.g + c.b * 0.5; }
+
+// Direction and edge length from one of the four centre texels and its
+// cross of neighbours (a up, b left, c centre, d right, e down).
+void fsr_set(inout float2 dir, inout float len, float w, float a, float b, float c, float d, float e)
+{
+    float lenX = max(abs(d - c), abs(c - b));
+    float dirX = d - b;
+    dir.x += dirX * w;
+    lenX = saturate(abs(dirX) / max(lenX, 1e-5));
+    len += lenX * lenX * w;
+
+    float lenY = max(abs(e - c), abs(c - a));
+    float dirY = e - a;
+    dir.y += dirY * w;
+    lenY = saturate(abs(dirY) / max(lenY, 1e-5));
+    len += lenY * lenY * w;
+}
+
+// One tap of the kernel: offset from the sample point, rotated to the edge
+// and stretched along it; a Lanczos-2 approximation whose negative lobe
+// strength follows the edge.
+void fsr_tap(inout float3 acc, inout float accW, float2 off, float2 dir, float2 len2, float lob, float clp, float3 c)
+{
+    float2 v = float2(off.x * dir.x + off.y * dir.y, off.x * -dir.y + off.y * dir.x) * len2;
+    float d2 = min(dot(v, v), clp);
+    float wB = 0.4 * d2 - 1.0;
+    float wA = lob * d2 - 1.0;
+    wB *= wB;
+    wA *= wA;
+    wB = 1.5625 * wB - 0.5625;
+    float w = wB * wA;
+    acc += c * w;
+    accW += w;
+}
+
+// EASU: uvRect = crop (x, y, width, height) in input pixels; params.xy =
+// output size. Output: perceptual premultiplied colour, alpha.
+float4 ps_fsr_easu(VSOut i) : SV_Target
+{
+    int4 rect = int4(int2(uvRect.xy), int2(uvRect.xy + uvRect.zw) - 1);
+    float2 pp = uvRect.xy + i.position.xy * (uvRect.zw / params.xy) - 0.5;
+    float2 fp = floor(pp);
+    pp -= fp;
+    int2 o = int2(fp);
+
+    //    b c
+    //  e f g h
+    //  i j k l
+    //    n o
+    float4 b = fsr_load(o + int2(0, -1), rect), c = fsr_load(o + int2(1, -1), rect);
+    float4 e = fsr_load(o + int2(-1, 0), rect), f = fsr_load(o + int2(0, 0), rect);
+    float4 g = fsr_load(o + int2(1, 0), rect), h = fsr_load(o + int2(2, 0), rect);
+    float4 ii = fsr_load(o + int2(-1, 1), rect), j = fsr_load(o + int2(0, 1), rect);
+    float4 k = fsr_load(o + int2(1, 1), rect), l = fsr_load(o + int2(2, 1), rect);
+    float4 n = fsr_load(o + int2(0, 2), rect), oo = fsr_load(o + int2(1, 2), rect);
+
+    float bL = fsr_luma(b.rgb), cL = fsr_luma(c.rgb), eL = fsr_luma(e.rgb), fL = fsr_luma(f.rgb);
+    float gL = fsr_luma(g.rgb), hL = fsr_luma(h.rgb), iL = fsr_luma(ii.rgb), jL = fsr_luma(j.rgb);
+    float kL = fsr_luma(k.rgb), lL = fsr_luma(l.rgb), nL = fsr_luma(n.rgb), oL = fsr_luma(oo.rgb);
+
+    float2 dir = 0.0;
+    float len = 0.0;
+    fsr_set(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL);
+    fsr_set(dir, len, pp.x * (1.0 - pp.y), cL, fL, gL, hL, kL);
+    fsr_set(dir, len, (1.0 - pp.x) * pp.y, fL, iL, jL, kL, nL);
+    fsr_set(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);
+
+    float dir2 = dot(dir, dir);
+    bool flat = dir2 < 1.0 / 32768.0;
+    dir = flat ? float2(1.0, 0.0) : dir * rsqrt(dir2);
+    len = len * 0.5;
+    len *= len;
+    float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));
+    float2 len2 = float2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+    float clp = 1.0 / lob;
+
+    float3 acc = 0.0;
+    float accW = 0.0;
+    fsr_tap(acc, accW, float2(0.0, -1.0) - pp, dir, len2, lob, clp, b.rgb);
+    fsr_tap(acc, accW, float2(1.0, -1.0) - pp, dir, len2, lob, clp, c.rgb);
+    fsr_tap(acc, accW, float2(-1.0, 1.0) - pp, dir, len2, lob, clp, ii.rgb);
+    fsr_tap(acc, accW, float2(0.0, 1.0) - pp, dir, len2, lob, clp, j.rgb);
+    fsr_tap(acc, accW, float2(0.0, 0.0) - pp, dir, len2, lob, clp, f.rgb);
+    fsr_tap(acc, accW, float2(-1.0, 0.0) - pp, dir, len2, lob, clp, e.rgb);
+    fsr_tap(acc, accW, float2(1.0, 1.0) - pp, dir, len2, lob, clp, k.rgb);
+    fsr_tap(acc, accW, float2(2.0, 1.0) - pp, dir, len2, lob, clp, l.rgb);
+    fsr_tap(acc, accW, float2(2.0, 0.0) - pp, dir, len2, lob, clp, h.rgb);
+    fsr_tap(acc, accW, float2(1.0, 0.0) - pp, dir, len2, lob, clp, g.rgb);
+    fsr_tap(acc, accW, float2(1.0, 2.0) - pp, dir, len2, lob, clp, oo.rgb);
+    fsr_tap(acc, accW, float2(0.0, 2.0) - pp, dir, len2, lob, clp, n.rgb);
+
+    // Deringing: within the four nearest texels.
+    float3 lo = min(min(f.rgb, g.rgb), min(j.rgb, k.rgb));
+    float3 hi = max(max(f.rgb, g.rgb), max(j.rgb, k.rgb));
+    float3 rgb = clamp(acc / accW, lo, hi);
+    float a = lerp(lerp(f.a, g.a, pp.x), lerp(j.a, k.a, pp.x), pp.y);
+    return float4(rgb, a);
+}
+
+// RCAS: uvRect.x = sharpness (1 the most, 0.25 the least). Input: EASU's
+// output at the same size. Output: linear, straight alpha.
+float4 ps_fsr_rcas(VSOut i) : SV_Target
+{
+    int2 p = int2(i.position.xy);
+    float w0, h0;
+    tex0.GetDimensions(w0, h0);
+    int2 last = int2(w0, h0) - 1;
+    //   b
+    // d e f
+    //   h
+    float4 e = tex0.Load(int3(p, 0));
+    float3 b = tex0.Load(int3(clamp(p + int2(0, -1), 0, last), 0)).rgb;
+    float3 d = tex0.Load(int3(clamp(p + int2(-1, 0), 0, last), 0)).rgb;
+    float3 f = tex0.Load(int3(clamp(p + int2(1, 0), 0, last), 0)).rgb;
+    float3 h = tex0.Load(int3(clamp(p + int2(0, 1), 0, last), 0)).rgb;
+
+    float3 mn4 = min(min(b, d), min(f, h));
+    float3 mx4 = max(max(b, d), max(f, h));
+    // The most negative lobe that keeps the result inside the neighbours'
+    // range (the peak is 1 in SDR; brighter HDR neighbours lift it).
+    float3 peak = max(1.0, max(mx4, e.rgb));
+    float3 hitMin = min(mn4, e.rgb) / (4.0 * max(mx4, 1e-5));
+    float3 hitMax = (peak - max(mx4, e.rgb)) / min(4.0 * mn4 - 4.0 * peak, -1e-5);
+    float3 lobeRGB = max(-hitMin, hitMax);
+    float lobe = max(-(0.25 - 1.0 / 16.0), min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * uvRect.x;
+    float3 rgb = (lobe * (b + d + f + h) + e.rgb) / (4.0 * lobe + 1.0);
+
+    rgb = max(rgb, 0.0);
+    rgb *= rgb; // back to linear, premultiplied
+    return float4(e.a > 0.0 ? rgb / e.a : 0.0.xxx, e.a);
 }

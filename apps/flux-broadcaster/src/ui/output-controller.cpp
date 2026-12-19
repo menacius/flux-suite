@@ -1,8 +1,8 @@
 #include "output-controller.h"
 
-#include "../engine/motion/titles-audio.h"
-
 #include "engine-controller.h"
+#include "app-settings.h"
+#include "workspace.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -74,15 +74,23 @@ double to_db(float linear)
     return linear > 0.0000316f ? 20.0 * std::log10(double(linear)) : -90.0;
 }
 
-QString kind_label(const QString &kind)
+QString legacy_label(const QString &kind)
 {
     if (kind == QLatin1String("desktop"))
         return OutputController::tr("Desktop audio");
     if (kind == QLatin1String("tone"))
         return OutputController::tr("Test tone");
-    if (kind == QLatin1String("titles"))
-        return OutputController::tr("Flux Motion titles");
-    return OutputController::tr("Microphone");
+    return OutputController::tr("Mic/Aux");
+}
+
+bool same_filters(const std::vector<media::AudioFilterSpec> &a, const std::vector<media::AudioFilterSpec> &b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (a[i].kind != b[i].kind || a[i].enabled != b[i].enabled || a[i].values != b[i].values)
+            return false;
+    return true;
 }
 
 OutputKind output_kind(const QString &kind)
@@ -113,19 +121,40 @@ QString encode_letter(int index)
 
 } // namespace
 
+namespace {
+OutputController *g_outputs = nullptr;
+}
+
 OutputController *OutputController::create(QQmlEngine *, QJSEngine *)
 {
     return new OutputController();
 }
 
+OutputController *OutputController::instance()
+{
+    return g_outputs;
+}
+
 OutputController::OutputController(QObject *parent) : QObject(parent)
 {
+    g_outputs = this;
     std::string problem;
     m_encoderAvailable = media::NvencEncoder::available(&problem);
     m_encoderProblem = QString::fromStdString(problem);
     m_manager = std::make_unique<media::OutputManager>(*EngineController::engine());
 
-    m_defaultFolder = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+    m_defaultFolder = AppSettings::instance()->value(QStringLiteral("recordFolder")).toString();
+    connect(AppSettings::instance(), &AppSettings::changed, this, [this] {
+        m_defaultFolder = AppSettings::instance()->value(QStringLiteral("recordFolder")).toString();
+    });
+    /* Feed labels carry the canvas size: list the outputs again when it changes. */
+    connect(EngineController::instance(), &EngineController::canvasesChanged, this, &OutputController::outputsChanged);
+    /* Sources with sound change with every scene edit: gather them once per turn. */
+    m_channelTimer.setSingleShot(true);
+    m_channelTimer.setInterval(0);
+    connect(&m_channelTimer, &QTimer::timeout, this, &OutputController::applyChannels);
+    connect(EngineController::instance(), &EngineController::audioSourcesChanged, &m_channelTimer,
+            qOverload<>(&QTimer::start));
     load();
     applyChannels();
 
@@ -200,16 +229,16 @@ OutputController::~OutputController()
     if (m_saveTimer.isActive())
         save();
     m_manager.reset();
+    if (g_outputs == this)
+        g_outputs = nullptr;
 }
 
 /* ---- settings file ---- */
 
 QString OutputController::settingsPath() const
 {
-    const QString override = qEnvironmentVariable("FLUX_BROADCASTER_OUTPUTS");
-    if (!override.isEmpty())
-        return override;
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/outputs.json");
+    /* The profile in use (FLUX_BROADCASTER_OUTPUTS pins one). */
+    return Workspace::instance()->profilePath();
 }
 
 OutputController::Output OutputController::makeOutput(const QString &kind)
@@ -268,8 +297,7 @@ void OutputController::load()
         /* First run: what a streamer usually wants. */
         m_outputs.push_back(makeOutput(QStringLiteral("stream")));
         m_outputs.push_back(makeOutput(QStringLiteral("record")));
-        m_channels.push_back({QStringLiteral("ch%1").arg(m_nextChannel++), QStringLiteral("desktop"), {}, kind_label(QStringLiteral("desktop"))});
-        m_channels.push_back({QStringLiteral("ch%1").arg(m_nextChannel++), QStringLiteral("input"), {}, kind_label(QStringLiteral("input"))});
+        adoptLegacyChannels({}, true);
         return;
     }
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
@@ -303,6 +331,7 @@ void OutputController::load()
             output.preset = o.value(QStringLiteral("preset")).toInt(output.preset);
             output.keyframeSeconds = o.value(QStringLiteral("keyframeSeconds")).toDouble(output.keyframeSeconds);
             output.audioBitrate = o.value(QStringLiteral("audioBitrate")).toInt(output.audioBitrate);
+            output.audioTrack = std::clamp(o.value(QStringLiteral("audioTrack")).toInt(1), 1, media::kAudioTracks);
             m_outputs.push_back(std::move(output));
         }
     }
@@ -311,17 +340,10 @@ void OutputController::load()
             m_nextOutput = std::max(m_nextOutput, output.id.mid(3).toInt() + 1);
 
     const QJsonObject audio = root.value(QStringLiteral("audio")).toObject();
-    for (const QJsonValue &value : audio.value(QStringLiteral("channels")).toArray()) {
-        const QJsonObject object = value.toObject();
-        Channel channel;
-        channel.id = QStringLiteral("ch%1").arg(m_nextChannel++);
-        channel.kind = object.value(QStringLiteral("kind")).toString(QStringLiteral("input"));
-        channel.device = object.value(QStringLiteral("device")).toString();
-        channel.name = object.value(QStringLiteral("name")).toString(kind_label(channel.kind));
-        channel.volumeDb = object.value(QStringLiteral("volumeDb")).toDouble(0);
-        channel.muted = object.value(QStringLiteral("muted")).toBool(false);
-        m_channels.push_back(std::move(channel));
-    }
+    adoptLegacyChannels(audio.value(QStringLiteral("channels")).toArray(), false);
+    m_monitorDevice = audio.value(QStringLiteral("monitorDevice")).toString();
+    m_monitorMaster = audio.value(QStringLiteral("monitorMaster")).toBool(false);
+    m_monitorPreview = audio.value(QStringLiteral("monitorPreview")).toBool(false);
 }
 
 void OutputController::save()
@@ -350,19 +372,16 @@ void OutputController::save()
             {QStringLiteral("preset"), o.preset},
             {QStringLiteral("keyframeSeconds"), o.keyframeSeconds},
             {QStringLiteral("audioBitrate"), o.audioBitrate},
+            {QStringLiteral("audioTrack"), o.audioTrack},
         });
     }
-    QJsonArray channels;
-    for (const Channel &channel : m_channels)
-        channels.append(QJsonObject{{QStringLiteral("kind"), channel.kind},
-                                    {QStringLiteral("device"), channel.device},
-                                    {QStringLiteral("name"), channel.name},
-                                    {QStringLiteral("volumeDb"), channel.volumeDb},
-                                    {QStringLiteral("muted"), channel.muted}});
+    /* Format 3: the audio channels are sources of the scene collection. */
     const QJsonObject root{
-        {QStringLiteral("format"), 2},
+        {QStringLiteral("format"), 3},
         {QStringLiteral("outputs"), outputs},
-        {QStringLiteral("audio"), QJsonObject{{QStringLiteral("channels"), channels}}},
+        {QStringLiteral("audio"), QJsonObject{{QStringLiteral("monitorDevice"), m_monitorDevice},
+                                              {QStringLiteral("monitorMaster"), m_monitorMaster},
+                                              {QStringLiteral("monitorPreview"), m_monitorPreview}}},
     };
 
     const QString path = settingsPath();
@@ -443,6 +462,7 @@ QVariantList OutputController::outputs() const
             {QStringLiteral("preset"), o.preset},
             {QStringLiteral("keyframeSeconds"), o.keyframeSeconds},
             {QStringLiteral("audioBitrate"), o.audioBitrate},
+            {QStringLiteral("audioTrack"), o.audioTrack},
             {QStringLiteral("target"), targetText(o)},
         });
     }
@@ -486,6 +506,10 @@ QVariantMap OutputController::status() const
         map[QStringLiteral("error")] = QString::fromStdString(stats.error);
         map[QStringLiteral("target")] = targetText(o);
         map[QStringLiteral("lastSaved")] = QFileInfo(QString::fromStdString(status.lastSaved)).fileName();
+        /* What the output carries: its track's loudness (EBU R 128). */
+        const media::Loudness loud = m_manager->mixer().loudness(o.audioTrack - 1);
+        map[QStringLiteral("lufsShort")] = loud.shortTerm;
+        map[QStringLiteral("lufsIntegrated")] = loud.integrated;
         if (status.encode >= 0 && status.encode < int(encodes.size())) {
             const media::EncodeInfo &encode = encodes[std::size_t(status.encode)];
             map[QStringLiteral("encode")] = encode_letter(status.encode);
@@ -561,6 +585,16 @@ QString OutputController::liveTime() const
 
 void OutputController::pollStatus()
 {
+    /* A source shows in the mixer once it is known to have sound. */
+    QStringList silent;
+    for (const Channel &channel : m_channels) {
+        if (channel.input && !channel.input->hasSound())
+            silent.append(channel.id);
+    }
+    if (silent != m_silent) {
+        m_silent = silent;
+        emit channelsChanged();
+    }
     for (Output &o : m_outputs) {
         const media::OutputStatus status = m_manager->status(o.id.toStdString());
         if (!status.active)
@@ -634,6 +668,7 @@ bool OutputController::startOutput(Output &o)
     v.preset = std::clamp(o.preset, 1, 7);
     v.keyframeSeconds = std::clamp(o.keyframeSeconds, 0.5, 10.0);
     config.audioBitrateKbps = std::uint32_t(std::clamp(o.audioBitrate, 64, 320));
+    config.audioTrack = std::clamp(o.audioTrack, 1, media::kAudioTracks) - 1;
     config.replaySeconds = o.replaySeconds;
 
     if (o.kind == QLatin1String("stream")) {
@@ -830,6 +865,8 @@ void OutputController::setOutputSetting(const QString &id, const QString &key, c
         o->keyframeSeconds = value.toDouble();
     else if (key == QLatin1String("audioBitrate"))
         o->audioBitrate = value.toInt();
+    else if (key == QLatin1String("audioTrack"))
+        o->audioTrack = std::clamp(value.toInt(), 1, media::kAudioTracks);
     else
         return;
     scheduleSave();
@@ -853,33 +890,190 @@ void OutputController::openOutputFolder(const QString &id) const
 
 /* ---- audio ---- */
 
-void OutputController::openInput(Channel &channel)
+void OutputController::adoptLegacyChannels(const QJsonArray &channels, bool firstRun)
 {
-    if (channel.input)
+    EngineController *engine = EngineController::instance();
+    if (!engine)
         return;
-    if (channel.kind == QLatin1String("tone")) {
-        channel.input = std::make_shared<media::ToneInput>();
+    if (firstRun) {
+        /* What a streamer usually wants, unless the collection has it. */
+        if (engine->globalAudio().isEmpty()) {
+            engine->adoptGlobalAudio(QStringLiteral("desktop"), {}, legacy_label(QStringLiteral("desktop")), 0, false,
+                                     QStringLiteral("off"));
+            engine->adoptGlobalAudio(QStringLiteral("input"), {}, legacy_label(QStringLiteral("input")), 0, false,
+                                     QStringLiteral("off"));
+        }
         return;
     }
-    if (channel.kind == QLatin1String("titles")) {
-        channel.input = engine::TitlesAudioInput::instance();
-        return;
+    for (const QJsonValue &value : channels) {
+        const QJsonObject object = value.toObject();
+        const QString kind = object.value(QStringLiteral("kind")).toString(QStringLiteral("input"));
+        if (kind == QLatin1String("titles"))
+            continue; /* every title is its own channel now */
+        engine->adoptGlobalAudio(kind, object.value(QStringLiteral("device")).toString(),
+                                 object.value(QStringLiteral("name")).toString(legacy_label(kind)),
+                                 object.value(QStringLiteral("volumeDb")).toDouble(0),
+                                 object.value(QStringLiteral("muted")).toBool(false),
+                                 object.value(QStringLiteral("monitor")).toString(QStringLiteral("off")));
     }
-    const auto kind = channel.kind == QLatin1String("desktop") ? media::AudioInputKind::OutputCapture
-                                                                : media::AudioInputKind::InputCapture;
-    channel.input = std::make_shared<media::WasapiInput>(kind, channel.device.toStdString());
+    if (!channels.isEmpty())
+        scheduleSave(); /* the profile no longer keeps them */
+}
+
+static media::MonitorMode monitor_mode(const QString &mode)
+{
+    if (mode == QLatin1String("only"))
+        return media::MonitorMode::MonitorOnly;
+    if (mode == QLatin1String("both"))
+        return media::MonitorMode::MonitorAndOutput;
+    return media::MonitorMode::Off;
+}
+
+bool OutputController::monitorFeedback(const Channel &channel) const
+{
+    if (channel.kind != QLatin1String("audio_output"))
+        return false;
+    const auto resolve = [](const QString &device) {
+        return device.isEmpty() ? QString::fromStdString(media::default_audio_device(true)) : device;
+    };
+    return resolve(channel.device) == resolve(m_monitorDevice);
 }
 
 void OutputController::applyChannels()
 {
-    std::vector<media::AudioChannel> mixerChannels;
-    for (Channel &channel : m_channels) {
-        openInput(channel);
-        mixerChannels.push_back({channel.id.toStdString(), channel.input,
-                                 float(std::pow(10.0, channel.volumeDb / 20.0)), channel.muted});
+    std::vector<Channel> channels;
+    if (EngineController *engine = EngineController::instance()) {
+        for (EngineController::AudioSourceInfo &info : engine->audioSources()) {
+            Channel channel;
+            channel.id = QString::number(info.id);
+            channel.kind = info.kind;
+            channel.device = info.device;
+            channel.name = info.name;
+            channel.icon = info.icon;
+            channel.global = info.global;
+            channel.inProgram = info.inProgram;
+            channel.inPreview = info.inPreview;
+            channel.volumeDb = info.volumeDb;
+            channel.muted = info.muted;
+            channel.monitor = info.monitor;
+            channel.offsetMs = info.offsetMs;
+            channel.tracks = info.tracks;
+            channel.mono = info.mono;
+            channel.pan = info.pan;
+            channel.filterSpecs = std::move(info.filters);
+            channel.input = std::move(info.input);
+            channel.presence = std::move(info.presence);
+            /* Filters keep their state (envelopes, equaliser, noise model):
+             * new values of the same filters go to the running chain, which
+             * moves to them smoothly. Only a changed set of filters makes a
+             * new chain, and the mixer cross-fades to it. */
+            const auto old = std::find_if(m_channels.begin(), m_channels.end(),
+                                          [&](const Channel &c) { return c.id == channel.id; });
+            const bool sameInput = old != m_channels.end() && old->input == channel.input;
+            if (sameInput && same_filters(old->filterSpecs, channel.filterSpecs)) {
+                channel.filters = old->filters;
+            } else if (sameInput && old->filters && old->filters->canUpdate(channel.filterSpecs)) {
+                old->filters->update(channel.filterSpecs);
+                channel.filters = old->filters;
+            } else if (!channel.filterSpecs.empty())
+                channel.filters = std::make_shared<media::AudioFilterChain>(channel.filterSpecs);
+            channels.push_back(std::move(channel));
+        }
     }
+    m_channels = std::move(channels);
+
+    std::vector<media::AudioChannel> mixerChannels;
+    bool monitored = m_monitorMaster || m_monitorPreview;
+    for (const Channel &channel : m_channels) {
+        media::AudioChannel mixerChannel{channel.id.toStdString(), channel.input,
+                                         float(std::pow(10.0, channel.volumeDb / 20.0)), channel.muted,
+                                         monitor_mode(channel.monitor)};
+        mixerChannel.monitorAllowed = !monitorFeedback(channel);
+        mixerChannel.presence = channel.presence;
+        mixerChannel.filters = channel.filters;
+        mixerChannel.offset = channel.offsetMs / 1000.0;
+        mixerChannel.tracks = channel.tracks;
+        mixerChannel.mono = channel.mono;
+        mixerChannel.pan = float(channel.pan / 100.0);
+        monitored = monitored || (mixerChannel.monitor != media::MonitorMode::Off && mixerChannel.monitorAllowed);
+        mixerChannels.push_back(std::move(mixerChannel));
+    }
+    /* The monitoring device is open only while something is monitored. */
+    if (!monitored)
+        m_monitor.reset();
+    else if (!m_monitor || m_monitor->deviceId() != m_monitorDevice.toStdString())
+        m_monitor = std::make_shared<media::AudioMonitor>(m_monitorDevice.toStdString());
+    m_manager->mixer().setMonitor(m_monitor);
+    m_manager->mixer().setMonitorMaster(m_monitorMaster);
+    m_manager->mixer().setMonitorPreview(m_monitorPreview);
     m_manager->mixer().setChannels(std::move(mixerChannels));
     emit channelsChanged();
+}
+
+QString OutputController::monitorStatus() const
+{
+    return m_monitor ? QString::fromStdString(m_monitor->status()) : QString();
+}
+
+void OutputController::setChannelMonitor(const QString &id, const QString &mode)
+{
+    const QString value = mode == QLatin1String("only") || mode == QLatin1String("both") ? mode : QStringLiteral("off");
+    if (EngineController *engine = EngineController::instance())
+        engine->setSourceAudio(id.toULongLong(), QStringLiteral("monitor"), value);
+    applyChannels();
+}
+
+void OutputController::setMonitorMaster(bool on)
+{
+    if (on == m_monitorMaster)
+        return;
+    m_monitorMaster = on;
+    applyChannels();
+    scheduleSave();
+}
+
+void OutputController::setMonitorPreview(bool on)
+{
+    if (on == m_monitorPreview)
+        return;
+    m_monitorPreview = on;
+    applyChannels();
+    scheduleSave();
+}
+
+void OutputController::setMonitorDevice(const QString &device)
+{
+    if (device == m_monitorDevice)
+        return;
+    m_monitorDevice = device;
+    applyChannels();
+    scheduleSave();
+}
+
+bool OutputController::anyActive() const
+{
+    return std::any_of(m_outputs.begin(), m_outputs.end(),
+                       [this](const Output &output) { return m_manager->active(output.id.toStdString()); });
+}
+
+void OutputController::saveNow()
+{
+    m_saveTimer.stop();
+    save();
+}
+
+void OutputController::reloadProfile()
+{
+    m_saveTimer.stop();
+    m_outputs.clear();
+    m_nextOutput = 1;
+    m_monitorDevice.clear();
+    m_monitorMaster = false;
+    m_monitorPreview = false;
+    load();
+    applyChannels();
+    emit outputsChanged();
+    emit statusChanged();
 }
 
 QVariantList OutputController::audioDevices(const QString &kind) const
@@ -892,15 +1086,65 @@ QVariantList OutputController::audioDevices(const QString &kind) const
     return list;
 }
 
+QString OutputController::setOutputActive(const QString &id, bool active)
+{
+    Output *o = find(id);
+    if (!o)
+        return tr("No output %1").arg(id);
+    const bool running = m_manager->active(id.toStdString());
+    if (running == active)
+        return {};
+    if (active) {
+        if (!startOutput(*o))
+            return m_lastError.isEmpty() ? tr("%1 did not start").arg(o->name) : m_lastError;
+    } else {
+        m_manager->stop(id.toStdString());
+    }
+    emit statusChanged();
+    return {};
+}
+
+bool OutputController::outputActive(const QString &id) const
+{
+    return m_manager->active(id.toStdString());
+}
+
+QVariantList OutputController::allChannels() const
+{
+    return channelList(true);
+}
+
 QVariantList OutputController::channels() const
 {
+    return channelList(false);
+}
+
+QVariantList OutputController::channelList(bool all) const
+{
     QVariantList list;
-    for (const Channel &channel : m_channels)
+    for (const Channel &channel : m_channels) {
+        if (!all && !channel.global && !channel.inProgram && !channel.inPreview)
+            continue;
+        if (!all && channel.input && !channel.input->hasSound())
+            continue;
         list.append(QVariantMap{{QStringLiteral("id"), channel.id},
+                                {QStringLiteral("source"), channel.id.toInt()},
                                 {QStringLiteral("kind"), channel.kind},
                                 {QStringLiteral("name"), channel.name},
+                                {QStringLiteral("icon"), channel.icon},
                                 {QStringLiteral("volumeDb"), channel.volumeDb},
-                                {QStringLiteral("muted"), channel.muted}});
+                                {QStringLiteral("muted"), channel.muted},
+                                {QStringLiteral("monitor"), channel.monitor},
+                                {QStringLiteral("monitorFeedback"), monitorFeedback(channel)},
+                                {QStringLiteral("offsetMs"), channel.offsetMs},
+                                {QStringLiteral("tracks"), int(channel.tracks)},
+                                {QStringLiteral("mono"), channel.mono},
+                                {QStringLiteral("pan"), channel.pan},
+                                {QStringLiteral("active"), channel.inProgram},
+                                {QStringLiteral("preview"), channel.inPreview},
+                                {QStringLiteral("global"), channel.global},
+                                {QStringLiteral("filterCount"), int(channel.filterSpecs.size())}});
+    }
     return list;
 }
 
@@ -912,31 +1156,43 @@ QVariantMap OutputController::channelStatus() const
     return map;
 }
 
-void OutputController::addAudioChannel(const QString &kind, const QString &device, const QString &name)
+QVariantMap OutputController::monoSounds() const
 {
-    Channel channel;
-    channel.id = QStringLiteral("ch%1").arg(m_nextChannel++);
-    channel.kind = kind;
-    channel.device = device;
-    channel.name = name.isEmpty() ? kind_label(kind) : name;
-    m_channels.push_back(std::move(channel));
-    applyChannels();
-    scheduleSave();
-}
-
-void OutputController::ensureTitlesChannel()
-{
+    QVariantMap map;
     for (const Channel &channel : m_channels)
-        if (channel.kind == QLatin1String("titles"))
-            return;
-    addAudioChannel(QStringLiteral("titles"), {}, {});
+        if (channel.input && channel.input->monoSound())
+            map[channel.id] = true;
+    return map;
 }
 
-void OutputController::removeAudioChannel(const QString &id)
+QVariantMap OutputController::loudness() const
 {
-    std::erase_if(m_channels, [&](const Channel &channel) { return channel.id == id; });
-    applyChannels(); /* the mixer drops the input; the capture thread ends with it */
-    scheduleSave();
+    const media::Loudness value = m_manager->mixer().loudness();
+    return QVariantMap{{QStringLiteral("momentary"), value.momentary},
+                       {QStringLiteral("shortTerm"), value.shortTerm},
+                       {QStringLiteral("integrated"), value.integrated}};
+}
+
+void OutputController::resetLoudness()
+{
+    m_manager->mixer().resetLoudness();
+    emit statusChanged();
+}
+
+QVariantMap OutputController::trackLoudness(int track) const
+{
+    const media::Loudness value = m_manager->mixer().loudness(std::clamp(track, 1, media::kAudioTracks) - 1);
+    return QVariantMap{{QStringLiteral("momentary"), value.momentary},
+                       {QStringLiteral("shortTerm"), value.shortTerm},
+                       {QStringLiteral("integrated"), value.integrated}};
+}
+
+void OutputController::setChannelTracks(const QString &id, int mask)
+{
+    mask &= int(media::kAllAudioTracks);
+    if (EngineController *engine = EngineController::instance())
+        engine->setSourceAudio(id.toULongLong(), QStringLiteral("tracks"), QString::number(mask));
+    applyChannels();
 }
 
 void OutputController::setChannelVolume(const QString &id, double db)
@@ -946,8 +1202,9 @@ void OutputController::setChannelVolume(const QString &id, double db)
             continue;
         channel.volumeDb = std::clamp(db, -60.0, 12.0);
         m_manager->mixer().setGain(id.toStdString(), float(std::pow(10.0, channel.volumeDb / 20.0)));
+        if (EngineController *engine = EngineController::instance())
+            engine->setSourceAudio(id.toULongLong(), QStringLiteral("volumeDb"), QString::number(channel.volumeDb));
     }
-    scheduleSave();
     emit channelsChanged();
 }
 
@@ -958,8 +1215,50 @@ void OutputController::setChannelMuted(const QString &id, bool muted)
             continue;
         channel.muted = muted;
         m_manager->mixer().setMuted(id.toStdString(), muted);
+        if (EngineController *engine = EngineController::instance())
+            engine->setSourceAudio(id.toULongLong(), QStringLiteral("muted"), muted ? QStringLiteral("1") : QStringLiteral("0"));
     }
-    scheduleSave();
+    emit channelsChanged();
+}
+
+void OutputController::setChannelMono(const QString &id, bool mono)
+{
+    for (Channel &channel : m_channels) {
+        if (channel.id != id)
+            continue;
+        channel.mono = mono;
+        m_manager->mixer().setMono(id.toStdString(), mono);
+        if (EngineController *engine = EngineController::instance())
+            engine->setSourceAudio(id.toULongLong(), QStringLiteral("mono"), mono ? QStringLiteral("1") : QStringLiteral("0"));
+    }
+    emit channelsChanged();
+}
+
+void OutputController::setChannelPan(const QString &id, double pan)
+{
+    pan = std::clamp(std::round(pan), -100.0, 100.0);
+    for (Channel &channel : m_channels) {
+        if (channel.id != id)
+            continue;
+        channel.pan = pan;
+        m_manager->mixer().setPan(id.toStdString(), float(pan / 100.0));
+        if (EngineController *engine = EngineController::instance())
+            engine->setSourceAudio(id.toULongLong(), QStringLiteral("pan"), QString::number(pan));
+    }
+    emit channelsChanged();
+}
+
+void OutputController::setChannelOffset(const QString &id, double ms)
+{
+    ms = std::clamp(std::round(ms), -950.0, 2000.0);
+    for (Channel &channel : m_channels) {
+        if (channel.id != id)
+            continue;
+        channel.offsetMs = ms;
+        m_manager->mixer().setOffset(id.toStdString(), ms / 1000.0);
+        if (EngineController *engine = EngineController::instance())
+            engine->setSourceAudio(id.toULongLong(), QStringLiteral("audioOffsetMs"), QString::number(ms));
+    }
     emit channelsChanged();
 }
 

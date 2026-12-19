@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace flux::broadcaster::media {
 
@@ -15,6 +16,10 @@ AudioMixer::AudioMixer()
 {
     m_mix.resize(std::size_t(kAudioBlock) * kAudioChannels);
     m_scratch.resize(m_mix.size());
+    m_fadeScratch.resize(m_mix.size());
+    m_monitorMix.resize(m_mix.size());
+    for (auto &track : m_trackMix)
+        track.resize(m_mix.size());
     m_thread = std::thread([this] { run(); });
 }
 
@@ -25,9 +30,54 @@ AudioMixer::~AudioMixer()
         m_thread.join();
 }
 
+namespace {
+
+/* Replaced filters fade out over this many samples (20 ms). */
+constexpr std::uint32_t kFilterFade = kAudioRate / 50;
+
+/* Starts the fade from the filters a channel had to the ones it gets. */
+void change_filters(AudioChannel &channel, std::shared_ptr<AudioFilterChain> filters)
+{
+    if (channel.filters == filters)
+        return;
+    channel.fadeFrom = std::move(channel.filters);
+    channel.fadeLeft = kFilterFade;
+    channel.filters = std::move(filters);
+}
+
+/* A block is mixed in steps of this many samples: within one, the level a
+ * source has in the program and preview moves in a straight line. */
+constexpr std::uint32_t kLevelStep = 64;
+constexpr std::uint32_t kLevelSteps = kAudioBlock / kLevelStep;
+static_assert(kLevelSteps * kLevelStep == kAudioBlock);
+
+} // namespace
+
+std::array<float, kAudioChannels> pan_gains(float pan)
+{
+    constexpr float kHalfPi = 1.57079633f;
+    const auto side = [](float away) { return away >= 1.0f ? 0.0f : away <= 0.0f ? 1.0f : std::cos(away * kHalfPi); };
+    return {side(pan), side(-pan)};
+}
+
 void AudioMixer::setChannels(std::vector<AudioChannel> channels)
 {
     std::lock_guard lock(m_mutex);
+    /* A channel that stays keeps its fade and gain; new filters fade in. */
+    for (AudioChannel &channel : channels) {
+        const auto old = std::find_if(m_channels.begin(), m_channels.end(), [&](const AudioChannel &c) {
+            return c.id == channel.id && c.input == channel.input;
+        });
+        if (old == m_channels.end())
+            continue;
+        channel.appliedGain = old->appliedGain;
+        channel.appliedMono = old->appliedMono;
+        std::shared_ptr<AudioFilterChain> filters = std::move(channel.filters);
+        channel.filters = old->filters;
+        channel.fadeFrom = old->fadeFrom;
+        channel.fadeLeft = old->fadeLeft;
+        change_filters(channel, std::move(filters));
+    }
     m_channels = std::move(channels);
     std::map<std::string, AudioLevels> levels;
     for (const AudioChannel &channel : m_channels)
@@ -51,11 +101,91 @@ void AudioMixer::setMuted(const std::string &id, bool muted)
             channel.muted = muted;
 }
 
-int AudioMixer::addListener(BlockCallback callback)
+void AudioMixer::setMono(const std::string &id, bool mono)
+{
+    std::lock_guard lock(m_mutex);
+    for (AudioChannel &channel : m_channels)
+        if (channel.id == id)
+            channel.mono = mono;
+}
+
+void AudioMixer::setPan(const std::string &id, float pan)
+{
+    std::lock_guard lock(m_mutex);
+    for (AudioChannel &channel : m_channels)
+        if (channel.id == id)
+            channel.pan = std::clamp(pan, -1.0f, 1.0f);
+}
+
+void AudioMixer::setMonitorMode(const std::string &id, MonitorMode mode)
+{
+    std::lock_guard lock(m_mutex);
+    for (AudioChannel &channel : m_channels)
+        if (channel.id == id)
+            channel.monitor = mode;
+}
+
+void AudioMixer::setMonitor(std::shared_ptr<AudioMonitor> monitor)
+{
+    /* The old monitor may close its device here: not under the mutex. */
+    std::shared_ptr<AudioMonitor> old;
+    {
+        std::lock_guard lock(m_mutex);
+        old = std::exchange(m_monitor, std::move(monitor));
+    }
+}
+
+void AudioMixer::setMonitorMaster(bool on)
+{
+    std::lock_guard lock(m_mutex);
+    m_monitorMaster = on;
+}
+
+void AudioMixer::setMonitorPreview(bool on)
+{
+    std::lock_guard lock(m_mutex);
+    m_monitorPreview = on;
+}
+
+void AudioMixer::setFilters(const std::string &id, std::shared_ptr<AudioFilterChain> filters)
+{
+    std::lock_guard lock(m_mutex);
+    for (AudioChannel &channel : m_channels)
+        if (channel.id == id)
+            change_filters(channel, filters);
+}
+
+void AudioMixer::setOffset(const std::string &id, double seconds)
+{
+    std::lock_guard lock(m_mutex);
+    for (AudioChannel &channel : m_channels)
+        if (channel.id == id)
+            channel.offset = seconds;
+}
+
+Loudness AudioMixer::loudness(int track)
+{
+    std::lock_guard lock(m_mutex);
+    return track >= 0 && track < kAudioTracks ? m_trackLoudness[std::size_t(track)].value() : m_loudness.value();
+}
+
+void AudioMixer::resetLoudness(int track)
+{
+    std::lock_guard lock(m_mutex);
+    if (track >= 0 && track < kAudioTracks) {
+        m_trackLoudness[std::size_t(track)].resetIntegrated();
+        return;
+    }
+    m_loudness.resetIntegrated();
+    for (LoudnessMeter &meter : m_trackLoudness)
+        meter.resetIntegrated();
+}
+
+int AudioMixer::addListener(BlockCallback callback, int track)
 {
     std::lock_guard lock(m_mutex);
     const int id = m_nextListener++;
-    m_listeners[id] = std::move(callback);
+    m_listeners[id] = Listener{std::clamp(track, 0, kAudioTracks - 1), std::move(callback)};
     return id;
 }
 
@@ -87,25 +217,121 @@ AudioLevels AudioMixer::takeMasterLevels()
 void AudioMixer::mixBlock(double time)
 {
     std::fill(m_mix.begin(), m_mix.end(), 0.0f);
+    std::fill(m_monitorMix.begin(), m_monitorMix.end(), 0.0f);
+    for (auto &track : m_trackMix)
+        std::fill(track.begin(), track.end(), 0.0f);
     std::lock_guard lock(m_mutex);
-    for (const AudioChannel &channel : m_channels) {
-        /* Muted inputs are still read, so their buffers stay current. */
-        channel.input->read(time, kAudioBlock, m_scratch.data());
-        const float gain = channel.muted ? 0.0f : channel.gain;
-        AudioLevels &levels = m_levels[channel.id];
-        for (std::size_t i = 0; i < m_mix.size(); ++i) {
-            const float value = m_scratch[i] * gain;
-            m_mix[i] += value;
-            float &peak = levels.peak[i & 1];
-            peak = std::max(peak, std::abs(value));
+    bool monitored = false;
+    const bool master = m_monitorMaster && m_monitor;
+    for (AudioChannel &channel : m_channels) {
+        /* Muted and inactive inputs are still read, so their buffers stay
+         * current; the filters run too, so they never start from stale state. */
+        channel.input->read(time - channel.offset, kAudioBlock, m_scratch.data());
+        const float mono = channel.mono ? 1.0f : 0.0f;
+        const float monoFrom = channel.appliedMono < 0.0f ? mono : channel.appliedMono;
+        channel.appliedMono = mono;
+        if (channel.fadeLeft > 0) {
+            /* Filters replaced (one added, removed, turned off or moved):
+             * the old chain's sound fades into the new one's. */
+            std::copy(m_scratch.begin(), m_scratch.end(), m_fadeScratch.begin());
+            if (channel.fadeFrom)
+                channel.fadeFrom->process(m_fadeScratch.data(), kAudioBlock);
         }
+        if (channel.filters)
+            channel.filters->process(m_scratch.data(), kAudioBlock);
+        if (channel.fadeLeft > 0) {
+            for (std::uint32_t f = 0; f < kAudioBlock; ++f) {
+                const std::uint32_t left = channel.fadeLeft > f ? channel.fadeLeft - f : 0;
+                const float old = float(left) / float(kFilterFade);
+                for (std::uint32_t c = 0; c < kAudioChannels; ++c) {
+                    const std::size_t i = std::size_t(f) * kAudioChannels + c;
+                    m_scratch[i] += (m_fadeScratch[i] - m_scratch[i]) * old;
+                }
+            }
+            channel.fadeLeft = channel.fadeLeft > kAudioBlock ? channel.fadeLeft - kAudioBlock : 0;
+            if (channel.fadeLeft == 0)
+                channel.fadeFrom.reset();
+        }
+        /* The fader, pan and mute move across the block, not in one step.
+         * A mono channel is mixed down after all of it: the sides never
+         * differ, and pan weighs how much each side of the input counts. */
+        std::array<float, kAudioChannels> target = pan_gains(channel.pan);
+        for (float &side : target)
+            side *= channel.muted ? 0.0f : channel.gain;
+        const std::array<float, kAudioChannels> from = channel.appliedGain[0] < 0.0f ? target : channel.appliedGain;
+        channel.appliedGain = target;
+        AudioLevels &levels = m_levels[channel.id];
+        for (std::uint32_t f = 0; f < kAudioBlock; ++f) {
+            const float along = float(f + 1) / float(kAudioBlock);
+            float *frame = m_scratch.data() + std::size_t(f) * kAudioChannels;
+            for (std::uint32_t c = 0; c < kAudioChannels; ++c)
+                frame[c] *= from[c] + (target[c] - from[c]) * along;
+            const float share = monoFrom + (mono - monoFrom) * along;
+            if (share > 0.0f) {
+                const float mean = (frame[0] + frame[1]) * 0.5f;
+                frame[0] += (mean - frame[0]) * share;
+                frame[1] += (mean - frame[1]) * share;
+            }
+            for (std::uint32_t c = 0; c < kAudioChannels; ++c)
+                levels.peak[c] = std::max(levels.peak[c], std::abs(frame[c]));
+        }
+
+        /* After the fader and mute, as OBS monitors. With the master
+         * monitored every channel of the program is heard (those of the
+         * outputs and the "monitor only" ones); monitoring the preview adds
+         * the preview scene's. Never one that would feed the monitoring
+         * device back into itself. */
+        const bool outputs = channel.monitor != MonitorMode::MonitorOnly;
+        const bool canMonitor = channel.monitorAllowed && m_monitor;
+        const bool monitorProgram = canMonitor && (master || channel.monitor != MonitorMode::Off);
+        const bool monitorPreview = canMonitor && m_monitorPreview && channel.presence;
+        monitored = monitored || monitorProgram || monitorPreview;
+
+        /* How much of it is in the program and preview, at the block's own
+         * time: a transition's fade is in step with its picture. */
+        std::array<float, kLevelSteps + 1> toOutput, toMonitor;
+        float anyOutput = 0.0f, anyMonitor = 0.0f;
+        for (std::uint32_t s = 0; s <= kLevelSteps; ++s) {
+            const double at = time + double(s * kLevelStep) / kAudioRate;
+            const float program = channel.presence ? channel.presence->program.at(at) : 1.0f;
+            toOutput[s] = outputs ? program : 0.0f;
+            toMonitor[s] = std::max(monitorProgram ? program : 0.0f,
+                                    monitorPreview ? channel.presence->preview.at(at) : 0.0f);
+            anyOutput = std::max(anyOutput, toOutput[s]);
+            anyMonitor = std::max(anyMonitor, toMonitor[s]);
+        }
+        const auto addTo = [&](std::vector<float> &mix, const std::array<float, kLevelSteps + 1> &level) {
+            for (std::uint32_t s = 0; s < kLevelSteps; ++s) {
+                const float step = (level[s + 1] - level[s]) / float(kLevelStep);
+                for (std::uint32_t f = 0; f < kLevelStep; ++f) {
+                    const std::size_t i = (std::size_t(s) * kLevelStep + f) * kAudioChannels;
+                    const float gain = level[s] + step * float(f);
+                    mix[i] += m_scratch[i] * gain;
+                    mix[i + 1] += m_scratch[i + 1] * gain;
+                }
+            }
+        };
+        if (anyOutput > 0.0f) {
+            addTo(m_mix, toOutput);
+            for (int t = 0; t < kAudioTracks; ++t)
+                if (channel.tracks & (1u << t))
+                    addTo(m_trackMix[std::size_t(t)], toOutput);
+        }
+        if (anyMonitor > 0.0f)
+            addTo(m_monitorMix, toMonitor);
     }
+    monitored = monitored || master || (m_monitorPreview && m_monitor);
+    if (monitored && m_monitor)
+        m_monitor->push(m_monitorMix.data(), kAudioBlock);
     for (std::size_t i = 0; i < m_mix.size(); ++i) {
         float &peak = m_master.peak[i & 1];
         peak = std::max(peak, std::abs(m_mix[i]));
     }
+    m_loudness.add(m_mix.data(), kAudioBlock);
+    for (int t = 0; t < kAudioTracks; ++t)
+        m_trackLoudness[std::size_t(t)].add(m_trackMix[std::size_t(t)].data(), kAudioBlock);
     for (auto &[id, listener] : m_listeners)
-        listener(m_mix.data(), kAudioBlock, time);
+        listener.callback(m_trackMix[std::size_t(listener.track)].data(), kAudioBlock, time);
 }
 
 void AudioMixer::run()

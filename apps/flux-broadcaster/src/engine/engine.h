@@ -48,6 +48,18 @@ struct EngineStats {
 
 enum class EngineOutput { Program, Preview };
 
+/* A projector's picture: the program, the preview or one scene of a canvas,
+ * composited on its own at its own size and rate. */
+struct ProjectorSpec {
+    enum class Kind { Program, Preview, Scene };
+    Kind kind = Kind::Program;
+    SceneId scene = 0;
+    CanvasId canvas = kMainCanvas;
+    /* The canvas is fitted into this box; 0 x 0: the canvas's own size. */
+    std::uint32_t width = 0, height = 0;
+    double fps = 0; /* 0: every tick */
+};
+
 class Engine {
 public:
     static constexpr int kOutputSlots = 4;
@@ -76,9 +88,15 @@ public:
     SourceId createSource(SourceKind kind, const SourceSettings &settings, std::string &error,
                           SourceId id = 0);
     void destroySource(SourceId id);
+    /* An id for a source kept without an engine source (stopped): `id` if
+     * free, else a new one; later sources get other ids. */
+    SourceId reserveSourceId(SourceId id);
     std::string sourceStatus(SourceId id) const;
     std::shared_ptr<Source> source(SourceId id) const;
     /* Extra delay for a live source (camera), seconds; see Source. */
+    /* Changed settings of a media source that play on where the file is
+     * (not its path, buffer or anything else). False: not a media source. */
+    bool updateMediaSettings(SourceId id, const SourceSettings &settings);
     void setSourceSyncOffset(SourceId id, double seconds);
 
     /* Flux Motion: the title server link (started on first use), its titles
@@ -87,8 +105,10 @@ public:
     std::vector<MotionTitle> motionTitles(std::string *error);
     /* MotionLink::storeChanges() of a running link; 0 before one starts. */
     std::uint64_t motionStoreChanges();
-    /* Render thread: which titles are in the program, for their sound. */
-    void updateTitleAudio(const RenderState &state);
+    /* Render thread: which sources are in the program and the preview at this
+     * frame, for their sound (Source::presence) and for media that starts
+     * with the program (Source::setOnAir). */
+    void updateOnAir(const RenderState &state, double time);
     bool cueTitle(SourceId id, bool on, int row = -1);
     /* The tick grid as {origin in QPC nanoseconds, fps}; fps 0 before the
      * render thread starts. */
@@ -109,16 +129,21 @@ public:
         std::uint64_t serial = 0;
         std::uint64_t fenceValue = 0; /* frame fence value when the slot is complete */
     };
-    OutputFrame latest(EngineOutput output) const;
-    ID3D12Resource *outputTexture(EngineOutput output, int slot) const;
+    OutputFrame latest(EngineOutput output, int projector = 0) const;
+    ID3D12Resource *outputTexture(EngineOutput output, int slot, int projector = 0) const;
+
+    /* Projectors, by an id above 0. While one is set, the render thread
+     * draws its picture; latest() with its id returns it. */
+    void setProjector(int id, const ProjectorSpec &spec);
+    void removeProjector(int id);
 
     /* Interface side (render thread). beginInterfaceRead() before recording
      * a read of slot; after the interface has submitted its frame, call
-     * completeInterfaceReads() and, when it returns non-zero, signal
-     * interfaceFence() to that value on the interface's queue. */
-    void beginInterfaceRead(int slot);
-    std::uint64_t completeInterfaceReads();
-    ID3D12Fence *interfaceFence() const { return m_interfaceFence.Get(); }
+     * completeInterfaceReads() with the queue it was submitted on. Each
+     * window has its own render thread: the monitors (projector 0) and each
+     * projector complete only their own reads. */
+    void beginInterfaceRead(int slot, int projector = 0);
+    void completeInterfaceReads(int projector, ID3D12CommandQueue *queue);
 
     EngineStats stats() const;
 
@@ -137,6 +162,20 @@ public:
     std::uint64_t thumbnailSerial() const { return m_thumbSerial.load(); }
     bool sceneThumbnail(SceneId id, SceneThumbnail &out) const;
     std::map<SceneId, std::uint64_t> thumbnailSerials() const;
+    /* Each scene is drawn again at most every `seconds` (0: whenever its
+     * turn comes, a few times a second). refreshThumbnails() draws every
+     * scene again now. */
+    void setThumbnailInterval(double seconds);
+    void refreshThumbnails();
+
+    /* Source previews (Properties, a source's settings): each source listed
+     * is drawn alone, whole, at most kSourcePreviewSize on the long side,
+     * every other frame in turn, and read back like the thumbnails.
+     * sourcePreviewSerial() changes whenever one arrives. */
+    static constexpr std::uint32_t kSourcePreviewSize = 480;
+    void setSourcePreviews(std::vector<SourceId> ids);
+    std::uint64_t sourcePreviewSerial() const { return m_previewSerial.load(); }
+    bool sourcePreview(SourceId id, SceneThumbnail &out) const;
 
 private:
     void run();
@@ -149,6 +188,12 @@ private:
     struct ThumbSlot;
     ThumbSlot *addThumbnailPass(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state,
                                 CanvasId view, const Compositor::SourceLookup &lookup);
+    ThumbSlot *addSourcePreviewPass(RenderGraph &graph, SourceFrameContext &frame,
+                                    const std::map<SourceId, std::shared_ptr<Source>> &sources,
+                                    const Compositor::SourceLookup &lookup);
+    bool ensureReadback(ThumbSlot &slot, std::uint32_t width, std::uint32_t height, const wchar_t *name);
+    void copyToReadback(ID3D12GraphicsCommandList *list, const ThumbSlot &slot);
+    bool readBack(ThumbSlot &slot, SceneThumbnail &out);
     D3D11Bridge &bridge();
 
     std::unique_ptr<D3D12Context> m_context;
@@ -201,6 +246,31 @@ private:
     mutable std::mutex m_ringMutex;
     std::vector<std::pair<ComPtr<ID3D12Resource>, std::uint64_t>> m_retiredOutputs;
 
+    /* Guarded by m_ringMutex. */
+    struct Projector {
+        ProjectorSpec spec;
+        Ring ring;
+        std::array<SlotState, kOutputSlots> states{};
+        std::uint32_t width = 0, height = 0;
+        std::uint64_t generation = 0;
+        int latest = -1;
+        double nextDue = 0; /* render thread */
+    };
+    std::map<int, std::shared_ptr<Projector>> m_projectors;
+    std::vector<std::shared_ptr<Projector>> m_removedProjectors;
+    std::uint64_t m_projectorGeneration = 0;
+    struct ProjectorDraw {
+        std::shared_ptr<Projector> projector;
+        ProjectorSpec spec;
+        ID3D12Resource *texture = nullptr;
+        std::uint32_t width = 0, height = 0;
+        int slot = 0;
+    };
+    std::vector<ProjectorDraw> dueProjectors(const RenderState &state, double time);
+    void addProjectorPasses(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state, CanvasId view,
+                            const Compositor::Targets &targets, const Compositor::SourceLookup &lookup,
+                            const std::vector<ProjectorDraw> &draws);
+
     mutable std::mutex m_statsMutex;
     EngineStats m_stats;
 
@@ -210,6 +280,7 @@ private:
         ComPtr<ID3D12Resource> readback; /* rowPitch x height */
         std::uint32_t width = 0, height = 0, rowPitch = 0;
         SceneId scene = 0;
+        SourceId source = 0; /* source previews */
         std::uint64_t fence = 0; /* in flight until the frame fence reaches it */
         bool pending = false;
     };
@@ -220,6 +291,17 @@ private:
     mutable std::mutex m_thumbMutex;
     std::map<SceneId, SceneThumbnail> m_thumbs;
     std::atomic<std::uint64_t> m_thumbSerial{0};
+    std::atomic<double> m_thumbInterval{0.0};
+    std::atomic<bool> m_thumbRefresh{false};
+    std::map<SceneId, double> m_thumbDrawn; /* render thread: when each was last drawn */
+
+    std::array<ThumbSlot, 3> m_previewSlots;
+    std::uint64_t m_previewFrame = 0;
+    std::size_t m_previewNext = 0;
+    mutable std::mutex m_previewMutex;
+    std::vector<SourceId> m_previewIds;
+    std::map<SourceId, SceneThumbnail> m_previews;
+    std::atomic<std::uint64_t> m_previewSerial{0};
 };
 
 } // namespace flux::broadcaster::engine

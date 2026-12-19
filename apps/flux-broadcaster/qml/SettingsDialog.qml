@@ -1,0 +1,705 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import Flux.Broadcaster
+
+/* Settings (the header's gear, or Ctrl+,): one place for what is not
+ * edited in a dock. A window of its own: the program runs on behind it. Each page says where its settings are kept: the app
+ * (settings.json), the scene collection or the profile. */
+FluxWindow {
+    id: dialog
+    signal hotkeysRequested()
+    signal resetLayoutRequested()
+    signal sourceSettingsRequested(int source)
+
+    title: qsTr("Settings")
+    width: 820
+    height: 600
+    minimumWidth: 640
+    minimumHeight: 460
+
+    property int page: 0
+    readonly property var pages: [
+        { icon: "settings", label: qsTr("General") },
+        { icon: "canvas-main", label: qsTr("Video") },
+        { icon: "headphones", label: qsTr("Audio") },
+        { icon: "transition", label: qsTr("Studio") },
+        { icon: "source-display", label: qsTr("Projectors") },
+        { icon: "keyboard", label: qsTr("Hotkeys and layout") },
+        { icon: "source-title", label: qsTr("Flux Motion") },
+        { icon: "api", label: qsTr("Remote control") },
+        { icon: "plugin", label: qsTr("Plugins") },
+        { icon: "output", label: qsTr("About") }
+    ]
+    readonly property var values: AppSettings.values
+
+    /* Video: edited here, applied with the button. */
+    property int videoWidth: 1920
+    property int videoHeight: 1080
+    property int videoFps: 60
+    property string videoError: ""
+    function loadVideo() {
+        const v = EngineController.video
+        videoWidth = v.width; videoHeight = v.height; videoFps = v.fps
+        videoError = ""
+    }
+    readonly property bool videoChanged: videoWidth !== EngineController.video.width
+                                         || videoHeight !== EngineController.video.height
+                                         || videoFps !== EngineController.video.fps
+
+    property var devices: []
+    onAboutToShow: {
+        loadVideo()
+        devices = OutputController.audioDevices("desktop")
+    }
+
+    component Heading: Text {
+        color: Theme.bright
+        font.family: Theme.fontFamily
+        font.pixelSize: 15
+        font.weight: Font.DemiBold
+        bottomPadding: 2
+    }
+    component Where: Text {
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.smallFontSize
+        wrapMode: Text.WordWrap
+        Layout.fillWidth: true
+        bottomPadding: 8
+    }
+    component Label: Text {
+        color: Theme.text
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSize
+        wrapMode: Text.WordWrap
+    }
+    component Hint: Text {
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.smallFontSize
+        wrapMode: Text.WordWrap
+        Layout.fillWidth: true
+    }
+    component Divider: Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
+    component Toggle: FluxSwitch {}
+    component Field: TextField {
+        id: field
+        implicitHeight: 28
+        color: Theme.text
+        selectedTextColor: Theme.bright
+        selectionColor: Theme.selection
+        selectByMouse: true
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSize
+        leftPadding: 8
+        background: Rectangle { color: Theme.input; radius: 4; border.color: field.activeFocus ? Theme.accent : Theme.border }
+    }
+    /* A row of choices, one picked. */
+    component Choices: Row {
+        id: choices
+        property var options: []    // [{ value, label }]
+        property var current
+        signal chosen(var value)
+        spacing: 4
+        Repeater {
+            model: choices.options
+            delegate: Rectangle {
+                id: choice
+                required property var modelData
+                readonly property bool picked: choices.current === modelData.value
+                width: choiceText.implicitWidth + 18
+                height: 26
+                radius: 4
+                color: picked ? Theme.selection : choiceHover.hovered ? Theme.hover : Theme.button
+                border.color: picked ? Theme.accent : Theme.border
+                HoverHandler { id: choiceHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: choices.chosen(choice.modelData.value) }
+                Text {
+                    id: choiceText
+                    anchors.centerIn: parent
+                    text: choice.modelData.label
+                    color: choice.picked ? Theme.bright : Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                }
+            }
+        }
+    }
+
+    FolderDialog {
+        id: folderDialog
+        title: qsTr("Folder for new recordings")
+        currentFolder: "file:///" + (dialog.values.recordFolder || "")
+        onAccepted: AppSettings.setValue("recordFolder", decodeURIComponent(selectedFolder.toString().replace(/^file:\/{3}/, "")))
+    }
+
+    windowContent: RowLayout {
+        spacing: 0
+
+        /* Pages. */
+        Rectangle {
+            Layout.fillHeight: true
+            Layout.preferredWidth: 200
+            color: Theme.gutter
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 2
+                Text {
+                    text: qsTr("Settings")
+                    color: Theme.bright
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 15
+                    font.weight: Font.Bold
+                    Layout.leftMargin: 8
+                    Layout.topMargin: 6
+                    Layout.bottomMargin: 8
+                }
+                Repeater {
+                    model: dialog.pages
+                    delegate: SelectableRow {
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true
+                        iconName: modelData.icon
+                        label: modelData.label
+                        selected: dialog.page === index
+                        onClicked: dialog.page = index
+                    }
+                }
+                Item { Layout.fillHeight: true }
+            }
+        }
+        Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.border }
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+
+            StackLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.margins: 20
+                currentIndex: dialog.page
+
+                /* General */
+                ColumnLayout {
+                    spacing: 14
+                    Heading { text: qsTr("General") }
+                    Where { text: qsTr("Kept for the app, whatever the scene collection and profile.") }
+                    Toggle {
+                        text: qsTr("Ask before closing while an output runs")
+                        hint: qsTr("Closing stops every stream, recording and replay buffer.")
+                        checked: dialog.values.confirmExit === true
+                        onToggled: (on) => AppSettings.setValue("confirmExit", on)
+                    }
+                    Toggle {
+                        text: qsTr("Open the window maximised")
+                        checked: dialog.values.startMaximized === true
+                        onToggled: (on) => AppSettings.setValue("startMaximized", on)
+                    }
+                    Divider {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Scene thumbnails are drawn again") }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Choices {
+                                options: [
+                                    { value: 0, label: qsTr("Live") },
+                                    { value: 1, label: qsTr("Every second") },
+                                    { value: 5, label: qsTr("Every 5 s") },
+                                    { value: 30, label: qsTr("Every 30 s") }
+                                ]
+                                current: Number(dialog.values.thumbnailInterval || 0)
+                                onChosen: (value) => AppSettings.setValue("thumbnailInterval", value)
+                            }
+                            Item { Layout.fillWidth: true }
+                            FluxButton { text: qsTr("Refresh now"); iconName: "refresh"; compact: true
+                                         onClicked: EngineController.refreshThumbnails() }
+                        }
+                        Hint { text: qsTr("Live draws each scene in turn, a few times a second; less often costs the GPU less with many scenes.") }
+                    }
+                    Divider {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Folder for new recordings and replay buffers") }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Field {
+                                Layout.fillWidth: true
+                                readOnly: true
+                                text: (dialog.values.recordFolder || "").replace(/\//g, "\\")
+                            }
+                            FluxButton { text: qsTr("Browse…"); compact: true; onClicked: folderDialog.open() }
+                        }
+                        Hint { text: qsTr("Outputs you already have keep their own folder (their settings).") }
+                    }
+                    Divider {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Label { text: qsTr("Scene collection “%1” · profile “%2”").arg(Workspace.collection).arg(Workspace.profile) }
+                        Hint { text: qsTr("Switch and manage them from the two selectors under the name in the header.") }
+                    }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* Video */
+                ColumnLayout {
+                    spacing: 14
+                    Heading { text: qsTr("Video") }
+                    Where { text: qsTr("The main canvas, kept with the scene collection “%1”. Further canvases (a vertical one) are added above the monitors.").arg(Workspace.collection) }
+                    Label { text: qsTr("Canvas size") }
+                    Choices {
+                        options: [
+                            { value: "1280x720", label: "1280 × 720" },
+                            { value: "1920x1080", label: "1920 × 1080" },
+                            { value: "2560x1440", label: "2560 × 1440" },
+                            { value: "3840x2160", label: "3840 × 2160" }
+                        ]
+                        current: dialog.videoWidth + "x" + dialog.videoHeight
+                        onChosen: (value) => {
+                            const parts = value.split("x")
+                            dialog.videoWidth = parseInt(parts[0])
+                            dialog.videoHeight = parseInt(parts[1])
+                        }
+                    }
+                    RowLayout {
+                        spacing: 6
+                        Field {
+                            Layout.preferredWidth: 80
+                            text: dialog.videoWidth
+                            validator: IntValidator { bottom: 16; top: 7680 }
+                            onEditingFinished: dialog.videoWidth = parseInt(text) || dialog.videoWidth
+                        }
+                        Label { text: "×" }
+                        Field {
+                            Layout.preferredWidth: 80
+                            text: dialog.videoHeight
+                            validator: IntValidator { bottom: 16; top: 4320 }
+                            onEditingFinished: dialog.videoHeight = parseInt(text) || dialog.videoHeight
+                        }
+                        Hint { text: qsTr("pixels"); Layout.fillWidth: false }
+                    }
+                    Label { text: qsTr("Frame rate") }
+                    Choices {
+                        options: [24, 25, 30, 50, 60, 120].map(f => ({ value: f, label: f + " fps" }))
+                        current: dialog.videoFps
+                        onChosen: (value) => dialog.videoFps = value
+                    }
+                    RowLayout {
+                        spacing: 8
+                        FluxButton {
+                            text: qsTr("Apply")
+                            compact: true
+                            enabled: dialog.videoChanged
+                            tone: enabled ? Theme.accent : Theme.button
+                            toneHover: Theme.accentHover
+                            textColor: enabled ? Theme.bright : Theme.disabled
+                            onClicked: dialog.videoError = EngineController.setVideo(dialog.videoWidth, dialog.videoHeight, dialog.videoFps)
+                        }
+                        FluxButton { text: qsTr("Undo"); compact: true; visible: dialog.videoChanged; onClicked: dialog.loadVideo() }
+                        Text {
+                            text: dialog.videoError
+                            color: Theme.warning
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.smallFontSize
+                        }
+                    }
+                    Hint { text: qsTr("Not while an output runs. Outputs set to their feed's own size follow the canvas.") }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* Audio */
+                ColumnLayout {
+                    spacing: 10
+                    Heading { text: qsTr("Audio") }
+                    /* Sound heard in every scene: the usual desktop and microphone. */
+                    Label { text: qsTr("Global audio sources") }
+                    Where { text: qsTr("In every scene, kept with the scene collection “%1”. A scene's own sound is a source in the scene (Sources → Add → Audio input or output capture), or a camera's or window's.").arg(Workspace.collection) }
+                    Repeater {
+                        model: EngineController.globalAudio
+                        delegate: SelectableRow {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            height: 32
+                            iconName: modelData.icon
+                            label: modelData.name
+                            detail: modelData.status === "Capturing" ? "" : modelData.status
+                            onDoubleClicked: dialog.sourceSettingsRequested(modelData.source)
+                            trailing: [
+                                FluxButton { iconName: "settings"; compact: true; tone: "transparent"
+                                             ToolTip.visible: hovered; ToolTip.text: qsTr("Device, volume and filters")
+                                             onClicked: dialog.sourceSettingsRequested(modelData.source) },
+                                FluxButton { iconName: "remove"; compact: true; tone: "transparent"
+                                             ToolTip.visible: hovered; ToolTip.text: qsTr("Remove")
+                                             onClicked: EngineController.removeGlobalAudio(modelData.source) }
+                            ]
+                        }
+                    }
+                    RowLayout {
+                        spacing: 6
+                        FluxButton { text: qsTr("Add desktop audio"); iconName: "audio-desktop"; compact: true
+                                     onClicked: EngineController.addGlobalAudio("audio_output", "", "") }
+                        FluxButton { text: qsTr("Add Mic/Aux"); iconName: "audio-input"; compact: true
+                                     onClicked: EngineController.addGlobalAudio("audio_input", "", "") }
+                    }
+                    Item { Layout.preferredHeight: 6 }
+                    Label { text: qsTr("Monitoring device") }
+                    Where { text: qsTr("Monitoring is kept with the profile “%1”.").arg(Workspace.profile) }
+                    ListView {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.min(contentHeight, 200)
+                        clip: true
+                        model: dialog.devices
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: SelectableRow {
+                            required property var modelData
+                            width: ListView.view.width
+                            height: 30
+                            iconName: modelData.id === OutputController.monitorDevice ? "check" : "headphones"
+                            label: modelData.name
+                            selected: modelData.id === OutputController.monitorDevice
+                            onClicked: OutputController.setMonitorDevice(modelData.id)
+                        }
+                    }
+                    Toggle {
+                        text: qsTr("Monitor the master")
+                        hint: qsTr("Every channel, as the outputs hear them (and the monitor-only ones).")
+                        checked: OutputController.monitorMaster
+                        onToggled: (on) => OutputController.monitorMaster = on
+                    }
+                    Toggle {
+                        text: qsTr("Monitor the preview")
+                        hint: qsTr("In studio mode, the sound of the preview scene's sources, before they go on air.")
+                        checked: OutputController.monitorPreview
+                        onToggled: (on) => OutputController.monitorPreview = on
+                    }
+                    Hint {
+                        text: OutputController.monitorStatus === "" ? qsTr("Nothing is monitored now.")
+                                                                    : qsTr("Monitoring: %1").arg(OutputController.monitorStatus)
+                    }
+                    Hint { text: qsTr("Each source's monitoring (off, monitor only, monitor and output) is under the headphones in the audio mixer. Audio is 48 kHz stereo.") }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* Studio */
+                ColumnLayout {
+                    spacing: 14
+                    Heading { text: qsTr("Studio") }
+                    Where { text: qsTr("Kept with the scene collection “%1”.").arg(Workspace.collection) }
+                    Toggle {
+                        text: qsTr("Studio mode")
+                        hint: qsTr("Edit the preview, then cut or transition it to the program.")
+                        checked: EngineController.studioMode
+                        onToggled: (on) => EngineController.studioMode = on
+                    }
+                    Toggle {
+                        text: qsTr("Swap preview and program")
+                        hint: qsTr("When the transition is over, the scene that left the program goes to the preview.")
+                        checked: EngineController.swapScenes
+                        onToggled: (on) => EngineController.swapScenes = on
+                    }
+                    RowLayout {
+                        spacing: 8
+                        Label { text: qsTr("Transition"); Layout.fillWidth: true }
+                        FormChoice {
+                            Layout.preferredWidth: 160
+                            model: EngineController.transitionKinds
+                            textRole: "label"
+                            currentIndex: EngineController.transitionKinds.findIndex(k => k.id === EngineController.transitionKind)
+                            onActivated: (i) => EngineController.transitionKind = EngineController.transitionKinds[i].id
+                        }
+                    }
+                    RowLayout {
+                        spacing: 8
+                        Label { text: qsTr("Transition duration"); Layout.fillWidth: true }
+                        Field {
+                            Layout.preferredWidth: 80
+                            text: EngineController.transitionMs
+                            validator: IntValidator { bottom: 0; top: 10000 }
+                            onEditingFinished: EngineController.transitionMs = parseInt(text) || 0
+                        }
+                        Hint { text: "ms"; Layout.fillWidth: false }
+                    }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* Projectors */
+                ColumnLayout {
+                    spacing: 14
+                    Heading { text: qsTr("Projectors") }
+                    Where { text: qsTr("Kept for the app. Open one with the button or a right click on the program or preview monitor, or from a scene's menu. They apply to the open projectors at once.") }
+                    Label { text: qsTr("Resolution") }
+                    Choices {
+                        options: [
+                            { value: "", label: qsTr("Canvas") },
+                            { value: "1280x720", label: "720p" },
+                            { value: "1920x1080", label: "1080p" },
+                            { value: "2560x1440", label: "1440p" },
+                            { value: "3840x2160", label: "4K" }
+                        ]
+                        current: dialog.values.projectorResolution || ""
+                        onChosen: (value) => AppSettings.setValue("projectorResolution", value)
+                    }
+                    Hint { text: qsTr("The size the picture is composited at; a vertical canvas is fitted inside it.") }
+                    Label { text: qsTr("Frame rate") }
+                    Choices {
+                        options: [{ value: 0, label: qsTr("Canvas") }].concat(
+                                     [60, 50, 30, 25, 24, 15].map(f => ({ value: f, label: f + " fps" })))
+                        current: Number(dialog.values.projectorFps || 0)
+                        onChosen: (value) => AppSettings.setValue("projectorFps", value)
+                    }
+                    Hint { text: qsTr("Never more than the canvas's own rate.") }
+                    Divider {}
+                    Toggle {
+                        text: qsTr("Always on top")
+                        checked: dialog.values.projectorOnTop === true
+                        onToggled: (on) => AppSettings.setValue("projectorOnTop", on)
+                    }
+                    Toggle {
+                        text: qsTr("Hide the mouse pointer on a full-screen projector")
+                        checked: dialog.values.projectorHideCursor === true
+                        onToggled: (on) => AppSettings.setValue("projectorHideCursor", on)
+                    }
+                    Toggle {
+                        text: qsTr("Projector windows without a title bar")
+                        hint: qsTr("Drag the picture to move the window.")
+                        checked: dialog.values.projectorBorderless === true
+                        onToggled: (on) => AppSettings.setValue("projectorBorderless", on)
+                    }
+                    Toggle {
+                        text: qsTr("Open the same projectors at the next start")
+                        checked: dialog.values.projectorRestore === true
+                        onToggled: (on) => AppSettings.setValue("projectorRestore", on)
+                    }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* Hotkeys and layout */
+                ColumnLayout {
+                    spacing: 14
+                    Heading { text: qsTr("Hotkeys and layout") }
+                    Where { text: qsTr("Kept for the app (layouts.json).") }
+                    RowLayout {
+                        spacing: 8
+                        Label { text: qsTr("Hotkeys for scenes, transitions, outputs and the command palette"); Layout.fillWidth: true }
+                        FluxButton { text: qsTr("Edit hotkeys…"); iconName: "keyboard"; compact: true
+                                     onClicked: { dialog.close(); dialog.hotkeysRequested() } }
+                    }
+                    RowLayout {
+                        spacing: 8
+                        Label { text: qsTr("Docks back where they started"); Layout.fillWidth: true }
+                        FluxButton { text: qsTr("Reset the layout"); iconName: "refresh"; compact: true
+                                     onClicked: dialog.resetLayoutRequested() }
+                    }
+                    Hint { text: qsTr("Named layouts, and showing or hiding docks, are in the Layout menu of the header.") }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* Flux Motion */
+                ColumnLayout {
+                    spacing: 14
+                    Heading { text: qsTr("Flux Motion") }
+                    Where { text: qsTr("Titles come from the Flux Motion editor's title store, through its title server.") }
+                    Label {
+                        Layout.fillWidth: true
+                        text: EngineController.motionState === "loading" ? qsTr("Loading the titles…")
+                            : EngineController.motionState !== "" ? EngineController.motionState
+                            : qsTr("%n title(s) in Flux Motion", "", EngineController.motionTitles.length)
+                    }
+                    RowLayout {
+                        spacing: 8
+                        FluxButton { text: qsTr("Reload the titles"); iconName: "refresh"; compact: true
+                                     onClicked: EngineController.refreshMotionTitles() }
+                    }
+                    Hint { text: qsTr("Its log is %TEMP%\\flux-broadcaster-motion.log.") }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* Remote control */
+                ColumnLayout {
+                    id: remotePage
+                    spacing: 12
+                    property bool showPassword: false
+                    readonly property string password: dialog.values.remotePassword || ""
+                    Heading { text: qsTr("Remote control") }
+                    Where { text: qsTr("Kept for the app. Stream Deck, Bitfocus Companion, Touch Portal and scripts made for OBS connect as they would to obs-websocket 5.") }
+                    Hint {
+                        visible: RemoteServer.overridden
+                        color: Theme.warning
+                        text: qsTr("FLUX_BROADCASTER_REMOTE sets the port and password for this run; the settings below apply next time.")
+                    }
+                    Toggle {
+                        text: qsTr("Accept remote control (WebSocket)")
+                        hint: qsTr("Anyone who can reach this computer on the port, and knows the password, can switch scenes and start or stop outputs.")
+                        checked: dialog.values.remoteEnabled === true
+                        onToggled: (on) => AppSettings.setValue("remoteEnabled", on)
+                    }
+                    RowLayout {
+                        spacing: 8
+                        Label { text: qsTr("Port") }
+                        Field {
+                            Layout.preferredWidth: 90
+                            text: dialog.values.remotePort
+                            validator: IntValidator { bottom: 1024; top: 65535 }
+                            onEditingFinished: if (acceptableInput) AppSettings.setValue("remotePort", parseInt(text))
+                        }
+                        Hint {
+                            Layout.fillWidth: true
+                            color: RemoteServer.error !== "" ? Theme.warning : Theme.muted
+                            text: RemoteServer.error !== "" ? RemoteServer.error
+                                : RemoteServer.running ? qsTr("Listening on port %1 · %n client(s) connected", "", RemoteServer.clients).arg(RemoteServer.port)
+                                : qsTr("Off")
+                        }
+                    }
+                    Divider {}
+                    Toggle {
+                        text: qsTr("Require a password")
+                        hint: qsTr("Turn off only on a network you trust.")
+                        checked: dialog.values.remoteAuth === true
+                        onToggled: (on) => AppSettings.setValue("remoteAuth", on)
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        enabled: dialog.values.remoteAuth === true
+                        opacity: enabled ? 1 : 0.5
+                        Label { text: qsTr("Password") }
+                        Field {
+                            id: passwordField
+                            Layout.fillWidth: true
+                            readOnly: true
+                            text: remotePage.password
+                            echoMode: remotePage.showPassword ? TextInput.Normal : TextInput.Password
+                        }
+                        FluxButton {
+                            text: remotePage.showPassword ? qsTr("Hide") : qsTr("Show")
+                            compact: true
+                            onClicked: remotePage.showPassword = !remotePage.showPassword
+                        }
+                        FluxButton {
+                            text: qsTr("Copy")
+                            compact: true
+                            onClicked: { copyHelper.text = remotePage.password; copyHelper.selectAll(); copyHelper.copy() }
+                        }
+                        FluxButton {
+                            text: qsTr("New password")
+                            iconName: "refresh"
+                            compact: true
+                            onClicked: RemoteServer.newPassword()
+                        }
+                        TextInput { id: copyHelper; visible: false }
+                    }
+                    Hint { text: qsTr("A new password takes effect for the next connection; clients already connected stay.") }
+                    Divider {}
+                    Label { text: qsTr("Connect to") }
+                    Repeater {
+                        model: RemoteServer.addresses
+                        delegate: Text {
+                            required property string modelData
+                            text: "ws://" + modelData + ":" + (dialog.values.remotePort || 4455)
+                            color: Theme.text
+                            font.family: "Cascadia Mono, Consolas"
+                            font.pixelSize: Theme.fontSize
+                        }
+                    }
+                    Hint { text: qsTr("or ws://localhost:%1 on this computer. The requests are listed in the Flux Suite docs (FLUX_BROADCASTER_REMOTE_API.md).").arg(dialog.values.remotePort || 4455) }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* Plugins */
+                ColumnLayout {
+                    id: pluginsPage
+                    spacing: 10
+                    property var list: []
+                    property string log: ""
+                    function refresh() { list = EngineController.plugins(); log = EngineController.pluginLog() }
+                    Component.onCompleted: refresh()
+                    Heading { text: qsTr("Plugins") }
+                    Where { text: qsTr("DLLs in the plugins folder of the data folder, or next to the program, load at start-up. They add sources, audio filters and remote control requests (the Flux Broadcaster plugin SDK, a C interface).") }
+                    RowLayout {
+                        spacing: 6
+                        FluxButton { text: qsTr("Open the plugins folder"); iconName: "folder"; compact: true
+                                     onClicked: EngineController.openPluginsFolder() }
+                        FluxButton { text: qsTr("Refresh"); iconName: "refresh"; compact: true; onClicked: pluginsPage.refresh() }
+                    }
+                    Hint { text: qsTr("Add or remove a plugin, then restart Flux Broadcaster.") }
+                    Divider {}
+                    Label { visible: pluginsPage.list.length === 0; text: qsTr("No plugins.") }
+                    Repeater {
+                        model: pluginsPage.list
+                        delegate: ColumnLayout {
+                            id: pluginRow
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 2
+                            RowLayout {
+                                spacing: 8
+                                FluxIcon { name: pluginRow.modelData.loaded ? "check" : "remove"; size: 14
+                                           color: pluginRow.modelData.loaded ? Theme.text : Theme.warning }
+                                Label { text: pluginRow.modelData.name; font.weight: Font.DemiBold }
+                            }
+                            Hint { text: pluginRow.modelData.loaded ? pluginRow.modelData.offers : pluginRow.modelData.error
+                                   color: pluginRow.modelData.loaded ? Theme.muted : Theme.warning }
+                            Hint { text: pluginRow.modelData.path }
+                        }
+                    }
+                    Divider { visible: pluginsPage.log !== "" }
+                    Label { visible: pluginsPage.log !== ""; text: qsTr("Log") }
+                    ScrollView {
+                        visible: pluginsPage.log !== ""
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        TextArea {
+                            readOnly: true
+                            text: pluginsPage.log
+                            color: Theme.muted
+                            font.family: "Cascadia Mono, Consolas"
+                            font.pixelSize: Theme.smallFontSize
+                            wrapMode: TextArea.Wrap
+                            background: null
+                        }
+                    }
+                    Item { Layout.fillHeight: true; visible: pluginsPage.log === "" }
+                }
+
+                /* About */
+                ColumnLayout {
+                    spacing: 10
+                    Heading { text: "Flux Broadcaster" }
+                    Label { text: qsTr("Version %1 · Development Version %2").arg(fluxVersion).arg(fluxDevelopmentVersion) }
+                    Hint { text: (EngineController.stats.adapter || "") + (EngineController.stats.debugLayer ? " · D3D12 debug layer" : "") }
+                    Divider {}
+                    Label { text: qsTr("Data folder") }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Field { Layout.fillWidth: true; readOnly: true; text: AppSettings.dataFolder }
+                        FluxButton { text: qsTr("Open"); iconName: "folder"; compact: true; onClicked: AppSettings.openDataFolder() }
+                    }
+                    Hint { text: qsTr("Scene collections, profiles, layouts and these settings.") }
+                    Item { Layout.fillHeight: true }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.margins: 10
+                Item { Layout.fillWidth: true }
+                FluxButton { text: qsTr("Close"); compact: true; onClicked: dialog.close() }
+            }
+        }
+    }
+}

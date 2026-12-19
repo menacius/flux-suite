@@ -20,6 +20,7 @@
 #include "external-data.h"
 #include "external-data-library.h"
 #include "external-data-provider.h"
+#include "external-data-json.h"
 #include "text-animator-presets.h"
 #include "host-context-provider.h"
 #include "logger.h"
@@ -9709,3 +9710,34 @@ static int read_whole_file_shared(const std::string &path, std::int64_t max_byte
 }
 
 } // namespace
+
+/* ---- external data JSON for other tools (external-data-json.h) ---- */
+
+namespace fxm::data_json {
+
+nlohmann::json value_to_json(const ExternalDataValue &value) { return external_value_to_json(value); }
+
+ExternalDataValue value_from_json(const nlohmann::json &j, ExternalDataType fallback)
+{
+    return external_value_from_json(j, fallback);
+}
+
+nlohmann::json source_to_json(const ExternalDataSourceDefinition &source)
+{
+    json result = external_source_to_json(source);
+    json &provider = result["provider"];
+    provider["headers"] = external_string_map_to_json(source.provider.headers);
+    provider["authentication_token"] = source.provider.authentication_token;
+    return result;
+}
+
+ExternalDataSourceDefinition source_from_json(const nlohmann::json &j) { return external_source_from_json(j); }
+nlohmann::json binding_to_json(const ExternalPropertyBinding &binding) { return external_binding_to_json(binding); }
+ExternalPropertyBinding binding_from_json(const nlohmann::json &j) { return external_binding_from_json(j); }
+nlohmann::json table_binding_to_json(const LiveTextTableBinding &mapping)
+{
+    return live_text_table_binding_to_json(mapping);
+}
+LiveTextTableBinding table_binding_from_json(const nlohmann::json &j) { return live_text_table_binding_from_json(j); }
+
+} // namespace fxm::data_json

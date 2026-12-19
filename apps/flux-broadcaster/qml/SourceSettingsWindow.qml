@@ -1,0 +1,814 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import Flux.Broadcaster
+
+/* A source's settings, in a window of its own (double-click a source, or
+ * Settings in Properties): its picture, its name and what it shows. Device
+ * sources (display, window, camera) choose the device and stop or start.
+ * A change opens the source again; the source's layers keep their place. */
+FluxWindow {
+    id: win
+    property int sourceId: 0
+    property var info: ({})
+    property var choices: []
+    readonly property var settings: info.settings || ({})
+    readonly property string kindId: info.kindId || ""
+    readonly property bool audioKind: kindId === "audio_input" || kindId === "audio_output" || kindId === "audio_app"
+    /* The setting that names the device. */
+    readonly property string targetKey: kindId === "camera" || kindId === "ndi" || audioKind ? "device" : "target"
+    /* Media: where it plays, polled while the window is open. */
+    property var media: ({})
+    readonly property bool mediaLive: /^[a-z][a-z0-9+.-]*:\/\//i.test(settings.path || "") && !/^file:/i.test(settings.path || "")
+    function clock(seconds) {
+        const s = Math.max(0, Math.floor(seconds || 0))
+        const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, r = s % 60
+        return (h > 0 ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(r).padStart(2, "0")
+    }
+    /* What it really has: a file without a sound or a picture, a camera or a
+     * window with its sound turned off, have no filters for it. */
+    readonly property bool hasPicture: info.video === true && media.hasVideo !== false
+    readonly property bool hasSound: info.audio === true && media.hasAudio !== false
+                                     && !(kindId === "camera" && settings.audio === "none")
+                                     && !(kindId === "window" && settings.audio === "0")
+    /* general, audio or filters */
+    property string tab: "general"
+    readonly property var tabs: {
+        const list = []
+        if (!info.audioOnly || info.device)
+            list.push(["general", qsTr("Settings")])
+        if (info.audio && media.hasAudio !== false)
+            list.push(["audio", qsTr("Audio")])
+        if (hasPicture || hasSound)
+            list.push(["filters", qsTr("Filters")])
+        return list
+    }
+    /* The camera's sound: capture devices to choose from. */
+    property var audioInputs: []
+
+    title: qsTr("Source: %1").arg(info.name || "")
+    width: 760
+    height: 720
+    minimumWidth: 620
+    minimumHeight: 460
+
+    function edit(id, page) {
+        sourceId = id
+        media = {}
+        refresh()
+        loadChoices()
+        tab = page && tabs.some(t => t[0] === page) ? page : (info.audioOnly ? "audio" : "general")
+        if (kindId === "camera")
+            audioInputs = OutputController.audioDevices("input").slice(1)
+        open()
+    }
+    function refresh() { info = sourceId > 0 ? EngineController.sourceInfo(sourceId) : ({}) }
+    function loadChoices() { choices = info.device ? EngineController.targets(kindId) : [] }
+    function set(key, value) {
+        const change = {}
+        change[key] = String(value)
+        EngineController.setSourceSettings(sourceId, change)
+        refresh()
+    }
+
+    Connections {
+        target: EngineController
+        function onLayersChanged() { if (win.visible) win.refresh() }
+        function onSelectionChanged() { if (win.visible) win.refresh() }
+        function onAudioSourcesChanged() { if (win.visible) win.refresh() }
+    }
+    /* A source removed from every scene is gone: nothing to edit. */
+    onInfoChanged: if (visible && sourceId > 0 && info.name === undefined) close()
+
+    component Heading: Text {
+        color: Theme.text
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSize
+        font.weight: Font.DemiBold
+        topPadding: 8
+    }
+    component Hint: Text {
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.smallFontSize
+        wrapMode: Text.WordWrap
+        Layout.fillWidth: true
+        Layout.leftMargin: 130
+    }
+    component Field: TextField {
+        id: field
+        implicitHeight: 28
+        color: Theme.text
+        selectedTextColor: Theme.bright
+        selectionColor: Theme.selection
+        selectByMouse: true
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSize
+        leftPadding: 8
+        background: Rectangle { color: Theme.input; radius: 4; border.color: field.activeFocus ? Theme.accent : Theme.border }
+    }
+
+    FileDialog {
+        id: imageDialog
+        title: qsTr("Choose an image")
+        nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")]
+        onAccepted: win.set("path", decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "")))
+    }
+    FileDialog {
+        id: mediaDialog
+        title: qsTr("Choose a media file")
+        nameFilters: [qsTr("Media (*.mp4 *.mkv *.mov *.webm *.avi *.ts *.m2ts *.flv *.mxf *.gif *.mp3 *.wav *.flac *.ogg *.m4a *.aac)"),
+                      qsTr("All files (*)")]
+        onAccepted: win.set("path", decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "")))
+    }
+    Timer {
+        interval: 250
+        repeat: true
+        running: win.visible && win.kindId === "media"
+        triggeredOnStart: true
+        onTriggered: win.media = EngineController.mediaState(win.sourceId)
+    }
+    /* Flux Motion's colour selector; the source follows every edit. */
+    FluxColorPopup { id: colorPopup }
+
+    windowContent: ColumnLayout {
+        spacing: 0
+
+        /* Name and state; devices stop and restart here. */
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.margins: 14
+            Layout.bottomMargin: 8
+            spacing: 4
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                FluxIcon { name: win.info.icon || "scene"; size: 18; color: Theme.accentText }
+                Field {
+                    id: nameField
+                    Layout.fillWidth: true
+                    text: win.info.name || ""
+                    onEditingFinished: EngineController.renameSource(win.sourceId, text)
+                }
+                FluxButton {
+                    visible: win.info.device === true
+                    text: win.info.running ? qsTr("Stop") : qsTr("Start")
+                    iconName: win.info.running ? "remove" : "check"
+                    compact: true
+                    tone: win.info.running ? Theme.button : Theme.accent
+                    toneHover: win.info.running ? Theme.hover : Theme.accentHover
+                    textColor: win.info.running ? Theme.text : Theme.bright
+                    ToolTip.visible: hovered
+                    ToolTip.text: win.info.running ? qsTr("Release the device; the source keeps its place in the scenes")
+                                                   : qsTr("The device is free for other programs")
+                    onClicked: { EngineController.setSourceRunning(win.sourceId, !win.info.running); win.refresh() }
+                }
+                FluxButton {
+                    visible: win.info.device === true && win.info.running === true
+                    iconName: "refresh"
+                    compact: true
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Restart")
+                    onClicked: EngineController.restartSource(win.sourceId)
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                text: (win.info.kind || "") + (win.info.status ? "  ·  " + win.info.status : "")
+                color: win.info.running === false ? Theme.warning : Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.smallFontSize
+                elide: Text.ElideRight
+            }
+        }
+        FormTabs {
+            visible: win.tabs.length > 1
+            Layout.leftMargin: 14
+            controlled: true
+            labels: win.tabs.map(t => t[1])
+            current: win.tabs.findIndex(t => t[0] === win.tab)
+            onPicked: (i) => win.tab = win.tabs[i][0]
+        }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
+
+        FiltersView {
+            visible: win.tab === "filters"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.margins: 14
+            videoTarget: win.visible && win.tab === "filters" && win.hasPicture ? "video:" + win.sourceId : ""
+            audioTarget: win.visible && win.tab === "filters" && win.hasSound ? "audio:" + win.sourceId : ""
+            source: win.visible && win.tab === "filters" && win.hasPicture ? win.sourceId : 0
+        }
+
+        Flickable {
+            id: scroller
+            visible: win.tab !== "filters"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentHeight: body.implicitHeight + 24
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
+
+            ColumnLayout {
+                id: body
+                x: 14
+                y: 12
+                width: scroller.width - 28
+                spacing: 8
+
+                /* Sound: the mixer's settings and the sync. */
+                ColumnLayout {
+                    visible: win.tab === "audio"
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    /* Mono comes first: it holds whatever the filters and pan do. */
+                    FluxSwitch {
+                        text: qsTr("Mono")
+                        hint: qsTr("Always heard in mono, whatever the filters do: for a microphone or a mixer heard on one side only.")
+                        checked: win.settings.mono === "1"
+                        onToggled: (on) => { OutputController.setChannelMono(String(win.sourceId), on); win.refresh() }
+                    }
+                    SettingRow {
+                        label: qsTr("Volume")
+                        FluxSlider {
+                            id: volumeSlider
+                            Layout.fillWidth: true
+                            from: -60; to: 12; stepSize: 0.5
+                            value: Number(win.settings.volumeDb || 0)
+                            onMoved: OutputController.setChannelVolume(String(win.sourceId), value)
+                        }
+                        Text {
+                            text: (volumeSlider.value > 0 ? "+" : "") + volumeSlider.value.toFixed(1) + " dB"
+                            color: Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize
+                            Layout.preferredWidth: 64
+                            horizontalAlignment: Text.AlignRight
+                        }
+                        FluxButton {
+                            readonly property bool muted: win.settings.muted === "1"
+                            iconName: muted ? "volume-muted" : "volume"
+                            compact: true
+                            tone: muted ? Theme.selection : Theme.button
+                            ToolTip.visible: hovered; ToolTip.text: muted ? qsTr("Unmute") : qsTr("Mute")
+                            onClicked: { OutputController.setChannelMuted(String(win.sourceId), !muted); win.refresh() }
+                        }
+                    }
+                    SettingRow {
+                        label: qsTr("Pan")
+                        FluxSlider {
+                            id: panSlider
+                            Layout.fillWidth: true
+                            from: -100; to: 100; stepSize: 1
+                            value: Number(win.settings.pan || 0)
+                            onMoved: { OutputController.setChannelPan(String(win.sourceId), Math.abs(value) < 4 ? 0 : value); win.refresh() }
+                            TapHandler { onDoubleTapped: { OutputController.setChannelPan(String(win.sourceId), 0); win.refresh() } }
+                        }
+                        Text {
+                            readonly property real pan: Number(win.settings.pan || 0)
+                            text: pan === 0 ? qsTr("Centre") : pan < 0 ? qsTr("L %1").arg(-pan) : qsTr("R %1").arg(pan)
+                            color: Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize
+                            Layout.preferredWidth: 64
+                            horizontalAlignment: Text.AlignRight
+                        }
+                    }
+                    SettingRow {
+                        label: qsTr("Monitoring")
+                        SettingChoice {
+                            Layout.fillWidth: true
+                            options: [{id: "off", label: qsTr("Off")}, {id: "only", label: qsTr("Monitor only")}, {id: "both", label: qsTr("Monitor and output")}]
+                            value: win.settings.monitor || "off"
+                            onChosen: (id) => { OutputController.setChannelMonitor(String(win.sourceId), id); win.refresh() }
+                        }
+                    }
+                    SettingRow {
+                        label: qsTr("Sync offset")
+                        NumberField {
+                            compact: true
+                            Layout.preferredWidth: 110
+                            suffix: "ms"
+                            value: Number(win.settings.audioOffsetMs || 0)
+                            onCommitted: (v) => { OutputController.setChannelOffset(String(win.sourceId), v); win.refresh() }
+                        }
+                        Text { text: qsTr("A positive offset plays the sound later."); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+                        Item { Layout.fillWidth: true }
+                    }
+                    /* Which tracks it goes to; each output carries one track. */
+                    SettingRow {
+                        id: trackRow
+                        label: qsTr("Tracks")
+                        readonly property int mask: win.settings.tracks === undefined ? 63 : Number(win.settings.tracks)
+                        Repeater {
+                            model: 6
+                            delegate: FluxButton {
+                                id: trackButton
+                                required property int index
+                                readonly property bool on: (trackRow.mask & (1 << index)) !== 0
+                                text: String(index + 1)
+                                compact: true
+                                tone: on ? Theme.selection : Theme.button
+                                textColor: on ? Theme.bright : Theme.muted
+                                ToolTip.visible: hovered; ToolTip.delay: 600
+                                ToolTip.text: qsTr("Each output carries one track; the source is heard in the tracks lit here")
+                                onClicked: { OutputController.setChannelTracks(String(win.sourceId), trackRow.mask ^ (1 << trackButton.index)); win.refresh() }
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+                    /* Where a camera's sound comes from. */
+                    SettingRow {
+                        visible: win.kindId === "camera"
+                        label: qsTr("Camera sound")
+                        SettingChoice {
+                            Layout.fillWidth: true
+                            options: [{id: "auto", label: qsTr("Automatic (the camera's microphone or HDMI)")}, {id: "none", label: qsTr("No sound")}]
+                                     .concat(win.audioInputs.map(d => ({id: d.id, label: d.name})))
+                            value: win.settings.audio || "auto"
+                            missing: qsTr("Device not available")
+                            onChosen: (id) => win.set("audio", id)
+                        }
+                    }
+                    Hint {
+                        visible: win.kindId === "camera"
+                        text: qsTr("The sound is delayed with the picture (Settings → Delay).")
+                    }
+                    /* A window's sound: its program's, alone. */
+                    FluxSwitch {
+                        visible: win.kindId === "window"
+                        text: qsTr("Capture the window's sound")
+                        hint: qsTr("Only the sound of the window's program, not the whole desktop.")
+                        checked: (win.settings.audio || "1") === "1"
+                        onToggled: (on) => win.set("audio", on ? "1" : "0")
+                    }
+                }
+
+                /* The picture, as the engine draws the source alone. */
+                Rectangle {
+                    visible: win.tab === "general" && win.hasPicture
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(230, width / Math.max(0.3, preview.aspect))
+                    color: "#000000"
+                    radius: 6
+                    border.color: Theme.border
+                    SourcePreviewItem {
+                        id: preview
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        source: win.visible && win.tab === "general" ? win.sourceId : 0
+                    }
+                    Text {
+                        visible: !preview.hasPicture
+                        anchors.centerIn: parent
+                        width: parent.width - 32
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: win.info.status || ""
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSize
+                    }
+                }
+
+                RowLayout {
+                    visible: win.tab === "general" && win.kindId === "media"
+                    Layout.fillWidth: true
+                    spacing: 6
+                    FluxButton {
+                        visible: !win.media.live
+                        iconName: win.media.paused || win.media.ended ? "play" : "pause"
+                        compact: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: win.media.paused || win.media.ended ? qsTr("Play") : qsTr("Pause")
+                        onClicked: EngineController.mediaControl(win.sourceId, win.media.paused || win.media.ended ? "play" : "pause")
+                    }
+                    FluxButton {
+                        iconName: "restart"
+                        compact: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: win.media.live ? qsTr("Connect again") : qsTr("From the start")
+                        onClicked: EngineController.mediaControl(win.sourceId, "restart")
+                    }
+                    Text {
+                        text: win.clock(win.media.position)
+                        color: Theme.text
+                        font.family: Theme.monoFamily
+                        font.pixelSize: Theme.smallFontSize
+                    }
+                    FluxSlider {
+                        id: seekSlider
+                        visible: !win.media.live && (win.media.duration || 0) > 0
+                        Layout.fillWidth: true
+                        from: 0
+                        to: Math.max(0.001, win.media.duration || 0)
+                        value: pressed ? value : (win.media.position || 0)
+                        onMoved: EngineController.mediaControl(win.sourceId, "seek", value)
+                    }
+                    Item { visible: !seekSlider.visible; Layout.fillWidth: true }
+                    Text {
+                        visible: !win.media.live && (win.media.duration || 0) > 0
+                        text: win.clock(win.media.duration)
+                        color: Theme.muted
+                        font.family: Theme.monoFamily
+                        font.pixelSize: Theme.smallFontSize
+                    }
+                }
+
+                /* Which display, window, camera or device. */
+                SettingRow {
+                    visible: win.tab === "general" && win.info.device === true
+                    label: win.kindId === "camera" ? qsTr("Camera") : win.kindId === "audio_app" ? qsTr("Application")
+                           : win.audioKind ? qsTr("Device") : win.kindId === "ndi" ? qsTr("NDI source")
+                           : win.kindId === "window" ? qsTr("Window") : qsTr("Display")
+                    SettingChoice {
+                        Layout.fillWidth: true
+                        options: win.choices
+                        value: win.settings[win.targetKey] || ""
+                        missing: win.choices.length === 0 ? qsTr("Nothing found") : qsTr("Not available (closed or unplugged)")
+                        onChosen: (id) => win.set(win.targetKey, id)
+                    }
+                    FluxButton { iconName: "refresh"; compact: true
+                                 ToolTip.visible: hovered; ToolTip.text: qsTr("List again")
+                                 onClicked: win.loadChoices() }
+                }
+                SettingRow {
+                    id: asioRow
+                    visible: win.tab === "general" && win.kindId === "audio_input" && String(win.settings.device || "").startsWith("asio:")
+                    label: qsTr("Channels")
+                    readonly property var modes: {
+                        const list = []
+                        for (let i = 1; i < 32; i += 2)
+                            list.push({id: i + "-" + (i + 1), label: qsTr("Inputs %1 and %2 (stereo)").arg(i).arg(i + 1)},
+                                      {id: String(i), label: qsTr("Input %1 (mono)").arg(i)}, {id: String(i + 1), label: qsTr("Input %1 (mono)").arg(i + 1)})
+                        return list
+                    }
+                    SettingChoice {
+                        Layout.fillWidth: true
+                        options: asioRow.modes
+                        value: win.settings.asioChannels || "1-2"
+                        onChosen: (id) => win.set("asioChannels", id)
+                    }
+                }
+                Hint {
+                    visible: asioRow.visible
+                    text: qsTr("While an ASIO device is open here, other programs may not be able to use it. It runs at 48 kHz.")
+                }
+
+                /* Capture: the cursor and the format. */
+                SettingRow {
+                    visible: win.tab === "general" && (win.kindId === "display" || win.kindId === "window")
+                    label: qsTr("Colour format")
+                    SettingChoice {
+                        Layout.fillWidth: true
+                        options: [{id: "auto", label: qsTr("Automatic (FP16 on an HDR display)")}, {id: "sdr", label: qsTr("8-bit SDR")}, {id: "fp16", label: qsTr("FP16 HDR")}]
+                        value: win.settings.captureFormat || "auto"
+                        onChosen: (id) => win.set("captureFormat", id)
+                    }
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && (win.kindId === "display" || win.kindId === "window")
+                    text: qsTr("Show the cursor")
+                    checked: (win.settings.cursor || "1") === "1"
+                    onToggled: (on) => win.set("cursor", on ? "1" : "0")
+                }
+
+                /* Cameras: line it up with the others and with the sound. */
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "camera"
+                    label: qsTr("Delay")
+                    NumberField {
+                        compact: true
+                        Layout.preferredWidth: 110
+                        suffix: "ms"
+                        value: Number(win.settings.syncOffsetMs || 0)
+                        onCommitted: (v) => win.set("syncOffsetMs", v)
+                    }
+                }
+
+                /* A plugin source: the plugin's own numbers. */
+                Heading { visible: win.tab === "general" && win.kindId === "plugin"; text: qsTr("Plugin settings") }
+                Repeater {
+                    model: win.tab === "general" && win.kindId === "plugin" ? (win.info.pluginParams || []) : []
+                    delegate: NumberField {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        label: modelData.label
+                        suffix: modelData.unit
+                        value: modelData.value
+                        onCommitted: (v) => win.set(modelData.key, Math.max(modelData.min, Math.min(modelData.max, v)))
+                    }
+                }
+                Hint {
+                    visible: win.tab === "general" && win.kindId === "plugin"
+                    text: (win.info.pluginParams || []).length === 0 && String(win.info.status || "").indexOf("not installed") >= 0
+                          ? qsTr("Install its plugin again and restart Flux Broadcaster to see this source.")
+                          : qsTr("A change starts the source again.")
+                }
+
+                /* NDI: the bandwidth and the buffer. */
+                Heading { visible: win.tab === "general" && win.kindId === "ndi"; text: qsTr("Reception") }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "ndi"
+                    text: qsTr("Low bandwidth")
+                    hint: qsTr("The sender's preview stream: smaller and lighter, for a monitor or a multiview.")
+                    checked: win.settings.bandwidth === "lowest"
+                    onToggled: (on) => win.set("bandwidth", on ? "lowest" : "highest")
+                }
+                NumberField {
+                    visible: win.tab === "general" && win.kindId === "ndi"
+                    Layout.fillWidth: true
+                    label: qsTr("Buffer")
+                    suffix: "ms"
+                    value: Number(win.settings.bufferMs || 100)
+                    onCommitted: (v) => win.set("bufferMs", Math.max(0, Math.min(2000, v)))
+                }
+                Hint {
+                    visible: win.tab === "general" && win.kindId === "ndi"
+                    text: qsTr("How long after arriving a picture shows: more absorbs network jitter, less is closer to live.")
+                }
+
+                /* Media: what plays and how. */
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "media"
+                    label: qsTr("File or URL")
+                    Field {
+                        id: pathField
+                        Layout.fillWidth: true
+                        text: win.mediaLive ? (win.settings.path || "") : (win.settings.path || "").replace(/\//g, "\\")
+                        font.family: Theme.monoFamily
+                        font.pixelSize: Theme.smallFontSize
+                        ToolTip.visible: hovered && !activeFocus
+                        ToolTip.delay: 600
+                        ToolTip.text: qsTr("A file, or a stream's URL: srt://, rtmp://, rtsp://, udp://, http(s)://")
+                        onEditingFinished: {
+                            const value = text.trim()
+                            if (value !== "" && value !== (win.settings.path || "").replace(/\//g, "\\") && value !== win.settings.path)
+                                win.set("path", value)
+                        }
+                    }
+                    FluxButton { text: qsTr("Choose…"); compact: true; onClicked: mediaDialog.open() }
+                }
+                SettingRow {
+                    id: startRow
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
+                    label: qsTr("Starts playing")
+                    SettingChoice {
+                        Layout.fillWidth: true
+                        options: [{id: "always", label: qsTr("Immediately")},
+                                  {id: "program", label: qsTr("When its scene enters the program")},
+                                  {id: "transition", label: qsTr("After the transition to the program")}]
+                        value: win.settings.start || "always"
+                        onChosen: (id) => win.set("start", id)
+                    }
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
+                    text: qsTr("Loop")
+                    checked: (win.settings.loop || "1") === "1"
+                    onToggled: (on) => win.set("loop", on ? "1" : "0")
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
+                    text: qsTr("Restart playback when source becomes active")
+                    hint: checked ? qsTr("Plays from the beginning each time it enters the program.")
+                                  : qsTr("Goes on from where it was.")
+                    checked: (win.settings.restartOnActive || "1") === "1"
+                    onToggled: (on) => win.set("restartOnActive", on ? "1" : "0")
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
+                    text: qsTr("Close file when inactive")
+                    hint: qsTr("Frees the file and its memory while neither the program nor the preview shows it.")
+                    checked: win.settings.closeWhenInactive === "1"
+                    onToggled: (on) => win.set("closeWhenInactive", on ? "1" : "0")
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
+                    text: qsTr("Preload into memory")
+                    hint: {
+                        const p = win.media.preloaded === undefined ? -1 : win.media.preloaded
+                        return p >= 1 ? qsTr("In memory.") : p >= 0 ? qsTr("Loading: %1%").arg(Math.floor(p * 100))
+                                      : qsTr("Very large files play from the disk.")
+                    }
+                    checked: (win.settings.preload || "1") === "1"
+                    onToggled: (on) => win.set("preload", on ? "1" : "0")
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "media"
+                    text: qsTr("Hardware decoding")
+                    checked: (win.settings.hardware || "1") === "1"
+                    onToggled: (on) => win.set("hardware", on ? "1" : "0")
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "media" && win.mediaLive
+                    label: qsTr("Buffer")
+                    NumberField {
+                        compact: true
+                        Layout.preferredWidth: 110
+                        suffix: "ms"
+                        value: Number(win.settings.bufferMs || 200)
+                        onCommitted: (v) => win.set("bufferMs", Math.max(0, Math.min(5000, v)))
+                    }
+                }
+
+                /* Browser: the page, its size, its looks and its sound. */
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "browser"
+                    label: qsTr("Page")
+                    Field {
+                        Layout.fillWidth: true
+                        text: win.settings.url || ""
+                        font.family: Theme.monoFamily
+                        font.pixelSize: Theme.smallFontSize
+                        onEditingFinished: if (text.trim() !== (win.settings.url || "")) win.set("url", text.trim())
+                    }
+                    FluxButton {
+                        iconName: "refresh"; compact: true
+                        ToolTip.visible: hovered; ToolTip.text: qsTr("Load the page again")
+                        onClicked: EngineController.browserControl(win.sourceId, "refresh")
+                    }
+                    FluxButton {
+                        iconName: "app-window"; compact: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Open in a window, to sign in or set the page up: the source shares its cookies and loads again when the window closes")
+                        onClicked: EngineController.browserControl(win.sourceId, "window")
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "browser"
+                    label: qsTr("Size")
+                    NumberField {
+                        compact: true
+                        Layout.preferredWidth: 110
+                        suffix: "px"
+                        value: Number(win.settings.width || 1920)
+                        onCommitted: (v) => win.set("width", Math.max(16, Math.min(7680, Math.round(v))))
+                    }
+                    Text { text: "×"; color: Theme.muted; font.pixelSize: Theme.fontSize }
+                    NumberField {
+                        compact: true
+                        Layout.preferredWidth: 110
+                        suffix: "px"
+                        value: Number(win.settings.height || 1080)
+                        onCommitted: (v) => win.set("height", Math.max(16, Math.min(4320, Math.round(v))))
+                    }
+                }
+                SettingRow {
+                    id: browserSound
+                    visible: win.tab === "general" && win.kindId === "browser"
+                    label: qsTr("Sound")
+                    SettingChoice {
+                        Layout.fillWidth: true
+                        options: [{id: "mixer", label: qsTr("In the mixer")},
+                                  {id: "desktop", label: qsTr("Only on this computer (desktop sound)")},
+                                  {id: "off", label: qsTr("Muted")}]
+                        value: win.settings.audio || "mixer"
+                        onChosen: (id) => win.set("audio", id)
+                    }
+                }
+                Hint {
+                    visible: browserSound.visible && (win.settings.audio || "mixer") === "mixer"
+                    text: qsTr("It is heard on this computer too. With desktop sound in the mixer as well, choose only one of the two.")
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "browser"
+                    text: qsTr("Load again when it enters the program")
+                    checked: win.settings.refreshOnAir === "1"
+                    onToggled: (on) => win.set("refreshOnAir", on ? "1" : "0")
+                }
+                Heading { visible: win.tab === "general" && win.kindId === "browser"; text: qsTr("Custom CSS") }
+                ScrollView {
+                    visible: win.tab === "general" && win.kindId === "browser"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 90
+                    TextArea {
+                        text: win.settings.css || ""
+                        color: Theme.text
+                        selectedTextColor: Theme.bright
+                        selectionColor: Theme.selection
+                        selectByMouse: true
+                        wrapMode: TextEdit.Wrap
+                        font.family: Theme.monoFamily
+                        font.pixelSize: Theme.smallFontSize
+                        background: Rectangle { color: Theme.input; radius: 4; border.color: parent.activeFocus ? Theme.accent : Theme.border }
+                        onEditingFinished: if (text !== (win.settings.css || "")) win.set("css", text)
+                    }
+                }
+
+                /* WHIP input: where to publish. */
+                Heading { visible: win.tab === "general" && win.kindId === "whip"; text: qsTr("Publish to") }
+                Repeater {
+                    model: win.tab === "general" && win.kindId === "whip" && win.settings.port !== undefined ? EngineController.whipUrls(win.sourceId) : []
+                    delegate: RowLayout {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Field { Layout.fillWidth: true; readOnly: true; text: parent.modelData; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
+                        FluxButton { iconName: "copy"; compact: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Copy"); onClicked: EngineController.copyText(parent.modelData) }
+                    }
+                }
+                RowLayout {
+                    visible: win.tab === "general" && win.kindId === "whip"
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Text { text: qsTr("Bearer token"); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; Layout.preferredWidth: 120 }
+                    Field {
+                        Layout.fillWidth: true
+                        text: win.settings.token || ""
+                        font.family: Theme.monoFamily
+                        font.pixelSize: Theme.smallFontSize
+                        onEditingFinished: if (text.trim() !== (win.settings.token || "")) win.set("token", text.trim())
+                    }
+                    FluxButton { iconName: "copy"; compact: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Copy"); onClicked: EngineController.copyText(win.settings.token || "") }
+                }
+                Hint {
+                    visible: win.tab === "general" && win.kindId === "whip"
+                    text: (win.settings.token || "") === "" ? qsTr("Without a token, anyone on the network can publish here.")
+                                                            : qsTr("In OBS: Settings → Stream → WHIP, with this server and bearer token. H.264 or HEVC, and Opus.")
+                }
+                RowLayout {
+                    visible: win.tab === "general" && win.kindId === "whip"
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text { text: qsTr("Name in the URL"); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; Layout.preferredWidth: 120 }
+                    Field {
+                        Layout.fillWidth: true
+                        text: win.settings.name || ""
+                        validator: RegularExpressionValidator { regularExpression: /[A-Za-z0-9_-]{1,64}/ }
+                        onEditingFinished: if (text !== (win.settings.name || "")) win.set("name", text)
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "whip"
+                    label: qsTr("Port (TCP)")
+                    NumberField {
+                        compact: true
+                        Layout.preferredWidth: 110
+                        suffix: ""
+                        value: Number(win.settings.port || 8190)
+                        onCommitted: (v) => win.set("port", Math.max(1, Math.min(65535, Math.round(v))))
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "whip"
+                    label: qsTr("Buffer")
+                    NumberField {
+                        compact: true
+                        Layout.preferredWidth: 110
+                        suffix: "ms"
+                        value: Number(win.settings.bufferMs || 150)
+                        onCommitted: (v) => win.set("bufferMs", Math.max(0, Math.min(2000, v)))
+                    }
+                }
+
+                /* Image */
+                Heading { visible: win.tab === "general" && win.kindId === "image"; text: qsTr("Image") }
+                RowLayout {
+                    visible: win.tab === "general" && win.kindId === "image"
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Field { Layout.fillWidth: true; readOnly: true; text: (win.settings.path || "").replace(/\//g, "\\") }
+                    FluxButton { text: qsTr("Choose…"); compact: true; onClicked: imageDialog.open() }
+                }
+
+                /* Colour */
+                Heading { visible: win.tab === "general" && win.kindId === "color"; text: qsTr("Colour") }
+                RowLayout {
+                    visible: win.tab === "general" && win.kindId === "color"
+                    spacing: 8
+                    Rectangle {
+                        width: 28; height: 28; radius: 4
+                        color: win.settings.color || "#202a44"
+                        border.color: Theme.borderStrong
+                    }
+                    Field {
+                        Layout.preferredWidth: 120
+                        text: win.settings.color || ""
+                        onEditingFinished: if (/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(text)) win.set("color", text)
+                    }
+                    FluxButton { id: colorButton; text: qsTr("Choose…"); compact: true
+                                 onClicked: colorPopup.choose(colorButton, win.settings.color || "#202a44",
+                                                              (c) => win.set("color", String(c)), true, qsTr("Colour")) }
+                }
+
+                /* Flux Motion title */
+                FluxButton {
+                    visible: win.tab === "general" && win.kindId === "title"
+                    text: qsTr("Edit in Flux Motion")
+                    iconName: "edit"
+                    compact: true
+                    onClicked: EngineController.editTitle(win.sourceId)
+                }
+            }
+        }
+
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.margins: 10
+            Item { Layout.fillWidth: true }
+            FluxButton { text: qsTr("Close"); compact: true; onClicked: win.close() }
+        }
+    }
+}

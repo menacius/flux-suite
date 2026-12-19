@@ -6,8 +6,14 @@
  * one of the encoder's NV12 or P010 textures, and NVENC waits on the engine's frame
  * fence on the GPU before reading it. The bitstream comes back in a
  * readback buffer guarded by the encoder's own fence. The encode thread
- * only submits pictures and copies out bitstreams. */
+ * only submits pictures and copies out bitstreams.
+ *
+ * AV1 goes through Direct3D 11: with D3D12 input the driver (621.24, SDK 13)
+ * accepts AV1 pictures but returns no bitstream, whatever the settings. The
+ * engine draws into textures shared with a D3D11 device of the encoder's, a
+ * GPU copy there waits on the same fence, and NVENC reads the copy. */
 
+#include "../d3d12/d3d11-bridge.h"
 #include "../d3d12/d3d12-context.h"
 #include "packet.h"
 #include "video-frame-sink.h"
@@ -90,6 +96,7 @@ private:
     void destroySession();
 
     D3D12Context &m_context;
+    std::unique_ptr<engine::D3D11Bridge> m_d3d11; /* AV1; else null */
     VideoEncoderSettings m_settings;
     PacketCallback m_onPacket;
     StreamInfo m_info;

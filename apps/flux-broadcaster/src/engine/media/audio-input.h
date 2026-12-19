@@ -9,9 +9,12 @@
  * by adding or dropping a single sample at a time (inaudible), and only
  * jumps when the error is large (a device stall or restart). */
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -44,6 +47,8 @@ struct AudioDevice {
     std::string name;
 };
 std::vector<AudioDevice> list_audio_devices(bool outputs);
+/* The id of the system's default playback (outputs) or recording device. */
+std::string default_audio_device(bool outputs);
 
 class AudioInput {
 public:
@@ -56,13 +61,27 @@ public:
     /* "Capturing", "Waiting for device", an error... */
     virtual std::string status() const = 0;
 
+    /* The sound itself has one channel (the same on both sides): one
+     * microphone, one ASIO input, a mono file. For the meter. */
+    virtual bool monoSound() const { return m_monoSound; }
+    /* False while the source is known to make no sound (a file without it, a
+     * stream none has come from yet): the mixer does not show it. */
+    virtual bool hasSound() const { return m_hasSound; }
+    void setHasSound(bool sound) { m_hasSound = sound; }
+    void setMonoSound(bool mono) { m_monoSound = mono; }
+
     AudioInputStats stats() const;
+    /* Nothing is buffered. */
+    bool empty() const;
 
 protected:
     /* Capture thread: interleaved stereo, time of the first sample. */
     void push(const float *samples, std::uint32_t frames, double time);
     void pushSilence(std::uint32_t frames, double time);
     void reset();
+    /* Moves everything buffered by this many seconds (samples prepared ahead
+     * for a start whose time was not known yet). */
+    void shiftTime(double seconds);
 
 private:
     void pushLocked(const float *samples, std::uint32_t frames, double time);
@@ -73,6 +92,8 @@ private:
     bool m_haveTime = false;
     double m_error = 0;         /* smoothed: reported time - continuous time */
     AudioInputStats m_stats;
+    std::atomic<bool> m_monoSound{false};
+    std::atomic<bool> m_hasSound{true};
 };
 
 /* WASAPI shared mode: a capture endpoint, or a render endpoint in loopback
@@ -95,6 +116,122 @@ private:
     mutable std::mutex m_statusMutex;
     std::string m_status = "Starting";
 };
+
+/* What the application of a process plays (and its child processes), by
+ * WASAPI process loopback (Windows 10 2004 and later). Reopened when the
+ * process is gone and started again. */
+class ProcessLoopbackInput final : public AudioInput {
+public:
+    explicit ProcessLoopbackInput(std::uint32_t processId);
+    ~ProcessLoopbackInput() override;
+    std::string status() const override;
+
+private:
+    void run();
+    bool captureOnce();
+
+    std::uint32_t m_processId;
+    std::thread m_thread;
+    std::atomic<bool> m_stopping{false};
+    void *m_stopEvent = nullptr;
+    mutable std::mutex m_statusMutex;
+    std::string m_status = "Starting";
+};
+
+/* Another input heard later by a delay that may change (a camera's own
+ * audio, held back as long as its pictures). */
+class DelayedInput final : public AudioInput {
+public:
+    DelayedInput(std::shared_ptr<AudioInput> input, std::function<double()> delay)
+        : m_input(std::move(input)), m_delay(std::move(delay))
+    {
+    }
+    void read(double start, std::uint32_t frames, float *out) override
+    {
+        m_input->read(start - (m_delay ? m_delay() : 0.0), frames, out);
+    }
+    std::string status() const override { return m_input->status(); }
+    bool monoSound() const override { return m_input->monoSound(); }
+    bool hasSound() const override { return m_input->hasSound(); }
+
+private:
+    std::shared_ptr<AudioInput> m_input;
+    std::function<double()> m_delay;
+};
+
+/* An input that can be swapped for another while the mixer reads it (a
+ * window's application, which may close and open again as another process). */
+class SwitchableInput final : public AudioInput {
+public:
+    void set(std::shared_ptr<AudioInput> input)
+    {
+        std::lock_guard lock(m_inputMutex);
+        m_input = std::move(input);
+    }
+    void read(double start, std::uint32_t frames, float *out) override
+    {
+        std::shared_ptr<AudioInput> input;
+        {
+            std::lock_guard lock(m_inputMutex);
+            input = m_input;
+        }
+        if (input)
+            input->read(start, frames, out);
+        else
+            std::fill(out, out + std::size_t(frames) * kAudioChannels, 0.0f);
+    }
+    std::string status() const override
+    {
+        std::lock_guard lock(m_inputMutex);
+        return m_input ? m_input->status() : std::string("Waiting for the application");
+    }
+    bool monoSound() const override
+    {
+        std::lock_guard lock(m_inputMutex);
+        return m_input && m_input->monoSound();
+    }
+    bool hasSound() const override
+    {
+        std::lock_guard lock(m_inputMutex);
+        return !m_input || m_input->hasSound();
+    }
+
+private:
+    mutable std::mutex m_inputMutex;
+    std::shared_ptr<AudioInput> m_input;
+};
+
+/* A level over time: the engine sets it at every frame, the mixer reads it
+ * for the block it mixes, which is a little in the past. Between two frames
+ * it moves in a straight line, so a cut takes one frame and never clicks. */
+class LevelEnvelope {
+public:
+    /* Times go forwards; setting the same time again replaces the level. */
+    void set(double time, float level);
+    /* Before the first point: the first level; after the last: the last. */
+    float at(double time) const;
+
+private:
+    struct Point {
+        double time = 0;
+        float level = 0;
+    };
+    mutable std::mutex m_mutex;
+    std::array<Point, 128> m_points;
+    std::size_t m_count = 0; /* points ever kept; the newest are at (m_count - 1) % size */
+};
+
+/* How much of a source is in the program (its sound goes to the outputs)
+ * and in the preview (heard when monitoring the preview), 0 to 1: a
+ * transition fades a source's sound along with its picture. */
+struct AudioPresence {
+    LevelEnvelope program;
+    LevelEnvelope preview;
+};
+
+/* The recording endpoint in the same physical device as a camera, by the
+ * device container id ("{...}"); "" when there is none. */
+std::string audio_capture_for_container(const std::string &containerId);
 
 /* Test tone: a 1 kHz beep for the first 100 ms of every second of the
  * media clock, in step with the test pattern's sync flash. */

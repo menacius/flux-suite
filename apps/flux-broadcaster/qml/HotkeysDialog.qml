@@ -5,21 +5,17 @@ import QtQuick.Layouts
 /* Hotkeys: click a key field and press the new combination; Backspace or
  * Delete clears it, Esc leaves it. Keys used twice show in the warning
  * colour. Kept in layouts.json (DockManager). */
-Popup {
+FluxWindow {
     id: dialog
     property DockManager manager
     property string capturing: ""
 
-    modal: true
-    focus: true
-    width: 520
-    height: Math.min(640, parent ? parent.height - 80 : 640)
-    x: parent ? (parent.width - width) / 2 : 0
-    y: parent ? (parent.height - height) / 2 : 0
-    padding: 0
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    background: Rectangle { color: Theme.window; radius: 8; border.color: Theme.borderStrong }
-    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.35) }
+    title: qsTr("Hotkeys")
+    width: 540
+    height: 660
+    minimumWidth: 440
+    minimumHeight: 360
+    escapeCloses: capturing === ""
     onClosed: capturing = ""
 
     /* A key event as a sequence Shortcut accepts, or "" for a lone modifier. */
@@ -50,7 +46,7 @@ Popup {
         return mods + name
     }
 
-    contentItem: ColumnLayout {
+    windowContent: ColumnLayout {
         spacing: 0
         RowLayout {
             Layout.fillWidth: true

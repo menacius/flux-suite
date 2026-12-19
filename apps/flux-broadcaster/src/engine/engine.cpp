@@ -1,10 +1,16 @@
 #include "engine.h"
 
 #include "media/media-clock.h"
+#include "sources/browser-source.h"
+#include "sources/whip-source.h"
+#include "sources/audio-source.h"
 #include "sources/camera-source.h"
 #include "sources/generator-sources.h"
 #include "sources/graphics-capture-source.h"
 #include "sources/image-source.h"
+#include "sources/media-source.h"
+#include "sources/ndi-source.h"
+#include "plugins/plugin-manager.h"
 #include "sources/title-source.h"
 
 #include <avrt.h>
@@ -15,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <set>
 
 namespace flux::broadcaster::engine {
 
@@ -82,6 +89,27 @@ void Engine::setVideoSinks(std::vector<std::shared_ptr<media::VideoFrameSink>> s
     while (m_serial.load() < target && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
+
+namespace {
+
+MediaSettings media_settings(const SourceSettings &settings)
+{
+    MediaSettings media;
+    media.path = setting(settings, "path");
+    media.loop = setting(settings, "loop", "1") == "1";
+    media.hardware = setting(settings, "hardware", "1") == "1";
+    media.preload = setting(settings, "preload", "1") == "1";
+    media.restartOnActive = setting(settings, "restartOnActive", "1") == "1";
+    media.closeWhenInactive = setting(settings, "closeWhenInactive", "0") == "1";
+    const std::string start = setting(settings, "start", "always");
+    media.start = start == "program"      ? MediaStart::WithProgram
+                  : start == "transition" ? MediaStart::AfterTransition
+                                          : MediaStart::Always;
+    media.bufferSeconds = std::atof(setting(settings, "bufferMs", "200").c_str()) / 1000.0;
+    return media;
+}
+
+} // namespace
 
 namespace {
 
@@ -206,13 +234,52 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
         case SourceKind::Window:
             source = std::make_shared<GraphicsCaptureSource>(bridge(), kind, setting(settings, "target"),
                                                              setting(settings, "cursor", "1") == "1",
-                                                             setting(settings, "captureFormat", "auto"));
+                                                             setting(settings, "captureFormat", "auto"),
+                                                             setting(settings, "audio", "1") == "1");
             break;
         case SourceKind::Camera:
-            source = std::make_shared<CameraSource>(*m_context, setting(settings, "device"));
+            source = std::make_shared<CameraSource>(*m_context, setting(settings, "device"),
+                                                    setting(settings, "audio", "auto"));
             break;
+        case SourceKind::AudioInput:
+        case SourceKind::AudioOutput:
+        case SourceKind::AudioApplication:
+            source = std::make_shared<AudioSource>(kind, setting(settings, "device"), setting(settings, "asioChannels", "1-2"));
+            break;
+        case SourceKind::Media: {
+            source = std::make_shared<MediaSource>(media_settings(settings));
+            break;
+        }
+        case SourceKind::Ndi:
+            source = std::make_shared<NdiSource>(setting(settings, "device"), setting(settings, "bandwidth") == "lowest",
+                                                 std::atof(setting(settings, "bufferMs", "100").c_str()) / 1000.0);
+            break;
+        case SourceKind::Browser: {
+            BrowserSettings browser;
+            browser.url = setting(settings, "url");
+            browser.width = std::uint32_t(std::max(0, std::atoi(setting(settings, "width", "1920").c_str())));
+            browser.height = std::uint32_t(std::max(0, std::atoi(setting(settings, "height", "1080").c_str())));
+            browser.css = setting(settings, "css");
+            browser.audio = setting(settings, "audio", "mixer");
+            browser.refreshOnAir = setting(settings, "refreshOnAir", "0") == "1";
+            browser.profile = setting(settings, "profile");
+            source = std::make_shared<BrowserSource>(bridge(), std::move(browser));
+            break;
+        }
+        case SourceKind::WhipInput: {
+            WhipSettings whip;
+            whip.name = setting(settings, "name");
+            whip.token = setting(settings, "token");
+            whip.port = std::uint16_t(std::clamp(std::atoi(setting(settings, "port", "8190").c_str()), 1, 65535));
+            whip.bufferSeconds = std::atof(setting(settings, "bufferMs", "150").c_str()) / 1000.0;
+            source = std::make_shared<WhipSource>(std::move(whip));
+            break;
+        }
         case SourceKind::Image:
             source = std::make_shared<ImageSource>(setting(settings, "path"));
+            break;
+        case SourceKind::Plugin:
+            source = std::make_shared<PluginSource>(setting(settings, "plugin"), settings);
             break;
         case SourceKind::Title: {
             auto title = std::make_shared<TitleSource>(*m_context, motion(), setting(settings, "title"));
@@ -236,6 +303,15 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
         id = m_nextSourceId;
     m_nextSourceId = std::max(m_nextSourceId, id + 1);
     m_sources[id] = std::move(source);
+    return id;
+}
+
+SourceId Engine::reserveSourceId(SourceId id)
+{
+    std::lock_guard lock(m_sourceMutex);
+    if (id == 0 || m_sources.count(id))
+        id = m_nextSourceId;
+    m_nextSourceId = std::max(m_nextSourceId, id + 1);
     return id;
 }
 
@@ -281,32 +357,63 @@ std::shared_ptr<MotionLink> Engine::motion()
     return m_motion;
 }
 
-/* A title's sound is heard while it is in the program: a visible layer of
- * the program scene (on any canvas), or of the scene a transition leaves. */
-void Engine::updateTitleAudio(const RenderState &state)
+/* A source's sound is heard while it is in the program: a visible layer of
+ * the program scene, on any canvas. During a transition the sound of what
+ * only the old scene has fades out and what only the new one has fades in,
+ * as the transition's picture goes; what both have stays. The same happens
+ * in the preview when the scenes are to swap after the transition. */
+void Engine::updateOnAir(const RenderState &state, double time)
 {
-    std::vector<SourceId> heard;
-    const auto collect = [&](SceneId id) {
-        const Scene *scene = state.find(id);
-        if (!scene)
-            return;
+    const auto shown = [&](SceneId id) {
+        std::set<SourceId> sources;
         const auto add = [&](const std::vector<Layer> &layers) {
             for (const Layer &layer : layers)
                 if (layer.visible)
-                    heard.push_back(layer.source);
+                    sources.insert(layer.source);
         };
-        add(scene->layers);
-        for (const auto &[canvas, layers] : scene->canvasLayers)
-            add(layers);
+        if (const Scene *scene = state.find(id)) {
+            add(scene->layers);
+            for (const auto &[canvas, layers] : scene->canvasLayers)
+                add(layers);
+        }
+        return sources;
     };
-    collect(state.program);
-    if (state.transitionActive)
-        collect(state.transition.from);
+    const double progress = state.transitionProgress(time);
+    const bool moving = progress < 1.0;
+    const TransitionLevels levels = transition_levels(state.transition.kind, progress);
+    const std::set<SourceId> program = shown(state.program);
+    const std::set<SourceId> leaving = moving ? shown(state.transition.from) : std::set<SourceId>{};
+    const bool swaps = state.transitionActive && state.previewAfter && state.previewAfter != state.preview;
+    const std::set<SourceId> preview = state.previewEnabled ? shown(state.preview) : std::set<SourceId>{};
+    const std::set<SourceId> previewNext = state.previewEnabled && swaps ? shown(state.previewAfter) : preview;
+    const auto level = [&](bool before, bool after) {
+        return before && after ? 1.0f : before ? levels.out : after ? levels.in : 0.0f;
+    };
+
+    /* A projected scene keeps its media open and running, as the preview does. */
+    std::set<SourceId> projected;
+    {
+        std::vector<SceneId> scenes;
+        {
+            std::lock_guard lock(m_ringMutex);
+            for (const auto &[id, projector] : m_projectors)
+                if (projector->spec.kind == ProjectorSpec::Kind::Scene)
+                    scenes.push_back(projector->spec.scene);
+        }
+        for (const SceneId scene : scenes)
+            projected.merge(shown(scene));
+    }
+
     std::lock_guard lock(m_sourceMutex);
-    for (const auto &[id, source] : m_sources)
-        if (source && source->kind() == SourceKind::Title)
-            static_cast<TitleSource *>(source.get())
-                ->setOnProgram(std::find(heard.begin(), heard.end(), id) != heard.end());
+    for (const auto &[id, source] : m_sources) {
+        if (!source)
+            continue;
+        const bool in = program.count(id) > 0, out = leaving.count(id) > 0;
+        source->presence()->program.set(time, moving ? level(out, in) : in ? 1.0f : 0.0f);
+        source->presence()->preview.set(time, level(preview.count(id) > 0, previewNext.count(id) > 0));
+        source->setOnAir(in && (!moving || out) ? OnAir::On : in ? OnAir::Entering : out ? OnAir::On : OnAir::Off, time);
+        source->setInUse(in || out || preview.count(id) > 0 || previewNext.count(id) > 0 || projected.count(id) > 0);
+    }
 }
 
 std::pair<std::int64_t, std::uint32_t> Engine::tickGrid() const
@@ -343,6 +450,22 @@ bool Engine::cueTitle(SourceId id, bool on, int row)
         title->cue(row);
     else
         title->uncue();
+    return true;
+}
+
+bool Engine::updateMediaSettings(SourceId id, const SourceSettings &settings)
+{
+    std::shared_ptr<Source> source;
+    {
+        std::lock_guard lock(m_sourceMutex);
+        const auto found = m_sources.find(id);
+        if (found != m_sources.end())
+            source = found->second;
+    }
+    auto media = std::dynamic_pointer_cast<MediaSource>(source);
+    if (!media)
+        return false;
+    media->apply(media_settings(settings));
     return true;
 }
 
@@ -403,15 +526,30 @@ void Engine::ensureOutputs(const Canvas &canvas)
     ++m_generation;
 }
 
-Engine::OutputFrame Engine::latest(EngineOutput output) const
+Engine::OutputFrame Engine::latest(EngineOutput output, int projector) const
 {
     std::lock_guard lock(m_ringMutex);
     OutputFrame frame;
+    frame.serial = m_serial.load();
+    if (projector) {
+        const auto found = m_projectors.find(projector);
+        if (found == m_projectors.end())
+            return frame;
+        const Projector &p = *found->second;
+        frame.slot = p.latest;
+        frame.width = p.width;
+        frame.height = p.height;
+        frame.generation = p.generation;
+        if (frame.slot >= 0) {
+            frame.texture = p.ring.textures[frame.slot].Get();
+            frame.fenceValue = p.states[frame.slot].producedValue;
+        }
+        return frame;
+    }
     frame.slot = m_latestSlot.load();
     frame.width = m_ringWidth;
     frame.height = m_ringHeight;
     frame.generation = m_generation.load();
-    frame.serial = m_serial.load();
     if (frame.slot >= 0) {
         frame.texture = m_rings[int(output)].textures[frame.slot].Get();
         frame.fenceValue = m_slotStates[frame.slot].producedValue;
@@ -419,35 +557,162 @@ Engine::OutputFrame Engine::latest(EngineOutput output) const
     return frame;
 }
 
-void Engine::beginInterfaceRead(int slot)
+void Engine::beginInterfaceRead(int slot, int projector)
 {
     std::lock_guard lock(m_ringMutex);
-    if (slot >= 0 && slot < kOutputSlots)
+    if (slot < 0 || slot >= kOutputSlots)
+        return;
+    if (!projector)
         m_slotStates[slot].interfacePending = true;
+    else if (const auto found = m_projectors.find(projector); found != m_projectors.end())
+        found->second->states[slot].interfacePending = true;
 }
 
-std::uint64_t Engine::completeInterfaceReads()
+void Engine::completeInterfaceReads(int projector, ID3D12CommandQueue *queue)
 {
     std::lock_guard lock(m_ringMutex);
+    std::array<SlotState, kOutputSlots> *slots = &m_slotStates;
+    if (projector) {
+        const auto found = m_projectors.find(projector);
+        if (found == m_projectors.end())
+            return;
+        slots = &found->second->states;
+    }
     bool any = false;
-    for (const SlotState &state : m_slotStates)
+    for (const SlotState &state : *slots)
         any = any || state.interfacePending;
     if (!any)
-        return 0;
+        return;
     const std::uint64_t value = ++m_interfaceValue;
-    for (SlotState &state : m_slotStates) {
+    for (SlotState &state : *slots) {
         if (state.interfacePending) {
             state.interfacePending = false;
             state.interfaceValue = value;
         }
     }
-    return value;
+    /* Under the lock: the fence's values are signalled in their order. */
+    queue->Signal(m_interfaceFence.Get(), value);
 }
 
-ID3D12Resource *Engine::outputTexture(EngineOutput output, int slot) const
+ID3D12Resource *Engine::outputTexture(EngineOutput output, int slot, int projector) const
 {
     std::lock_guard lock(m_ringMutex);
-    return slot >= 0 && slot < kOutputSlots ? m_rings[int(output)].textures[slot].Get() : nullptr;
+    if (slot < 0 || slot >= kOutputSlots)
+        return nullptr;
+    if (!projector)
+        return m_rings[int(output)].textures[slot].Get();
+    const auto found = m_projectors.find(projector);
+    return found == m_projectors.end() ? nullptr : found->second->ring.textures[slot].Get();
+}
+
+void Engine::setProjector(int id, const ProjectorSpec &spec)
+{
+    std::lock_guard lock(m_ringMutex);
+    auto &projector = m_projectors[id];
+    if (!projector)
+        projector = std::make_shared<Projector>();
+    projector->spec = spec;
+}
+
+void Engine::removeProjector(int id)
+{
+    std::lock_guard lock(m_ringMutex);
+    const auto found = m_projectors.find(id);
+    if (found == m_projectors.end())
+        return;
+    /* The render thread retires its textures. */
+    m_removedProjectors.push_back(found->second);
+    m_projectors.erase(found);
+}
+
+std::vector<Engine::ProjectorDraw> Engine::dueProjectors(const RenderState &state, double time)
+{
+    std::vector<ProjectorDraw> draws;
+    std::lock_guard lock(m_ringMutex);
+    const std::uint64_t retireAt = m_context->pendingFrameFenceValue() + 8;
+    const auto retire = [&](Projector &p) {
+        for (auto &texture : p.ring.textures)
+            if (texture)
+                m_retiredOutputs.emplace_back(std::move(texture), retireAt);
+    };
+    for (const auto &projector : m_removedProjectors)
+        retire(*projector);
+    m_removedProjectors.clear();
+
+    const double tick = 1.0 / std::max<std::uint32_t>(1, state.canvas.fps);
+    for (const auto &[id, projector] : m_projectors) {
+        Projector &p = *projector;
+        if (p.spec.fps > 0) {
+            if (time < p.nextDue - tick / 2)
+                continue;
+            p.nextDue += 1.0 / p.spec.fps;
+            if (p.nextDue < time)
+                p.nextDue = time + 1.0 / p.spec.fps;
+        }
+        const Canvas canvas = state.canvasSize(state.hasCanvas(p.spec.canvas) ? p.spec.canvas : kMainCanvas);
+        if (!canvas.width || !canvas.height)
+            continue;
+        std::uint32_t width = canvas.width, height = canvas.height;
+        if (p.spec.width && p.spec.height) {
+            const double scale = std::min(double(p.spec.width) / canvas.width, double(p.spec.height) / canvas.height);
+            width = std::max<std::uint32_t>(2, std::uint32_t(canvas.width * scale + 0.5)) & ~1u;
+            height = std::max<std::uint32_t>(2, std::uint32_t(canvas.height * scale + 0.5)) & ~1u;
+        }
+        if (width != p.width || height != p.height) {
+            retire(p);
+            D3D12_CLEAR_VALUE clear{};
+            clear.Format = kSdrFormat;
+            clear.Color[3] = 1.0f;
+            for (auto &texture : p.ring.textures)
+                texture = create_texture_2d(m_context->device(), width, height, kSdrFormat,
+                                            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                                            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, L"Flux Broadcaster projector",
+                                            D3D12_HEAP_FLAG_NONE, &clear);
+            p.width = width;
+            p.height = height;
+            p.latest = -1;
+            p.states = {};
+            p.generation = ++m_projectorGeneration;
+        }
+        int slot = (p.latest + 1 + kOutputSlots) % kOutputSlots;
+        for (int i = 0; i < kOutputSlots && p.states[slot].interfacePending; ++i)
+            slot = (slot + 1) % kOutputSlots;
+        if (p.states[slot].interfaceValue)
+            m_context->queue()->Wait(m_interfaceFence.Get(), p.states[slot].interfaceValue);
+        draws.push_back({projector, p.spec, p.ring.textures[slot].Get(), width, height, slot});
+    }
+    return draws;
+}
+
+void Engine::addProjectorPasses(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state, CanvasId view,
+                                const Compositor::Targets &targets, const Compositor::SourceLookup &lookup,
+                                const std::vector<ProjectorDraw> &draws)
+{
+    for (const ProjectorDraw &draw : draws) {
+        const ProjectorSpec &spec = draw.spec;
+        const CanvasId canvas = state.hasCanvas(spec.canvas) ? spec.canvas : kMainCanvas;
+        const RGTextureDesc desc{draw.width, draw.height, kCanvasFormat};
+        /* Without studio mode the preview is the program. */
+        const bool preview = spec.kind == ProjectorSpec::Kind::Preview && state.previewEnabled;
+        RGHandle picture;
+        if (spec.kind == ProjectorSpec::Kind::Scene) {
+            picture = graph.createTexture(desc, "Projector scene");
+            m_compositor.buildScene(frame, state, spec.scene, canvas, picture, draw.width, draw.height, lookup, true);
+        } else if (canvas == view && draw.width == m_ringWidth && draw.height == m_ringHeight) {
+            picture = preview ? targets.preview : targets.program;
+        } else {
+            Compositor::Targets own;
+            own.program = graph.createTexture(desc, "Projector program");
+            if (preview)
+                own.preview = graph.createTexture(desc, "Projector preview");
+            m_compositor.buildCanvas(frame, state, canvas, own, draw.width, draw.height, lookup, true);
+            picture = preview ? own.preview : own.program;
+        }
+        const RGHandle target = graph.importTexture(draw.texture, {draw.width, draw.height, kSdrFormat},
+                                                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Projector");
+        addMonitorPass(graph, picture, target);
+    }
 }
 
 EngineStats Engine::stats() const
@@ -516,21 +781,9 @@ void Engine::collectThumbnails(const RenderState &state)
     for (ThumbSlot &slot : m_thumbSlots) {
         if (!slot.pending || slot.fence > completed)
             continue;
-        slot.pending = false;
         SceneThumbnail thumb;
-        thumb.width = slot.width;
-        thumb.height = slot.height;
-        thumb.rgba.resize(std::size_t(slot.width) * slot.height * 4);
-        const D3D12_RANGE range{0, std::size_t(slot.rowPitch) * slot.height};
-        void *mapped = nullptr;
-        if (FAILED(slot.readback->Map(0, &range, &mapped)))
+        if (!readBack(slot, thumb))
             continue;
-        for (std::uint32_t y = 0; y < slot.height; ++y)
-            std::memcpy(thumb.rgba.data() + std::size_t(y) * slot.width * 4,
-                        static_cast<const std::uint8_t *>(mapped) + std::size_t(y) * slot.rowPitch,
-                        std::size_t(slot.width) * 4);
-        const D3D12_RANGE noWrite{0, 0};
-        slot.readback->Unmap(0, &noWrite);
         thumb.serial = m_thumbSerial.load() + 1;
         std::lock_guard lock(m_thumbMutex);
         m_thumbs[slot.scene] = std::move(thumb);
@@ -540,8 +793,161 @@ void Engine::collectThumbnails(const RenderState &state)
         std::lock_guard lock(m_thumbMutex);
         changed |= std::erase_if(m_thumbs, [&](const auto &entry) { return !state.find(entry.first); }) > 0;
     }
+    std::erase_if(m_thumbDrawn, [&](const auto &entry) { return !state.find(entry.first); });
     if (changed)
         ++m_thumbSerial;
+
+    bool previewed = false;
+    for (ThumbSlot &slot : m_previewSlots) {
+        if (!slot.pending || slot.fence > completed)
+            continue;
+        SceneThumbnail picture;
+        if (!readBack(slot, picture))
+            continue;
+        picture.serial = m_previewSerial.load() + 1;
+        std::lock_guard lock(m_previewMutex);
+        if (std::find(m_previewIds.begin(), m_previewIds.end(), slot.source) != m_previewIds.end()) {
+            m_previews[slot.source] = std::move(picture);
+            previewed = true;
+        }
+    }
+    if (previewed)
+        ++m_previewSerial;
+}
+
+bool Engine::readBack(ThumbSlot &slot, SceneThumbnail &out)
+{
+    slot.pending = false;
+    out.width = slot.width;
+    out.height = slot.height;
+    out.rgba.resize(std::size_t(slot.width) * slot.height * 4);
+    const D3D12_RANGE range{0, std::size_t(slot.rowPitch) * slot.height};
+    void *mapped = nullptr;
+    if (FAILED(slot.readback->Map(0, &range, &mapped)))
+        return false;
+    for (std::uint32_t y = 0; y < slot.height; ++y)
+        std::memcpy(out.rgba.data() + std::size_t(y) * slot.width * 4,
+                    static_cast<const std::uint8_t *>(mapped) + std::size_t(y) * slot.rowPitch,
+                    std::size_t(slot.width) * 4);
+    const D3D12_RANGE noWrite{0, 0};
+    slot.readback->Unmap(0, &noWrite);
+    return true;
+}
+
+/* An 8-bit texture to draw into (resting in COPY_SOURCE) and a readback
+ * buffer for it, at this size. */
+bool Engine::ensureReadback(ThumbSlot &slot, std::uint32_t width, std::uint32_t height, const wchar_t *name)
+{
+    if (slot.width == width && slot.height == height && slot.texture && slot.readback)
+        return true;
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = kSdrFormat;
+    clear.Color[3] = 1.0f;
+    slot.texture = create_texture_2d(m_context->device(), width, height, kSdrFormat,
+                                     D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE, name,
+                                     D3D12_HEAP_FLAG_NONE, &clear);
+    slot.rowPitch = (width * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) & ~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = std::uint64_t(slot.rowPitch) * height;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    slot.readback.Reset();
+    if (FAILED(m_context->device()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                            D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                            IID_PPV_ARGS(&slot.readback)))) {
+        slot.texture.Reset();
+        slot.width = slot.height = 0;
+        return false;
+    }
+    slot.width = width;
+    slot.height = height;
+    return true;
+}
+
+void Engine::copyToReadback(ID3D12GraphicsCommandList *list, const ThumbSlot &slot)
+{
+    D3D12_TEXTURE_COPY_LOCATION source{};
+    source.pResource = slot.texture.Get();
+    source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    D3D12_TEXTURE_COPY_LOCATION destination{};
+    destination.pResource = slot.readback.Get();
+    destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    destination.PlacedFootprint.Footprint = {kSdrFormat, slot.width, slot.height, 1, slot.rowPitch};
+    list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+}
+
+void Engine::setThumbnailInterval(double seconds)
+{
+    m_thumbInterval = std::max(0.0, seconds);
+}
+
+void Engine::refreshThumbnails()
+{
+    m_thumbRefresh = true;
+}
+
+void Engine::setSourcePreviews(std::vector<SourceId> ids)
+{
+    std::lock_guard lock(m_previewMutex);
+    m_previewIds = std::move(ids);
+    std::erase_if(m_previews, [&](const auto &entry) {
+        return std::find(m_previewIds.begin(), m_previewIds.end(), entry.first) == m_previewIds.end();
+    });
+}
+
+bool Engine::sourcePreview(SourceId id, SceneThumbnail &out) const
+{
+    std::lock_guard lock(m_previewMutex);
+    const auto found = m_previews.find(id);
+    if (found == m_previews.end())
+        return false;
+    out = found->second;
+    return true;
+}
+
+/* Every other frame while a preview is asked for, the next source in turn
+ * into a free slot, whole and at its own aspect. */
+Engine::ThumbSlot *Engine::addSourcePreviewPass(RenderGraph &graph, SourceFrameContext &frame,
+                                                const std::map<SourceId, std::shared_ptr<Source>> &sources,
+                                                const Compositor::SourceLookup &lookup)
+{
+    SourceId id = 0;
+    {
+        std::lock_guard lock(m_previewMutex);
+        if (m_previewIds.empty() || m_previewFrame++ % 2 != 0)
+            return nullptr;
+        id = m_previewIds[m_previewNext++ % m_previewIds.size()];
+    }
+    const auto found = sources.find(id);
+    if (found == sources.end() || !found->second)
+        return nullptr;
+    const std::uint32_t sw = found->second->width(), sh = found->second->height();
+    if (!sw || !sh)
+        return nullptr;
+    const auto free = std::find_if(m_previewSlots.begin(), m_previewSlots.end(),
+                                   [](const ThumbSlot &slot) { return !slot.pending; });
+    if (free == m_previewSlots.end())
+        return nullptr;
+    ThumbSlot &slot = *free;
+    const double scale = std::min(1.0, double(kSourcePreviewSize) / double(std::max(sw, sh)));
+    const std::uint32_t width = std::max<std::uint32_t>(2, std::uint32_t(sw * scale + 0.5)) & ~1u;
+    const std::uint32_t height = std::max<std::uint32_t>(2, std::uint32_t(sh * scale + 0.5)) & ~1u;
+    if (!ensureReadback(slot, width, height, L"Flux Broadcaster source preview"))
+        return nullptr;
+    slot.source = id;
+    const RGHandle canvasTexture = graph.createTexture({width, height, kCanvasFormat}, "Source preview canvas");
+    m_compositor.buildSource(frame, id, canvasTexture, width, height, lookup, true);
+    const RGHandle target = graph.importTexture(slot.texture.Get(), {width, height, kSdrFormat},
+                                                D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                                "Source preview");
+    addMonitorPass(graph, canvasTexture, target);
+    return &slot;
 }
 
 /* Every fourth frame while thumbnails are on, the next scene in turn into a
@@ -553,6 +959,8 @@ Engine::ThumbSlot *Engine::addThumbnailPass(RenderGraph &graph, SourceFrameConte
 {
     if (!m_thumbsOn.load() || state.scenes.empty() || m_thumbFrame++ % 4 != 0)
         return nullptr;
+    if (m_thumbRefresh.exchange(false))
+        m_thumbDrawn.clear();
     const auto free = std::find_if(m_thumbSlots.begin(), m_thumbSlots.end(),
                                    [](const ThumbSlot &slot) { return !slot.pending; });
     if (free == m_thumbSlots.end())
@@ -565,37 +973,21 @@ Engine::ThumbSlot *Engine::addThumbnailPass(RenderGraph &graph, SourceFrameConte
     const double scale = double(kThumbnailSize) / double(std::max(canvas.width, canvas.height));
     const std::uint32_t width = std::max<std::uint32_t>(2, std::uint32_t(canvas.width * scale + 0.5)) & ~1u;
     const std::uint32_t height = std::max<std::uint32_t>(2, std::uint32_t(canvas.height * scale + 0.5)) & ~1u;
-    if (slot.width != width || slot.height != height || !slot.texture) {
-        D3D12_CLEAR_VALUE clear{};
-        clear.Format = kSdrFormat;
-        clear.Color[3] = 1.0f;
-        slot.texture = create_texture_2d(m_context->device(), width, height, kSdrFormat,
-                                         D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                                         L"Flux Broadcaster scene thumbnail", D3D12_HEAP_FLAG_NONE, &clear);
-        slot.rowPitch = (width * 4 + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) &
-                        ~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
-        D3D12_HEAP_PROPERTIES heap{};
-        heap.Type = D3D12_HEAP_TYPE_READBACK;
-        D3D12_RESOURCE_DESC desc{};
-        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        desc.Width = std::uint64_t(slot.rowPitch) * height;
-        desc.Height = 1;
-        desc.DepthOrArraySize = 1;
-        desc.MipLevels = 1;
-        desc.SampleDesc.Count = 1;
-        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        slot.readback.Reset();
-        if (FAILED(m_context->device()->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
-                                                                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-                                                                IID_PPV_ARGS(&slot.readback)))) {
-            slot.texture.Reset();
-            return nullptr;
-        }
-        slot.width = width;
-        slot.height = height;
+    /* The next scene in turn that is due: not drawn within the interval. */
+    const double interval = m_thumbInterval.load();
+    SceneId scene = 0;
+    for (std::size_t tried = 0; tried < state.scenes.size() && !scene; ++tried) {
+        const SceneId candidate = state.scenes[m_thumbNext++ % state.scenes.size()].id;
+        const auto drawn = m_thumbDrawn.find(candidate);
+        if (drawn == m_thumbDrawn.end() || frame.timeSeconds - drawn->second >= interval)
+            scene = candidate;
     }
-
-    slot.scene = state.scenes[m_thumbNext++ % state.scenes.size()].id;
+    if (!scene)
+        return nullptr;
+    if (!ensureReadback(slot, width, height, L"Flux Broadcaster scene thumbnail"))
+        return nullptr;
+    m_thumbDrawn[scene] = frame.timeSeconds;
+    slot.scene = scene;
     const RGHandle canvasTexture = graph.createTexture({width, height, kCanvasFormat}, "Thumbnail canvas");
     m_compositor.buildScene(frame, state, slot.scene, view, canvasTexture, width, height, lookup, true);
     const RGHandle thumb = graph.importTexture(slot.texture.Get(), {width, height, kSdrFormat},
@@ -670,13 +1062,16 @@ void Engine::renderFrame(const RenderState &state, double time)
         const auto found = sources.find(id);
         return found == sources.end() ? nullptr : found->second.get();
     };
-    m_compositor.beginFrame();
+    m_compositor.beginFrame(state);
     /* The monitors are SDR: HDR sources are tone mapped in this canvas. */
     m_compositor.buildCanvas(frame, state, view, targets, m_ringWidth, m_ringHeight, lookup, true);
     addMonitorPass(graph, targets.program, programMonitor);
     if (targets.preview.valid())
         addMonitorPass(graph, targets.preview, previewMonitor);
     ThumbSlot *thumbSlot = addThumbnailPass(graph, frame, state, view, lookup);
+    ThumbSlot *previewSlot = addSourcePreviewPass(graph, frame, sources, lookup);
+    const std::vector<ProjectorDraw> projected = dueProjectors(state, time);
+    addProjectorPasses(graph, frame, state, view, targets, lookup, projected);
 
     /* Encoders: each feed (canvas or source, at a size) is rendered once and
      * converted to the colour format of every sink that takes it. The viewed canvas at
@@ -728,24 +1123,18 @@ void Engine::renderFrame(const RenderState &state, double time)
         drawnSinks.push_back(sink.get());
     }
     graph.execute(list);
-    if (thumbSlot) {
-        D3D12_TEXTURE_COPY_LOCATION source{};
-        source.pResource = thumbSlot->texture.Get();
-        source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        D3D12_TEXTURE_COPY_LOCATION destination{};
-        destination.pResource = thumbSlot->readback.Get();
-        destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-        destination.PlacedFootprint.Footprint = {kSdrFormat, thumbSlot->width, thumbSlot->height, 1,
-                                                 thumbSlot->rowPitch};
-        list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
-    }
+    if (thumbSlot)
+        copyToReadback(list, *thumbSlot);
+    if (previewSlot)
+        copyToReadback(list, *previewSlot);
 
     m_context->endGpuTimer(list);
     const std::uint64_t fence = m_context->endFrame();
-    if (thumbSlot) {
-        thumbSlot->fence = fence;
-        thumbSlot->pending = true;
-    }
+    for (ThumbSlot *used : {thumbSlot, previewSlot})
+        if (used) {
+            used->fence = fence;
+            used->pending = true;
+        }
     for (const auto &[signal, value] : frame.afterSubmit)
         m_context->queue()->Signal(signal.Get(), value);
     m_pool->endFrame(fence);
@@ -758,6 +1147,10 @@ void Engine::renderFrame(const RenderState &state, double time)
         std::lock_guard lock(m_ringMutex);
         m_slotStates[slot].producedValue = fence;
         m_latestSlot = slot;
+        for (const ProjectorDraw &draw : projected) {
+            draw.projector->states[draw.slot].producedValue = fence;
+            draw.projector->latest = draw.slot;
+        }
     }
     ++m_serial;
 
@@ -826,8 +1219,9 @@ void Engine::run()
         try {
             /* The nominal time of the tick, not the time the thread woke:
              * encoders stamp frames with it. */
-            renderFrame(current, media::seconds_from_qpc(next));
-            updateTitleAudio(current);
+            const double time = media::seconds_from_qpc(next);
+            updateOnAir(current, time);
+            renderFrame(current, time);
         } catch (const std::exception &) {
             /* A failed frame (device removed, out of memory) is skipped;
              * stats show the drop. */

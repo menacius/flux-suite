@@ -1,5 +1,6 @@
 #include "broadcaster-title-server.h"
 #include "broadcaster-title-audio.h"
+#include "broadcaster-title-data.h"
 
 #include "standalone-editor-host.h"
 #include "standalone-obs-graphics-runtime.h"
@@ -7,6 +8,9 @@
 #include "cache-manager.h"
 #include "live-text-cue-utils.h"
 #include "editor-host-interfaces.h"
+#include "external-data.h"
+#include "external-data-library.h"
+#include "external-data-provider.h"
 #include "effect-extension-catalog.h"
 #include "effect-runtime.h"
 #include "obs-title-preview-renderer.h"
@@ -22,6 +26,8 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QDir>
 #include <QThread>
 #include <QTimer>
@@ -59,7 +65,10 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr int kProtocolVersion = 1;
+/* 2: store commands (req/done), escaped cue cells, column kinds.
+ * 3: data sources, table mappings, variables, templates, persistence and cue
+ *    previews (BroadcasterTitleData); "meta" lines in the title list. */
+constexpr int kProtocolVersion = 3;
 constexpr int kTextures = 3;
 
 std::vector<std::string> split_tabs(const std::string &line)
@@ -78,6 +87,38 @@ std::string clean(std::string text)
         if (c == '\t' || c == '\n' || c == '\r')
             c = ' ';
     return text;
+}
+
+/* Cue cells keep tabs, line breaks and backslashes as \t, \n, \r and \\. */
+std::string escape(const std::string &text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (char c : text) {
+        switch (c) {
+        case '\\': out += "\\\\"; break;
+        case '\t': out += "\\t"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        default: out += c;
+        }
+    }
+    return out;
+}
+
+std::string unescape(const std::string &text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '\\' || i + 1 == text.size()) {
+            out += text[i];
+            continue;
+        }
+        const char next = text[++i];
+        out += next == 't' ? '\t' : next == 'n' ? '\n' : next == 'r' ? '\r' : next;
+    }
+    return out;
 }
 
 void send_line(const std::string &line)
@@ -208,8 +249,22 @@ struct Attached {
 class TitleServer {
 public:
     TitleServer(std::uint32_t fps, std::int64_t tick_origin_ns, QString graphics_module)
-        : fps_(fps), origin_(tick_origin_ns), module_(std::move(graphics_module))
+        : fps_(fps), origin_(tick_origin_ns), module_(std::move(graphics_module)),
+          data_(BroadcasterTitleData::Hooks{[this] { store_saved(); }, [this] { rows_changed(); },
+                                            [this](const std::string &id, int row) { cue_title(id, row); },
+                                            [this](const std::string &id) { uncue_title(id); }})
     {
+        changed_.setSingleShot(true);
+        changed_.setInterval(250);
+        QObject::connect(&changed_, &QTimer::timeout, [] { send_line("titles-changed"); });
+    }
+
+    /* Something the broadcaster lists changed on air (mapped rows, variables):
+     * at most four list reloads a second. */
+    void rows_changed()
+    {
+        if (!changed_.isActive())
+            changed_.start();
     }
 
     /* Puts libobs' video clock (which ticks the title sources and calls
@@ -350,6 +405,12 @@ public:
             QMetaObject::invokeMethod(QCoreApplication::instance(), [this, key] { uncue_row(key); },
                                       Qt::QueuedConnection);
         }
+        else if (command == "req" && fields.size() >= 3) {
+            /* Store edits from the Graphics dock: on the main thread, like the
+             * Flux Motion dock's. */
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [this, fields] { store_request(fields); },
+                                      Qt::QueuedConnection);
+        }
         else if (command == "grid" && fields.size() >= 3)
             set_grid(std::strtoll(fields[1].c_str(), nullptr, 10), std::uint32_t(std::strtoul(fields[2].c_str(), nullptr, 10)));
         else if (command == "quit")
@@ -457,6 +518,7 @@ public:
         store_stamp_ = store_stamp();
         QObject::connect(&store_poll_, &QTimer::timeout, [this] { poll_store(); });
         store_poll_.start(500);
+        data_.start();
     }
 
 private:
@@ -540,6 +602,14 @@ private:
             with_source(key, [](obs_source_t *source) { title_source_uncue(source); });
             return;
         }
+        uncue_title(titleId);
+    }
+
+    void uncue_title(const std::string &titleId)
+    {
+        const auto title = TitleDataStore::instance().get_title(titleId);
+        if (!title || fxm::live_text::exposed_text_layers(title).empty())
+            return;
         if (title->current_cue_row < 0 && title->pending_cue_row < 0)
             return;
         title->pending_cue_row = -1;
@@ -555,7 +625,7 @@ private:
      * itself and its cue revision moves on, which every source of the title
      * follows. In Loop and Pause titles a different row on air plays its out
      * first. Main thread. */
-    void cue_row(const std::string &key, int row, int attempt = 0)
+    void cue_row(const std::string &key, int row)
     {
         std::string titleId;
         {
@@ -568,11 +638,48 @@ private:
         const auto title = TitleDataStore::instance().get_title(titleId);
         if (!title)
             return;
-        const auto exposed = fxm::live_text::exposed_text_layers(title);
-        if (exposed.empty()) {
+        if (fxm::live_text::exposed_text_layers(title).empty()) {
             with_source(key, [](obs_source_t *source) { title_source_cue(source, -1); });
             return;
         }
+        cue_title(titleId, row);
+    }
+
+    /* Sources the title reads that refresh when it is cued, and those that
+     * only the variables of the row read, as in the Flux Motion dock. */
+    static void refresh_on_cue(const Title &title, int row)
+    {
+        auto &providers = ExternalDataProviderService::instance();
+        const auto refresh = [&providers](const ExternalDataSourceDefinition &source) {
+            if (!source.provider.enabled || source.provider.refresh_mode != ExternalDataRefreshMode::RefreshOnCue)
+                return;
+            providers.configure_source(source);
+            providers.connect_source(source.id);
+            providers.refresh_source(source.id);
+        };
+        for (const auto &source : fxm::data_library::referenced_sources(title))
+            refresh(source);
+        if (row < 0 || row >= int(title.live_text_rows.size()))
+            return;
+        std::string text;
+        for (const std::string &cell : title.live_text_rows[std::size_t(row)])
+            text += cell;
+        const auto ids = variable_source_ids(text);
+        if (ids.empty())
+            return;
+        for (const auto &source : fxm::data_library::Library::instance().sources())
+            if (std::find(ids.begin(), ids.end(), source.id) != ids.end())
+                refresh(source);
+    }
+
+    void cue_title(const std::string &titleId, int row, int attempt = 0)
+    {
+        const auto title = TitleDataStore::instance().get_title(titleId);
+        if (!title)
+            return;
+        const auto exposed = fxm::live_text::exposed_text_layers(title);
+        if (exposed.empty())
+            return;
         fxm::live_text::normalize_live_text_rows(title, exposed);
         if (row < 0)
             row = std::max(0, title->last_cue_row);
@@ -583,16 +690,43 @@ private:
             !cache.prepareLiveCueForPlayback(title, row)) {
             if (attempt < 200) /* 5 s */
                 QTimer::singleShot(25, QCoreApplication::instance(),
-                                   [this, key, row, attempt] { cue_row(key, row, attempt + 1); });
+                                   [this, titleId, row, attempt] { cue_title(titleId, row, attempt + 1); });
             return;
         }
+        if (attempt == 0)
+            refresh_on_cue(*title, row);
         const bool holds = title->playback_mode == 1 || title->playback_mode == 2;
-        title->cue_background_persistence = false;
-        title->cue_text_persistence = false;
+        /* Background and text persistence, as set in the Graphics dock (and
+         * the Flux Motion dock: they share the setting). */
+        bool background = false;
+        bool text = false;
+        BroadcasterTitleData::persistence(&background, &text);
+        title->cue_background_persistence = background;
+        title->cue_text_persistence = text;
         title->cue_persistence_transition = false;
-        title->cue_persistent_text_columns.clear();
+        title->cue_persistent_text_columns.assign(exposed.size(), false);
         title->cue_uncue_requested = false;
-        if (holds && title->current_cue_row >= 0 && title->current_cue_row != row) {
+        const int previous = title->current_cue_row >= 0 ? title->current_cue_row : title->pending_cue_row;
+        if (background && holds && previous >= 0 && previous != row) {
+            /* The background stays; with text persistence, so do the columns
+             * that show the same text in both rows. */
+            const auto &rows = title->live_text_rows;
+            for (std::size_t col = 0; text && col < exposed.size(); ++col) {
+                const auto &target = exposed[col];
+                if (!target)
+                    continue;
+                const int from = target->exposed_single_value ? 0 : previous;
+                const int to = target->exposed_single_value ? 0 : row;
+                if (from >= int(rows.size()) || to >= int(rows.size()) || col >= rows[std::size_t(from)].size() ||
+                    col >= rows[std::size_t(to)].size())
+                    continue;
+                title->cue_persistent_text_columns[col] =
+                    render_live_text_cue_value(*title, from, *target, rows[std::size_t(from)][col]) ==
+                    render_live_text_cue_value(*title, to, *target, rows[std::size_t(to)][col]);
+            }
+            title->pending_cue_row = row;
+            title->cue_persistence_transition = true;
+        } else if (holds && title->current_cue_row >= 0 && title->current_cue_row != row) {
             title->pending_cue_row = row;
         } else {
             title_source_apply_cue_row(title, row);
@@ -602,6 +736,233 @@ private:
         ++title->cue_revision;
         title->last_cue_row = row;
         TitleDataStore::instance().touch_runtime_change();
+    }
+
+    /* Saves an edit made here, without reloading it as if the editor had
+     * saved, and tells the broadcaster to list the titles again. */
+    void store_saved()
+    {
+        TitleDataStore::instance().save();
+        TitleDataStore::instance().notify_change();
+        store_stamp_ = store_stamp();
+        pending_stamp_.clear();
+        send_line("titles-changed");
+    }
+
+    /* Keeps a title's cue state on the same rows after rows moved or went. */
+    static void remap_cue_rows(const std::shared_ptr<Title> &title, const std::vector<int> &newIndex)
+    {
+        const auto map = [&](int &row) {
+            if (row >= 0)
+                row = row < int(newIndex.size()) ? newIndex[row] : -1;
+        };
+        map(title->current_cue_row);
+        map(title->pending_cue_row);
+        map(title->last_cue_row);
+        if (title->last_cue_row < 0)
+            title->last_cue_row = 0;
+    }
+
+    /* req <n> <command> <args>: an edit of the title store from the
+     * broadcaster's Graphics dock, the operations of the Flux Motion dock.
+     * Answers done <n> <1|0> <result (a new title's id) or message>. Main
+     * thread. */
+    void store_request(const std::vector<std::string> &fields)
+    {
+        const std::string &serial = fields[1];
+        const std::string &command = fields[2];
+        const auto arg = [&](std::size_t index) -> std::string {
+            return index + 3 < fields.size() ? fields[index + 3] : std::string();
+        };
+        const auto argInt = [&](std::size_t index) { return std::atoi(arg(index).c_str()); };
+        const auto reply = [&](bool ok, const std::string &text) {
+            send_line("done\t" + serial + "\t" + (ok ? "1" : "0") + "\t" + clean(text));
+        };
+        TitleDataStore &store = TitleDataStore::instance();
+
+        if (const auto handled = data_.handle(command, std::vector<std::string>(fields.begin() + 3, fields.end())))
+            return reply(handled->first, handled->second);
+
+        if (command == "new") {
+            const auto title = store.create_title(arg(0).empty() ? std::string("New Title") : arg(0));
+            if (!title)
+                return reply(false, "The title could not be created.");
+            store_saved();
+            return reply(true, title->id);
+        }
+        if (command == "import") {
+            std::string error;
+            const auto title = store.import_title(arg(0), &error);
+            if (!title)
+                return reply(false, error.empty() ? "The file could not be imported." : error);
+            store_saved();
+            return reply(true, title->id);
+        }
+
+        const auto title = store.get_title(arg(0));
+        if (!title)
+            return reply(false, "The title is no longer in Flux Motion.");
+
+        if (command == "duplicate") {
+            const auto copy = store.duplicate_title(title->id);
+            if (!copy)
+                return reply(false, "The title could not be duplicated.");
+            store_saved();
+            return reply(true, copy->id);
+        }
+        if (command == "rename") {
+            if (arg(1).empty())
+                return reply(false, "A title needs a name.");
+            store.rename_title(title->id, arg(1));
+            store_saved();
+            return reply(true, title->id);
+        }
+        if (command == "delete") {
+            store.delete_title(title->id);
+            store_saved();
+            return reply(true, {});
+        }
+        if (command == "export") {
+            std::string error;
+            if (!store.export_title(title->id, arg(1), &error))
+                return reply(false, error.empty() ? "The title could not be exported." : error);
+            return reply(true, arg(1));
+        }
+
+        /* Cue rows. */
+        const auto exposed = fxm::live_text::exposed_text_layers(title);
+        if (exposed.empty())
+            return reply(false, "The title has no live text.");
+        fxm::live_text::normalize_live_text_rows(title, exposed);
+        auto &rows = title->live_text_rows;
+        auto &ids = title->live_text_row_ids;
+        const int count = int(rows.size());
+        const auto identity = [&](int size) {
+            std::vector<int> index(std::size_t(std::max(0, size)));
+            for (int i = 0; i < size; ++i)
+                index[std::size_t(i)] = i;
+            return index;
+        };
+
+        if (command == "row-add") {
+            /* After `row`, a copy of it; at the end, empty, without one. */
+            const int from = argInt(1);
+            std::vector<std::string> values(exposed.size());
+            if (from >= 0 && from < count)
+                values = rows[std::size_t(from)];
+            values.resize(exposed.size());
+            const int at = from >= 0 && from < count ? from + 1 : count;
+            std::vector<int> index = identity(count);
+            for (int &i : index)
+                if (i >= at)
+                    ++i;
+            rows.insert(rows.begin() + at, std::move(values));
+            if (int(ids.size()) >= at)
+                ids.insert(ids.begin() + at, TitleDataStore::make_uuid());
+            remap_cue_rows(title, index);
+            fxm::live_text::normalize_live_text_rows(title, exposed);
+            CacheManager::instance().refreshLiveCueStructure(title);
+            store_saved();
+            return reply(true, std::to_string(at));
+        }
+        if (command == "row-delete") {
+            const int row = argInt(1);
+            if (row < 0 || row >= count)
+                return reply(false, "No such row.");
+            std::vector<int> index = identity(count);
+            for (int i = 0; i < count; ++i)
+                index[std::size_t(i)] = i < row ? i : i == row ? -1 : i - 1;
+            rows.erase(rows.begin() + row);
+            if (row < int(ids.size()))
+                ids.erase(ids.begin() + row);
+            remap_cue_rows(title, index);
+            fxm::live_text::normalize_live_text_rows(title, exposed);
+            CacheManager::instance().refreshLiveCueStructure(title);
+            store_saved();
+            return reply(true, {});
+        }
+        if (command == "row-move") {
+            const int row = argInt(1);
+            const int to = row + (argInt(2) < 0 ? -1 : 1);
+            if (row < 0 || row >= count || to < 0 || to >= count)
+                return reply(false, "The row cannot move further.");
+            std::swap(rows[std::size_t(row)], rows[std::size_t(to)]);
+            if (std::max(row, to) < int(ids.size()))
+                std::swap(ids[std::size_t(row)], ids[std::size_t(to)]);
+            std::vector<int> index = identity(count);
+            index[std::size_t(row)] = to;
+            index[std::size_t(to)] = row;
+            remap_cue_rows(title, index);
+            CacheManager::instance().refreshLiveCueStructure(title);
+            store_saved();
+            return reply(true, std::to_string(to));
+        }
+        if (command == "cell") {
+            const int row = argInt(1);
+            const int col = argInt(2);
+            if (row < 0 || row >= count || col < 0 || col >= int(exposed.size()))
+                return reply(false, "No such cell.");
+            const std::string value = unescape(arg(3));
+            /* A single-value column holds one value for every row. */
+            const bool everyRow = exposed[std::size_t(col)] && exposed[std::size_t(col)]->exposed_single_value;
+            /* A value typed over one a table mapping wrote keeps the typed
+             * value: the cell leaves the table, as in the Flux Motion dock. */
+            if (exposed[std::size_t(col)]) {
+                const std::string rowId = live_text_row_id(*title, everyRow ? 0 : row);
+                const std::string &layerId = exposed[std::size_t(col)]->id;
+                const auto state = live_text_cue_cell_state(*title, rowId, layerId);
+                if (state == LiveTextCueCellState::ExternalTableManaged)
+                    detach_live_text_table_cell(*title, rowId, layerId);
+                else if (state == LiveTextCueCellState::ExternalBound)
+                    remove_live_text_external_binding(*title, rowId, layerId);
+            }
+            for (int r = everyRow ? 0 : row; r <= (everyRow ? count - 1 : row); ++r) {
+                auto &values = rows[std::size_t(r)];
+                values.resize(exposed.size());
+                values[std::size_t(col)] = value;
+            }
+            /* The row on air shows the edit at once, as in the dock. */
+            if (title->current_cue_row >= 0 && (everyRow || title->current_cue_row == row))
+                title_source_apply_cue_row(title, title->current_cue_row);
+            CacheManager::instance().refreshLiveCueStructureAsync(title);
+            store_saved();
+            return reply(true, {});
+        }
+        if (command == "rows-set") {
+            /* rows-set <id> <append 0|1> <base64 JSON: [[cell, ...], ...]> */
+            const QJsonDocument doc =
+                QJsonDocument::fromJson(QByteArray::fromBase64(QByteArray::fromStdString(arg(2))));
+            if (!doc.isArray())
+                return reply(false, "The cue rows could not be read.");
+            std::vector<std::vector<std::string>> imported;
+            for (const QJsonValue &rowValue : doc.array()) {
+                std::vector<std::string> values;
+                for (const QJsonValue &cell : rowValue.toArray())
+                    values.push_back(cell.toVariant().toString().toStdString());
+                values.resize(exposed.size());
+                imported.push_back(std::move(values));
+            }
+            if (arg(1) == "1") {
+                for (auto &values : imported)
+                    rows.push_back(std::move(values));
+            } else {
+                rows = std::move(imported);
+                ids.clear();
+                const int last = int(rows.size()) - 1;
+                if (title->current_cue_row > last)
+                    title->current_cue_row = last;
+                if (title->pending_cue_row > last)
+                    title->pending_cue_row = last;
+                title->last_cue_row = std::clamp(title->last_cue_row, 0, std::max(0, last));
+            }
+            fxm::live_text::normalize_live_text_rows(title, exposed);
+            if (title->current_cue_row >= 0)
+                title_source_apply_cue_row(title, title->current_cue_row);
+            CacheManager::instance().refreshLiveCueStructure(title);
+            store_saved();
+            return reply(true, std::to_string(rows.size()));
+        }
+        reply(false, "Unknown command: " + command);
     }
 
     /* Header of an exposed column, as the Flux Motion dock labels it. */
@@ -635,6 +996,10 @@ private:
         for (std::size_t col = 0; col < exposed.size(); ++col)
             columns += "\t" + clean(column_header(exposed, col));
         send_line(columns);
+        std::string kinds = "kinds\t" + clean(title->id);
+        for (const auto &layer : exposed)
+            kinds += !layer ? "\tt" : layer->type == LayerType::Image ? "\ti" : layer->exposed_single_value ? "\ts" : "\tt";
+        send_line(kinds);
         auto copy = std::make_shared<Title>(*title);
         fxm::live_text::normalize_live_text_rows(copy, exposed);
         constexpr std::size_t kMaxRows = 1000;
@@ -644,10 +1009,14 @@ private:
             std::string cells;
             const auto &values = copy->live_text_rows[row];
             for (std::size_t col = 0; col < values.size(); ++col) {
+                /* What the cell shows: a value a data source gives it, or
+                 * the typed one. */
                 std::string cell = values[col];
+                if (col < exposed.size() && exposed[col])
+                    cell = effective_live_text_cue_value(*copy, int(row), *exposed[col], values[col]);
+                cells += "\t" + escape(cell);
                 if (col < exposed.size() && exposed[col] && exposed[col]->type == LayerType::Image && !cell.empty())
                     cell = QFileInfo(QString::fromStdString(cell)).fileName().toStdString();
-                cells += "\t" + clean(cell);
                 if (cell.empty())
                     continue;
                 if (!label.empty())
@@ -688,6 +1057,7 @@ private:
                       std::to_string(title->width) + "\t" + std::to_string(title->height) + "\t" + duration);
             send_rows(title);
             send_thumbnail(title);
+            send_line("meta\t" + clean(title->id) + "\t" + BroadcasterTitleData::title_meta(*title));
         }
         send_line("titles-end");
     }
@@ -928,6 +1298,8 @@ private:
     std::mutex mutex_;
     std::map<std::string, std::unique_ptr<Attached>> attached_;
     QTimer store_poll_;
+    QTimer changed_;
+    BroadcasterTitleData data_;
     QString store_path_;
     QString store_stamp_;
     QString pending_stamp_;
@@ -998,14 +1370,19 @@ int run_broadcaster_title_server(const QString &obs_bin_root, const QString &con
                  * to the main thread. End of input means the broadcaster
                  * closed: quit. */
                 std::thread reader([&server] {
+                    /* Lines can be long (cue rows sent whole): read to the line end. */
                     char buffer[4096];
+                    std::string line;
                     while (std::fgets(buffer, sizeof(buffer), stdin)) {
-                        std::string line(buffer);
+                        line += buffer;
+                        if (line.empty() || line.back() != '\n')
+                            continue;
                         while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
                             line.pop_back();
                         QMetaObject::invokeMethod(
                             QCoreApplication::instance(), [&server, line] { server.handle(line); },
                             Qt::QueuedConnection);
+                        line.clear();
                     }
                     QMetaObject::invokeMethod(QCoreApplication::instance(), [] { QCoreApplication::quit(); },
                                               Qt::QueuedConnection);

@@ -9,18 +9,24 @@ RowLayout {
     property real value
     property string suffix
     property bool enabledEdit: true
+    /* Side by side with another: a short label, the field takes the rest. */
+    property bool compact: false
+    Layout.fillWidth: !compact
     signal committed(real value)
 
     Text {
+        visible: !root.compact || root.label !== ""
         text: root.label
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize
-        Layout.fillWidth: true
+        Layout.fillWidth: !root.compact
+        Layout.preferredWidth: root.compact ? 14 : -1
     }
     TextField {
         id: field
-        Layout.preferredWidth: 96
+        Layout.fillWidth: root.compact
+        Layout.preferredWidth: root.compact ? 60 : 96
         implicitHeight: 26
         enabled: root.enabledEdit
         text: Number(root.value).toLocaleString(Qt.locale("C"), 'f', 0)

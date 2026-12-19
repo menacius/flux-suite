@@ -31,6 +31,9 @@ Panel {
                      compact: true; tone: "transparent"
                      ToolTip.visible: hovered && !viewMenu.visible; ToolTip.text: qsTr("View")
                      onClicked: viewMenu.visible ? viewMenu.close() : viewMenu.open() },
+        FluxButton { iconName: "filter"; compact: true; tone: "transparent"; enabled: EngineController.editIndex >= 0
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Scene filters")
+                     onClicked: sceneSettings.edit(EngineController.editIndex) },
         FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: EngineController.scenes.length > 1
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Remove scene")
                      onClicked: EngineController.removeScene(EngineController.editIndex) },
@@ -127,6 +130,28 @@ Panel {
         FluxIcon { visible: !thumb.serial; anchors.centerIn: parent; name: "scene"; size: 18; color: Theme.disabled }
     }
 
+    SceneSettingsWindow { id: sceneSettings }
+    /* Right click on a scene. */
+    Menu {
+        id: sceneMenu
+        palette { window: Theme.raised; windowText: Theme.text; text: Theme.text; base: Theme.raised
+                  light: Theme.hover; midlight: Theme.hover; dark: Theme.borderStrong; mid: Theme.borderStrong }
+        property int sceneIndex: -1
+        property var renamer: null
+        MenuItem { text: qsTr("Rename"); onTriggered: if (sceneMenu.renamer) sceneMenu.renamer() }
+        MenuItem { text: qsTr("Filters…"); onTriggered: sceneSettings.edit(sceneMenu.sceneIndex) }
+        MenuItem { text: qsTr("Projector…")
+                   onTriggered: dock.projectorRequested(EngineController.scenes[sceneMenu.sceneIndex].id) }
+        MenuItem { text: qsTr("Remove"); enabled: EngineController.scenes.length > 1
+                   onTriggered: EngineController.removeScene(sceneMenu.sceneIndex) }
+    }
+    signal projectorRequested(int sceneId)
+    function openMenu(index, renamer) {
+        sceneMenu.sceneIndex = index
+        sceneMenu.renamer = renamer
+        sceneMenu.popup()
+    }
+
     /* Double-click on a scene: rename it in place. */
     component RenameField: TextField {
         property int sceneIndex: -1
@@ -179,6 +204,10 @@ Panel {
             TapHandler {
                 acceptedButtons: Qt.LeftButton
                 onDoubleTapped: rowRename.start(sceneRow.modelData.name)
+            }
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: dock.openMenu(sceneRow.index, () => rowRename.start(sceneRow.modelData.name))
             }
             RenameField {
                 id: rowRename
@@ -256,7 +285,10 @@ Panel {
                 id: tileMouse
                 anchors.fill: parent
                 hoverEnabled: true
-                onClicked: EngineController.activateScene(tile.index)
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: (mouse) => mouse.button === Qt.RightButton
+                                      ? dock.openMenu(tile.index, () => tileRename.start(tile.modelData.name))
+                                      : EngineController.activateScene(tile.index)
                 onDoubleClicked: tileRename.start(tile.modelData.name)
             }
             RenameField {

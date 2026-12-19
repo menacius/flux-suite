@@ -13,6 +13,10 @@
 #include "compositor_ps_rgbx.h"
 #include "compositor_ps_scrgb.h"
 #include "compositor_ps_test_pattern.h"
+#include "compositor_ps_linear.h"
+#include "compositor_ps_filter.h"
+#include "compositor_ps_fsr_easu.h"
+#include "compositor_ps_fsr_rcas.h"
 
 namespace flux::broadcaster::engine {
 
@@ -103,6 +107,16 @@ CompositorPipelines::CompositorPipelines(ID3D12Device *device)
     create(Pipeline::LayerRgbx, bytecode(g_ps_rgbx, sizeof(g_ps_rgbx)), true, canvas);
     create(Pipeline::LayerNv12, bytecode(g_ps_nv12, sizeof(g_ps_nv12)), true, canvas);
     create(Pipeline::LayerScRgb, bytecode(g_ps_scrgb, sizeof(g_ps_scrgb)), true, canvas);
+    create(Pipeline::LayerLinear, bytecode(g_ps_linear, sizeof(g_ps_linear)), true, canvas);
+    create(Pipeline::DecodeRgba, bytecode(g_ps_rgba, sizeof(g_ps_rgba)), false, canvas);
+    create(Pipeline::DecodeRgbaPremultiplied,
+           bytecode(g_ps_rgba_premultiplied, sizeof(g_ps_rgba_premultiplied)), false, canvas);
+    create(Pipeline::DecodeRgbx, bytecode(g_ps_rgbx, sizeof(g_ps_rgbx)), false, canvas);
+    create(Pipeline::DecodeNv12, bytecode(g_ps_nv12, sizeof(g_ps_nv12)), false, canvas);
+    create(Pipeline::DecodeScRgb, bytecode(g_ps_scrgb, sizeof(g_ps_scrgb)), false, canvas);
+    create(Pipeline::Filter, bytecode(g_ps_filter, sizeof(g_ps_filter)), false, canvas);
+    create(Pipeline::FsrEasu, bytecode(g_ps_fsr_easu, sizeof(g_ps_fsr_easu)), false, canvas);
+    create(Pipeline::FsrRcas, bytecode(g_ps_fsr_rcas, sizeof(g_ps_fsr_rcas)), false, canvas);
     create(Pipeline::TestPattern, bytecode(g_ps_test_pattern, sizeof(g_ps_test_pattern)), false, kSdrFormat);
     create(Pipeline::Copy, bytecode(g_ps_copy, sizeof(g_ps_copy)), false, canvas);
     create(Pipeline::Crossfade, bytecode(g_ps_crossfade, sizeof(g_ps_crossfade)), false, canvas);

@@ -32,6 +32,17 @@ enum class Pipeline {
     LayerRgbx,     /* source alpha ignored */
     LayerNv12,
     LayerScRgb,    /* linear FP16, scaled */
+    LayerLinear,   /* a filtered picture: canvas units, straight alpha */
+    /* A source's picture into canvas units with its alpha (no blending),
+     * the start of its filters. */
+    DecodeRgba,
+    DecodeRgbaPremultiplied,
+    DecodeRgbx,
+    DecodeNv12,
+    DecodeScRgb,
+    Filter,        /* one filter pass (compositor.hlsl ps_filter) */
+    FsrEasu,       /* FSR 1 upscale: linear picture to perceptual, premultiplied */
+    FsrRcas,       /* FSR 1 sharpen: back to a linear picture */
     TestPattern,
     Copy,
     Crossfade,

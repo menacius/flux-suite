@@ -1,0 +1,59 @@
+#pragma once
+
+/* Settings of the app itself, whatever the scene collection and profile:
+ * settings.json in the data folder (Workspace's, so FLUX_BROADCASTER_DATA
+ * moves it too).
+ *   confirmExit     ask before closing while an output runs (default true)
+ *   recordFolder    where new recording and replay outputs save (default:
+ *                   the Videos folder)
+ *   startMaximized  open the window maximised (default true)
+ *   thumbnailInterval  seconds between redraws of a scene thumbnail (default
+ *                   0: whenever its turn comes)
+ *   projectorResolution, projectorFps, projectorOnTop, projectorHideCursor,
+ *   projectorBorderless, projectorRestore
+ *                   the projectors (ProjectorManager.qml); projectorsOpen is
+ *                   what was open, for projectorRestore
+ *   colorRecent     the colour selector's recent colours ("#RRGGBB[AA]")
+ *   colorPickerMode the colour picker's numbers: 0 RGB, 1 HSB
+ *   remoteEnabled, remotePort, remoteAuth, remotePassword
+ *                   the remote API (RemoteServer): off, 4455, on, made on
+ *                   first use
+ * QML reads `values` and writes with setValue(). */
+
+#include <QObject>
+#include <QVariantMap>
+#include <QtQml/qqmlregistration.h>
+
+class QQmlEngine;
+class QJSEngine;
+
+class AppSettings : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(QVariantMap values READ values NOTIFY changed)
+    /* The data folder, for the About page. */
+    Q_PROPERTY(QString dataFolder READ dataFolder CONSTANT)
+
+public:
+    static AppSettings *instance();
+    static AppSettings *create(QQmlEngine *, QJSEngine *);
+
+    QVariantMap values() const;
+    QVariant value(const QString &key) const { return values().value(key); }
+    QString dataFolder() const;
+
+    Q_INVOKABLE void setValue(const QString &key, const QVariant &value);
+    Q_INVOKABLE void resetValue(const QString &key);
+    Q_INVOKABLE void openDataFolder() const;
+
+signals:
+    void changed();
+
+private:
+    AppSettings();
+    QString path() const;
+    void save() const;
+
+    QVariantMap m_values; /* only what differs from the defaults */
+};

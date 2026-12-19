@@ -12,6 +12,9 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace flux::broadcaster::engine {
 
@@ -25,8 +28,9 @@ public:
     };
 
     /* Once per frame, before any build: a source drawn by several canvases
-     * or feeds is imported or generated once. */
-    void beginFrame();
+     * or feeds is imported or generated (and filtered) once. The state must
+     * live until the frame is built. */
+    void beginFrame(const RenderState &state);
 
     /* Declares the passes for a canvas's program (with a running transition)
      * and preview into frame.graph, rendered straight at width x height: a
@@ -48,13 +52,35 @@ public:
 
 private:
     struct Draw;
+    struct Lut {
+        ComPtr<ID3D12Resource> texture;
+        std::uint32_t size = 0;
+        bool uploaded = false;
+        bool failed = false;
+    };
+    /* The picture a layer draws: the source's own, or its filtered one. */
+    const SourcePicture *shown(SourceFrameContext &frame, SourceId id, const SourceLookup &sources, bool toneMapHdr);
+    /* Runs filters on a picture; the result is in canvas units with
+     * straight alpha (PixelLayout::Linear). */
+    SourcePicture applyFilters(SourceFrameContext &frame, const SourcePicture &input,
+                               const std::vector<VideoFilter> &filters, bool toneMapHdr, const std::string &name);
+    Lut *lut(SourceFrameContext &frame, const std::string &path);
     void renderScene(SourceFrameContext &frame, const RenderState &state, const Scene *scene, CanvasId canvas,
                      RGHandle target, std::uint32_t width, std::uint32_t height, const SourceLookup &sources,
                      bool toneMapHdr);
     void drawPass(SourceFrameContext &frame, const std::string &name, std::vector<Draw> draws, RGHandle target);
     const SourcePicture *picture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources);
+    /* FSR 1: the cropped picture upscaled to width x height and sharpened;
+     * a picture in canvas units (PixelLayout::Linear), made once a frame. */
+    const SourcePicture *upscaled(SourceFrameContext &frame, SourceId id, const SourcePicture &input,
+                                  const LayerTransform &crop, std::uint32_t width, std::uint32_t height,
+                                  bool toneMapHdr);
 
     std::map<SourceId, std::optional<SourcePicture>> m_pictures;
+    std::map<std::pair<SourceId, bool>, std::optional<SourcePicture>> m_filtered;
+    std::map<std::string, SourcePicture> m_upscaled;
+    const RenderState *m_state = nullptr;
+    std::map<std::string, Lut> m_luts;
 };
 
 } // namespace flux::broadcaster::engine

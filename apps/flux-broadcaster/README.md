@@ -8,20 +8,21 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR done; phase 6 in progress. Development Version 18.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v.0.5.0-alpha, Development Version 23.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
 textures), scenes with layers (transform, rotation, crop, opacity), studio
-mode with cut and fade, and these sources: display and window capture
+mode with transitions, and these sources: display and window capture
 (Windows Graphics Capture), camera (Media Foundation, NV12), image, test
 pattern and colour. A 1080p60 program uses about 0.05 ms of GPU time per frame.
 
 Outputs (phase 2):
 - NVENC (H.264, HEVC, AV1) reads the program directly on the GPU: the engine
   converts it into the encoder's textures, and NVENC waits on the engine's
-  fence. CBR, VBR or constant quality, presets P1 to P7. AV1 does not work
-  yet: NVENC rejects locking its bitstream with D3D12 input.
+  fence. CBR, VBR or constant quality, presets P1 to P7. AV1
+  goes through shared D3D11 textures, because NVENC returns an empty
+  bitstream for AV1 with D3D12 input.
 - Colour (phase 5): scenes are composited in linear light (FP16, Rec.709
   primaries, 1.0 = SDR white). Each output picks SDR Rec.709 8-bit (NV12),
   SDR 10-bit, HDR10 (PQ) or HLG (Rec.2100, P010, Main10; HEVC or AV1). SDR
@@ -33,31 +34,154 @@ Outputs (phase 2):
   fragmented MP4) at the same time, from the same encode. A stream
   reconnects on its own and drops video up to the next keyframe when the
   network falls more than 3 s behind.
-- Audio mixer: desktop audio (WASAPI loopback, kept running with a silent
-  stream so its time line never stops), microphones and a test tone,
-  48 kHz stereo, with meters, faders in dB and mute; AAC-LC.
+- Audio is in the sources, as in OBS: audio input (microphone, line in) and
+  audio output capture (desktop sound, WASAPI loopback kept running with a
+  silent stream so its time line never stops) are sources added like any
+  other, heard while they are in the program. Desktop audio and Mic/Aux are
+  global (in every scene; Settings → Audio adds and removes them). Sources
+  with a picture and sound are in the mixer too: a camera (its own
+  microphone or HDMI sound, another input, or none), a window (its program's
+  sound alone, by process loopback) and a Flux Motion title (its sound).
+  The mixer shows every source with sound: meter, fader in dB, mute; the
+  gear opens the source's Audio page (sync offset, monitoring, filters). The
+  master shows the loudness (EBU R 128: momentary, short-term, integrated
+  LUFS; click to reset). 48 kHz stereo, AAC-LC.
+- Filters, as in OBS, in a source's settings (Filters and Audio pages) and a
+  scene's (Filters… in the scene menu, or the gear in the Scenes dock). The
+  Filters tab has the Video Filters and Audio Filters lists on the left (only
+  those the source has), and the picture and the selected filter's values on
+  the right:
+  video filters (colour correction, chroma key, colour key, sharpen, blur,
+  LUT) run on the GPU in order, on the source wherever it is drawn or on the
+  whole scene after its layers; audio filters (gain, noise gate, compressor,
+  limiter, expander, three-band equaliser, invert polarity) run before the
+  fader. Add, turn off, reorder, rename; double-click a slider for its
+  default.
+- Colours are chosen with Flux Motion's colour picker, in the Broadcaster's
+  theme: saturation/brightness field, hue and opacity strips, before/after
+  chip, hex, RGB or HSB numbers, recent colours and the Open Color library.
+- Audio monitoring, as in OBS: each channel is off, "monitor only" (not in
+  the outputs) or "monitor and output", after its fader and mute, played on
+  a chosen playback device (the headphones buttons in the mixer). Desktop
+  audio captured from the monitoring device itself is not monitored. The
+  master strip also monitors the master (every channel, as the outputs hear
+  them) and the preview (in studio mode, the titles of the preview scene).
 - Sync: video and audio are stamped on one clock (QPC). Device clock drift
   is corrected one sample at a time.
-- Settings are in `outputs.json` next to the scene collection; the stream key
-  is encrypted with Windows DPAPI.
+- Settings (the gear in the header, Ctrl+, or the palette): ask before
+  closing while an output runs, open maximised, how often scene thumbnails
+  are drawn again (live, 1 s, 5 s, 30 s; refresh now), the folder for new
+  recording and replay outputs (`settings.json` in the data folder); the
+  main canvas size and frame rate (not while an output runs); the
+  monitoring device and the master and preview monitors; studio mode and
+  the transition; hotkeys and layout; reloading the Flux Motion titles; version
+  and the data folder. Settings, an output's settings, a source's settings
+  and the hotkeys are windows of their own: the program keeps running and
+  can be used behind them.
+- Sources: Properties shows the selected source alone, live, above its
+  transform. A source's settings (double-click it, its gear, or Settings in
+  Properties) show it too, rename it and change what it shows: the display,
+  window or camera (with stop, start and restart: a stopped device is
+  released and stays stopped in the collection), the cursor and capture
+  format, a camera's delay, an image's file, a colour.
+- Scene collections (scenes and sources, `collections/<name>.json`) and
+  profiles (outputs, audio channels and the monitoring device,
+  `profiles/<name>.json`), as in OBS: the two selectors under the name in the
+  header switch, create, duplicate, rename, remove (to the recycle bin),
+  import and export them; not while an output runs. `workspace.json` keeps
+  which are in use. The first run copies the old `scene-collection.json` and
+  `outputs.json` in as "Untitled". Stream keys are encrypted with Windows
+  DPAPI.
+- Media sources play a file (MP4, MKV, MOV, WebM and others; loop, pause,
+  seek) or a network stream (SRT, RTMP, RTSP, UDP, HTTP and HLS; it opens
+  again when it drops), decoded on the GPU when the codec allows. NDI 6
+  sources are found on the network; the NDI runtime is loaded when first
+  needed (`NDI_RUNTIME_DIR_V6`).
+  A media file source starts at once, when its scene enters the program, or
+  after the transition to the program; until then it waits on its first
+  picture. Files are read into memory first (the default; can be turned off).
+  As in OBS, it can restart when it becomes active (on by default; off: it
+  goes on from where it was) and close its file while neither the program nor
+  the preview shows it.
+- Browser sources show a web page (alerts, overlays, chat) with transparency,
+  custom CSS and sound in the mixer, drawn by the Edge WebView2 runtime that
+  Windows 11 has. "Open in a window…" is for signing in. In the mixer, the
+  page is also heard on this computer.
+- WHIP input sources receive WebRTC from OBS, a browser or a phone (H.264 or
+  HEVC, Opus) at `http://<this computer>:8190/whip/<name>`, with a bearer
+  token. The source's settings show the address to copy. Windows Firewall
+  must allow the program in. There is no STUN or TURN: it is for the local
+  network or a reachable address.
+- ASIO drivers are in the list of an audio input's devices; choose a pair of
+  inputs or a single one. An ASIO device is opened once and shared by the
+  sources that use it.
+- Mono and pan, for each source with sound: on its Audio page and in the
+  mixer. A mono channel stays mono whatever its filters do; pan stays active
+  and weighs how much each side of the input counts in the mono sound. The
+  meter of a mono channel has one bar, also when the sound itself has one
+  channel (a mono file or microphone, a single ASIO input).
+- The mixer leaves out sources with no sound: a media file without it, and a
+  title, NDI or WHIP source until it has sent some.
+- A media source's loop, restart, close, preload, hardware decoding and start
+  settings apply while it plays, without going back to the start of the file.
+- Screen projectors of the program, the preview and any scene: the button or a
+  right click on a monitor, or a scene's menu; full screen on a display or in a
+  window. Settings → Projectors: resolution, frame rate, always on top, mouse
+  pointer, window without a title bar, reopening at the next start.
+- Performance dock: graphs of CPU, GPU and memory use, engine rate, GPU and
+  CPU time per frame, missed and skipped frames; free disk space and how long
+  it lasts at the recording rate.
+- Transitions (studio mode): cut, crossfade, fade to black, wipe and slide,
+  with a duration. The sound of the two scenes fades or crosses in step with
+  the picture. With Swap on (the switch above the transition buttons), the
+  old program goes to the preview when the transition ends.
+- Audio tracks: each source with sound goes to any of tracks 1–6 (its Audio
+  page), and each recording or stream output takes one track. Outputs show
+  their short-term loudness (LUFS). Noise suppression (RNNoise or Speex) is
+  an audio filter.
+- Scaling (Properties → Scaling): a layer drawn larger than its source can
+  use FSR 1 (EASU and RCAS, with a sharpness setting) instead of bilinear.
+  On a 1080p image in a 4K canvas it measured 34.6 dB PSNR against 33.0 dB
+  for bilinear, for about 0.3 ms more GPU time per frame.
+- Remote control (Settings → Remote control, off by default): the
+  obs-websocket 5 protocol on port 4455 with a password, so Stream Deck,
+  Companion and OBS scripts work. The requests are listed in
+  [FLUX_BROADCASTER_REMOTE_API.md](../../docs/architecture/FLUX_BROADCASTER_REMOTE_API.md).
+- Plugins: DLLs in `plugins/` next to the program or in the data folder add
+  audio filters, sources and remote-control vendor requests through a C
+  interface. See [sdk/README.md](sdk/README.md); Settings → Plugins lists
+  what loaded.
 
-Interface (phase 6, in progress):
-- The Titles dock follows the Flux Motion dock in OBS: the title sources with
-  their thumbnails (the screenshot stored with each title) and a search field,
-  then the selected title's live text cues, one row per cue and one column per
-  exposed value. Each row has its cue button; double-click a row to take it,
-  or step through the rows. Cue states use the OBS dock's colours: red on
-  air, green queued, yellow while the outro plays, with the time left. The
-  dock stacks its two sections when tall and puts them side by side in the
-  bottom row; the boundary between the monitors and the bottom row drags.
+Interface (phase 6):
+- The Graphics dock works like the Flux Motion dock in OBS: every title in
+  the Flux Motion store (or only those in this collection) as a list, a list
+  with thumbnails or a grid with a size slider (`views.graphics` in
+  layouts.json), with a search field. Add a blank title (it opens in the
+  editor) or import a `.fxm`/`.fxmt`; edit, rename, duplicate, export or
+  delete one (optionally with its sources); add it to the scene; cue it.
+  Below, the selected title's live text, one row per cue and one column per
+  exposed value: double-click a value to edit it (Shift+Enter for a new line;
+  the row on air changes at once), add, delete and move rows, import, append
+  or export the dock's JSON data, take a row or run the playlist (hold time,
+  loop, reverse). Cue states use the OBS dock's colours: red on air, green
+  queued, yellow while the outro plays, with the time left. Store edits go
+  through the title server (protocol 3), so they need this version of Flux
+  Motion's renderer. Also as in the OBS dock: a title's data sources (files,
+  web addresses, WebSockets, typed values; which layer shows which value in
+  which format, with an Advanced tab for every setting), table mapping into
+  live-text rows, variables (`{!NAME!}`), the template library, text and
+  background persistence, a cue preview of the selected row, live text in a
+  window of its own, and choosing images for image columns.
 - Command palette (Ctrl+K, or "Commands" in the header): every action by
   name, including each scene, output, title and cue row, with its hotkey.
-  Hotkeys: Ctrl+1 to Ctrl+9 scenes, Space/Enter fade/cut in studio mode,
+  Hotkeys: Ctrl+1 to Ctrl+9 scenes, Space/Enter transition/cut in studio mode,
   Ctrl+Shift+M studio mode, Ctrl+Shift+L go live, Ctrl+Shift+R record,
   Ctrl+Shift+B save replays, Ctrl+N add source, Ctrl+Shift+N add scene.
 - Docks: every panel has a title bar to drag it by and a menu (⋮). Drop it
-  on the left, right or bottom area, between other docks, or on the middle
-  of a dock to make tabs. Tabs show text, an icon or both, and sit on any
+  on the left, right or bottom area, between other docks, on the middle
+  of a dock to make tabs, or on a dock's edge across the area to stack them:
+  one under the other in the bottom area, side by side in the left and right
+  ones (the dock menu has Under… / Beside… and Out of the stack). Tabs show text, an icon or both, and sit on any
   side (right-click a tab). The Layout button in the header shows or hides
   docks, saves the layout as a named profile, applies or deletes profiles,
   resets it, and edits the hotkeys (click a field and press the keys;
@@ -74,8 +198,10 @@ Interface (phase 6, in progress):
 Environment variables for development:
 - `FLUX_BROADCASTER_D3D12_DEBUG=1`: D3D12 debug layer.
 - `FLUX_BROADCASTER_ADAPTER`: GPU adapter index.
-- `FLUX_BROADCASTER_COLLECTION`, `FLUX_BROADCASTER_OUTPUTS`: the scene
-  collection and output settings files.
+- `FLUX_BROADCASTER_COLLECTION`, `FLUX_BROADCASTER_OUTPUTS`: pin the scene
+  collection and the profile to one file (they cannot be switched then).
+- `FLUX_BROADCASTER_DATA`: another folder for collections, profiles,
+  `workspace.json` and `settings.json`.
 - `FLUX_BROADCASTER_TEST_OUTPUT="<ids or kinds, or all>;<start s>;<length s>[;quit]"`:
   starts outputs automatically and stops them.
 - `FLUX_BROADCASTER_START_MINIMIZED=1`: starts minimised, for long
@@ -96,6 +222,17 @@ Environment variables for development:
   `.fxm`/`.fxmt` file, imported into the store when shown.
 - `FLUX_BROADCASTER_TEST_CUE="cue@<s>,uncue@<s>,..."`: cues or uncues every title
   source at those times; stderr shows when each result reached the program.
+- `FLUX_BROADCASTER_TEST_GRAPHICS=<data|mapping|variables|templates|live|preview>[:<title>]`:
+  opens that Graphics dock window (or the live text window, or the cue preview)
+  for the named title, or the first one, once the titles have loaded.
+- `FLUX_BROADCASTER_REMOTE="<port>;<password>"`: starts the remote control
+  server with that port and password (empty: no authentication), whatever the
+  settings say. `tests/remote-api-test.py <port> <password>` checks it;
+  it needs a collection with a scene "Test" that has one layer, a media
+  source, and a record output.
+- `FLUX_TEST_MEDIA=<video with sound>` and `FLUX_TEST_ASIO=<part of a driver's
+  name>` turn on the media and ASIO checks of `flux-broadcaster-tests.exe`.
+- Plugin loading is logged to `%TEMP%\flux-broadcaster-plugins.log`.
 
 To check sync, put the test pattern in program and add the test tone: the
 pattern flashes a white square during the first 100 ms of every second, the
@@ -104,8 +241,10 @@ same moment the tone beeps.
 ## Build (Windows)
 
 Needs Qt 6.7 or newer (MSVC 2022 x64) with Qt Quick and Qt Quick Controls,
-and the OBS dependency package (obs-deps, Windows x64) for FFmpeg and the
-NVENC headers. NVENC needs an NVIDIA GPU with a driver for NVENC API 13.
+and the OBS dependency package (obs-deps, Windows x64) for FFmpeg, the
+NVENC headers and libdatachannel. Browser sources need the
+Microsoft.Web.WebView2 NuGet package: in the NuGet cache, or in the folder
+`FLUX_WEBVIEW2_ROOT` names. NVENC needs an NVIDIA GPU with a driver for NVENC API 13.
 
 ```powershell
 cmake --preset broadcaster-windows -DCMAKE_PREFIX_PATH=C:/path/to/Qt/6.8.3/msvc2022_64 `
@@ -124,15 +263,24 @@ The NVENC headers still come from `FLUX_BROADCASTER_DEPS`.
 `FLUX_BROADCASTER_RHI=vulkan` (or `d3d11`, `opengl`) picks another graphics
 backend for the interface.
 
+To package it for the Flux Suite installer, run `package-windows.ps1`. It
+builds, then puts the program, its Qt runtime, the Visual C++ runtime, the
+DirectX shader compiler, the FFmpeg DLLs and the SDK in
+`out/dist/windows-x64/Flux Broadcaster`, zips them, and prints the SHA-256
+and size for `apps/flux-suite-installer/resources/manifest.json`.
+
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `src/engine` | The engine, plain C++ with no Qt: GPU device, render graph, compositor, scenes |
-| `src/engine/sources` | Capture, camera, image and generated sources |
-| `src/engine/media` | Media clock, NVENC, audio capture and mixer, AAC, muxers, output manager |
+| `src/engine/sources` | Capture, camera, image, media, browser, NDI, WHIP, title and generated sources |
+| `src/engine/media` | Media clock, NVENC, audio capture (WASAPI, ASIO) and mixer, AAC, muxers, output manager |
 | `src/engine/shaders` | HLSL for the compositor and the NV12 conversion (compiled by fxc) |
 | `src/ui` | C++ types exposed to QML (engine, outputs, monitors, GPU status) |
+| `src/remote` | WebSocket server and the obs-websocket 5 remote control API |
+| `src/engine/plugins` | Plugin loader |
+| `sdk` | Plugin SDK: header, example plugin, documentation |
 | `src/app` | Entry point |
 | `qml` | The interface |
 | `shaders` | GLSL for the interface's monitors and baked `.qsb` copies |

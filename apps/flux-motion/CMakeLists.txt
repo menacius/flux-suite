@@ -513,6 +513,7 @@ set(OBS_FXM_CORE_SOURCES
     src/core/external-data-provider.cpp
 )
 set(OBS_FXM_CORE_HEADERS
+    src/core/external-data-json.h
     src/core/builtin-templates-kit.h
     src/core/chart-data.h
     src/core/build-info.h
@@ -1309,7 +1310,8 @@ endforeach()
 set(OBS_FXM_STANDALONE_RENDERER_SOURCES ${OBS_FXM_STANDALONE_EDITOR_SOURCES})
 list(REMOVE_ITEM OBS_FXM_STANDALONE_RENDERER_SOURCES Editor/main.cpp)
 list(APPEND OBS_FXM_STANDALONE_RENDERER_SOURCES Renderer/main.cpp
-    Renderer/broadcaster-title-server.cpp)
+    Renderer/broadcaster-title-server.cpp
+    Renderer/broadcaster-title-data.cpp)
 add_executable(flux-motion-renderer WIN32
     ${OBS_FXM_STANDALONE_RENDERER_SOURCES}
     ${OBS_FXM_SHARED_HEADERS}

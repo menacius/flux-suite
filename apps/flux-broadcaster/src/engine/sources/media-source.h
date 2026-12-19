@@ -1,0 +1,143 @@
+#pragma once
+
+/* Media files and network streams through FFmpeg: a file (MP4, MKV, MOV,
+ * WebM, ...) or a URL (srt://, rtmp://, rtsp://, udp://, http(s) and HLS).
+ *
+ * A thread demuxes and decodes, on the GPU when it can (D3D11VA; the
+ * decoded picture is read back and uploaded by QueuedVideoSource), and
+ * stamps every picture and sound with the media clock time it plays at:
+ * a file plays from when it opens (or is restarted), a network stream a
+ * buffer's length after it arrives. A file loops or stops at its end, can
+ * be paused and sought; a network stream opens again when it drops.
+ *
+ * A file can wait for the program: it stands ready on its first picture,
+ * with the first moments decoded, and starts on the very frame the source
+ * comes into the program or the transition to it ends; when it leaves, it
+ * goes back to the start and waits again. A file is also read into memory
+ * (unless that is off or it is too large), so playing never waits for the
+ * disk. */
+
+#include "queued-video-source.h"
+
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+namespace flux::broadcaster::engine {
+
+/* When a file starts playing: when the source opens, when it comes into the
+ * program (with the transition), or when the transition to it is over. */
+enum class MediaStart { Always, WithProgram, AfterTransition };
+
+struct MediaSettings {
+    std::string path;          /* file path or URL */
+    bool loop = true;          /* files: start again at the end */
+    bool hardware = true;      /* decode on the GPU when the codec allows */
+    bool preload = true;       /* files: keep the whole file in memory */
+    MediaStart start = MediaStart::Always;
+    /* Files: from the beginning each time it comes into the program. Off:
+     * it goes on where it was (and a source that waits for the program is
+     * held while it is out of it). */
+    bool restartOnActive = true;
+    /* Files: closed (and its memory freed) while neither the program nor
+     * the preview shows it. */
+    bool closeWhenInactive = false;
+    double bufferSeconds = 0.2; /* network streams: how long after arrival a picture shows */
+};
+
+/* The sound of a media source: samples pushed by the decoder thread. */
+class MediaAudioInput final : public media::AudioInput {
+public:
+    std::string status() const override { return "Media"; }
+    void pushSamples(const float *samples, std::uint32_t frames, double time) { push(samples, frames, time); }
+    void clear() { reset(); }
+    void shift(double seconds) { shiftTime(seconds); }
+};
+
+class MediaSource final : public QueuedVideoSource {
+public:
+    explicit MediaSource(MediaSettings settings);
+    ~MediaSource() override;
+
+    SourceKind kind() const override { return SourceKind::Media; }
+    std::string status() const override;
+    std::shared_ptr<media::AudioInput> audio() const override { return m_audio; }
+    void setOnAir(OnAir state, double timeSeconds) override;
+    void setInUse(bool inUse) override;
+    /* New settings for the same file, without going back to its start:
+     * loop, restart, close and start apply at once; hardware decoding and
+     * preload open the file again where it is. Any thread. */
+    void apply(const MediaSettings &settings);
+
+    /* Playback (files; a network stream only restarts). Any thread. */
+    void play();
+    void pause();
+    void restart();
+    void seek(double seconds);
+
+    struct State {
+        double position = 0; /* seconds from the start, of what shows now */
+        double duration = 0; /* 0: unknown or live */
+        bool paused = false;
+        bool ended = false;
+        bool live = false;   /* a network stream */
+        bool hasVideo = true, hasAudio = true; /* true until it is open */
+        bool waiting = false; /* ready at the start, until the program starts it */
+        double preloaded = -1; /* share of the file in memory, 0..1; -1: not kept there */
+    };
+    State state() const;
+
+    static bool isNetwork(const std::string &path);
+
+private:
+    enum class Command { None, Restart, Seek, Pause, Play, Wait, Close, Reload };
+    struct Decoder;
+    class FileInMemory;
+
+    void run();
+    /* Opens, plays to the end or until a command or stop; returns whether
+     * the end of a file was reached. */
+    bool playOnce(Decoder &decoder);
+    void setStatus(std::string status);
+    /* With m_mutex held. While waiting the file's clock stands still at
+     * m_waitClock; startLocked() lets it run from `time` on. */
+    double clockLocked() const;
+    void waitLocked();
+    void startLocked(double time);
+    /* With m_mutex held: the file is to be closed, nothing shows it. */
+    bool closedLocked() const { return !m_network && m_settings.closeWhenInactive && !m_inUse; }
+
+    MediaSettings m_settings;
+    bool m_network;
+    std::shared_ptr<MediaAudioInput> m_audio = std::make_shared<MediaAudioInput>();
+    std::thread m_thread;
+    std::atomic<bool> m_stop{false};
+
+    mutable std::mutex m_mutex;
+    std::condition_variable m_wake;
+    Command m_command = Command::None;
+    double m_seekTo = 0;
+    bool m_paused = false;
+    bool m_ended = false;
+    std::string m_status = "Opening";
+    std::string m_info;
+    double m_duration = 0;
+    /* Media clock time of the stream's first timestamp, and that timestamp. */
+    double m_base = 0;
+    double m_startPts = 0;
+    double m_pausedPosition = 0;
+    bool m_waiting = false;
+    double m_waitClock = 0;
+    bool m_started = false; /* the program has started it (m_settings.start) */
+    bool m_inUse = false;
+    bool m_hasVideo = true, m_hasAudio = true;
+    bool m_resume = false; /* opened again where it was */
+    double m_audioEnd = 0;  /* seconds from the file's start, of the sound handed over */
+    bool m_held = false; /* paused for being out of the program, not by the user */
+    std::shared_ptr<FileInMemory> m_memory;
+};
+
+} // namespace flux::broadcaster::engine

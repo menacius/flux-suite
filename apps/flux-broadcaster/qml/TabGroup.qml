@@ -9,16 +9,20 @@ Item {
     property var manager // DockManager (var: the types refer to each other)
     property string area
     property int groupIndex
+    property int headIndex: groupIndex // the first group of its stack
     property var group: ({ docks: [] })
     property bool fill
     property real size: -1
+    /* In a DockStack: laid out across the area. */
+    property bool inStack: false
 
-    readonly property bool horizontal: area === "bottom"
+    /* Along its split: the area's direction, or across it in a stack. */
+    readonly property bool horizontal: (area === "bottom") !== inStack
     SplitView.fillWidth: horizontal && fill
     SplitView.fillHeight: !horizontal && fill
     SplitView.preferredWidth: horizontal ? (size > 0 ? size : 300) : -1
     SplitView.preferredHeight: !horizontal ? (size > 0 ? size : 240) : -1
-    SplitView.minimumWidth: horizontal ? 180 : 0
+    SplitView.minimumWidth: horizontal ? (inStack ? 120 : 180) : 0
     SplitView.minimumHeight: horizontal ? 0 : 110
 
     readonly property var shown: (group.docks || []).filter(id => !manager.isHidden(id))
@@ -209,6 +213,13 @@ Item {
                 iconName: "layout"
                 label: qsTr("Detach %1").arg(slot.manager.dockNames[slot.current] || "")
                 onClicked: { tabMenu.close(); slot.manager.detach(slot.current) }
+            }
+            SelectableRow {
+                width: 210
+                visible: slot.inStack
+                iconName: "layout"
+                label: qsTr("Out of the stack")
+                onClicked: { tabMenu.close(); slot.manager.unstack(slot.current) }
             }
         }
     }

@@ -1,7 +1,16 @@
 #include "engine/engine.h"
+#include "engine/plugins/plugin-manager.h"
+#include "engine/sources/browser-source.h"
+#include "remote/remote-server.h"
+#include "ui/app-settings.h"
 #include "ui/engine-controller.h"
+#include "ui/workspace.h"
 
-#include <QGuiApplication>
+#include "flux-brand-card.h"
+#include "flux-theme-tokens.h"
+
+#include <QAbstractNativeEventFilter>
+#include <QApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -12,6 +21,8 @@
 #include <QSGRendererInterface>
 
 #include <memory>
+
+#include <windows.h>
 
 namespace {
 
@@ -29,6 +40,66 @@ QSGRendererInterface::GraphicsApi requested_graphics_api()
     return QSGRendererInterface::Direct3D12;
 }
 
+/* The Flux Suite splash card (the one Flux Motion and Flux Encoder show),
+ * in the Broadcaster's orange. */
+flux::brand::CardSpec card_spec()
+{
+    flux::brand::CardSpec spec;
+    spec.product = QStringLiteral("Flux Broadcaster");
+    spec.tagline = QStringLiteral("Live production and streaming");
+    spec.version = QStringLiteral("v.") + QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION);
+    const QString development = QStringLiteral(FLUX_BROADCASTER_DEVELOPMENT_VERSION);
+    if (!development.isEmpty())
+        spec.build = QStringLiteral("Development Version ") + development;
+    spec.copyright = QStringLiteral("© 2026 OMNIATV. All rights reserved.");
+    spec.iconPath = QStringLiteral(":/flux-broadcaster-icon.svg");
+    spec.accent = QColor(QLatin1String(flux::theme::kBroadcasterAccent.accent_bright));
+    return spec;
+}
+
+/* Keeps the interface drawing while a window is moved or resized.
+ *
+ * Dragging a window's title bar or border runs the system's own move/size
+ * loop on the interface thread. Qt's posted events (which drive the Qt Quick
+ * render loop, so the monitors and every animation) then wait for a WM_TIMER,
+ * and Windows delivers WM_TIMER only when no other message is queued: as long
+ * as the mouse moves, everything stops. While such a loop runs, this sends
+ * the posted events on each message the loop dispatches to the window
+ * (WM_MOVING, WM_SIZING, WM_WINDOWPOSCHANGED...), at most every 4 ms. The
+ * engine itself has its own thread and never stopped. */
+class MoveLoopPump : public QAbstractNativeEventFilter {
+public:
+    bool nativeEventFilter(const QByteArray &, void *message, qintptr *) override
+    {
+        const MSG *msg = static_cast<const MSG *>(message);
+        switch (msg->message) {
+        case WM_ENTERSIZEMOVE:
+            m_inLoop = true;
+            break;
+        case WM_EXITSIZEMOVE:
+            m_inLoop = false;
+            break;
+        default:
+            if (m_inLoop && !m_pumping) {
+                const ULONGLONG now = GetTickCount64();
+                if (now - m_last >= 4) {
+                    m_last = now;
+                    m_pumping = true;
+                    QCoreApplication::sendPostedEvents();
+                    m_pumping = false;
+                }
+            }
+            break;
+        }
+        return false;
+    }
+
+private:
+    bool m_inLoop = false;
+    bool m_pumping = false;
+    ULONGLONG m_last = 0;
+};
+
 } // namespace
 
 int main(int argc, char *argv[])
@@ -36,12 +107,28 @@ int main(int argc, char *argv[])
     const QSGRendererInterface::GraphicsApi api = requested_graphics_api();
     QQuickWindow::setGraphicsApi(api);
 
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
+    MoveLoopPump moveLoopPump;
+    app.installNativeEventFilter(&moveLoopPump);
     QGuiApplication::setApplicationName(QStringLiteral("Flux Broadcaster"));
     QGuiApplication::setOrganizationName(QStringLiteral("Flux Suite"));
     QGuiApplication::setApplicationVersion(QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/flux-broadcaster-icon.svg")));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
+
+    /* The splash, from start-up until the window has drawn its first frame.
+     * Not for unattended runs that start minimised. */
+    std::unique_ptr<flux::brand::SplashScreen> splash;
+    if (qEnvironmentVariableIntValue("FLUX_BROADCASTER_START_MINIMIZED") != 1) {
+        splash = std::make_unique<flux::brand::SplashScreen>(card_spec());
+        splash->setPumpEvents(true);
+        splash->show();
+        splash->setProgress(5, QStringLiteral("Starting the GPU engine…"));
+    }
+    const auto progress = [&splash](int percent, const QString &status) {
+        if (splash)
+            splash->setProgress(percent, status);
+    };
 
     /* The engine owns the GPU device; it outlives the interface, which is
      * destroyed first (declared after it). */
@@ -49,6 +136,7 @@ int main(int argc, char *argv[])
     try {
         engine = std::make_unique<flux::broadcaster::engine::Engine>();
     } catch (const std::exception &e) {
+        splash.reset();
         const QString message = QStringLiteral("Flux Broadcaster needs a Direct3D 12 GPU.\n\n%1")
                                     .arg(QString::fromLocal8Bit(e.what()));
         MessageBoxW(nullptr, reinterpret_cast<const wchar_t *>(message.utf16()), L"Flux Broadcaster",
@@ -56,7 +144,18 @@ int main(int argc, char *argv[])
         return 1;
     }
     EngineController::setEngine(engine.get());
+    flux::broadcaster::engine::set_browser_data_folder(
+        (Workspace::instance()->dataRoot() + QStringLiteral("/browser")).toStdString());
     engine->start();
+
+    /* Plugins, before the scene collection loads: the program's own folder,
+     * then the data folder's. */
+    progress(30, QStringLiteral("Loading plugins…"));
+    {
+        auto &plugins = flux::broadcaster::engine::PluginManager::instance();
+        plugins.loadFolder((QCoreApplication::applicationDirPath() + QStringLiteral("/plugins")).toStdString());
+        plugins.loadFolder((Workspace::instance()->dataRoot() + QStringLiteral("/plugins")).toStdString());
+    }
 
     int result = 0;
     {
@@ -68,15 +167,26 @@ int main(int argc, char *argv[])
         QObject::connect(&qml, &QQmlApplicationEngine::objectCreationFailed, &app,
                          [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
         qml.addImageProvider(QStringLiteral("scenes"), new SceneThumbnailProvider);
+        progress(45, QStringLiteral("Loading the scene collection and the interface…"));
         qml.loadFromModule("Flux.Broadcaster", "Main");
         if (qml.rootObjects().isEmpty()) {
+            splash.reset();
             engine->stop();
             return 1;
         }
 
         /* The graphics device and timestamps must be set before the window
          * is first shown. */
+        progress(90, QStringLiteral("Opening the window…"));
         if (auto *window = qobject_cast<QQuickWindow *>(qml.rootObjects().constFirst())) {
+            /* The splash goes once the window has drawn a frame. */
+            if (splash) {
+                QObject::connect(window, &QQuickWindow::frameSwapped, splash.get(),
+                                 [&splash] {
+                                     splash->setProgress(100, QStringLiteral("Ready"));
+                                     splash->close();
+                                 }, Qt::SingleShotConnection);
+            }
             if (api == QSGRendererInterface::Direct3D12) {
                 window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceAndContext(
                     engine->context().device(), engine->context().queue()));
@@ -87,11 +197,18 @@ int main(int argc, char *argv[])
             /* FLUX_BROADCASTER_START_MINIMIZED=1: long unattended test runs. */
             if (qEnvironmentVariableIntValue("FLUX_BROADCASTER_START_MINIMIZED") == 1)
                 window->showMinimized();
-            else
+            else if (AppSettings::instance()->value(QStringLiteral("startMaximized")).toBool())
                 window->showMaximized();
+            else
+                window->show();
         }
 
+        /* The remote API, now that the controllers exist. */
+        RemoteServer::instance()->start();
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, [] { RemoteServer::instance()->shutdown(); });
+
         result = app.exec();
+        splash.reset();
     }
     engine->stop();
     return result;

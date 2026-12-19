@@ -1,6 +1,7 @@
 #!/bin/bash
 # FFmpeg for Flux Broadcaster: Windows x64 shared DLLs cross-built in WSL/Linux
-# with MinGW-w64, with OpenSSL (needed for WHIP: DTLS), libopus and libsrt.
+# with MinGW-w64, with OpenSSL (needed for WHIP: DTLS), libopus and libsrt,
+# and hardware decoding (D3D11VA, D3D12VA, DXVA2) for media sources.
 # The libraries are static inside the FFmpeg DLLs. Output: ~/ffbuild/out/ffmpeg
 # (bin, include, lib with MSVC import libraries). Point FLUX_BROADCASTER_FFMPEG
 # at a copy of it. Needs: mingw-w64 nasm autoconf automake libtool cmake pkg-config.
@@ -56,6 +57,7 @@ echo "== ffmpeg"; mkdir -p "$SRC/ffmpeg-build"; cd "$SRC/ffmpeg-build"
   --enable-shared --disable-static --enable-version3 --disable-debug --disable-doc \
   --disable-autodetect --enable-w32threads \
   --enable-openssl --enable-libopus --enable-libsrt --enable-zlib \
+  --enable-d3d11va --enable-d3d12va --enable-dxva2 \
   --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib -static" \
   --extra-libs="-lstdc++ -lws2_32 -lcrypt32 -lbcrypt -luser32 -ladvapi32 -lpthread" > "$OUT/configure.log"
 grep -E "^(External libraries|Enabled protocols)" -A12 "$OUT/configure.log" | head -40 || true

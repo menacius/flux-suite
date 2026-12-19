@@ -10,7 +10,9 @@
 #include <functiondiscoverykeys_devpkey.h>
 #include <ksmedia.h>
 #include <mmdeviceapi.h>
+#include <audioclientactivationparams.h>
 #include <wrl/client.h>
+#include <wrl/implements.h>
 
 #include <algorithm>
 #include <cmath>
@@ -123,6 +125,22 @@ std::vector<AudioDevice> list_audio_devices(bool outputs)
     return devices;
 }
 
+std::string default_audio_device(bool outputs)
+{
+    ComScope com;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    ComPtr<IMMDevice> device;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator))) ||
+        FAILED(enumerator->GetDefaultAudioEndpoint(outputs ? eRender : eCapture, eConsole, &device)))
+        return {};
+    LPWSTR id = nullptr;
+    if (FAILED(device->GetId(&id)))
+        return {};
+    std::string result = narrow(id);
+    CoTaskMemFree(id);
+    return result;
+}
+
 /* ---- AudioInput: samples on the media time line ---- */
 
 void AudioInput::reset()
@@ -131,6 +149,58 @@ void AudioInput::reset()
     m_buffer.clear();
     m_haveTime = false;
     m_error = 0;
+}
+
+bool AudioInput::empty() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_buffer.empty();
+}
+
+void AudioInput::shiftTime(double seconds)
+{
+    std::lock_guard lock(m_mutex);
+    m_frontTime += seconds;
+}
+
+void LevelEnvelope::set(double time, float level)
+{
+    std::lock_guard lock(m_mutex);
+    const std::size_t size = m_points.size();
+    if (m_count > 0) {
+        Point &last = m_points[(m_count - 1) % size];
+        if (time <= last.time) {
+            last.level = level;
+            return;
+        }
+        /* A level that holds is two points, its start and its end so far. */
+        if (m_count > 1 && last.level == level && m_points[(m_count - 2) % size].level == level) {
+            last.time = time;
+            return;
+        }
+    }
+    m_points[m_count++ % size] = {time, level};
+}
+
+float LevelEnvelope::at(double time) const
+{
+    std::lock_guard lock(m_mutex);
+    const std::size_t size = m_points.size();
+    if (m_count == 0)
+        return 0.0f;
+    const std::size_t kept = std::min(m_count, size);
+    const Point *later = nullptr;
+    for (std::size_t i = 0; i < kept; ++i) {
+        const Point &point = m_points[(m_count - 1 - i) % size];
+        if (point.time <= time) {
+            if (!later)
+                return point.level;
+            const double t = (time - point.time) / (later->time - point.time);
+            return point.level + (later->level - point.level) * float(t);
+        }
+        later = &point;
+    }
+    return later->level;
 }
 
 void AudioInput::push(const float *samples, std::uint32_t frames, double time)
@@ -301,6 +371,12 @@ bool WasapiInput::captureOnce()
         return false;
     }
 
+    WAVEFORMATEX *deviceFormat = nullptr;
+    if (SUCCEEDED(client->GetMixFormat(&deviceFormat)) && deviceFormat) {
+        setMonoSound(deviceFormat->nChannels == 1);
+        CoTaskMemFree(deviceFormat);
+    }
+
     /* Ask for 48 kHz stereo float; WASAPI converts from the device format. */
     WAVEFORMATEXTENSIBLE format{};
     format.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
@@ -394,6 +470,229 @@ bool WasapiInput::captureOnce()
         silenceClient->Stop();
     CloseHandle(ready);
     return ok;
+}
+
+/* ---- Process loopback ---- */
+
+namespace {
+
+/* ActivateAudioInterfaceAsync calls back on a worker thread; the capture
+ * thread waits for it. */
+class ActivationHandler final
+    : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+                                          Microsoft::WRL::FtmBase, IActivateAudioInterfaceCompletionHandler> {
+public:
+    ActivationHandler() { m_done = CreateEventW(nullptr, TRUE, FALSE, nullptr); }
+    ~ActivationHandler() override { CloseHandle(m_done); }
+    STDMETHODIMP ActivateCompleted(IActivateAudioInterfaceAsyncOperation *operation) override
+    {
+        HRESULT result = E_FAIL;
+        ComPtr<IUnknown> unknown;
+        if (SUCCEEDED(operation->GetActivateResult(&result, &unknown)) && SUCCEEDED(result))
+            unknown.As(&m_client);
+        m_result = result;
+        SetEvent(m_done);
+        return S_OK;
+    }
+    HANDLE done() const { return m_done; }
+    HRESULT result() const { return m_result; }
+    ComPtr<IAudioClient> client() const { return m_client; }
+
+private:
+    HANDLE m_done = nullptr;
+    HRESULT m_result = E_FAIL;
+    ComPtr<IAudioClient> m_client;
+};
+
+WAVEFORMATEXTENSIBLE float_stereo_format()
+{
+    WAVEFORMATEXTENSIBLE format{};
+    format.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+    format.Format.nChannels = WORD(kAudioChannels);
+    format.Format.nSamplesPerSec = kAudioRate;
+    format.Format.wBitsPerSample = 32;
+    format.Format.nBlockAlign = WORD(kAudioChannels * 4);
+    format.Format.nAvgBytesPerSec = kAudioRate * format.Format.nBlockAlign;
+    format.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+    format.Samples.wValidBitsPerSample = 32;
+    format.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+    format.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+    return format;
+}
+
+} // namespace
+
+ProcessLoopbackInput::ProcessLoopbackInput(std::uint32_t processId) : m_processId(processId)
+{
+    m_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    m_thread = std::thread([this] { run(); });
+}
+
+ProcessLoopbackInput::~ProcessLoopbackInput()
+{
+    m_stopping = true;
+    SetEvent(m_stopEvent);
+    if (m_thread.joinable())
+        m_thread.join();
+    CloseHandle(m_stopEvent);
+}
+
+std::string ProcessLoopbackInput::status() const
+{
+    std::lock_guard lock(m_statusMutex);
+    return m_status;
+}
+
+void ProcessLoopbackInput::run()
+{
+    SetThreadDescription(GetCurrentThread(), L"Flux Broadcaster application audio");
+    ComScope com;
+    while (!m_stopping) {
+        if (!captureOnce() && !m_stopping) {
+            reset();
+            WaitForSingleObject(m_stopEvent, 2000);
+        }
+    }
+}
+
+bool ProcessLoopbackInput::captureOnce()
+{
+    const auto setStatus = [this](std::string text) {
+        std::lock_guard lock(m_statusMutex);
+        m_status = std::move(text);
+    };
+    if (m_processId == 0) {
+        setStatus("No application");
+        return false;
+    }
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, m_processId);
+    if (!process) {
+        setStatus("Application closed");
+        return false;
+    }
+
+    AUDIOCLIENT_ACTIVATION_PARAMS params{};
+    params.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    params.ProcessLoopbackParams.TargetProcessId = m_processId;
+    params.ProcessLoopbackParams.ProcessLoopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+    PROPVARIANT activation{};
+    activation.vt = VT_BLOB;
+    activation.blob.cbSize = sizeof(params);
+    activation.blob.pBlobData = reinterpret_cast<BYTE *>(&params);
+
+    auto handler = Microsoft::WRL::Make<ActivationHandler>();
+    ComPtr<IActivateAudioInterfaceAsyncOperation> operation;
+    HRESULT hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient),
+                                             &activation, handler.Get(), &operation);
+    if (FAILED(hr)) {
+        CloseHandle(process);
+        setStatus("Application audio unavailable");
+        return false;
+    }
+    HANDLE waits[] = {m_stopEvent, handler->done()};
+    if (WaitForMultipleObjects(2, waits, FALSE, 5000) != WAIT_OBJECT_0 + 1 || !handler->client()) {
+        CloseHandle(process);
+        setStatus("Application audio unavailable");
+        return false;
+    }
+    ComPtr<IAudioClient> client = handler->client();
+    WAVEFORMATEXTENSIBLE format = float_stereo_format();
+    hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                            AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
+                                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+                            2'000'000, 0, reinterpret_cast<WAVEFORMATEX *>(&format), nullptr);
+    if (FAILED(hr)) {
+        CloseHandle(process);
+        setStatus("Application audio refused the format");
+        return false;
+    }
+    HANDLE ready = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    client->SetEventHandle(ready);
+    ComPtr<IAudioCaptureClient> capture;
+    if (FAILED(client->GetService(IID_PPV_ARGS(&capture))) || FAILED(client->Start())) {
+        CloseHandle(ready);
+        CloseHandle(process);
+        setStatus("Application audio unavailable");
+        return false;
+    }
+    setStatus("Capturing");
+
+    bool ok = true;
+    HANDLE handles[] = {m_stopEvent, ready, process};
+    while (!m_stopping && ok) {
+        const DWORD woke = WaitForMultipleObjects(3, handles, FALSE, 20);
+        if (woke == WAIT_OBJECT_0 + 2) {
+            ok = false;
+            setStatus("Application closed");
+            break;
+        }
+        UINT32 packet = 0;
+        while (!m_stopping && SUCCEEDED(hr = capture->GetNextPacketSize(&packet)) && packet > 0) {
+            BYTE *data = nullptr;
+            UINT32 frames = 0;
+            DWORD bufferFlags = 0;
+            UINT64 position = 0, qpcPosition = 0;
+            hr = capture->GetBuffer(&data, &frames, &bufferFlags, &position, &qpcPosition);
+            if (FAILED(hr))
+                break;
+            const double time = (bufferFlags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) || qpcPosition == 0
+                                    ? now_seconds() - double(frames) / kAudioRate
+                                    : seconds_from_wasapi(qpcPosition);
+            if (bufferFlags & AUDCLNT_BUFFERFLAGS_SILENT)
+                pushSilence(frames, time);
+            else
+                push(reinterpret_cast<const float *>(data), frames, time);
+            capture->ReleaseBuffer(frames);
+        }
+        if (FAILED(hr)) {
+            ok = false;
+            setStatus("Application audio lost; retrying");
+        }
+    }
+    client->Stop();
+    CloseHandle(ready);
+    CloseHandle(process);
+    return ok;
+}
+
+/* ---- Devices of a camera ---- */
+
+std::string audio_capture_for_container(const std::string &containerId)
+{
+    if (containerId.empty())
+        return {};
+    GUID wanted{};
+    if (FAILED(CLSIDFromString(widen(containerId).c_str(), &wanted)))
+        return {};
+    ComScope com;
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator))))
+        return {};
+    ComPtr<IMMDeviceCollection> collection;
+    if (FAILED(enumerator->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &collection)))
+        return {};
+    UINT count = 0;
+    collection->GetCount(&count);
+    for (UINT i = 0; i < count; ++i) {
+        ComPtr<IMMDevice> device;
+        ComPtr<IPropertyStore> properties;
+        if (FAILED(collection->Item(i, &device)) || FAILED(device->OpenPropertyStore(STGM_READ, &properties)))
+            continue;
+        PROPVARIANT value;
+        PropVariantInit(&value);
+        const bool match = SUCCEEDED(properties->GetValue(PKEY_Device_ContainerId, &value)) &&
+                           value.vt == VT_CLSID && value.puuid && IsEqualGUID(*value.puuid, wanted);
+        PropVariantClear(&value);
+        if (!match)
+            continue;
+        LPWSTR id = nullptr;
+        if (FAILED(device->GetId(&id)))
+            continue;
+        std::string result = narrow(id);
+        CoTaskMemFree(id);
+        return result;
+    }
+    return {};
 }
 
 /* ---- Test tone ---- */

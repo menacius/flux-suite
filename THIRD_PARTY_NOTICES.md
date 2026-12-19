@@ -8,7 +8,7 @@ Dependencies obtained through Qt, OBS Studio, FFmpeg, vcpkg, CMake, or system
 package managers are not relicensed by this repository. Binary distributions
 must include the notices required by the exact dependency versions they ship.
 
-The user interface icons of Flux Motion are from Tabler Icons
+The user interface icons of Flux Motion and Flux Broadcaster are from Tabler Icons
 (https://tabler.io/icons), copyright (c) 2020-2026 Paweł Kuna, MIT License.
 The license text is in `LICENSES/Tabler-Icons-MIT.txt` and ships with the icons
 as `apps/flux-motion/data/icons/TABLER-LICENSE.txt`.
@@ -28,3 +28,20 @@ GPL-3.0-or-later. Subdivision Surface is evaluated with OpenSubdiv 3.6.0
 (https://github.com/PixarAnimationStudios/OpenSubdiv), copyright Pixar,
 Tomorrow Open Source Technology License 1.0; its license and notice are in
 `LICENSES/OpenSubdiv-License.txt` and `LICENSES/OpenSubdiv-NOTICE.txt`.
+
+Flux Broadcaster receives WebRTC with libdatachannel 0.24.2
+(https://github.com/paullouisageneau/libdatachannel), copyright (c) Paul-Louis
+Ageneau, Mozilla Public License 2.0, shipped unmodified as `datachannel.dll`;
+its source code is at that address. The DLL contains libjuice (MPL 2.0) and
+plog (MPL 2.0, copyright (c) 2016 Sergey Podobry), libsrtp (BSD 3-Clause,
+copyright (c) Cisco Systems, Inc.), usrsctp (BSD 3-Clause, copyright (c)
+Randall Stewart and Michael Tuexen), nlohmann/json (MIT, copyright (c) Niels
+Lohmann) and Mbed TLS (copyright the Mbed TLS Contributors). The license texts are
+`LICENSES/MPL-2.0.txt`, `LICENSES/libsrtp-BSD-3-Clause.txt`,
+`LICENSES/usrsctp-BSD-3-Clause.txt`, `LICENSES/nlohmann-json-MIT.txt` and
+`LICENSES/mbedTLS-License.txt`.
+
+Its browser sources use the loader of the Microsoft WebView2 SDK, copyright
+(C) Microsoft Corporation, under the license in
+`LICENSES/WebView2-SDK-License.txt`. The WebView2 runtime itself is part of
+Windows and is not distributed here.

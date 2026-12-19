@@ -19,6 +19,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -36,18 +37,22 @@ std::vector<CameraDevice> list_cameras();
 class CameraSource final : public Source {
 public:
     /* id: symbolic link from list_cameras(); an empty id opens the first
-     * camera. Opening happens on the reader thread; status() reports it. */
-    explicit CameraSource(D3D12Context &context, const std::string &id);
+     * camera. Opening happens on the reader thread; status() reports it.
+     * audio: "auto" (the recording device in the same physical device, as a
+     * capture card's HDMI audio), "none", or a recording endpoint id. The
+     * sound is held back as long as the pictures, so the two stay in step. */
+    CameraSource(D3D12Context &context, const std::string &id, const std::string &audio = "auto");
     ~CameraSource() override;
 
     SourceKind kind() const override { return SourceKind::Camera; }
     bool addToGraph(SourceFrameContext &frame, SourcePicture &picture) override;
     std::string status() const override;
-    void setSyncOffset(double seconds) override { m_syncOffset.store(seconds); }
+    void setSyncOffset(double seconds) override { m_syncOffset->store(seconds); }
+    std::shared_ptr<media::AudioInput> audio() const override { return m_audio; }
 
 private:
     struct Pending {
-        ComPtr<IMFMediaBuffer> buffer;
+        std::vector<std::uint8_t> data; /* NV12, packed: Y rows then CbCr rows, width bytes each */
         std::uint64_t serial = 0;
         double capture = 0; /* device time, or arrival when the driver gives none */
         double arrival = 0;
@@ -62,6 +67,7 @@ private:
     };
 
     void run();
+    void capture();
     void setStatus(std::string status);
     bool upload(SourceFrameContext &frame, Slot &slot, const Pending &pending, std::uint32_t width,
                 std::uint32_t height);
@@ -77,15 +83,20 @@ private:
 
     mutable std::mutex m_mutex;
     std::string m_status = "Opening";
-    /* Arrived frames not yet uploaded: the samples' NV12 buffers (Y rows then
-     * interleaved CbCr), oldest first. */
+    /* Arrived frames not yet uploaded, oldest first. Each is copied out of
+     * the driver's sample at once: holding the samples starves the driver of
+     * buffers and some (Cam Link 4K) then stop streaming. */
     std::deque<Pending> m_pending;
+    /* Frame memory the engine is done with, for the next frames. */
+    std::vector<std::vector<std::uint8_t>> m_spare;
     std::uint32_t m_frameWidth = 0, m_frameHeight = 0;
     std::uint64_t m_frameSerial = 0;
     double m_latency = 0; /* decaying maximum of arrival - capture, seconds */
     std::FILE *m_log = nullptr;
     double m_fps = 0;
-    std::atomic<double> m_syncOffset{0};
+    /* Shared with the delayed audio, which may outlive the source in the mixer. */
+    std::shared_ptr<std::atomic<double>> m_syncOffset = std::make_shared<std::atomic<double>>(0.0);
+    std::shared_ptr<media::AudioInput> m_audio;
 
     /* Engine thread only. Textures rest in PIXEL_SHADER_RESOURCE. */
     std::vector<Slot> m_ring;

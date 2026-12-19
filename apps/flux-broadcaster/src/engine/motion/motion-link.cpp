@@ -28,6 +28,38 @@ std::string clean(std::string text)
     return text;
 }
 
+/* Cue cells (protocol 2) keep tabs, line breaks and backslashes escaped. */
+std::string escape(const std::string &text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (char c : text) {
+        switch (c) {
+        case '\\': out += "\\\\"; break;
+        case '\t': out += "\\t"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        default: out += c;
+        }
+    }
+    return out;
+}
+
+std::string unescape(const std::string &text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '\\' || i + 1 == text.size()) {
+            out += text[i];
+            continue;
+        }
+        const char next = text[++i];
+        out += next == 't' ? '\t' : next == 'n' ? '\n' : next == 'r' ? '\r' : next;
+    }
+    return out;
+}
+
 std::wstring environment(const wchar_t *name)
 {
     wchar_t *value = nullptr;
@@ -246,13 +278,18 @@ void MotionLink::readLoop()
 
     /* The server is gone: every title shown through it stops. */
     std::map<std::string, Listener> listeners;
+    std::map<std::uint64_t, Done> requests;
     {
         std::lock_guard lock(m_mutex);
         m_exited = true;
         m_ready = false;
         listeners.swap(m_listeners);
+        requests.swap(m_requests);
     }
     m_changed.notify_all();
+    for (auto &[serial, done] : requests)
+        if (done)
+            done(false, "Flux Motion title server stopped");
     for (auto &[key, listener] : listeners)
         if (listener.failed)
             listener.failed("Flux Motion title server stopped");
@@ -277,6 +314,7 @@ void MotionLink::handleLine(const std::string &line)
         {
             std::lock_guard lock(m_mutex);
             m_ready = true;
+            m_protocol = fields.size() >= 2 ? std::atoi(fields[1].c_str()) : 1;
         }
         m_changed.notify_all();
     } else if (type == "title" && fields.size() >= 6) {
@@ -288,8 +326,32 @@ void MotionLink::handleLine(const std::string &line)
         std::lock_guard lock(m_mutex);
         if (!m_incoming.empty() && m_incoming.back().id == fields[1]) {
             m_incoming.back().rows.push_back(fields[3]);
-            m_incoming.back().cells.emplace_back(fields.begin() + 4, fields.end());
+            std::vector<std::string> cells(fields.begin() + 4, fields.end());
+            if (m_protocol >= 2)
+                for (std::string &cell : cells)
+                    cell = unescape(cell);
+            m_incoming.back().cells.push_back(std::move(cells));
         }
+    } else if (type == "kinds" && fields.size() >= 2) {
+        std::lock_guard lock(m_mutex);
+        if (!m_incoming.empty() && m_incoming.back().id == fields[1]) {
+            std::string kinds;
+            for (std::size_t i = 2; i < fields.size(); ++i)
+                kinds += fields[i].empty() ? 't' : fields[i][0];
+            m_incoming.back().kinds = kinds;
+        }
+    } else if (type == "done" && fields.size() >= 3) {
+        Done done;
+        {
+            std::lock_guard lock(m_mutex);
+            const auto found = m_requests.find(std::strtoull(fields[1].c_str(), nullptr, 10));
+            if (found == m_requests.end())
+                return;
+            done = std::move(found->second);
+            m_requests.erase(found);
+        }
+        if (done)
+            done(fields[2] == "1", fields.size() >= 4 ? fields[3] : std::string());
     } else if (type == "columns" && fields.size() >= 2) {
         std::lock_guard lock(m_mutex);
         if (!m_incoming.empty() && m_incoming.back().id == fields[1])
@@ -298,6 +360,10 @@ void MotionLink::handleLine(const std::string &line)
         std::lock_guard lock(m_mutex);
         if (!m_incoming.empty() && m_incoming.back().id == fields[1])
             m_incoming.back().thumbnail = fields[2];
+    } else if (type == "meta" && fields.size() >= 3) {
+        std::lock_guard lock(m_mutex);
+        if (!m_incoming.empty() && m_incoming.back().id == fields[1])
+            m_incoming.back().meta = fields[2];
     } else if (type == "titles-end") {
         {
             std::lock_guard lock(m_mutex);
@@ -454,6 +520,33 @@ void MotionLink::cue(const std::string &key, int row)
 void MotionLink::uncue(const std::string &key)
 {
     send("uncue\t" + clean(key));
+}
+
+void MotionLink::request(const std::vector<std::string> &fields, Done done)
+{
+    std::string error;
+    if (!ensureRunning(&error)) {
+        if (done)
+            done(false, error);
+        return;
+    }
+    std::string line;
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_protocol < 2) {
+            if (done)
+                done(false, "This Flux Motion is too old to edit titles from Flux Broadcaster: update Flux Motion");
+            return;
+        }
+        const std::uint64_t serial = m_nextRequest++;
+        m_requests[serial] = std::move(done);
+        line = "req\t" + std::to_string(serial);
+    }
+    /* A cell's value (the last field of "cell") is escaped; the rest are
+     * names, ids and numbers. */
+    for (std::size_t i = 0; i < fields.size(); ++i)
+        line += "\t" + (fields[0] == "cell" && i == 4 ? escape(fields[i]) : clean(fields[i]));
+    send(line);
 }
 
 } // namespace flux::broadcaster::engine

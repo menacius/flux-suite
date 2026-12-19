@@ -33,8 +33,24 @@ ApplicationWindow {
      * lists the same key), so the palette is where they are found. */
     readonly property var hotkeys: dockManager.hotkeys
     readonly property bool shortcutsOn: !hotkeysDialog.visible
+    Shortcut { sequence: window.hotkeys.settings || ""; enabled: window.shortcutsOn; onActivated: settingsDialog.open() }
+    Shortcut { sequence: window.hotkeys.fullScreen || ""; enabled: window.shortcutsOn; onActivated: window.toggleFullScreen() }
+
+    /* Full screen: the window covers the whole screen, without the taskbar.
+     * Leaving it goes back to how the window was (maximised or not). */
+    readonly property bool fullScreen: window.visibility === Window.FullScreen
+    property int visibilityBeforeFullScreen: Window.Windowed
+    function toggleFullScreen() {
+        if (fullScreen) {
+            window.visibility = visibilityBeforeFullScreen
+        } else {
+            visibilityBeforeFullScreen = window.visibility === Window.Maximized ? Window.Maximized : Window.Windowed
+            window.visibility = Window.FullScreen
+        }
+    }
     Shortcut { sequence: window.hotkeys.palette; enabled: window.shortcutsOn; onActivated: commandPalette.open() }
-    Shortcut { sequence: window.hotkeys.fade; enabled: window.shortcutsOn && EngineController.studioMode; onActivated: EngineController.fade() }
+    readonly property string transitionLabel: (EngineController.transitionKinds.find(k => k.id === EngineController.transitionKind) || {}).label || ""
+    Shortcut { sequence: window.hotkeys.fade; enabled: window.shortcutsOn && EngineController.studioMode; onActivated: EngineController.transition() }
     Shortcut { sequence: window.hotkeys.cut; enabled: window.shortcutsOn && EngineController.studioMode; onActivated: EngineController.cut() }
     Shortcut { sequence: window.hotkeys.studio; enabled: window.shortcutsOn; onActivated: EngineController.studioMode = !EngineController.studioMode }
     Shortcut { sequence: window.hotkeys.live; enabled: window.shortcutsOn; onActivated: OutputController.toggleLive() }
@@ -79,8 +95,13 @@ ApplicationWindow {
             || OutputController.recording)
         add(general, "studio-mode", studio ? qsTr("Leave studio mode") : qsTr("Enter studio mode"),
             () => EngineController.studioMode = !studio, hotkeys.studio)
-        add(general, "transition", qsTr("Fade to program"), () => EngineController.fade(), studio ? hotkeys.fade : "", studio)
+        add(general, "transition", qsTr("Transition to program (%1)").arg(transitionLabel), () => EngineController.transition(), studio ? hotkeys.fade : "", studio)
         add(general, "transition", qsTr("Cut to program"), () => EngineController.cut(), studio ? hotkeys.cut : "", studio)
+        add(general, "transition", EngineController.swapScenes ? qsTr("Keep the preview after a transition") : qsTr("Swap preview and program after a transition"),
+            () => EngineController.swapScenes = !EngineController.swapScenes, "", studio)
+        for (const kind of EngineController.transitionKinds)
+            add(general, "transition", qsTr("Use transition: %1").arg(kind.label), () => EngineController.transitionKind = kind.id, "",
+                studio && kind.id !== EngineController.transitionKind)
 
         const scenes = EngineController.scenes
         const sceneGroup = qsTr("Scene")
@@ -93,7 +114,7 @@ ApplicationWindow {
         add(qsTr("Source"), "add", qsTr("Add source"), () => addSource.open(), hotkeys.addSource)
         add(qsTr("Source"), "fit", qsTr("Fit the selected source to the canvas"), () => EngineController.fitLayer(), "",
             EngineController.selectedLayer >= 0)
-        add(qsTr("Audio"), "add", qsTr("Add audio input"), () => addAudio.open())
+        add(qsTr("Audio"), "add", qsTr("Add audio input"), () => addSource.open())
 
         const canvases = EngineController.canvases
         for (let i = 0; i < canvases.length; ++i) {
@@ -151,6 +172,9 @@ ApplicationWindow {
             add(layoutGroup, "layout", qsTr("Use the layout %1").arg(name), () => dockManager.applyProfile(name))
         add(layoutGroup, "refresh", qsTr("Reset to the default layout"), () => dockManager.resetLayout())
         add(layoutGroup, "keyboard", qsTr("Hotkeys…"), () => hotkeysDialog.open())
+        add(layoutGroup, "settings", qsTr("Settings…"), () => settingsDialog.open(), hotkeys.settings)
+        add(layoutGroup, fullScreen ? "minimize" : "maximize", fullScreen ? qsTr("Leave full screen") : qsTr("Full screen"),
+            () => window.toggleFullScreen(), hotkeys.fullScreen)
         return list
     }
     CommandPalette { id: commandPalette; provider: window.paletteCommands }
@@ -159,16 +183,18 @@ ApplicationWindow {
     Connections {
         target: EngineController
         function onLastErrorChanged() { window.toastMessage = EngineController.lastError; toast.show() }
-        /* A title's sound needs the mixer's "Flux Motion titles" channel. */
-        function onTitleSourceAdded() { OutputController.ensureTitlesChannel() }
     }
     Connections {
         target: OutputController
         function onLastErrorChanged() { window.toastMessage = OutputController.lastError; toast.show() }
     }
+    Connections {
+        target: Workspace
+        function onError(message) { window.toastMessage = message; toast.show() }
+    }
+    WorkspaceMenu { id: workspaceMenu }
 
     OutputSettingsPopup { id: outputSettings }
-    AddAudioPopup { id: addAudio; x: 300; y: 560 }
 
     function apiName(api) {
         switch (api) {
@@ -210,7 +236,50 @@ ApplicationWindow {
             }
             Column {
                 Text { text: "Flux Broadcaster"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.Bold }
-                Text { text: qsTr("Scene collection saved automatically"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+                /* The scene collection and the profile in use: each opens its menu. */
+                Row {
+                    spacing: 2
+                    Repeater {
+                        model: [
+                            { kind: "collection", icon: "folders", tip: qsTr("Scene collection (saved automatically)") },
+                            { kind: "profile", icon: "user-circle", tip: qsTr("Profile: outputs and audio") }
+                        ]
+                        delegate: Rectangle {
+                            id: workspaceChip
+                            required property var modelData
+                            width: chipRow.implicitWidth + 10
+                            height: 18
+                            radius: 4
+                            color: chipHover.hovered ? Theme.hover : "transparent"
+                            HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler {
+                                onTapped: {
+                                    workspaceMenu.kind = workspaceChip.modelData.kind
+                                    const p = workspaceChip.mapToItem(workspaceMenu.parent, 0, workspaceChip.height + 4)
+                                    workspaceMenu.x = p.x
+                                    workspaceMenu.y = p.y
+                                    workspaceMenu.open()
+                                }
+                            }
+                            ToolTip.visible: chipHover.hovered
+                            ToolTip.text: modelData.tip
+                            ToolTip.delay: 500
+                            Row {
+                                id: chipRow
+                                anchors.centerIn: parent
+                                spacing: 4
+                                FluxIcon { name: workspaceChip.modelData.icon; size: 12; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
+                                Text {
+                                    text: (workspaceChip.modelData.kind === "collection" ? Workspace.collection : Workspace.profile) + "  ▾"
+                                    color: Theme.muted
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.smallFontSize
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+                        }
+                    }
+                }
             }
             Item { Layout.fillWidth: true }
 
@@ -252,6 +321,20 @@ ApplicationWindow {
             }
             Item { Layout.fillWidth: true }
 
+            FluxButton {
+                iconName: window.fullScreen ? "minimize" : "maximize"
+                compact: true
+                ToolTip.visible: hovered
+                ToolTip.text: (window.fullScreen ? qsTr("Leave full screen") : qsTr("Full screen"))
+                              + (window.hotkeys.fullScreen ? " (" + window.hotkeys.fullScreen + ")" : "")
+                onClicked: window.toggleFullScreen()
+            }
+            FluxButton {
+                iconName: "settings"
+                compact: true
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Settings") + (window.hotkeys.settings ? " (" + window.hotkeys.settings + ")" : "")
+                onClicked: settingsDialog.open()
+            }
             FluxButton {
                 id: layoutButton
                 text: qsTr("Layout")
@@ -423,21 +506,46 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         Layout.preferredWidth: 1
                         label: qsTr("Preview")
+                        sceneName: (EngineController.scenes[EngineController.previewIndex] || {}).name || ""
                         output: VideoMonitorItem.Preview
+                        onProjectorRequested: projectorManager.choose("preview", 0)
                     }
                     ColumnLayout {
                         visible: EngineController.studioMode
                         Layout.fillWidth: false
-                        Layout.preferredWidth: 104
+                        Layout.preferredWidth: 132
                         Layout.alignment: Qt.AlignVCenter
                         spacing: 8
+                        FluxSwitch {
+                            id: swapSwitch
+                            text: qsTr("Swap")
+                            checked: EngineController.swapScenes
+                            onToggled: (on) => EngineController.swapScenes = on
+                            HoverHandler { id: swapHover }
+                            ToolTip.visible: swapHover.hovered
+                            ToolTip.delay: 500
+                            ToolTip.text: checked ? qsTr("After the transition, the scene that left the program goes to the preview")
+                                                  : qsTr("The preview keeps its scene after the transition")
+                        }
                         FluxButton { text: qsTr("Cut"); Layout.fillWidth: true; onClicked: EngineController.cut()
-                                     ToolTip.visible: hovered; ToolTip.text: qsTr("Cut to preview (Enter)") }
-                        FluxButton { text: qsTr("Fade"); iconName: "transition"; Layout.fillWidth: true
+                                     ToolTip.visible: hovered; ToolTip.text: qsTr("Cut to preview (%1)").arg(window.hotkeys.cut || "–") }
+                        FluxButton { text: qsTr("Transition"); iconName: "transition"; Layout.fillWidth: true
                                      tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.bright
                                      enabled: !EngineController.transitioning
-                                     onClicked: EngineController.fade()
-                                     ToolTip.visible: hovered; ToolTip.text: qsTr("Fade to preview (Space)") }
+                                     onClicked: EngineController.transition()
+                                     ToolTip.visible: hovered; ToolTip.text: qsTr("%1 to preview (%2)").arg(window.transitionLabel).arg(window.hotkeys.fade || "–") }
+                        FormChoice {
+                            Layout.fillWidth: true
+                            model: EngineController.transitionKinds
+                            textRole: "label"
+                            valueRole: "id"
+                            popup.width: 150
+                            currentIndex: EngineController.transitionKinds.findIndex(k => k.id === EngineController.transitionKind)
+                            onActivated: (i) => EngineController.transitionKind = EngineController.transitionKinds[i].id
+                            ToolTip.visible: hovered && !popup.visible
+                            ToolTip.delay: 500
+                            ToolTip.text: qsTr("What the transition does; the sound follows it")
+                        }
                         NumberField {
                             Layout.fillWidth: true
                             label: ""
@@ -452,8 +560,10 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         Layout.preferredWidth: 1
                         label: qsTr("Program")
+                        sceneName: (EngineController.scenes[EngineController.programIndex] || {}).name || ""
                         onAir: window.anyLive
                         output: VideoMonitorItem.Program
+                        onProjectorRequested: projectorManager.choose("program", 0)
                     }
                 }
                 }
@@ -481,6 +591,7 @@ ApplicationWindow {
         visible: false
 
         ScenesDock {
+            onProjectorRequested: (sceneId) => projectorManager.choose("scene", sceneId)
             id: scenesDock
             dockId: "scenes"
             title: qsTr("Scenes")
@@ -505,6 +616,7 @@ ApplicationWindow {
             ]
             AddSourcePopup {
                 id: addSource
+                onAdded: if (EngineController.layers.length > 0) sourceSettings.edit(EngineController.layers[Math.max(0, EngineController.selectedLayer)].source)
                 x: parent.width - width - 4
                 y: 4
             }
@@ -554,24 +666,21 @@ ApplicationWindow {
                     required property int index
                     required property var modelData
                     width: ListView.view.width
-                    height: 42
+                    height: 46
                     iconName: modelData.icon
                     label: modelData.name
+                    subtitle: modelData.status || ""
                     selected: index === EngineController.selectedLayer
                     opacity: modelData.visible ? 1 : 0.5
                     onClicked: EngineController.selectedLayer = index
+                    onDoubleClicked: sourceSettings.edit(modelData.source)
                     trailing: [
+                        IconToggle { name: "settings"; ToolTip.visible: settingsHover.hovered; ToolTip.text: qsTr("Source settings")
+                                     HoverHandler { id: settingsHover }
+                                     onClicked: { EngineController.selectedLayer = index; sourceSettings.edit(modelData.source) } },
                         IconToggle { name: "visible"; on: modelData.visible; onClicked: EngineController.setLayerVisible(index, !modelData.visible) },
                         IconToggle { name: "lock"; on: modelData.locked; onClicked: EngineController.setLayerLocked(index, !modelData.locked) }
                     ]
-                    Text {
-                        x: 34
-                        y: 25
-                        text: modelData.status
-                        color: Theme.muted
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 10
-                    }
                 }
             }
             Text {
@@ -613,18 +722,63 @@ ApplicationWindow {
                     width: parent.width - 28
                     spacing: 8
 
+                    /* The source on its own, live. */
+                    Rectangle {
+                        width: parent.width
+                        height: Math.min(220, width / Math.max(0.3, sourcePreview.aspect))
+                        color: "#000000"
+                        radius: 4
+                        border.color: Theme.border
+                        SourcePreviewItem {
+                            id: sourcePreview
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            source: propertiesPanel.hasLayer ? (props.current.source || 0) : 0
+                        }
+                        Text {
+                            visible: !sourcePreview.hasPicture
+                            anchors.centerIn: parent
+                            width: parent.width - 20
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                            text: props.current.status || ""
+                            color: Theme.muted
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.smallFontSize
+                        }
+                    }
                     Text { text: props.current.name || ""; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
                     Text { text: (props.current.kind || "") + " · " + (props.current.status || ""); color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; width: parent.width; elide: Text.ElideRight }
+                    Flow {
+                        width: parent.width
+                        spacing: 6
+                        FluxButton { text: qsTr("Settings…"); iconName: "settings"; compact: true
+                                     onClicked: sourceSettings.edit(props.current.source) }
+                        FluxButton { text: qsTr("Filters…"); iconName: "filter"; compact: true
+                                     onClicked: sourceSettings.edit(props.current.source, "filters") }
+                        FluxButton {
+                            visible: props.current.device === true
+                            text: props.current.running ? qsTr("Stop") : qsTr("Start")
+                            iconName: props.current.running ? "remove" : "check"
+                            compact: true
+                            onClicked: EngineController.setSourceRunning(props.current.source, !props.current.running)
+                        }
+                    }
                     Text { visible: props.current.locked === true; text: qsTr("Locked: unlock it in Sources to edit"); color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
 
-                    Item { width: 1; height: 4 }
-                    Text { text: qsTr("Transform"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold; font.capitalization: Font.AllUppercase }
-                    NumberField { width: parent.width; label: qsTr("X"); suffix: "px"; value: props.current.x || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("x", v) }
-                    NumberField { width: parent.width; label: qsTr("Y"); suffix: "px"; value: props.current.y || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("y", v) }
-                    NumberField { width: parent.width; label: qsTr("Width"); suffix: "px"; value: props.current.width || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("width", v) }
-                    NumberField { width: parent.width; label: qsTr("Height"); suffix: "px"; value: props.current.height || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("height", v) }
-                    NumberField { width: parent.width; label: qsTr("Rotation"); suffix: "°"; value: props.current.rotation || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("rotation", v) }
-                    NumberField { width: parent.width; label: qsTr("Opacity"); suffix: "%"; value: props.current.opacity || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("opacity", v) }
+                    Text { text: qsTr("Position and size"); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; font.weight: Font.DemiBold; topPadding: 6 }
+                    GridLayout {
+                        width: parent.width
+                        columns: 2
+                        columnSpacing: 10
+                        rowSpacing: 6
+                        NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("X"); suffix: "px"; value: props.current.x || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("x", v) }
+                        NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("Y"); suffix: "px"; value: props.current.y || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("y", v) }
+                        NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("W"); suffix: "px"; value: props.current.width || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("width", v) }
+                        NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("H"); suffix: "px"; value: props.current.height || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("height", v) }
+                        NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("Rot"); suffix: "°"; value: props.current.rotation || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("rotation", v) }
+                        NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("Op"); suffix: "%"; value: props.current.opacity || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("opacity", v) }
+                    }
                     FluxButton {
                         text: props.current.fit ? qsTr("Fitted to canvas") : qsTr("Fit to canvas")
                         iconName: "fit"
@@ -632,13 +786,38 @@ ApplicationWindow {
                         enabled: props.editable && !props.current.fit
                         onClicked: EngineController.fitLayer()
                     }
-
-                    Item { width: 1; height: 4 }
-                    Text { text: qsTr("Crop"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold; font.capitalization: Font.AllUppercase }
-                    NumberField { width: parent.width; label: qsTr("Left"); suffix: "px"; value: props.current.cropLeft || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropLeft", v) }
-                    NumberField { width: parent.width; label: qsTr("Top"); suffix: "px"; value: props.current.cropTop || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropTop", v) }
-                    NumberField { width: parent.width; label: qsTr("Right"); suffix: "px"; value: props.current.cropRight || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropRight", v) }
-                    NumberField { width: parent.width; label: qsTr("Bottom"); suffix: "px"; value: props.current.cropBottom || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropBottom", v) }
+                    Text { text: qsTr("Crop"); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; font.weight: Font.DemiBold; topPadding: 6 }
+                    GridLayout {
+                        width: parent.width
+                        columns: 2
+                        columnSpacing: 10
+                        rowSpacing: 6
+                        NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("L"); suffix: "px"; value: props.current.cropLeft || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropLeft", v) }
+                        NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("R"); suffix: "px"; value: props.current.cropRight || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropRight", v) }
+                        NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("T"); suffix: "px"; value: props.current.cropTop || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropTop", v) }
+                        NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("B"); suffix: "px"; value: props.current.cropBottom || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropBottom", v) }
+                    }
+                    Text { text: qsTr("Scaling"); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; font.weight: Font.DemiBold; topPadding: 6 }
+                    /* Bilinear, or FSR 1 where the layer is drawn larger than its source. */
+                    Row {
+                        spacing: 4
+                        Repeater {
+                            model: [{ value: "bilinear", label: qsTr("Bilinear") }, { value: "fsr", label: qsTr("FSR 1") }]
+                            delegate: FluxButton {
+                                required property var modelData
+                                readonly property bool picked: (props.current.scaling || "bilinear") === modelData.value
+                                text: modelData.label
+                                compact: true
+                                enabled: props.editable
+                                tone: picked ? Theme.selection : Theme.button
+                                textColor: picked ? Theme.bright : Theme.text
+                                ToolTip.visible: hovered && modelData.value === "fsr"
+                                ToolTip.text: qsTr("AMD FSR 1: sharper edges where the source is drawn larger than it is. Costs a little GPU.")
+                                onClicked: EngineController.setLayerProperty("scaling", modelData.value === "fsr" ? 1 : 0)
+                            }
+                        }
+                    }
+                    NumberField { visible: props.current.scaling === "fsr"; width: parent.width; label: qsTr("Sharpness"); suffix: "%"; value: props.current.sharpness || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("sharpness", v) }
 
                     /* Cameras: extra delay to line one up with the others and with the sound. */
                     Item { width: 1; height: 4; visible: props.current.live === true }
@@ -658,76 +837,43 @@ ApplicationWindow {
             id: performanceDock
             dockId: "performance"
             title: qsTr("Performance")
-            Column {
+            PerformanceView {
                 anchors.fill: parent
-                anchors.margins: 14
-                spacing: 5
-                Text { text: GpuStatus.adapterName; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 13; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
-                Flow {
-                    width: parent.width
-                    spacing: 4
-                    Repeater {
-                        model: GpuStatus.capabilities
-                        delegate: Rectangle {
-                            required property string modelData
-                            height: 20; width: chip.implicitWidth + 14; radius: 10
-                            color: Theme.selection
-                            Text { id: chip; anchors.centerIn: parent; text: modelData; color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: 10; font.weight: Font.DemiBold }
-                        }
-                    }
-                }
-                Item { width: 1; height: 4 }
-                Repeater {
-                    model: [
-                        [qsTr("Engine"), Number(window.stats.fps || 0).toFixed(1) + " fps"],
-                        [qsTr("Engine GPU / frame"), window.ms(window.stats.gpuMs)],
-                        [qsTr("Engine CPU / frame"), window.ms(window.stats.cpuMs)],
-                        [qsTr("Render passes"), (window.stats.executedPasses || 0) + " / " + (window.stats.passes || 0)],
-                        [qsTr("Late frames"), String(window.stats.lateFrames || 0)],
-                        [qsTr("Interface GPU / frame"), window.ms(programMonitor.gpuFrameMs)],
-                        [qsTr("Shared D3D12 device"), programMonitor.sharedDevice ? qsTr("Yes") : qsTr("No")]
-                    ]
-                    delegate: RowLayout {
-                        required property var modelData
-                        width: parent.width
-                        Text { text: modelData[0]; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; Layout.fillWidth: true }
-                        Text { text: modelData[1]; color: Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
-                    }
-                }
-                RowLayout {
-                    visible: OutputController.encodes.length === 0
-                    width: parent.width
-                    Text { text: qsTr("Encoders"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; Layout.fillWidth: true }
-                    Text { text: qsTr("Idle"); color: Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
-                }
-                /* One row per running encode: what it carries and what it costs. */
-                Repeater {
-                    model: OutputController.encodes
-                    delegate: RowLayout {
-                        required property var modelData
-                        width: parent.width
-                        ToolTip.visible: encodeHover.hovered
-                        ToolTip.text: modelData.label + "\n" + modelData.feedLabel + "\n" + modelData.outputs
-                        HoverHandler { id: encodeHover }
-                        Text { text: qsTr("Encode %1").arg(modelData.letter) + " · " + modelData.feedLabel; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; Layout.fillWidth: true; elide: Text.ElideRight }
-                        Text { text: window.ms(modelData.encodeMs) + (modelData.skipped > 0 ? " · " + qsTr("%1 skipped").arg(modelData.skipped) : ""); color: modelData.skipped > 0 ? Theme.warning : Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize }
-                    }
-                }
+                interfaceGpuMs: programMonitor.gpuFrameMs
+                sharedDevice: programMonitor.sharedDevice
             }
         }
         Panel {
             id: mixerDock
             dockId: "mixer"
             title: qsTr("Audio mixer")
-            actions: FluxButton {
-                iconName: "add"; compact: true; tone: "transparent"
-                onClicked: addAudio.open()
+            actions: [
+                FluxButton {
+                    iconName: "headphones"; compact: true; tone: "transparent"
+                    textColor: OutputController.monitorStatus === "" ? Theme.text
+                             : OutputController.monitorStatus === "Monitoring" ? Theme.accent : Theme.warning
+                    ToolTip.visible: hovered && !monitorPopup.visible
+                    ToolTip.text: OutputController.monitorStatus === "" ? qsTr("Audio monitoring")
+                                : qsTr("Audio monitoring: %1").arg(OutputController.monitorStatus)
+                    onClicked: monitorPopup.visible ? monitorPopup.close() : monitorPopup.open()
+                }
+            ]
+            MonitorPopup {
+                id: monitorPopup
+                x: mixerDock.width - width - 4
+                y: 4
             }
+            /* The sources' channels scroll; the master stays on the right. */
             Flickable {
-                anchors.fill: parent
+                anchors.left: parent.left
+                anchors.right: masterStrip.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
                 anchors.margins: 10
                 contentWidth: mixerRow.implicitWidth
                 clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded; height: 4 }
                 Row {
                     id: mixerRow
                     height: parent.height
@@ -740,28 +886,61 @@ ApplicationWindow {
                             channelId: modelData.id
                             name: modelData.name
                             kind: modelData.kind
+                            icon: modelData.icon || ""
+                            active: modelData.active
+                            global: modelData.global
+                            filterCount: modelData.filterCount || 0
+                            onSettingsRequested: sourceSettings.edit(modelData.source, "audio")
                             volumeDb: modelData.volumeDb
                             muted: modelData.muted
                             status: OutputController.channelStatus[modelData.id] || ""
                             level: OutputController.levels[modelData.id] || [-90, -90]
                             onVolumeMoved: (db) => OutputController.setChannelVolume(channelId, db)
                             onMuteClicked: OutputController.setChannelMuted(channelId, !muted)
-                            onRemoveRequested: OutputController.removeAudioChannel(channelId)
+                            onRemoveRequested: EngineController.removeGlobalAudio(modelData.source)
+                            monitor: modelData.monitor || "off"
+                            monitorFeedback: !!modelData.monitorFeedback
+                            onMonitorChosen: (mode) => OutputController.setChannelMonitor(channelId, mode)
+                            mono: !!modelData.mono
+                            monoSound: !!OutputController.monoSounds[modelData.id]
+                            pan: modelData.pan || 0
+                            onMonoClicked: OutputController.setChannelMono(channelId, !mono)
+                            onPanMoved: (p) => OutputController.setChannelPan(channelId, p)
                         }
-                    }
-                    Rectangle { width: 1; height: parent.height; color: Theme.border }
-                    AudioStrip {
-                        height: mixerRow.height
-                        master: true
-                        name: qsTr("Master")
-                        level: OutputController.levels["master"] || [-90, -90]
                     }
                 }
             }
+            Rectangle {
+                anchors.right: masterStrip.left
+                anchors.rightMargin: 6
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.margins: 10
+                width: 1
+                color: Theme.border
+            }
+            AudioStrip {
+                id: masterStrip
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.margins: 10
+                master: true
+                name: qsTr("Master")
+                level: OutputController.levels["master"] || [-90, -90]
+                loudness: OutputController.loudness
+                onLoudnessResetRequested: OutputController.resetLoudness()
+                masterMonitor: OutputController.monitorMaster
+                previewMonitor: OutputController.monitorPreview
+                onMasterMonitorClicked: OutputController.monitorMaster = !OutputController.monitorMaster
+                onPreviewMonitorClicked: OutputController.monitorPreview = !OutputController.monitorPreview
+            }
         }
-        TitlesDock {
+        /* The Graphics dock keeps the id "titles" of saved layouts. */
+        GraphicsDock {
             id: titlesDock
             dockId: "titles"
+            manager: dockManager
         }
         Panel {
             id: outputsPanel
@@ -804,14 +983,15 @@ ApplicationWindow {
                 anchors.margins: 10
                 contentHeight: outputFlow.implicitHeight
                 clip: true
-                Flow {
+                Column {
                     id: outputFlow
                     width: parent.width
-                    spacing: 8
+                    spacing: 4
                     Repeater {
                         model: OutputController.outputs
                         delegate: OutputCard {
                             required property var modelData
+                            width: outputFlow.width
                             output: modelData
                             info: OutputController.status[modelData.id] || ({})
                             onToggled: OutputController.toggleOutput(modelData.id)
@@ -834,11 +1014,17 @@ ApplicationWindow {
         holder: dockHolder
     }
     DockMenu { id: dockMenu; manager: dockManager }
+    ProjectorManager { id: projectorManager }
     LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: hotkeysDialog.open() }
     HotkeysDialog { id: hotkeysDialog; manager: dockManager }
+    SourceSettingsWindow { id: sourceSettings }
+    SettingsDialog {
+        id: settingsDialog
+        onHotkeysRequested: hotkeysDialog.open()
+        onResetLayoutRequested: dockManager.resetLayout()
+        onSourceSettingsRequested: (source) => sourceSettings.edit(source, "audio")
+    }
     Component.onCompleted: {
-        if (EngineController.hasTitleSources())
-            OutputController.ensureTitlesChannel()
         for (const id in dockManager.docks) {
             const dock = dockManager.docks[id]
             dock.menuRequested.connect(anchor => dockMenu.openFor(id, anchor))
@@ -847,7 +1033,58 @@ ApplicationWindow {
         }
         dockManager.load()
     }
-    onClosing: { dockManager.capture(); dockManager.store() }
+    /* Closing stops every output: ask first, if the settings say so. */
+    property bool closeConfirmed: false
+    onClosing: (close) => {
+        if (!closeConfirmed && AppSettings.values.confirmExit === true && OutputController.anyActive()) {
+            close.accepted = false
+            exitConfirm.open()
+            return
+        }
+        dockManager.capture(); dockManager.store()
+        projectorManager.shutdown()
+        /* Their windows go only later: they would keep the program running. */
+        Qt.quit()
+    }
+    Popup {
+        id: exitConfirm
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        width: 380
+        padding: 18
+        background: Rectangle { color: Theme.window; border.color: Theme.borderStrong; radius: 8 }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Text {
+                text: qsTr("Close Flux Broadcaster?")
+                color: Theme.bright
+                font.family: Theme.fontFamily
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
+            }
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("Outputs are running. Closing stops every stream, recording and replay buffer.")
+                color: Theme.text
+                wrapMode: Text.WordWrap
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSize
+            }
+            RowLayout {
+                spacing: 8
+                Item { Layout.fillWidth: true }
+                FluxButton { text: qsTr("Keep running"); compact: true; onClicked: exitConfirm.close() }
+                FluxButton {
+                    text: qsTr("Stop and close")
+                    compact: true
+                    tone: Theme.live
+                    toneHover: Theme.liveHover
+                    textColor: Theme.bright
+                    onClicked: { exitConfirm.close(); window.closeConfirmed = true; window.close() }
+                }
+            }
+        }
+    }
 
 
     /* Error toast */

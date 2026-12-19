@@ -36,6 +36,7 @@ struct OutputConfig {
     VideoEncoderSettings video; /* feed and codec; size 0 x 0 means the feed's own, fps the canvas's */
     std::string audioCodec = "aac"; /* aac, opus (WHIP) */
     std::uint32_t audioBitrateKbps = 160;
+    int audioTrack = 0; /* 0..5: the mixer track it carries */
     double replaySeconds = 30;
 };
 
@@ -47,6 +48,7 @@ struct OutputStatus {
     double startedAt = 0; /* media clock */
     int encode = -1;      /* index into encodes() */
     std::string lastSaved; /* replay */
+    int audioTrack = 0;
 };
 
 struct EncodeInfo {

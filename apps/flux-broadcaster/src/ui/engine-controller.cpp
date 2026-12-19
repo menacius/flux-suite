@@ -1,14 +1,30 @@
 #include "engine-controller.h"
 
+#include "engine/media/asio-input.h"
+#include "engine/sources/audio-source.h"
+#include "engine/sources/browser-source.h"
 #include "engine/sources/camera-source.h"
+#include "engine/sources/media-source.h"
+#include "engine/sources/ndi-source.h"
+#include "engine/plugins/plugin-manager.h"
 #include "engine/sources/graphics-capture-source.h"
 #include "engine/sources/title-source.h"
+#include "engine/sources/whip-source.h"
+#include "app-settings.h"
+#include "output-controller.h"
+#include "workspace.h"
 
+#include <QQuickGraphicsDevice>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
+#include <QClipboard>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QDateTime>
 #include <QPointer>
 #include <QProcess>
 #include <QTextStream>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -18,6 +34,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QUuid>
 #include <QtQml/qqmlengine.h>
 
 #include <algorithm>
@@ -25,6 +42,7 @@
 #include <map>
 #include <set>
 #include <thread>
+#include <utility>
 
 using namespace flux::broadcaster::engine;
 
@@ -43,6 +61,14 @@ QString kind_label(SourceKind kind)
     case SourceKind::Camera: return QObject::tr("Camera");
     case SourceKind::Image: return QObject::tr("Image");
     case SourceKind::Title: return QObject::tr("Flux Motion title");
+    case SourceKind::AudioInput: return QObject::tr("Audio input");
+    case SourceKind::AudioOutput: return QObject::tr("Audio output capture");
+    case SourceKind::AudioApplication: return QObject::tr("Application audio");
+    case SourceKind::Media: return QObject::tr("Media");
+    case SourceKind::Ndi: return QObject::tr("NDI");
+    case SourceKind::Browser: return QObject::tr("Browser");
+    case SourceKind::WhipInput: return QObject::tr("WHIP input");
+    case SourceKind::Plugin: return QObject::tr("Plugin source");
     }
     return {};
 }
@@ -57,8 +83,94 @@ QString kind_icon(SourceKind kind)
     case SourceKind::Color: return QStringLiteral("source-color");
     case SourceKind::TestPattern: return QStringLiteral("source-test-pattern");
     case SourceKind::Title: return QStringLiteral("source-title");
+    case SourceKind::AudioInput: return QStringLiteral("audio-input");
+    case SourceKind::AudioOutput: return QStringLiteral("audio-desktop");
+    case SourceKind::AudioApplication: return QStringLiteral("audio-app");
+    case SourceKind::Media: return QStringLiteral("source-media");
+    case SourceKind::Ndi: return QStringLiteral("source-ndi");
+    case SourceKind::Browser: return QStringLiteral("source-browser");
+    case SourceKind::WhipInput: return QStringLiteral("source-whip");
+    case SourceKind::Plugin: return QStringLiteral("plugin");
     }
     return QStringLiteral("scene");
+}
+
+QJsonArray video_filters_to_json(const std::vector<VideoFilter> &filters)
+{
+    QJsonArray array;
+    for (const VideoFilter &f : filters) {
+        QJsonObject values;
+        for (const auto &[key, value] : f.values)
+            values.insert(QString::fromStdString(key), value);
+        QJsonObject object{{QStringLiteral("kind"), QString::fromStdString(f.kind)},
+                           {QStringLiteral("name"), QString::fromStdString(f.name)},
+                           {QStringLiteral("enabled"), f.enabled},
+                           {QStringLiteral("values"), values}};
+        if (!f.file.empty())
+            object.insert(QStringLiteral("file"), QString::fromStdString(f.file));
+        array.append(object);
+    }
+    return array;
+}
+
+std::vector<VideoFilter> video_filters_from_json(const QJsonArray &array)
+{
+    std::vector<VideoFilter> filters;
+    for (const QJsonValue &value : array) {
+        const QJsonObject object = value.toObject();
+        VideoFilter f;
+        f.kind = object.value(QStringLiteral("kind")).toString().toStdString();
+        if (f.kind.empty())
+            continue;
+        f.name = object.value(QStringLiteral("name")).toString().toStdString();
+        f.enabled = object.value(QStringLiteral("enabled")).toBool(true);
+        f.file = object.value(QStringLiteral("file")).toString().toStdString();
+        const QJsonObject values = object.value(QStringLiteral("values")).toObject();
+        for (auto it = values.begin(); it != values.end(); ++it)
+            f.values[it.key().toStdString()] = it.value().toDouble();
+        filters.push_back(std::move(f));
+    }
+    return filters;
+}
+
+QJsonArray audio_filters_to_json(const std::vector<flux::broadcaster::media::AudioFilterSpec> &filters)
+{
+    QJsonArray array;
+    for (const auto &f : filters) {
+        QJsonObject values;
+        for (const auto &[key, value] : f.values)
+            values.insert(QString::fromStdString(key), value);
+        array.append(QJsonObject{{QStringLiteral("kind"), QString::fromStdString(f.kind)},
+                                 {QStringLiteral("name"), QString::fromStdString(f.name)},
+                                 {QStringLiteral("enabled"), f.enabled},
+                                 {QStringLiteral("values"), values}});
+    }
+    return array;
+}
+
+std::vector<flux::broadcaster::media::AudioFilterSpec> audio_filters_from_json(const QJsonArray &array)
+{
+    std::vector<flux::broadcaster::media::AudioFilterSpec> filters;
+    for (const QJsonValue &value : array) {
+        const QJsonObject object = value.toObject();
+        flux::broadcaster::media::AudioFilterSpec f;
+        f.kind = object.value(QStringLiteral("kind")).toString().toStdString();
+        if (!flux::broadcaster::media::audio_filter_kind_known(f.kind))
+            continue;
+        f.name = object.value(QStringLiteral("name")).toString().toStdString();
+        f.enabled = object.value(QStringLiteral("enabled")).toBool(true);
+        const QJsonObject values = object.value(QStringLiteral("values")).toObject();
+        for (auto it = values.begin(); it != values.end(); ++it)
+            f.values[it.key().toStdString()] = it.value().toDouble();
+        filters.push_back(std::move(f));
+    }
+    return filters;
+}
+
+std::string setting_or(const SourceSettings &settings, const char *key, const char *fallback)
+{
+    const auto found = settings.find(key);
+    return found == settings.end() ? std::string(fallback) : found->second;
 }
 
 } // namespace
@@ -95,10 +207,11 @@ EngineController::EngineController(QObject *parent) : QObject(parent)
 
     m_transitionTimer.setSingleShot(true);
     connect(&m_transitionTimer, &QTimer::timeout, this, [this] {
-        m_transitionActive = false;
-        emit transitionChanged();
-        commit(false);
+        finishTransition();
+        commit();
     });
+
+    connect(AppSettings::instance(), &AppSettings::changed, this, &EngineController::applyThumbnailInterval);
 
     /* New thumbnails arrive every few frames while they are on. */
     m_thumbnailTimer.setInterval(100);
@@ -144,7 +257,7 @@ EngineController::EngineController(QObject *parent) : QObject(parent)
     const double fadeAt = qEnvironmentVariable("FLUX_BROADCASTER_TEST_FADE_AT").toDouble(&ok);
     if (ok && fadeAt >= 0) {
         QTimer::singleShot(int(fadeAt * 1000), this, [this] {
-            fade();
+            transition();
             selectLayer(0);
         });
     }
@@ -254,6 +367,7 @@ void EngineController::setSceneThumbnails(bool on)
     if (on == m_sceneThumbnails)
         return;
     m_sceneThumbnails = on;
+    applyThumbnailInterval();
     if (g_engine)
         g_engine->setSceneThumbnails(on);
     if (on)
@@ -283,6 +397,24 @@ QImage SceneThumbnailProvider::requestImage(const QString &id, QSize *size, cons
     return image;
 }
 
+static bool is_device(SourceKind kind)
+{
+    return kind == SourceKind::Display || kind == SourceKind::Window || kind == SourceKind::Camera ||
+           kind == SourceKind::Ndi || is_audio_only(kind);
+}
+
+static bool is_global(const SourceSettings &settings)
+{
+    const auto found = settings.find("global");
+    return found != settings.end() && found->second == "1";
+}
+
+static bool is_stopped(const SourceSettings &settings)
+{
+    const auto found = settings.find("stopped");
+    return found != settings.end() && found->second == "1";
+}
+
 QVariantList EngineController::layers() const
 {
     QVariantList list;
@@ -294,7 +426,8 @@ QVariantList EngineController::layers() const
             {QStringLiteral("name"), source ? source->name : tr("Missing source")},
             {QStringLiteral("kind"), source ? kind_label(source->kind) : QString()},
             {QStringLiteral("icon"), source ? kind_icon(source->kind) : QStringLiteral("scene")},
-            {QStringLiteral("status"), QString::fromStdString(g_engine->sourceStatus(layer.source))},
+            {QStringLiteral("status"), statusOf(layer.source)},
+            {QStringLiteral("source"), int(layer.source)},
             {QStringLiteral("visible"), layer.visible},
             {QStringLiteral("locked"), layer.locked},
         });
@@ -317,7 +450,7 @@ QVariantMap EngineController::layer() const
     return QVariantMap{
         {QStringLiteral("name"), source ? source->name : tr("Missing source")},
         {QStringLiteral("kind"), source ? kind_label(source->kind) : QString()},
-        {QStringLiteral("status"), QString::fromStdString(g_engine->sourceStatus(layer.source))},
+        {QStringLiteral("status"), statusOf(layer.source)},
         {QStringLiteral("locked"), layer.locked},
         {QStringLiteral("fit"), t.fit},
         {QStringLiteral("x"), qRound(t.x)},
@@ -330,7 +463,11 @@ QVariantMap EngineController::layer() const
         {QStringLiteral("cropTop"), qRound(t.cropTop)},
         {QStringLiteral("cropRight"), qRound(t.cropRight)},
         {QStringLiteral("cropBottom"), qRound(t.cropBottom)},
+        {QStringLiteral("scaling"), t.scaling == LayerScaling::Fsr ? QStringLiteral("fsr") : QStringLiteral("bilinear")},
+        {QStringLiteral("sharpness"), qRound(t.fsrSharpness * 100.0f)},
         {QStringLiteral("live"), source && source->kind == SourceKind::Camera},
+        {QStringLiteral("device"), source && is_device(source->kind)},
+        {QStringLiteral("running"), !source || !is_stopped(source->settings)},
         {QStringLiteral("title"), source && source->kind == SourceKind::Title},
         {QStringLiteral("source"), int(layer.source)},
         {QStringLiteral("syncOffsetMs"),
@@ -367,6 +504,31 @@ QVariantList EngineController::canvases() const
     for (const CanvasInfo &info : m_canvases)
         add(qint64(info.id), QString::fromStdString(info.name), info.width, info.height);
     return list;
+}
+
+QVariantMap EngineController::video() const
+{
+    return {{QStringLiteral("width"), int(m_canvas.width)},
+            {QStringLiteral("height"), int(m_canvas.height)},
+            {QStringLiteral("fps"), int(m_canvas.fps)}};
+}
+
+QString EngineController::setVideo(int width, int height, int fps)
+{
+    if (width < 16 || height < 16 || width > 7680 || height > 4320 || fps < 1 || fps > 240)
+        return tr("The size must be 16 to 7680 × 16 to 4320 and the frame rate 1 to 240.");
+    if (OutputController *outputs = OutputController::instance(); outputs && outputs->anyActive())
+        return tr("Stop the outputs before changing the canvas.");
+    if (int(m_canvas.width) == width && int(m_canvas.height) == height && int(m_canvas.fps) == fps)
+        return {};
+    m_canvas.width = std::uint32_t(width);
+    m_canvas.height = std::uint32_t(height);
+    m_canvas.fps = std::uint32_t(fps);
+    commit();
+    emit canvasesChanged();
+    emit layersChanged();
+    emit selectionChanged();
+    return {};
 }
 
 int EngineController::viewCanvasIndex() const
@@ -535,6 +697,7 @@ void EngineController::setStudioMode(bool on)
 {
     if (m_studioMode == on)
         return;
+    finishTransition();
     m_studioMode = on;
     m_selectedLayer = -1;
     emit studioModeChanged();
@@ -549,6 +712,40 @@ void EngineController::setTransitionMs(int ms)
     if (m_transitionMs == ms)
         return;
     m_transitionMs = ms;
+    emit transitionChanged();
+    m_saveTimer.start();
+}
+
+QString EngineController::transitionKind() const
+{
+    return QString::fromLatin1(transition_kind_id(m_transitionKind));
+}
+
+void EngineController::setTransitionKind(const QString &id)
+{
+    TransitionKind kind;
+    if (!transition_kind_from_id(id.toStdString(), kind) || kind == TransitionKind::Cut || kind == m_transitionKind)
+        return;
+    m_transitionKind = kind;
+    emit transitionChanged();
+    m_saveTimer.start();
+}
+
+QVariantList EngineController::transitionKinds() const
+{
+    const auto kind = [](TransitionKind k, const QString &label) {
+        return QVariantMap{{QStringLiteral("id"), QString::fromLatin1(transition_kind_id(k))},
+                           {QStringLiteral("label"), label}};
+    };
+    return {kind(TransitionKind::Fade, tr("Crossfade")), kind(TransitionKind::FadeBlack, tr("Fade to black")),
+            kind(TransitionKind::Wipe, tr("Wipe")), kind(TransitionKind::Slide, tr("Slide"))};
+}
+
+void EngineController::setSwapScenes(bool on)
+{
+    if (m_swapScenes == on)
+        return;
+    m_swapScenes = on;
     emit transitionChanged();
     m_saveTimer.start();
 }
@@ -584,6 +781,8 @@ void EngineController::removeScene(int index)
     if (index < 0 || index >= int(m_scenes.size()) || m_scenes.size() <= 1)
         return;
     const SceneId id = m_scenes[std::size_t(index)].id;
+    if (m_transitionActive && (id == m_program || id == m_transition.from || id == m_previewAfter))
+        finishTransition();
     m_scenes.erase(m_scenes.begin() + index);
     if (m_program == id)
         m_program = m_scenes.front().id;
@@ -600,25 +799,30 @@ void EngineController::activateScene(int index)
         return;
     const SceneId id = m_scenes[std::size_t(index)].id;
     m_selectedLayer = -1;
-    if (m_studioMode)
+    if (m_studioMode) {
+        /* Chosen by hand while a transition runs: the swap does not undo it. */
         m_preview = id;
-    else
+        m_previewAfter = 0;
+    } else {
         transitionTo(id, false);
+    }
     emit selectionChanged();
     commit();
 }
 
 void EngineController::transitionTo(SceneId scene, bool animate)
 {
+    finishTransition();
     if (scene == m_program)
         return;
     const SceneId from = m_program;
     m_program = scene;
+    const bool runs = animate && m_transitionMs > 0 && g_engine;
     if (const Scene *to = findScene(scene))
         logEvent(QStringLiteral("scene\t%1\t%2").arg(QString::fromStdString(to->name),
-                                                        animate && m_transitionMs > 0 ? QStringLiteral("fade")
-                                                                                     : QStringLiteral("cut")));
-    if (animate && m_transitionMs > 0 && g_engine) {
+                                                        runs ? transitionKind() : QStringLiteral("cut")));
+    if (runs) {
+        m_transition.kind = m_transitionKind;
         m_transition.from = from;
         m_transition.startSeconds = g_engine->clock();
         m_transition.durationSeconds = m_transitionMs / 1000.0;
@@ -628,27 +832,55 @@ void EngineController::transitionTo(SceneId scene, bool animate)
     }
 }
 
+void EngineController::finishTransition()
+{
+    if (!m_transitionActive)
+        return;
+    m_transitionTimer.stop();
+    m_transitionActive = false;
+    if (const SceneId next = std::exchange(m_previewAfter, 0); next && next != m_preview && findScene(next)) {
+        m_preview = next;
+        m_selectedLayer = -1;
+        emit selectionChanged();
+    }
+    emit transitionChanged();
+}
+
 void EngineController::cut()
 {
     if (!m_studioMode)
         return;
+    /* A running transition ends here; a cut during one only does that. */
+    if (m_transitionActive) {
+        finishTransition();
+        commit();
+        return;
+    }
     const SceneId old = m_program;
     transitionTo(m_preview, false);
-    m_preview = old;
-    m_selectedLayer = -1;
-    emit selectionChanged();
+    if (m_swapScenes && old != m_preview) {
+        m_preview = old;
+        m_selectedLayer = -1;
+        emit selectionChanged();
+    }
     commit();
 }
 
-void EngineController::fade()
+void EngineController::transition()
 {
-    if (!m_studioMode)
+    if (!m_studioMode || m_transitionActive)
         return;
     const SceneId old = m_program;
     transitionTo(m_preview, true);
-    m_preview = old;
-    m_selectedLayer = -1;
-    emit selectionChanged();
+    if (!m_transitionActive) { /* no duration: a cut */
+        if (m_swapScenes && old != m_preview) {
+            m_preview = old;
+            m_selectedLayer = -1;
+            emit selectionChanged();
+        }
+    } else if (m_swapScenes) {
+        m_previewAfter = old;
+    }
     commit();
 }
 
@@ -670,6 +902,26 @@ QVariantList EngineController::targets(const QString &kind) const
     } else if (kind == QLatin1String("camera")) {
         for (const CameraDevice &camera : list_cameras())
             add(camera.id, camera.name);
+    } else if (kind == QLatin1String("audio_input") || kind == QLatin1String("audio_output")) {
+        const bool outputs = kind == QLatin1String("audio_output");
+        add({}, tr("Default").toStdString());
+        for (const flux::broadcaster::media::AudioDevice &device : flux::broadcaster::media::list_audio_devices(outputs))
+            add(device.id, device.name);
+        if (!outputs)
+            for (const flux::broadcaster::media::AudioDevice &device : flux::broadcaster::media::list_asio_devices())
+                add(device.id, device.name);
+    } else if (kind == QLatin1String("audio_app")) {
+        for (const AudioApplication &app : list_audio_applications())
+            add(app.executable, app.label);
+    } else if (kind == QLatin1String("ndi")) {
+        std::string error;
+        for (const NdiSourceInfo &source : list_ndi_sources(&error))
+            add(source.name, source.name);
+        if (!error.empty())
+            const_cast<EngineController *>(this)->setError(QString::fromStdString(error));
+    } else if (kind == QLatin1String("plugin")) {
+        for (const PluginSourceKind &source : PluginManager::instance().sourceKinds())
+            add(source.id, source.label + " (" + source.plugin + ")");
     }
     return list;
 }
@@ -679,6 +931,12 @@ SourceId EngineController::createSource(SourceKind kind, const SourceSettings &s
 {
     if (!g_engine)
         return 0;
+    /* A stopped source keeps its id and settings, without an engine source. */
+    if (settings.count("stopped") && settings.at("stopped") == "1") {
+        const SourceId reserved = g_engine->reserveSourceId(id);
+        m_sources.push_back({reserved, kind, settings, name});
+        return reserved;
+    }
     std::string error;
     const SourceId created = g_engine->createSource(kind, settings, error, id);
     if (!created) {
@@ -744,15 +1002,588 @@ void EngineController::addSource(const QString &kind, const QString &target, con
     case SourceKind::Title:
         settings["title"] = target.toStdString();
         break;
+    case SourceKind::AudioInput:
+    case SourceKind::AudioOutput:
+    case SourceKind::AudioApplication:
+    case SourceKind::Ndi:
+        settings["device"] = target.toStdString();
+        break;
+    case SourceKind::Media:
+        settings["path"] = target.toStdString();
+        settings["loop"] = "1";
+        settings["hardware"] = "1";
+        settings["preload"] = "1";
+        settings["start"] = "always";
+        settings["restartOnActive"] = "1";
+        settings["closeWhenInactive"] = "0";
+        if (label.isEmpty())
+            name = MediaSource::isNetwork(target.toStdString()) ? target : QFileInfo(target).fileName();
+        break;
+    case SourceKind::Browser: {
+        settings["url"] = target.toStdString();
+        settings["width"] = std::to_string(m_canvas.width);
+        settings["height"] = std::to_string(m_canvas.height);
+        settings["css"] = "body { background-color: rgba(0, 0, 0, 0); margin: 0px auto; overflow: hidden; }";
+        settings["audio"] = "mixer";
+        settings["refreshOnAir"] = "0";
+        settings["profile"] = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+        if (const QString host = QUrl(target).host(); label.isEmpty() && !host.isEmpty())
+            name = host;
+        else if (label.isEmpty() && !target.isEmpty())
+            name = QFileInfo(target).fileName();
+        break;
+    }
+    case SourceKind::WhipInput: {
+        /* A name of its own in the URL, and a secret to publish with. */
+        const auto taken = [this](const std::string &wanted) {
+            return std::any_of(m_sources.begin(), m_sources.end(), [&](const SourceRecord &record) {
+                return record.kind == SourceKind::WhipInput && setting_or(record.settings, "name", "") == wanted;
+            });
+        };
+        std::string path = "live";
+        for (int n = 2; taken(path); ++n)
+            path = "live" + std::to_string(n);
+        settings["name"] = path;
+        settings["token"] = QUuid::createUuid().toString(QUuid::Id128).left(16).toStdString();
+        settings["port"] = "8190";
+        settings["bufferMs"] = "150";
+        break;
+    }
+    case SourceKind::Plugin: {
+        settings["plugin"] = target.toStdString();
+        for (const PluginSourceKind &source : PluginManager::instance().sourceKinds())
+            if (source.id == target.toStdString())
+                name = QString::fromStdString(source.label);
+        break;
+    }
     case SourceKind::TestPattern:
         break;
     }
     addLayer(createSource(sourceKind, settings, name));
 }
 
+EngineController::SourceRecord *EngineController::findSourceRecord(SourceId id)
+{
+    for (SourceRecord &record : m_sources)
+        if (record.id == id)
+            return &record;
+    return nullptr;
+}
+
+QString EngineController::statusOf(SourceId id) const
+{
+    if (const SourceRecord *record = findSource(id); record && is_stopped(record->settings))
+        return tr("Stopped");
+    return g_engine ? QString::fromStdString(g_engine->sourceStatus(id)) : QString();
+}
+
+namespace {
+
+QVariantMap param(const QString &key, const QString &label, const QString &type, double min, double max, double step,
+                  double value, const QString &unit = {})
+{
+    return QVariantMap{{QStringLiteral("key"), key},   {QStringLiteral("label"), label},
+                       {QStringLiteral("type"), type}, {QStringLiteral("min"), min},
+                       {QStringLiteral("max"), max},   {QStringLiteral("step"), step},
+                       {QStringLiteral("value"), value}, {QStringLiteral("unit"), unit}};
+}
+
+QVariantMap filter_kind(const QString &id, const QString &label, const QVariantList &params)
+{
+    return QVariantMap{{QStringLiteral("kind"), id}, {QStringLiteral("label"), label}, {QStringLiteral("params"), params}};
+}
+
+} // namespace
+
+QVariantMap EngineController::sourceInfo(int source) const
+{
+    const SourceRecord *record = findSource(SourceId(source));
+    if (!record)
+        return {};
+    QVariantMap settings;
+    for (const auto &[key, value] : record->settings)
+        settings.insert(QString::fromStdString(key), QString::fromStdString(value));
+    /* A plugin source: its parameters, as the filters' are listed. */
+    QVariantList pluginParams;
+    bool pluginAudio = false;
+    if (record->kind == SourceKind::Plugin) {
+        const std::string id = setting_or(record->settings, "plugin", "");
+        for (const PluginSourceKind &source : PluginManager::instance().sourceKinds()) {
+            if (source.id != id)
+                continue;
+            pluginAudio = source.hasAudio;
+            for (const PluginParam &p : source.params) {
+                const auto found = record->settings.find(p.key);
+                const double value = found == record->settings.end() ? p.defaultValue : std::atof(found->second.c_str());
+                pluginParams.append(param(QString::fromStdString(p.key), QString::fromStdString(p.label),
+                                          QStringLiteral("number"), p.min, p.max, p.step, value,
+                                          QString::fromStdString(p.unit)));
+            }
+        }
+    }
+    return QVariantMap{
+        {QStringLiteral("pluginParams"), pluginParams},
+        {QStringLiteral("source"), source},
+        {QStringLiteral("name"), record->name},
+        {QStringLiteral("kind"), kind_label(record->kind)},
+        {QStringLiteral("kindId"), QString::fromLatin1(source_kind_id(record->kind))},
+        {QStringLiteral("icon"), kind_icon(record->kind)},
+        {QStringLiteral("device"), is_device(record->kind)},
+        {QStringLiteral("running"), !is_stopped(record->settings)},
+        {QStringLiteral("status"), statusOf(record->id)},
+        {QStringLiteral("settings"), settings},
+        {QStringLiteral("audioOnly"), is_audio_only(record->kind)},
+        {QStringLiteral("global"), is_global(record->settings)},
+        /* It can have sound: the filters tab shows audio filters. */
+        {QStringLiteral("audio"), is_audio_only(record->kind) || record->kind == SourceKind::Camera ||
+                                      record->kind == SourceKind::Window || record->kind == SourceKind::Title ||
+                                      record->kind == SourceKind::Media || record->kind == SourceKind::Ndi ||
+                                      record->kind == SourceKind::WhipInput ||
+                                      (record->kind == SourceKind::Browser &&
+                                       setting_or(record->settings, "audio", "mixer") == "mixer") ||
+                                      pluginAudio},
+        {QStringLiteral("video"), !is_audio_only(record->kind)},
+    };
+}
+
+void EngineController::reopenSource(SourceId id, int delayMs)
+{
+    if (!g_engine)
+        return;
+    g_engine->destroySource(id);
+    QTimer::singleShot(delayMs, this, [this, id] {
+        SourceRecord *record = findSourceRecord(id);
+        if (!record || is_stopped(record->settings) || !g_engine || g_engine->source(id))
+            return;
+        std::string error;
+        if (!g_engine->createSource(record->kind, record->settings, error, id))
+            setError(tr("%1 could not be opened: %2").arg(record->name, QString::fromStdString(error)));
+        commit();
+        emit selectionChanged();
+    });
+    emit layersChanged();
+    emit selectionChanged();
+}
+
+void EngineController::setSourceSettings(int source, const QVariantMap &changes)
+{
+    SourceRecord *record = findSourceRecord(SourceId(source));
+    if (!record || changes.isEmpty())
+        return;
+    bool changed = false, reopen = false, media = false;
+    for (auto it = changes.begin(); it != changes.end(); ++it) {
+        const std::string key = it.key().toStdString(), value = it.value().toString().toStdString();
+        if (key == "stopped")
+            continue;
+        auto found = record->settings.find(key);
+        if (found != record->settings.end() && found->second == value)
+            continue;
+        record->settings[key] = value;
+        changed = true;
+        /* The delay applies as it is; everything else opens the source again. */
+        if (key == "syncOffsetMs") {
+            if (g_engine)
+                g_engine->setSourceSyncOffset(record->id, it.value().toDouble() / 1000.0);
+        } else if (record->kind == SourceKind::Media &&
+                   (key == "loop" || key == "restartOnActive" || key == "closeWhenInactive" || key == "preload" ||
+                    key == "hardware" || key == "start")) {
+            /* The file plays on where it is. */
+            media = true;
+        } else {
+            reopen = true;
+        }
+    }
+    if (!changed)
+        return;
+    if (reopen && !is_stopped(record->settings))
+        reopenSource(record->id, record->kind == SourceKind::Camera ? 400 : 0);
+    else if (media && g_engine && !is_stopped(record->settings))
+        g_engine->updateMediaSettings(record->id, record->settings);
+    emit selectionChanged();
+    m_saveTimer.start();
+}
+
+void EngineController::renameSource(int source, const QString &name)
+{
+    SourceRecord *record = findSourceRecord(SourceId(source));
+    const QString trimmed = name.trimmed();
+    if (!record || trimmed.isEmpty() || trimmed == record->name)
+        return;
+    record->name = trimmed;
+    emit layersChanged();
+    emit selectionChanged();
+    m_saveTimer.start();
+}
+
+void EngineController::setSourceRunning(int source, bool running)
+{
+    SourceRecord *record = findSourceRecord(SourceId(source));
+    if (!record || is_stopped(record->settings) == !running)
+        return;
+    if (running) {
+        record->settings.erase("stopped");
+        reopenSource(record->id, record->kind == SourceKind::Camera ? 400 : 0);
+    } else {
+        record->settings["stopped"] = "1";
+        if (g_engine)
+            g_engine->destroySource(record->id);
+        emit layersChanged();
+        emit selectionChanged();
+        emit audioSourcesChanged();
+    }
+    m_saveTimer.start();
+}
+
+void EngineController::restartSource(int source)
+{
+    SourceRecord *record = findSourceRecord(SourceId(source));
+    if (!record || is_stopped(record->settings))
+        return;
+    reopenSource(record->id, record->kind == SourceKind::Camera ? 400 : 0);
+}
+
+void EngineController::refreshThumbnails()
+{
+    if (g_engine)
+        g_engine->refreshThumbnails();
+}
+
+void EngineController::applyThumbnailInterval()
+{
+    if (g_engine)
+        g_engine->setThumbnailInterval(AppSettings::instance()->value(QStringLiteral("thumbnailInterval")).toDouble());
+}
+
 void EngineController::addImage(const QUrl &file)
 {
     addSource(QStringLiteral("image"), file.toLocalFile(), {});
+}
+
+void EngineController::addMedia(const QUrl &file)
+{
+    addSource(QStringLiteral("media"), file.isLocalFile() ? file.toLocalFile() : file.toString(), {});
+}
+
+void EngineController::mediaControl(int source, const QString &action, double value)
+{
+    const auto media = g_engine ? std::dynamic_pointer_cast<MediaSource>(g_engine->source(SourceId(source))) : nullptr;
+    if (!media)
+        return;
+    if (action == QLatin1String("play"))
+        media->play();
+    else if (action == QLatin1String("pause"))
+        media->pause();
+    else if (action == QLatin1String("restart"))
+        media->restart();
+    else if (action == QLatin1String("seek"))
+        media->seek(value);
+    logEvent(QStringLiteral("media %1 %2").arg(action, findSource(SourceId(source)) ? findSource(SourceId(source))->name : QString()));
+}
+
+void EngineController::browserControl(int source, const QString &action)
+{
+    const auto browser = g_engine ? std::dynamic_pointer_cast<BrowserSource>(g_engine->source(SourceId(source))) : nullptr;
+    if (!browser)
+        return;
+    if (action == QLatin1String("refresh"))
+        browser->refresh();
+    else if (action == QLatin1String("window"))
+        browser->openWindow();
+}
+
+QStringList EngineController::whipUrls(int source) const
+{
+    const SourceRecord *record = findSource(SourceId(source));
+    if (!record || record->kind != SourceKind::WhipInput)
+        return {};
+    QStringList urls;
+    for (const std::string &address : local_addresses())
+        urls << QStringLiteral("http://%1:%2/whip/%3")
+                    .arg(QString::fromStdString(address), QString::fromStdString(setting_or(record->settings, "port", "8190")),
+                         QString::fromStdString(setting_or(record->settings, "name", "")));
+    return urls;
+}
+
+void EngineController::copyText(const QString &text) const
+{
+    QGuiApplication::clipboard()->setText(text);
+}
+
+QVariantMap EngineController::mediaState(int source) const
+{
+    const auto media = g_engine ? std::dynamic_pointer_cast<MediaSource>(g_engine->source(SourceId(source))) : nullptr;
+    if (!media)
+        return {};
+    const MediaSource::State state = media->state();
+    return QVariantMap{{QStringLiteral("position"), state.position}, {QStringLiteral("duration"), state.duration},
+                       {QStringLiteral("paused"), state.paused},     {QStringLiteral("ended"), state.ended},
+                       {QStringLiteral("live"), state.live},         {QStringLiteral("waiting"), state.waiting},
+                       {QStringLiteral("preloaded"), state.preloaded},
+                       {QStringLiteral("hasVideo"), state.hasVideo},
+                       {QStringLiteral("hasAudio"), state.hasAudio}};
+}
+
+/* ---- filters ---- */
+
+
+/* Audio filters from plugins, after the built-in ones. */
+static QVariantList pluginAudioFilterKinds()
+{
+    QVariantList list;
+    for (const PluginAudioFilterKind &kind : PluginManager::instance().audioFilterKinds()) {
+        QVariantList params;
+        for (const PluginParam &p : kind.params)
+            params.append(param(QString::fromStdString(p.key), QString::fromStdString(p.label), QStringLiteral("number"),
+                                p.min, p.max, p.step, p.defaultValue, QString::fromStdString(p.unit)));
+        list.append(filter_kind(QString::fromStdString(kind.id),
+                                QStringLiteral("%1 (%2)").arg(QString::fromStdString(kind.label), QString::fromStdString(kind.plugin)),
+                                params));
+    }
+    return list;
+}
+
+QVariantList EngineController::filterKinds(const QString &type) const
+{
+    const QString number = QStringLiteral("number"), color = QStringLiteral("color"), file = QStringLiteral("file");
+    if (type == QLatin1String("audio"))
+        return QVariantList{
+            filter_kind(QStringLiteral("gain"), tr("Gain"), {param(QStringLiteral("db"), tr("Gain"), number, -30, 30, 0.1, 0, QStringLiteral("dB"))}),
+            filter_kind(QStringLiteral("noise_gate"), tr("Noise gate"),
+                 {param(QStringLiteral("close_db"), tr("Close threshold"), number, -96, 0, 0.5, -32, QStringLiteral("dB")),
+                  param(QStringLiteral("open_db"), tr("Open threshold"), number, -96, 0, 0.5, -26, QStringLiteral("dB")),
+                  param(QStringLiteral("attack_ms"), tr("Attack"), number, 1, 1000, 1, 25, QStringLiteral("ms")),
+                  param(QStringLiteral("hold_ms"), tr("Hold"), number, 0, 5000, 10, 200, QStringLiteral("ms")),
+                  param(QStringLiteral("release_ms"), tr("Release"), number, 1, 5000, 10, 150, QStringLiteral("ms"))}),
+            filter_kind(QStringLiteral("compressor"), tr("Compressor"),
+                 {param(QStringLiteral("ratio"), tr("Ratio"), number, 1, 32, 0.5, 10, QStringLiteral(":1")),
+                  param(QStringLiteral("threshold_db"), tr("Threshold"), number, -60, 0, 0.5, -18, QStringLiteral("dB")),
+                  param(QStringLiteral("attack_ms"), tr("Attack"), number, 1, 500, 1, 6, QStringLiteral("ms")),
+                  param(QStringLiteral("release_ms"), tr("Release"), number, 1, 1000, 1, 60, QStringLiteral("ms")),
+                  param(QStringLiteral("output_db"), tr("Output gain"), number, -32, 32, 0.5, 0, QStringLiteral("dB"))}),
+            filter_kind(QStringLiteral("limiter"), tr("Limiter"),
+                 {param(QStringLiteral("threshold_db"), tr("Threshold"), number, -60, 0, 0.5, -6, QStringLiteral("dB")),
+                  param(QStringLiteral("release_ms"), tr("Release"), number, 1, 1000, 1, 60, QStringLiteral("ms"))}),
+            filter_kind(QStringLiteral("expander"), tr("Expander"),
+                 {param(QStringLiteral("ratio"), tr("Ratio"), number, 1, 20, 0.5, 2, QStringLiteral(":1")),
+                  param(QStringLiteral("threshold_db"), tr("Threshold"), number, -60, 0, 0.5, -40, QStringLiteral("dB")),
+                  param(QStringLiteral("attack_ms"), tr("Attack"), number, 1, 100, 1, 10, QStringLiteral("ms")),
+                  param(QStringLiteral("release_ms"), tr("Release"), number, 1, 1000, 1, 50, QStringLiteral("ms")),
+                  param(QStringLiteral("output_db"), tr("Output gain"), number, -32, 32, 0.5, 0, QStringLiteral("dB"))}),
+            filter_kind(QStringLiteral("eq3"), tr("3-band equaliser"),
+                 {param(QStringLiteral("low_db"), tr("Low"), number, -20, 20, 0.1, 0, QStringLiteral("dB")),
+                  param(QStringLiteral("mid_db"), tr("Mid"), number, -20, 20, 0.1, 0, QStringLiteral("dB")),
+                  param(QStringLiteral("high_db"), tr("High"), number, -20, 20, 0.1, 0, QStringLiteral("dB"))}),
+            filter_kind(QStringLiteral("invert"), tr("Invert polarity"), {}),
+            filter_kind(QStringLiteral("noise_suppress"), tr("Noise suppression (RNNoise)"),
+                 {param(QStringLiteral("mix"), tr("Amount"), number, 0, 1, 0.01, 1)}),
+            filter_kind(QStringLiteral("noise_suppress_speex"), tr("Noise suppression (Speex)"),
+                 {param(QStringLiteral("suppress_db"), tr("Suppression"), number, -60, 0, 1, -30, QStringLiteral("dB"))}),
+        } + pluginAudioFilterKinds();
+    return {
+        filter_kind(QStringLiteral("color_correction"), tr("Colour correction"),
+             {param(QStringLiteral("gamma"), tr("Gamma"), number, -3, 3, 0.01, 0),
+              param(QStringLiteral("contrast"), tr("Contrast"), number, -4, 4, 0.01, 0),
+              param(QStringLiteral("brightness"), tr("Brightness"), number, -1, 1, 0.01, 0),
+              param(QStringLiteral("saturation"), tr("Saturation"), number, -1, 5, 0.01, 0),
+              param(QStringLiteral("hue"), tr("Hue shift"), number, -180, 180, 1, 0, QStringLiteral("°")),
+              param(QStringLiteral("opacity"), tr("Opacity"), number, 0, 1, 0.01, 1),
+              param(QStringLiteral("multiply"), tr("Colour multiply"), color, 0, 0xffffff, 1, 0xffffff)}),
+        filter_kind(QStringLiteral("chroma_key"), tr("Chroma key"),
+             {param(QStringLiteral("key_color"), tr("Key colour"), color, 0, 0xffffff, 1, 0x00ff00),
+              param(QStringLiteral("similarity"), tr("Similarity"), number, 0, 1, 0.01, 0.4),
+              param(QStringLiteral("smoothness"), tr("Smoothness"), number, 0, 1, 0.01, 0.08),
+              param(QStringLiteral("spill"), tr("Key colour spill reduction"), number, 0, 1, 0.01, 0.1)}),
+        filter_kind(QStringLiteral("color_key"), tr("Colour key"),
+             {param(QStringLiteral("key_color"), tr("Key colour"), color, 0, 0xffffff, 1, 0x00ff00),
+              param(QStringLiteral("similarity"), tr("Similarity"), number, 0, 1, 0.01, 0.1),
+              param(QStringLiteral("smoothness"), tr("Smoothness"), number, 0, 1, 0.01, 0.05)}),
+        filter_kind(QStringLiteral("sharpen"), tr("Sharpen"),
+             {param(QStringLiteral("amount"), tr("Sharpness"), number, 0, 1, 0.01, 0.08)}),
+        filter_kind(QStringLiteral("blur"), tr("Blur"),
+             {param(QStringLiteral("radius"), tr("Radius"), number, 0, 64, 0.5, 4, QStringLiteral("px"))}),
+        filter_kind(QStringLiteral("lut"), tr("Apply LUT"),
+             {param(QStringLiteral("file"), tr("LUT file (.cube)"), file, 0, 0, 0, 0),
+              param(QStringLiteral("amount"), tr("Amount"), number, 0, 1, 0.01, 1)}),
+    };
+}
+
+QVariantList EngineController::filters(const QString &target) const
+{
+    const QString type = target.section(QLatin1Char(':'), 0, 0);
+    const qint64 id = target.section(QLatin1Char(':'), 1).toLongLong();
+    QJsonArray array;
+    if (type == QLatin1String("scene")) {
+        if (id >= 0 && id < qint64(m_scenes.size()))
+            array = video_filters_to_json(m_scenes[std::size_t(id)].filters);
+    } else if (const SourceRecord *record = findSource(SourceId(id))) {
+        array = type == QLatin1String("audio") ? audio_filters_to_json(record->audioFilters)
+                                               : video_filters_to_json(record->filters);
+    }
+    return array.toVariantList();
+}
+
+void EngineController::setFilters(const QString &target, const QVariantList &list)
+{
+    const QString type = target.section(QLatin1Char(':'), 0, 0);
+    const qint64 id = target.section(QLatin1Char(':'), 1).toLongLong();
+    const QJsonArray array = QJsonArray::fromVariantList(list);
+    if (type == QLatin1String("scene")) {
+        if (id < 0 || id >= qint64(m_scenes.size()))
+            return;
+        m_scenes[std::size_t(id)].filters = video_filters_from_json(array);
+        commit(false);
+    } else {
+        SourceRecord *record = findSourceRecord(SourceId(id));
+        if (!record)
+            return;
+        if (type == QLatin1String("audio")) {
+            record->audioFilters = audio_filters_from_json(array);
+            emit audioSourcesChanged();
+            m_saveTimer.start();
+        } else {
+            record->filters = video_filters_from_json(array);
+            commit(false);
+        }
+    }
+    emit filtersChanged(target);
+}
+
+QVariantMap EngineController::sceneInfo(int index) const
+{
+    if (index < 0 || index >= int(m_scenes.size()))
+        return {};
+    const Scene &scene = m_scenes[std::size_t(index)];
+    return QVariantMap{{QStringLiteral("id"), QString::number(scene.id)},
+                       {QStringLiteral("name"), QString::fromStdString(scene.name)},
+                       {QStringLiteral("filterCount"), int(scene.filters.size())}};
+}
+
+/* ---- audio ---- */
+
+std::vector<EngineController::AudioSourceInfo> EngineController::audioSources() const
+{
+    std::vector<AudioSourceInfo> list;
+    if (!g_engine)
+        return list;
+    std::set<SourceId> program, preview;
+    const auto collect = [this](SceneId id, std::set<SourceId> &into) {
+        if (const Scene *scene = findScene(id)) {
+            for (const Layer &layer : scene->layers)
+                if (layer.visible)
+                    into.insert(layer.source);
+            for (const auto &[canvas, layers] : scene->canvasLayers)
+                for (const Layer &layer : layers)
+                    if (layer.visible)
+                        into.insert(layer.source);
+        }
+    };
+    collect(m_program, program);
+    if (m_studioMode)
+        collect(m_preview, preview);
+    for (const SourceRecord &record : m_sources) {
+        if (is_stopped(record.settings))
+            continue;
+        const std::shared_ptr<Source> source = g_engine->source(record.id);
+        if (!source)
+            continue;
+        std::shared_ptr<flux::broadcaster::media::AudioInput> input = source->audio();
+        if (!input)
+            continue;
+        AudioSourceInfo info;
+        info.id = record.id;
+        info.name = record.name;
+        info.kind = QString::fromLatin1(source_kind_id(record.kind));
+        info.icon = kind_icon(record.kind);
+        info.device = QString::fromStdString(setting_or(record.settings, "device", ""));
+        info.global = is_global(record.settings);
+        info.inProgram = info.global || program.count(record.id) > 0;
+        info.inPreview = preview.count(record.id) > 0;
+        info.input = std::move(input);
+        info.presence = info.global ? nullptr : source->presence();
+        info.volumeDb = QString::fromStdString(setting_or(record.settings, "volumeDb", "0")).toDouble();
+        info.muted = setting_or(record.settings, "muted", "0") == "1";
+        info.monitor = QString::fromStdString(setting_or(record.settings, "monitor", "off"));
+        info.offsetMs = QString::fromStdString(setting_or(record.settings, "audioOffsetMs", "0")).toDouble();
+        bool tracksOk = false;
+        const uint tracks = QString::fromStdString(setting_or(record.settings, "tracks", "")).toUInt(&tracksOk);
+        info.tracks = tracksOk ? (tracks & flux::broadcaster::media::kAllAudioTracks) : flux::broadcaster::media::kAllAudioTracks;
+        info.mono = setting_or(record.settings, "mono", "0") == "1";
+        info.pan = std::clamp(QString::fromStdString(setting_or(record.settings, "pan", "0")).toDouble(), -100.0, 100.0);
+        info.filters = record.audioFilters;
+        list.push_back(std::move(info));
+    }
+    return list;
+}
+
+void EngineController::setSourceAudio(SourceId id, const QString &key, const QString &value)
+{
+    SourceRecord *record = findSourceRecord(id);
+    if (!record)
+        return;
+    record->settings[key.toStdString()] = value.toStdString();
+    m_saveTimer.start();
+}
+
+QVariantList EngineController::globalAudio() const
+{
+    QVariantList list;
+    for (const SourceRecord &record : m_sources)
+        if (is_global(record.settings))
+            list.append(QVariantMap{{QStringLiteral("source"), int(record.id)},
+                                    {QStringLiteral("name"), record.name},
+                                    {QStringLiteral("kind"), QString::fromLatin1(source_kind_id(record.kind))},
+                                    {QStringLiteral("icon"), kind_icon(record.kind)},
+                                    {QStringLiteral("device"), QString::fromStdString(setting_or(record.settings, "device", ""))},
+                                    {QStringLiteral("status"), statusOf(record.id)}});
+    return list;
+}
+
+void EngineController::addGlobalAudio(const QString &kind, const QString &device, const QString &name)
+{
+    SourceKind sourceKind;
+    if (!source_kind_from_id(kind.toStdString(), sourceKind) || !is_audio_only(sourceKind))
+        return;
+    SourceSettings settings{{"device", device.toStdString()}, {"global", "1"}};
+    QString label = name;
+    if (label.isEmpty())
+        label = sourceKind == SourceKind::AudioOutput ? tr("Desktop audio") : tr("Mic/Aux");
+    createSource(sourceKind, settings, label);
+    commit(false);
+}
+
+void EngineController::removeGlobalAudio(int source)
+{
+    const SourceRecord *record = findSource(SourceId(source));
+    if (!record || !is_global(record->settings))
+        return;
+    /* Out of any scene too, then gone. */
+    for (Scene &scene : m_scenes) {
+        std::erase_if(scene.layers, [source](const Layer &layer) { return layer.source == SourceId(source); });
+        for (auto &[canvas, layers] : scene.canvasLayers)
+            std::erase_if(layers, [source](const Layer &layer) { return layer.source == SourceId(source); });
+    }
+    std::erase_if(m_sources, [source](const SourceRecord &r) { return r.id == SourceId(source); });
+    if (g_engine)
+        g_engine->destroySource(SourceId(source));
+    commit();
+}
+
+void EngineController::adoptGlobalAudio(const QString &kind, const QString &device, const QString &name,
+                                        double volumeDb, bool muted, const QString &monitor)
+{
+    /* Profile channel kinds: desktop, input, tone. */
+    SourceKind sourceKind = kind == QLatin1String("desktop") ? SourceKind::AudioOutput : SourceKind::AudioInput;
+    const std::string dev = kind == QLatin1String("tone") ? std::string("tone") : device.toStdString();
+    for (const SourceRecord &record : m_sources)
+        if (record.kind == sourceKind && is_global(record.settings) && setting_or(record.settings, "device", "") == dev)
+            return;
+    SourceSettings settings{{"device", dev},
+                            {"global", "1"},
+                            {"volumeDb", QString::number(volumeDb).toStdString()},
+                            {"muted", muted ? "1" : "0"},
+                            {"monitor", monitor.toStdString()}};
+    createSource(sourceKind, settings, name);
+    commit(false);
 }
 
 /* ---- layers ---- */
@@ -774,7 +1605,8 @@ void EngineController::removeLayer(int index)
     layers->erase(layers->begin() + index);
 
     /* A source no scene uses any more is closed (cameras are exclusive). */
-    if (!sourceUsed(source)) {
+    const SourceRecord *removed = findSource(source);
+    if (!sourceUsed(source) && !(removed && is_global(removed->settings))) {
         std::erase_if(m_sources, [source](const SourceRecord &record) { return record.id == source; });
         if (g_engine)
             g_engine->destroySource(source);
@@ -796,6 +1628,135 @@ void EngineController::moveLayer(int index, int delta)
     m_selectedLayer = target;
     emit selectionChanged();
     commit();
+}
+
+/* ---- plugins ---- */
+
+QVariantList EngineController::plugins() const
+{
+    QVariantList list;
+    for (const PluginInfo &p : PluginManager::instance().plugins()) {
+        QStringList offers;
+        for (const std::string &offer : p.offers)
+            offers << QString::fromStdString(offer);
+        list.append(QVariantMap{{QStringLiteral("name"), QString::fromStdString(p.name)},
+                                {QStringLiteral("path"), QDir::toNativeSeparators(QString::fromStdString(p.path))},
+                                {QStringLiteral("loaded"), p.loaded},
+                                {QStringLiteral("error"), QString::fromStdString(p.error)},
+                                {QStringLiteral("offers"), offers.join(QStringLiteral(", "))}});
+    }
+    return list;
+}
+
+QString EngineController::pluginLog() const
+{
+    QStringList lines;
+    for (const std::string &line : PluginManager::instance().recentLog())
+        lines << QString::fromStdString(line);
+    return lines.join(QLatin1Char('\n'));
+}
+
+void EngineController::openPluginsFolder() const
+{
+    const QString folder = Workspace::instance()->dataRoot() + QStringLiteral("/plugins");
+    QDir().mkpath(folder);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+}
+
+/* ---- remote API ---- */
+
+QVariantList EngineController::sceneLayers(int sceneIndex) const
+{
+    QVariantList list;
+    if (sceneIndex < 0 || sceneIndex >= int(m_scenes.size()))
+        return list;
+    for (const Layer &layer : m_scenes[std::size_t(sceneIndex)].layers) {
+        const SourceRecord *source = findSource(layer.source);
+        list.append(QVariantMap{
+            {QStringLiteral("id"), qint64(layer.id)},
+            {QStringLiteral("source"), int(layer.source)},
+            {QStringLiteral("name"), source ? source->name : QString()},
+            {QStringLiteral("kind"), source ? QString::fromLatin1(source_kind_id(source->kind)) : QString()},
+            {QStringLiteral("visible"), layer.visible},
+            {QStringLiteral("locked"), layer.locked},
+        });
+    }
+    return list;
+}
+
+bool EngineController::setSceneLayer(int sceneIndex, qint64 layerId, const QString &key, bool value)
+{
+    if (sceneIndex < 0 || sceneIndex >= int(m_scenes.size()))
+        return false;
+    for (Layer &layer : m_scenes[std::size_t(sceneIndex)].layers) {
+        if (qint64(layer.id) != layerId)
+            continue;
+        if (key == QLatin1String("visible"))
+            layer.visible = value;
+        else if (key == QLatin1String("locked"))
+            layer.locked = value;
+        else
+            return false;
+        emit selectionChanged();
+        commit();
+        return true;
+    }
+    return false;
+}
+
+void EngineController::setProgramScene(int index)
+{
+    if (index < 0 || index >= int(m_scenes.size()))
+        return;
+    const SceneId id = m_scenes[std::size_t(index)].id;
+    if (id == m_program)
+        return;
+    transitionTo(id, false);
+    m_selectedLayer = -1;
+    emit selectionChanged();
+    commit();
+}
+
+bool EngineController::setPreviewScene(int index)
+{
+    if (!m_studioMode || index < 0 || index >= int(m_scenes.size()))
+        return false;
+    activateScene(index);
+    return true;
+}
+
+int EngineController::createScene(const QString &name)
+{
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty())
+        return -1;
+    for (const Scene &scene : m_scenes)
+        if (QString::fromStdString(scene.name) == trimmed)
+            return -1;
+    Scene scene;
+    scene.id = m_nextSceneId++;
+    scene.name = trimmed.toStdString();
+    m_scenes.push_back(scene);
+    commit(false);
+    return int(m_scenes.size()) - 1;
+}
+
+QVariantList EngineController::allSources() const
+{
+    QVariantList list;
+    for (const SourceRecord &record : m_sources) {
+        const bool audio = is_audio_only(record.kind) || record.kind == SourceKind::Media ||
+                           record.kind == SourceKind::Ndi || record.kind == SourceKind::WhipInput ||
+                           record.kind == SourceKind::Browser;
+        list.append(QVariantMap{
+            {QStringLiteral("source"), int(record.id)},
+            {QStringLiteral("name"), record.name},
+            {QStringLiteral("kind"), QString::fromLatin1(source_kind_id(record.kind))},
+            {QStringLiteral("kindLabel"), kind_label(record.kind)},
+            {QStringLiteral("audio"), audio},
+        });
+    }
+    return list;
 }
 
 void EngineController::setLayerVisible(int index, bool visible)
@@ -842,6 +1803,8 @@ void EngineController::setLayerProperty(const QString &key, double value)
     else if (key == QLatin1String("cropTop")) t.cropTop = std::max(0.0f, v);
     else if (key == QLatin1String("cropRight")) t.cropRight = std::max(0.0f, v);
     else if (key == QLatin1String("cropBottom")) t.cropBottom = std::max(0.0f, v);
+    else if (key == QLatin1String("scaling")) t.scaling = v >= 0.5f ? LayerScaling::Fsr : LayerScaling::Bilinear;
+    else if (key == QLatin1String("sharpness")) t.fsrSharpness = std::clamp(v / 100.0f, 0.0f, 1.0f);
     else return;
     emit selectionChanged();
     commit(false);
@@ -885,17 +1848,62 @@ void EngineController::commit(bool layersToo)
         state->canvases = m_canvases;
         state->viewCanvas = m_viewCanvas;
         state->scenes = m_scenes;
+        for (const SourceRecord &record : m_sources)
+            if (has_enabled(record.filters))
+                state->sourceFilters[record.id] = record.filters;
         state->program = m_program;
         state->preview = m_preview;
         state->previewEnabled = m_studioMode;
         state->transitionActive = m_transitionActive;
         state->transition = m_transition;
+        state->previewAfter = m_previewAfter;
         g_engine->setState(std::move(state));
     }
     emit scenesChanged();
     if (layersToo)
         emit layersChanged();
+    emit audioSourcesChanged();
     m_saveTimer.start();
+}
+
+void EngineController::adoptWindow(QQuickWindow *window)
+{
+    if (!window || !g_engine || QQuickWindow::graphicsApi() != QSGRendererInterface::Direct3D12)
+        return;
+    window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceAndContext(g_engine->context().device(),
+                                                                         g_engine->context().queue()));
+}
+
+void EngineController::setProjector(int id, const QString &kind, int sceneId, int canvas, int width, int height,
+                                    int fps)
+{
+    if (!g_engine || id <= 0)
+        return;
+    ProjectorSpec spec;
+    spec.kind = kind == QLatin1String("scene")     ? ProjectorSpec::Kind::Scene
+                : kind == QLatin1String("preview") ? ProjectorSpec::Kind::Preview
+                                                   : ProjectorSpec::Kind::Program;
+    spec.scene = SceneId(sceneId);
+    spec.canvas = CanvasId(canvas);
+    spec.width = std::uint32_t(std::clamp(width, 0, 7680));
+    spec.height = std::uint32_t(std::clamp(height, 0, 4320));
+    spec.fps = fps;
+    g_engine->setProjector(id, spec);
+}
+
+void EngineController::removeProjector(int id)
+{
+    if (g_engine)
+        g_engine->removeProjector(id);
+}
+
+double EngineController::canvasAspectOf(int canvas) const
+{
+    for (const CanvasInfo &info : m_canvases)
+        if (int(info.id) == canvas && info.height)
+            return double(info.width) / double(info.height);
+    const Canvas main = g_engine ? g_engine->canvas() : Canvas{};
+    return main.height ? double(main.width) / double(main.height) : 16.0 / 9.0;
 }
 
 void EngineController::pollStats()
@@ -920,7 +1928,7 @@ void EngineController::pollStats()
     /* Source states change on their own (a camera opens, a window closes). */
     QStringList statuses;
     for (const Layer &layer : shownLayers())
-        statuses << QString::fromStdString(g_engine->sourceStatus(layer.source));
+        statuses << statusOf(layer.source);
     if (statuses != m_lastStatuses) {
         m_lastStatuses = statuses;
         emit layersChanged();
@@ -984,16 +1992,70 @@ void EngineController::updateTitleCues()
             {QStringLiteral("row"), m_cuedRows.value(int(record.id), -1)},
         });
     }
-    if (cues != m_titleCues) {
-        m_titleCues = cues;
-        emit titleCuesChanged();
+    /* Every title of the store, with the cue state of its sources: the one
+     * in the program first, else any on air. */
+    QVariantList graphics;
+    for (const QVariant &entry : std::as_const(m_motionTitles)) {
+        const QVariantMap title = entry.toMap();
+        const QString id = title.value(QStringLiteral("id")).toString();
+        QVariantList sources;
+        QVariantMap state;
+        bool inProgram = false;
+        for (const QVariant &cueEntry : std::as_const(cues)) {
+            const QVariantMap cue = cueEntry.toMap();
+            const SourceRecord *record = findSource(SourceId(cue.value(QStringLiteral("source")).toInt()));
+            if (!record)
+                continue;
+            const auto titleId = record->settings.find("title");
+            if (titleId == record->settings.end() || QString::fromStdString(titleId->second) != id)
+                continue;
+            sources.append(int(record->id));
+            const bool program = cue.value(QStringLiteral("inProgram")).toBool();
+            const bool onAir = cue.value(QStringLiteral("active")).toBool() || cue.value(QStringLiteral("pending")).toBool();
+            if (state.isEmpty() || (program && !inProgram) || (onAir && !state.value(QStringLiteral("active")).toBool()))
+                state = cue;
+            inProgram = inProgram || program;
+        }
+        QVariantMap graphic{
+            {QStringLiteral("id"), id},
+            {QStringLiteral("name"), title.value(QStringLiteral("label"))},
+            {QStringLiteral("width"), title.value(QStringLiteral("width"))},
+            {QStringLiteral("height"), title.value(QStringLiteral("height"))},
+            {QStringLiteral("thumbnail"), title.value(QStringLiteral("thumbnail"))},
+            {QStringLiteral("rows"), title.value(QStringLiteral("rows"))},
+            {QStringLiteral("columns"), title.value(QStringLiteral("columns"))},
+            {QStringLiteral("cells"), title.value(QStringLiteral("cells"))},
+            {QStringLiteral("kinds"), title.value(QStringLiteral("kinds"))},
+            {QStringLiteral("meta"), title.value(QStringLiteral("meta"))},
+            {QStringLiteral("sources"), sources},
+            {QStringLiteral("inCollection"), !sources.isEmpty()},
+            {QStringLiteral("inProgram"), inProgram},
+            {QStringLiteral("source"), state.isEmpty() ? -1 : state.value(QStringLiteral("source")).toInt()},
+            {QStringLiteral("status"), state.value(QStringLiteral("status"))},
+            {QStringLiteral("active"), state.value(QStringLiteral("active")).toBool()},
+            {QStringLiteral("ending"), state.value(QStringLiteral("ending")).toBool()},
+            {QStringLiteral("pending"), state.value(QStringLiteral("pending")).toBool()},
+            {QStringLiteral("remaining"), state.value(QStringLiteral("remaining")).toDouble()},
+            {QStringLiteral("row"), state.isEmpty() ? -1 : state.value(QStringLiteral("row")).toInt()},
+        };
+        graphics.append(graphic);
     }
+    const bool changed = cues != m_titleCues || graphics != m_graphics;
+    m_titleCues = cues;
+    m_graphics = graphics;
+    if (changed)
+        emit titleCuesChanged();
 }
 
 void EngineController::refreshMotionTitles()
 {
-    if (!g_engine || m_motionState == QLatin1String("loading"))
+    if (!g_engine)
         return;
+    /* The store changed while it was listed: list it again after. */
+    if (m_motionState == QLatin1String("loading")) {
+        m_motionRefreshAgain = true;
+        return;
+    }
     m_motionState = QStringLiteral("loading");
     emit motionTitlesChanged();
     /* The server may take seconds to start: ask on a thread. */
@@ -1007,6 +2069,7 @@ void EngineController::refreshMotionTitles()
                                     {QStringLiteral("label"), QString::fromStdString(title.name)},
                                     {QStringLiteral("width"), int(title.width)},
                                     {QStringLiteral("height"), int(title.height)},
+                                    {QStringLiteral("kinds"), QString::fromStdString(title.kinds)},
                                     {QStringLiteral("rows"), [&title] {
                                          QStringList rows;
                                          for (const std::string &row : title.rows)
@@ -1033,6 +2096,10 @@ void EngineController::refreshMotionTitles()
                                          }
                                          return cells;
                                      }()},
+                                    {QStringLiteral("meta"),
+                                     QJsonDocument::fromJson(QByteArray::fromBase64(QByteArray::fromStdString(title.meta)))
+                                         .object()
+                                         .toVariantMap()},
                                     {QStringLiteral("thumbnail"),
                                      title.thumbnail.empty()
                                          ? QString()
@@ -1045,6 +2112,9 @@ void EngineController::refreshMotionTitles()
             self->m_motionTitles = list;
             self->m_motionState = state;
             emit self->motionTitlesChanged();
+            self->updateTitleCues();
+            if (std::exchange(self->m_motionRefreshAgain, false))
+                self->refreshMotionTitles();
         });
     }).detach();
 }
@@ -1093,6 +2163,306 @@ void EngineController::editTitle(int source)
         setError(tr("The Flux Motion editor could not be started."));
 }
 
+/* ---- Graphics dock ---- */
+
+QVariantMap EngineController::motionTitle(const QString &id) const
+{
+    for (const QVariant &entry : m_motionTitles) {
+        const QVariantMap title = entry.toMap();
+        if (title.value(QStringLiteral("id")).toString() == id)
+            return title;
+    }
+    return {};
+}
+
+int EngineController::graphicSource(const QString &id) const
+{
+    int found = -1;
+    for (const QVariant &entry : m_titleCues) {
+        const QVariantMap cue = entry.toMap();
+        const SourceRecord *record = findSource(SourceId(cue.value(QStringLiteral("source")).toInt()));
+        const auto title = record ? record->settings.find("title") : SourceSettings::const_iterator{};
+        if (!record || title == record->settings.end() || QString::fromStdString(title->second) != id)
+            continue;
+        if (cue.value(QStringLiteral("inProgram")).toBool())
+            return int(record->id);
+        if (found < 0)
+            found = int(record->id);
+    }
+    return found;
+}
+
+void EngineController::motionRequest(const QStringList &fields, std::function<void(bool, const QString &)> then)
+{
+    if (!g_engine)
+        return;
+    QPointer<EngineController> self(this);
+    std::vector<std::string> request;
+    for (const QString &field : fields)
+        request.push_back(field.toStdString());
+    const QString action = fields.value(0);
+    /* Starting the server can take seconds: not on this thread. */
+    std::thread([self, request, action, then] {
+        const auto link = g_engine->motion();
+        if (!link)
+            return;
+        link->request(request, [self, action, then](bool ok, const std::string &result) {
+            const QString text = QString::fromStdString(result);
+            QMetaObject::invokeMethod(qApp, [self, action, ok, text, then] {
+                if (!self)
+                    return;
+                if (!ok)
+                    self->setError(text);
+                if (then)
+                    then(ok, text);
+                emit self->graphicsDone(action, ok, text);
+            });
+        });
+    }).detach();
+}
+
+int EngineController::graphicsCall(const QString &command, const QVariantList &args)
+{
+    const int token = ++m_graphicsToken;
+    std::vector<std::string> request{command.toStdString()};
+    for (const QVariant &arg : args) {
+        const auto type = arg.metaType().id();
+        if (type == QMetaType::QVariantMap || type == QMetaType::QVariantList || type == QMetaType::QStringList) {
+            const QByteArray json = QJsonDocument::fromVariant(arg).toJson(QJsonDocument::Compact);
+            request.push_back(json.toBase64().toStdString());
+        } else if (type == QMetaType::Bool) {
+            request.push_back(arg.toBool() ? "1" : "0");
+        } else {
+            request.push_back(arg.toString().toStdString());
+        }
+    }
+    QPointer<EngineController> self(this);
+    const auto answer = [self, token](bool ok, const QString &text) {
+        QMetaObject::invokeMethod(qApp, [self, token, ok, text] {
+            if (!self)
+                return;
+            QVariant result = text;
+            if (ok && text.startsWith(QLatin1String("json:")))
+                result = QJsonDocument::fromJson(QByteArray::fromBase64(text.mid(5).toLatin1())).toVariant();
+            else if (!ok && text.startsWith(QLatin1String("Unknown command")))
+                result = tr("This needs a newer Flux Motion: update Flux Motion.");
+            emit self->graphicsReply(token, ok, result);
+        });
+    };
+    if (!g_engine) {
+        QTimer::singleShot(0, this, [answer] { answer(false, tr("The engine is not running.")); });
+        return token;
+    }
+    /* Starting the server can take seconds: not on this thread. */
+    std::thread([request, answer] {
+        const auto link = g_engine->motion();
+        if (!link)
+            return answer(false, tr("Flux Motion is not available."));
+        link->request(request, [answer](bool ok, const std::string &result) {
+            answer(ok, QString::fromStdString(result));
+        });
+    }).detach();
+    return token;
+}
+
+void EngineController::newGraphic(const QString &name)
+{
+    /* As in the Flux Motion dock: a blank title, opened in the editor. */
+    motionRequest({QStringLiteral("new"), name.isEmpty() ? tr("New Title") : name}, [this](bool ok, const QString &id) {
+        if (ok)
+            editGraphic(id);
+    });
+}
+
+void EngineController::duplicateGraphic(const QString &id)
+{
+    motionRequest({QStringLiteral("duplicate"), id});
+}
+
+void EngineController::renameGraphic(const QString &id, const QString &name)
+{
+    if (name.trimmed().isEmpty())
+        return;
+    motionRequest({QStringLiteral("rename"), id, name.trimmed()});
+}
+
+void EngineController::deleteGraphic(const QString &id, bool removeSources)
+{
+    motionRequest({QStringLiteral("delete"), id}, [this, id, removeSources](bool ok, const QString &) {
+        if (!ok || !removeSources)
+            return;
+        std::set<SourceId> gone;
+        for (const SourceRecord &record : m_sources) {
+            const auto title = record.settings.find("title");
+            if (record.kind == SourceKind::Title && title != record.settings.end() &&
+                QString::fromStdString(title->second) == id)
+                gone.insert(record.id);
+        }
+        if (gone.empty())
+            return;
+        const auto drop = [&](std::vector<Layer> &layers) {
+            std::erase_if(layers, [&](const Layer &layer) { return gone.count(layer.source) > 0; });
+        };
+        for (Scene &scene : m_scenes) {
+            drop(scene.layers);
+            for (auto &[canvas, layers] : scene.canvasLayers)
+                drop(layers);
+        }
+        std::erase_if(m_sources, [&](const SourceRecord &record) { return gone.count(record.id) > 0; });
+        for (SourceId source : gone)
+            if (g_engine)
+                g_engine->destroySource(source);
+        m_selectedLayer = std::min(m_selectedLayer, int(shownLayers().size()) - 1);
+        emit selectionChanged();
+        commit();
+    });
+}
+
+void EngineController::importGraphic(const QUrl &file)
+{
+    const QString path = QDir::toNativeSeparators(file.toLocalFile());
+    if (!path.isEmpty())
+        motionRequest({QStringLiteral("import"), path});
+}
+
+void EngineController::exportGraphic(const QString &id, const QUrl &file)
+{
+    QString path = QDir::toNativeSeparators(file.toLocalFile());
+    if (path.isEmpty())
+        return;
+    if (!path.endsWith(QStringLiteral(".fxm"), Qt::CaseInsensitive) &&
+        !path.endsWith(QStringLiteral(".fxmt"), Qt::CaseInsensitive))
+        path += QStringLiteral(".fxm");
+    motionRequest({QStringLiteral("export"), id, path});
+}
+
+void EngineController::editGraphic(const QString &id)
+{
+    const QString renderer = QString::fromStdWString(MotionLink::rendererPath());
+    const QString editor = QFileInfo(renderer).absolutePath() + QStringLiteral("/Flux Motion.exe");
+    if (renderer.isEmpty() || !QFileInfo::exists(editor)) {
+        setError(tr("The Flux Motion editor was not found."));
+        return;
+    }
+    if (!QProcess::startDetached(editor, {QStringLiteral("--title-id"), id}, QFileInfo(editor).absolutePath()))
+        setError(tr("The Flux Motion editor could not be started."));
+}
+
+void EngineController::addGraphicToScene(const QString &id)
+{
+    const QVariantMap title = motionTitle(id);
+    if (title.isEmpty())
+        return;
+    addSource(QStringLiteral("title"), id, title.value(QStringLiteral("label")).toString());
+}
+
+bool EngineController::cueGraphic(const QString &id, int row)
+{
+    const int source = graphicSource(id);
+    if (source < 0) {
+        setError(tr("Add the title to a scene to cue it."));
+        return false;
+    }
+    if (row >= 0)
+        cueTitleRow(source, row);
+    else
+        cueTitle(source);
+    return true;
+}
+
+void EngineController::uncueGraphic(const QString &id)
+{
+    /* Every source of the title: a title without cue rows is cued per source. */
+    for (const SourceRecord &record : m_sources) {
+        const auto title = record.settings.find("title");
+        if (record.kind == SourceKind::Title && title != record.settings.end() &&
+            QString::fromStdString(title->second) == id)
+            uncueTitle(int(record.id));
+    }
+}
+
+void EngineController::addCueRow(const QString &id, int after)
+{
+    motionRequest({QStringLiteral("row-add"), id, QString::number(after)});
+}
+
+void EngineController::deleteCueRow(const QString &id, int row)
+{
+    motionRequest({QStringLiteral("row-delete"), id, QString::number(row)});
+}
+
+void EngineController::moveCueRow(const QString &id, int row, int delta)
+{
+    motionRequest({QStringLiteral("row-move"), id, QString::number(row), QString::number(delta < 0 ? -1 : 1)});
+}
+
+void EngineController::setCueCell(const QString &id, int row, int column, const QString &value)
+{
+    motionRequest({QStringLiteral("cell"), id, QString::number(row), QString::number(column), value});
+}
+
+void EngineController::importCueRows(const QString &id, const QUrl &file, bool append)
+{
+    QFile input(file.toLocalFile());
+    if (!input.open(QIODevice::ReadOnly)) {
+        setError(tr("%1 could not be read.").arg(QFileInfo(input).fileName()));
+        return;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(input.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError) {
+        setError(tr("%1: %2").arg(QFileInfo(input).fileName(), parseError.errorString()));
+        return;
+    }
+    /* The Flux Motion dock's format: an array of rows, or an object with
+     * "rows" (or "live_text_rows"). */
+    QJsonArray rows;
+    if (document.isArray())
+        rows = document.array();
+    else if (document.object().value(QStringLiteral("rows")).isArray())
+        rows = document.object().value(QStringLiteral("rows")).toArray();
+    else if (document.object().value(QStringLiteral("live_text_rows")).isArray())
+        rows = document.object().value(QStringLiteral("live_text_rows")).toArray();
+    else {
+        setError(tr("%1 has no cue rows.").arg(QFileInfo(input).fileName()));
+        return;
+    }
+    for (const QJsonValue &row : std::as_const(rows))
+        if (!row.isArray()) {
+            setError(tr("%1: every cue row must be a list of values.").arg(QFileInfo(input).fileName()));
+            return;
+        }
+    const QByteArray data = QJsonDocument(rows).toJson(QJsonDocument::Compact).toBase64();
+    motionRequest({QStringLiteral("rows-set"), id, append ? QStringLiteral("1") : QStringLiteral("0"),
+                   QString::fromLatin1(data)});
+}
+
+void EngineController::exportCueRows(const QString &id, const QUrl &file)
+{
+    const QVariantMap title = motionTitle(id);
+    if (title.isEmpty())
+        return;
+    QString path = file.toLocalFile();
+    if (!path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
+        path += QStringLiteral(".json");
+    QJsonArray columns;
+    for (const QString &column : title.value(QStringLiteral("columns")).toStringList())
+        columns.append(QJsonObject{{QStringLiteral("name"), column}});
+    QJsonArray rows;
+    for (const QVariant &row : title.value(QStringLiteral("cells")).toList())
+        rows.append(QJsonArray::fromStringList(row.toStringList()));
+    const QJsonObject root{
+        {QStringLiteral("format"), QStringLiteral("Flux Motion live text cues")},
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("title"), title.value(QStringLiteral("label")).toString()},
+        {QStringLiteral("columns"), columns},
+        {QStringLiteral("rows"), rows},
+    };
+    QSaveFile output(path);
+    if (!output.open(QIODevice::WriteOnly) || output.write(QJsonDocument(root).toJson()) < 0 || !output.commit())
+        setError(tr("%1 could not be written.").arg(QFileInfo(path).fileName()));
+}
+
 void EngineController::logEvent(const QString &event) const
 {
     const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/logs");
@@ -1110,12 +2480,53 @@ void EngineController::logEvent(const QString &event) const
 
 QString EngineController::collectionPath() const
 {
-    /* FLUX_BROADCASTER_COLLECTION points at another file (tests, demos). */
-    const QString override = qEnvironmentVariable("FLUX_BROADCASTER_COLLECTION");
-    if (!override.isEmpty())
-        return override;
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) +
-           QStringLiteral("/scene-collection.json");
+    /* The scene collection in use (FLUX_BROADCASTER_COLLECTION pins one). */
+    return Workspace::instance()->collectionPath();
+}
+
+void EngineController::saveNow()
+{
+    m_saveTimer.stop();
+    save();
+}
+
+void EngineController::reloadCollection()
+{
+    m_saveTimer.stop();
+    m_transitionTimer.stop();
+    m_transitionActive = false;
+    m_previewAfter = 0;
+    m_transitionKind = TransitionKind::Fade;
+    m_swapScenes = true;
+    /* Every source of the old collection closes (cameras are exclusive). */
+    for (const SourceRecord &record : m_sources)
+        if (g_engine)
+            g_engine->destroySource(record.id);
+    m_sources.clear();
+    m_scenes.clear();
+    m_canvases.clear();
+    m_canvas = Canvas{};
+    m_viewCanvas = kMainCanvas;
+    m_nextSceneId = 1;
+    m_nextLayerId = 1;
+    m_nextCanvasId = 1;
+    m_program = m_preview = 0;
+    m_selectedLayer = -1;
+    m_cuedRows.clear();
+    m_studioMode = true;
+    m_transitionMs = 300;
+    load();
+    commit();
+    logEvent(QStringLiteral("collection\t%1").arg(Workspace::instance()->collection()));
+    emit scenesChanged();
+    emit layersChanged();
+    emit selectionChanged();
+    emit studioModeChanged();
+    emit transitionChanged();
+    emit canvasesChanged();
+    updateTitleCues();
+    if (hasTitleSources())
+        refreshMotionTitles();
 }
 
 void EngineController::createDefaultCollection()
@@ -1179,6 +2590,10 @@ void EngineController::load()
         m_viewCanvas = kMainCanvas;
     m_studioMode = root.value(QStringLiteral("studioMode")).toBool(true);
     m_transitionMs = root.value(QStringLiteral("transitionMs")).toInt(300);
+    if (TransitionKind kind; transition_kind_from_id(
+            root.value(QStringLiteral("transitionKind")).toString().toStdString(), kind) && kind != TransitionKind::Cut)
+        m_transitionKind = kind;
+    m_swapScenes = root.value(QStringLiteral("swapScenes")).toBool(true);
 
     /* Saved source id -> id in this session. */
     std::map<SourceId, SourceId> remap;
@@ -1194,8 +2609,13 @@ void EngineController::load()
             settings[it.key().toStdString()] = it.value().toString().toStdString();
         const QString name = object.value(QStringLiteral("name")).toString();
         const SourceId wanted = SourceId(object.value(QStringLiteral("id")).toInteger());
-        if (const SourceId created = createSource(kind, settings, name, wanted))
+        if (const SourceId created = createSource(kind, settings, name, wanted)) {
             remap[wanted] = created;
+            if (SourceRecord *record = findSourceRecord(created)) {
+                record->filters = video_filters_from_json(object.value(QStringLiteral("filters")).toArray());
+                record->audioFilters = audio_filters_from_json(object.value(QStringLiteral("audioFilters")).toArray());
+            }
+        }
     }
 
     for (const QJsonValue &value : root.value(QStringLiteral("scenes")).toArray()) {
@@ -1227,11 +2647,15 @@ void EngineController::load()
                 t.cropTop = float(l.value(QStringLiteral("cropTop")).toDouble());
                 t.cropRight = float(l.value(QStringLiteral("cropRight")).toDouble());
                 t.cropBottom = float(l.value(QStringLiteral("cropBottom")).toDouble());
+                t.scaling = l.value(QStringLiteral("scaling")).toString() == QLatin1String("fsr") ? LayerScaling::Fsr
+                                                                                                 : LayerScaling::Bilinear;
+                t.fsrSharpness = float(std::clamp(l.value(QStringLiteral("fsrSharpness")).toDouble(0.9), 0.0, 1.0));
                 layers.push_back(layer);
             }
             return layers;
         };
         scene.layers = readLayers(object.value(QStringLiteral("layers")).toArray());
+        scene.filters = video_filters_from_json(object.value(QStringLiteral("filters")).toArray());
         const QJsonObject layouts = object.value(QStringLiteral("canvasLayouts")).toObject();
         for (auto it = layouts.begin(); it != layouts.end(); ++it) {
             const CanvasId canvas = it.key().toULongLong();
@@ -1262,12 +2686,17 @@ void EngineController::save() const
         QJsonObject settings;
         for (const auto &[key, value] : record.settings)
             settings.insert(QString::fromStdString(key), QString::fromStdString(value));
-        sources.append(QJsonObject{
+        QJsonObject source{
             {QStringLiteral("id"), qint64(record.id)},
             {QStringLiteral("kind"), QString::fromLatin1(source_kind_id(record.kind))},
             {QStringLiteral("name"), record.name},
             {QStringLiteral("settings"), settings},
-        });
+        };
+        if (!record.filters.empty())
+            source.insert(QStringLiteral("filters"), video_filters_to_json(record.filters));
+        if (!record.audioFilters.empty())
+            source.insert(QStringLiteral("audioFilters"), audio_filters_to_json(record.audioFilters));
+        sources.append(source);
     }
     const auto writeLayers = [](const std::vector<Layer> &list) {
         QJsonArray layers;
@@ -1288,6 +2717,8 @@ void EngineController::save() const
                 {QStringLiteral("cropTop"), t.cropTop},
                 {QStringLiteral("cropRight"), t.cropRight},
                 {QStringLiteral("cropBottom"), t.cropBottom},
+                {QStringLiteral("scaling"), t.scaling == LayerScaling::Fsr ? QStringLiteral("fsr") : QStringLiteral("bilinear")},
+                {QStringLiteral("fsrSharpness"), t.fsrSharpness},
             });
         }
         return layers;
@@ -1299,6 +2730,8 @@ void EngineController::save() const
             {QStringLiteral("name"), QString::fromStdString(scene.name)},
             {QStringLiteral("layers"), writeLayers(scene.layers)},
         };
+        if (!scene.filters.empty())
+            object.insert(QStringLiteral("filters"), video_filters_to_json(scene.filters));
         QJsonObject layouts;
         for (const auto &[canvas, layers] : scene.canvasLayers)
             layouts.insert(QString::number(canvas), writeLayers(layers));
@@ -1321,6 +2754,8 @@ void EngineController::save() const
         {QStringLiteral("viewCanvas"), qint64(m_viewCanvas)},
         {QStringLiteral("studioMode"), m_studioMode},
         {QStringLiteral("transitionMs"), m_transitionMs},
+        {QStringLiteral("transitionKind"), transitionKind()},
+        {QStringLiteral("swapScenes"), m_swapScenes},
         {QStringLiteral("program"), qint64(m_program)},
         {QStringLiteral("preview"), qint64(m_preview)},
         {QStringLiteral("sources"), sources},

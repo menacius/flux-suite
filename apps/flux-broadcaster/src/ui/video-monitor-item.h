@@ -15,6 +15,8 @@ class VideoMonitorItem : public QQuickRhiItem {
     QML_ELEMENT
 
     Q_PROPERTY(Output output READ output WRITE setOutput NOTIFY outputChanged)
+    /* Above 0: that projector's picture (EngineController::setProjector). */
+    Q_PROPERTY(int projector READ projector WRITE setProjector NOTIFY outputChanged)
     /* False when the interface did not get the engine's device (another
      * graphics API was forced, or the import failed); nothing is drawn. */
     Q_PROPERTY(bool sharedDevice READ sharedDevice NOTIFY sharedDeviceChanged)
@@ -29,6 +31,8 @@ public:
 
     Output output() const { return m_output; }
     void setOutput(Output output);
+    int projector() const { return m_projector; }
+    void setProjector(int id);
     bool sharedDevice() const { return m_sharedDevice; }
     double gpuFrameMs() const { return m_gpuFrameMs; }
 
@@ -45,6 +49,7 @@ private:
     void report(bool sharedDevice, double gpuMs);
 
     Output m_output = Output::Program;
+    int m_projector = 0;
     bool m_sharedDevice = true;
     double m_gpuFrameMs = 0.0;
 };

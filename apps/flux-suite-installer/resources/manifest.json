@@ -96,6 +96,39 @@
           "Live text cues that changed on air show a reload icon and re-cue with the changes; the outro plays the version that went on air."
         ]
       }
+    },
+    {
+      "id": "broadcaster",
+      "name": "Flux Broadcaster",
+      "tagline": "Live production and streaming",
+      "description": "Mix scenes, sources and audio, then stream and record with GPU compositing and Flux Motion titles.",
+      "version": "2027 - v.0.1.0-alpha",
+      "accent": "#e2711a",
+      "glyph": "FB",
+      "icon": ":/flux/icons/flux-broadcaster.svg",
+      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v.0.1.0-alpha_windows-x64.zip",
+      "url": "",
+      "sha256": "5948d0193c6b8fefd017b1ddc613b544158c92567e95953d15c53c5da4e279ee",
+      "size": 62672510,
+      "installFolder": "Flux Broadcaster",
+      "executable": "Flux Broadcaster.exe",
+      "platforms": [
+        "windows"
+      ],
+      "packageRoot": "",
+      "kind": "application",
+      "archiveLimit": 3,
+      "changelog": {
+        "fromVersion": "",
+        "version": "2027 - v.0.1.0-alpha",
+        "entries": [
+          "First release: Direct3D 12 compositor with scenes, sources, filters, transitions and Studio Mode.",
+          "Stream and record with hardware encoders: RTMP, SRT, WHIP and multitrack audio with LUFS metering.",
+          "Flux Motion titles live in the Graphics dock, with cue, take and out.",
+          "Per-layer FSR 1 upscaling, HDR output and colour management.",
+          "Remote control over WebSocket (obs-websocket 5 compatible) and a C plugin SDK."
+        ]
+      }
     }
   ]
 }

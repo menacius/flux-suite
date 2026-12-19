@@ -94,16 +94,15 @@ public:
     void synchronize(QQuickRhiItem *item) override
     {
         auto *monitor = static_cast<VideoMonitorItem *>(item);
+        m_projector = monitor->projector();
         if (!m_frameEndConnected && monitor->window() && m_shared) {
             /* After Qt submits a frame, tell the engine which slots it read. */
             m_frameEndConnected = true;
             ID3D12CommandQueue *queue = m_queue;
-            QObject::connect(monitor->window(), &QQuickWindow::afterFrameEnd, monitor->window(), [queue] {
-                Engine *engine = EngineController::engine();
-                if (!engine)
-                    return;
-                if (const std::uint64_t value = engine->completeInterfaceReads())
-                    queue->Signal(engine->interfaceFence(), value);
+            const int projector = m_projector;
+            QObject::connect(monitor->window(), &QQuickWindow::afterFrameEnd, monitor->window(), [queue, projector] {
+                if (Engine *engine = EngineController::engine())
+                    engine->completeInterfaceReads(projector, queue);
             }, Qt::DirectConnection);
         }
         m_output = monitor->output() == VideoMonitorItem::Output::Program ? EngineOutput::Program
@@ -131,11 +130,11 @@ public:
 
         QRhiShaderResourceBindings *srb = nullptr;
         if (m_shared && engine) {
-            const Engine::OutputFrame frame = engine->latest(m_output);
+            const Engine::OutputFrame frame = engine->latest(m_output, m_projector);
             if (frame.generation != m_generation || m_wrappedOutput != m_output)
                 wrapRing(rhi, engine, frame);
             if (frame.slot >= 0 && m_slots[frame.slot].texture) {
-                engine->beginInterfaceRead(frame.slot);
+                engine->beginInterfaceRead(frame.slot, m_projector);
                 /* GPU-side: Qt's queue waits for the engine frame. */
                 m_queue->Wait(engine->context().frameFence(), frame.fenceValue);
                 /* The engine leaves every slot in PIXEL_SHADER_RESOURCE. */
@@ -174,7 +173,7 @@ private:
             Slot &s = m_slots[slot];
             s.srb.reset();
             s.texture.reset();
-            void *native = engine->outputTexture(m_output, slot);
+            void *native = engine->outputTexture(m_output, slot, m_projector);
             if (!native)
                 continue;
             s.texture.reset(rhi->newTexture(QRhiTexture::RGBA8, QSize(int(frame.width), int(frame.height))));
@@ -206,6 +205,7 @@ private:
     std::uint64_t m_generation = 0;
     EngineOutput m_output = EngineOutput::Program;
     EngineOutput m_wrappedOutput = EngineOutput::Program;
+    int m_projector = 0; /* set once, before the first frame */
     bool m_checkedDevice = false;
     bool m_frameEndConnected = false;
     ID3D12CommandQueue *m_queue = nullptr;
@@ -228,6 +228,15 @@ void VideoMonitorItem::setOutput(Output output)
     if (m_output == output)
         return;
     m_output = output;
+    emit outputChanged();
+    update();
+}
+
+void VideoMonitorItem::setProjector(int id)
+{
+    if (m_projector == id)
+        return;
+    m_projector = id;
     emit outputChanged();
     update();
 }

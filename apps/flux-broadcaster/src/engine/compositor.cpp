@@ -2,9 +2,48 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <string>
 
 namespace flux::broadcaster::engine {
+
+const char *transition_kind_id(TransitionKind kind)
+{
+    switch (kind) {
+    case TransitionKind::Cut: return "cut";
+    case TransitionKind::Fade: return "fade";
+    case TransitionKind::FadeBlack: return "fade_black";
+    case TransitionKind::Wipe: return "wipe";
+    case TransitionKind::Slide: return "slide";
+    }
+    return "fade";
+}
+
+bool transition_kind_from_id(const std::string &id, TransitionKind &kind)
+{
+    for (const TransitionKind k : {TransitionKind::Cut, TransitionKind::Fade, TransitionKind::FadeBlack,
+                                   TransitionKind::Wipe, TransitionKind::Slide})
+        if (id == transition_kind_id(k)) {
+            kind = k;
+            return true;
+        }
+    return false;
+}
+
+TransitionLevels transition_levels(TransitionKind kind, double progress)
+{
+    if (progress >= 1.0 || kind == TransitionKind::Cut)
+        return {0.0f, 1.0f};
+    const float mix = transition_mix(progress);
+    if (kind == TransitionKind::FadeBlack)
+        return {std::max(0.0f, 1.0f - 2.0f * mix), std::max(0.0f, 2.0f * mix - 1.0f)};
+    constexpr float kHalfPi = 1.57079633f;
+    return {std::cos(mix * kHalfPi), std::sin(mix * kHalfPi)};
+}
+
 
 namespace {
 
@@ -119,9 +158,317 @@ struct Compositor::Draw {
     DrawConstants constants;
 };
 
-void Compositor::beginFrame()
+void Compositor::beginFrame(const RenderState &state)
 {
     m_pictures.clear();
+    m_filtered.clear();
+    m_upscaled.clear();
+    m_state = &state;
+}
+
+namespace {
+
+/* A colour value as saved (0xRRGGBB). */
+float hex(const VideoFilter &filter, const char *key, double fallback)
+{
+    return float(std::clamp(filter.value(key, fallback), 0.0, double(0xffffff)));
+}
+
+/* The pass constants of one filter, or false for an unknown kind. Blur is
+ * two passes: pass 0 across, pass 1 down. */
+bool filter_constants(const VideoFilter &f, int pass, DrawConstants &k)
+{
+    k = full_target();
+    float *p = k.uvRect; /* p0..p3, then params, then color.xyz */
+    float *q = k.params;
+    float *r = k.color;
+    if (f.kind == "color_correction") {
+        p[0] = float(f.value("gamma", 0.0));
+        p[1] = float(f.value("contrast", 0.0));
+        p[2] = float(f.value("brightness", 0.0));
+        p[3] = float(f.value("saturation", 0.0));
+        q[0] = float(f.value("hue", 0.0));
+        q[1] = float(std::clamp(f.value("opacity", 1.0), 0.0, 1.0));
+        q[2] = hex(f, "multiply", 0xffffff);
+        r[3] = 1.0f;
+    } else if (f.kind == "chroma_key") {
+        p[0] = hex(f, "key_color", 0x00ff00);
+        p[1] = float(f.value("similarity", 0.4) * 0.5);
+        p[2] = float(f.value("smoothness", 0.08) * 0.5);
+        p[3] = float(f.value("spill", 0.1) * 0.5);
+        r[3] = 2.0f;
+    } else if (f.kind == "color_key") {
+        p[0] = hex(f, "key_color", 0x00ff00);
+        p[1] = float(f.value("similarity", 0.1));
+        p[2] = float(f.value("smoothness", 0.05));
+        r[3] = 3.0f;
+    } else if (f.kind == "sharpen") {
+        p[0] = float(std::clamp(f.value("amount", 0.08), 0.0, 1.0));
+        r[3] = 4.0f;
+    } else if (f.kind == "blur") {
+        p[0] = float(std::clamp(f.value("radius", 4.0), 0.0, 64.0));
+        p[1] = pass == 0 ? 1.0f : 0.0f;
+        p[2] = pass == 0 ? 0.0f : 1.0f;
+        r[3] = 5.0f;
+    } else if (f.kind == "lut") {
+        p[0] = float(std::clamp(f.value("amount", 1.0), 0.0, 1.0));
+        r[3] = 6.0f;
+    } else {
+        return false;
+    }
+    /* The vertex shader maps the whole quad; the filter samples by `local`. */
+    return true;
+}
+
+} // namespace
+
+Compositor::Lut *Compositor::lut(SourceFrameContext &frame, const std::string &path)
+{
+    Lut &entry = m_luts[path];
+    if (entry.failed)
+        return nullptr;
+    if (!entry.texture) {
+        /* .cube: LUT_3D_SIZE N, then N^3 "r g b" lines, red fastest. */
+        FILE *file = nullptr;
+        std::vector<float> rgb;
+        std::uint32_t size = 0;
+        if (_wfopen_s(&file, std::filesystem::path(std::u8string(path.begin(), path.end())).c_str(), L"r") == 0 && file) {
+            char line[512];
+            while (std::fgets(line, sizeof line, file)) {
+                if (std::strncmp(line, "LUT_3D_SIZE", 11) == 0) {
+                    size = std::uint32_t(std::atoi(line + 11));
+                    continue;
+                }
+                float r = 0, g = 0, b = 0;
+                if ((line[0] >= '0' && line[0] <= '9') || line[0] == '-' || line[0] == '.')
+                    if (sscanf_s(line, "%f %f %f", &r, &g, &b) == 3) {
+                        rgb.push_back(r);
+                        rgb.push_back(g);
+                        rgb.push_back(b);
+                    }
+            }
+            std::fclose(file);
+        }
+        if (size < 2 || size > 128 || rgb.size() != std::size_t(size) * size * size * 3) {
+            entry.failed = true;
+            return nullptr;
+        }
+        const std::uint32_t width = size * size, height = size;
+        entry.texture = create_texture_2d(frame.context.device(), width, height, DXGI_FORMAT_R32G32B32A32_FLOAT,
+                                          D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
+                                          L"Flux Broadcaster LUT");
+        entry.size = size;
+        D3D12_RESOURCE_DESC desc = entry.texture->GetDesc();
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
+        UINT rows = 0;
+        UINT64 rowSize = 0, total = 0;
+        frame.context.device()->GetCopyableFootprints(&desc, 0, 1, 0, &layout, &rows, &rowSize, &total);
+        auto staging = frame.context.allocateUpload(total);
+        /* Texel (r + b * N, g) holds entry r + g N + b N^2. */
+        for (std::uint32_t g = 0; g < size; ++g) {
+            float *row = reinterpret_cast<float *>(static_cast<std::uint8_t *>(staging.cpu) + layout.Offset +
+                                                   std::size_t(g) * layout.Footprint.RowPitch);
+            for (std::uint32_t b = 0; b < size; ++b)
+                for (std::uint32_t r = 0; r < size; ++r) {
+                    const std::size_t from = (std::size_t(r) + std::size_t(g) * size + std::size_t(b) * size * size) * 3;
+                    float *to = row + (std::size_t(r) + std::size_t(b) * size) * 4;
+                    to[0] = rgb[from];
+                    to[1] = rgb[from + 1];
+                    to[2] = rgb[from + 2];
+                    to[3] = 1.0f;
+                }
+        }
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = entry.texture.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = staging.buffer;
+        src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint = layout;
+        src.PlacedFootprint.Offset += staging.offset;
+        frame.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        auto barrier = transition_barrier(entry.texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                                          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        frame.list->ResourceBarrier(1, &barrier);
+    }
+    return &entry;
+}
+
+SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePicture &input,
+                                       const std::vector<VideoFilter> &filters, bool toneMapHdr,
+                                       const std::string &name)
+{
+    const CompositorPipelines &pipelines = frame.pipelines;
+    RGTextureDesc desc{input.width, input.height, kCanvasFormat};
+    desc.clear = {0, 0, 0, 0};
+    RGHandle current = input.texture;
+
+    /* Into canvas units with alpha, unless it is already (a scene). */
+    if (input.layout != PixelLayout::Linear) {
+        const RGHandle decoded = frame.graph.createTexture(desc, name + " decoded");
+        DrawConstants k = full_target();
+        k.color[0] = input.scale;
+        k.color[1] = toneMapHdr ? 1.0f : 0.0f;
+        k.color[2] = input.peak;
+        const SourcePicture picture = input;
+        frame.graph.addPass(name + " decode", [picture, decoded, k, &pipelines](PassContext &pass) {
+            ID3D12GraphicsCommandList *list = pass.list();
+            bind_target(pass, decoded, pipelines);
+            ID3D12Resource *texture = pass.resource(picture.texture);
+            std::vector<SrvRequest> srvs{{texture, picture.format, 0}, {texture, picture.format, 0}};
+            Pipeline pipeline = Pipeline::DecodeRgba;
+            switch (picture.layout) {
+            case PixelLayout::Nv12:
+                pipeline = Pipeline::DecodeNv12;
+                srvs = {{texture, DXGI_FORMAT_R8_UNORM, 0}, {texture, DXGI_FORMAT_R8G8_UNORM, 1}};
+                break;
+            case PixelLayout::Rgbx: pipeline = Pipeline::DecodeRgbx; break;
+            case PixelLayout::RgbaPremultiplied: pipeline = Pipeline::DecodeRgbaPremultiplied; break;
+            case PixelLayout::ScRgb: pipeline = Pipeline::DecodeScRgb; break;
+            case PixelLayout::Rgba:
+            case PixelLayout::Linear: break;
+            }
+            list->SetPipelineState(pipelines.get(pipeline));
+            list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter, pass.srvTable(srvs));
+            list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4,
+                                                &k, 0);
+            list->DrawInstanced(4, 1, 0, 0);
+        }).read(input.texture).write(decoded, true, {0, 0, 0, 0});
+        current = decoded;
+    }
+
+    for (const VideoFilter &filter : filters) {
+        if (!filter.enabled)
+            continue;
+        const int passes = filter.kind == "blur" ? 2 : 1;
+        ID3D12Resource *lutTexture = nullptr;
+        float lutSize = 0;
+        if (filter.kind == "lut") {
+            Lut *found = lut(frame, filter.file);
+            if (!found)
+                continue;
+            lutTexture = found->texture.Get();
+            lutSize = float(found->size);
+        }
+        for (int pass = 0; pass < passes; ++pass) {
+            DrawConstants k;
+            if (!filter_constants(filter, pass, k))
+                break;
+            if (lutTexture)
+                k.uvRect[1] = lutSize;
+            const RGHandle next = frame.graph.createTexture(desc, name + " " + filter.kind);
+            const RGHandle from = current;
+            frame.graph.addPass(name + " " + filter.kind, [from, next, k, lutTexture, &pipelines](PassContext &pass) {
+                ID3D12GraphicsCommandList *list = pass.list();
+                bind_target(pass, next, pipelines);
+                list->SetPipelineState(pipelines.get(Pipeline::Filter));
+                ID3D12Resource *source = pass.resource(from);
+                const DXGI_FORMAT format = pass.desc(from).format;
+                std::vector<SrvRequest> srvs{{source, format, 0}, {source, format, 0}};
+                if (lutTexture)
+                    srvs[1] = {lutTexture, DXGI_FORMAT_R32G32B32A32_FLOAT, 0};
+                list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter, pass.srvTable(srvs));
+                list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
+                                                    sizeof(DrawConstants) / 4, &k, 0);
+                list->DrawInstanced(4, 1, 0, 0);
+            }).read(from).write(next, true, {0, 0, 0, 0});
+            current = next;
+        }
+    }
+
+    SourcePicture result;
+    result.texture = current;
+    result.layout = PixelLayout::Linear;
+    result.format = kCanvasFormat;
+    result.width = input.width;
+    result.height = input.height;
+    return result;
+}
+
+const SourcePicture *Compositor::shown(SourceFrameContext &frame, SourceId id, const SourceLookup &sources,
+                                       bool toneMapHdr)
+{
+    const SourcePicture *raw = picture(frame, id, sources);
+    if (!raw || !m_state)
+        return raw;
+    const auto filters = m_state->sourceFilters.find(id);
+    if (filters == m_state->sourceFilters.end() || !has_enabled(filters->second))
+        return raw;
+    /* Only HDR pictures differ between SDR and HDR canvases. */
+    const bool key = raw->layout == PixelLayout::ScRgb && toneMapHdr;
+    auto found = m_filtered.find({id, key});
+    if (found == m_filtered.end())
+        found = m_filtered
+                    .emplace(std::pair{id, key},
+                             applyFilters(frame, *raw, filters->second, toneMapHdr, "Source " + std::to_string(id)))
+                    .first;
+    return found->second ? &*found->second : nullptr;
+}
+
+const SourcePicture *Compositor::upscaled(SourceFrameContext &frame, SourceId id, const SourcePicture &input,
+                                          const LayerTransform &t, std::uint32_t width, std::uint32_t height,
+                                          bool toneMapHdr)
+{
+    const float x0 = std::clamp(t.cropLeft, 0.0f, float(input.width) - 1.0f);
+    const float y0 = std::clamp(t.cropTop, 0.0f, float(input.height) - 1.0f);
+    const float w = std::max(1.0f, float(input.width) - x0 - std::max(0.0f, t.cropRight));
+    const float h = std::max(1.0f, float(input.height) - y0 - std::max(0.0f, t.cropBottom));
+    const float sharpness = std::exp2(-2.0f * (1.0f - std::clamp(t.fsrSharpness, 0.0f, 1.0f)));
+    char key[160];
+    std::snprintf(key, sizeof key, "%llu %d %u %u %g %g %g %g %g", static_cast<unsigned long long>(id),
+                  input.layout == PixelLayout::ScRgb && toneMapHdr ? 1 : 0, width, height, x0, y0, w, h, sharpness);
+    if (const auto found = m_upscaled.find(key); found != m_upscaled.end())
+        return &found->second;
+
+    const std::string name = "Source " + std::to_string(id) + " FSR";
+    /* Into canvas units first (filters already did it). */
+    const SourcePicture linear = input.layout == PixelLayout::Linear ? input
+                                                                     : applyFilters(frame, input, {}, toneMapHdr, name);
+    const CompositorPipelines &pipelines = frame.pipelines;
+    const RGTextureDesc desc{width, height, kCanvasFormat};
+    const RGHandle easu = frame.graph.createTexture(desc, name + " EASU");
+    const RGHandle rcas = frame.graph.createTexture(desc, name + " RCAS");
+
+    DrawConstants e = full_target();
+    e.uvRect[0] = std::floor(x0);
+    e.uvRect[1] = std::floor(y0);
+    e.uvRect[2] = std::round(w);
+    e.uvRect[3] = std::round(h);
+    e.params[0] = float(width);
+    e.params[1] = float(height);
+    const RGHandle from = linear.texture;
+    frame.graph.addPass(name + " EASU", [from, easu, e, &pipelines](PassContext &pass) {
+        ID3D12GraphicsCommandList *list = pass.list();
+        bind_target(pass, easu, pipelines);
+        list->SetPipelineState(pipelines.get(Pipeline::FsrEasu));
+        ID3D12Resource *source = pass.resource(from);
+        const DXGI_FORMAT format = pass.desc(from).format;
+        list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                             pass.srvTable({{source, format, 0}, {source, format, 0}}));
+        list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4, &e, 0);
+        list->DrawInstanced(4, 1, 0, 0);
+    }).read(from).write(easu, true, {0, 0, 0, 0});
+
+    DrawConstants r = full_target();
+    r.uvRect[0] = sharpness;
+    frame.graph.addPass(name + " RCAS", [easu, rcas, r, &pipelines](PassContext &pass) {
+        ID3D12GraphicsCommandList *list = pass.list();
+        bind_target(pass, rcas, pipelines);
+        list->SetPipelineState(pipelines.get(Pipeline::FsrRcas));
+        ID3D12Resource *source = pass.resource(easu);
+        list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                             pass.srvTable({{source, kCanvasFormat, 0}, {source, kCanvasFormat, 0}}));
+        list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4, &r, 0);
+        list->DrawInstanced(4, 1, 0, 0);
+    }).read(easu).write(rcas, true, {0, 0, 0, 0});
+
+    SourcePicture result;
+    result.texture = rcas;
+    result.layout = PixelLayout::Linear;
+    result.format = kCanvasFormat;
+    result.width = width;
+    result.height = height;
+    return &m_upscaled.emplace(key, result).first->second;
 }
 
 void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state, const Scene *scene,
@@ -142,16 +489,51 @@ void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state
         for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
             if (!layer->visible || layer->transform.opacity <= 0.0f)
                 continue;
-            const SourcePicture *pic = picture(frame, layer->source, sources);
+            const SourcePicture *pic = shown(frame, layer->source, sources, toneMapHdr);
             if (!pic)
                 continue;
             LayerTransform transform = layer->transform;
             if (transform.fit)
                 transform = fit_to_canvas(layout, pic->width, pic->height, transform);
-            draws.push_back({*pic, layer_constants(targetSize, place(transform, total), *pic, toneMapHdr)});
+            LayerTransform placed = place(transform, total);
+            /* FSR 1 where the layer is drawn larger than its (cropped) picture. */
+            if (transform.scaling == LayerScaling::Fsr) {
+                const std::uint32_t w = std::uint32_t(std::lround(std::abs(placed.width)));
+                const std::uint32_t h = std::uint32_t(std::lround(std::abs(placed.height)));
+                const float cropW = float(pic->width) - transform.cropLeft - transform.cropRight;
+                const float cropH = float(pic->height) - transform.cropTop - transform.cropBottom;
+                if (w >= 1 && h >= 1 && w <= 8192 && h <= 8192 && cropW >= 1 && cropH >= 1 &&
+                    (float(w) > cropW * 1.01f || float(h) > cropH * 1.01f)) {
+                    if (const SourcePicture *up = upscaled(frame, layer->source, *pic, transform, w, h, toneMapHdr)) {
+                        placed.cropLeft = placed.cropTop = placed.cropRight = placed.cropBottom = 0;
+                        draws.push_back({*up, layer_constants(targetSize, placed, *up, toneMapHdr)});
+                        continue;
+                    }
+                }
+            }
+            draws.push_back({*pic, layer_constants(targetSize, placed, *pic, toneMapHdr)});
         }
     }
-    drawPass(frame, scene ? "Scene " + scene->name : "Empty scene", std::move(draws), target);
+    const std::string name = scene ? "Scene " + scene->name : "Empty scene";
+    if (!scene || !has_enabled(scene->filters)) {
+        drawPass(frame, name, std::move(draws), target);
+        return;
+    }
+    /* Scene filters: the layers into a picture of their own, filtered, then
+     * onto the target. */
+    const RGHandle layers = frame.graph.createTexture({width, height, kCanvasFormat}, name + " layers");
+    drawPass(frame, name, std::move(draws), layers);
+    SourcePicture composed;
+    composed.texture = layers;
+    composed.layout = PixelLayout::Linear;
+    composed.format = kCanvasFormat;
+    composed.width = width;
+    composed.height = height;
+    const SourcePicture filtered = applyFilters(frame, composed, scene->filters, toneMapHdr, name);
+    std::vector<Draw> draw;
+    draw.push_back({filtered, layer_constants({width, height, 0}, LayerTransform{0, 0, float(width), float(height)},
+                                              filtered, toneMapHdr)});
+    drawPass(frame, name + " filtered", std::move(draw), target);
 }
 
 void Compositor::buildScene(SourceFrameContext &frame, const RenderState &state, SceneId scene, CanvasId canvas,
@@ -194,6 +576,10 @@ void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, st
             case PixelLayout::Rgba:
                 srvs = {{texture, draw.picture.format, 0}, {texture, draw.picture.format, 0}};
                 break;
+            case PixelLayout::Linear:
+                pipeline = Pipeline::LayerLinear;
+                srvs = {{texture, draw.picture.format, 0}, {texture, draw.picture.format, 0}};
+                break;
             }
             list->SetPipelineState(pipelines.get(pipeline));
             list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter, pass.srvTable(srvs));
@@ -214,9 +600,7 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
     const RGTextureDesc desc{width, height, kCanvasFormat};
     const CompositorPipelines &pipelines = frame.pipelines;
 
-    double progress = 1.0;
-    if (state.transitionActive && state.transition.durationSeconds > 0.0)
-        progress = (frame.timeSeconds - state.transition.startSeconds) / state.transition.durationSeconds;
+    const double progress = state.transitionProgress(frame.timeSeconds);
 
     if (progress < 1.0) {
         const RGHandle from = frame.graph.createTexture(desc, "Transition from");
@@ -224,11 +608,14 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
         renderScene(frame, state, state.find(state.transition.from), canvas, from, width, height, sources,
                     toneMapHdr);
         renderScene(frame, state, state.find(state.program), canvas, to, width, height, sources, toneMapHdr);
-        /* Smoothstep easing. */
-        const float t = float(std::clamp(progress, 0.0, 1.0));
-        const float mix = t * t * (3.0f - 2.0f * t);
+        const float mix = transition_mix(progress);
+        const TransitionKind kind = state.transition.kind;
+        const float shape = kind == TransitionKind::FadeBlack ? 1.0f
+                            : kind == TransitionKind::Wipe    ? 2.0f
+                            : kind == TransitionKind::Slide   ? 3.0f
+                                                              : 0.0f;
         const RGHandle program = targets.program;
-        frame.graph.addPass("Crossfade", [from, to, program, mix, &pipelines](PassContext &pass) {
+        frame.graph.addPass("Transition", [from, to, program, mix, shape, &pipelines](PassContext &pass) {
             ID3D12GraphicsCommandList *list = pass.list();
             bind_target(pass, program, pipelines);
             list->SetPipelineState(pipelines.get(Pipeline::Crossfade));
@@ -236,6 +623,7 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
                                                  pass.srvTable({pass.srv(from), pass.srv(to)}));
             DrawConstants k = full_target();
             k.params[2] = mix;
+            k.params[3] = shape;
             list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
                                                 sizeof(DrawConstants) / 4, &k, 0);
             list->DrawInstanced(4, 1, 0, 0);
@@ -254,7 +642,7 @@ void Compositor::buildSource(SourceFrameContext &frame, SourceId source, RGHandl
                              std::uint32_t height, const SourceLookup &sources, bool toneMapHdr)
 {
     std::vector<Draw> draws;
-    if (const SourcePicture *pic = picture(frame, source, sources)) {
+    if (const SourcePicture *pic = shown(frame, source, sources, toneMapHdr)) {
         const Canvas targetSize{width, height, 0};
         draws.push_back({*pic, layer_constants(targetSize, fit_to_canvas(targetSize, pic->width, pic->height), *pic,
                                                        toneMapHdr)});

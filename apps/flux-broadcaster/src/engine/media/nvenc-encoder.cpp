@@ -22,6 +22,9 @@ struct NvencEncoder::Slot {
     ComPtr<ID3D12Resource> bitstream;
     NV_ENC_REGISTERED_PTR outputRegistered = nullptr;
     NV_ENC_INPUT_PTR outputMapped = nullptr;
+    /* Direct3D 11: the shared texture's other side, and what NVENC reads. */
+    ComPtr<ID3D11Texture2D> shared, copy;
+    NV_ENC_OUTPUT_PTR buffer = nullptr;
     /* NVENC keeps pointers to these between encode and unlock. */
     NV_ENC_INPUT_RESOURCE_D3D12 inputResource{};
     NV_ENC_OUTPUT_RESOURCE_D3D12 outputResource{};
@@ -190,6 +193,10 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
         open.version = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER;
         open.deviceType = NV_ENC_DEVICE_TYPE_DIRECTX;
         open.device = context.device();
+        if (settings.codec == "av1") {
+            m_d3d11 = std::make_unique<engine::D3D11Bridge>(context);
+            open.device = m_d3d11->device();
+        }
         open.apiVersion = NVENCAPI_VERSION;
         check(fn.nvEncOpenEncodeSessionEx(&open, &m_session), "open session");
 
@@ -279,7 +286,8 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
         init.maxEncodeWidth = settings.width;
         init.maxEncodeHeight = settings.height;
         init.tuningInfo = tuning;
-        init.bufferFormat = bufferFormat;
+        if (!m_d3d11) /* D3D12 only */
+            init.bufferFormat = bufferFormat;
         check(fn.nvEncInitializeEncoder(m_session, &init), "initialize");
 
         /* Codec configuration for the containers. */
@@ -311,6 +319,40 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
         const std::uint64_t bitstreamSize = std::uint64_t(settings.width) * settings.height * 2 + 1024 * 1024;
         for (int i = 0; i < kSlots; ++i) {
             auto slot = std::make_unique<Slot>();
+            if (m_d3d11) {
+                const DXGI_FORMAT format = tenBit ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
+                const auto texture = m_d3d11->createSharedTexture(settings.width, settings.height, format,
+                                                                  L"Flux Broadcaster encoder input (shared)");
+                slot->input = texture.d3d12;
+                slot->shared = texture.d3d11;
+                D3D11_TEXTURE2D_DESC desc{};
+                desc.Width = settings.width;
+                desc.Height = settings.height;
+                desc.MipLevels = 1;
+                desc.ArraySize = 1;
+                desc.Format = format;
+                desc.SampleDesc.Count = 1;
+                desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                engine::throw_if_failed(m_d3d11->device()->CreateTexture2D(&desc, nullptr, &slot->copy),
+                                        "CreateTexture2D (encoder input)");
+                NV_ENC_REGISTER_RESOURCE reg{};
+                reg.version = NV_ENC_REGISTER_RESOURCE_VER;
+                reg.resourceType = NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX;
+                reg.width = settings.width;
+                reg.height = settings.height;
+                reg.resourceToRegister = slot->copy.Get();
+                reg.bufferFormat = bufferFormat;
+                reg.bufferUsage = NV_ENC_INPUT_IMAGE;
+                check(fn.nvEncRegisterResource(m_session, &reg), "register input");
+                slot->inputRegistered = reg.registeredResource;
+                NV_ENC_CREATE_BITSTREAM_BUFFER create11{};
+                create11.version = NV_ENC_CREATE_BITSTREAM_BUFFER_VER;
+                const NVENCSTATUS made = fn.nvEncCreateBitstreamBuffer(m_session, &create11);
+                slot->buffer = create11.bitstreamBuffer;
+                m_slots[i] = std::move(slot); /* destroySession() frees it */
+                check(made, "create bitstream buffer");
+                continue;
+            }
             slot->input = engine::create_texture_2d(device, settings.width, settings.height,
                                                     tenBit ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12,
                                                     D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
@@ -403,6 +445,8 @@ void NvencEncoder::destroySession()
                 fn.nvEncUnregisterResource(m_session, slot->outputRegistered);
             if (slot->inputRegistered)
                 fn.nvEncUnregisterResource(m_session, slot->inputRegistered);
+            if (slot->buffer)
+                fn.nvEncDestroyBitstreamBuffer(m_session, slot->buffer);
         }
         fn.nvEncDestroyEncoder(m_session);
         m_session = nullptr;
@@ -416,6 +460,7 @@ void NvencEncoder::destroySession()
     }
     for (auto &slot : m_slots)
         slot.reset();
+    m_d3d11.reset();
     if (m_outputEvent) {
         CloseHandle(m_outputEvent);
         m_outputEvent = nullptr;
@@ -525,6 +570,15 @@ void NvencEncoder::encode(const Pending &pending, bool deliver)
     Slot &slot = *m_slots[pending.slot];
     const std::int64_t start = qpc_now();
 
+    if (m_d3d11) {
+        ID3D11DeviceContext4 *context = m_d3d11->context();
+        /* The warm-up picture's fence is its own, and complete. */
+        if (pending.fence == m_context.frameFence())
+            context->Wait(m_d3d11->engineFrameFence(), pending.fenceValue);
+        context->CopyResource(slot.copy.Get(), slot.shared.Get());
+        context->Flush();
+    }
+
     NV_ENC_MAP_INPUT_RESOURCE map{};
     map.version = NV_ENC_MAP_INPUT_RESOURCE_VER;
     map.registeredResource = slot.inputRegistered;
@@ -538,7 +592,7 @@ void NvencEncoder::encode(const Pending &pending, bool deliver)
     slot.inputResource.inputFencePoint.waitValue = pending.fenceValue;
     slot.inputResource.inputFencePoint.bWait = 1;
 
-    const std::uint64_t signal = ++m_outputFenceValue;
+    const std::uint64_t signal = m_d3d11 ? 0 : ++m_outputFenceValue;
     slot.outputResource = {};
     slot.outputResource.version = NV_ENC_OUTPUT_RESOURCE_D3D12_VER;
     slot.outputResource.pOutputBuffer = slot.outputMapped;
@@ -552,8 +606,8 @@ void NvencEncoder::encode(const Pending &pending, bool deliver)
     pic.inputWidth = m_settings.width;
     pic.inputHeight = m_settings.height;
     pic.inputPitch = m_settings.width;
-    pic.inputBuffer = &slot.inputResource;
-    pic.outputBitstream = &slot.outputResource;
+    pic.inputBuffer = m_d3d11 ? map.mappedResource : static_cast<void *>(&slot.inputResource);
+    pic.outputBitstream = m_d3d11 ? slot.buffer : static_cast<void *>(&slot.outputResource);
     pic.bufferFmt = NV_ENC_BUFFER_FORMAT(m_bufferFormat);
     pic.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
     pic.inputTimeStamp = std::uint64_t(pending.pts);
@@ -573,7 +627,7 @@ void NvencEncoder::encode(const Pending &pending, bool deliver)
 
     NV_ENC_LOCK_BITSTREAM lockParams{};
     lockParams.version = NV_ENC_LOCK_BITSTREAM_VER;
-    lockParams.outputBitstream = &slot.outputResource;
+    lockParams.outputBitstream = pic.outputBitstream;
     lockParams.doNotWait = 0;
     const NVENCSTATUS lockStatus = fn.nvEncLockBitstream(m_session, &lockParams);
     if (lockStatus != NV_ENC_SUCCESS) {
@@ -591,7 +645,7 @@ void NvencEncoder::encode(const Pending &pending, bool deliver)
     packet->keyframe = lockParams.pictureType == NV_ENC_PIC_TYPE_IDR || lockParams.pictureType == NV_ENC_PIC_TYPE_I;
     packet->time = pending.time;
 
-    fn.nvEncUnlockBitstream(m_session, &slot.outputResource);
+    fn.nvEncUnlockBitstream(m_session, pic.outputBitstream);
     fn.nvEncUnmapInputResource(m_session, map.mappedResource);
 
     if (!deliver)

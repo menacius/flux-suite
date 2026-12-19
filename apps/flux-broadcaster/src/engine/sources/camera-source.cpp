@@ -6,14 +6,19 @@
 #include <mferror.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include <cfgmgr32.h>
+#include <initguid.h>
+#include <devpkey.h>
 
 #include <algorithm>
 #include <cmath>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <thread>
 #include <map>
 
 namespace flux::broadcaster::engine {
@@ -102,12 +107,101 @@ std::vector<CameraDevice> list_cameras()
 
 /* Latency of every open camera, for sharedLatency(). */
 namespace {
+/* The sample's NV12 picture, packed at the frame's width (Y rows, then
+ * interleaved CbCr rows), into out. */
+bool copy_nv12(IMFSample *sample, std::uint32_t width, std::uint32_t height, std::vector<std::uint8_t> &out)
+{
+    ComPtr<IMFMediaBuffer> buffer;
+    if (FAILED(sample->ConvertToContiguousBuffer(&buffer)))
+        return false;
+    ComPtr<IMF2DBuffer> buffer2d;
+    BYTE *scanline = nullptr;
+    LONG pitch = 0;
+    const bool locked2d = SUCCEEDED(buffer.As(&buffer2d)) && SUCCEEDED(buffer2d->Lock2D(&scanline, &pitch));
+    if (!locked2d) {
+        BYTE *data = nullptr;
+        DWORD length = 0;
+        if (FAILED(buffer->Lock(&data, nullptr, &length)))
+            return false;
+        if (length < DWORD(width) * height * 3 / 2) {
+            buffer->Unlock();
+            return false;
+        }
+        scanline = data;
+        pitch = LONG(width);
+    }
+    bool ok = pitch >= LONG(width); /* bottom-up buffers do not occur for NV12 */
+    if (ok) {
+        out.resize(std::size_t(width) * height * 3 / 2);
+        std::uint8_t *dst = out.data();
+        const BYTE *src = scanline;
+        for (std::uint32_t row = 0; row < height + height / 2; ++row) {
+            std::memcpy(dst, src, width);
+            dst += width;
+            src += pitch;
+        }
+    }
+    if (locked2d)
+        buffer2d->Unlock2D();
+    else
+        buffer->Unlock();
+    return ok;
+}
+
 std::mutex g_latencyMutex;
 std::map<const void *, double> g_latencies;
 } // namespace
 
-CameraSource::CameraSource(D3D12Context &context, const std::string &id) : m_context(context), m_id(id)
+namespace {
+
+/* The container (the physical device) of a device interface, "{...}". */
+std::string container_of(const std::string &symbolicLink)
 {
+    const std::wstring link = widen(symbolicLink);
+    DEVPROPTYPE type = 0;
+    WCHAR instance[512] = {};
+    ULONG size = sizeof(instance);
+    if (CM_Get_Device_Interface_PropertyW(link.c_str(), &DEVPKEY_Device_InstanceId, &type,
+                                          reinterpret_cast<PBYTE>(instance), &size, 0) != CR_SUCCESS)
+        return {};
+    DEVINST node = 0;
+    if (CM_Locate_DevNodeW(&node, instance, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS)
+        return {};
+    GUID container{};
+    size = sizeof(container);
+    if (CM_Get_DevNode_PropertyW(node, &DEVPKEY_Device_ContainerId, &type, reinterpret_cast<PBYTE>(&container),
+                                 &size, 0) != CR_SUCCESS)
+        return {};
+    WCHAR text[64] = {};
+    StringFromGUID2(container, text, 64);
+    return narrow(text);
+}
+
+} // namespace
+
+CameraSource::CameraSource(D3D12Context &context, const std::string &id, const std::string &audio)
+    : m_context(context), m_id(id)
+{
+    /* The camera's own sound, held back by the same delay as its pictures. */
+    std::string endpoint = audio == "auto" || audio.empty() ? std::string() : audio;
+    if (audio == "auto" || audio.empty()) {
+        std::string link = id;
+        const auto cameras = list_cameras();
+        const auto byId = std::find_if(cameras.begin(), cameras.end(), [&](const auto &c) { return c.id == id; });
+        if (byId == cameras.end()) {
+            const auto byName =
+                std::find_if(cameras.begin(), cameras.end(), [&](const auto &c) { return c.name == id; });
+            link = byName != cameras.end() ? byName->id : !cameras.empty() && id.empty() ? cameras.front().id : id;
+        }
+        endpoint = media::audio_capture_for_container(container_of(link));
+    }
+    if (audio != "none" && !endpoint.empty()) {
+        auto offset = m_syncOffset;
+        m_audio = std::make_shared<media::DelayedInput>(
+            std::make_shared<media::WasapiInput>(media::AudioInputKind::InputCapture, endpoint),
+            [offset] { return std::max(0.0, sharedLatency() + 0.004 + offset->load()); });
+    }
+
     /* Development timing log: one CSV per camera with every captured frame
      * ("c") and every frame the engine picked up ("p"), all times in QPC
      * seconds, for measuring cadence and sync between devices. */
@@ -148,6 +242,18 @@ void CameraSource::run()
 {
     MediaFoundationScope scope;
 
+    /* A camera that would not open or start (no HDMI signal on a capture
+     * card, held by another program, unplugged), or that stopped, is tried
+     * again every two seconds: it comes up by itself once the cause is gone. */
+    while (!m_stop) {
+        capture();
+        for (int i = 0; i < 20 && !m_stop; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+}
+
+void CameraSource::capture()
+{
     /* The setting holds the device's symbolic link; when that device is gone
      * (moved to another USB port gives it a new link) or the setting holds a
      * name, the first device with that name opens instead. */
@@ -245,6 +351,7 @@ void CameraSource::run()
     }
     setSize(width, height);
 
+    bool started = false;
     while (!m_stop) {
         DWORD flags = 0;
         LONGLONG sampleTime = 0;
@@ -252,11 +359,23 @@ void CameraSource::run()
         const HRESULT hr = reader->ReadSample(stream, 0, nullptr, &flags, &sampleTime, &sample);
         const double arrival = media::now_seconds();
         if (FAILED(hr) || (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM))) {
-            setStatus("Camera stopped");
+            /* MF_E_HW_MFT_FAILED_START_STREAMING: the device opened but would
+             * not stream: a capture card without an HDMI signal, or a device
+             * another program holds. */
+            if (!started && hr == MF_E_HW_MFT_FAILED_START_STREAMING) {
+                setStatus("Camera did not start (no signal, or in use by another program)");
+            } else {
+                /* The code tells a lost signal from a USB fault or a driver
+                 * error when a camera keeps dropping out. */
+                char reason[64];
+                std::snprintf(reason, sizeof reason, "Camera stopped (0x%08lX)", static_cast<unsigned long>(hr));
+                setStatus(reason);
+            }
             break;
         }
         if (!sample)
             continue;
+        started = true;
 
         /* The capture time the driver stamped: absolute QPC in 100 ns units,
          * turned into media-clock seconds like every other time here. */
@@ -266,11 +385,19 @@ void CameraSource::run()
                 ? media::seconds_from_qpc(std::int64_t(double(deviceTimestamp) * double(media::qpc_frequency()) / 1e7))
                 : 0.0;
 
-        /* The engine copies straight out of the sample's buffer: one copy per
-         * frame instead of two, which matters at 4K (12 MB a frame). */
-        ComPtr<IMFMediaBuffer> buffer;
-        if (FAILED(sample->ConvertToContiguousBuffer(&buffer)))
+        /* Copy the picture out and let the sample go at once: the driver has
+         * only a few buffers and stops streaming when they are all held. */
+        std::vector<std::uint8_t> data;
+        {
+            std::lock_guard lock(m_mutex);
+            if (!m_spare.empty()) {
+                data = std::move(m_spare.back());
+                m_spare.pop_back();
+            }
+        }
+        if (!copy_nv12(sample.Get(), width, height, data))
             continue;
+        sample.Reset();
 
         const double capture = device > 0 ? device : arrival;
         double latency = 0;
@@ -285,10 +412,13 @@ void CameraSource::run()
             m_frameWidth = width;
             m_frameHeight = height;
             ++m_frameSerial;
-            m_pending.push_back({std::move(buffer), m_frameSerial, capture, arrival, device});
-            /* The engine takes them every tick; if it stalls, keep the newest. */
-            while (m_pending.size() > 8)
+            m_pending.push_back({std::move(data), m_frameSerial, capture, arrival, device});
+            /* The engine takes them every tick; if it stalls (or the source is
+             * not drawn), keep the newest. */
+            while (m_pending.size() > 8) {
+                m_spare.push_back(std::move(m_pending.front().data));
                 m_pending.pop_front();
+            }
             if (m_log)
                 std::fprintf(m_log, "c,%llu,%.6f,%.6f,%.6f,\n", (unsigned long long)m_frameSerial, arrival, device,
                              double(sampleTime) / 1e7);
@@ -298,6 +428,7 @@ void CameraSource::run()
     {
         std::lock_guard lock(m_mutex);
         m_pending.clear();
+        m_spare.clear();
     }
     reader.Reset();
     source->Shutdown();
@@ -338,7 +469,7 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
     /* Delay from capture to program: the slowest camera's latency, a margin
      * for its jitter, and the user's offset. */
     const double interval = fps > 1 ? 1.0 / fps : 1.0 / 30.0;
-    const double delay = std::max(0.0, sharedLatency() + 0.004 + m_syncOffset.load());
+    const double delay = std::max(0.0, sharedLatency() + 0.004 + m_syncOffset->load());
 
     ID3D12Device *device = frame.context.device();
     if (m_textureWidth != width || m_textureHeight != height) {
@@ -370,6 +501,12 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
         auto oldest = std::min_element(m_ring.begin(), m_ring.end(),
                                        [](const Slot &a, const Slot &b) { return a.serial < b.serial; });
         upload(frame, *oldest, pending, width, height);
+    }
+    {
+        std::lock_guard lock(m_mutex);
+        for (auto &pending : arrived)
+            if (m_spare.size() < 4)
+                m_spare.push_back(std::move(pending.data));
     }
 
     /* The newest frame captured at least the delay before this tick; before
@@ -414,38 +551,13 @@ bool CameraSource::upload(SourceFrameContext &frame, Slot &slot, const Pending &
     UINT64 total = 0;
     device->GetCopyableFootprints(&desc, 0, 2, 0, layouts, rows, rowSizes, &total);
 
-    /* Y rows, then interleaved CbCr rows, at the buffer's own pitch. */
-    IMFMediaBuffer *buffer = pending.buffer.Get();
-    ComPtr<IMF2DBuffer> buffer2d;
-    BYTE *scanline = nullptr;
-    LONG pitch = 0;
-    const bool locked2d =
-        SUCCEEDED(pending.buffer.As(&buffer2d)) && SUCCEEDED(buffer2d->Lock2D(&scanline, &pitch));
-    if (!locked2d) {
-        BYTE *data = nullptr;
-        DWORD length = 0;
-        if (FAILED(buffer->Lock(&data, nullptr, &length)) || length < DWORD(width) * height * 3 / 2) {
-            if (data)
-                buffer->Unlock();
-            return false;
-        }
-        scanline = data;
-        pitch = LONG(width);
-    }
-    const auto unlock = [&] {
-        if (locked2d)
-            buffer2d->Unlock2D();
-        else
-            buffer->Unlock();
-    };
-    if (pitch <= 0) {
-        /* Bottom-up buffers do not occur for NV12. */
-        unlock();
+    /* Y rows, then interleaved CbCr rows, packed at the frame's width. */
+    if (pending.data.size() < std::size_t(width) * height * 3 / 2)
         return false;
-    }
+    const LONG pitch = LONG(width);
 
     auto staging = frame.context.allocateUpload(total);
-    const std::uint8_t *src = scanline;
+    const std::uint8_t *src = pending.data.data();
     for (int plane = 0; plane < 2; ++plane) {
         for (UINT row = 0; row < rows[plane]; ++row) {
             std::memcpy(static_cast<std::uint8_t *>(staging.cpu) + layouts[plane].Offset +
@@ -454,7 +566,6 @@ bool CameraSource::upload(SourceFrameContext &frame, Slot &slot, const Pending &
             src += pitch;
         }
     }
-    unlock();
 
     ID3D12GraphicsCommandList *list = frame.list;
     auto barrier = transition_barrier(slot.texture.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -489,7 +600,7 @@ std::string CameraSource::status() const
     if (m_frameSerial == 0)
         return m_status;
     /* What the picture waits for: the shared delay plus this camera's offset. */
-    const double delay = sharedLatency() + 0.004 + m_syncOffset.load();
+    const double delay = sharedLatency() + 0.004 + m_syncOffset->load();
     return m_status + " · " + std::to_string(int(std::lround(delay * 1000))) + " ms";
 }
 

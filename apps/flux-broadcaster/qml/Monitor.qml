@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Flux.Broadcaster
 
@@ -6,11 +7,13 @@ import Flux.Broadcaster
 Item {
     id: root
     property string label
+    property string sceneName
     property bool onAir: false
     property alias output: video.output
     readonly property alias gpuFrameMs: video.gpuFrameMs
     readonly property alias sharedDevice: video.sharedDevice
 
+    signal projectorRequested()
     function refresh() { video.update() }
 
     ColumnLayout {
@@ -24,7 +27,7 @@ Item {
                 color: root.onAir ? Theme.live : Theme.disabled
             }
             Text {
-                text: root.label
+                text: root.sceneName !== "" ? root.label + ":" : root.label
                 color: root.onAir ? Theme.bright : Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
@@ -32,12 +35,25 @@ Item {
                 font.letterSpacing: 0.8
                 font.capitalization: Font.AllUppercase
             }
-            Item { Layout.fillWidth: true }
+            Text {
+                Layout.fillWidth: true
+                text: root.sceneName
+                color: Theme.bright
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSize
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
             Text {
                 text: EngineController.canvasLabel
                 color: Theme.muted
                 font.family: Theme.monoFamily
                 font.pixelSize: Theme.smallFontSize
+            }
+            FluxButton {
+                iconName: "maximize"; compact: true; tone: "transparent"; textColor: Theme.muted
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Screen projector")
+                onClicked: root.projectorRequested()
             }
         }
 
@@ -55,6 +71,10 @@ Item {
                 border.width: 2
                 border.color: root.onAir ? Theme.live : Theme.border
 
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: root.projectorRequested()
+                }
                 VideoMonitorItem {
                     id: video
                     anchors.fill: parent

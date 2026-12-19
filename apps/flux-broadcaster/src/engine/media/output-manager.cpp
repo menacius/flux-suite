@@ -14,6 +14,7 @@ struct OutputManager::Group {
     VideoEncoderSettings video;
     std::string audioCodec;
     std::uint32_t audioBitrateKbps = 0;
+    int audioTrack = 0;
 
     std::shared_ptr<NvencEncoder> encoder;
     std::unique_ptr<AudioEncoder> audio;
@@ -29,9 +30,9 @@ struct OutputManager::Group {
     };
     std::map<std::string, Member> members;
 
-    bool matches(const VideoEncoderSettings &v, const std::string &codec, std::uint32_t bitrate) const
+    bool matches(const VideoEncoderSettings &v, const std::string &codec, std::uint32_t bitrate, int track) const
     {
-        return video == v && audioCodec == codec && audioBitrateKbps == bitrate;
+        return video == v && audioCodec == codec && audioBitrateKbps == bitrate && audioTrack == track;
     }
 
     void dispatch(const PacketPtr &packet)
@@ -96,6 +97,7 @@ std::shared_ptr<OutputManager::Group> OutputManager::startGroup(const OutputConf
     group->video = config.video;
     group->audioCodec = config.audioCodec;
     group->audioBitrateKbps = config.audioBitrateKbps;
+    group->audioTrack = config.audioTrack;
     Group *raw = group.get();
     try {
         group->audio = std::make_unique<AudioEncoder>(config.audioCodec, config.audioBitrateKbps,
@@ -108,7 +110,8 @@ std::shared_ptr<OutputManager::Group> OutputManager::startGroup(const OutputConf
     }
     AudioEncoder *audio = group->audio.get();
     group->audioListener = m_mixer->addListener(
-        [audio](const float *samples, std::uint32_t frames, double time) { audio->push(samples, frames, time); });
+        [audio](const float *samples, std::uint32_t frames, double time) { audio->push(samples, frames, time); },
+        config.audioTrack);
     return group;
 }
 
@@ -152,7 +155,7 @@ bool OutputManager::start(const std::string &id, const OutputConfig &requested, 
 
     std::shared_ptr<Group> group;
     for (const auto &candidate : m_groups)
-        if (candidate->matches(v, config.audioCodec, config.audioBitrateKbps))
+        if (candidate->matches(v, config.audioCodec, config.audioBitrateKbps, config.audioTrack))
             group = candidate;
     const bool created = !group;
     if (created) {
@@ -258,6 +261,7 @@ OutputStatus OutputManager::status(const std::string &id) const
         status.kind = member.kind;
         status.startedAt = member.startedAt;
         status.encode = int(index);
+        status.audioTrack = group->audioTrack;
         if (member.muxer) {
             status.target = member.muxer->settings();
             status.stats = member.muxer->stats();

@@ -17,6 +17,7 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -52,13 +53,21 @@ public:
     /* format: "auto" (FP16 when the display is in HDR mode), "sdr" (always
      * 8-bit) or "fp16" (always linear FP16; on an SDR display 1.0 is SDR
      * white, which makes it testable without HDR). */
+    /* audio (windows): the sound of the window's application, by process
+     * loopback. */
     GraphicsCaptureSource(D3D11Bridge &bridge, SourceKind kind, const std::string &target, bool cursor,
-                          const std::string &format = "auto");
+                          const std::string &format = "auto", bool audio = false);
+    /* The picture of an item made elsewhere (a browser page's visual), with
+     * its transparency; asked for until there is one, and again when it
+     * closes. */
+    using ItemMaker = std::function<winrt::Windows::Graphics::Capture::GraphicsCaptureItem()>;
+    GraphicsCaptureSource(D3D11Bridge &bridge, ItemMaker item);
     ~GraphicsCaptureSource() override;
 
     SourceKind kind() const override { return m_kind; }
     bool addToGraph(SourceFrameContext &frame, SourcePicture &picture) override;
     std::string status() const override;
+    std::shared_ptr<media::AudioInput> audio() const override { return m_audio; }
 
 private:
     static constexpr int kSlots = 3;
@@ -81,6 +90,7 @@ private:
 
     D3D11Bridge &m_bridge;
     SourceKind m_kind;
+    ItemMaker m_makeItem;
     std::string m_target;
     bool m_cursor = true;
     std::string m_format;
@@ -88,6 +98,10 @@ private:
     double m_lastAttempt = -10.0; /* engine thread */
     double m_lastColorCheck = 0.0; /* engine thread */
     HWND m_window = nullptr;
+    /* Window audio: the application's process, followed when the window
+     * opens again as another one. */
+    std::shared_ptr<media::SwitchableInput> m_audio;
+    DWORD m_audioProcess = 0;
     /* Colour of the running capture; written by the engine thread while
      * the capture is stopped, read by the capture thread. */
     std::atomic<bool> m_hdr{false};

@@ -135,6 +135,20 @@ Manifest Manifest::fromJson(const QByteArray &json, QString *error)
     const QJsonArray products = root.value(QStringLiteral("products")).toArray();
     for (const QJsonValue &value : products) {
         const QJsonObject object = value.toObject();
+        // Optional "platforms": a product built for some platforms only
+        // (["windows"], ["linux"]) is left out of the catalog elsewhere.
+        const QJsonArray platforms = object.value(QStringLiteral("platforms")).toArray();
+        if (!platforms.isEmpty()) {
+#if defined(Q_OS_WIN)
+            const QString platform = QStringLiteral("windows");
+#else
+            const QString platform = QStringLiteral("linux");
+#endif
+            bool supported = false;
+            for (const QJsonValue &entry : platforms)
+                supported = supported || entry.toString().compare(platform, Qt::CaseInsensitive) == 0;
+            if (!supported) continue;
+        }
         Product product;
         product.id = object.value(QStringLiteral("id")).toString();
         product.name = object.value(QStringLiteral("name")).toString();

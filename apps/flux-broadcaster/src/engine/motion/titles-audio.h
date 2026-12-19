@@ -1,12 +1,13 @@
 #pragma once
 
-/* The audio of Flux Motion titles, as one mixer input ("Flux Motion titles").
+/* The audio of Flux Motion titles: each title source is its own mixer
+ * channel, like any source with sound.
  *
  * Each attached title brings a shared-memory ring from the title server
  * (title-audio-ring.h). A thread here reads every ring every 5 ms onto the
- * media clock; the mixer hears the sum of the titles that are in the program
- * (the engine sets that per title every frame), as OBS mixes the sources of
- * its program scene. One instance for the process. */
+ * media clock, into the title source's own input (TitleAudioBuffer); the
+ * mixer hears it while the title is in the program. One hub for the
+ * process. */
 
 #include "../media/audio-input.h"
 
@@ -23,28 +24,38 @@ namespace flux::broadcaster::engine {
 
 struct TitleAudioRing;
 
-class TitlesAudioInput final : public media::AudioInput {
+/* One title's samples on the media clock: the title source's audio(). */
+class TitleAudioBuffer final : public media::AudioInput {
 public:
-    static std::shared_ptr<TitlesAudioInput> instance();
-    ~TitlesAudioInput() override;
-
-    /* Maps a title's ring (our handle; closed here). Returns the switch for
-     * "in the program", false at first; null when the mapping is not a
-     * ring of this version. */
-    std::shared_ptr<std::atomic<bool>> add(const std::string &key, HANDLE mapping);
-    void remove(const std::string &key);
-
-    void read(double start, std::uint32_t frames, float *out) override;
-    std::string status() const override;
+    void add(const float *samples, std::uint32_t frames, double time) {
+        setHasSound(true);
+        push(samples, frames, time);
+    }
+    TitleAudioBuffer() { setHasSound(false); }
+    std::string status() const override { return m_attached.load() ? "Title audio" : "No title audio"; }
+    void setAttached(bool on) { m_attached.store(on); }
 
 private:
-    TitlesAudioInput();
+    std::atomic<bool> m_attached{false};
+};
+
+class TitlesAudioHub {
+public:
+    static TitlesAudioHub &instance();
+    ~TitlesAudioHub();
+
+    /* Maps a title's ring (our handle; closed here) and feeds it into
+     * buffer. False when the mapping is not a ring of this version. */
+    bool add(const std::string &key, HANDLE mapping, std::shared_ptr<TitleAudioBuffer> buffer);
+    void remove(const std::string &key);
+
+private:
+    TitlesAudioHub();
     void run();
     struct Ring;
 
     mutable std::mutex m_mutex;
     std::map<std::string, std::shared_ptr<Ring>> m_rings;
-    std::vector<float> m_scratch;
     std::thread m_thread;
     std::atomic<bool> m_stopping{false};
 };

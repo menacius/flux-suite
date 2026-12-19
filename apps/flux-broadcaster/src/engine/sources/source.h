@@ -7,18 +7,34 @@
  * get the source's current picture into the frame's render graph. */
 
 #include "../compositor-pipelines.h"
+#include "../media/audio-input.h"
 #include "../render-graph.h"
 #include "../scene.h"
 
 #include <atomic>
 #include <map>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace flux::broadcaster::engine {
 
-enum class SourceKind { TestPattern, Color, Display, Window, Camera, Image, Title };
+enum class SourceKind {
+    TestPattern, Color, Display, Window, Camera, Image, Title, AudioInput, AudioOutput,
+    AudioApplication, /* what one application plays */
+    Media,            /* a media file or network stream (FFmpeg) */
+    Ndi,              /* an NDI source */
+    Browser,          /* a web page (Edge WebView2) */
+    WhipInput,        /* a WebRTC publisher, by WHIP (this program is the server) */
+    Plugin,           /* made by a plugin (sdk/include/flux-broadcaster-plugin.h) */
+};
+
+/* Sources that only make sound (no picture). */
+inline bool is_audio_only(SourceKind kind)
+{
+    return kind == SourceKind::AudioInput || kind == SourceKind::AudioOutput || kind == SourceKind::AudioApplication;
+}
 
 const char *source_kind_id(SourceKind kind);   /* stable, for saved files */
 bool source_kind_from_id(const std::string &id, SourceKind &kind);
@@ -30,6 +46,7 @@ enum class PixelLayout {
     Rgbx, /* alpha ignored */
     Nv12, /* two planes of one texture, BT.709 limited */
     ScRgb, /* linear FP16, Rec.709 primaries (HDR capture); alpha ignored */
+    Linear, /* canvas units with straight alpha (a filtered picture) */
 };
 
 struct SourcePicture {
@@ -61,6 +78,10 @@ struct SourceFrameContext {
  * collection unchanged. */
 using SourceSettings = std::map<std::string, std::string>;
 
+/* Where a source is as to the program, on any canvas: not in it; coming in
+ * with a transition that still runs; or in it (also while it leaves). */
+enum class OnAir { Off, Entering, On };
+
 class Source {
 public:
     virtual ~Source() = default;
@@ -78,6 +99,21 @@ public:
      * to line it up with other sources. Only live sources use it. */
     virtual void setSyncOffset(double /*seconds*/) {}
 
+    /* Engine thread, every frame, before it is drawn: its place in the
+     * program at the frame's time. Media files start with it. */
+    virtual void setOnAir(OnAir /*state*/, double /*timeSeconds*/) {}
+    /* Engine thread, every frame: whether it is in the program, leaving it,
+     * or in the preview. */
+    virtual void setInUse(bool /*inUse*/) {}
+
+    /* The source's sound, if it has any (a camera's own audio device, a
+     * window's application, a title, an audio device); null otherwise. */
+    virtual std::shared_ptr<media::AudioInput> audio() const { return nullptr; }
+
+    /* In the program and preview, set by the engine every frame; the mixer
+     * reads it for the sound. */
+    const std::shared_ptr<media::AudioPresence> &presence() const { return m_presence; }
+
     /* Size of the picture, 0×0 until known. */
     std::uint32_t width() const { return m_width.load(); }
     std::uint32_t height() const { return m_height.load(); }
@@ -90,6 +126,7 @@ protected:
     }
 
 private:
+    std::shared_ptr<media::AudioPresence> m_presence = std::make_shared<media::AudioPresence>();
     std::atomic<std::uint32_t> m_width{0};
     std::atomic<std::uint32_t> m_height{0};
 };

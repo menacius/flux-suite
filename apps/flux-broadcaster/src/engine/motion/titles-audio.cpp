@@ -12,13 +12,6 @@ namespace flux::broadcaster::engine {
 
 namespace {
 
-/* One title's samples on the media clock. */
-class TitleBuffer final : public media::AudioInput {
-public:
-    void add(const float *samples, std::uint32_t frames, double time) { push(samples, frames, time); }
-    std::string status() const override { return {}; }
-};
-
 double media_seconds_from_ns(std::int64_t ns)
 {
     const long double ticks = static_cast<long double>(ns) * static_cast<long double>(media::qpc_frequency()) / 1e9L;
@@ -27,13 +20,12 @@ double media_seconds_from_ns(std::int64_t ns)
 
 } // namespace
 
-struct TitlesAudioInput::Ring {
+struct TitlesAudioHub::Ring {
     std::string key;
     HANDLE mapping = nullptr;
     TitleAudioRing *view = nullptr;
     std::uint64_t nextChunk = 0;
-    std::shared_ptr<std::atomic<bool>> onProgram = std::make_shared<std::atomic<bool>>(false);
-    TitleBuffer buffer;
+    std::shared_ptr<TitleAudioBuffer> buffer;
     std::uint64_t lost = 0;
 
     ~Ring()
@@ -73,34 +65,35 @@ struct TitlesAudioInput::Ring {
                 ++lost;
                 continue;
             }
-            buffer.add(scratch.data(), chunk.frames, media_seconds_from_ns(chunk.timeNs));
+            buffer->add(scratch.data(), chunk.frames, media_seconds_from_ns(chunk.timeNs));
         }
     }
 };
 
-std::shared_ptr<TitlesAudioInput> TitlesAudioInput::instance()
+TitlesAudioHub &TitlesAudioHub::instance()
 {
-    static std::shared_ptr<TitlesAudioInput> input(new TitlesAudioInput());
-    return input;
+    static TitlesAudioHub hub;
+    return hub;
 }
 
-TitlesAudioInput::TitlesAudioInput()
+TitlesAudioHub::TitlesAudioHub()
 {
     m_thread = std::thread([this] { run(); });
 }
 
-TitlesAudioInput::~TitlesAudioInput()
+TitlesAudioHub::~TitlesAudioHub()
 {
     m_stopping = true;
     if (m_thread.joinable())
         m_thread.join();
 }
 
-std::shared_ptr<std::atomic<bool>> TitlesAudioInput::add(const std::string &key, HANDLE mapping)
+bool TitlesAudioHub::add(const std::string &key, HANDLE mapping, std::shared_ptr<TitleAudioBuffer> buffer)
 {
     auto ring = std::make_shared<Ring>();
     ring->key = key;
     ring->mapping = mapping;
+    ring->buffer = std::move(buffer);
     ring->view = static_cast<TitleAudioRing *>(
         MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(TitleAudioRing)));
     if (!ring->view || ring->view->magic != kTitleAudioMagic || ring->view->version != kTitleAudioVersion ||
@@ -108,16 +101,17 @@ std::shared_ptr<std::atomic<bool>> TitlesAudioInput::add(const std::string &key,
         ring->view->capacity != kTitleAudioCapacity || ring->view->chunkCapacity != kTitleAudioChunks) {
         std::fprintf(stderr, "[motion] %s: title audio unavailable (no ring of version %u)\n", key.c_str(),
                      kTitleAudioVersion);
-        return nullptr; /* the ring closes the mapping */
+        return false; /* the ring closes the mapping */
     }
     /* Only what is written from now on. */
     ring->nextChunk = ring->view->chunkCount.load(std::memory_order_acquire);
+    ring->buffer->setAttached(true);
     std::lock_guard lock(m_mutex);
     m_rings[key] = ring;
-    return ring->onProgram;
+    return true;
 }
 
-void TitlesAudioInput::remove(const std::string &key)
+void TitlesAudioHub::remove(const std::string &key)
 {
     std::shared_ptr<Ring> ring;
     {
@@ -128,9 +122,10 @@ void TitlesAudioInput::remove(const std::string &key)
         ring = std::move(found->second);
         m_rings.erase(found);
     }
+    ring->buffer->setAttached(false);
 }
 
-void TitlesAudioInput::run()
+void TitlesAudioHub::run()
 {
     SetThreadDescription(GetCurrentThread(), L"Flux Broadcaster title audio");
     std::vector<float> scratch;
@@ -145,38 +140,6 @@ void TitlesAudioInput::run()
             ring->drain(scratch);
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
-}
-
-void TitlesAudioInput::read(double start, std::uint32_t frames, float *out)
-{
-    std::fill(out, out + std::size_t(frames) * media::kAudioChannels, 0.0f);
-    std::vector<std::shared_ptr<Ring>> rings;
-    {
-        std::lock_guard lock(m_mutex);
-        for (const auto &[key, ring] : m_rings)
-            rings.push_back(ring);
-    }
-    m_scratch.resize(std::size_t(frames) * media::kAudioChannels);
-    for (const auto &ring : rings) {
-        /* Every title's buffer is read, so one off the program does not
-         * pile up; only those in the program are heard. */
-        ring->buffer.read(start, frames, m_scratch.data());
-        if (!ring->onProgram->load(std::memory_order_relaxed))
-            continue;
-        for (std::size_t i = 0; i < m_scratch.size(); ++i)
-            out[i] += m_scratch[i];
-    }
-}
-
-std::string TitlesAudioInput::status() const
-{
-    std::lock_guard lock(m_mutex);
-    std::size_t live = 0;
-    for (const auto &[key, ring] : m_rings)
-        live += ring->onProgram->load() ? 1 : 0;
-    if (m_rings.empty())
-        return "No titles";
-    return std::to_string(live) + " of " + std::to_string(m_rings.size()) + " title(s) in the program";
 }
 
 } // namespace flux::broadcaster::engine

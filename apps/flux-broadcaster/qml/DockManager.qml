@@ -7,8 +7,10 @@ import Flux.Broadcaster
  * the hotkeys. Everything is kept in layouts.json (LayoutStore).
  *
  * The docks are created once (in `holder`) and moved into slots: an area is
- * a SplitView, and apply() fills it with one slot per dock. A dock keeps its
- * state when it moves. */
+ * a SplitView, and apply() fills it with one slot per group of docks (tabs).
+ * Groups can stack: one under the other in the bottom area, side by side in
+ * the left and right ones (a DockStack). A dock keeps its state when it
+ * moves. */
 Item {
     id: manager
 
@@ -22,7 +24,7 @@ Item {
     readonly property var areaNames: ["left", "right", "bottom"]
     readonly property var dockNames: ({
         scenes: qsTr("Scenes"), sources: qsTr("Sources"), properties: qsTr("Properties"),
-        performance: qsTr("Performance"), mixer: qsTr("Audio mixer"), titles: qsTr("Titles"),
+        performance: qsTr("Performance"), mixer: qsTr("Audio mixer"), titles: qsTr("Graphics"),
         outputs: qsTr("Outputs")
     })
     readonly property var dockIcons: ({
@@ -52,6 +54,8 @@ Item {
     readonly property var hotkeyCommands: {
         const list = [
             { id: "palette", label: qsTr("Command palette") },
+            { id: "settings", label: qsTr("Settings") },
+            { id: "fullScreen", label: qsTr("Full screen") },
             { id: "fade", label: qsTr("Fade to program (studio mode)") },
             { id: "cut", label: qsTr("Cut to program (studio mode)") },
             { id: "studio", label: qsTr("Studio mode") },
@@ -66,7 +70,7 @@ Item {
         return list
     }
     readonly property var defaultHotkeys: {
-        const keys = { palette: "Ctrl+K", fade: "Space", cut: "Return", studio: "Ctrl+Shift+M",
+        const keys = { palette: "Ctrl+K", settings: "Ctrl+,", fullScreen: "F11", fade: "Space", cut: "Return", studio: "Ctrl+Shift+M",
                        live: "Ctrl+Shift+L", record: "Ctrl+Shift+R", replay: "Ctrl+Shift+B",
                        addSource: "Ctrl+N", addScene: "Ctrl+Shift+N" }
         for (let i = 1; i <= 9; ++i)
@@ -74,7 +78,7 @@ Item {
         return keys
     }
     property var hotkeyOverrides: ({})
-    /* View options of docks (the scenes dock's thumbnails), by dock. */
+    /* View options of docks (scenes and graphics: thumbnails), by dock. */
     property var views: ({})
     function setView(key, value) {
         const next = Object.assign({}, views)
@@ -107,9 +111,33 @@ Item {
 
     /* ── layout ──
      * layout.areas.<area> is a list of groups: { docks, current, tabs,
-     * tabPosition }. A group of one dock shows no tabs. */
+     * tabPosition, stacked }. A group of one dock shows no tabs. A stacked
+     * group shares the place of the group before it, across the area (under
+     * it in the bottom area). sizes.docks is a dock's size along its area,
+     * sizes.cross across it (in a stack). */
     function copy(value) { return JSON.parse(JSON.stringify(value)) }
-    function newGroup(id) { return { docks: [id], current: id, tabs: "both", tabPosition: "top" } }
+    function newGroup(id) { return { docks: [id], current: id, tabs: "both", tabPosition: "top", stacked: false } }
+    /* The stacks of an area's groups: [first, last] index ranges. */
+    function stacksOf(groups) {
+        const result = []
+        for (let g = 0; g < groups.length; ++g) {
+            if (g > 0 && groups[g].stacked && result.length > 0) result[result.length - 1][1] = g
+            else result.push([g, g])
+        }
+        return result
+    }
+    function stackRange(id, l) {
+        const f = find(id, l)
+        if (!f) return null
+        return stacksOf((l || layout).areas[f.area]).find(r => r[0] <= f.group && f.group <= r[1]) || null
+    }
+    function inStack(id) { const r = stackRange(id); return r !== null && r[1] > r[0] }
+    function stackIndexOf(id) {
+        const f = find(id)
+        if (!f) return -1
+        return stacksOf(layout.areas[f.area]).findIndex(r => r[0] <= f.group && f.group <= r[1])
+    }
+    function stackCount(area) { return stacksOf(layout.areas[area] || []).length }
 
     /* Every dock exactly once, known areas only; plain dock names (the
      * first format) become groups of one. */
@@ -118,20 +146,28 @@ Item {
         const result = { areas: { left: [], right: [], bottom: [] }, hidden: [],
                          sizes: Object.assign({}, base.sizes, (candidate && candidate.sizes) || {}) }
         result.sizes.docks = Object.assign({}, (candidate && candidate.sizes && candidate.sizes.docks) || {})
+        result.sizes.cross = Object.assign({}, (candidate && candidate.sizes && candidate.sizes.cross) || {})
         const placed = {}
         const source = (candidate && candidate.areas) || base.areas
         for (const area of areaNames) {
+            /* A dropped group that headed a stack: the next one heads it now. */
+            let newHead = false
             for (const entry of (source[area] || [])) {
                 const g = typeof entry === "string" ? newGroup(entry) : entry
                 const ids = (g.docks || []).filter(id => docks[id] && !placed[id])
-                if (ids.length === 0) continue
+                if (ids.length === 0) {
+                    if (g.stacked !== true) newHead = true
+                    continue
+                }
                 for (const id of ids) placed[id] = true
                 result.areas[area].push({
                     docks: ids,
                     current: ids.indexOf(g.current) >= 0 ? g.current : ids[0],
                     tabs: ["text", "icon", "both"].indexOf(g.tabs) >= 0 ? g.tabs : "both",
-                    tabPosition: ["top", "bottom", "left", "right"].indexOf(g.tabPosition) >= 0 ? g.tabPosition : "top"
+                    tabPosition: ["top", "bottom", "left", "right"].indexOf(g.tabPosition) >= 0 ? g.tabPosition : "top",
+                    stacked: g.stacked === true && !newHead && result.areas[area].length > 0
                 })
+                newHead = false
             }
         }
         for (const area of areaNames)
@@ -163,14 +199,29 @@ Item {
         if (areas.left && areas.left.visible) next.sizes.left = Math.round(areas.left.width)
         if (areas.right && areas.right.visible) next.sizes.right = Math.round(areas.right.width)
         if (areas.bottom && areas.bottom.visible) next.sizes.bottom = Math.round(areas.bottom.height)
+        next.sizes.cross = next.sizes.cross || {}
         for (const area of areaNames) {
             const split = areas[area]
             if (!split) continue
+            const along = item => Math.round(area === "bottom" ? item.width : item.height)
+            const across = item => Math.round(area === "bottom" ? item.height : item.width)
             for (let i = 0; i < split.count; ++i) {
                 const slot = split.itemAt(i)
-                if (!slot || !slot.group || slot.fill) continue
+                if (!slot) continue
+                if (slot.isStack) {
+                    for (let k = 0; k < slot.count; ++k) {
+                        const member = slot.itemAt(k)
+                        if (!member || !member.group) continue
+                        for (const id of member.group.docks) {
+                            if (!slot.fill) next.sizes.docks[id] = along(slot)
+                            if (!member.fill) next.sizes.cross[id] = across(member)
+                        }
+                    }
+                    continue
+                }
+                if (!slot.group || slot.fill) continue
                 for (const id of slot.group.docks)
-                    next.sizes.docks[id] = Math.round(area === "bottom" ? slot.width : slot.height)
+                    next.sizes.docks[id] = along(slot)
             }
         }
         layout = next
@@ -201,20 +252,44 @@ Item {
                     if (groupShown(groups[g]).indexOf(id) >= 0) fill = g
                 if (fill >= 0) break
             }
-            for (let g = 0; g < groups.length; ++g) {
-                if (groupShown(groups[g]).length === 0) continue
-                /* A size the user gave it, else the default one in its default area. */
+            /* A size the user gave it, else the default one in its default area. */
+            const alongSize = g => {
                 let size = -1
                 for (const id of groups[g].docks) {
                     let own = layout.sizes.docks[id] || -1
                     if (own < 0 && base.areas[area].indexOf(id) >= 0) own = base.sizes.docks[id] || -1
                     size = Math.max(size, own)
                 }
-                const slot = groupComponent.createObject(split, {
-                    manager: manager, area: area, groupIndex: g, group: copy(groups[g]),
-                    fill: g === fill, size: size
+                return size
+            }
+            const crossSize = g => {
+                let size = -1
+                for (const id of groups[g].docks)
+                    size = Math.max(size, (layout.sizes.cross || {})[id] || -1)
+                return size
+            }
+            for (const range of stacksOf(groups)) {
+                const members = []
+                for (let g = range[0]; g <= range[1]; ++g)
+                    if (groupShown(groups[g]).length > 0) members.push(g)
+                if (members.length === 0) continue
+                if (members.length === 1) {
+                    const g = members[0]
+                    split.addItem(groupComponent.createObject(split, {
+                        manager: manager, area: area, groupIndex: g, headIndex: range[0], group: copy(groups[g]),
+                        fill: g === fill, size: alongSize(g)
+                    }))
+                    continue
+                }
+                const stack = stackComponent.createObject(split, {
+                    manager: manager, area: area, headIndex: range[0], fill: members.indexOf(fill) >= 0,
+                    size: Math.max(...members.map(alongSize))
                 })
-                split.addItem(slot)
+                split.addItem(stack)
+                members.forEach((g, k) => stack.addItem(groupComponent.createObject(stack, {
+                    manager: manager, area: area, groupIndex: g, headIndex: range[0], group: copy(groups[g]),
+                    inStack: true, fill: k === members.length - 1, size: crossSize(g)
+                })))
             }
         }
         areas.left.SplitView.preferredWidth = layout.sizes.left
@@ -244,7 +319,12 @@ Item {
         g.docks.splice(f.index, 1)
         if (g.current === id) g.current = g.docks[Math.max(0, f.index - 1)] || ""
         f.removedGroup = g.docks.length === 0
-        if (f.removedGroup) next.areas[f.area].splice(f.group, 1)
+        if (f.removedGroup) {
+            next.areas[f.area].splice(f.group, 1)
+            /* It headed a stack: the next group heads it now. */
+            const after = next.areas[f.area][f.group]
+            if (after && g.stacked !== true) after.stacked = false
+        }
         return f
     }
 
@@ -272,21 +352,65 @@ Item {
             next.hidden = next.hidden.filter(h => h !== id)
         })
     }
-    /* Out of its tabs, into its own group just after them. */
+    /* Into a group of its own stacked with the group that holds `other`:
+     * after it (under it in the bottom area) or before it. */
+    function stackWith(id, other, after) {
+        if (id === other) return
+        change(next => {
+            takeOut(next, id)
+            const f = find(other, next)
+            if (!f) return
+            const groups = next.areas[f.area]
+            const g = newGroup(id)
+            if (after) {
+                g.stacked = true
+                groups.splice(f.group + 1, 0, g)
+            } else {
+                g.stacked = groups[f.group].stacked === true
+                groups[f.group].stacked = true
+                groups.splice(f.group, 0, g)
+            }
+            next.hidden = next.hidden.filter(h => h !== id)
+        })
+    }
+    /* The dock's group out of its stack, to a place of its own after it. */
+    function unstack(id) {
+        const range = stackRange(id)
+        if (!range || range[0] === range[1]) return
+        change(next => {
+            const f = find(id, next)
+            const groups = next.areas[f.area]
+            const g = groups.splice(f.group, 1)[0]
+            if (g.stacked !== true && groups[f.group]) groups[f.group].stacked = false
+            g.stacked = false
+            groups.splice(range[1], 0, g)
+            delete next.sizes.cross[id]
+        })
+    }
+    /* Out of its tabs, into its own group just after them (in the same
+     * stack, if they are stacked). */
     function detach(id) {
         const f = find(id)
         if (!f || layout.areas[f.area][f.group].docks.length < 2) return
-        moveDock(id, f.area, f.group + 1)
+        if (inStack(id)) {
+            stackWith(id, layout.areas[f.area][f.group].docks.find(d => d !== id), true)
+            return
+        }
+        moveDock(id, f.area, stacksOf(layout.areas[f.area]).find(r => r[0] <= f.group && f.group <= r[1])[1] + 1)
     }
-    /* Moves the dock's group along its area. */
+    /* Moves the dock's stack (or group) along its area. */
     function shift(id, delta) {
         const f = find(id)
         if (!f) return
-        const target = f.group + delta
-        if (target < 0 || target >= layout.areas[f.area].length) return
+        const from = stackIndexOf(id)
+        const target = from + delta
+        if (from < 0 || target < 0 || target >= stackCount(f.area)) return
         change(next => {
-            const g = next.areas[f.area].splice(f.group, 1)[0]
-            next.areas[f.area].splice(target, 0, g)
+            const groups = next.areas[f.area]
+            const chunks = stacksOf(groups).map(r => groups.slice(r[0], r[1] + 1))
+            const moved = chunks.splice(from, 1)[0]
+            chunks.splice(target, 0, moved)
+            next.areas[f.area] = [].concat(...chunks)
         })
     }
     function setHidden(id, hidden) {
@@ -378,8 +502,10 @@ Item {
     function inside(r, p) { return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height }
 
     /* Where a drop at p would put the dock: { area, index, line } to insert
-     * a group, or { tab: other dock, line: its rectangle } to join its tabs
-     * (the middle half of a dock). */
+     * a group, { tab: other dock, line: its rectangle } to join its tabs
+     * (the middle of a dock), or { stack: other dock, after, line } to stack
+     * with it (the edges across the area: top and bottom in the bottom
+     * area, left and right in the others). */
     function targetAt(p) {
         for (const area of areaNames) {
             const split = areas[area]
@@ -388,13 +514,26 @@ Item {
             if (!inside(r, p)) continue
             const horizontal = area === "bottom"
             for (let i = 0; i < split.count; ++i) {
-                const slot = split.itemAt(i)
-                const s = rectOf(slot)
-                if (!inside(s, p)) continue
-                const along = horizontal ? (p.x - s.x) / s.width : (p.y - s.y) / s.height
-                const alone = slot.group.docks.length === 1 && slot.group.docks[0] === dragging
-                if (along > 0.25 && along < 0.75 && !alone)
-                    return { tab: slot.current, line: s, area: area }
+                const item = split.itemAt(i)
+                const slots = []
+                if (item.isStack) { for (let k = 0; k < item.count; ++k) slots.push(item.itemAt(k)) }
+                else slots.push(item)
+                for (const slot of slots) {
+                    const s = rectOf(slot)
+                    if (!inside(s, p)) continue
+                    const along = horizontal ? (p.x - s.x) / s.width : (p.y - s.y) / s.height
+                    const across = horizontal ? (p.y - s.y) / s.height : (p.x - s.x) / s.width
+                    const alone = slot.group.docks.length === 1 && slot.group.docks[0] === dragging
+                    if (!alone && (across < 0.22 || across > 0.78)) {
+                        const after = across > 0.5
+                        const anchor = slot.group.docks.find(d => d !== dragging) || slot.current
+                        const line = horizontal ? Qt.rect(s.x, after ? s.y + s.height - 2 : s.y - 2, s.width, 4)
+                                                : Qt.rect(after ? s.x + s.width - 2 : s.x - 2, s.y, 4, s.height)
+                        return { stack: anchor, after: after, line: line, area: area }
+                    }
+                    if (along > 0.25 && along < 0.75 && !alone)
+                        return { tab: slot.current, line: s, area: area }
+                }
             }
             let i = split.count
             for (let k = 0; k < split.count; ++k) {
@@ -410,7 +549,7 @@ Item {
                 line = horizontal ? Qt.rect(s.x + s.width + 1, r.y, 4, r.height)
                                   : Qt.rect(r.x, s.y + s.height + 1, r.width, 4)
             }
-            const index = i < split.count ? split.itemAt(i).groupIndex : layout.areas[area].length
+            const index = i < split.count ? split.itemAt(i).headIndex : layout.areas[area].length
             return { area: area, index: index, line: line }
         }
         /* An empty area: drop on the edge where it would be. */
@@ -428,7 +567,7 @@ Item {
     function dragMoved(id, p) {
         dragging = id
         const target = targetAt(p)
-        dropTarget = target && target.tab === id ? null : target
+        dropTarget = target && (target.tab === id || target.stack === id) ? null : target
         ghost.x = p.x + 14
         ghost.y = p.y + 10
     }
@@ -438,6 +577,7 @@ Item {
         dropTarget = null
         if (!target) return
         if (target.tab) tabWith(id, target.tab)
+        else if (target.stack) stackWith(id, target.stack, target.after)
         else moveDock(id, target.area, target.index)
     }
 
@@ -476,5 +616,9 @@ Item {
     Component {
         id: groupComponent
         TabGroup {}
+    }
+    Component {
+        id: stackComponent
+        DockStack {}
     }
 }

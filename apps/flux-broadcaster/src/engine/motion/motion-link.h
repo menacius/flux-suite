@@ -34,8 +34,10 @@ struct MotionTitle {
     double duration = 0;
     std::vector<std::string> rows; // cue rows, exposed values joined; empty for a single-cue title
     std::vector<std::string> columns;            // headers of the exposed values
-    std::vector<std::vector<std::string>> cells; // each row's values, per column
+    std::vector<std::vector<std::string>> cells; // each row's values, per column (raw text)
+    std::string kinds;                           // per column: 't' text, 'i' image (a file), 's' one value for every row
     std::string thumbnail;                       // the stored screenshot: PNG in base64, may be empty
+    std::string meta;                            // protocol 3: base64 JSON (data sources, mappings, playback)
 };
 
 struct MotionCueStatus {
@@ -86,6 +88,13 @@ public:
     void setGrid(std::pair<std::int64_t, std::uint32_t> grid);
     void uncue(const std::string &key);
 
+    /* An edit of the title store (protocol 2; see broadcaster-title-server.h):
+     * fields after "req <n>". done runs on the reader thread with whether it
+     * worked and its result (a title id, a row) or the error. Starts the
+     * server if needed: call off the interface thread. */
+    using Done = std::function<void(bool ok, const std::string &result)>;
+    void request(const std::vector<std::string> &fields, Done done);
+
     /* Where the renderer is: FLUX_BROADCASTER_MOTION_RENDERER, else the
      * Flux Suite install. Empty when not found. */
     static std::wstring rendererPath();
@@ -124,6 +133,9 @@ private:
     std::atomic<std::uint64_t> m_storeChanges{0};
 
     std::map<std::string, Listener> m_listeners;
+    int m_protocol = 0;
+    std::uint64_t m_nextRequest = 1;
+    std::map<std::uint64_t, Done> m_requests;
 };
 
 } // namespace flux::broadcaster::engine

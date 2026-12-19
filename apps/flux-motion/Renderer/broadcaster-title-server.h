@@ -27,14 +27,23 @@
  *     the store, as the Flux Motion dock does: every source of the title follows)
  *   uncue <key>
  *   grid <tick origin, QPC ns> <fps>   (the broadcaster's tick grid changed)
+ *   req <n> <command> <args>...   (protocol 2: edits of the store from the Graphics dock)
+ *     new <name> | import <.fxm/.fxmt file> | duplicate <id> | rename <id> <name> |
+ *     delete <id> | export <id> <file> | row-add <id> <after row, a copy of it; -1 at the
+ *     end> | row-delete <id> <row> | row-move <id> <row> <-1|1> |
+ *     cell <id> <row> <column> <value, escaped> |
+ *     rows-set <id> <append 0|1> <base64 of a JSON array of rows, each an array of cells>
  *   quit
  * Server -> broadcaster:
  *   ready <protocol version>
  *   title <id> <name> <width> <height> <duration s>   (one per title, after list)
  *   columns <id> <header>...                        (after its title, when it has cue rows:
  *                                                    the exposed layers' column headers)
+ *   kinds <id> <t|i|s>...                           (each column: text, image, or a text
+ *                                                    with one value for every row)
  *   row <id> <index> <label> <cell>...              (the cue rows: exposed values joined,
- *                                                    then each value; at most 1000)
+ *                                                    then each value, escaped: \t \n \r \\;
+ *                                                    at most 1000)
  *   thumb <id> <PNG in base64>                      (the title's stored screenshot, 192x108
  *                                                    at most; none when it has none)
  *   titles-end
@@ -44,7 +53,8 @@
  *   failed <key> <message>
  *   status <key> <active> <ending> <pending> <remaining s>
  *   cue-frame <key> <value> <state>
- *   titles-changed   (the editor saved the store; list again)
+ *   titles-changed   (the store changed, here or in the editor; list again)
+ *   done <n> <1|0> <result: a title id or row; or the error>   (answers req <n>)
  *   detached <key> <message>   (dropped, e.g. its size changed; attach again)   (first frame on air 1, in the outro 2, off 0)
  *
  * Handles are this process's NT handle values; the broadcaster duplicates
