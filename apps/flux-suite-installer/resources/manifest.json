@@ -102,14 +102,14 @@
       "name": "Flux Broadcaster",
       "tagline": "Live production and streaming",
       "description": "Mix scenes, sources and audio, then stream and record with GPU compositing and Flux Motion titles.",
-      "version": "2027 - v.0.1.0-alpha",
+      "version": "2027 - v.0.5.0-alpha",
       "accent": "#e2711a",
       "glyph": "FB",
       "icon": ":/flux/icons/flux-broadcaster.svg",
-      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v.0.1.0-alpha_windows-x64.zip",
+      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v.0.5.0-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "5948d0193c6b8fefd017b1ddc613b544158c92567e95953d15c53c5da4e279ee",
-      "size": 62672510,
+      "sha256": "b7105eea99779da011abc8a14e60b60e857aba7d8fdeec61288b90302f5d5472",
+      "size": 64095733,
       "installFolder": "Flux Broadcaster",
       "executable": "Flux Broadcaster.exe",
       "platforms": [
@@ -120,13 +120,14 @@
       "archiveLimit": 3,
       "changelog": {
         "fromVersion": "",
-        "version": "2027 - v.0.1.0-alpha",
+        "version": "2027 - v.0.5.0-alpha",
         "entries": [
           "First release: Direct3D 12 compositor with scenes, sources, filters, transitions and Studio Mode.",
           "Stream and record with hardware encoders: RTMP, SRT, WHIP and multitrack audio with LUFS metering.",
           "Flux Motion titles live in the Graphics dock, with cue, take and out.",
           "Per-layer FSR 1 upscaling, HDR output and colour management.",
-          "Remote control over WebSocket (obs-websocket 5 compatible) and a C plugin SDK."
+          "Remote control over WebSocket (obs-websocket 5 compatible) and a C plugin SDK.",
+          "Screen projectors for program, preview and scenes, and a Performance dock with graphs."
         ]
       }
     }
