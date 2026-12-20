@@ -44,8 +44,8 @@
       "icon": ":/flux/icons/flux-motion.svg",
       "package": "../Flux Motion/Flux_Motion_2027_-_v.0.8.60-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "7fff654b340074e47a7bd9f1ef6c7448cc88233a2acc834878d948be2835aea0",
-      "size": 91658906,
+      "sha256": "2e546c74e0f05e2f6dff05e8d4877c11a939933a2923829a038af7f4afc24932",
+      "size": 89121598,
       "installFolder": "Flux Motion",
       "executable": "Flux Motion.exe",
       "linuxExecutable": "flux-motion",
@@ -61,7 +61,8 @@
           "Bake Ambient Occlusion for 3D shapes and text, and virtual sets with 3D lounge and news-studio models.",
           "Full set of layer and effect blending modes, Alpha Shadows, Material Alpha and IOR, and emission above 1 for glare effects.",
           "Faster editing and playback: only affected cached frames are re-rendered, and layer dragging is much faster in 3D scenes with Motion Blur.",
-          "Clock layers have a Language setting."
+          "Clock layers have a Language setting.",
+          "Cuer live-cue log, safe file reading, and the renderer can now serve Flux Broadcaster graphics."
         ]
       }
     },
@@ -76,8 +77,8 @@
       "icon": ":/flux/icons/flux-motion-obs.svg",
       "package": "../Flux Motion Plugin for OBS/Flux_Motion_Plugin_for_OBS_2027_-_v.0.8.60-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "6070bd9f4fbd21a01b3727eef07bf79b20539cca1834224472c8e23a52ef3552",
-      "size": 44726544,
+      "sha256": "036626c409997626401393feb73ecdf78906da202aaebe938418b1b0cb3f7bcb",
+      "size": 44721831,
       "installFolder": "flux-motion",
       "executable": "flux-motion.dll",
       "linuxExecutable": "bin/64bit/flux-motion.so",
