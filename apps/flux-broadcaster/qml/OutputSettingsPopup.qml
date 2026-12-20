@@ -126,18 +126,10 @@ FluxWindow {
                 font.pixelSize: Theme.smallFontSize
                 Layout.fillWidth: true
             }
-            CheckBox {
-                id: goLive
+            FluxSwitch {
+                text: qsTr("Starts and stops with Go Live")
                 checked: settingsPopup.s.goLive === true
-                onToggled: settingsPopup.set("goLive", checked)
-                contentItem: Text {
-                    leftPadding: goLive.indicator.width + 8
-                    text: qsTr("Starts and stops with Go Live")
-                    color: Theme.text
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                    verticalAlignment: Text.AlignVCenter
-                }
+                onToggled: (on) => settingsPopup.set("goLive", on)
             }
 
             /* Stream */

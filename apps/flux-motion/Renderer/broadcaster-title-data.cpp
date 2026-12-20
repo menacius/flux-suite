@@ -26,6 +26,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSet>
 #include <QSettings>
 #include <QTimer>
@@ -585,10 +586,26 @@ void BroadcasterTitleData::persistence(bool *background, bool *text)
 
 std::string BroadcasterTitleData::title_meta(const Title &title)
 {
+    json cameras = json::array();
+    if (title_source_selectable_camera_count(title) >= 2)
+        for (const auto &camera : title.cameras)
+            if (camera.asset_space_owner_id.empty())
+                cameras.push_back({{"id", camera.id}, {"name", camera.name.empty() ? camera.id : camera.name}});
+    json masks = json::array();
+    for (const auto &layer : title.layers)
+        if (layer && layer->use_as_scene_mask && layer_type_can_be_scene_mask(layer->type))
+            masks.push_back({{"id", layer->id}, {"name", layer->name.empty() ? layer->id : layer->name}});
     const json meta = {{"usesData", fxm::data_library::title_uses_data_sources(title)},
                        {"dataEnabled", title.external_data_enabled},
                        {"mappings", title.live_text_table_bindings.size()},
-                       {"playbackMode", title.playback_mode}};
+                       {"playbackMode", title.playback_mode},
+                       {"cameras", cameras},
+                       {"masks", masks},
+                       {"layers", title.layers.size()},
+                       {"duration", title.duration},
+                       {"description", title.description},
+                       {"creator", title.creator},
+                       {"creationDate", title.creation_date}};
     return QByteArray::fromStdString(meta.dump()).toBase64().toStdString();
 }
 
@@ -956,7 +973,8 @@ std::optional<std::pair<bool, std::string>> BroadcasterTitleData::handle(const s
 
     /* Everything below works on one title. */
     static const std::set<std::string> titled = {"data-load", "data-save",    "data-enabled", "mapping-preview",
-                                                 "mapping-set", "mapping-remove", "preview-image"};
+                                                 "mapping-set", "mapping-remove", "preview-image",
+                                                 "template-save"};
     if (!titled.count(command))
         return std::nullopt;
     if (command == "mapping-preview")
@@ -964,6 +982,26 @@ std::optional<std::pair<bool, std::string>> BroadcasterTitleData::handle(const s
     const auto title = store.get_title(arg(0));
     if (!title)
         return fail("The title is no longer in Flux Motion.");
+
+    if (command == "template-save") {
+        /* <title id> <category>: the dock's "Save in Template Library". */
+        const QDir root(template_root());
+        QStringList parts;
+        for (QString part : QString::fromStdString(arg(1)).replace('\\', '/').split('/', Qt::SkipEmptyParts)) {
+            part = part.trimmed();
+            part.remove(QRegularExpression(QStringLiteral("[<>:\"|?*]")));
+            if (!part.isEmpty() && part != QStringLiteral(".") && part != QStringLiteral(".."))
+                parts << part;
+        }
+        QString name = QString::fromStdString(title->name);
+        name.replace(QRegularExpression(QStringLiteral("[<>:\"/\\\\|?*]")), QStringLiteral("_"));
+        const QString folder = root.filePath(parts.join('/'));
+        QDir().mkpath(folder);
+        std::string error;
+        if (!store.export_title(title->id, QDir(folder).filePath(name + QStringLiteral(".fxmt")).toStdString(), &error))
+            return fail(error.empty() ? "The template could not be saved." : error);
+        return ok();
+    }
 
     if (command == "data-load") {
         json layers = json::array();

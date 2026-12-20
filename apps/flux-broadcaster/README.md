@@ -153,25 +153,36 @@ Outputs (phase 2):
   what loaded.
 
 Interface (phase 6):
-- The Graphics dock works like the Flux Motion dock in OBS: every title in
-  the Flux Motion store (or only those in this collection) as a list, a list
-  with thumbnails or a grid with a size slider (`views.graphics` in
-  layouts.json), with a search field. Add a blank title (it opens in the
-  editor) or import a `.fxm`/`.fxmt`; edit, rename, duplicate, export or
-  delete one (optionally with its sources); add it to the scene; cue it.
-  Below, the selected title's live text, one row per cue and one column per
-  exposed value: double-click a value to edit it (Shift+Enter for a new line;
-  the row on air changes at once), add, delete and move rows, import, append
-  or export the dock's JSON data, take a row or run the playlist (hold time,
-  loop, reverse). Cue states use the OBS dock's colours: red on air, green
-  queued, yellow while the outro plays, with the time left. Store edits go
-  through the title server (protocol 3), so they need this version of Flux
-  Motion's renderer. Also as in the OBS dock: a title's data sources (files,
-  web addresses, WebSockets, typed values; which layer shows which value in
-  which format, with an Advanced tab for every setting), table mapping into
-  live-text rows, variables (`{!NAME!}`), the template library, text and
-  background persistence, a cue preview of the selected row, live text in a
-  window of its own, and choosing images for image columns.
+- The Graphics dock has the buttons, order and menus of the Flux Motion dock
+  in OBS (`views.graphics` in layouts.json). Titles: search, list or icon view
+  (with a tile size), then Add (blank, from the template library, import) |
+  Duplicate, Delete (several with Ctrl/Shift) ... visible titles only | Edit
+  Details, Export (also into the template library), Edit, Add to scene; the
+  right click menu matches. Live Text Cues: one row per cue with its cue button
+  (again: uncue), a check box and the values (double-click to edit), then Add,
+  Delete, Data sources (import, append, export, table mapping, variables), Move
+  up and down | Playlist, countdown, Persistence ... Settings (collapse titles,
+  uncue before transition, lines per row, select row before cue, cue preview,
+  columns window) and external data. As in OBS, holding (or right clicking)
+  Playlist, Persistence or the external data button opens its menu. It has no
+  other buttons; OBS's "titles and graphics" heading and version line are left
+  out. Store edits go through the title server, so they need this version of
+  Flux Motion's renderer. A click edits a cell and a right click opens the OBS
+  cell menu (clipboard, variables, data binding). Column widths are dragged at
+  the header border and kept per title; the divider between titles and live
+  text is kept too.
+- A title source has the OBS source's own options, in its settings window:
+  cue the first row once the transition into the program has ended (the title
+  is off until then and is taken off after it leaves), uncue before a scene
+  transition (the change waits for the outro), the camera it is shown through,
+  and the scenes its Scene Masks show (position, zoom, fit, anchor, move with
+  the mask, keep within bounds).
+- The Cameras & Masks dock (a tab beside Performance by default) has the
+  cameras and masks of every title source, with a frame through each camera.
+  A mask shows a Broadcaster scene: the engine composites it on the main
+  canvas into textures shared with the title server, so its sources run, and
+  are heard, while the title is cued on the program. It needs Flux Motion's
+  renderer of this version (protocol 4).
 - Command palette (Ctrl+K, or "Commands" in the header): every action by
   name, including each scene, output, title and cue row, with its hotkey.
   Hotkeys: Ctrl+1 to Ctrl+9 scenes, Space/Enter transition/cut in studio mode,

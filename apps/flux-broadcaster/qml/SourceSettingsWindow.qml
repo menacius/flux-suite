@@ -800,6 +800,15 @@ FluxWindow {
                     compact: true
                     onClicked: EngineController.editTitle(win.sourceId)
                 }
+                Loader {
+                    Layout.fillWidth: true
+                    active: win.visible && win.tab === "general" && win.kindId === "title"
+                    visible: active
+                    sourceComponent: TitleOptions {
+                        behaviour: true
+                        setup: EngineController.titleSetups.find(s => s.source === win.sourceId) || ({})
+                    }
+                }
             }
         }
 

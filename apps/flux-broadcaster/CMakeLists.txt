@@ -274,6 +274,9 @@ set(FLUX_BROADCASTER_QML
     qml/FluxSlider.qml
     qml/OutputSettingsPopup.qml
     qml/GraphicsDock.qml
+    qml/CamerasMasksDock.qml
+    qml/TitleOptions.qml
+    qml/MaskPad.qml
     qml/CommandPalette.qml
     qml/DockManager.qml
     qml/DockArea.qml
@@ -332,6 +335,7 @@ qt_add_qml_module(flux-broadcaster
         src/ui/output-controller.cpp
         src/ui/output-controller.h
         src/ui/engine-controller.cpp
+        src/ui/engine-controller-titles.cpp
         src/ui/engine-controller.h
         src/ui/layout-store.cpp
         src/ui/layout-store.h

@@ -382,6 +382,20 @@ Motion (ή μόνο όσους έχει η συλλογή), σε λίστα, λ�
 συγχρονισμός πινάκων, μεταβλητές, refresh on cue· το Broadcaster μόνο τα δείχνει. Χρειάζεται τον renderer
 αυτής της έκδοσης· με παλιότερο, τα παράθυρα γράφουν «This needs a newer Flux Motion».
 
+**Πηγές τίτλων και Cameras & Masks (έγινε, πρωτόκολλο 4).** Οι ρυθμίσεις της πηγής τίτλου όπως στο OBS
+(cue της πρώτης γραμμής όταν βγαίνει στο program, uncue πριν το transition, κάμερα, Scene Masks) και dock
+«Cameras & Masks» με καρέ από κάθε κάμερα. Scene Mask: ο engine συνθέτει τη σκηνή στον κύριο canvas σε τρία
+κοινά textures (D3D12, με fence) και ο title server τα δείχνει ως πηγή libobs `fxb-scene-<id>`, με ένα frame
+καθυστέρηση. Στο Graphics dock μπήκαν ρίψη αρχείων `.fxm`, επανεκκίνηση/διακοπή της playlist με το program
+και γραμμές ανά σειρά. Δεν μεταφέρθηκε η πηγή από αρχείο project (`.fxmproj`) του OBS.
+
+**Graphics dock στη διάταξη του OBS (έγινε).** Ίδια κουμπιά, θέσεις, εικονίδια και μενού με το dock του Flux
+Motion στο OBS (και τα μενού με παρατεταμένο πάτημα)· αφαιρέθηκαν τα επιπλέον κουμπιά. Από το OBS δεν
+μπήκαν η επικεφαλίδα «titles and graphics» και η γραμμή έκδοσης (ζήτημα του χρήστη). Νέα στον title server:
+`details`, `template-save`, `row-add … end`, `cell-info`, `cell-bind`, `cell-detach`, `cell-restore`. Πλάτος
+στηλών (ανά τίτλο) και θέση διαχωριστικού αποθηκεύονται· δεξί κλικ σε κελί ανοίγει το μενού κελιού του OBS.
+Default layout: Graphics / Masks σε tabs δεξιά, Scenes, Sources, Mixer, Outputs πάνω από Performance κάτω.
+
 **Scene collections και profiles (έγινε).** Όπως στο OBS: συλλογή = σκηνές και πηγές
 (`collections/<όνομα>.json`), profile = outputs, κανάλια ήχου και συσκευή monitoring (`profiles/<όνομα>.json`),
 και το `workspace.json` θυμάται ποια είναι σε χρήση. Στο header, κάτω από το όνομα, δύο επιλογείς: αλλαγή,

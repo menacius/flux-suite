@@ -77,6 +77,24 @@ bool file_exists(const std::wstring &path)
     return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+std::string base64(const std::string &data)
+{
+    static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (std::size_t i = 0; i < data.size(); i += 3) {
+        std::uint32_t bits = std::uint32_t(std::uint8_t(data[i])) << 16;
+        if (i + 1 < data.size())
+            bits |= std::uint32_t(std::uint8_t(data[i + 1])) << 8;
+        if (i + 2 < data.size())
+            bits |= std::uint8_t(data[i + 2]);
+        out += table[bits >> 18];
+        out += table[(bits >> 12) & 63];
+        out += i + 1 < data.size() ? table[(bits >> 6) & 63] : '=';
+        out += i + 2 < data.size() ? table[bits & 63] : '=';
+    }
+    return out;
+}
+
 } // namespace
 
 MotionLink::MotionLink(LUID adapter, std::uint32_t fps) : m_adapter(adapter), m_fps(fps) {}
@@ -204,8 +222,11 @@ bool MotionLink::ensureRunning(std::string *error)
 
     /* libobs, fonts and the effect catalog take a few seconds to load. */
     m_changed.wait_for(lock, std::chrono::seconds(30), [&] { return m_ready || m_exited; });
-    if (m_ready)
+    if (m_ready) {
+        for (const auto &[name, feed] : m_feeds)
+            sendFeed(name, feed);
         return true;
+    }
     if (error)
         *error = m_exited ? "The Flux Motion title server stopped while starting (see %TEMP%\\flux-broadcaster-motion.log)"
                           : "The Flux Motion title server did not start in time";
@@ -252,6 +273,61 @@ void MotionLink::send(const std::string &line)
     const std::string data = line + "\n";
     DWORD written = 0;
     WriteFile(m_stdinWrite, data.data(), DWORD(data.size()), &written, nullptr);
+}
+
+void MotionLink::options(const std::string &key, const std::string &json)
+{
+    send("options\t" + key + "\t" + base64(json));
+}
+
+void MotionLink::sendFeed(const std::string &name, const Feed &feed)
+{
+    if (!m_process || !m_stdinWrite || m_protocol < 4)
+        return;
+    std::string line = "scene\t" + name + "\t" + std::to_string(feed.width) + "\t" + std::to_string(feed.height);
+    for (const HANDLE handle : feed.handles) {
+        HANDLE theirs = nullptr;
+        if (!DuplicateHandle(GetCurrentProcess(), handle, m_process, &theirs, 0, FALSE, DUPLICATE_SAME_ACCESS))
+            return;
+        line += "\t" + std::to_string(reinterpret_cast<std::uintptr_t>(theirs));
+    }
+    line += "\n";
+    DWORD written = 0;
+    WriteFile(m_stdinWrite, line.data(), DWORD(line.size()), &written, nullptr);
+}
+
+void MotionLink::setSceneFeed(const std::string &name, std::uint32_t width, std::uint32_t height,
+                              const std::array<HANDLE, 4> &handles)
+{
+    std::lock_guard lock(m_mutex);
+    Feed &feed = m_feeds[name];
+    for (const HANDLE handle : feed.handles)
+        if (handle)
+            CloseHandle(handle);
+    feed = {width, height, handles};
+    if (m_ready)
+        sendFeed(name, feed);
+}
+
+void MotionLink::removeSceneFeed(const std::string &name)
+{
+    {
+        std::lock_guard lock(m_mutex);
+        const auto found = m_feeds.find(name);
+        if (found == m_feeds.end())
+            return;
+        for (const HANDLE handle : found->second.handles)
+            if (handle)
+                CloseHandle(handle);
+        m_feeds.erase(found);
+    }
+    send("scene-gone\t" + name);
+}
+
+int MotionLink::protocol() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_ready ? m_protocol : 0;
 }
 
 void MotionLink::readLoop()

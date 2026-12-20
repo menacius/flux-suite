@@ -804,6 +804,8 @@ void EngineController::activateScene(int index)
         m_preview = id;
         m_previewAfter = 0;
     } else {
+        if (deferForUncue(id, [this, index] { activateScene(index); }))
+            return;
         transitionTo(id, false);
     }
     emit selectionChanged();
@@ -812,7 +814,7 @@ void EngineController::activateScene(int index)
 
 void EngineController::transitionTo(SceneId scene, bool animate)
 {
-    finishTransition();
+    finishTransition(false);
     if (scene == m_program)
         return;
     const SceneId from = m_program;
@@ -822,6 +824,20 @@ void EngineController::transitionTo(SceneId scene, bool animate)
         logEvent(QStringLiteral("scene\t%1\t%2").arg(QString::fromStdString(to->name),
                                                         runs ? transitionKind() : QStringLiteral("cut")));
     if (runs) {
+        /* A title that is cued when it arrives, and is still on air from
+         * earlier, plays out under the transition. */
+        const std::set<SourceId> before = sceneSources(from);
+        for (const SourceId id : sceneSources(scene)) {
+            const SourceRecord *record = findSource(id);
+            if (before.count(id) || !record || record->kind != SourceKind::Title)
+                continue;
+            const auto cued = record->settings.find("cueOnActive");
+            if (cued == record->settings.end() || cued->second != "1")
+                continue;
+            const auto title = std::dynamic_pointer_cast<TitleSource>(g_engine->source(id));
+            if (title && title->cueStatus().active)
+                title->uncue();
+        }
         m_transition.kind = m_transitionKind;
         m_transition.from = from;
         m_transition.startSeconds = g_engine->clock();
@@ -832,7 +848,7 @@ void EngineController::transitionTo(SceneId scene, bool animate)
     }
 }
 
-void EngineController::finishTransition()
+void EngineController::finishTransition(bool sync)
 {
     if (!m_transitionActive)
         return;
@@ -843,6 +859,9 @@ void EngineController::finishTransition()
         m_selectedLayer = -1;
         emit selectionChanged();
     }
+    /* The titles that came in with it are cued now. */
+    if (sync)
+        syncTitleSources();
     emit transitionChanged();
 }
 
@@ -856,6 +875,8 @@ void EngineController::cut()
         commit();
         return;
     }
+    if (deferForUncue(m_preview, [this] { cut(); }))
+        return;
     const SceneId old = m_program;
     transitionTo(m_preview, false);
     if (m_swapScenes && old != m_preview) {
@@ -868,7 +889,7 @@ void EngineController::cut()
 
 void EngineController::transition()
 {
-    if (!m_studioMode || m_transitionActive)
+    if (!m_studioMode || m_transitionActive || deferForUncue(m_preview, [this] { transition(); }))
         return;
     const SceneId old = m_program;
     transitionTo(m_preview, true);
@@ -945,6 +966,7 @@ SourceId EngineController::createSource(SourceKind kind, const SourceSettings &s
     }
     m_sources.push_back({created, kind, settings, name});
     if (kind == SourceKind::Title) {
+        applyTitleOptions(created);
         emit titleSourceAdded();
         QTimer::singleShot(0, this, &EngineController::refreshMotionTitles); // the dock's cue rows
     }
@@ -1158,6 +1180,8 @@ void EngineController::reopenSource(SourceId id, int delayMs)
         std::string error;
         if (!g_engine->createSource(record->kind, record->settings, error, id))
             setError(tr("%1 could not be opened: %2").arg(record->name, QString::fromStdString(error)));
+        else if (record->kind == SourceKind::Title)
+            applyTitleOptions(id);
         commit();
         emit selectionChanged();
     });
@@ -1189,6 +1213,8 @@ void EngineController::setSourceSettings(int source, const QVariantMap &changes)
                     key == "hardware" || key == "start")) {
             /* The file plays on where it is. */
             media = true;
+        } else if (record->kind == SourceKind::Title && key != "title") {
+            applyTitleOptions(record->id);
         } else {
             reopen = true;
         }
@@ -1709,7 +1735,7 @@ void EngineController::setProgramScene(int index)
     if (index < 0 || index >= int(m_scenes.size()))
         return;
     const SceneId id = m_scenes[std::size_t(index)].id;
-    if (id == m_program)
+    if (id == m_program || deferForUncue(id, [this, index] { setProgramScene(index); }))
         return;
     transitionTo(id, false);
     m_selectedLayer = -1;
@@ -1858,6 +1884,7 @@ void EngineController::commit(bool layersToo)
         state->transition = m_transition;
         state->previewAfter = m_previewAfter;
         g_engine->setState(std::move(state));
+        syncTitleSources();
     }
     emit scenesChanged();
     if (layersToo)
@@ -1958,6 +1985,18 @@ void EngineController::updateTitleCues()
                 if (layer.visible)
                     inProgram.insert(layer.source);
     }
+    /* In the preview scene: with the program, what the Graphics dock's
+     * visible-titles filter calls shown. */
+    std::set<SourceId> inPreview;
+    if (const Scene *preview = findScene(m_preview); preview && m_studioMode) {
+        for (const Layer &layer : preview->layers)
+            if (layer.visible)
+                inPreview.insert(layer.source);
+        for (const auto &[canvas, layers] : preview->canvasLayers)
+            for (const Layer &layer : layers)
+                if (layer.visible)
+                    inPreview.insert(layer.source);
+    }
     QVariantList cues;
     for (const SourceRecord &record : m_sources) {
         if (record.kind != SourceKind::Title)
@@ -1985,6 +2024,7 @@ void EngineController::updateTitleCues()
             {QStringLiteral("pending"), cue.pending},
             {QStringLiteral("remaining"), cue.remaining},
             {QStringLiteral("inProgram"), inProgram.count(record.id) > 0},
+            {QStringLiteral("shown"), inProgram.count(record.id) > 0 || inPreview.count(record.id) > 0},
             {QStringLiteral("rows"), rows},
             {QStringLiteral("columns"), info.value(QStringLiteral("columns"))},
             {QStringLiteral("cells"), info.value(QStringLiteral("cells"))},
@@ -2001,6 +2041,7 @@ void EngineController::updateTitleCues()
         QVariantList sources;
         QVariantMap state;
         bool inProgram = false;
+        bool shown = false;
         for (const QVariant &cueEntry : std::as_const(cues)) {
             const QVariantMap cue = cueEntry.toMap();
             const SourceRecord *record = findSource(SourceId(cue.value(QStringLiteral("source")).toInt()));
@@ -2015,6 +2056,7 @@ void EngineController::updateTitleCues()
             if (state.isEmpty() || (program && !inProgram) || (onAir && !state.value(QStringLiteral("active")).toBool()))
                 state = cue;
             inProgram = inProgram || program;
+            shown = shown || cue.value(QStringLiteral("shown")).toBool();
         }
         QVariantMap graphic{
             {QStringLiteral("id"), id},
@@ -2030,6 +2072,7 @@ void EngineController::updateTitleCues()
             {QStringLiteral("sources"), sources},
             {QStringLiteral("inCollection"), !sources.isEmpty()},
             {QStringLiteral("inProgram"), inProgram},
+            {QStringLiteral("shown"), shown},
             {QStringLiteral("source"), state.isEmpty() ? -1 : state.value(QStringLiteral("source")).toInt()},
             {QStringLiteral("status"), state.value(QStringLiteral("status"))},
             {QStringLiteral("active"), state.value(QStringLiteral("active")).toBool()},
@@ -2045,6 +2088,7 @@ void EngineController::updateTitleCues()
     m_graphics = graphics;
     if (changed)
         emit titleCuesChanged();
+    updateTitleSetups();
 }
 
 void EngineController::refreshMotionTitles()
@@ -2494,6 +2538,9 @@ void EngineController::reloadCollection()
 {
     m_saveTimer.stop();
     m_transitionTimer.stop();
+    m_uncueTimer.stop();
+    m_uncueThen = nullptr;
+    m_programTitles.clear();
     m_transitionActive = false;
     m_previewAfter = 0;
     m_transitionKind = TransitionKind::Fade;
@@ -2589,6 +2636,8 @@ void EngineController::load()
     if (!std::any_of(m_canvases.begin(), m_canvases.end(), [this](const CanvasInfo &c) { return c.id == m_viewCanvas; }))
         m_viewCanvas = kMainCanvas;
     m_studioMode = root.value(QStringLiteral("studioMode")).toBool(true);
+    m_uncueEnabled = root.value(QStringLiteral("uncueBeforeTransition")).toBool(true);
+    emit uncueEnabledChanged();
     m_transitionMs = root.value(QStringLiteral("transitionMs")).toInt(300);
     if (TransitionKind kind; transition_kind_from_id(
             root.value(QStringLiteral("transitionKind")).toString().toStdString(), kind) && kind != TransitionKind::Cut)
@@ -2753,6 +2802,7 @@ void EngineController::save() const
         {QStringLiteral("canvases"), canvases},
         {QStringLiteral("viewCanvas"), qint64(m_viewCanvas)},
         {QStringLiteral("studioMode"), m_studioMode},
+        {QStringLiteral("uncueBeforeTransition"), m_uncueEnabled},
         {QStringLiteral("transitionMs"), m_transitionMs},
         {QStringLiteral("transitionKind"), transitionKind()},
         {QStringLiteral("swapScenes"), m_swapScenes},

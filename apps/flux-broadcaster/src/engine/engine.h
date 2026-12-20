@@ -110,6 +110,14 @@ public:
      * with the program (Source::setOnAir). */
     void updateOnAir(const RenderState &state, double time);
     bool cueTitle(SourceId id, bool on, int row = -1);
+    /* A title source's settings (camera, Scene Masks) as JSON. */
+    void setTitleOptions(SourceId id, const std::string &json);
+    /* Scenes the Flux Motion titles show in their Scene Masks, each with the
+     * title sources that do: the render thread composites them on the main
+     * canvas into textures shared with the title server, under the name
+     * sceneFeedName(id). */
+    void setSceneFeeds(std::map<SceneId, std::vector<SourceId>> feeds);
+    static std::string sceneFeedName(SceneId id);
     /* The tick grid as {origin in QPC nanoseconds, fps}; fps 0 before the
      * render thread starts. */
     std::pair<std::int64_t, std::uint32_t> tickGrid() const;
@@ -183,6 +191,8 @@ private:
     void addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle target, media::VideoColor color,
                            std::uint32_t width, std::uint32_t height);
     void addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor);
+    void addSceneFeedPasses(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state,
+                            const Compositor::SourceLookup &lookup);
     void ensureOutputs(const Canvas &canvas);
     void collectThumbnails(const RenderState &state);
     struct ThumbSlot;
@@ -270,6 +280,17 @@ private:
     void addProjectorPasses(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state, CanvasId view,
                             const Compositor::Targets &targets, const Compositor::SourceLookup &lookup,
                             const std::vector<ProjectorDraw> &draws);
+
+    /* Scene feeds: the wanted ones, and the render thread's textures. */
+    std::mutex m_feedMutex;
+    std::map<SceneId, std::vector<SourceId>> m_feedUsers;
+    struct SceneFeedRing {
+        std::array<ComPtr<ID3D12Resource>, 3> textures;
+        ComPtr<ID3D12Fence> ready;
+        std::uint32_t width = 0, height = 0;
+        std::uint64_t serial = 0;
+    };
+    std::map<SceneId, SceneFeedRing> m_feedRings;
 
     mutable std::mutex m_statsMutex;
     EngineStats m_stats;

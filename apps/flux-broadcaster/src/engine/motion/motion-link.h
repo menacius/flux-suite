@@ -15,6 +15,7 @@
 
 #include "../d3d12/d3d12-context.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -87,6 +88,18 @@ public:
      * in that tick's frame. Sent to a running server too. */
     void setGrid(std::pair<std::int64_t, std::uint32_t> grid);
     void uncue(const std::string &key);
+    /* The title source's settings for key (JSON with the OBS source's keys:
+     * camera override, Scene Masks); protocol 4. */
+    void options(const std::string &key, const std::string &json);
+
+    /* A scene shared with the server for Scene Masks (protocol 4): three
+     * textures and their ready fence. The link owns the handles; it sends
+     * them again to a restarted server. */
+    void setSceneFeed(const std::string &name, std::uint32_t width, std::uint32_t height,
+                      const std::array<HANDLE, 4> &handles);
+    void removeSceneFeed(const std::string &name);
+    /* The running server's protocol; 0 before one is ready. */
+    int protocol() const;
 
     /* An edit of the title store (protocol 2; see broadcaster-title-server.h):
      * fields after "req <n>". done runs on the reader thread with whether it
@@ -109,6 +122,11 @@ private:
     void readLoop();
     void handleLine(const std::string &line);
     void stopProcess();
+    struct Feed {
+        std::uint32_t width = 0, height = 0;
+        std::array<HANDLE, 4> handles{};
+    };
+    void sendFeed(const std::string &name, const Feed &feed); /* with m_mutex held */
     HANDLE duplicateFromServer(std::uint64_t value) const;
 
     LUID m_adapter;
@@ -116,7 +134,7 @@ private:
     std::int64_t m_gridOrigin = 0;
 
     std::mutex m_startMutex;
-    std::mutex m_mutex;
+    mutable std::mutex m_mutex;
     std::condition_variable m_changed;
     HANDLE m_process = nullptr;
     HANDLE m_job = nullptr;
@@ -132,6 +150,7 @@ private:
     std::uint64_t m_titlesSerial = 0;
     std::atomic<std::uint64_t> m_storeChanges{0};
 
+    std::map<std::string, Feed> m_feeds;
     std::map<std::string, Listener> m_listeners;
     int m_protocol = 0;
     std::uint64_t m_nextRequest = 1;

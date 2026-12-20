@@ -3,36 +3,37 @@ import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Layouts
 
-/* Graphics: the Flux Motion titles, worked like the Flux Motion dock in OBS.
+/* Graphics: the Flux Motion titles, laid out and worked like the Flux Motion
+ * dock in OBS (the same buttons, in the same places, with the same menus).
  *
- * Top: every title in the Flux Motion store (or only those in this scene
- * collection), as a list, a list with thumbnails or a grid, with a search
- * field. Add a blank title (it opens in the editor) or import one; edit,
- * rename, duplicate, export or delete it; add it to the edited scene; cue it.
- * Below: the selected title's live text, one row per cue and one column per
- * exposed value. Double-click a value to change it (Enter keeps it,
- * Shift+Enter starts a new line); add, delete and move rows; import, append
- * or export them as the dock's JSON data files; take a row, or step through
- * them with the playlist, which takes the next row every few seconds.
+ * Titles (folded to a rail from the Settings menu): search and the list/icon
+ * view button, the list, the status line (and the
+ * tile size in icon view), then: Add (menu) | Duplicate, Delete ... visible
+ * titles only | Edit Details, Export, Edit, Add to scene.
  *
- * Cue states use the dock's colours: red on air, green queued, yellow while
- * the outro plays. The view is kept in layouts.json ("views.graphics").
+ * Live Text Cues: one row per cue with its cue button, check box and values,
+ * then: Add row, Delete, Data sources (menu), Move up, Move down | Playlist
+ * (hold for its settings), countdown, Persistence (hold for its settings)
+ * ... Settings (menu), external data (hold for its menu).
  *
- * As in the Flux Motion dock: data sources, table mapping and variables in
- * windows of their own, titles added from the template library, background
- * and text persistence between rows, a cue preview of the selected row (and
- * "select a row before cue": the first click previews, the second takes),
- * image values chosen from files, and the live text in a window of its own. */
+ * Cue Preview: a section of its own, with "select a row before cue" and
+ * "show cue preview". Cue states use the dock's colours: red on air, green
+ * queued, yellow while the outro plays. The view is kept in layouts.json
+ * ("views.graphics"). */
 Panel {
     id: dock
     title: qsTr("Graphics")
     property var manager
 
-    readonly property var view: Object.assign({ mode: "thumbs", listSize: 40, gridSize: 150, collectionOnly: false,
+    readonly property var view: Object.assign({ mode: "grid", gridSize: 90, visibleOnly: false, titlesCollapsed: false,
+                                                split: 0.365, splitWide: 0.42, columnWidths: ({}),
                                                 playlistHold: 5, playlistLoop: false, playlistReverse: false,
+                                                playlistRestartOnActive: false, playlistStopOnInactive: false,
+                                                linesPerRow: 1,
                                                 cuePreview: false, selectBeforeCue: false },
                                               (manager && manager.views && manager.views.graphics) || {})
-    readonly property string mode: view.mode
+    readonly property string mode: view.mode === "grid" ? "grid" : "list"
+    readonly property bool collapsed: view.titlesCollapsed === true
     function setView(change) {
         if (manager)
             manager.setView("graphics", Object.assign({}, view, change))
@@ -48,7 +49,7 @@ Panel {
         const result = []
         for (let i = 0; i < graphics.length; ++i) {
             const g = graphics[i]
-            if (view.collectionOnly && !g.inCollection) continue
+            if (view.visibleOnly && !g.shown) continue
             if (filter !== "" && (g.name || "").toLowerCase().indexOf(filter) < 0) continue
             result.push(i)
         }
@@ -86,7 +87,8 @@ Panel {
              : state === "queued" ? queuedColor : idleColor
     }
     function rowState(row) {
-        if (!selected || selected.row !== row) return ""
+        /* Cued without a row (on activation): the title shows its first. */
+        if (!selected || Math.max(0, selected.row) !== row) return ""
         return titleState(selected)
     }
     function clock(seconds) {
@@ -95,33 +97,226 @@ Panel {
         const rest = s - m * 60
         return m + ":" + (rest < 10 ? "0" : "") + rest.toFixed(1)
     }
+    /* Titles picked with Ctrl or Shift: more than one only deletes. */
+    property var picked: []
+    readonly property var pickedIds: picked.length > 1 ? picked : (currentId !== "" ? [currentId] : [])
+    readonly property bool single: pickedIds.length === 1
     function select(id) {
         selectedId = id
+        picked = [id]
+        clearRows()
+    }
+    function pick(id, modifiers) {
+        if (modifiers & Qt.ControlModifier) {
+            const next = pickedIds.slice()
+            const at = next.indexOf(id)
+            if (at >= 0 && next.length > 1) next.splice(at, 1)
+            else if (at < 0) next.push(id)
+            selectedId = next.indexOf(id) >= 0 ? id : next[0]
+            picked = next
+            clearRows()
+        } else if (modifiers & Qt.ShiftModifier) {
+            const ids = shown.map(i => graphics[i].id)
+            const a = ids.indexOf(currentId), b = ids.indexOf(id)
+            if (a < 0 || b < 0) { select(id); return }
+            picked = ids.slice(Math.min(a, b), Math.max(a, b) + 1)
+            clearRows()
+        } else
+            select(id)
+    }
+
+    /* Rows: the highlighted ones, and the checked ones (which win). */
+    property var highlighted: []
+    property var checkedRows: []
+    property int armedRow: -1 // "select a row before cue": the row in preview
+    function clearRows() {
         selectedRow = -1
+        highlighted = []
+        checkedRows = []
+        armedRow = -1
+    }
+    readonly property var actionRows: {
+        const rows = checkedRows.length > 0 ? checkedRows.slice()
+                   : highlighted.length > 0 ? highlighted.slice() : selectedRow >= 0 ? [selectedRow] : []
+        return rows.filter(r => r < rowCount).sort((a, b) => a - b)
+    }
+    function selectRow(row, modifiers) {
+        if (modifiers & Qt.ControlModifier) {
+            const next = highlighted.slice()
+            const at = next.indexOf(row)
+            if (at >= 0) next.splice(at, 1)
+            else next.push(row)
+            highlighted = next
+        } else if (modifiers & Qt.ShiftModifier && selectedRow >= 0) {
+            const next = []
+            for (let i = Math.min(row, selectedRow); i <= Math.max(row, selectedRow); ++i)
+                next.push(i)
+            highlighted = next
+            return
+        } else
+            highlighted = [row]
+        selectedRow = row
+    }
+    function toggleChecked(row) {
+        const next = checkedRows.slice()
+        const at = next.indexOf(row)
+        if (at >= 0) next.splice(at, 1)
+        else next.push(row)
+        checkedRows = next
+    }
+    function refreshed(done) {
+        return (ok, r) => {
+            EngineController.refreshMotionTitles()
+            if (done) done(ok, r)
+        }
+    }
+    function addRow() {
+        const rows = actionRows
+        calls.call("row-add", [currentId, rows.length === 1 ? rows[0] : -1, "end"], refreshed((ok, r) => {
+            if (!ok) return
+            checkedRows = []
+            highlighted = [parseInt(r)]
+            selectedRow = parseInt(r)
+        }))
+    }
+    function deleteRows() {
+        const rows = actionRows
+        for (let i = rows.length - 1; i >= 0; --i)
+            EngineController.deleteCueRow(currentId, rows[i])
+        clearRows()
+    }
+    function moveRow(delta) {
+        if (actionRows.length === 0) return
+        const row = actionRows[0]
+        if (row + delta < 0 || row + delta >= rowCount) return
+        EngineController.moveCueRow(currentId, row, delta)
+        checkedRows = []
+        highlighted = [row + delta]
+        selectedRow = row + delta
+    }
+    function clearAllCues() {
+        const empty = []
+        for (let r = 0; r < rowCount; ++r)
+            empty.push((cells[r] || []).map(() => ""))
+        calls.call("rows-set", [currentId, false, empty], refreshed())
     }
     function takeRow(row) {
         if (!selected) return false
         selectedRow = row
         return EngineController.cueGraphic(selected.id, hasRows ? row : -1)
     }
-    /* A row's cue button: with "select a row before cue", the first click
-     * selects (and previews) the row, the second takes it. */
+    /* A row's cue button: the row on air or queued is uncued; with "select
+     * a row before cue" the first click previews the row, the second takes. */
     function cueClick(row) {
-        if (view.selectBeforeCue && hasRows && selectedRow !== row) {
-            selectedRow = row
+        const state = hasRows ? rowState(row) : titleState(selected)
+        if (state === "onair" || state === "queued") {
+            stopPlaylist()
+            EngineController.uncueGraphic(currentId)
             return
         }
+        if (view.selectBeforeCue && armedRow !== row) {
+            armedRow = row
+            selectRow(row, 0)
+            return
+        }
+        armedRow = -1
         takeRow(row)
-    }
-    function step(delta) {
-        if (!hasRows || rowCount === 0) return
-        const from = selectedRow >= 0 ? selectedRow : (selected.row >= 0 ? selected.row : -1)
-        takeRow(Math.max(0, Math.min(rowCount - 1, from + delta)))
     }
     function stateText(g) {
         if (!g.inCollection) return qsTr("Not in this scene collection")
         if (!g.inProgram) return qsTr("Not in the program scene")
         return g.status || ""
+    }
+
+    /* ── column widths, kept per title ── */
+    property var dragWidths: null // while a column border is dragged
+    function columnWidth(column, tableWidth) {
+        const own = dragWidths || view.columnWidths[currentId] || []
+        if (own[column] > 0) return own[column]
+        const count = hasRows ? columns.length : 1
+        return Math.max(110, Math.floor((tableWidth - 88) / Math.max(1, count)))
+    }
+    /* Number, cue button and check box: they do not scroll with the columns. */
+    readonly property int fixedWidth: hasRows ? 84 : 58
+    function tableWidth(available) {
+        let width = 88
+        const count = hasRows ? columns.length : 1
+        for (let i = 0; i < count; ++i)
+            width += columnWidth(i, available)
+        return Math.max(available, width)
+    }
+    function resizeColumn(column, width, available) {
+        const count = hasRows ? columns.length : 1
+        const next = []
+        for (let i = 0; i < count; ++i)
+            next.push(columnWidth(i, available))
+        next[column] = Math.max(50, Math.round(width))
+        dragWidths = next
+    }
+    function keepColumns() {
+        if (!dragWidths) return
+        const all = Object.assign({}, view.columnWidths)
+        all[currentId] = dragWidths
+        setView({ columnWidths: all })
+        dragWidths = null
+    }
+
+    /* ── a cell's own menu, as in the Flux Motion dock ── */
+    function textItems(editor) {
+        const some = editor.selectedText !== ""
+        return [
+            { label: qsTr("Undo"), enabled: editor.canUndo, run: () => editor.undo() },
+            { label: qsTr("Redo"), enabled: editor.canRedo, run: () => editor.redo() },
+            "-",
+            { label: qsTr("Cut"), enabled: some, run: () => editor.cut() },
+            { label: qsTr("Copy"), enabled: some, run: () => editor.copy() },
+            { label: qsTr("Paste"), enabled: editor.canPaste, run: () => editor.paste() },
+            { label: qsTr("Delete"), enabled: some, run: () => editor.remove(editor.selectionStart, editor.selectionEnd) },
+            "-",
+            { label: qsTr("Select all"), enabled: editor.length > 0, run: () => editor.selectAll() }
+        ]
+    }
+    function cellMenu(anchor, x, y, row, column, editor) {
+        calls.call("cell-info", [currentId, row, column], (found, info) => {
+            calls.call("vars-get", [], (ok, data) => {
+                const variables = ok ? data.variables || [] : []
+                const sources = ok ? data.sources || [] : []
+                const managed = found && info.state === "table"
+                let items = []
+                if (editor && !managed)
+                    items = textItems(editor).concat(["-",
+                        { label: qsTr("Insert Variable"), enabled: variables.length > 0,
+                          run: () => Qt.callLater(dock.variableMenu, anchor, x, y, editor, variables) },
+                        { label: qsTr("New Variable..."), run: () => variablesWindow.edit() },
+                        "-"])
+                else if (!editor && !managed)
+                    items = [{ label: qsTr("Choose image…"), run: () => dock.chooseImage(row, column) }, "-"]
+                if (found) {
+                    if (managed)
+                        items.push({ label: qsTr("Externally managed table value"), enabled: false, run: () => {} }, "-",
+                                   { label: qsTr("Convert to editable value"),
+                                     run: () => calls.call("cell-detach", [dock.currentId, row, column], dock.refreshed()) })
+                    else {
+                        items.push({ label: qsTr("Bind external data…"), enabled: sources.length > 0,
+                                     run: () => bindPopup.start(row, column, sources, info) })
+                        if (info.state === "bound")
+                            items.push({ label: qsTr("Remove external binding"),
+                                         run: () => calls.call("cell-bind", [dock.currentId, row, column, "", ""], dock.refreshed()) })
+                        if (info.state === "detached")
+                            items.push({ label: qsTr("Restore table managed value"),
+                                         run: () => calls.call("cell-restore", [dock.currentId, row, column], dock.refreshed()) })
+                    }
+                }
+                if (items.length > 0 && items[items.length - 1] === "-")
+                    items.pop()
+                dock.openMenu(anchor, items, x, y)
+            })
+        })
+    }
+    function variableMenu(anchor, x, y, editor, variables) {
+        openMenu(anchor, variables.slice(0, 20).map(v => ({
+            label: v.name, run: () => editor.insert(editor.cursorPosition, "{!" + v.name + "!}")
+        })), x, y)
     }
 
     /* ── playlist: takes the next row every playlistHold seconds ── */
@@ -135,6 +330,18 @@ Panel {
         playlist = true
         playlistTimer.restart()
     }
+    property double nextDue: 0
+    property string countdown: ""
+    Timer {
+        interval: 200
+        repeat: true
+        running: dock.playlist
+        triggeredOnStart: true
+        onTriggered: {
+            const left = Math.max(0, (dock.nextDue - Date.now()) / 1000)
+            dock.countdown = left.toFixed(left < 10 ? 1 : 0) + "s"
+        }
+    }
     function stopPlaylist() {
         playlist = false
         playlistTimer.stop()
@@ -143,7 +350,9 @@ Panel {
         id: playlistTimer
         interval: Math.max(0.5, dock.view.playlistHold) * 1000
         repeat: true
+        onRunningChanged: if (running) dock.nextDue = Date.now() + interval
         onTriggered: {
+            dock.nextDue = Date.now() + interval
             const g = dock.selected
             if (!g || g.id !== dock.playlistTitle || dock.rowCount === 0) { dock.stopPlaylist(); return }
             const current = dock.selectedRow >= 0 ? dock.selectedRow : g.row
@@ -161,6 +370,25 @@ Panel {
         }
     }
     onCurrentIdChanged: if (playlist && currentId !== playlistTitle) stopPlaylist()
+    /* As in the Flux Motion dock: the playlist may stop when its title leaves
+     * the program, and start again from the top when it comes back. */
+    readonly property bool selectedInProgram: selected !== null && selected.inProgram === true
+    property string programTitle: ""   // whose inProgram was last seen
+    property string playedTitle: ""    // the title the playlist ran last
+    onSelectedInProgramChanged: {
+        if (programTitle !== currentId) {
+            programTitle = currentId
+            return
+        }
+        if (!selectedInProgram && playlist && view.playlistStopOnInactive)
+            stopPlaylist()
+        else if (selectedInProgram && view.playlistRestartOnActive && playedTitle === currentId) {
+            stopPlaylist()
+            selectedRow = -1
+            Qt.callLater(startPlaylist)
+        }
+    }
+    onPlaylistChanged: if (playlist) { playedTitle = playlistTitle; programTitle = playlistTitle }
 
     Component.onCompleted: {
         EngineController.refreshMotionTitles()
@@ -188,12 +416,13 @@ Panel {
         const g = graphics.find(x => name === "" || x.name === name) || graphics[0]
         select(g.id)
         selectedRow = 0
-        if (what === "data") dataWindow.edit(g.id)
+        if (what === "details") detailsPopup.start(g, false)
+        else if (what === "data") dataWindow.edit(g.id)
         else if (what === "mapping") mappingWindow.edit(g.id)
         else if (what === "variables") variablesWindow.edit()
         else if (what === "templates") templateWindow.edit()
         else if (what === "live") detachLiveText(true)
-        else if (what === "preview") setView({ cuePreview: true })
+        else if (what === "preview") { setView({ selectBeforeCue: true, cuePreview: true }); armedRow = 0 }
     }
     onGraphicsChanged: {
         openTest()
@@ -224,9 +453,9 @@ Panel {
     }
     function persistenceItems() {
         return [
-            { icon: "stack-2", label: qsTr("Background persistence"), checked: dock.backgroundPersistence,
+            { label: qsTr("Background persistence"), checked: dock.backgroundPersistence,
               run: () => dock.setPersistence(!dock.backgroundPersistence, dock.textPersistence) },
-            { icon: "edit", label: qsTr("Text persistence"), checked: dock.textPersistence, enabled: dock.backgroundPersistence,
+            { label: qsTr("Text persistence"), checked: dock.textPersistence, enabled: dock.backgroundPersistence,
               run: () => dock.setPersistence(dock.backgroundPersistence, !dock.textPersistence) }
         ]
     }
@@ -234,7 +463,7 @@ Panel {
     /* ── Cue preview: the selected row at the title's hold point ── */
     property string previewImage: ""
     property string previewKey: ""
-    readonly property int previewRow: hasRows ? selectedRow : 0
+    readonly property int previewRow: view.selectBeforeCue ? armedRow : -1
     readonly property string wantedPreview: view.cuePreview && selected && previewRow >= 0
                                             ? selected.id + "/" + previewRow + "/" + JSON.stringify(cells[previewRow] || []) : ""
     onWantedPreviewChanged: previewTimer.restart()
@@ -259,17 +488,68 @@ Panel {
     VariablesWindow { id: variablesWindow }
     TemplateLibraryWindow { id: templateWindow; onAdded: (id) => dock.pendingSelect = id }
     function dataEnabled(g) { return !!(g && g.meta && g.meta.dataEnabled) }
-    function dataItems(g) {
-        if (!g) return []
+    readonly property bool usesData: !!(selected && selected.meta && selected.meta.usesData)
+    readonly property bool hasData: selected !== null && (hasRows || usesData)
+    property string notice: ""
+    Timer { id: noticeTimer; interval: 4000; onTriggered: dock.notice = "" }
+    function say(text) {
+        notice = text
+        noticeTimer.restart()
+    }
+    function refreshData() {
+        calls.call("data-refresh", [""])
+        say(qsTr("External data refreshed"))
+    }
+    function dataSourcesItems() {
         return [
-            { icon: "database", label: qsTr("Data sources…"), run: () => dataWindow.edit(g.id) },
-            { icon: "table", label: qsTr("Table mapping…"), enabled: g.columns && g.columns.length > 0,
-              run: () => mappingWindow.edit(g.id) },
-            { icon: "variable", label: qsTr("Variables…"), run: () => variablesWindow.edit() },
-            { icon: "refresh", label: qsTr("Refresh the data"), run: () => calls.call("data-refresh", [""]) },
-            { icon: "database", label: qsTr("Use the data sources"), checked: dock.dataEnabled(g),
-              enabled: !!(g.meta && g.meta.usesData),
-              run: () => calls.call("data-enabled", [g.id, !dock.dataEnabled(g)]) }
+            { icon: "fxm-import", label: qsTr("Import data"), run: () => { dataImportDialog.append = false; dataImportDialog.open() } },
+            { icon: "fxm-import", label: qsTr("Import and append data"),
+              run: () => { dataImportDialog.append = true; dataImportDialog.open() } },
+            { icon: "fxm-export", label: qsTr("Export data"), run: () => dataExportDialog.open() },
+            "-",
+            { icon: "fxm-import", label: qsTr("Populate from external table"), run: () => mappingWindow.edit(dock.currentId) },
+            "-",
+            { icon: "fxm-edit", label: qsTr("Variables"), run: () => variablesWindow.edit() }
+        ]
+    }
+    function externalItems() {
+        const on = dataEnabled(selected)
+        return [
+            { label: on ? qsTr("Disable external data source") : qsTr("Enable external data source"),
+              run: () => calls.call("data-enabled", [dock.currentId, !on], dock.refreshed()) },
+            { label: qsTr("External data source settings"), run: () => dataWindow.edit(dock.currentId) }
+        ]
+    }
+    function playlistItems() {
+        const toggle = (key) => () => { const change = {}; change[key] = !dock.view[key]; dock.setView(change) }
+        return [
+            { label: qsTr("Loop"), checked: view.playlistLoop, run: toggle("playlistLoop") },
+            { label: qsTr("Reverse order"), checked: view.playlistReverse, run: toggle("playlistReverse") },
+            { label: qsTr("Restart on source active"), checked: view.playlistRestartOnActive, run: toggle("playlistRestartOnActive") },
+            { label: qsTr("Stop on source inactive"), checked: view.playlistStopOnInactive, run: toggle("playlistStopOnInactive") },
+            "-",
+            { spin: true, label: qsTr("Hold seconds"), suffix: "s", value: view.playlistHold,
+              min: 1, max: 3600,
+              commit: (v) => dock.setView({ playlistHold: v }) }
+        ]
+    }
+    function settingsItems() {
+        return [
+            { label: qsTr("Collapse titles and graphics"), checked: dock.collapsed,
+              run: () => dock.setView({ titlesCollapsed: !dock.collapsed }) },
+            { label: qsTr("Uncue before scene transition"), checked: EngineController.uncueEnabled,
+              run: () => EngineController.uncueEnabled = !EngineController.uncueEnabled },
+            "-",
+            { spin: true, label: qsTr("Live text lines per row"), value: view.linesPerRow,
+              min: 1, max: 8,
+              commit: (v) => dock.setView({ linesPerRow: v }) },
+            "-",
+            { label: qsTr("Select row before cue"), checked: view.selectBeforeCue,
+              run: () => { dock.armedRow = -1; dock.setView({ selectBeforeCue: !dock.view.selectBeforeCue }) } },
+            { label: qsTr("Show cue preview"), checked: view.cuePreview, enabled: view.selectBeforeCue === true,
+              run: () => dock.setView({ cuePreview: !dock.view.cuePreview }) },
+            { icon: "fxm-list-view", label: qsTr("Open Live Text columns window"), checked: dock.liveDetached,
+              enabled: dock.hasRows || dock.liveDetached, run: () => dock.detachLiveText(!dock.liveDetached) }
         ]
     }
 
@@ -315,13 +595,78 @@ Panel {
         onClosed: dock.detachLiveText(false)
     }
 
+    /* A dock toolbar button. menuItems: a menu that opens on click
+     * (instantMenu), or by holding the button or right-clicking it, like the
+     * Flux Motion dock's long-press buttons. */
     component DockButton: FluxButton {
+        id: button
         property string tip
+        property var menuItems: null
+        property bool instantMenu: false
+        property bool lit: false      // checked: filled
+        property bool outlined: false // half on: framed
+        property bool held: false
+        signal tapped()
         compact: true
         tone: "transparent"
+        leftPadding: text ? 8 : 6
+        rightPadding: text ? 8 : 6
+        opacity: enabled ? 1 : 0.35
         ToolTip.visible: hovered && tip !== ""
         ToolTip.text: tip
         ToolTip.delay: 500
+        background: Rectangle {
+            radius: Theme.radius
+            color: button.lit ? Theme.selection : button.down ? Qt.darker(Theme.hover, 1.15)
+                 : button.hovered ? Theme.hover : "transparent"
+            border.color: button.lit || button.outlined ? Theme.accent : "transparent"
+        }
+        function openMenu() {
+            if (menuItems) dock.openMenu(button, menuItems())
+        }
+        onPressedChanged: {
+            if (pressed) {
+                held = false
+                if (menuItems && !instantMenu) holdTimer.restart()
+            } else
+                holdTimer.stop()
+        }
+        onClicked: {
+            if (instantMenu) openMenu()
+            else if (!held) tapped()
+        }
+        Timer {
+            id: holdTimer
+            interval: 250
+            onTriggered: if (button.pressed) { button.held = true; button.openMenu() }
+        }
+        TapHandler {
+            enabled: button.menuItems !== null
+            acceptedButtons: Qt.RightButton
+            onTapped: button.openMenu()
+        }
+    }
+    component Separator: Rectangle {
+        Layout.preferredWidth: 1
+        Layout.preferredHeight: 18
+        Layout.leftMargin: 3
+        Layout.rightMargin: 3
+        color: Theme.border
+    }
+    component CheckMark: Item {
+        id: mark
+        property bool checked: false
+        signal toggle()
+        Layout.preferredWidth: 26
+        Layout.preferredHeight: 22
+        Rectangle {
+            anchors.centerIn: parent
+            width: 14; height: 14; radius: 3
+            color: mark.checked ? Theme.accent : Theme.input
+            border.color: mark.checked ? Theme.accent : Theme.borderStrong
+            FluxIcon { anchors.centerIn: parent; visible: mark.checked; name: "check"; size: 11; color: Theme.bright }
+        }
+        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: mark.toggle() }
     }
     component SectionLabel: Text {
         color: Theme.bright
@@ -335,16 +680,11 @@ Panel {
         Layout.preferredHeight: 1
         color: Theme.border
     }
-    component MenuSeparator: Rectangle {
-        width: parent ? parent.width : 0
-        height: 1
-        color: Theme.border
-    }
     /* A menu of rows: [{ icon, label, enabled, checked, run }] or "-" between groups. */
     component RowMenu: Popup {
         id: rowMenu
         property var items: []
-        width: 250
+        width: 290
         padding: 6
         background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
         contentItem: Column {
@@ -354,7 +694,40 @@ Panel {
                 delegate: Loader {
                     required property var modelData
                     width: rowMenu.width - 12
-                    sourceComponent: modelData === "-" ? separatorItem : rowItem
+                    sourceComponent: modelData === "-" ? separatorItem : modelData.spin === true ? spinItem : rowItem
+                    Component {
+                        id: spinItem
+                        RowLayout {
+                            id: spin
+                            width: rowMenu.width - 24
+                            height: 34
+                            spacing: 4
+                            property real current: modelData.value // the items are a snapshot
+                            function set(v) {
+                                current = Math.max(modelData.min, Math.min(modelData.max, Math.round(v)))
+                                modelData.commit(current)
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 6
+                                text: modelData.label
+                                color: Theme.muted
+                                elide: Text.ElideRight
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.fontSize
+                            }
+                            StepButton { text: "−"; enabled: spin.current > modelData.min; onClicked: spin.set(spin.current - 1) }
+                            NumberField {
+                                compact: true
+                                label: ""
+                                Layout.preferredWidth: 60
+                                suffix: modelData.suffix || ""
+                                value: spin.current
+                                onCommitted: (v) => spin.set(v)
+                            }
+                            StepButton { text: "+"; enabled: spin.current < modelData.max; onClicked: spin.set(spin.current + 1) }
+                        }
+                    }
                     Component {
                         id: separatorItem
                         Item { height: 7; Rectangle { anchors.centerIn: parent; width: parent.width; height: 1; color: Theme.border } }
@@ -364,15 +737,42 @@ Panel {
                         SelectableRow {
                             width: rowMenu.width - 12
                             height: 30
-                            iconName: modelData.checked === true ? "check" : (modelData.icon || "")
+                            iconName: modelData.icon || ""
                             label: modelData.label
                             enabled: modelData.enabled !== false
                             opacity: enabled ? 1 : 0.4
                             onClicked: { rowMenu.close(); modelData.run() }
+                            trailing: FluxSwitch { // shows the state; the row takes the click
+                                visible: modelData.checked !== undefined
+                                enabled: false
+                                width: 36
+                                spacing: 0
+                                checked: modelData.checked === true
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+    component StepButton: AbstractButton {
+        id: step
+        implicitWidth: 26
+        implicitHeight: 26
+        autoRepeat: true
+        opacity: enabled ? 1 : 0.4
+        contentItem: Text {
+            text: step.text
+            color: Theme.bright
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSize + 2
+        }
+        background: Rectangle {
+            radius: 4
+            color: step.down ? Theme.selection : step.hovered ? Theme.hover : Theme.input
+            border.color: Theme.border
         }
     }
     component SizeSlider: Slider {
@@ -427,120 +827,81 @@ Panel {
         }
     }
 
-    actions: [
-        DockButton { id: viewButton
-                     iconName: dock.mode === "grid" ? "view-grid" : dock.mode === "thumbs" ? "view-thumbs" : "view-list"
-                     tip: viewMenu.visible ? "" : qsTr("View")
-                     onClicked: viewMenu.visible ? viewMenu.close() : viewMenu.open() },
-        DockButton { iconName: "refresh"; tip: qsTr("Reload the titles from Flux Motion")
-                     onClicked: EngineController.refreshMotionTitles() },
-        DockButton { iconName: "add"; tip: qsTr("Add a title")
-                     onClicked: addMenu.visible ? addMenu.close() : addMenu.open() }
-    ]
-
-    /* View options, under the view button. */
-    Popup {
-        id: viewMenu
-        x: dock.width - width - 4
-        y: 4
-        width: 260
-        padding: 6
-        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
-        contentItem: Column {
-            spacing: 0
-            Repeater {
-                model: [
-                    { mode: "list", icon: "view-list", label: qsTr("List") },
-                    { mode: "thumbs", icon: "view-thumbs", label: qsTr("List with thumbnails") },
-                    { mode: "grid", icon: "view-grid", label: qsTr("Grid") }
-                ]
-                delegate: SelectableRow {
-                    required property var modelData
-                    width: viewMenu.width - 12
-                    iconName: modelData.icon
-                    label: modelData.label
-                    selected: dock.mode === modelData.mode
-                    onClicked: dock.setView({ mode: modelData.mode })
-                }
-            }
-            Rectangle { width: viewMenu.width - 12; height: 1; color: Theme.border }
-            RowLayout {
-                width: viewMenu.width - 12
-                height: 34
-                spacing: 8
-                opacity: dock.mode === "list" ? 0.4 : 1
-                Text {
-                    Layout.leftMargin: 10
-                    text: qsTr("Size")
-                    color: Theme.text
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                }
-                SizeSlider {
-                    Layout.fillWidth: true
-                    Layout.rightMargin: 6
-                    enabled: dock.mode !== "list"
-                    from: dock.mode === "grid" ? 90 : 26
-                    to: dock.mode === "grid" ? 300 : 96
-                    value: dock.mode === "grid" ? dock.view.gridSize : dock.view.listSize
-                    onMoved: dock.setView(dock.mode === "grid" ? { gridSize: value } : { listSize: value })
-                }
-            }
-            Rectangle { width: viewMenu.width - 12; height: 1; color: Theme.border }
-            SelectableRow {
-                width: viewMenu.width - 12
-                iconName: dock.view.collectionOnly ? "check" : "filter"
-                label: qsTr("Only titles in this collection")
-                selected: dock.view.collectionOnly
-                onClicked: dock.setView({ collectionOnly: !dock.view.collectionOnly })
-            }
+    /* One menu for every button and context click, in whichever window the
+     * anchor is (the live text may be in its own). */
+    property var menuEditor: null // being edited under a cell's menu
+    RowMenu {
+        id: menu
+        onClosed: {
+            const editor = dock.menuEditor
+            if (!editor) return
+            Qt.callLater(() => {
+                if (menu.visible || !editor) return
+                dock.menuEditor = null
+                editor.menuOpen = false
+                if (editor.visible) editor.forceActiveFocus()
+            })
         }
     }
-
-    RowMenu {
-        id: addMenu
-        x: dock.width - width - 4
-        y: 4
-        items: [
-            { icon: "add", label: qsTr("New blank title…"), run: () => EngineController.newGraphic("") },
-            { icon: "template", label: qsTr("From the template library…"), run: () => templateWindow.edit() },
-            { icon: "file-import", label: qsTr("Import a title…"), run: () => importDialog.open() }
-        ]
+    /* Without x and y the menu belongs to the button: under it (over it when
+     * there is no room), left edges in line, or right edges at the window's
+     * side. With them it opens at the pointer and flips around it. */
+    function openMenu(anchor, items, x, y) {
+        const host = anchor.Overlay.overlay
+        const atButton = x === undefined
+        menu.close()
+        menu.parent = host
+        menu.items = items
+        /* From the items: the column has not laid its rows out yet. */
+        const height = menu.topPadding + menu.bottomPadding
+            + items.reduce((sum, i) => sum + (i === "-" ? 7 : i.spin === true ? 34 : 30), 0)
+        const from = anchor.mapToItem(host, atButton ? 0 : x, atButton ? anchor.height : y)
+        const left = from.x + menu.width <= host.width - 4 ? from.x
+                   : from.x + (atButton ? anchor.width : 0) - menu.width
+        const above = from.y - (atButton ? anchor.height : 0) - height
+        const top = from.y + height <= host.height - 4 ? from.y : above
+        menu.x = Math.max(4, Math.min(left, host.width - menu.width - 4))
+        menu.y = Math.max(4, Math.min(top, host.height - height - 4))
+        menu.open()
     }
-
-    /* Everything that acts on one title: the context menu and the toolbar's ⋯. */
-    function titleItems(g) {
-        if (!g) return []
+    function addItems() {
         return [
-            { icon: "edit", label: qsTr("Edit in Flux Motion"), run: () => EngineController.editGraphic(g.id) },
-            { icon: "scene", label: qsTr("Add to the scene"), run: () => EngineController.addGraphicToScene(g.id) },
-            "-",
-            { icon: "cue", label: qsTr("Cue to program"), enabled: g.inCollection,
-              run: () => EngineController.cueGraphic(g.id, -1) },
-            { icon: "uncue", label: qsTr("Uncue"), enabled: g.active || g.pending,
-              run: () => EngineController.uncueGraphic(g.id) },
-            "-",
-            { icon: "database", label: qsTr("Data sources…"), run: () => dataWindow.edit(g.id) },
-            { icon: "table", label: qsTr("Table mapping…"), enabled: g.columns && g.columns.length > 0,
-              run: () => mappingWindow.edit(g.id) },
-            "-",
-            { icon: "edit", label: qsTr("Rename…"), run: () => renamePopup.start(g) },
-            { icon: "copy", label: qsTr("Duplicate"), run: () => EngineController.duplicateGraphic(g.id) },
-            { icon: "file-export", label: qsTr("Export…"), run: () => { exportDialog.titleId = g.id; exportDialog.open() } },
-            "-",
-            { icon: "remove", label: qsTr("Delete…"), run: () => deletePopup.start(g) }
+            { label: qsTr("Add blank title"), run: () => EngineController.newGraphic("") },
+            { label: qsTr("Add from templates library"), run: () => templateWindow.edit() },
+            { label: qsTr("Import"), run: () => importDialog.open() }
         ]
     }
-    RowMenu { id: contextMenu }
+
+    function editTitle() { if (single) EngineController.editGraphic(currentId) }
+    function addToScene() { if (single) EngineController.addGraphicToScene(currentId) }
+    function duplicateTitle() { if (single) EngineController.duplicateGraphic(currentId) }
+    function deleteTitles() { if (selected) deletePopup.start(graphics.filter(g => pickedIds.indexOf(g.id) >= 0)) }
+    /* The title's context menu, as in the Flux Motion dock. */
     function openContextMenu(g, item, x, y) {
-        select(g.id)
-        contextMenu.items = titleItems(g)
-        const p = item.mapToItem(dock, x, y)
-        contextMenu.x = Math.min(p.x, dock.width - contextMenu.width - 4)
-        contextMenu.y = Math.min(p.y, Math.max(0, dock.height - contextMenu.implicitHeight - 4))
-        contextMenu.open()
+        if (pickedIds.indexOf(g.id) < 0)
+            select(g.id)
+        openMenu(item, [
+            { icon: "fxm-edit", label: qsTr("Edit"), run: () => EngineController.editGraphic(g.id) },
+            { icon: "fxm-add-to-scene", label: qsTr("Add to scene"), run: () => EngineController.addGraphicToScene(g.id) },
+            "-",
+            { icon: "fxm-duplicate", label: qsTr("Duplicate"), run: () => EngineController.duplicateGraphic(g.id) },
+            { icon: "fxm-rename", label: qsTr("Edit Details"), run: () => detailsPopup.start(g, false) },
+            { icon: "fxm-export", label: qsTr("Export"), run: () => detailsPopup.start(g, true) },
+            "-",
+            { icon: "fxm-delete", label: qsTr("Delete"), run: () => dock.deleteTitles() }
+        ], x, y)
     }
 
+    /* Title files dropped on the dock are imported, as in the Flux Motion dock. */
+    DropArea {
+        anchors.fill: parent
+        onEntered: (drag) => drag.accepted = drag.hasUrls && drag.urls.some(u => /\.fxmt?$/i.test(String(u)))
+        onDropped: (drop) => {
+            for (const url of drop.urls)
+                if (/\.fxmt?$/i.test(String(url)))
+                    EngineController.importGraphic(url)
+        }
+    }
     FileDialog {
         id: importDialog
         title: qsTr("Import a Flux Motion title")
@@ -572,35 +933,113 @@ Panel {
         onAccepted: EngineController.exportCueRows(dock.currentId, selectedFile)
     }
 
-    /* Rename, in a small popup over the dock. */
+    component Field: TextField {
+        id: field
+        Layout.fillWidth: true
+        color: Theme.bright
+        selectByMouse: true
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSize
+        background: Rectangle { color: Theme.input; radius: 4; border.color: field.activeFocus ? Theme.accent : Theme.border }
+    }
+    component FieldLabel: Text {
+        color: Theme.muted
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.smallFontSize
+    }
+
+    /* Edit Details, and the same before an export. */
     Popup {
-        id: renamePopup
-        property string titleId
+        id: detailsPopup
+        property var graphic: ({})
+        property bool forExport: false
+        parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(dock.width - 20, 320)
-        padding: 12
+        width: 460
+        padding: 14
         modal: true
         background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
-        function start(g) { titleId = g.id; renameField.text = g.name; open(); renameField.forceActiveFocus(); renameField.selectAll() }
-        function accept() { EngineController.renameGraphic(titleId, renameField.text); close() }
+        function start(g, exporting) {
+            graphic = g
+            forExport = exporting
+            const meta = g.meta || {}
+            nameField.text = g.name
+            descriptionField.text = meta.description || ""
+            creatorField.text = meta.creator || ""
+            dateField.text = meta.creationDate || new Date().toISOString().slice(0, 19) + "Z"
+            categoryField.text = ""
+            open()
+            nameField.forceActiveFocus()
+        }
+        function save(done) {
+            const id = graphic.id
+            const details = { name: nameField.text, description: descriptionField.text,
+                              creator: creatorField.text, creationDate: dateField.text }
+            calls.call("details", [id, details], dock.refreshed((ok, r) => {
+                if (!ok) { dock.say(r); return }
+                if (done) done(id)
+            }))
+            close()
+        }
         contentItem: ColumnLayout {
-            spacing: 10
-            SectionLabel { text: qsTr("Rename the title") }
-            TextField {
-                id: renameField
+            spacing: 6
+            SectionLabel { text: detailsPopup.forExport ? qsTr("Export template details") : qsTr("Edit template metadata") }
+            Rectangle {
                 Layout.fillWidth: true
+                Layout.preferredHeight: 140
+                color: Theme.gutter
+                radius: 4
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    source: detailsPopup.graphic.thumbnail || ""
+                    fillMode: Image.PreserveAspectFit
+                    mipmap: true
+                }
+            }
+            FieldLabel { text: qsTr("Title") }
+            Field { id: nameField }
+            FieldLabel { text: qsTr("Description") }
+            TextArea {
+                id: descriptionField
+                Layout.fillWidth: true
+                Layout.preferredHeight: 60
                 color: Theme.bright
+                wrapMode: TextEdit.Wrap
                 selectByMouse: true
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSize
-                background: Rectangle { color: Theme.input; radius: 4; border.color: Theme.accent }
-                onAccepted: renamePopup.accept()
+                background: Rectangle { color: Theme.input; radius: 4; border.color: descriptionField.activeFocus ? Theme.accent : Theme.border }
             }
+            FieldLabel { text: qsTr("Creator") }
+            Field { id: creatorField }
+            FieldLabel { text: qsTr("Creation date") }
+            Field { id: dateField }
+            FieldLabel { visible: detailsPopup.forExport; text: qsTr("Template library category") }
+            Field { id: categoryField; visible: detailsPopup.forExport }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
-                FluxButton { text: qsTr("Cancel"); compact: true; onClicked: renamePopup.close() }
-                FluxButton { text: qsTr("Rename"); compact: true; enabled: renameField.text.trim() !== ""
-                             tone: Theme.accent; onClicked: renamePopup.accept() }
+                FluxButton {
+                    visible: detailsPopup.forExport
+                    text: qsTr("Save in Template Library")
+                    compact: true
+                    enabled: nameField.text.trim() !== "" && categoryField.text.trim() !== ""
+                    opacity: enabled ? 1 : 0.4
+                    onClicked: {
+                        const category = categoryField.text
+                        detailsPopup.save((id) => calls.call("template-save", [id, category],
+                            (ok, r) => dock.say(ok ? qsTr("Saved in the template library") : r)))
+                    }
+                }
+                FluxButton { text: qsTr("Cancel"); compact: true; onClicked: detailsPopup.close() }
+                FluxButton {
+                    text: qsTr("Save")
+                    compact: true
+                    tone: Theme.accent
+                    enabled: nameField.text.trim() !== ""
+                    onClicked: detailsPopup.save(detailsPopup.forExport
+                                                 ? (id) => { exportDialog.titleId = id; exportDialog.open() } : null)
+                }
             }
         }
     }
@@ -608,44 +1047,133 @@ Panel {
     /* Delete, with the Flux Motion dock's choice to remove its sources too. */
     Popup {
         id: deletePopup
-        property var graphic: ({})
+        property var graphics: []
+        readonly property int sources: graphics.reduce((n, g) => n + (g.sources || []).length, 0)
+        parent: Overlay.overlay
         anchors.centerIn: parent
-        width: Math.min(dock.width - 20, 380)
+        width: 380
         padding: 12
         modal: true
         background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
-        function start(g) { graphic = g; removeSources.checked = g.inCollection; open() }
+        function start(list) { if (list.length === 0) return; graphics = list; removeSources.checked = false; open() }
         contentItem: ColumnLayout {
             spacing: 10
-            SectionLabel { text: qsTr("Delete “%1”?").arg(deletePopup.graphic.name || "") }
+            Image {
+                visible: deletePopup.graphics.length === 1 && !!deletePopup.graphics[0].thumbnail
+                source: visible ? deletePopup.graphics[0].thumbnail : ""
+                Layout.preferredWidth: 240
+                Layout.preferredHeight: 135
+                Layout.alignment: Qt.AlignHCenter
+                fillMode: Image.PreserveAspectFit
+                mipmap: true
+            }
+            SectionLabel {
+                Layout.fillWidth: true
+                text: deletePopup.graphics.length === 1 ? qsTr("Delete “%1”?").arg(deletePopup.graphics[0].name)
+                                                         : qsTr("Delete %1 selected titles?").arg(deletePopup.graphics.length)
+            }
+            FluxSwitch {
+                id: removeSources
+                visible: deletePopup.sources > 0
+                text: qsTr("Delete sources containing it (%1)").arg(deletePopup.sources)
+                onToggled: (on) => checked = on
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                FluxButton { text: qsTr("No"); compact: true; onClicked: deletePopup.close() }
+                FluxButton {
+                    text: qsTr("Yes")
+                    compact: true
+                    tone: dock.onAirColor
+                    onClicked: {
+                        for (const g of deletePopup.graphics)
+                            EngineController.deleteGraphic(g.id, removeSources.visible && removeSources.checked)
+                        deletePopup.close()
+                    }
+                }
+            }
+        }
+    }
+
+    /* A cell bound to one field of a data source. */
+    Popup {
+        id: bindPopup
+        property int row: -1
+        property int column: -1
+        property var sources: []
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 380
+        padding: 12
+        modal: true
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        function start(r, c, list, info) {
+            row = r
+            column = c
+            sources = list
+            sourceBox.currentIndex = Math.max(0, list.findIndex(s => s.id === info.source))
+            fieldBox.currentIndex = Math.max(0, (list[sourceBox.currentIndex].fields || []).indexOf(info.field))
+            open()
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            SectionLabel { text: qsTr("Bind external data") }
+            FieldLabel { text: qsTr("Source") }
+            FormChoice {
+                id: sourceBox
+                Layout.fillWidth: true
+                model: bindPopup.sources.map(s => s.name)
+                onActivated: fieldBox.currentIndex = 0
+            }
+            FieldLabel { text: qsTr("Field") }
+            FormChoice {
+                id: fieldBox
+                Layout.fillWidth: true
+                model: (bindPopup.sources[sourceBox.currentIndex] || {}).fields || []
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                FluxButton { text: qsTr("Cancel"); compact: true; onClicked: bindPopup.close() }
+                FluxButton {
+                    text: qsTr("Bind")
+                    compact: true
+                    tone: Theme.accent
+                    enabled: fieldBox.currentIndex >= 0 && fieldBox.count > 0
+                    onClicked: {
+                        calls.call("cell-bind", [dock.currentId, bindPopup.row, bindPopup.column,
+                                                 bindPopup.sources[sourceBox.currentIndex].id, fieldBox.currentText],
+                                   dock.refreshed((ok, r) => { if (!ok) dock.say(r) }))
+                        bindPopup.close()
+                    }
+                }
+            }
+        }
+    }
+
+    Popup {
+        id: clearPopup
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 360
+        padding: 12
+        modal: true
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        contentItem: ColumnLayout {
+            spacing: 10
+            SectionLabel { text: qsTr("Clear all live text cues") }
             Text {
                 Layout.fillWidth: true
-                text: qsTr("The title is deleted from Flux Motion, for every app that uses it.")
+                text: qsTr("Every value of every row is emptied.")
                 color: Theme.text
                 wrapMode: Text.WordWrap
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSize
             }
-            CheckBox {
-                id: removeSources
-                visible: !!deletePopup.graphic.inCollection
-                text: qsTr("Also remove its sources from the scenes (%1)").arg((deletePopup.graphic.sources || []).length)
-                contentItem: Text {
-                    leftPadding: removeSources.indicator.width + 6
-                    text: removeSources.text
-                    color: Theme.text
-                    wrapMode: Text.WordWrap
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSize
-                    verticalAlignment: Text.AlignVCenter
-                }
-            }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
-                FluxButton { text: qsTr("Cancel"); compact: true; onClicked: deletePopup.close() }
-                FluxButton { text: qsTr("Delete"); compact: true; tone: dock.onAirColor
-                             onClicked: { EngineController.deleteGraphic(deletePopup.graphic.id, removeSources.visible && removeSources.checked)
-                                          deletePopup.close() } }
+                FluxButton { text: qsTr("No"); compact: true; onClicked: clearPopup.close() }
+                FluxButton { text: qsTr("Yes"); compact: true; tone: dock.onAirColor
+                             onClicked: { dock.clearAllCues(); clearPopup.close() } }
             }
         }
     }
@@ -655,6 +1183,18 @@ Panel {
     SplitView {
         id: split
         anchors.fill: parent
+        /* Where the user leaves the divider is kept (as a share of the dock). */
+        onResizingChanged: {
+            if (resizing) return
+            if (orientation === Qt.Vertical) {
+                if (!dock.collapsed)
+                    dock.setView({ split: Math.round(titlesPane.height / height * 1000) / 1000 })
+                titlesPane.SplitView.preferredHeight = Qt.binding(() => titlesPane.preferred)
+            } else {
+                dock.setView({ splitWide: Math.round(titlesPane.width / width * 1000) / 1000 })
+                titlesPane.SplitView.preferredWidth = Qt.binding(() => titlesPane.preferredAcross)
+            }
+        }
         orientation: dock.width > dock.height * 1.6 ? Qt.Horizontal : Qt.Vertical
         handle: Rectangle {
             implicitHeight: 5
@@ -664,37 +1204,75 @@ Panel {
 
         /* ── Titles ── */
         ColumnLayout {
-            SplitView.preferredHeight: dock.height * 0.5
-            SplitView.preferredWidth: dock.width * 0.42
-            SplitView.minimumHeight: 120
-            SplitView.minimumWidth: 180
-            spacing: 6
+            id: titlesPane
+            readonly property bool rail: dock.collapsed && split.orientation === Qt.Vertical
+            readonly property real preferred: rail ? 32 : split.height * dock.view.split
+            readonly property real preferredAcross: split.width * dock.view.splitWide
+            SplitView.preferredHeight: preferred
+            SplitView.preferredWidth: preferredAcross
+            SplitView.minimumHeight: rail ? 32 : 160
+            SplitView.maximumHeight: rail ? 32 : Number.POSITIVE_INFINITY
+            SplitView.minimumWidth: 220
+            spacing: 4
 
-            TextField {
-                id: search
+            /* Folded: the rail. */
+            RowLayout {
+                visible: dock.collapsed
                 Layout.fillWidth: true
-                Layout.topMargin: 6
-                Layout.leftMargin: 6
-                Layout.rightMargin: 6
-                implicitHeight: 26
-                placeholderText: qsTr("Search titles")
-                placeholderTextColor: Theme.disabled
-                color: Theme.text
-                selectedTextColor: Theme.bright
-                selectionColor: Theme.selection
-                selectByMouse: true
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSize
-                leftPadding: 8
-                background: Rectangle {
-                    color: Theme.input
-                    radius: 4
-                    border.color: search.activeFocus ? Theme.accent : Theme.border
+                Layout.leftMargin: 4
+                Layout.rightMargin: 4
+                spacing: 4
+                DockButton { text: "▸"; tip: qsTr("Expand titles and graphics"); onTapped: dock.setView({ titlesCollapsed: false }) }
+                DockButton {
+                    iconName: dock.selected && dock.selected.shown ? "fxm-layer-visible" : "fxm-layer-hidden"
+                    text: dock.selected ? dock.selected.name : qsTr("No title selected")
+                    onTapped: dock.editTitle()
                 }
-                onTextChanged: dock.filter = text.toLowerCase()
+                Item { Layout.fillWidth: true }
+                DockButton {
+                    iconName: "fxm-cue"
+                    textColor: dock.titleState(dock.selected) !== "" ? dock.stateColor(dock.titleState(dock.selected)) : dock.idleColor
+                    tip: dock.selected ? dock.stateText(dock.selected) : ""
+                }
+            }
+            Item { visible: dock.collapsed; Layout.fillHeight: true }
+
+            RowLayout {
+                visible: !dock.collapsed
+                Layout.fillWidth: true
+                Layout.leftMargin: 6
+                Layout.rightMargin: 4
+                Layout.topMargin: 6
+                spacing: 4
+                TextField {
+                    id: search
+                    Layout.fillWidth: true
+                    implicitHeight: 26
+                    placeholderText: qsTr("Search titles")
+                    placeholderTextColor: Theme.disabled
+                    color: Theme.text
+                    selectedTextColor: Theme.bright
+                    selectionColor: Theme.selection
+                    selectByMouse: true
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                    leftPadding: 8
+                    background: Rectangle {
+                        color: Theme.input
+                        radius: 4
+                        border.color: search.activeFocus ? Theme.accent : Theme.border
+                    }
+                    onTextChanged: dock.filter = text.toLowerCase()
+                }
+                DockButton {
+                    iconName: dock.mode === "grid" ? "fxm-list-view" : "fxm-icon-view"
+                    tip: dock.mode === "grid" ? qsTr("List view") : qsTr("Icon view")
+                    onTapped: dock.setView({ mode: dock.mode === "grid" ? "list" : "grid" })
+                }
             }
 
             Item {
+                visible: !dock.collapsed
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
@@ -706,24 +1284,24 @@ Panel {
                     /* Indexes, not the list: the list changes with every cue
                      * status, and a new model would reset the view and scroll. */
                     model: dock.shown.length
+                    Keys.onDeletePressed: dock.deleteTitles()
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {}
                     delegate: Rectangle {
                         id: titleRow
                         required property int index
                         readonly property var graphic: dock.graphics[dock.shown[index]] || ({})
-                        readonly property bool current: dock.currentId === graphic.id
+                        readonly property bool current: dock.pickedIds.indexOf(graphic.id) >= 0
                         readonly property string cueState: dock.titleState(graphic)
-                        readonly property bool thumbs: dock.mode === "thumbs"
                         width: ListView.view.width
-                        height: thumbs ? Math.max(36, dock.view.listSize + 8) : 32
+                        height: 40
                         color: current ? Theme.selection
                              : titleHover.hovered ? Theme.hover
                              : index % 2 ? Qt.rgba(1, 1, 1, 0.025) : "transparent"
                         HoverHandler { id: titleHover }
                         TapHandler {
                             acceptedButtons: Qt.LeftButton
-                            onTapped: dock.select(titleRow.graphic.id)
+                            onTapped: (point) => { titleList.forceActiveFocus(); dock.pick(titleRow.graphic.id, point.modifiers) }
                             onDoubleTapped: EngineController.editGraphic(titleRow.graphic.id)
                         }
                         TapHandler {
@@ -736,20 +1314,9 @@ Panel {
                             anchors.rightMargin: 8
                             spacing: 10
                             GraphicThumb {
-                                visible: titleRow.thumbs
                                 graphic: titleRow.graphic
-                                Layout.preferredHeight: dock.view.listSize
-                                Layout.preferredWidth: dock.view.listSize * 16 / 9
-                            }
-                            Rectangle {
-                                visible: !titleRow.thumbs
-                                Layout.leftMargin: 6
-                                Layout.preferredWidth: 8
-                                Layout.preferredHeight: 8
-                                radius: 4
-                                color: titleRow.cueState !== "" ? dock.stateColor(titleRow.cueState)
-                                     : titleRow.graphic.inCollection ? Theme.borderStrong : "transparent"
-                                border.color: Theme.borderStrong
+                                Layout.preferredHeight: 32
+                                Layout.preferredWidth: 57
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
@@ -763,7 +1330,7 @@ Panel {
                                     font.pixelSize: Theme.fontSize
                                 }
                                 Text {
-                                    visible: titleRow.thumbs && text !== ""
+                                    visible: text !== ""
                                     text: dock.stateText(titleRow.graphic)
                                     color: Theme.muted
                                     elide: Text.ElideRight
@@ -799,6 +1366,7 @@ Panel {
                     cellWidth: Math.floor(width / columnCount)
                     cellHeight: Math.round((cellWidth - 8) * 9 / 16) + 28
                     model: dock.shown.length
+                    Keys.onDeletePressed: dock.deleteTitles()
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {}
@@ -806,7 +1374,7 @@ Panel {
                         id: tile
                         required property int index
                         readonly property var graphic: dock.graphics[dock.shown[index]] || ({})
-                        readonly property bool current: dock.currentId === graphic.id
+                        readonly property bool current: dock.pickedIds.indexOf(graphic.id) >= 0
                         readonly property string cueState: dock.titleState(graphic)
                         width: titleGrid.cellWidth
                         height: titleGrid.cellHeight
@@ -819,7 +1387,7 @@ Panel {
                         HoverHandler { id: tileHover }
                         TapHandler {
                             acceptedButtons: Qt.LeftButton
-                            onTapped: dock.select(tile.graphic.id)
+                            onTapped: (point) => { titleGrid.forceActiveFocus(); dock.pick(tile.graphic.id, point.modifiers) }
                             onDoubleTapped: EngineController.editGraphic(tile.graphic.id)
                         }
                         TapHandler {
@@ -873,8 +1441,8 @@ Panel {
                     visible: dock.shown.length === 0
                     text: EngineController.motionState === "loading" ? qsTr("Loading the titles…")
                         : EngineController.motionState !== "" ? EngineController.motionState
-                        : dock.graphics.length === 0 ? qsTr("No titles yet: add one with +")
-                        : dock.view.collectionOnly ? qsTr("No title of this scene collection matches")
+                        : dock.graphics.length === 0 ? qsTr("No titles yet: add one below")
+                        : dock.view.visibleOnly ? qsTr("No visible title matches")
                         : qsTr("No title matches")
                     color: Theme.muted
                     font.family: Theme.fontFamily
@@ -882,103 +1450,102 @@ Panel {
                 }
             }
 
-            Text {
+            RowLayout {
+                visible: !dock.collapsed
                 Layout.fillWidth: true
                 Layout.leftMargin: 8
                 Layout.rightMargin: 8
-                text: !dock.selected ? qsTr("No title selected")
-                    : dock.selected.name + (dock.stateText(dock.selected) ? "  ·  " + dock.stateText(dock.selected) : "")
-                color: Theme.muted
-                elide: Text.ElideRight
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.smallFontSize
+                Layout.preferredHeight: 18
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    text: {
+                        if (dock.notice !== "") return dock.notice
+                        if (dock.pickedIds.length > 1) return qsTr("%1 titles selected").arg(dock.pickedIds.length)
+                        if (!dock.selected) return qsTr("No title selected")
+                        const meta = dock.selected.meta
+                        if (!meta || meta.layers === undefined) return ""
+                        return qsTr("%1 layers  ·  %2s").arg(meta.layers).arg(Number(meta.duration).toFixed(1))
+                    }
+                    color: Theme.muted
+                    elide: Text.ElideRight
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.smallFontSize
+                }
+                SizeSlider {
+                    visible: dock.mode === "grid"
+                    Layout.preferredWidth: 130
+                    Layout.preferredHeight: 18
+                    from: 90
+                    to: 300
+                    value: dock.view.gridSize
+                    onMoved: dock.setView({ gridSize: value })
+                }
             }
-            Divider {}
+            Divider { visible: !dock.collapsed }
             RowLayout {
+                visible: !dock.collapsed
                 Layout.fillWidth: true
                 Layout.leftMargin: 4
                 Layout.rightMargin: 4
                 Layout.bottomMargin: 2
-                spacing: 2
+                spacing: 1
                 DockButton {
-                    iconName: "edit"
-                    tip: qsTr("Edit in Flux Motion")
-                    enabled: dock.selected !== null
-                    onClicked: EngineController.editGraphic(dock.currentId)
+                    iconName: "fxm-add"
+                    tip: qsTr("Add a blank title or create one from a template")
+                    instantMenu: true
+                    menuItems: () => dock.addItems()
                 }
-                DockButton {
-                    iconName: "copy"
-                    tip: qsTr("Duplicate")
-                    enabled: dock.selected !== null
-                    onClicked: EngineController.duplicateGraphic(dock.currentId)
-                }
-                DockButton {
-                    iconName: "remove"
-                    tip: qsTr("Delete")
-                    enabled: dock.selected !== null
-                    onClicked: deletePopup.start(dock.selected)
-                }
-                DockButton {
-                    id: moreButton
-                    iconName: "dots"
-                    tip: qsTr("More")
-                    enabled: dock.selected !== null
-                    onClicked: {
-                        contextMenu.items = dock.titleItems(dock.selected)
-                        const p = moreButton.mapToItem(dock, 0, 0)
-                        contextMenu.x = Math.min(p.x, dock.width - contextMenu.width - 4)
-                        contextMenu.y = Math.max(0, p.y - contextMenu.implicitHeight - 4)
-                        contextMenu.open()
-                    }
-                }
+                Separator {}
+                DockButton { iconName: "fxm-duplicate"; tip: qsTr("Duplicate"); enabled: dock.selected !== null && dock.single
+                             onTapped: dock.duplicateTitle() }
+                DockButton { iconName: "fxm-delete"; tip: qsTr("Delete"); enabled: dock.selected !== null
+                             onTapped: dock.deleteTitles() }
                 Item { Layout.fillWidth: true }
                 DockButton {
-                    iconName: "scene"
-                    text: parent.width > 330 ? qsTr("Add to scene") : ""
-                    tip: qsTr("Add the title to the scene")
-                    enabled: dock.selected !== null
-                    onClicked: EngineController.addGraphicToScene(dock.currentId)
+                    iconName: "fxm-layer-visible"
+                    tip: qsTr("Show only titles and graphics used by currently visible or active sources")
+                    lit: dock.view.visibleOnly === true
+                    onTapped: dock.setView({ visibleOnly: !dock.view.visibleOnly })
                 }
-                DockButton {
-                    iconName: "cue"
-                    tip: qsTr("Cue to program")
-                    enabled: dock.canCue
-                    textColor: enabled ? dock.queuedColor : Theme.disabled
-                    onClicked: EngineController.cueGraphic(dock.currentId, -1)
-                }
-                DockButton {
-                    iconName: "uncue"
-                    tip: qsTr("Uncue")
-                    enabled: dock.selected !== null && (dock.selected.active || dock.selected.pending)
-                    textColor: enabled ? dock.onAirColor : Theme.disabled
-                    onClicked: { dock.stopPlaylist(); EngineController.uncueGraphic(dock.currentId) }
-                }
+                Separator {}
+                DockButton { iconName: "fxm-rename"; tip: qsTr("Edit Details"); enabled: dock.selected !== null && dock.single
+                             onTapped: detailsPopup.start(dock.selected, false) }
+                DockButton { iconName: "fxm-export"; tip: qsTr("Export"); enabled: dock.selected !== null && dock.single
+                             onTapped: detailsPopup.start(dock.selected, true) }
+                DockButton { iconName: "fxm-edit"; tip: qsTr("Edit"); enabled: dock.selected !== null && dock.single
+                             onTapped: dock.editTitle() }
+                DockButton { iconName: "fxm-add-to-scene"; tip: qsTr("Add to scene"); enabled: dock.selected !== null && dock.single
+                             onTapped: dock.addToScene() }
             }
         }
 
         /* ── Live text (here, or in its own window) ── */
         Item {
             id: liveHolder
-            SplitView.minimumHeight: 110
-            SplitView.minimumWidth: 220
+            SplitView.minimumHeight: 130
+            SplitView.minimumWidth: 300
             SplitView.fillWidth: true
             SplitView.fillHeight: true
             ColumnLayout {
                 anchors.centerIn: parent
+                width: parent.width - 24
                 visible: dock.liveDetached
                 spacing: 8
                 Text {
-                    text: qsTr("The live text is in its own window.")
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: qsTr("The live text columns are in their own window.")
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.smallFontSize
                 }
                 FluxButton {
                     Layout.alignment: Qt.AlignHCenter
-                    iconName: "app-window"
-                    text: qsTr("Bring it back")
+                    text: qsTr("Show Live Text columns window")
                     compact: true
-                    onClicked: dock.detachLiveText(false)
+                    onClicked: liveWindow.open()
                 }
             }
         ColumnLayout {
@@ -988,20 +1555,12 @@ Panel {
 
             RowLayout {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 28
+                Layout.preferredHeight: 26
                 Layout.leftMargin: 8
                 Layout.rightMargin: 8
                 SectionLabel {
-                    text: qsTr("Live text")
+                    text: dock.selected ? qsTr("Live Text Cues") : qsTr("Live Text (select a title)")
                     Layout.fillWidth: true
-                }
-                Text {
-                    visible: dock.playlist
-                    text: qsTr("Playlist · %1 s").arg(dock.view.playlistHold)
-                    color: dock.queuedColor
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.smallFontSize
-                    font.weight: Font.DemiBold
                 }
                 Text {
                     readonly property string cueState: dock.titleState(dock.selected)
@@ -1012,94 +1571,91 @@ Panel {
                     font.pixelSize: Theme.fontSize
                     font.weight: Font.Bold
                 }
-                DockButton {
-                    iconName: "eye"
-                    tip: dock.view.cuePreview ? qsTr("Hide the cue preview") : qsTr("Show a preview of the selected row")
-                    checkable: true
-                    checked: dock.view.cuePreview
-                    textColor: dock.view.cuePreview ? Theme.accentText : Theme.text
-                    onClicked: dock.setView({ cuePreview: !dock.view.cuePreview })
-                }
-                DockButton {
-                    iconName: "app-window"
-                    tip: dock.liveDetached ? qsTr("Bring the live text back to the dock") : qsTr("Live text in its own window")
-                    onClicked: dock.detachLiveText(!dock.liveDetached)
-                }
             }
 
-            /* The selected row as it will look at the hold point. */
-            Rectangle {
-                visible: dock.view.cuePreview && dock.selected !== null
-                Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(220, Math.round(width * 9 / 16))
-                Layout.leftMargin: 6
-                Layout.rightMargin: 6
-                Layout.bottomMargin: 6
-                radius: 4
-                gradient: Gradient {
-                    GradientStop { position: 0; color: "#3a4150" }
-                    GradientStop { position: 1; color: "#1c2028" }
-                }
-                Image {
-                    anchors.fill: parent
-                    source: dock.previewImage
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                    mipmap: true
-                }
-                Text {
-                    anchors.left: parent.left
-                    anchors.bottom: parent.bottom
-                    anchors.margins: 6
-                    text: dock.hasRows ? (dock.selectedRow >= 0 ? qsTr("Preview · row %1").arg(dock.selectedRow + 1)
-                                                                  : qsTr("Preview · select a row"))
-                                       : qsTr("Preview")
-                    color: Theme.bright
-                    style: Text.Outline
-                    styleColor: "#000000"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.smallFontSize
-                }
-            }
-
-            /* Column headers: cue, number, then one per exposed value (or
-             * the title itself for a title without live text). */
+            /* Column headers: number, cue, check all, then one per exposed
+             * value (or the title itself for a title without live text). */
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 24
                 color: Theme.raised
+                clip: true
                 RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 4
-                    anchors.rightMargin: 4
+                    x: 4
+                    height: parent.height
                     spacing: 0
-                    Item { Layout.preferredWidth: 30 }
-                    Text {
+                    Item { Layout.preferredWidth: 26 }
+                    Item { Layout.preferredWidth: 28 }
+                    CheckMark {
                         visible: dock.hasRows
-                        text: "#"
-                        color: Theme.muted
-                        horizontalAlignment: Text.AlignRight
-                        Layout.preferredWidth: 22
-                        Layout.rightMargin: 8
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.smallFontSize
-                    }
-                    Repeater {
-                        model: dock.hasRows ? dock.columns : [qsTr("Title")]
-                        delegate: Text {
-                            required property string modelData
-                            required property int index
-                            text: modelData + (dock.kinds[index] === "s" ? "  ⋅ " + qsTr("every row") : "")
-                            color: Theme.muted
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            Layout.rightMargin: 6
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.smallFontSize
-                            font.weight: Font.DemiBold
+                        checked: dock.rowCount > 0 && dock.checkedRows.length === dock.rowCount
+                        onToggle: {
+                            const all = []
+                            if (dock.checkedRows.length !== dock.rowCount)
+                                for (let i = 0; i < dock.rowCount; ++i) all.push(i)
+                            dock.checkedRows = all
                         }
                     }
+                }
+                Item {
+                x: dock.fixedWidth
+                width: cueList.width - x - 4
+                height: parent.height
+                clip: true
+                RowLayout {
+                    x: -cueList.contentX
+                    height: parent.height
+                    width: dock.tableWidth(cueList.width) - dock.fixedWidth - 4
+                    spacing: 0
+                    Repeater {
+                        model: dock.hasRows ? dock.columns : [qsTr("Title")]
+                        delegate: Item {
+                            id: heading
+                            required property string modelData
+                            required property int index
+                            Layout.preferredWidth: dock.columnWidth(index, cueList.width)
+                            Layout.fillHeight: true
+                            Text {
+                                anchors.fill: parent
+                                anchors.rightMargin: 8
+                                verticalAlignment: Text.AlignVCenter
+                                text: heading.modelData + (dock.kinds[heading.index] === "s" ? "  ⋅ " + qsTr("every row") : "")
+                                color: Theme.muted
+                                elide: Text.ElideRight
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.smallFontSize
+                                font.weight: Font.DemiBold
+                            }
+                            /* The column's border: drag it to resize. */
+                            Rectangle {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 3
+                                width: 1
+                                height: parent.height - 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: grip.containsMouse || grip.pressed ? Theme.accent : Theme.borderStrong
+                            }
+                            MouseArea {
+                                id: grip
+                                anchors.right: parent.right
+                                width: 8
+                                height: parent.height
+                                hoverEnabled: true
+                                preventStealing: true
+                                cursorShape: Qt.SplitHCursor
+                                property real from: 0
+                                property real wide: 0
+                                onPressed: (mouse) => { from = mapToItem(dock, mouse.x, 0).x; wide = heading.width }
+                                onPositionChanged: (mouse) => {
+                                    if (pressed)
+                                        dock.resizeColumn(heading.index, wide + mapToItem(dock, mouse.x, 0).x - from, cueList.width)
+                                }
+                                onReleased: dock.keepColumns()
+                            }
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                }
                 }
             }
 
@@ -1109,7 +1665,10 @@ Panel {
                 Layout.fillHeight: true
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.HorizontalAndVerticalFlick
+                contentWidth: dock.tableWidth(width)
                 ScrollBar.vertical: ScrollBar {}
+                ScrollBar.horizontal: ScrollBar { policy: cueList.contentWidth > cueList.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
                 model: !dock.selected ? 0 : dock.hasRows ? dock.rowCount : 1
                 currentIndex: dock.selectedRow
                 onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
@@ -1117,16 +1676,10 @@ Panel {
                     id: cueRow
                     required property int index
                     readonly property string cueState: dock.hasRows ? dock.rowState(index) : dock.titleState(dock.selected)
-                    readonly property bool chosen: dock.selectedRow === index
+                    readonly property bool chosen: dock.highlighted.indexOf(index) >= 0 || dock.selectedRow === index
                     readonly property var values: dock.hasRows ? (dock.cells[index] || []) : [dock.selected ? dock.selected.name : ""]
-                    readonly property int lines: {
-                        let most = 1
-                        for (let i = 0; i < values.length; ++i)
-                            most = Math.max(most, Math.min(4, String(values[i]).split("\n").length))
-                        return most
-                    }
-                    width: ListView.view.width
-                    height: Math.max(30, 12 + lines * 17)
+                    width: cueList.contentWidth
+                    height: Math.max(30, 12 + dock.view.linesPerRow * 17)
                     color: cueState === "onair" ? Qt.rgba(208 / 255, 48 / 255, 48 / 255, 72 / 255)
                          : cueState === "queued" ? Qt.rgba(40 / 255, 184 / 255, 79 / 255, 72 / 255)
                          : cueState === "ending" ? Qt.rgba(1, 202 / 255, 74 / 255, 88 / 255)
@@ -1135,31 +1688,50 @@ Panel {
                          : index % 2 ? Qt.rgba(1, 1, 1, 0.025) : "transparent"
                     HoverHandler { id: cueHover }
                     TapHandler {
-                        onTapped: dock.selectedRow = cueRow.index
+                        onTapped: (point) => dock.selectRow(cueRow.index, point.modifiers)
+                    }
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: (point) => dock.openRowMenu(cueRow.index, cueRow, point.position.x, point.position.y)
                     }
                     RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 4
-                        anchors.rightMargin: 4
+                        x: cueList.contentX + 4
+                        height: parent.height
                         spacing: 0
-                        DockButton {
-                            Layout.preferredWidth: 30
-                            iconName: "cue"
-                            tip: dock.hasRows ? qsTr("Cue this row to program") : qsTr("Cue to program")
-                            enabled: dock.canCue
-                            textColor: !enabled ? Theme.disabled : cueRow.cueState !== "" ? dock.stateColor(cueRow.cueState) : dock.idleColor
-                            onClicked: dock.cueClick(cueRow.index)
-                        }
                         Text {
-                            visible: dock.hasRows
                             text: cueRow.index + 1
                             color: cueRow.cueState !== "" ? dock.stateColor(cueRow.cueState) : Theme.muted
                             horizontalAlignment: Text.AlignRight
                             Layout.preferredWidth: 22
-                            Layout.rightMargin: 8
+                            Layout.rightMargin: 4
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.smallFontSize
                         }
+                        DockButton {
+                            Layout.preferredWidth: 28
+                            iconName: "fxm-cue"
+                            tip: qsTr("Play cue")
+                            enabled: dock.canCue
+                            textColor: cueRow.cueState !== "" ? dock.stateColor(cueRow.cueState)
+                                     : dock.armedRow === cueRow.index ? dock.queuedColor : dock.idleColor
+                            onTapped: dock.cueClick(cueRow.index)
+                        }
+                        CheckMark {
+                            visible: dock.hasRows
+                            checked: dock.checkedRows.indexOf(cueRow.index) >= 0
+                            onToggle: dock.toggleChecked(cueRow.index)
+                        }
+                    }
+                    Item {
+                    x: cueList.contentX + dock.fixedWidth
+                    width: cueList.width - dock.fixedWidth - 4
+                    height: parent.height
+                    clip: true
+                    RowLayout {
+                        x: -cueList.contentX
+                        height: parent.height
+                        width: cueRow.width - dock.fixedWidth - 4
+                        spacing: 0
                         Repeater {
                             model: dock.hasRows ? dock.columns.length : 1
                             delegate: Item {
@@ -1168,9 +1740,8 @@ Panel {
                                 readonly property string value: cueRow.values[index] !== undefined ? String(cueRow.values[index]) : ""
                                 readonly property string kind: dock.hasRows ? (dock.kinds[index] || "t") : "-"
                                 readonly property bool editable: kind === "t" || kind === "s"
-                                Layout.fillWidth: true
                                 Layout.fillHeight: true
-                                Layout.preferredWidth: 1
+                                Layout.preferredWidth: dock.columnWidth(index, cueList.width) - 6
                                 Layout.rightMargin: 6
                                 Text {
                                     anchors.fill: parent
@@ -1180,19 +1751,22 @@ Panel {
                                     text: cell.kind === "i" ? cell.value.replace(/^.*[\\\/]/, "") : cell.value
                                     color: cueRow.cueState !== "" || cueRow.chosen ? Theme.bright : Theme.text
                                     elide: Text.ElideRight
-                                    maximumLineCount: 4
+                                    maximumLineCount: dock.view.linesPerRow
                                     verticalAlignment: Text.AlignVCenter
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.fontSize
                                     font.italic: cell.kind === "i"
                                 }
                                 TapHandler {
-                                    onTapped: dock.selectedRow = cueRow.index
-                                    /* Double-click edits the value, or chooses an image file;
-                                     * a title without live text is taken instead. */
-                                    onDoubleTapped: cell.editable ? editor.start()
-                                                    : cell.kind === "i" ? dock.chooseImage(cueRow.index, cell.index)
-                                                    : dock.takeRow(cueRow.index)
+                                    /* A click edits the value; an image is chosen, and a title
+                                     * without live text taken, on a double click. */
+                                    onTapped: (point) => {
+                                        dock.selectRow(cueRow.index, point.modifiers)
+                                        if (cell.editable && !(point.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)))
+                                            editor.startAt(point.position.x, point.position.y - 2)
+                                    }
+                                    onDoubleTapped: if (cell.kind === "i") dock.chooseImage(cueRow.index, cell.index)
+                                                    else if (!cell.editable) dock.takeRow(cueRow.index)
                                 }
                                 TextArea {
                                     id: editor
@@ -1208,7 +1782,9 @@ Panel {
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.fontSize
                                     background: Rectangle { color: Theme.input; radius: 3; border.color: Theme.accent }
+                                    property bool menuOpen: false
                                     function start() {
+                                        if (visible) return
                                         dock.selectedRow = cueRow.index
                                         text = cell.value
                                         visible = true
@@ -1231,10 +1807,36 @@ Panel {
                                             event.accepted = true
                                         }
                                     }
-                                    onActiveFocusChanged: if (!activeFocus) finish(true)
+                                    /* A click puts the cursor where it was. */
+                                    function startAt(x, y) {
+                                        if (visible) return
+                                        start()
+                                        deselect()
+                                        cursorPosition = positionAt(x, y)
+                                    }
+                                    onActiveFocusChanged: if (!activeFocus && !menuOpen) finish(true)
+                                }
+                                /* Above the editor, so the row's own menu does not open too. */
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: cell.kind !== "-"
+                                    acceptedButtons: Qt.RightButton
+                                    cursorShape: cell.editable ? Qt.IBeamCursor : Qt.ArrowCursor
+                                    onClicked: (mouse) => {
+                                        dock.selectRow(cueRow.index, 0)
+                                        if (cell.editable && !editor.visible) {
+                                            editor.start()
+                                        }
+                                        editor.menuOpen = cell.editable
+                                        dock.menuEditor = cell.editable ? editor : null
+                                        dock.cellMenu(cell, mouse.x, mouse.y, cueRow.index, cell.index,
+                                                      cell.editable ? editor : null)
+                                    }
                                 }
                             }
                         }
+                        Item { Layout.fillWidth: true }
+                    }
                     }
                 }
                 Text {
@@ -1244,7 +1846,7 @@ Panel {
                     wrapMode: Text.WordWrap
                     visible: !dock.selected || (dock.hasRows && dock.rowCount === 0)
                     text: !dock.selected ? qsTr("Select a title")
-                        : qsTr("No cue rows: add one with +")
+                        : qsTr("No cue rows: add one below")
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.smallFontSize
@@ -1258,162 +1860,134 @@ Panel {
                 Layout.rightMargin: 4
                 Layout.topMargin: 2
                 Layout.bottomMargin: 2
-                spacing: 2
+                spacing: 1
+                DockButton { iconName: "fxm-add"; tip: qsTr("Add a cue row"); enabled: dock.hasRows; onTapped: dock.addRow() }
+                DockButton { iconName: "fxm-delete"; tip: qsTr("Delete the selected cue rows")
+                             enabled: dock.hasRows && dock.actionRows.length > 0; onTapped: dock.deleteRows() }
                 DockButton {
-                    iconName: "add"
-                    tip: dock.selectedRow >= 0 ? qsTr("Add a row (a copy of the selected one)") : qsTr("Add a row")
+                    iconName: "fxm-import"
+                    tip: qsTr("Data sources")
+                    enabled: dock.hasData
+                    instantMenu: true
+                    menuItems: () => dock.dataSourcesItems()
+                }
+                DockButton { iconName: "fxm-move-up"; tip: qsTr("Move cue up")
+                             enabled: dock.hasRows && dock.actionRows.length > 0 && dock.actionRows[0] > 0
+                             onTapped: dock.moveRow(-1) }
+                DockButton { iconName: "fxm-move-down"; tip: qsTr("Move cue down")
+                             enabled: dock.hasRows && dock.actionRows.length > 0 && dock.actionRows[0] < dock.rowCount - 1
+                             onTapped: dock.moveRow(1) }
+                Separator {}
+                DockButton {
+                    iconName: "fxm-play"
+                    tip: qsTr("Automatically cue live text rows as a playlist")
+                    enabled: dock.hasRows && dock.canCue
+                    lit: dock.playlist
+                    menuItems: () => dock.playlistItems()
+                    onTapped: dock.playlist ? dock.stopPlaylist() : dock.startPlaylist()
+                }
+                Text {
+                    visible: dock.playlist
+                    Layout.preferredWidth: 30
+                    horizontalAlignment: Text.AlignHCenter
+                    text: dock.countdown
+                    color: Theme.text
+                    font.family: Theme.monoFamily
+                    font.pixelSize: Theme.smallFontSize
+                }
+                DockButton {
+                    iconName: "fxm-persistence"
+                    tip: qsTr("Configure live cue persistence behavior")
                     enabled: dock.hasRows
-                    onClicked: EngineController.addCueRow(dock.currentId, dock.selectedRow)
-                }
-                DockButton {
-                    iconName: "remove"
-                    tip: qsTr("Delete the selected row")
-                    enabled: dock.hasRows && dock.selectedRow >= 0 && dock.selectedRow < dock.rowCount
-                    onClicked: EngineController.deleteCueRow(dock.currentId, dock.selectedRow)
-                }
-                DockButton {
-                    iconName: "move-up"
-                    tip: qsTr("Move the row up")
-                    enabled: dock.hasRows && dock.selectedRow > 0
-                    onClicked: EngineController.moveCueRow(dock.currentId, dock.selectedRow, -1)
-                }
-                DockButton {
-                    iconName: "move-down"
-                    tip: qsTr("Move the row down")
-                    enabled: dock.hasRows && dock.selectedRow >= 0 && dock.selectedRow < dock.rowCount - 1
-                    onClicked: EngineController.moveCueRow(dock.currentId, dock.selectedRow, 1)
-                }
-                DockButton {
-                    id: dataButton
-                    iconName: "file-import"
-                    tip: qsTr("Live text data")
-                    enabled: dock.hasRows
-                    onClicked: {
-                        dataMenu.items = [
-                            { icon: "file-import", label: qsTr("Import data…"),
-                              run: () => { dataImportDialog.append = false; dataImportDialog.open() } },
-                            { icon: "file-import", label: qsTr("Append data…"),
-                              run: () => { dataImportDialog.append = true; dataImportDialog.open() } },
-                            { icon: "file-export", label: qsTr("Export data…"), run: () => dataExportDialog.open() }
-                        ]
-                        const p = dataButton.mapToItem(dock, 0, 0)
-                        dataMenu.x = Math.min(p.x, dock.width - dataMenu.width - 4)
-                        dataMenu.y = Math.max(0, p.y - dataMenu.implicitHeight - 4)
-                        dataMenu.open()
-                    }
-                }
-                RowMenu { id: dataMenu }
-                DockButton {
-                    id: sourcesButton
-                    iconName: "database"
-                    tip: qsTr("Data sources, table mapping and variables")
-                    enabled: dock.selected !== null
-                    textColor: dock.dataEnabled(dock.selected) ? Theme.accentText : enabled ? Theme.text : Theme.disabled
-                    onClicked: {
-                        dataMenu.items = dock.dataItems(dock.selected)
-                        const p = sourcesButton.mapToItem(dock, 0, 0)
-                        dataMenu.x = Math.min(p.x, dock.width - dataMenu.width - 4)
-                        dataMenu.y = Math.max(0, p.y - dataMenu.implicitHeight - 4)
-                        dataMenu.open()
-                    }
-                }
-                DockButton {
-                    id: persistenceButton
-                    iconName: "stack-2"
-                    tip: qsTr("Persistence between rows")
-                    enabled: dock.hasRows
-                    textColor: !enabled ? Theme.disabled : dock.textPersistence ? Theme.accentBright
-                             : dock.backgroundPersistence ? Theme.accentText : Theme.text
-                    onClicked: {
-                        dataMenu.items = dock.persistenceItems().concat(["-",
-                            { icon: "eye", label: qsTr("Select a row before cue"), checked: dock.view.selectBeforeCue,
-                              run: () => dock.setView({ selectBeforeCue: !dock.view.selectBeforeCue }) }])
-                        const p = persistenceButton.mapToItem(dock, 0, 0)
-                        dataMenu.x = Math.min(p.x, dock.width - dataMenu.width - 4)
-                        dataMenu.y = Math.max(0, p.y - dataMenu.implicitHeight - 4)
-                        dataMenu.open()
+                    lit: enabled && dock.backgroundPersistence && dock.textPersistence
+                    outlined: enabled && dock.backgroundPersistence && !dock.textPersistence
+                    menuItems: () => dock.persistenceItems()
+                    onTapped: {
+                        const on = !(dock.backgroundPersistence || dock.textPersistence)
+                        dock.setPersistence(on, on)
                     }
                 }
                 Item { Layout.fillWidth: true }
                 DockButton {
-                    visible: parent.width > 400
-                    iconName: "move-up"
-                    tip: qsTr("Cue the previous row")
-                    enabled: dock.hasRows && dock.canCue
-                    onClicked: dock.step(-1)
+                    iconName: "fxm-settings"
+                    text: parent.width > 340 ? qsTr("Settings") : ""
+                    tip: qsTr("Configure live text cue table display settings")
+                    enabled: dock.selected !== null
+                    instantMenu: true
+                    menuItems: () => dock.settingsItems()
                 }
                 DockButton {
-                    visible: parent.width > 400
-                    iconName: "move-down"
-                    tip: qsTr("Cue the next row")
-                    enabled: dock.hasRows && dock.canCue
-                    onClicked: dock.step(1)
-                }
-                DockButton {
-                    id: playlistButton
-                    iconName: "playlist"
-                    tip: dock.playlist ? qsTr("Stop the playlist") : qsTr("Playlist: take the rows one after another")
-                    enabled: dock.hasRows && dock.canCue
-                    checkable: true
-                    checked: dock.playlist
-                    textColor: dock.playlist ? dock.queuedColor : enabled ? Theme.text : Theme.disabled
-                    onClicked: dock.playlist ? dock.stopPlaylist() : dock.startPlaylist()
-                    /* Right-click: the playlist's settings. */
-                    TapHandler {
-                        acceptedButtons: Qt.RightButton
-                        onTapped: playlistMenu.open()
-                    }
-                }
-                DockButton {
-                    iconName: "settings"
-                    tip: qsTr("Playlist settings")
-                    enabled: dock.hasRows
-                    onClicked: playlistMenu.visible ? playlistMenu.close() : playlistMenu.open()
-                    Popup {
-                        id: playlistMenu
-                        x: parent.width - width
-                        y: -height - 4
-                        width: 250
-                        padding: 6
-                        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
-                        contentItem: Column {
-                            spacing: 0
-                            NumberField {
-                                width: playlistMenu.width - 24
-                                x: 10
-                                height: 34
-                                label: qsTr("Hold each row")
-                                suffix: "s"
-                                value: dock.view.playlistHold
-                                onCommitted: (v) => dock.setView({ playlistHold: Math.max(1, Math.min(3600, v)) })
-                            }
-                            SelectableRow {
-                                width: playlistMenu.width - 12
-                                iconName: dock.view.playlistLoop ? "check" : "repeat"
-                                label: qsTr("Loop")
-                                selected: dock.view.playlistLoop
-                                onClicked: dock.setView({ playlistLoop: !dock.view.playlistLoop })
-                            }
-                            SelectableRow {
-                                width: playlistMenu.width - 12
-                                iconName: dock.view.playlistReverse ? "check" : "arrows-shuffle"
-                                label: qsTr("Reverse order")
-                                selected: dock.view.playlistReverse
-                                onClicked: dock.setView({ playlistReverse: !dock.view.playlistReverse })
-                            }
-                        }
-                    }
-                }
-                DockButton {
-                    text: parent.width > 340 ? qsTr("Take") : ""
-                    iconName: "cue"
-                    tip: qsTr("Cue the selected row to program")
-                    enabled: dock.canCue && (!dock.hasRows || dock.selectedRow >= 0)
-                    textColor: enabled ? dock.queuedColor : Theme.disabled
-                    onClicked: dock.takeRow(dock.hasRows ? dock.selectedRow : 0)
+                    iconName: "fxm-globe"
+                    textColor: dock.dataEnabled(dock.selected) ? dock.queuedColor : dock.idleColor
+                    tip: dock.dataEnabled(dock.selected) ? qsTr("External data is enabled. Click to refresh; hold for the settings.")
+                                                         : qsTr("External data is disabled. Click to refresh; hold for the settings.")
+                    enabled: dock.hasData
+                    lit: enabled && dock.dataEnabled(dock.selected)
+                    menuItems: () => dock.externalItems()
+                    onTapped: dock.refreshData()
                 }
             }
         }
         }
+
+        /* ── Cue preview: the row selected before its cue ── */
+        ColumnLayout {
+            visible: dock.view.selectBeforeCue === true && dock.view.cuePreview === true && dock.armedRow >= 0
+                     && dock.selected !== null
+            SplitView.preferredHeight: 230
+            SplitView.preferredWidth: 300
+            SplitView.minimumHeight: 150
+            SplitView.minimumWidth: 220
+            spacing: 6
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.margins: 6
+                Layout.bottomMargin: 0
+                SectionLabel { text: qsTr("Cue Preview (Read-only)"); Layout.fillWidth: true }
+                Text {
+                    text: qsTr("Row %1").arg(dock.armedRow + 1)
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.smallFontSize
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: 6
+                Layout.rightMargin: 6
+                FluxButton { Layout.fillWidth: true; Layout.preferredWidth: 1; compact: true; text: qsTr("Cancel Preview")
+                             onClicked: dock.armedRow = -1 }
+                FluxButton { Layout.fillWidth: true; Layout.preferredWidth: 1; compact: true; tone: Theme.accent
+                             text: qsTr("Cue to Program"); enabled: dock.canCue
+                             onClicked: { const row = dock.armedRow; dock.armedRow = -1; dock.takeRow(row) } }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.margins: 6
+                Layout.topMargin: 0
+                radius: 4
+                color: Theme.gutter
+                Image {
+                    anchors.fill: parent
+                    source: dock.previewImage
+                    fillMode: Image.PreserveAspectFit
+                    mipmap: true
+                }
+            }
+        }
+    }
+
+    function openRowMenu(row, item, x, y) {
+        if (highlighted.indexOf(row) < 0)
+            selectRow(row, 0)
+        openMenu(item, [
+            { icon: "fxm-cue", label: qsTr("Play cue"), enabled: canCue, run: () => dock.cueClick(row) },
+            "-",
+            { icon: "fxm-add", label: qsTr("Add row"), enabled: hasRows, run: () => dock.addRow() },
+            { icon: "fxm-delete", label: qsTr("Delete"), enabled: hasRows && actionRows.length > 0, run: () => dock.deleteRows() },
+            "-",
+            { label: qsTr("Clear all live text cues"), enabled: hasRows && rowCount > 0, run: () => clearPopup.open() }
+        ], x, y)
     }
 }

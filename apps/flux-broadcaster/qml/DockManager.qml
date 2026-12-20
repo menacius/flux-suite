@@ -25,22 +25,32 @@ Item {
     readonly property var dockNames: ({
         scenes: qsTr("Scenes"), sources: qsTr("Sources"), properties: qsTr("Properties"),
         performance: qsTr("Performance"), mixer: qsTr("Audio mixer"), titles: qsTr("Graphics"),
-        outputs: qsTr("Outputs")
+        outputs: qsTr("Outputs"), masks: qsTr("Cameras & Masks")
     })
     readonly property var dockIcons: ({
         scenes: "scene", sources: "source-display", properties: "settings", performance: "encode",
-        mixer: "volume", titles: "source-title", outputs: "output"
+        mixer: "volume", titles: "source-title", outputs: "output", masks: "source-camera"
     })
     /* The dock that takes the spare room of its area, in this order. */
     readonly property var fillOrder: ["sources", "properties", "outputs", "titles", "mixer", "scenes", "performance"]
 
+    /* The dock ids of an area's entries (names or groups). */
+    function idsOf(entries) {
+        return entries.reduce((all, e) => all.concat(typeof e === "string" ? e : e.docks), [])
+    }
     function defaultLayout() {
+        const group = (ids, more) => Object.assign({ docks: ids, current: ids[0], tabs: "both", tabPosition: "top",
+                                                     stacked: false }, more || {})
         return {
-            areas: { left: ["scenes", "sources"], right: ["properties", "performance"],
-                     bottom: ["mixer", "titles", "outputs"] },
-            hidden: [],
-            sizes: { left: 270, right: 310, bottom: 262,
-                     docks: { scenes: 260, performance: 318, mixer: 220, titles: 640 } }
+            areas: { left: [],
+                     right: [group(["titles", "properties", "masks"], { tabs: "icon", tabPosition: "left" })],
+                     bottom: [group(["scenes"]), group(["sources"]), group(["mixer"]), group(["outputs"]),
+                              group(["performance"], { stacked: true })] },
+            hidden: ["properties"],
+            sizes: { left: 366, right: 480, bottom: 592,
+                     cross: { mixer: 284, outputs: 385, sources: 339 },
+                     docks: { scenes: 273, mixer: 599, outputs: 598, performance: 598, properties: 300, masks: 240,
+                              titles: 1101 } }
         }
     }
 
@@ -143,6 +153,7 @@ Item {
      * first format) become groups of one. */
     function normalized(candidate) {
         const base = defaultLayout()
+        candidate = candidate || base
         const result = { areas: { left: [], right: [], bottom: [] }, hidden: [],
                          sizes: Object.assign({}, base.sizes, (candidate && candidate.sizes) || {}) }
         result.sizes.docks = Object.assign({}, (candidate && candidate.sizes && candidate.sizes.docks) || {})
@@ -171,8 +182,14 @@ Item {
             }
         }
         for (const area of areaNames)
-            for (const id of base.areas[area])
-                if (!placed[id]) { result.areas[area].push(newGroup(id)); placed[id] = true }
+            for (const id of idsOf(base.areas[area]))
+                if (!placed[id]) {
+                    /* Cameras & Masks starts as a tab beside Performance. */
+                    const host = id === "masks" ? result.areas[area].find(g => g.docks.indexOf("performance") >= 0) : null
+                    if (host) host.docks.push(id)
+                    else result.areas[area].push(newGroup(id))
+                    placed[id] = true
+                }
         for (const id of ((candidate && candidate.hidden) || []))
             if (docks[id] && result.hidden.indexOf(id) < 0) result.hidden.push(id)
         return result
@@ -257,7 +274,7 @@ Item {
                 let size = -1
                 for (const id of groups[g].docks) {
                     let own = layout.sizes.docks[id] || -1
-                    if (own < 0 && base.areas[area].indexOf(id) >= 0) own = base.sizes.docks[id] || -1
+                    if (own < 0 && idsOf(base.areas[area]).indexOf(id) >= 0) own = base.sizes.docks[id] || -1
                     size = Math.max(size, own)
                 }
                 return size

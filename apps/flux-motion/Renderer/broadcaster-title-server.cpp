@@ -18,6 +18,7 @@
 #include "title-data.h"
 #include "title-localization.h"
 #include "title-preview-renderer.h"
+#include "title-snapshot.h"
 #include "title-source.h"
 
 #include <QBuffer>
@@ -28,6 +29,7 @@
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QDir>
 #include <QThread>
 #include <QTimer>
@@ -67,8 +69,10 @@ namespace {
 
 /* 2: store commands (req/done), escaped cue cells, column kinds.
  * 3: data sources, table mappings, variables, templates, persistence and cue
- *    previews (BroadcasterTitleData); "meta" lines in the title list. */
-constexpr int kProtocolVersion = 3;
+ *    previews (BroadcasterTitleData); "meta" lines in the title list.
+ * 4: title source options, broadcaster scenes for Scene Masks, camera
+ *    previews; cameras and masks in "meta". */
+constexpr int kProtocolVersion = 4;
 constexpr int kTextures = 3;
 
 std::vector<std::string> split_tabs(const std::string &line)
@@ -225,8 +229,57 @@ struct AudioWriter {
     }
 };
 
+/* A scene of the broadcaster, for Scene Masks: a libobs source (found by its
+ * name) that draws the newest picture of the textures the broadcaster shares. */
+struct SceneFeed {
+    obs_source_t *source = nullptr;
+    std::uint32_t width = 0, height = 0;
+    ComPtr<ID3D11Texture2D> shared[kTextures];
+    ComPtr<ID3D11Fence> ready;
+    gs_texture_t *copy = nullptr;
+    std::uint64_t seen = 0;
+};
+
+/* The feed being created, for its source's create callback (main thread). */
+SceneFeed *creatingFeed = nullptr;
+
+void register_scene_feed_source()
+{
+    static obs_source_info info{};
+    info.id = "flux_broadcaster_scene";
+    info.type = OBS_SOURCE_TYPE_INPUT;
+    info.output_flags = OBS_SOURCE_VIDEO;
+    info.get_name = [](void *) { return "Flux Broadcaster scene"; };
+    info.create = [](obs_data_t *, obs_source_t *) -> void * { return creatingFeed; };
+    info.destroy = [](void *) {};
+    info.get_width = [](void *data) { return static_cast<SceneFeed *>(data)->width; };
+    info.get_height = [](void *data) { return static_cast<SceneFeed *>(data)->height; };
+    info.video_render = [](void *data, gs_effect_t *) {
+        auto *feed = static_cast<SceneFeed *>(data);
+        if (!feed->copy || !feed->ready)
+            return;
+        const std::uint64_t value = feed->ready->GetCompletedValue();
+        if (value == 0 || value == UINT64_MAX)
+            return;
+        if (value != feed->seen) {
+            auto *target = static_cast<ID3D11Texture2D *>(gs_texture_get_obj(feed->copy));
+            ComPtr<ID3D11Device> device;
+            ComPtr<ID3D11DeviceContext> context;
+            if (!target)
+                return;
+            target->GetDevice(&device);
+            device->GetImmediateContext(&context);
+            context->CopyResource(target, feed->shared[value % kTextures].Get());
+            feed->seen = value;
+        }
+        obs_source_draw(feed->copy, 0, 0, 0, 0, false);
+    };
+    obs_register_source(&info);
+}
+
 struct Attached {
     std::string key;
+    std::string options; /* settings JSON, kept for a renewed source */
     AudioWriter audio;
     std::string titleId;
     obs_source_t *source = nullptr;
@@ -378,6 +431,14 @@ public:
         }
         for (const auto &key : keys)
             detach(key);
+        for (auto &[name, feed] : feeds_) {
+            obs_enter_graphics();
+            release_feed(*feed);
+            obs_leave_graphics();
+            if (feed->source)
+                obs_source_release(feed->source);
+            feed->source = nullptr;
+        }
     }
 
     void handle(const std::string &line)
@@ -393,6 +454,12 @@ public:
             attach(fields[1], fields[2], std::strtoull(fields[3].c_str(), nullptr, 10));
         else if (command == "detach" && fields.size() >= 2)
             detach(fields[1]);
+        else if (command == "options" && fields.size() >= 3)
+            set_options(fields[1], QByteArray::fromBase64(QByteArray::fromStdString(fields[2])).toStdString());
+        else if (command == "scene" && fields.size() >= 8)
+            add_scene(fields);
+        else if (command == "scene-gone" && fields.size() >= 2)
+            remove_scene(fields[1]);
         else if (command == "cue" && fields.size() >= 3) {
             /* Titles with cue rows are cued in the store: on the main thread. */
             const std::string key = fields[1];
@@ -453,14 +520,18 @@ public:
     void renew_source(const std::string &key)
     {
         std::string titleId;
+        std::string options;
         {
             std::lock_guard lock(mutex_);
             const auto found = attached_.find(key);
             if (found == attached_.end())
                 return;
             titleId = found->second->titleId;
+            options = found->second->options;
         }
-        obs_data_t *settings = obs_data_create();
+        obs_data_t *settings = options.empty() ? nullptr : obs_data_create_from_json(options.c_str());
+        if (!settings)
+            settings = obs_data_create();
         obs_data_set_string(settings, PROP_TITLE_ID, titleId.c_str());
         const std::string name = "Flux Broadcaster " + key;
         obs_source_t *fresh = obs_source_create("flux_motion_source", name.c_str(), settings, nullptr);
@@ -574,6 +645,86 @@ private:
             send_line("detached\t" + key + "\tThe title's size changed");
         }
         send_line("titles-changed");
+    }
+
+    void set_options(const std::string &key, const std::string &json)
+    {
+        obs_source_t *source = nullptr;
+        {
+            std::lock_guard lock(mutex_);
+            const auto found = attached_.find(key);
+            if (found == attached_.end())
+                return;
+            found->second->options = json;
+            source = obs_source_get_ref(found->second->source);
+        }
+        if (!source)
+            return;
+        if (obs_data_t *settings = obs_data_create_from_json(json.c_str())) {
+            obs_source_update(source, settings);
+            obs_data_release(settings);
+        }
+        obs_source_release(source);
+    }
+
+    /* scene <name> <width> <height> <tex0> <tex1> <tex2> <ready fence>: the
+     * handles are ours (the broadcaster duplicated them into this process).
+     * The libobs source of a name is made once and stays: sources with a mask
+     * on it keep their reference while its textures change. Main thread. */
+    void add_scene(const std::vector<std::string> &fields)
+    {
+        const std::string &name = fields[1];
+        HANDLE handles[kTextures + 1] = {};
+        for (int i = 0; i <= kTextures; ++i)
+            handles[i] = HANDLE(std::uintptr_t(std::strtoull(fields[std::size_t(4 + i)].c_str(), nullptr, 10)));
+        const std::uint32_t width = std::uint32_t(std::strtoul(fields[2].c_str(), nullptr, 10));
+        const std::uint32_t height = std::uint32_t(std::strtoul(fields[3].c_str(), nullptr, 10));
+        auto &feed = feeds_[name];
+        if (!feed)
+            feed = std::make_unique<SceneFeed>();
+        obs_enter_graphics(); /* the graphics thread draws the feeds */
+        release_feed(*feed);
+        bool ok = width && height && device_->OpenSharedFence(handles[kTextures], IID_PPV_ARGS(&feed->ready)) == S_OK;
+        for (int i = 0; ok && i < kTextures; ++i)
+            ok = device_->OpenSharedResource1(handles[i], IID_PPV_ARGS(&feed->shared[i])) == S_OK;
+        if (ok)
+            feed->copy = gs_texture_create(width, height, GS_RGBA, 1, nullptr, 0);
+        feed->width = width;
+        feed->height = height;
+        obs_leave_graphics();
+        for (HANDLE handle : handles)
+            if (handle)
+                CloseHandle(handle);
+        if (!ok || !feed->copy)
+            std::fprintf(stderr, "[title server] could not open the scene %s\n", name.c_str());
+        if (!feed->source) {
+            creatingFeed = feed.get();
+            feed->source = obs_source_create("flux_broadcaster_scene", name.c_str(), nullptr, nullptr);
+            creatingFeed = nullptr;
+        }
+    }
+
+    /* The masks on it show nothing until the scene comes back. */
+    void remove_scene(const std::string &name)
+    {
+        const auto found = feeds_.find(name);
+        if (found == feeds_.end())
+            return;
+        obs_enter_graphics();
+        release_feed(*found->second);
+        obs_leave_graphics();
+    }
+
+    /* With the graphics context held. */
+    static void release_feed(SceneFeed &feed)
+    {
+        if (feed.copy)
+            gs_texture_destroy(feed.copy);
+        feed.copy = nullptr;
+        for (auto &texture : feed.shared)
+            texture.Reset();
+        feed.ready.Reset();
+        feed.seen = 0;
     }
 
     template <typename F> void with_source(const std::string &key, F &&action)
@@ -803,6 +954,9 @@ private:
         if (!title)
             return reply(false, "The title is no longer in Flux Motion.");
 
+        if (command == "camera-previews")
+            return reply(true, camera_previews(*title));
+
         if (command == "duplicate") {
             const auto copy = store.duplicate_title(title->id);
             if (!copy)
@@ -814,6 +968,22 @@ private:
             if (arg(1).empty())
                 return reply(false, "A title needs a name.");
             store.rename_title(title->id, arg(1));
+            store_saved();
+            return reply(true, title->id);
+        }
+        if (command == "details") {
+            /* details <id> <base64 JSON {name, description, creator, creationDate}> */
+            const QJsonObject d =
+                QJsonDocument::fromJson(QByteArray::fromBase64(QByteArray::fromStdString(arg(1)))).object();
+            const auto text = [&](const char *key) {
+                return d.value(QLatin1String(key)).toString().trimmed().toStdString();
+            };
+            if (text("name").empty())
+                return reply(false, "A title needs a name.");
+            store.rename_title(title->id, text("name"));
+            title->description = text("description");
+            title->creator = text("creator");
+            title->creation_date = text("creationDate");
             store_saved();
             return reply(true, title->id);
         }
@@ -851,7 +1021,8 @@ private:
             if (from >= 0 && from < count)
                 values = rows[std::size_t(from)];
             values.resize(exposed.size());
-            const int at = from >= 0 && from < count ? from + 1 : count;
+            /* "end": the copy goes after the last row, as in the dock. */
+            const int at = from >= 0 && from < count && arg(2) != "end" ? from + 1 : count;
             std::vector<int> index = identity(count);
             for (int &i : index)
                 if (i >= at)
@@ -928,6 +1099,57 @@ private:
             store_saved();
             return reply(true, {});
         }
+        if (command == "cell-info" || command == "cell-bind" || command == "cell-detach" || command == "cell-restore") {
+            /* A cell's external data, as in the Flux Motion dock's cell menu. */
+            const int row = argInt(1);
+            const int col = argInt(2);
+            if (row < 0 || row >= count || col < 0 || col >= int(exposed.size()) || !exposed[std::size_t(col)])
+                return reply(false, "No such cell.");
+            const auto &layer = exposed[std::size_t(col)];
+            const std::string rowId = live_text_row_id(*title, row);
+            const auto state = live_text_cue_cell_state(*title, rowId, layer->id);
+            const auto *current = live_text_external_binding_for_cell(*title, rowId, layer->id);
+            if (command == "cell-info") {
+                const QJsonObject info{
+                    {QStringLiteral("state"), state == LiveTextCueCellState::ExternalTableManaged ? QStringLiteral("table")
+                                              : state == LiveTextCueCellState::DetachedFromTable  ? QStringLiteral("detached")
+                                              : current ? QStringLiteral("bound") : QStringLiteral("authored")},
+                    {QStringLiteral("source"), current ? QString::fromStdString(current->binding.source_id) : QString()},
+                    {QStringLiteral("field"), current ? QString::fromStdString(current->binding.field_path) : QString()}};
+                return reply(true, "json:" + QJsonDocument(info).toJson(QJsonDocument::Compact).toBase64().toStdString());
+            }
+            if (command == "cell-detach") {
+                auto &values = rows[std::size_t(row)];
+                values.resize(exposed.size());
+                values[std::size_t(col)] = effective_live_text_cue_value(*title, row, *layer, values[std::size_t(col)]);
+                if (!detach_live_text_table_cell(*title, rowId, layer->id))
+                    return reply(false, "The cell is not filled by a table.");
+            } else if (command == "cell-restore") {
+                if (!restore_live_text_table_cell(*title, rowId, layer->id))
+                    return reply(false, "The cell has no table value to restore.");
+                synchronize_live_text_table_bindings(*title);
+            } else if (arg(3).empty()) {
+                remove_live_text_external_binding(*title, rowId, layer->id);
+                synchronize_live_text_table_bindings(*title);
+            } else {
+                LiveTextExternalBinding cell;
+                if (current)
+                    cell = *current;
+                cell.row_id = rowId;
+                cell.layer_id = layer->id;
+                cell.binding.source_id = arg(3);
+                cell.binding.field_path = arg(4);
+                cell.binding.property_path = layer->type == LayerType::Image ? ExternalPropertyPaths::ImagePath
+                                                                             : ExternalPropertyPaths::TextContent;
+                pin_external_data_field(*title, cell.binding.source_id, cell.binding.field_path);
+                set_live_text_external_binding(*title, std::move(cell));
+            }
+            if (title->current_cue_row >= 0 && title->current_cue_row == row)
+                title_source_apply_cue_row(title, row);
+            CacheManager::instance().refreshLiveCueStructureAsync(title);
+            store_saved();
+            return reply(true, {});
+        }
         if (command == "rows-set") {
             /* rows-set <id> <append 0|1> <base64 JSON: [[cell, ...], ...]> */
             const QJsonDocument doc =
@@ -963,6 +1185,29 @@ private:
             return reply(true, std::to_string(rows.size()));
         }
         reply(false, "Unknown command: " + command);
+    }
+
+    /* One frame of the title through each of its cameras: the hold frame, or
+     * the middle of the timeline, as in the OBS plugin's Cameras dock. */
+    static std::string camera_previews(const Title &title)
+    {
+        QJsonObject result;
+        const double time = std::clamp(title.playback_mode == 2 ? title.pause_time : title.duration * 0.5, 0.0,
+                                       std::max(0.0, title.duration));
+        const double scale = std::clamp(192.0 / std::max(1, title.width), 0.05, 1.0);
+        for (const auto &camera : title.cameras) {
+            if (!camera.asset_space_owner_id.empty())
+                continue;
+            Title copy = clone_title_snapshot(title);
+            copy.render_camera_override_id = camera.id;
+            const QImage image = render_title_to_image_scaled(copy, time, scale);
+            QByteArray png;
+            QBuffer buffer(&png);
+            buffer.open(QIODevice::WriteOnly);
+            if (!image.isNull() && image.save(&buffer, "PNG"))
+                result.insert(QString::fromStdString(camera.id), QString::fromLatin1(png.toBase64()));
+        }
+        return "json:" + QJsonDocument(result).toJson(QJsonDocument::Compact).toBase64().toStdString();
     }
 
     /* Header of an exposed column, as the Flux Motion dock labels it. */
@@ -1297,6 +1542,7 @@ private:
     ComPtr<ID3D11DeviceContext4> context4_;
     std::mutex mutex_;
     std::map<std::string, std::unique_ptr<Attached>> attached_;
+    std::map<std::string, std::unique_ptr<SceneFeed>> feeds_; /* main thread */
     QTimer store_poll_;
     QTimer changed_;
     BroadcasterTitleData data_;
@@ -1357,6 +1603,7 @@ int run_broadcaster_title_server(const QString &obs_bin_root, const QString &con
             (void)fonts.families();
             (void)builtin_effect_descriptors();
             title_source_register();
+            register_scene_feed_source();
 
             TitleServer server(rate, tick_origin_ns, graphics->graphics_module_path());
             std::string error;

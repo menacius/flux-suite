@@ -9,7 +9,7 @@ Panel {
     id: dock
     property var manager
 
-    readonly property var view: Object.assign({ mode: "thumbs", listSize: 48, gridSize: 170 },
+    readonly property var view: Object.assign({ mode: "grid", listSize: 28, gridSize: 100 },
                                               (manager && manager.views && manager.views.scenes) || {})
     readonly property string mode: view.mode
     readonly property real aspect: EngineController.canvasAspect > 0 ? EngineController.canvasAspect : 16 / 9

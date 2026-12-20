@@ -27,7 +27,14 @@
  *     the store, as the Flux Motion dock does: every source of the title follows)
  *   uncue <key>
  *   grid <tick origin, QPC ns> <fps>   (the broadcaster's tick grid changed)
+ *   options <key> <base64 JSON of title source settings>   (protocol 4: camera override,
+ *     Scene Masks: the same keys as the OBS source's settings)
+ *   scene <name> <width> <height> <tex0> <tex1> <tex2> <ready fence>   (protocol 4: a
+ *     broadcaster scene, shared D3D12 textures with the newest in texture value % 3; a
+ *     Scene Mask whose scene setting is <name> shows it)
+ *   scene-gone <name>
  *   req <n> <command> <args>...   (protocol 2: edits of the store from the Graphics dock)
+ *     camera-previews <id> (protocol 4: "json:" + base64 {camera id: base64 PNG}) |
  *     new <name> | import <.fxm/.fxmt file> | duplicate <id> | rename <id> <name> |
  *     delete <id> | export <id> <file> | row-add <id> <after row, a copy of it; -1 at the
  *     end> | row-delete <id> <row> | row-move <id> <row> <-1|1> |

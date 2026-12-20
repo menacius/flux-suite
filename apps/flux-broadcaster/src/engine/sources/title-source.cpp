@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdio>
 #include <thread>
+#include <utility>
 
 namespace flux::broadcaster::engine {
 
@@ -96,6 +97,16 @@ void TitleSource::requestAttach()
         std::string error;
         const bool sent = link->attach(key, titleId, releaseHandle, std::move(listener), &error);
         CloseHandle(releaseHandle);
+        if (sent)
+            if (auto self = weak.lock()) {
+                std::string options;
+                {
+                    std::lock_guard lock(self->m_mutex);
+                    options = self->m_options;
+                }
+                if (!options.empty())
+                    link->options(key, options);
+            }
         if (!sent)
             if (auto self = weak.lock())
                 self->onFailed(error);
@@ -147,6 +158,8 @@ void TitleSource::onAttached(const MotionLink::Attachment &attachment)
     m_attaching = false;
     m_status = std::to_string(m_width) + "×" + std::to_string(m_height);
     setSize(m_width, m_height);
+    if (const int row = std::exchange(m_pendingCue, -2); row != -2)
+        m_link->cue(m_key, row);
 }
 
 void TitleSource::onFailed(const std::string &message)
@@ -278,8 +291,23 @@ void TitleSource::cue(int row)
         std::lock_guard lock(m_mutex);
         m_commandTime = media::now_seconds();
         m_resultSerial = 0;
+        if (!m_attached) {
+            m_pendingCue = row;
+            return;
+        }
     }
     m_link->cue(m_key, row);
+}
+
+void TitleSource::setOptions(std::string json)
+{
+    {
+        std::lock_guard lock(m_mutex);
+        if (json == m_options)
+            return;
+        m_options = json;
+    }
+    m_link->options(m_key, json);
 }
 
 void TitleSource::uncue()
@@ -288,6 +316,7 @@ void TitleSource::uncue()
         std::lock_guard lock(m_mutex);
         m_commandTime = media::now_seconds();
         m_resultSerial = 0;
+        m_pendingCue = -2;
     }
     m_link->uncue(m_key);
 }

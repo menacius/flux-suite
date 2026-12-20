@@ -843,6 +843,10 @@ ApplicationWindow {
                 sharedDevice: programMonitor.sharedDevice
             }
         }
+        CamerasMasksDock {
+            id: camerasDock
+            dockId: "masks"
+        }
         Panel {
             id: mixerDock
             dockId: "mixer"
@@ -1007,7 +1011,7 @@ ApplicationWindow {
     DockManager {
         id: dockManager
         docks: ({ scenes: scenesDock, sources: sourcesDock, properties: propertiesPanel,
-                  performance: performanceDock, mixer: mixerDock, titles: titlesDock, outputs: outputsPanel })
+                  performance: performanceDock, mixer: mixerDock, titles: titlesDock, outputs: outputsPanel, masks: camerasDock })
         areas: ({ left: leftArea, right: rightArea, bottom: bottomArea })
         centre: centreSplit
         workspace: workspace

@@ -1,20 +1,27 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-/* Check */
+/* An on/off choice in a form: FluxSwitch's switch, before the label. */
 CheckBox {
     id: check
     font.family: Theme.fontFamily
     font.pixelSize: Theme.fontSize
     indicator: Rectangle {
+        implicitWidth: 36
+        implicitHeight: 20
         x: check.leftPadding
         y: (check.height - height) / 2
-        width: 16
-        height: 16
-        radius: 3
-        color: check.checked ? Theme.accent : Theme.input
+        radius: 10
+        opacity: check.enabled ? 1 : 0.4
+        color: check.checked ? Theme.accent : Theme.button
         border.color: check.checked ? Theme.accent : Theme.borderStrong
-        FluxIcon { anchors.centerIn: parent; name: "check"; size: 12; color: Theme.bright; visible: check.checked }
+        Rectangle {
+            x: check.checked ? parent.width - width - 3 : 3
+            anchors.verticalCenter: parent.verticalCenter
+            width: 14; height: 14; radius: 7
+            color: Theme.bright
+            Behavior on x { NumberAnimation { duration: 90 } }
+        }
     }
     contentItem: Text {
         leftPadding: check.indicator.width + 8

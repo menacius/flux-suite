@@ -40,6 +40,8 @@ public:
     void cue(int row = -1);
     void uncue();
     MotionCueStatus cueStatus() const;
+    /* The title source's settings (see MotionLink::options), any thread. */
+    void setOptions(std::string json);
     /* Its sound, while the title server sends it. */
     std::shared_ptr<media::AudioInput> audio() const override { return m_audio; }
 
@@ -54,6 +56,8 @@ private:
     std::shared_ptr<MotionLink> m_link;
     std::string m_titleId;
     std::string m_key;
+    std::string m_options;
+    int m_pendingCue = -2; /* a cue asked for before the title was attached; -2: none */
 
     mutable std::mutex m_mutex;
     ComPtr<ID3D12Fence> m_release; /* new for every attach */

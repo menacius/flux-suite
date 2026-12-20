@@ -12,6 +12,7 @@
 
 #include <QObject>
 #include <functional>
+#include <set>
 #include <QHash>
 #include <QQuickImageProvider>
 #include <QTimer>
@@ -39,6 +40,9 @@ class EngineController : public QObject {
     Q_PROPERTY(int selectedLayer READ selectedLayer WRITE selectLayer NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap layer READ layer NOTIFY selectionChanged)
     Q_PROPERTY(bool studioMode READ studioMode WRITE setStudioMode NOTIFY studioModeChanged)
+    /* The Graphics dock's "Uncue before scene transition": off, no source's
+     * own setting applies. Kept in the collection. */
+    Q_PROPERTY(bool uncueEnabled READ uncueEnabled WRITE setUncueEnabled NOTIFY uncueEnabledChanged)
     Q_PROPERTY(int transitionMs READ transitionMs WRITE setTransitionMs NOTIFY transitionChanged)
     Q_PROPERTY(bool transitioning READ transitioning NOTIFY transitionChanged)
     /* What the transition button does: fade (a crossfade), fade_black, wipe
@@ -72,6 +76,14 @@ class EngineController : public QObject {
     /* Every title source: [{source, name, status, active, ending, pending,
      * remaining, inProgram}], for the cues dock. */
     Q_PROPERTY(QVariantList titleCues READ titleCues NOTIFY titleCuesChanged)
+    /* Each title source's own options, for the Cameras & Masks dock and its
+     * settings window: [{source, name, title (id), inProgram, inPreview,
+     * running, supported (the renderer knows them), camera ("" follows the
+     * timeline), cameras [{id, name}] (two or more), cueOnActive,
+     * uncueBeforeTransition, clipMasks, masks [{id, name, scene (0: none),
+     * x, y, zoom, move, box, anchor}], scenes [{id, name}] (those a mask of
+     * it can show)}]. */
+    Q_PROPERTY(QVariantList titleSetups READ titleSetups NOTIFY titleSetupsChanged)
     /* The Graphics dock: every title in the Flux Motion store [{id, name,
      * width, height, thumbnail, rows, columns, cells, kinds, sources (ids of
      * the title sources showing it), inCollection, inProgram, active, ending,
@@ -102,6 +114,8 @@ public:
     int selectedLayer() const { return m_selectedLayer; }
     QVariantMap layer() const;
     bool studioMode() const { return m_studioMode; }
+    bool uncueEnabled() const { return m_uncueEnabled; }
+    void setUncueEnabled(bool enabled);
     void setStudioMode(bool on);
     int transitionMs() const { return m_transitionMs; }
     void setTransitionMs(int ms);
@@ -136,6 +150,10 @@ public:
     QString motionState() const { return m_motionState; }
     QString testGraphics() const { return qEnvironmentVariable("FLUX_BROADCASTER_TEST_GRAPHICS"); }
     QVariantList titleCues() const { return m_titleCues; }
+    QVariantList titleSetups() const { return m_titleSetups; }
+    /* key: camera, cueOnActive, uncueBeforeTransition, clipMasks, or
+     * mask.<layer id>.{scene, x, y, zoom, move, box, anchor}. */
+    Q_INVOKABLE void setTitleOption(int source, const QString &key, const QString &value);
     QVariantList graphics() const { return m_graphics; }
 
     /* Scenes */
@@ -339,6 +357,7 @@ signals:
     void layersChanged();
     void selectionChanged();
     void studioModeChanged();
+    void uncueEnabledChanged();
     void transitionChanged();
     void statsChanged();
     void lastErrorChanged();
@@ -346,6 +365,7 @@ signals:
     void motionTitlesChanged();
     void titleSourceAdded();
     void titleCuesChanged();
+    void titleSetupsChanged();
     void thumbnailsChanged();
     void graphicsDone(const QString &action, bool ok, const QString &result);
     void graphicsReply(int token, bool ok, const QVariant &result);
@@ -394,12 +414,24 @@ private:
     void transitionTo(flux::broadcaster::engine::SceneId scene, bool animate);
     /* Ends a running transition (its time is up, or something else takes
      * over), and puts the scene that left in the preview if they swap. */
-    void finishTransition();
+    /* sync: false when the program changes again right away. */
+    void finishTransition(bool sync = true);
     void setError(const QString &error);
     /* Live log: cues and program scene changes, one line each with the wall
      * clock and the engine clock, in logs/live-<date>.log. */
     void logEvent(const QString &event) const;
     void updateTitleCues();
+    void updateTitleSetups();
+    /* The source's options as the title server takes them. */
+    void applyTitleOptions(flux::broadcaster::engine::SourceId id);
+    /* Tells the engine which scenes the titles' masks show, and cues the
+     * titles that came into the program and ask for it. */
+    void syncTitleSources();
+    /* The visible layers' sources of a scene, on any canvas. */
+    std::set<flux::broadcaster::engine::SourceId> sceneSources(flux::broadcaster::engine::SceneId id) const;
+    /* Titles leaving the program that ask to play out first: uncues them and
+     * runs again() once they have, returning true. */
+    bool deferForUncue(flux::broadcaster::engine::SceneId next, std::function<void()> again);
     /* Sends a store edit to the title server off this thread; then() runs
      * here after the answer. */
     void motionRequest(const QStringList &fields, std::function<void(bool, const QString &)> then = {});
@@ -427,6 +459,7 @@ private:
     flux::broadcaster::engine::CanvasId m_viewCanvas = flux::broadcaster::engine::kMainCanvas;
     flux::broadcaster::engine::CanvasId m_nextCanvasId = 1;
     bool m_studioMode = true;
+    bool m_uncueEnabled = true;
     int m_transitionMs = 300;
     bool m_transitionActive = false;
     flux::broadcaster::engine::ActiveTransition m_transition;
@@ -444,6 +477,12 @@ private:
     std::uint64_t m_motionStoreChanges = 0;
     bool m_motionRefreshAgain = false;
     QVariantList m_titleCues;
+    QVariantList m_titleSetups;
+    std::set<flux::broadcaster::engine::SourceId> m_programTitles;
+    QTimer m_uncueTimer;
+    std::function<void()> m_uncueThen;
+    std::vector<flux::broadcaster::engine::SourceId> m_uncueWaiting;
+    int m_uncuePolls = 0;
     QVariantList m_graphics;
     QHash<int, int> m_cuedRows; // source -> the cue row last taken from the dock
     bool m_sceneThumbnails = false;

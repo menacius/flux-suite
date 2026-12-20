@@ -381,10 +381,10 @@ void Engine::updateOnAir(const RenderState &state, double time)
     const double progress = state.transitionProgress(time);
     const bool moving = progress < 1.0;
     const TransitionLevels levels = transition_levels(state.transition.kind, progress);
-    const std::set<SourceId> program = shown(state.program);
+    std::set<SourceId> program = shown(state.program);
     const std::set<SourceId> leaving = moving ? shown(state.transition.from) : std::set<SourceId>{};
     const bool swaps = state.transitionActive && state.previewAfter && state.previewAfter != state.preview;
-    const std::set<SourceId> preview = state.previewEnabled ? shown(state.preview) : std::set<SourceId>{};
+    std::set<SourceId> preview = state.previewEnabled ? shown(state.preview) : std::set<SourceId>{};
     const std::set<SourceId> previewNext = state.previewEnabled && swaps ? shown(state.previewAfter) : preview;
     const auto level = [&](bool before, bool after) {
         return before && after ? 1.0f : before ? levels.out : after ? levels.in : 0.0f;
@@ -404,7 +404,34 @@ void Engine::updateOnAir(const RenderState &state, double time)
             projected.merge(shown(scene));
     }
 
+    /* A scene shown in a title's Scene Mask is where the title is: on the
+     * program while the title is cued there, else kept open. */
+    std::map<SceneId, std::vector<SourceId>> feeds;
+    {
+        std::lock_guard lock(m_feedMutex);
+        feeds = m_feedUsers;
+    }
+
     std::lock_guard lock(m_sourceMutex);
+    for (const auto &[scene, users] : feeds) {
+        bool onProgram = false, onPreview = false;
+        for (const SourceId user : users) {
+            const auto found = m_sources.find(user);
+            const auto *title =
+                found == m_sources.end() ? nullptr : dynamic_cast<const TitleSource *>(found->second.get());
+            if (!title)
+                continue;
+            const MotionCueStatus cue = title->cueStatus();
+            onProgram = onProgram || (program.count(user) && (cue.active || cue.pending));
+            onPreview = onPreview || preview.count(user);
+        }
+        std::set<SourceId> inScene = shown(scene);
+        if (onPreview)
+            preview.insert(inScene.begin(), inScene.end());
+        if (onProgram)
+            program.insert(inScene.begin(), inScene.end());
+        projected.merge(inScene);
+    }
     for (const auto &[id, source] : m_sources) {
         if (!source)
             continue;
@@ -712,6 +739,101 @@ void Engine::addProjectorPasses(RenderGraph &graph, SourceFrameContext &frame, c
                                                     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Projector");
         addMonitorPass(graph, picture, target);
+    }
+}
+
+void Engine::setTitleOptions(SourceId id, const std::string &json)
+{
+    if (auto title = std::dynamic_pointer_cast<TitleSource>(source(id)))
+        title->setOptions(json);
+}
+
+std::string Engine::sceneFeedName(SceneId id)
+{
+    return "fxb-scene-" + std::to_string(id);
+}
+
+void Engine::setSceneFeeds(std::map<SceneId, std::vector<SourceId>> feeds)
+{
+    std::lock_guard lock(m_feedMutex);
+    m_feedUsers = std::move(feeds);
+}
+
+void Engine::addSceneFeedPasses(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state,
+                                const Compositor::SourceLookup &lookup)
+{
+    std::vector<SceneId> wanted;
+    {
+        std::lock_guard lock(m_feedMutex);
+        for (const auto &[scene, users] : m_feedUsers)
+            if (state.find(scene))
+                wanted.push_back(scene);
+    }
+    if (wanted.empty() && m_feedRings.empty())
+        return;
+    const std::shared_ptr<MotionLink> link = motion();
+    const Canvas canvas = state.canvasSize(kMainCanvas);
+    const std::uint64_t retireAt = frame.frameFenceValue + 8;
+    const auto retire = [&](SceneFeedRing &ring) {
+        std::lock_guard lock(m_ringMutex);
+        for (auto &texture : ring.textures)
+            if (texture)
+                m_retiredOutputs.emplace_back(std::move(texture), retireAt);
+    };
+    for (auto it = m_feedRings.begin(); it != m_feedRings.end();) {
+        if (std::find(wanted.begin(), wanted.end(), it->first) != wanted.end()) {
+            ++it;
+            continue;
+        }
+        link->removeSceneFeed(sceneFeedName(it->first));
+        retire(it->second);
+        it = m_feedRings.erase(it);
+    }
+    if (!canvas.width || !canvas.height)
+        return;
+    ID3D12Device *device = m_context->device();
+    for (const SceneId scene : wanted) {
+        SceneFeedRing &ring = m_feedRings[scene];
+        if (ring.width != canvas.width || ring.height != canvas.height) {
+            retire(ring);
+            std::array<HANDLE, 4> handles{};
+            D3D12_CLEAR_VALUE clear{};
+            clear.Format = kSdrFormat;
+            clear.Color[3] = 1.0f;
+            bool ok = true;
+            for (int i = 0; i < 3; ++i) {
+                ring.textures[i] = create_texture_2d(
+                    device, canvas.width, canvas.height, kSdrFormat,
+                    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+                    D3D12_RESOURCE_STATE_COMMON, L"Flux Broadcaster mask scene", D3D12_HEAP_FLAG_SHARED, &clear);
+                ok = ok && SUCCEEDED(device->CreateSharedHandle(ring.textures[i].Get(), nullptr, GENERIC_ALL,
+                                                                nullptr, &handles[i]));
+            }
+            ok = ok && SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&ring.ready))) &&
+                 SUCCEEDED(device->CreateSharedHandle(ring.ready.Get(), nullptr, GENERIC_ALL, nullptr, &handles[3]));
+            ring.width = canvas.width;
+            ring.height = canvas.height;
+            ring.serial = 0;
+            if (!ok) {
+                for (HANDLE handle : handles)
+                    if (handle)
+                        CloseHandle(handle);
+                ring.ready.Reset();
+                continue;
+            }
+            link->setSceneFeed(sceneFeedName(scene), ring.width, ring.height, handles);
+        }
+        if (!ring.ready)
+            continue;
+        const RGHandle picture = graph.createTexture({ring.width, ring.height, kCanvasFormat}, "Mask scene");
+        m_compositor.buildScene(frame, state, scene, kMainCanvas, picture, ring.width, ring.height, lookup, true);
+        ++ring.serial;
+        const RGHandle target = graph.importTexture(ring.textures[ring.serial % 3].Get(),
+                                                    {ring.width, ring.height, kSdrFormat},
+                                                    D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON,
+                                                    "Mask scene feed");
+        addMonitorPass(graph, picture, target);
+        frame.afterSubmit.emplace_back(ring.ready, ring.serial);
     }
 }
 
@@ -1072,6 +1194,7 @@ void Engine::renderFrame(const RenderState &state, double time)
     ThumbSlot *previewSlot = addSourcePreviewPass(graph, frame, sources, lookup);
     const std::vector<ProjectorDraw> projected = dueProjectors(state, time);
     addProjectorPasses(graph, frame, state, view, targets, lookup, projected);
+    addSceneFeedPasses(graph, frame, state, lookup);
 
     /* Encoders: each feed (canvas or source, at a size) is rendered once and
      * converted to the colour format of every sink that takes it. The viewed canvas at
