@@ -6,8 +6,8 @@
     {
       "id": "encoder",
       "name": "Flux Encoder",
-      "tagline": "Professional media encoding",
-      "description": "Queue, inspect and encode media with hardware-aware FFmpeg profiles.",
+      "tagline": "Media encoder",
+      "description": "Encodes video with FFmpeg, using hardware acceleration when available.",
       "version": "2027 - v.0.8.50-alpha",
       "accent": "#7457ff",
       "glyph": "FE",
@@ -36,8 +36,8 @@
     {
       "id": "motion-editor",
       "name": "Flux Motion",
-      "tagline": "Real-time graphics authoring",
-      "description": "Design broadcast graphics, titles and motion scenes in one focused workspace.",
+      "tagline": "Motion graphics editor",
+      "description": "Editor for broadcast graphics, titles and animated scenes.",
       "version": "2027 - v.0.8.60-alpha",
       "accent": "#ff416c",
       "glyph": "FM",
@@ -68,8 +68,8 @@
     {
       "id": "motion-obs",
       "name": "Flux Motion Plugin for OBS",
-      "tagline": "Native OBS graphics integration",
-      "description": "Cue and render Flux Motion projects directly inside OBS Studio.",
+      "tagline": "OBS plugin",
+      "description": "Plays Flux Motion projects inside OBS Studio.",
       "version": "2027 - v.0.8.60-alpha",
       "accent": "#14c9b3",
       "glyph": "FX",
