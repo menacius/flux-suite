@@ -103,14 +103,14 @@
       "name": "Flux Broadcaster",
       "tagline": "Live production and streaming",
       "description": "Mix scenes, sources and audio, then stream and record with GPU compositing and Flux Motion titles.",
-      "version": "2027 - v.0.8.60-alpha",
+      "version": "2027 - v.0.8.61-alpha",
       "accent": "#2f7df6",
       "glyph": "FB",
       "icon": ":/flux/icons/flux-broadcaster.svg",
-      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v.0.8.60-alpha_windows-x64.zip",
+      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v.0.8.61-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "3aad2a7699146a1654cd4f4c8c525a56be23112a85d2de2d14d9733734de7928",
-      "size": 64992790,
+      "sha256": "8f6044e2506aafa39d9af0b6b60ad3529a2da4d2f545e79fc149149dcf538076",
+      "size": 63427174,
       "installFolder": "Flux Broadcaster",
       "executable": "Flux Broadcaster.exe",
       "platforms": [
@@ -120,15 +120,15 @@
       "kind": "application",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2027 - v.0.5.0-alpha",
-        "version": "2027 - v.0.8.60-alpha",
+        "fromVersion": "2027 - v.0.8.60-alpha",
+        "version": "2027 - v.0.8.61-alpha",
         "entries": [
-          "Scene transitions as in OBS, with stingers, and a Transitions layer in the Downstream Keyer.",
-          "Sources work as in OBS; preview editing with snapping, fill, fit and aspect lock.",
-          "Graphics and Live Text Cues docks reworked, with their actions in the headers.",
-          "Downstream Keyer, teleprompter, screen timers and editable hotkeys.",
-          "Menus, dialogs and tooltips follow one dark style, with icons and rounded corners.",
-          "Source filters over remote control, and a Stream Deck plugin."
+          "Media player playlists: several files in turn, with loop, shuffle and repeat, and next and previous.",
+          "Scene Switcher: macros that switch scenes, start or stop outputs, control media and more, from the window in front, the time, idleness and more.",
+          "Adding a source works as in OBS 33: a menu of kinds, then Create/Select Source, then the source's properties; docks have their toolbars at the bottom.",
+          "Scene collections keep scenes, sources, media and hotkeys; profiles keep video, outputs and audio.",
+          "Scene collection and profile selectors are larger and beside the name.",
+          "A new install starts with one empty scene and no standard hotkeys; renaming a source from its settings no longer resets the name."
         ]
       }
     },
