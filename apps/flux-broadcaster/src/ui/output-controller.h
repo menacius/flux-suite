@@ -13,7 +13,10 @@
 #include "engine/media/output-manager.h"
 #include "engine/media/audio-filters.h"
 
+#include "engine/media/audio-mixer.h"
+
 #include <QObject>
+#include <array>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -33,7 +36,8 @@ class OutputController : public QObject {
     /* Each output's settings (no secrets): id, name, kind, goLive, protocol,
      * server, hasKey, folder, format, feed, feedLabel, width, height, codec, color,
      * rateControl, bitrate, cq, preset, keyframeSeconds, audioBitrate,
-     * replaySeconds. */
+     * replaySeconds,
+     * enabled, downstreamKeys, hotkeys. */
     Q_PROPERTY(QVariantList outputs READ outputs NOTIFY outputsChanged)
     /* Output id -> state (off, connecting, live, reconnecting, failed), time,
      * kbps, dropped, droppedPercent, megabytes, error, target, encode
@@ -65,8 +69,11 @@ class OutputController : public QObject {
     /* Audio monitoring: the playback device monitored channels play on (""
      * is the system default), and how it is doing ("" while nothing is
      * monitored, "Monitoring", "Device not found"...). */
-    Q_PROPERTY(QString monitorDevice READ monitorDevice NOTIFY channelsChanged)
+    /* The monitoring devices, the main one first: [{id, name, device}]. */
+    Q_PROPERTY(QVariantList monitors READ monitors NOTIFY monitorsChanged)
     Q_PROPERTY(QString monitorStatus READ monitorStatus NOTIFY statusChanged)
+    /* False while a monitoring device in use does not play. */
+    Q_PROPERTY(bool monitorOk READ monitorOk NOTIFY statusChanged)
     /* Monitoring the master mix (all channels, as the outputs hear them),
      * and the preview scene's titles in studio mode. Kept with the profile. */
     Q_PROPERTY(bool monitorMaster READ monitorMaster WRITE setMonitorMaster NOTIFY channelsChanged)
@@ -96,15 +103,25 @@ public:
     /* A track's loudness (1..6): {momentary, shortTerm, integrated}. */
     Q_INVOKABLE QVariantMap trackLoudness(int track) const;
     QVariantMap levels() const { return m_levels; }
-    QString monitorDevice() const { return m_monitorDevice; }
+    QString monitorDevice() const { return m_monitors.front().device; }
+    QVariantList monitors() const;
+    Q_INVOKABLE void addMonitor();
+    Q_INVOKABLE void removeMonitor(const QString &monitor);
+    Q_INVOKABLE void setMonitorOutput(const QString &monitor, const QString &device);
+    Q_INVOKABLE void renameMonitor(const QString &monitor, const QString &name);
+    /* A source is heard on this monitoring device, or not. */
+    Q_INVOKABLE void setChannelMonitorOn(const QString &id, const QString &monitor, bool on);
     bool monitorMaster() const { return m_monitorMaster; }
     void setMonitorMaster(bool on);
     bool monitorPreview() const { return m_monitorPreview; }
     void setMonitorPreview(bool on);
     QString monitorStatus() const;
+    bool monitorOk() const;
     /* The running controller (QML makes one). */
     static OutputController *instance();
     Q_INVOKABLE bool anyActive() const;
+    /* The longest-running output of a kind (stream, record); -1 when none runs. */
+    double elapsedSeconds(const QString &kind) const;
     /* Profiles: saves this profile's settings, or loads the current one's
      * (Workspace switched profile) after every output stopped. */
     void saveNow();
@@ -121,12 +138,14 @@ public:
     Q_INVOKABLE void toggleKind(const QString &kind);
     Q_INVOKABLE void stopAll();
     Q_INVOKABLE void saveReplay(const QString &id);
+    /* One output's hotkeys, kept with it in the profile. */
+    Q_INVOKABLE void setOutputHotkeys(const QString &id, const QString &action, const QStringList &keys);
     /* For the remote API: starts or stops one output; "" when done, else why not. */
     QString setOutputActive(const QString &id, bool active);
     bool outputActive(const QString &id) const;
     /* Every channel, whether or not a scene on air shows it (the mixer
      * lists only those): as `channels`. */
-    QVariantList allChannels() const;
+    Q_INVOKABLE QVariantList allChannels() const;
 
     /* Keys as in `outputs`. Encoder settings apply the next time the output starts. */
     Q_INVOKABLE void setOutputSetting(const QString &id, const QString &key, const QVariant &value);
@@ -151,12 +170,12 @@ public:
     Q_INVOKABLE void setChannelPan(const QString &id, double pan);
     /* mode: off, only (monitor only, not in the outputs), both (monitor and output). */
     Q_INVOKABLE void setChannelMonitor(const QString &id, const QString &mode);
-    Q_INVOKABLE void setMonitorDevice(const QString &device);
 
 signals:
     void outputsChanged();
     void statusChanged();
     void channelsChanged();
+    void monitorsChanged();
     void levelsChanged();
     void lastErrorChanged();
 
@@ -166,6 +185,9 @@ private:
         QString name;
         QString kind = QStringLiteral("stream"); /* stream, record, replay */
         bool goLive = true;
+        bool enabled = true;        /* off: nothing starts it */
+        bool downstreamKeys = true; /* off: a clean feed, without the keyer */
+        QVariantMap hotkeys;        /* action (start, stop, save) -> key list */
         /* Stream */
         QString protocol = QStringLiteral("rtmp"); /* rtmp, srt, whip */
         QString server;
@@ -204,6 +226,7 @@ private:
         double volumeDb = 0;
         bool muted = false;
         QString monitor = QStringLiteral("off"); /* off, only, both */
+        QString monitorOn; /* monitoring device ids; empty: the first */
         double offsetMs = 0;
         std::uint32_t tracks = flux::broadcaster::media::kAllAudioTracks;
         bool mono = false;
@@ -213,8 +236,17 @@ private:
         std::shared_ptr<flux::broadcaster::media::AudioInput> input;
         std::shared_ptr<flux::broadcaster::media::AudioPresence> presence;
     };
-    /* Desktop audio from the monitoring device itself: not monitored. */
+    struct Monitor {
+        QString id;     /* "mon1", ... */
+        QString name;
+        QString device; /* a playback endpoint; empty: the default */
+    };
+    /* Where a channel may be heard (desktop audio never on its own device). */
+    flux::broadcaster::media::MonitorRoute monitorRoute(const Channel &channel) const;
+    /* Desktop audio with nowhere to be heard but its own device. */
     bool monitorFeedback(const Channel &channel) const;
+    /* The ids of the monitoring devices a channel asks for. */
+    QStringList monitorIds(const Channel &channel) const;
 
     QString settingsPath() const;
     void load();
@@ -248,10 +280,11 @@ private:
     /* Those the mixer does not show, for having no sound (yet). */
     QStringList m_silent;
     QVariantMap m_levels;
-    QString m_monitorDevice;
+    std::vector<Monitor> m_monitors{Monitor{QStringLiteral("mon1"), QString(), QString()}};
     bool m_monitorMaster = false;
     bool m_monitorPreview = false;
-    std::shared_ptr<flux::broadcaster::media::AudioMonitor> m_monitor;
+    std::array<std::shared_ptr<flux::broadcaster::media::AudioMonitor>, flux::broadcaster::media::kMonitorBuses>
+        m_openMonitors;
     QString m_lastError;
 
     QTimer m_statusTimer;

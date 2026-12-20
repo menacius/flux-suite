@@ -104,6 +104,23 @@ MotionLink::~MotionLink()
     stopProcess();
 }
 
+void MotionLink::setScope(const std::wstring &scope)
+{
+    std::lock_guard lock(m_mutex);
+    m_scope = scope;
+}
+
+void MotionLink::retire()
+{
+    /* Not while another caller is starting it. */
+    std::lock_guard start(m_startMutex);
+    {
+        std::lock_guard lock(m_mutex);
+        m_retired = true;
+    }
+    stopProcess();
+}
+
 std::wstring MotionLink::rendererPath()
 {
     std::wstring path = environment(L"FLUX_BROADCASTER_MOTION_RENDERER");
@@ -119,13 +136,18 @@ bool MotionLink::ensureRunning(std::string *error)
     /* One caller starts the server at a time; the others then find it. */
     std::lock_guard start(m_startMutex);
     std::unique_lock lock(m_mutex);
+    if (m_retired) {
+        if (error)
+            *error = "The scene collection changed";
+        return false;
+    }
     if (m_process && !m_exited) {
         /* Started by another caller: wait for its ready line. */
         m_changed.wait_for(lock, std::chrono::seconds(30), [&] { return m_ready || m_exited; });
         if (m_ready)
             return true;
         if (error)
-            *error = "The Flux Motion title server did not start";
+            *error = "The Graphics server did not start";
         return false;
     }
     lock.unlock();
@@ -135,7 +157,7 @@ bool MotionLink::ensureRunning(std::string *error)
     const std::wstring renderer = rendererPath();
     if (renderer.empty()) {
         if (error)
-            *error = "Flux Motion is not installed (flux-motion-renderer.exe not found)";
+            *error = "Graphics is not installed (flux-motion-renderer.exe not found)";
         return false;
     }
 
@@ -143,7 +165,7 @@ bool MotionLink::ensureRunning(std::string *error)
     HANDLE stdinRead = nullptr, stdinWrite = nullptr, stdoutRead = nullptr, stdoutWrite = nullptr;
     if (!CreatePipe(&stdinRead, &stdinWrite, &inherit, 0) || !CreatePipe(&stdoutRead, &stdoutWrite, &inherit, 0)) {
         if (error)
-            *error = "Could not create pipes for Flux Motion";
+            *error = "Could not create pipes for Graphics";
         return false;
     }
     SetHandleInformation(stdinWrite, HANDLE_FLAG_INHERIT, 0);
@@ -181,7 +203,11 @@ bool MotionLink::ensureRunning(std::string *error)
     /* FLUX_BROADCASTER_MOTION_CONFIG: a title store of its own (tests). */
     const std::wstring config = environment(L"FLUX_BROADCASTER_MOTION_CONFIG");
     if (!config.empty())
-        command += L" --config-root \"" + config + L"\" --project-scope \"Flux Broadcaster\"";
+        command += L" --config-root \"" + config + L"\"";
+    const std::wstring scope = !m_scope.empty() ? m_scope
+                               : !config.empty() ? std::wstring(L"Flux Broadcaster") : std::wstring();
+    if (!scope.empty())
+        command += L" --project-scope \"" + scope + L"\"";
     const std::wstring folder = renderer.substr(0, renderer.find_last_of(L"\\/"));
 
     PROCESS_INFORMATION process{};
@@ -197,7 +223,7 @@ bool MotionLink::ensureRunning(std::string *error)
         CloseHandle(stdinWrite);
         CloseHandle(stdoutRead);
         if (error)
-            *error = "Could not start the Flux Motion title server";
+            *error = "Could not start the Graphics server";
         return false;
     }
 
@@ -228,8 +254,8 @@ bool MotionLink::ensureRunning(std::string *error)
         return true;
     }
     if (error)
-        *error = m_exited ? "The Flux Motion title server stopped while starting (see %TEMP%\\flux-broadcaster-motion.log)"
-                          : "The Flux Motion title server did not start in time";
+        *error = m_exited ? "The Graphics server stopped while starting (see %TEMP%\\flux-broadcaster-motion.log)"
+                          : "The Graphics server did not start in time";
     return false;
 }
 
@@ -365,10 +391,10 @@ void MotionLink::readLoop()
     m_changed.notify_all();
     for (auto &[serial, done] : requests)
         if (done)
-            done(false, "Flux Motion title server stopped");
+            done(false, "Graphics server stopped");
     for (auto &[key, listener] : listeners)
         if (listener.failed)
-            listener.failed("Flux Motion title server stopped");
+            listener.failed("Graphics server stopped");
 }
 
 HANDLE MotionLink::duplicateFromServer(std::uint64_t value) const
@@ -536,7 +562,7 @@ std::vector<MotionTitle> MotionLink::titles(int timeoutMs, std::string *error)
                             [&] { return m_titlesSerial != serial || m_exited; }) ||
         m_titlesSerial == serial) {
         if (error)
-            *error = "Flux Motion did not answer";
+            *error = "Graphics did not answer";
         return {};
     }
     return m_titles;
@@ -553,7 +579,7 @@ bool MotionLink::attach(const std::string &key, const std::string &titleId, HAND
         if (!m_process || !DuplicateHandle(GetCurrentProcess(), releaseFence, m_process, &serverHandle, 0, FALSE,
                                            DUPLICATE_SAME_ACCESS)) {
             if (error)
-                *error = "Could not share the fence with Flux Motion";
+                *error = "Could not share the fence with Graphics";
             return false;
         }
         m_listeners[key] = std::move(listener);
@@ -611,7 +637,7 @@ void MotionLink::request(const std::vector<std::string> &fields, Done done)
         std::lock_guard lock(m_mutex);
         if (m_protocol < 2) {
             if (done)
-                done(false, "This Flux Motion is too old to edit titles from Flux Broadcaster: update Flux Motion");
+                done(false, "This Graphics version is too old to edit graphics from Flux Broadcaster: update Graphics");
             return;
         }
         const std::uint64_t serial = m_nextRequest++;

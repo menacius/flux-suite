@@ -17,8 +17,8 @@ Rectangle {
     signal doubleClicked()
 
     height: 34
-    radius: 4
-    color: selected ? Theme.selection : mouse.containsMouse ? Theme.raised : "transparent"
+    radius: 6
+    color: selected ? Theme.selection : mouse.containsMouse ? Theme.hover : "transparent"
 
     MouseArea {
         id: mouse

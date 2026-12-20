@@ -49,7 +49,7 @@ Panel {
         y: 4
         width: 230
         padding: 6
-        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
         contentItem: Column {
             spacing: 0
             Repeater {
@@ -132,18 +132,59 @@ Panel {
 
     SceneSettingsWindow { id: sceneSettings }
     /* Right click on a scene. */
-    Menu {
+    FluxMenu {
         id: sceneMenu
-        palette { window: Theme.raised; windowText: Theme.text; text: Theme.text; base: Theme.raised
-                  light: Theme.hover; midlight: Theme.hover; dark: Theme.borderStrong; mid: Theme.borderStrong }
         property int sceneIndex: -1
         property var renamer: null
-        MenuItem { text: qsTr("Rename"); onTriggered: if (sceneMenu.renamer) sceneMenu.renamer() }
-        MenuItem { text: qsTr("Filters…"); onTriggered: sceneSettings.edit(sceneMenu.sceneIndex) }
-        MenuItem { text: qsTr("Projector…")
+        FluxMenuItem { iconName: "rename"; text: qsTr("Rename"); onTriggered: if (sceneMenu.renamer) sceneMenu.renamer() }
+        FluxMenuItem { iconName: "filter"; text: qsTr("Filters…"); onTriggered: sceneSettings.edit(sceneMenu.sceneIndex) }
+        FluxMenuItem { iconName: "source-display"; text: qsTr("Projector…")
                    onTriggered: dock.projectorRequested(EngineController.scenes[sceneMenu.sceneIndex].id) }
-        MenuItem { text: qsTr("Remove"); enabled: EngineController.scenes.length > 1
+        FluxMenuItem { iconName: "copy"; text: qsTr("Duplicate"); onTriggered: EngineController.duplicateScene(sceneMenu.sceneIndex) }
+        FluxMenuItem { iconName: "move-up"; text: qsTr("Move up"); enabled: sceneMenu.sceneIndex > 0
+                   onTriggered: EngineController.moveScene(sceneMenu.sceneIndex, -1) }
+        FluxMenuItem { iconName: "move-down"; text: qsTr("Move down"); enabled: sceneMenu.sceneIndex < EngineController.scenes.length - 1
+                   onTriggered: EngineController.moveScene(sceneMenu.sceneIndex, 1) }
+        FluxMenuItem { iconName: "remove"; text: qsTr("Remove"); enabled: EngineController.scenes.length > 1
                    onTriggered: EngineController.removeScene(sceneMenu.sceneIndex) }
+        FluxMenuSeparator {}
+        /* The transition this scene comes to the program with. */
+        FluxMenu {
+            id: overrideMenu
+            title: qsTr("Transition override"); iconName: "transition"
+                        property var now: ({ transition: 0, ms: 300 })
+            function read() { now = EngineController.sceneTransition(sceneMenu.sceneIndex) }
+            function apply(transition, ms) {
+                EngineController.setSceneTransition(sceneMenu.sceneIndex, transition, ms)
+                read()
+            }
+            onAboutToShow: read()
+            FluxMenuItem {
+                iconName: "none"; text: qsTr("None"); checkable: true
+                checked: overrideMenu.now.transition === 0
+                onTriggered: overrideMenu.apply(0, overrideMenu.now.ms)
+            }
+            Repeater {
+                model: EngineController.transitions
+                delegate: FluxMenuItem {
+                    required property var modelData
+                    iconName: "transition"
+                    text: modelData.name
+                    checkable: true
+                    checked: overrideMenu.now.transition === modelData.id
+                    onTriggered: overrideMenu.apply(modelData.id, overrideMenu.now.ms)
+                }
+            }
+            FluxMenuSeparator {}
+            NumberField {
+                width: 200
+                label: qsTr("Duration")
+                suffix: "ms"
+                enabledEdit: overrideMenu.now.transition !== 0
+                value: overrideMenu.now.ms
+                onCommitted: (v) => overrideMenu.apply(overrideMenu.now.transition, v)
+            }
+        }
     }
     signal projectorRequested(int sceneId)
     function openMenu(index, renamer) {

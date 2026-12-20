@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v.0.5.0-alpha, Development Version 23.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v.0.8.60-alpha, Development Version 24.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -61,11 +61,14 @@ Outputs (phase 2):
   theme: saturation/brightness field, hue and opacity strips, before/after
   chip, hex, RGB or HSB numbers, recent colours and the Open Color library.
 - Audio monitoring, as in OBS: each channel is off, "monitor only" (not in
-  the outputs) or "monitor and output", after its fader and mute, played on
-  a chosen playback device (the headphones buttons in the mixer). Desktop
-  audio captured from the monitoring device itself is not monitored. The
-  master strip also monitors the master (every channel, as the outputs hear
-  them) and the preview (in studio mode, the titles of the preview scene).
+  the outputs) or "monitor and output", after its fader and mute. Up to four
+  playback devices, named in the mixer's headphones menu (or Settings →
+  Audio) and kept with the profile; each source chooses which of them it
+  plays on (its audio settings, or its headphones in the mixer), the first
+  one unless chosen otherwise. Desktop audio is not played back into the
+  device it is captured from. The master strip also monitors the master
+  (every channel, as the outputs hear them) and the preview (in studio mode,
+  the titles of the preview scene), both on the first device.
 - Sync: video and audio are stamped on one clock (QPC). Device clock drift
   is corrected one sample at a time.
 - Settings (the gear in the header, Ctrl+, or the palette): ask before
@@ -127,14 +130,26 @@ Outputs (phase 2):
 - Screen projectors of the program, the preview and any scene: the button or a
   right click on a monitor, or a scene's menu; full screen on a display or in a
   window. Settings → Projectors: resolution, frame rate, always on top, mouse
-  pointer, window without a title bar, reopening at the next start.
+  pointer, window without a title bar, reopening projector windows at the next start.
 - Performance dock: graphs of CPU, GPU and memory use, engine rate, GPU and
   CPU time per frame, missed and skipped frames; free disk space and how long
   it lasts at the recording rate.
-- Transitions (studio mode): cut, crossfade, fade to black, wipe and slide,
-  with a duration. The sound of the two scenes fades or crosses in step with
-  the picture. With Swap on (the switch above the transition buttons), the
-  old program goes to the preview when the transition ends.
+- Transitions, as in OBS (dock "Scene Transitions"): a list you add to, remove
+  from, rename and set up — Cut, Fade, Fade to Color, Swipe, Slide, Luma Wipe
+  (12 generated patterns, softness, invert) and Stinger. A stinger is a video
+  over the change, with its transition point (ms or frame), audio fade style,
+  monitoring and volume; transparency works with ProRes 4444, QuickTime
+  Animation or PNG in a .mov (the FFmpeg in use has no libvpx, so a .webm
+  shows without it). There are no track mattes or image wipes. Studio mode has
+  Cut, Transition, the T-bar, quick transitions and Swap; a scene can override
+  the transition (its right-click menu). Fade to black is a quick transition
+  and a hotkey. The sound follows the picture.
+- Sources, as in OBS: create new or add an existing one; Ctrl and Shift
+  selection, dragging, groups, colours, show and hide transitions, copy and
+  paste (reference or duplicate, transform, filters), the Transform menu, and
+  moving, sizing and cropping (Alt) on the preview. Under the picture, for the
+  chosen source: snapping (to the edges and middles of the canvas), fill, fit,
+  lock aspect and reset. There is no undo, and no scene as a source.
 - Audio tracks: each source with sound goes to any of tracks 1–6 (its Audio
   page), and each recording or stream output takes one track. Outputs show
   their short-term loudness (LUFS). Noise suppression (RNNoise or Speex) is
@@ -147,30 +162,63 @@ Outputs (phase 2):
   obs-websocket 5 protocol on port 4455 with a password, so Stream Deck,
   Companion and OBS scripts work. The requests are listed in
   [FLUX_BROADCASTER_REMOTE_API.md](../../docs/architecture/FLUX_BROADCASTER_REMOTE_API.md).
+- Stream Deck: the [Flux Broadcaster plugin](../../plugins/streamdeck/README.md)
+  (in the Flux Suite installer) has keys and dials for all of the above.
 - Plugins: DLLs in `plugins/` next to the program or in the data folder add
   audio filters, sources and remote-control vendor requests through a C
   interface. See [sdk/README.md](sdk/README.md); Settings → Plugins lists
   what loaded.
 
 Interface (phase 6):
-- The Graphics dock has the buttons, order and menus of the Flux Motion dock
-  in OBS (`views.graphics` in layouts.json). Titles: search, list or icon view
-  (with a tile size), then Add (blank, from the template library, import) |
-  Duplicate, Delete (several with Ctrl/Shift) ... visible titles only | Edit
-  Details, Export (also into the template library), Edit, Add to scene; the
-  right click menu matches. Live Text Cues: one row per cue with its cue button
-  (again: uncue), a check box and the values (double-click to edit), then Add,
-  Delete, Data sources (import, append, export, table mapping, variables), Move
-  up and down | Playlist, countdown, Persistence ... Settings (collapse titles,
-  uncue before transition, lines per row, select row before cue, cue preview,
-  columns window) and external data. As in OBS, holding (or right clicking)
-  Playlist, Persistence or the external data button opens its menu. It has no
-  other buttons; OBS's "titles and graphics" heading and version line are left
-  out. Store edits go through the title server, so they need this version of
+- The Graphics and Live Text Cues docks have their buttons in the header, in
+  the Scenes dock's order. Graphics: View (list, thumbnails, grid and size;
+  `views.graphics` in layouts.json), visible titles only, Delete, Add; search
+  and the list below; everything else in a title's context menu. Live Text
+  Cues: Move up and down, Import (data, export, external data, variables),
+  Settings, Delete, Add; one row per cue with its cue button (again: uncue), a
+  check box and the values (double-click to edit); Playlist, countdown and
+  Persistence under them (hold or right click for their menus). Store edits go through the title server, so they need this version of
   Flux Motion's renderer. A click edits a cell and a right click opens the OBS
   cell menu (clipboard, variables, data binding). Column widths are dragged at
-  the header border and kept per title; the divider between titles and live
-  text is kept too.
+  the header border and kept per title.
+- Downstream Keyer: graphics and scenes held over the program, through its
+  transitions (its "Transitions" row, always on, is where the scene
+  transitions are: move it to choose which keys stay over them and which lie
+  under, changing with the scenes), on the program of every canvas and its outputs; the preview does
+  not show them. + adds one, its switch puts it on air with a fade (the time is under
+  the list), the first of the list is on top. A keyed graphic is a title
+  source of its own: switching it on cues it, switching it off lets it play
+  out first. A keyed scene is drawn layer by layer over the program (with the
+  filters of its sources, not the scene's own). Scene keys that were on come
+  back on; graphics wait to be switched on.
+  Keys can be put in groups (+ → New group): a group goes on and off as one,
+  by its switch or with the scenes assigned to it (the scene button on its
+  header): on when one of them goes to the program, off when the program
+  leaves them. A scene or graphic that two groups hold stays on screen
+  between them.
+- Each scene collection has its own graphics, live text cues, variables and
+  data sources: a Flux Motion store of its own (`titleScope` in the
+  collection). Collections from before take a copy of the shared store the
+  first time they open; a new one starts empty, and a duplicate gets a copy.
+  The editor opened from the Broadcaster edits the collection's store; one
+  started by itself does not (move titles with export and import).
+- Settings → Projectors shows the displays found, with a live picture of each; a display can show the
+  program, the preview or a scene, full screen, at once and at every start.
+- Teleprompter (the OBS O-Prompter plugin, built in): its dock has a live
+  view, play and pause, a progress bar with the markers ("#marker Name"
+  lines), speed and text size, and the script (write, import, save, load from
+  an Etherpad or text address). Settings → Teleprompter has the look, mirror
+  and flip for autocue glass, a progress bar and an overlay on the screen,
+  the pause while a microphone is off, and a remote control on the network
+  (off by default; O-Prompter's Android remote, TCP 4457 and UDP 4458).
+  A display shows it from Settings → Projectors; hotkeys can be set for it.
+  The script is each scene collection's own; the settings are the app's
+  (teleprompter.json).
+- Projector timers (Settings → Projectors → Timers, off by default; the OBS
+  Overtime plugin, built in): streaming and recording time and a media file's
+  elapsed and remaining time, drawn over projectors, never on the program or
+  an output, with end-of-file and periodic warnings. The files timed are those
+  with "Time on projectors" on in their source settings.
 - A title source has the OBS source's own options, in its settings window:
   cue the first row once the transition into the program has ended (the title
   is off until then and is taken off after it leaves), uncue before a scene
@@ -185,25 +233,43 @@ Interface (phase 6):
   renderer of this version (protocol 4).
 - Command palette (Ctrl+K, or "Commands" in the header): every action by
   name, including each scene, output, title and cue row, with its hotkey.
-  Hotkeys: Ctrl+1 to Ctrl+9 scenes, Space/Enter transition/cut in studio mode,
-  Ctrl+Shift+M studio mode, Ctrl+Shift+L go live, Ctrl+Shift+R record,
-  Ctrl+Shift+B save replays, Ctrl+N add source, Ctrl+Shift+N add scene.
-- Docks: every panel has a title bar to drag it by and a menu (⋮). Drop it
+- Hotkeys (Settings → Hotkeys and layout), as in OBS: any number of
+  combinations per action, filters by name and by key, push-to-talk and
+  push-to-mute, and a choice of when they work (always, only with the
+  Broadcaster focused, only with another program focused). There are actions
+  for the broadcast and each transition, each output, each scene and the
+  showing and hiding of its sources, sound, media, the downstream keyer, the
+  teleprompter and each graphic (cue, uncue, next, previous, each cue row,
+  cameras). Keys may be mouse buttons 3 to 5, the numeric pad or modifiers
+  alone. Combinations the user sets work from other programs too; the standard
+  ones only in the main window, unless "Standard keys also work from other
+  programs" is on (off by default): Ctrl+1 to Ctrl+9 scenes, Space/Enter
+  transition/cut in studio mode, Ctrl+Shift+M studio mode, Ctrl+Shift+L go
+  live, Ctrl+Shift+R record, Ctrl+Shift+B save replays, Ctrl+N add source,
+  Ctrl+Shift+N add scene. Those of scenes, sources, keys and graphics are kept
+  with the scene collection, those of outputs with the profile, the rest in
+  `layouts.json`.
+- Each output can be disabled (the switch on its card): nothing starts it. A
+  canvas output can leave out the downstream keys ("Downstream keys in the
+  picture" in its settings): a clean stream, recording or replay, composited
+  and encoded on its own. The keys' sound stays in its audio track.
+- Docks: every panel has a title bar to drag it by and a close button (×). Drop it
   on the left, right or bottom area, between other docks, on the middle
   of a dock to make tabs, or on a dock's edge across the area to stack them:
   one under the other in the bottom area, side by side in the left and right
-  ones (the dock menu has Under… / Beside… and Out of the stack). Tabs show text, an icon or both, and sit on any
-  side (right-click a tab). The Layout button in the header shows or hides
+  ones. Drag a tab along its tabs to change their order. Tabs show text, an icon
+  or both, and sit on any side (right-click a tab, which also detaches it or takes
+  it out of a stack). Lock Layout, in the Layout menu, hides the close buttons
+  and stops dragging; sizes can still be changed. The Layout button in the header shows or hides
   docks, saves the layout as a named profile, applies or deletes profiles,
-  resets it, and edits the hotkeys (click a field and press the keys;
-  Backspace clears it, conflicts are marked). Layouts, profiles and hotkeys
+  resets it, and opens the hotkeys. Layouts, profiles and the app's hotkeys
   are in `layouts.json` next to the collection (`FLUX_BROADCASTER_LAYOUTS`
   overrides the path).
 - Scenes dock views (its view button): a list, a list with thumbnails, or a
   grid, with a size slider. While thumbnails are shown, the engine draws one
   scene every fourth frame in turn at up to 320 px, reads it back, and the
   interface shows it through `image://scenes/<id>`.
-- The app icon is the Flux Suite icon in orange, and orange is the default
+- The app icon is the Flux Suite icon in blue, and blue is the default
   theme's accent (`kBroadcasterAccent` in `flux-theme-tokens.h`).
 
 Environment variables for development:

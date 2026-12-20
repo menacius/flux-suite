@@ -1,0 +1,646 @@
+/* Transitions, as OBS's: a list of named transitions (Cut and Fade are always
+ * there), the one in use and its duration, quick transitions, the T-bar, fade
+ * to black, a scene's override, and the videos of stinger transitions. */
+
+#include "engine-controller.h"
+
+#include "engine/sources/media-source.h"
+#include "engine/sources/title-source.h"
+
+#include <QColor>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QUrl>
+
+#include <algorithm>
+#include <cmath>
+
+using namespace flux::broadcaster::engine;
+
+namespace {
+
+constexpr int kCut = 1;
+constexpr int kFade = 2;
+
+QString text_of(const QVariantMap &settings, const char *key, const char *fallback)
+{
+    return settings.value(QLatin1String(key), QLatin1String(fallback)).toString();
+}
+
+double number_of(const QVariantMap &settings, const char *key, double fallback)
+{
+    return settings.value(QLatin1String(key), fallback).toDouble();
+}
+
+Direction direction_of(const QVariantMap &settings)
+{
+    const QString d = text_of(settings, "direction", "left");
+    return d == QLatin1String("right") ? Direction::Right
+           : d == QLatin1String("up")   ? Direction::Up
+           : d == QLatin1String("down") ? Direction::Down
+                                        : Direction::Left;
+}
+
+} // namespace
+
+QString EngineController::transitionKindLabel(TransitionKind kind)
+{
+    switch (kind) {
+    case TransitionKind::Cut: return tr("Cut");
+    case TransitionKind::Fade: return tr("Fade");
+    case TransitionKind::FadeColor: return tr("Fade to Color");
+    case TransitionKind::Swipe: return tr("Swipe");
+    case TransitionKind::Slide: return tr("Slide");
+    case TransitionKind::LumaWipe: return tr("Luma Wipe");
+    case TransitionKind::Stinger: return tr("Stinger");
+    }
+    return {};
+}
+
+QVariantList EngineController::transitionKinds() const
+{
+    QVariantList list;
+    for (const TransitionKind kind : {TransitionKind::Fade, TransitionKind::FadeColor, TransitionKind::Swipe,
+                                      TransitionKind::Slide, TransitionKind::LumaWipe, TransitionKind::Stinger,
+                                      TransitionKind::Cut})
+        list.append(QVariantMap{{QStringLiteral("id"), QString::fromLatin1(transition_kind_id(kind))},
+                                {QStringLiteral("label"), transitionKindLabel(kind)}});
+    return list;
+}
+
+QVariantList EngineController::wipePatterns() const
+{
+    const QStringList labels{tr("Left to right"), tr("Right to left"), tr("Top to bottom"), tr("Bottom to top"),
+                             tr("Diagonal"),      tr("Iris"),          tr("Box"),           tr("Clock"),
+                             tr("Barn doors"),    tr("Blinds"),        tr("Checkers"),      tr("Dissolve")};
+    QVariantList list;
+    for (int i = 0; i < labels.size() && i < int(std::size(kWipePatterns)); ++i)
+        list.append(QVariantMap{{QStringLiteral("id"), QString::fromLatin1(kWipePatterns[i])},
+                                {QStringLiteral("label"), labels[i]}});
+    return list;
+}
+
+const EngineController::TransitionRecord *EngineController::findTransition(int id) const
+{
+    const auto found = std::find_if(m_transitions.begin(), m_transitions.end(),
+                                    [id](const TransitionRecord &r) { return r.id == id; });
+    return found == m_transitions.end() ? nullptr : &*found;
+}
+
+int EngineController::transitionByName(const QString &name) const
+{
+    for (const TransitionRecord &record : m_transitions)
+        if (record.name == name)
+            return record.id;
+    return 0;
+}
+
+QVariantList EngineController::transitions() const
+{
+    QVariantList list;
+    for (const TransitionRecord &record : m_transitions)
+        list.append(QVariantMap{
+            {QStringLiteral("id"), record.id},
+            {QStringLiteral("name"), record.name},
+            {QStringLiteral("kind"), QString::fromLatin1(transition_kind_id(record.kind))},
+            {QStringLiteral("kindLabel"), transitionKindLabel(record.kind)},
+            {QStringLiteral("fixed"), record.id == kCut || record.id == kFade},
+            /* A cut has no time; a stinger lasts as long as its video. */
+            {QStringLiteral("hasDuration"),
+             record.kind != TransitionKind::Cut && record.kind != TransitionKind::Stinger},
+            {QStringLiteral("settings"), record.settings},
+        });
+    return list;
+}
+
+QString EngineController::uniqueTransitionName(const QString &wanted, int except) const
+{
+    const auto taken = [this, except](const QString &name) {
+        return std::any_of(m_transitions.begin(), m_transitions.end(), [&](const TransitionRecord &r) {
+            return r.id != except && r.name == name;
+        });
+    };
+    QString name = wanted;
+    for (int n = 2; taken(name); ++n)
+        name = QStringLiteral("%1 %2").arg(wanted).arg(n);
+    return name;
+}
+
+void EngineController::resetTransitions()
+{
+    /* The stingers' videos close with the list. */
+    for (const TransitionRecord &record : m_transitions)
+        if (record.media && engine())
+            engine()->destroySource(record.media);
+    m_transitions = {{kCut, TransitionKind::Cut, transitionKindLabel(TransitionKind::Cut), {}},
+                     {kFade, TransitionKind::Fade, transitionKindLabel(TransitionKind::Fade), {}}};
+    m_nextTransitionId = 3;
+    m_currentTransition = kFade;
+    m_quick = {{1, kCut, 0, false}, {2, kFade, 300, false}, {3, kFade, 300, true}};
+    m_nextQuickId = 4;
+    m_sceneTransitions.clear();
+    m_black = false;
+    m_blackFrom = m_blackTo = 0.0f;
+    m_blackStart = m_blackSeconds = 0.0;
+}
+
+int EngineController::addTransition(const QString &kind, const QString &name)
+{
+    TransitionKind found;
+    if (!transition_kind_from_id(kind.toStdString(), found))
+        return 0;
+    TransitionRecord record;
+    record.id = m_nextTransitionId++;
+    record.kind = found;
+    record.name = uniqueTransitionName(name.trimmed().isEmpty() ? transitionKindLabel(found) : name.trimmed(), 0);
+    m_transitions.push_back(record);
+    m_currentTransition = record.id;
+    emit transitionsChanged();
+    emit transitionChanged();
+    m_saveTimer.start();
+    return record.id;
+}
+
+void EngineController::removeTransition(int id)
+{
+    const TransitionRecord *record = findTransition(id);
+    if (!record || id == kCut || id == kFade)
+        return;
+    finishTransition();
+    const SourceId media = record->media;
+    std::erase_if(m_transitions, [id](const TransitionRecord &r) { return r.id == id; });
+    std::erase_if(m_quick, [id](const QuickTransition &q) { return q.transition == id; });
+    for (auto it = m_sceneTransitions.begin(); it != m_sceneTransitions.end();)
+        it = it->first == id ? m_sceneTransitions.erase(it) : std::next(it);
+    for (const QString &hotkey : m_hotkeys.keys())
+        if (hotkey == QStringLiteral("transition.%1").arg(id))
+            m_hotkeys.remove(hotkey);
+    if (m_currentTransition == id)
+        m_currentTransition = kFade;
+    emit transitionsChanged();
+    emit transitionChanged();
+    emit collectionHotkeysChanged();
+    commit(false);
+    /* After the state no longer names it. */
+    if (media && engine())
+        engine()->destroySource(media);
+}
+
+void EngineController::renameTransition(int id, const QString &name)
+{
+    const QString trimmed = name.trimmed();
+    if (id == kCut || id == kFade || trimmed.isEmpty())
+        return;
+    for (TransitionRecord &record : m_transitions)
+        if (record.id == id) {
+            record.name = uniqueTransitionName(trimmed, id);
+            emit transitionsChanged();
+            emit transitionChanged();
+            emit audioSourcesChanged();
+            m_saveTimer.start();
+            return;
+        }
+}
+
+void EngineController::setTransitionSetting(int id, const QString &key, const QVariant &value)
+{
+    for (TransitionRecord &record : m_transitions) {
+        if (record.id != id)
+            continue;
+        QVariant stored = value;
+        if (key == QLatin1String("path") && value.toString().startsWith(QLatin1String("file:")))
+            stored = QUrl(value.toString()).toLocalFile();
+        if (record.settings.value(key) == stored)
+            return;
+        record.settings.insert(key, stored);
+        if (record.kind == TransitionKind::Stinger &&
+            (key == QLatin1String("path") || key == QLatin1String("hardware"))) {
+            finishTransition();
+            openStinger(record);
+        }
+        emit transitionsChanged();
+        emit audioSourcesChanged();
+        commit(false);
+        return;
+    }
+}
+
+/* The video of a stinger is kept open, standing on its first picture. */
+void EngineController::openStinger(TransitionRecord &record)
+{
+    Engine *host = engine();
+    if (!host || record.kind != TransitionKind::Stinger)
+        return;
+    const SourceId old = record.media;
+    record.media = 0;
+    const QString path = text_of(record.settings, "path", "");
+    if (!path.isEmpty()) {
+        const SourceSettings settings{{"path", path.toStdString()},
+                                      {"loop", "0"},
+                                      {"hardware", record.settings.value(QStringLiteral("hardware"), true).toBool() ? "1" : "0"},
+                                      {"preload", "1"},
+                                      {"start", "program"},
+                                      {"restartOnActive", "1"},
+                                      {"closeWhenInactive", "0"}};
+        std::string error;
+        record.media = host->createSource(SourceKind::Media, settings, error);
+        if (!record.media)
+            setError(tr("%1: %2").arg(record.name, QString::fromStdString(error)));
+    }
+    if (old) {
+        commit(false); /* the engine lets go of it first */
+        host->destroySource(old);
+    }
+}
+
+void EngineController::setCurrentTransition(int id)
+{
+    if (!findTransition(id) || id == m_currentTransition)
+        return;
+    m_currentTransition = id;
+    emit transitionChanged();
+    m_saveTimer.start();
+}
+
+/* ---- quick transitions ---- */
+
+QVariantList EngineController::quickTransitions() const
+{
+    QVariantList list;
+    for (const QuickTransition &quick : m_quick) {
+        const TransitionRecord *record = findTransition(quick.transition);
+        if (!record)
+            continue;
+        const bool timed = record->kind != TransitionKind::Cut && record->kind != TransitionKind::Stinger;
+        QString label = quick.black ? tr("Fade to black") : record->name;
+        if (timed)
+            label = tr("%1 (%2 ms)").arg(label).arg(quick.ms);
+        list.append(QVariantMap{{QStringLiteral("id"), quick.id},
+                                {QStringLiteral("transition"), quick.transition},
+                                {QStringLiteral("ms"), quick.ms},
+                                {QStringLiteral("black"), quick.black},
+                                {QStringLiteral("label"), label}});
+    }
+    return list;
+}
+
+void EngineController::addQuickTransition(int transition, int ms)
+{
+    if (!findTransition(transition))
+        return;
+    m_quick.push_back({m_nextQuickId++, transition, std::clamp(ms, 0, 10000), false});
+    emit transitionsChanged();
+    m_saveTimer.start();
+}
+
+void EngineController::removeQuickTransition(int id)
+{
+    std::erase_if(m_quick, [id](const QuickTransition &q) { return q.id == id; });
+    for (const QString &hotkey : m_hotkeys.keys())
+        if (hotkey == QStringLiteral("quick.%1").arg(id))
+            m_hotkeys.remove(hotkey);
+    emit collectionHotkeysChanged();
+    emit transitionsChanged();
+    m_saveTimer.start();
+}
+
+void EngineController::quickTransition(int id)
+{
+    for (const QuickTransition &quick : m_quick) {
+        if (quick.id != id)
+            continue;
+        if (quick.black)
+            fadeToBlack(quick.ms);
+        else
+            transitionWith(quick.transition, quick.ms);
+        return;
+    }
+}
+
+void EngineController::fadeToBlack(int ms)
+{
+    Engine *host = engine();
+    const double now = host ? host->clock() : 0.0;
+    RenderState current;
+    current.blackFrom = m_blackFrom;
+    current.blackTo = m_blackTo;
+    current.blackStart = m_blackStart;
+    current.blackSeconds = m_blackSeconds;
+    m_black = !m_black;
+    m_blackFrom = current.black(now);
+    m_blackTo = m_black ? 1.0f : 0.0f;
+    m_blackStart = now;
+    m_blackSeconds = std::clamp(ms < 0 ? m_transitionMs : ms, 0, 10000) / 1000.0;
+    logEvent(m_black ? QStringLiteral("fade to black\ton") : QStringLiteral("fade to black\toff"));
+    emit transitionChanged();
+    commit(false);
+}
+
+/* ---- a scene's override ---- */
+
+QVariantMap EngineController::sceneTransition(int index) const
+{
+    if (index < 0 || index >= int(m_scenes.size()))
+        return {};
+    const auto found = m_sceneTransitions.find(m_scenes[std::size_t(index)].id);
+    return {{QStringLiteral("transition"), found == m_sceneTransitions.end() ? 0 : found->first},
+            {QStringLiteral("ms"), found == m_sceneTransitions.end() ? m_transitionMs : found->second}};
+}
+
+void EngineController::setSceneTransition(int index, int transition, int ms)
+{
+    if (index < 0 || index >= int(m_scenes.size()))
+        return;
+    const SceneId id = m_scenes[std::size_t(index)].id;
+    if (!findTransition(transition))
+        m_sceneTransitions.remove(id);
+    else
+        m_sceneTransitions.insert(id, {transition, std::clamp(ms, 0, 10000)});
+    emit transitionsChanged();
+    m_saveTimer.start();
+}
+
+/* ---- running one ---- */
+
+/* What a transition to `scene` runs: the forced one, else the scene's
+ * override, else the one in use. False: it is a cut. */
+bool EngineController::buildTransition(SceneId scene, int forced, int forcedMs, ActiveTransition &out,
+                                       int &ms) const
+{
+    int id = forced ? forced : m_currentTransition;
+    ms = forcedMs >= 0 ? forcedMs : m_transitionMs;
+    if (!forced) {
+        if (const auto found = m_sceneTransitions.find(scene); found != m_sceneTransitions.end()) {
+            id = found->first;
+            ms = found->second;
+        }
+    }
+    const TransitionRecord *record = findTransition(id);
+    if (!record || record->kind == TransitionKind::Cut)
+        return false;
+    const QVariantMap &s = record->settings;
+    out = ActiveTransition{};
+    out.kind = record->kind;
+    out.direction = direction_of(s);
+    out.swipeIn = s.value(QStringLiteral("swipeIn")).toBool();
+    out.color = std::uint32_t(QColor(text_of(s, "color", "#000000")).rgb() & 0xffffff);
+    out.colorPoint = float(std::clamp(number_of(s, "colorPoint", 50) / 100.0, 0.0, 1.0));
+    const QString pattern = text_of(s, "pattern", "left_to_right");
+    for (int i = 0; i < int(std::size(kWipePatterns)); ++i)
+        if (pattern == QLatin1String(kWipePatterns[i]))
+            out.pattern = i;
+    out.softness = float(std::clamp(number_of(s, "softness", 3) / 100.0, 0.0, 1.0));
+    out.invert = s.value(QStringLiteral("invert")).toBool();
+    if (record->kind != TransitionKind::Stinger)
+        return ms > 0;
+
+    /* The video says how long it is. */
+    const auto media = engine() && record->media
+                           ? std::dynamic_pointer_cast<MediaSource>(engine()->source(record->media))
+                           : nullptr;
+    const MediaSource::State state = media ? media->state() : MediaSource::State{};
+    if (state.duration <= 0.0 || !state.hasVideo) {
+        const_cast<EngineController *>(this)->setError(
+            tr("%1: its video is not ready, so this was a cut.").arg(record->name));
+        return false;
+    }
+    const double point = number_of(s, "point", 500);
+    const double seconds = text_of(s, "pointType", "ms") == QLatin1String("frame")
+                               ? point / (state.fps > 0.0 ? state.fps : double(m_canvas.fps))
+                               : point / 1000.0;
+    ms = int(std::lround(state.duration * 1000.0));
+    out.media = record->media;
+    out.point = float(std::clamp(seconds / state.duration, 0.0, 1.0));
+    out.audioCrossfade = text_of(s, "audioFade", "fade_out_in") == QLatin1String("crossfade");
+    return ms > 0;
+}
+
+void EngineController::transitionTo(SceneId scene, bool animate, int forced, int forcedMs, bool manual)
+{
+    /* A stinger cut off by another starts its video again. */
+    const SourceId playing = m_transitionActive ? m_transition.media : 0;
+    finishTransition(false);
+    if (scene == m_program)
+        return;
+    const SceneId from = m_program;
+    ActiveTransition next;
+    int ms = 0;
+    const bool runs = animate && engine() && buildTransition(scene, forced, forcedMs, next, ms) &&
+                      !(manual && next.kind == TransitionKind::Stinger);
+    m_program = scene;
+    if (const Scene *to = findScene(scene))
+        logEvent(QStringLiteral("scene\t%1\t%2")
+                     .arg(QString::fromStdString(to->name),
+                          QString::fromLatin1(transition_kind_id(runs ? next.kind : TransitionKind::Cut))));
+    if (runs) {
+        /* A title that is cued when it arrives, and is still on air from
+         * earlier, plays out under the transition. */
+        const std::set<SourceId> before = sceneSources(from);
+        for (const SourceId id : sceneSources(scene)) {
+            const SourceRecord *record = findSource(id);
+            if (before.count(id) || !record || record->kind != SourceKind::Title)
+                continue;
+            const auto cued = record->settings.find("cueOnActive");
+            if (cued == record->settings.end() || cued->second != "1")
+                continue;
+            const auto title = std::dynamic_pointer_cast<TitleSource>(engine()->source(id));
+            if (title && title->cueStatus().active)
+                title->uncue();
+        }
+        m_transition = next;
+        m_transition.from = from;
+        m_transition.startSeconds = engine()->clock();
+        m_transition.durationSeconds = ms / 1000.0;
+        m_transition.manual = manual ? 0.0 : -1.0;
+        m_transitionActive = true;
+        if (!manual)
+            m_transitionTimer.start(ms + 50);
+        if (playing && playing == next.media)
+            if (const auto media = std::dynamic_pointer_cast<MediaSource>(engine()->source(playing)))
+                media->restart();
+        emit transitionChanged();
+    }
+    /* After the transition is set up: the keys fade in over it. */
+    applyGroupScenes(from, scene);
+}
+
+void EngineController::transitionWith(int transition, int ms)
+{
+    if (!m_studioMode || m_transitionActive ||
+        deferForUncue(m_preview, [this, transition, ms] { transitionWith(transition, ms); }))
+        return;
+    const SceneId old = m_program;
+    transitionTo(m_preview, true, transition, ms);
+    if (!m_transitionActive) { /* a cut */
+        if (m_swapScenes && old != m_preview) {
+            m_preview = old;
+            m_selectedLayer = -1;
+            emit selectionChanged();
+        }
+    } else if (m_swapScenes) {
+        m_previewAfter = old;
+    }
+    commit();
+}
+
+/* ---- T-bar ---- */
+
+double EngineController::tbar() const
+{
+    return m_transitionActive && m_transition.manual >= 0.0 ? m_transition.manual : 0.0;
+}
+
+void EngineController::setTbar(double value)
+{
+    value = std::clamp(value, 0.0, 1.0);
+    if (!m_studioMode)
+        return;
+    if (!m_transitionActive) {
+        if (value <= 0.0 || deferForUncue(m_preview, [] {}))
+            return;
+        const SceneId old = m_program;
+        transitionTo(m_preview, true, 0, -1, true);
+        if (!m_transitionActive)
+            return; /* a cut or a stinger: the bar does not drive them */
+        if (m_swapScenes)
+            m_previewAfter = old;
+        m_transition.manual = value;
+        commit();
+        return;
+    }
+    if (m_transition.manual < 0.0)
+        return;
+    m_transition.manual = value;
+    pushState();
+    emit transitionChanged();
+}
+
+void EngineController::releaseTbar()
+{
+    if (!m_transitionActive || m_transition.manual < 0.0)
+        return;
+    if (m_transition.manual >= 0.98) {
+        finishTransition();
+        commit();
+    } else if (m_transition.manual <= 0.02) {
+        /* Back where it was. */
+        const SceneId to = m_program;
+        m_program = m_transition.from;
+        m_transitionActive = false;
+        m_previewAfter = 0;
+        applyGroupScenes(to, m_program);
+        emit transitionChanged();
+        commit();
+    }
+}
+
+/* ---- saved with the collection ---- */
+
+void EngineController::saveTransitions(QJsonObject &root) const
+{
+    QJsonArray list;
+    for (const TransitionRecord &record : m_transitions)
+        list.append(QJsonObject{{QStringLiteral("id"), record.id},
+                                {QStringLiteral("kind"), QString::fromLatin1(transition_kind_id(record.kind))},
+                                {QStringLiteral("name"), record.name},
+                                {QStringLiteral("settings"), QJsonObject::fromVariantMap(record.settings)}});
+    QJsonArray quick;
+    for (const QuickTransition &q : m_quick)
+        quick.append(QJsonObject{{QStringLiteral("id"), q.id},
+                                 {QStringLiteral("transition"), q.transition},
+                                 {QStringLiteral("ms"), q.ms},
+                                 {QStringLiteral("black"), q.black}});
+    QJsonObject scenes;
+    for (auto it = m_sceneTransitions.begin(); it != m_sceneTransitions.end(); ++it)
+        scenes.insert(QString::number(it.key()),
+                      QJsonObject{{QStringLiteral("transition"), it->first}, {QStringLiteral("ms"), it->second}});
+    root.insert(QStringLiteral("transitions"), list);
+    root.insert(QStringLiteral("transition"), m_currentTransition);
+    root.insert(QStringLiteral("quickTransitions"), quick);
+    root.insert(QStringLiteral("sceneTransitions"), scenes);
+}
+
+/* After the sources, so that the stingers' videos take none of their ids. */
+void EngineController::loadTransitions(const QJsonObject &root)
+{
+    resetTransitions();
+    for (const QJsonValue &value : root.value(QStringLiteral("transitions")).toArray()) {
+        const QJsonObject object = value.toObject();
+        TransitionRecord record;
+        record.id = object.value(QStringLiteral("id")).toInt();
+        if (record.id <= kFade || findTransition(record.id) ||
+            !transition_kind_from_id(object.value(QStringLiteral("kind")).toString().toStdString(), record.kind))
+            continue;
+        record.name = object.value(QStringLiteral("name")).toString();
+        record.settings = object.value(QStringLiteral("settings")).toObject().toVariantMap();
+        m_nextTransitionId = std::max(m_nextTransitionId, record.id + 1);
+        m_transitions.push_back(record);
+    }
+    if (root.contains(QStringLiteral("transitions"))) {
+        m_currentTransition = root.value(QStringLiteral("transition")).toInt(kFade);
+    } else if (TransitionKind old; transition_kind_from_id(
+                   root.value(QStringLiteral("transitionKind")).toString().toStdString(), old) &&
+               old != TransitionKind::Cut && old != TransitionKind::Fade) {
+        /* A collection from before the list: what it used becomes one of it. */
+        m_currentTransition = m_nextTransitionId++;
+        m_transitions.push_back({m_currentTransition, old, transitionKindLabel(old), {}});
+    }
+    if (!findTransition(m_currentTransition))
+        m_currentTransition = kFade;
+    if (root.contains(QStringLiteral("quickTransitions"))) {
+        m_quick.clear();
+        for (const QJsonValue &value : root.value(QStringLiteral("quickTransitions")).toArray()) {
+            const QJsonObject object = value.toObject();
+            const QuickTransition q{object.value(QStringLiteral("id")).toInt(),
+                                    object.value(QStringLiteral("transition")).toInt(),
+                                    object.value(QStringLiteral("ms")).toInt(300),
+                                    object.value(QStringLiteral("black")).toBool()};
+            if (q.id <= 0 || !findTransition(q.transition))
+                continue;
+            m_nextQuickId = std::max(m_nextQuickId, q.id + 1);
+            m_quick.push_back(q);
+        }
+    }
+    const QJsonObject scenes = root.value(QStringLiteral("sceneTransitions")).toObject();
+    for (auto it = scenes.begin(); it != scenes.end(); ++it) {
+        const SceneId scene = it.key().toULongLong();
+        const QJsonObject object = it.value().toObject();
+        const int transition = object.value(QStringLiteral("transition")).toInt();
+        if (findScene(scene) && findTransition(transition))
+            m_sceneTransitions.insert(scene, {transition, object.value(QStringLiteral("ms")).toInt(300)});
+    }
+    for (TransitionRecord &record : m_transitions)
+        openStinger(record);
+    emit transitionsChanged();
+}
+
+std::vector<SourceId> EngineController::stingerSources() const
+{
+    std::vector<SourceId> list;
+    for (const TransitionRecord &record : m_transitions)
+        if (record.media)
+            list.push_back(record.media);
+    return list;
+}
+
+/* For the mixer: heard while its transition runs, not listed there. */
+void EngineController::addStingerAudio(std::vector<AudioSourceInfo> &list) const
+{
+    for (const TransitionRecord &record : m_transitions) {
+        const std::shared_ptr<Source> source =
+            record.media && engine() ? engine()->source(record.media) : nullptr;
+        if (!source || !source->audio())
+            continue;
+        AudioSourceInfo info;
+        info.id = record.media;
+        info.name = tr("Stinger: %1").arg(record.name);
+        info.kind = QString::fromLatin1(source_kind_id(SourceKind::Media));
+        info.icon = QStringLiteral("transition");
+        info.input = source->audio();
+        info.presence = source->presence();
+        info.volumeDb = std::clamp(number_of(record.settings, "volumeDb", 0), -96.0, 26.0);
+        info.monitor = text_of(record.settings, "monitor", "off");
+        list.push_back(std::move(info));
+    }
+}

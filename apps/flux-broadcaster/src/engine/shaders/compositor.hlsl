@@ -339,27 +339,91 @@ float4 ps_copy(VSOut i) : SV_Target
     return float4(tex0.Sample(linearClamp, i.local).rgb, 1.0);
 }
 
-// Transition: from tex0 to tex1 by params.z, in the shape params.w: 0 mix,
-// 1 through black, 2 wipe from the left (a soft edge), 3 slide to the left.
+// Transition: from tex0 to tex1 by params.z, in the kind params.w
+// (TransitionKind): 1 mix, 2 through the colour params.x (0xRRGGBB, all of it
+// at params.y), 3 swipe, 4 slide, 5 a luma wipe. color.x: the direction (0
+// left, 1 right, 2 up, 3 down) or the wipe's pattern; color.y: its softness;
+// color.z: swipe in / invert; color.w: the picture's aspect ratio.
+
+// The wipe's patterns: when (0..1) the new scene reaches a point.
+float wipe_luma(float2 uv, int pattern, float aspect)
+{
+    float2 d = uv - 0.5;
+    float at = uv.x;
+    [branch] switch (pattern) {
+    case 1: at = 1.0 - uv.x; break;
+    case 2: at = uv.y; break;
+    case 3: at = 1.0 - uv.y; break;
+    case 4: at = (uv.x + uv.y) * 0.5; break;
+    case 5: at = length(d * float2(aspect, 1.0)) / length(float2(aspect, 1.0) * 0.5); break;
+    case 6: at = max(abs(d.x), abs(d.y)) * 2.0; break;
+    case 7: at = frac(atan2(d.x, -d.y) / 6.28318531 + 1.0); break;
+    case 8: at = abs(d.x) * 2.0; break;
+    case 9: at = frac(uv.y * 10.0); break;
+    case 10: {
+        float across = round(8.0 * aspect);
+        float2 cell = floor(uv * float2(across, 8.0));
+        at = frac((cell.x + cell.y) * 0.5) + frac(uv.x * across) * 0.5;
+        break;
+    }
+    case 11: {
+        float2 cell = floor(uv * float2(180.0 * aspect, 180.0));
+        at = frac(sin(dot(cell, float2(12.9898, 78.233))) * 43758.5453);
+        break;
+    }
+    default: break;
+    }
+    return at;
+}
+
+float3 wipe_sample(Texture2D tex, float2 uv)
+{
+    return tex.SampleLevel(linearClamp, uv, 0).rgb;
+}
+
 float4 ps_crossfade(VSOut i) : SV_Target
 {
     float2 uv = i.local;
-    float mix = params.z;
-    if (params.w > 2.5) {
-        float x = uv.x + mix;
-        float3 moved = x < 1.0 ? tex0.SampleLevel(linearClamp, float2(x, uv.y), 0).rgb
-                               : tex1.SampleLevel(linearClamp, float2(x - 1.0, uv.y), 0).rgb;
-        return float4(moved, 1.0);
+    float amount = params.z;
+    int kind = int(params.w + 0.5);
+    int direction = int(color.x + 0.5);
+    float2 step = direction == 0 ? float2(1, 0) : direction == 1 ? float2(-1, 0)
+                : direction == 2 ? float2(0, 1) : float2(0, -1);
+    if (kind == 3) {
+        if (color.z > 0.5) {
+            // The new scene comes over the old one, which stays where it is.
+            float2 p = uv - step * (1.0 - amount);
+            bool inside = all(p >= 0.0) && all(p <= 1.0);
+            return float4(inside ? wipe_sample(tex1, p) : wipe_sample(tex0, uv), 1.0);
+        }
+        // The old scene leaves, uncovering the new one.
+        float2 p = uv + step * amount;
+        bool inside = all(p >= 0.0) && all(p <= 1.0);
+        return float4(inside ? wipe_sample(tex0, p) : wipe_sample(tex1, uv), 1.0);
     }
-    float3 a = tex0.Sample(linearClamp, uv).rgb;
-    float3 b = tex1.Sample(linearClamp, uv).rgb;
-    if (params.w > 1.5) {
-        const float soft = 0.02;
-        mix = saturate((mix * (1.0 + soft) - uv.x) / soft);
-    } else if (params.w > 0.5) {
-        return float4(mix < 0.5 ? a * (1.0 - 2.0 * mix) : b * (2.0 * mix - 1.0), 1.0);
+    if (kind == 4) {
+        float2 p = uv + step * amount;
+        bool old = all(p >= 0.0) && all(p <= 1.0);
+        return float4(old ? wipe_sample(tex0, p) : wipe_sample(tex1, p - step), 1.0);
     }
-    return float4(lerp(a, b, mix), 1.0);
+    float3 a = wipe_sample(tex0, uv);
+    float3 b = wipe_sample(tex1, uv);
+    if (kind == 2) {
+        uint packed = uint(params.x + 0.5);
+        float3 through = srgb_to_linear(float3((packed >> 16) & 255u, (packed >> 8) & 255u, packed & 255u) / 255.0);
+        float point_ = clamp(params.y, 0.01, 1.0);
+        if (amount < point_)
+            return float4(lerp(a, through, amount / point_), 1.0);
+        return float4(lerp(through, b, saturate((amount - point_) / max(1.0 - point_, 0.01))), 1.0);
+    }
+    if (kind == 5) {
+        float at = wipe_luma(uv, direction, color.w);
+        if (color.z > 0.5)
+            at = 1.0 - at;
+        float soft = max(color.y, 0.001);
+        amount = saturate((amount * (1.0 + soft) - at) / soft);
+    }
+    return float4(lerp(a, b, amount), 1.0);
 }
 
 // Monitors: the linear canvas as 8-bit sRGB for the interface (HDR above

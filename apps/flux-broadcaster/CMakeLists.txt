@@ -49,6 +49,8 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/compositor.cpp
     src/engine/compositor.h
     src/engine/scene.h
+    src/engine/projector-timers.h
+    src/engine/teleprompter.h
     src/engine/engine.cpp
     src/engine/engine.h
     src/engine/sources/source.h
@@ -264,6 +266,7 @@ set(FLUX_BROADCASTER_QML
     qml/NumberField.qml
     qml/AddSourcePopup.qml
     qml/AudioStrip.qml
+    qml/MonitorDevices.qml
     qml/FiltersView.qml
     qml/FilterList.qml
     qml/FilterParams.qml
@@ -274,15 +277,16 @@ set(FLUX_BROADCASTER_QML
     qml/FluxSlider.qml
     qml/OutputSettingsPopup.qml
     qml/GraphicsDock.qml
+    qml/KeyerDock.qml
     qml/CamerasMasksDock.qml
     qml/TitleOptions.qml
     qml/MaskPad.qml
     qml/CommandPalette.qml
     qml/DockManager.qml
     qml/DockArea.qml
-    qml/DockMenu.qml
     qml/LayoutMenu.qml
-    qml/HotkeysDialog.qml
+    qml/HotkeyActions.qml
+    qml/HotkeySettings.qml
     qml/TabGroup.qml
     qml/ScenesDock.qml
     qml/WorkspaceMenu.qml
@@ -312,13 +316,30 @@ set(FLUX_BROADCASTER_QML
     qml/PerformanceView.qml
     qml/ProjectorWindow.qml
     qml/ProjectorManager.qml
+    qml/Screens.qml
+    qml/ScreenSettings.qml
+    qml/TimersSettings.qml
+    qml/TimersOverlay.qml
+    qml/PrompterView.qml
+    qml/TeleprompterWindow.qml
+    qml/TeleprompterDock.qml
+    qml/TeleprompterSettings.qml
+    qml/SourcesDock.qml
+    qml/PreviewEditor.qml
+    qml/StudioControls.qml
+    qml/TransitionsDock.qml
+    qml/TransitionSettingsWindow.qml
+    qml/FluxMenu.qml
+    qml/FluxMenuItem.qml
+    qml/FluxMenuSeparator.qml
+    qml/FluxDialog.qml
 )
 # The QML lives in qml/ but belongs to the module's root directory.
 foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)
     get_filename_component(qml_name "${qml_file}" NAME)
     set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_name}")
 endforeach()
-set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/Screens.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 file(GLOB FLUX_BROADCASTER_ICONS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
      CONFIGURE_DEPENDS resources/icons/*.svg)
@@ -335,14 +356,27 @@ qt_add_qml_module(flux-broadcaster
         src/ui/output-controller.cpp
         src/ui/output-controller.h
         src/ui/engine-controller.cpp
+        src/ui/engine-controller-keys.cpp
+        src/ui/engine-controller-sources.cpp
+        src/ui/engine-controller-transitions.cpp
         src/ui/engine-controller-titles.cpp
         src/ui/engine-controller.h
+        src/ui/hotkeys.cpp
+        src/ui/hotkeys.h
         src/ui/layout-store.cpp
         src/ui/layout-store.h
         src/ui/app-settings.cpp
         src/ui/app-settings.h
         src/ui/workspace.cpp
         src/ui/workspace.h
+        src/ui/title-store.cpp
+        src/ui/title-store.h
+        src/ui/projector-timers-controller.cpp
+        src/ui/projector-timers-controller.h
+        src/ui/teleprompter-controller.cpp
+        src/ui/teleprompter-controller.h
+        src/remote/teleprompter-remote.cpp
+        src/remote/teleprompter-remote.h
         src/ui/video-monitor-item.cpp
         src/ui/video-monitor-item.h
         src/ui/source-preview-item.cpp
@@ -358,7 +392,7 @@ qt_add_resources(flux-broadcaster "flux_broadcaster_icons"
     BASE resources/icons
     FILES ${FLUX_BROADCASTER_ICONS})
 # The app icon (window, taskbar, header): the Flux Suite icon in the
-# Broadcaster's orange, from apps/flux-suite-installer/tools/generate_brand_icons.py.
+# Broadcaster's blue, from apps/flux-suite-installer/tools/generate_brand_icons.py.
 qt_add_resources(flux-broadcaster "flux_broadcaster_app_icon"
     PREFIX "/"
     BASE resources

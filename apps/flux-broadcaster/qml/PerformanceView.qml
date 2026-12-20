@@ -6,8 +6,6 @@ import Flux.Broadcaster
 /* The Performance dock: graphs, the disk, and the running encodes. */
 Flickable {
     id: root
-    property real interfaceGpuMs: 0
-    property bool sharedDevice: true
     readonly property var v: PerformanceMonitor.values
     readonly property var h: PerformanceMonitor.history
 
@@ -44,22 +42,6 @@ Flickable {
         y: 8
         width: root.width - 20
         spacing: 6
-
-        Text {
-            Layout.fillWidth: true
-            text: GpuStatus.adapterName
-            color: Theme.bright
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontSize
-            font.weight: Font.DemiBold
-            elide: Text.ElideRight
-            HoverHandler { id: adapterHover }
-            ToolTip.visible: adapterHover.hovered
-            ToolTip.text: GpuStatus.capabilities.join(" · ") + "\n"
-                          + qsTr("Interface GPU / frame: %1 ms").arg(root.number(root.interfaceGpuMs, 2)) + "\n"
-                          + qsTr("Shared D3D12 device: %1").arg(root.sharedDevice ? qsTr("Yes") : qsTr("No")) + "\n"
-                          + qsTr("Render passes: %1 / %2").arg(EngineController.stats.executedPasses || 0).arg(EngineController.stats.passes || 0)
-        }
 
         GridLayout {
             Layout.fillWidth: true
@@ -147,10 +129,11 @@ Flickable {
             model: OutputController.encodes
             delegate: Line {
                 required property var modelData
+                readonly property int skipped: (root.v.encodeSkipped || {})[modelData.letter] || 0
                 label: qsTr("Encode %1").arg(modelData.letter) + " · " + modelData.feedLabel
                 value: root.number(modelData.encodeMs, 2) + " ms"
-                       + (modelData.skipped > 0 ? " · " + qsTr("%1 skipped").arg(modelData.skipped) : "")
-                warning: modelData.skipped > 0
+                       + (skipped > 0 ? " · " + qsTr("%1 skipped").arg(skipped) : "")
+                warning: skipped > 0
                 tip: modelData.label + "\n" + modelData.feedLabel + "\n" + modelData.outputs
             }
         }

@@ -13,6 +13,8 @@
  *   projectorBorderless, projectorRestore
  *                   the projectors (ProjectorManager.qml); projectorsOpen is
  *                   what was open, for projectorRestore
+ *   projectorScreens  what each display shows by itself (Screens.qml)
+ *   timers...       the timers on projectors (ProjectorTimers)
  *   colorRecent     the colour selector's recent colours ("#RRGGBB[AA]")
  *   colorPickerMode the colour picker's numbers: 0 RGB, 1 HSB
  *   remoteEnabled, remotePort, remoteAuth, remotePassword

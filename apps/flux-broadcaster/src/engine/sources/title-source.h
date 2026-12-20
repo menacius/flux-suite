@@ -67,7 +67,7 @@ private:
     bool m_attached = false;
     bool m_attaching = false;
     double m_retryAt = 0;
-    std::string m_status = "Starting Flux Motion";
+    std::string m_status = "Starting Graphics";
     MotionCueStatus m_cue;
     /* Cue timing: when the last command was sent, and the serial of the
      * first frame showing its result (0 until the server reports it). */

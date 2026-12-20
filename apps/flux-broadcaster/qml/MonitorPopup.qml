@@ -3,19 +3,16 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Flux.Broadcaster
 
-/* Audio monitoring, from the mixer's headphones button: the playback device
+/* Audio monitoring, from the mixer's headphones button: the playback devices
  * monitored channels play on, and each channel's mode, as OBS's advanced
  * audio properties have it: off, monitor only (not in the outputs), or
  * monitor and output; and the master and preview mixes. All part of the
  * profile. */
 Popup {
     id: popup
-    width: 360
+    width: 400
     padding: 6
-    background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
-
-    property var devices: []
-    onAboutToShow: devices = OutputController.audioDevices("desktop")
+    background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
 
     readonly property var modes: [
         { id: "off", label: qsTr("Off") },
@@ -36,18 +33,10 @@ Popup {
 
     contentItem: Column {
         spacing: 0
-        Heading { text: qsTr("Monitoring device") }
-        Repeater {
-            model: popup.devices
-            delegate: SelectableRow {
-                required property var modelData
-                width: popup.width - 12
-                height: 30
-                iconName: modelData.id === OutputController.monitorDevice ? "check" : "headphones"
-                label: modelData.name
-                selected: modelData.id === OutputController.monitorDevice
-                onClicked: OutputController.setMonitorDevice(modelData.id)
-            }
+        Heading { text: qsTr("Monitoring devices") }
+        MonitorDevices {
+            x: 8
+            width: popup.width - 28
         }
         Text {
             width: popup.width - 12
@@ -56,8 +45,8 @@ Popup {
             bottomPadding: 4
             text: OutputController.monitorStatus === "" ? qsTr("Nothing is monitored.")
                                                         : OutputController.monitorStatus
-            color: OutputController.monitorStatus === "" || OutputController.monitorStatus === "Monitoring"
-                   ? Theme.muted : Theme.warning
+            color: OutputController.monitorOk ? Theme.muted : Theme.warning
+            wrapMode: Text.WordWrap
             font.family: Theme.fontFamily
             font.pixelSize: Theme.smallFontSize
         }

@@ -112,6 +112,12 @@ public:
      * Flux Suite install. Empty when not found. */
     static std::wstring rendererPath();
 
+    /* The Flux Motion project scope whose titles the server serves (the scene
+     * collection's); before the server starts. */
+    void setScope(const std::wstring &scope);
+    /* Stops the server for good: this link serves an earlier scope. */
+    void retire();
+
     /* Counts the editor's saves of the title store the server saw: when it
      * changes, list the titles again. */
     std::uint64_t storeChanges() const { return m_storeChanges.load(); }
@@ -153,6 +159,8 @@ private:
     std::map<std::string, Feed> m_feeds;
     std::map<std::string, Listener> m_listeners;
     int m_protocol = 0;
+    std::wstring m_scope; /* with m_mutex held */
+    bool m_retired = false;
     std::uint64_t m_nextRequest = 1;
     std::map<std::uint64_t, Done> m_requests;
 };

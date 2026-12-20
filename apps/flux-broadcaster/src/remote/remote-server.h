@@ -138,7 +138,6 @@ private:
     QString m_error;
     int m_listeningPort = 0;
     /* TriggerStudioModeTransition cuts, whatever the interface's transition. */
-    bool m_cutTransition = false;
     Snapshot m_last;
     bool m_haveLast = false;
     QTimer m_diffTimer;

@@ -341,6 +341,22 @@ std::string Engine::sourceStatus(SourceId id) const
     return found == m_sources.end() ? std::string("Missing") : found->second->status();
 }
 
+void Engine::setTitleScope(const std::string &scope)
+{
+    std::shared_ptr<MotionLink> old;
+    {
+        std::lock_guard lock(m_motionMutex);
+        const std::wstring wide(winrt::to_hstring(scope));
+        if (wide == m_titleScope)
+            return;
+        m_titleScope = wide;
+        old = std::move(m_motion);
+    }
+    /* The server saves its store as it quits. */
+    if (old)
+        old->retire();
+}
+
 std::shared_ptr<MotionLink> Engine::motion()
 {
     std::lock_guard lock(m_motionMutex);
@@ -352,6 +368,7 @@ std::shared_ptr<MotionLink> Engine::motion()
                 fps = m_state->canvas.fps;
         }
         m_motion = std::make_shared<MotionLink>(m_context->adapterLuid(), fps);
+        m_motion->setScope(m_titleScope);
         m_motion->setGrid(tickGrid());
     }
     return m_motion;
@@ -368,7 +385,7 @@ void Engine::updateOnAir(const RenderState &state, double time)
         std::set<SourceId> sources;
         const auto add = [&](const std::vector<Layer> &layers) {
             for (const Layer &layer : layers)
-                if (layer.visible)
+                if (layer.drawn(time))
                     sources.insert(layer.source);
         };
         if (const Scene *scene = state.find(id)) {
@@ -380,7 +397,7 @@ void Engine::updateOnAir(const RenderState &state, double time)
     };
     const double progress = state.transitionProgress(time);
     const bool moving = progress < 1.0;
-    const TransitionLevels levels = transition_levels(state.transition.kind, progress);
+    const TransitionLevels levels = transition_levels(state.transition, progress);
     std::set<SourceId> program = shown(state.program);
     const std::set<SourceId> leaving = moving ? shown(state.transition.from) : std::set<SourceId>{};
     const bool swaps = state.transitionActive && state.previewAfter && state.previewAfter != state.preview;
@@ -412,6 +429,18 @@ void Engine::updateOnAir(const RenderState &state, double time)
         feeds = m_feedUsers;
     }
 
+    /* What the downstream keyer holds is on the program too, as loud as it
+     * shows. */
+    std::map<SourceId, float> keyed;
+    for (const DownstreamKey &key : state.keys) {
+        const float shows = key.level(time);
+        if (shows <= 0.0f && key.to <= 0.0f)
+            continue;
+        const std::set<SourceId> in = key.scene ? shown(key.scene) : std::set<SourceId>{key.source};
+        for (const SourceId id : in)
+            keyed[id] = std::max(keyed[id], shows);
+    }
+
     std::lock_guard lock(m_sourceMutex);
     for (const auto &[scene, users] : feeds) {
         bool onProgram = false, onPreview = false;
@@ -422,7 +451,7 @@ void Engine::updateOnAir(const RenderState &state, double time)
             if (!title)
                 continue;
             const MotionCueStatus cue = title->cueStatus();
-            onProgram = onProgram || (program.count(user) && (cue.active || cue.pending));
+            onProgram = onProgram || ((program.count(user) || keyed.count(user)) && (cue.active || cue.pending));
             onPreview = onPreview || preview.count(user);
         }
         std::set<SourceId> inScene = shown(scene);
@@ -436,10 +465,24 @@ void Engine::updateOnAir(const RenderState &state, double time)
         if (!source)
             continue;
         const bool in = program.count(id) > 0, out = leaving.count(id) > 0;
-        source->presence()->program.set(time, moving ? level(out, in) : in ? 1.0f : 0.0f);
+        const auto key = keyed.find(id);
+        const bool held = key != keyed.end();
+        /* A stinger's video plays while its transition runs; it is kept open
+         * the rest of the time. */
+        if (std::find(state.stingers.begin(), state.stingers.end(), id) != state.stingers.end()) {
+            const bool plays = moving && state.transition.media == id;
+            source->presence()->program.set(time, plays ? 1.0f - state.black(time) : 0.0f);
+            source->presence()->preview.set(time, 0.0f);
+            source->setOnAir(plays ? OnAir::On : OnAir::Off, time);
+            source->setInUse(true);
+            continue;
+        }
+        source->presence()->program.set(time, std::max(moving ? level(out, in) : in ? 1.0f : 0.0f,
+                                                       held ? key->second : 0.0f) * (1.0f - state.black(time)));
         source->presence()->preview.set(time, level(preview.count(id) > 0, previewNext.count(id) > 0));
-        source->setOnAir(in && (!moving || out) ? OnAir::On : in ? OnAir::Entering : out ? OnAir::On : OnAir::Off, time);
-        source->setInUse(in || out || preview.count(id) > 0 || previewNext.count(id) > 0 || projected.count(id) > 0);
+        source->setOnAir(held || (in && (!moving || out)) ? OnAir::On
+                         : in ? OnAir::Entering : out ? OnAir::On : OnAir::Off, time);
+        source->setInUse(held || in || out || preview.count(id) > 0 || previewNext.count(id) > 0 || projected.count(id) > 0);
     }
 }
 
@@ -780,6 +823,13 @@ void Engine::addSceneFeedPasses(RenderGraph &graph, SourceFrameContext &frame, c
             if (texture)
                 m_retiredOutputs.emplace_back(std::move(texture), retireAt);
     };
+    /* Another title server (another scene collection): it has none of them. */
+    if (m_feedLink.lock() != link) {
+        for (auto &[scene, ring] : m_feedRings)
+            retire(ring);
+        m_feedRings.clear();
+        m_feedLink = link;
+    }
     for (auto it = m_feedRings.begin(); it != m_feedRings.end();) {
         if (std::find(wanted.begin(), wanted.end(), it->first) != wanted.end()) {
             ++it;
@@ -1225,14 +1275,16 @@ void Engine::renderFrame(const RenderState &state, double time)
         auto found = feeds.find(key);
         if (found == feeds.end()) {
             RGHandle handle;
-            if (key.sdr && key.feed.kind == media::VideoFeed::Kind::Canvas && CanvasId(key.feed.id) == view &&
+            /* The program monitor's frame carries the keys: not for a clean feed. */
+            if (key.sdr && !key.feed.clean && key.feed.kind == media::VideoFeed::Kind::Canvas &&
+                CanvasId(key.feed.id) == view &&
                 key.width == m_ringWidth && key.height == m_ringHeight) {
                 handle = targets.program;
             } else {
                 handle = graph.createTexture({key.width, key.height, kCanvasFormat}, "Feed");
                 if (key.feed.kind == media::VideoFeed::Kind::Canvas)
                     m_compositor.buildCanvas(frame, state, CanvasId(key.feed.id), {handle, {}}, key.width,
-                                             key.height, lookup, key.sdr);
+                                             key.height, lookup, key.sdr, !key.feed.clean);
                 else
                     m_compositor.buildSource(frame, SourceId(key.feed.id), handle, key.width, key.height, lookup,
                                              key.sdr);

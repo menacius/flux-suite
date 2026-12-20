@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQml.Models
 
 /* One mixer channel, the sound of a source: stereo peak meter, fader in dB,
  * mute, monitoring, its settings, name. A source only in the preview scene
@@ -27,6 +28,10 @@ Item {
     /* Audio monitoring: off, only (monitor only), both (monitor and output). */
     property string monitor: "off"
     property bool monitorFeedback: false
+    /* The monitoring devices [{id, name}] and the ids this one plays on. */
+    property var monitors: []
+    property var monitorOn: []
+    signal monitorDeviceToggled(string monitor, bool on)
     /* Both sides the same; and -100 (left) to 100 (right). */
     property bool mono: false
     /* The sound itself has one channel; either way the meter has one bar. */
@@ -308,17 +313,32 @@ Item {
         ToolTip.visible: containsMouse && (!strip.active || (strip.status !== "" && strip.status !== "Capturing" && strip.status !== "Test tone"))
         ToolTip.text: !strip.active ? qsTr("In the preview only: not in the outputs") + (strip.status !== "" ? "\n" + strip.status : "") : strip.status
     }
-    Menu {
+    FluxMenu {
         id: menu
-        MenuItem { text: qsTr("Audio settings and filters…"); onTriggered: strip.settingsRequested() }
-        MenuItem { text: qsTr("Mono"); checkable: true; checked: strip.mono; onTriggered: strip.monoClicked() }
-        MenuItem { text: qsTr("Pan to the centre"); enabled: strip.pan !== 0; onTriggered: strip.panMoved(0) }
-        MenuItem { visible: strip.global; height: visible ? implicitHeight : 0; text: qsTr("Remove %1").arg(strip.name); onTriggered: strip.removeRequested() }
+        FluxMenuItem { iconName: "settings"; text: qsTr("Audio settings and filters…"); onTriggered: strip.settingsRequested() }
+        FluxMenuItem { iconName: "audio-input"; text: qsTr("Mono"); checkable: true; checked: strip.mono; onTriggered: strip.monoClicked() }
+        FluxMenuItem { iconName: "center-h"; text: qsTr("Pan to the centre"); enabled: strip.pan !== 0; onTriggered: strip.panMoved(0) }
+        FluxMenuItem { visible: strip.global; height: visible ? implicitHeight : 0; iconName: "remove"; text: qsTr("Remove %1").arg(strip.name); onTriggered: strip.removeRequested() }
     }
-    Menu {
+    FluxMenu {
         id: monitorMenu
-        MenuItem { text: qsTr("Monitor off"); checkable: true; checked: strip.monitor === "off"; onTriggered: strip.monitorChosen("off") }
-        MenuItem { text: qsTr("Monitor only (mute output)"); checkable: true; checked: strip.monitor === "only"; onTriggered: strip.monitorChosen("only") }
-        MenuItem { text: qsTr("Monitor and output"); checkable: true; checked: strip.monitor === "both"; onTriggered: strip.monitorChosen("both") }
+        FluxMenuItem { iconName: "volume-muted"; text: qsTr("Monitor off"); checkable: true; checked: strip.monitor === "off"; onTriggered: strip.monitorChosen("off") }
+        FluxMenuItem { iconName: "headphones"; text: qsTr("Monitor only (mute output)"); checkable: true; checked: strip.monitor === "only"; onTriggered: strip.monitorChosen("only") }
+        FluxMenuItem { iconName: "volume"; text: qsTr("Monitor and output"); checkable: true; checked: strip.monitor === "both"; onTriggered: strip.monitorChosen("both") }
+        /* Which devices, when there are several. */
+        FluxMenuSeparator { visible: strip.monitors.length > 1; height: visible ? implicitHeight : 0 }
+        Instantiator {
+            model: strip.monitors.length > 1 ? strip.monitors : []
+            delegate: FluxMenuItem {
+                required property var modelData
+                iconName: "audio-desktop"; text: qsTr("On %1").arg(modelData.name)
+                checkable: true
+                checked: strip.monitorOn.indexOf(modelData.id) >= 0
+                enabled: strip.monitor !== "off"
+                onTriggered: strip.monitorDeviceToggled(modelData.id, checked)
+            }
+            onObjectAdded: (index, object) => monitorMenu.addItem(object)
+            onObjectRemoved: (index, object) => monitorMenu.removeItem(object)
+        }
     }
 }

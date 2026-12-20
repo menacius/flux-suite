@@ -169,7 +169,7 @@ void TitleSource::onFailed(const std::string &message)
     m_attached = false;
     m_attaching = false;
     m_cue = {};
-    m_status = message.empty() ? std::string("Flux Motion unavailable") : message;
+    m_status = message.empty() ? std::string("Graphics unavailable") : message;
     /* Try again in a while: the server may be restarting. */
     m_retryAt = media::now_seconds() + 5.0;
 }

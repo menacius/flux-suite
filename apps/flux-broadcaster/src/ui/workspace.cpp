@@ -2,6 +2,7 @@
 
 #include "engine-controller.h"
 #include "output-controller.h"
+#include "title-store.h"
 
 #include <QDir>
 #include <QFile>
@@ -249,6 +250,9 @@ void Workspace::duplicate(const QString &kind, const QString &name)
         emit error(tr("The copy could not be written."));
         return;
     }
+    /* A collection's copy has titles of its own. */
+    if (isCollection(kind))
+        titlestore::separate(pathFor(kind, name.trimmed()));
     apply(kind, name.trimmed());
 }
 
@@ -314,6 +318,8 @@ void Workspace::importFile(const QString &kind, const QUrl &file)
         emit error(tr("It could not be imported."));
         return;
     }
+    if (isCollection(kind))
+        titlestore::separate(pathFor(kind, name));
     emit changed();
 }
 

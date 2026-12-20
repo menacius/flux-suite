@@ -97,26 +97,29 @@ RemoteServer::Result fail_result(int code, const QString &comment)
     return r;
 }
 
-/* Cut, and the interface's transitions by their obs-websocket names. */
-struct Transition {
-    const char *name, *kind, *id;
-};
-constexpr Transition kTransitions[] = {{"Cut", "cut_transition", "cut"},
-                                       {"Fade", "fade_transition", "fade"},
-                                       {"Fade to Black", "fade_to_color_transition", "fade_black"},
-                                       {"Wipe", "wipe_transition", "wipe"},
-                                       {"Slide", "slide_transition", "slide"}};
+/* A transition's kind by its obs-websocket name. */
+QString obs_transition_kind(const QString &kind)
+{
+    if (kind == QLatin1String("fade_color"))
+        return QStringLiteral("fade_to_color_transition");
+    if (kind == QLatin1String("luma_wipe"))
+        return QStringLiteral("wipe_transition");
+    if (kind == QLatin1String("stinger"))
+        return QStringLiteral("obs_stinger_transition");
+    return kind + QStringLiteral("_transition");
+}
 
 } // namespace
 
 QString RemoteServer::currentTransition() const
 {
-    const EngineController *engine = EngineController::instance();
-    if (!m_cutTransition && engine)
-        for (const Transition &t : kTransitions)
-            if (engine->transitionKind() == QLatin1String(t.id))
-                return QLatin1String(t.name);
-    return QLatin1String(kTransitions[0].name);
+    if (const EngineController *engine = EngineController::instance())
+        for (const QVariant &entry : engine->transitions()) {
+            const QVariantMap transition = entry.toMap();
+            if (transition.value(QStringLiteral("id")).toInt() == engine->currentTransition())
+                return transition.value(QStringLiteral("name")).toString();
+        }
+    return {};
 }
 
 /* ---- lifetime and settings ---- */
@@ -157,7 +160,7 @@ void RemoteServer::start()
     if (EngineController *engine = EngineController::instance()) {
         for (auto signal : {&EngineController::scenesChanged, &EngineController::layersChanged,
                             &EngineController::selectionChanged, &EngineController::studioModeChanged,
-                            &EngineController::transitionChanged})
+                            &EngineController::transitionChanged, &EngineController::transitionsChanged})
             connect(engine, signal, this, &RemoteServer::scheduleDiff);
     }
     /* Plugins' VendorEvents, from any thread. */
@@ -632,6 +635,7 @@ QStringList RemoteServer::requestTypes() const
         QStringLiteral("GetSceneItemEnabled"), QStringLiteral("SetSceneItemEnabled"),
         QStringLiteral("GetSceneItemLocked"), QStringLiteral("SetSceneItemLocked"),
         QStringLiteral("GetSceneItemIndex"),
+        /* Filters */ QStringLiteral("GetSourceFilterList"), QStringLiteral("SetSourceFilterEnabled"),
         /* Outputs */ QStringLiteral("GetOutputList"), QStringLiteral("GetOutputStatus"),
         QStringLiteral("StartOutput"), QStringLiteral("StopOutput"), QStringLiteral("ToggleOutput"),
         /* Stream */ QStringLiteral("GetStreamStatus"), QStringLiteral("StartStream"), QStringLiteral("StopStream"),
@@ -1028,34 +1032,33 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
     }
 
     /* ---- Transitions ---- */
-    const auto current = [&]() -> const Transition & {
-        const QString name = currentTransition();
-        for (const Transition &t : kTransitions)
-            if (name == QLatin1String(t.name))
-                return t;
-        return kTransitions[0];
+    const auto describe = [](const QVariantMap &t) {
+        const QString name = t.value(QStringLiteral("name")).toString();
+        return QJsonObject{
+            {QStringLiteral("transitionName"), name},
+            {QStringLiteral("transitionUuid"), uuid_for(QStringLiteral("transition"), name)},
+            {QStringLiteral("transitionKind"), obs_transition_kind(t.value(QStringLiteral("kind")).toString())},
+            {QStringLiteral("transitionFixed"), t.value(QStringLiteral("fixed")).toBool()},
+            {QStringLiteral("transitionConfigurable"), !t.value(QStringLiteral("fixed")).toBool()}};
     };
-    const auto describe = [](const Transition &t) {
-        const QString name = QLatin1String(t.name);
-        const bool cut = t.id == QLatin1String("cut");
-        return QJsonObject{{QStringLiteral("transitionName"), name},
-                           {QStringLiteral("transitionUuid"), uuid_for(QStringLiteral("transition"), name)},
-                           {QStringLiteral("transitionKind"), QLatin1String(t.kind)},
-                           {QStringLiteral("transitionFixed"), cut},
-                           {QStringLiteral("transitionConfigurable"), false}};
+    const auto current = [&]() -> QVariantMap {
+        for (const QVariant &entry : engine->transitions())
+            if (entry.toMap().value(QStringLiteral("id")).toInt() == engine->currentTransition())
+                return entry.toMap();
+        return {};
     };
     if (type == QLatin1String("GetTransitionKindList")) {
         QJsonArray kinds;
-        for (const Transition &t : kTransitions)
-            kinds.append(QLatin1String(t.kind));
+        for (const QVariant &entry : engine->transitionKinds())
+            kinds.append(obs_transition_kind(entry.toMap().value(QStringLiteral("id")).toString()));
         r.data = QJsonObject{{QStringLiteral("transitionKinds"), kinds}};
         return r;
     }
     if (type == QLatin1String("GetSceneTransitionList")) {
         const QJsonObject now = describe(current());
         QJsonArray all;
-        for (const Transition &t : kTransitions)
-            all.append(describe(t));
+        for (const QVariant &entry : engine->transitions())
+            all.append(describe(entry.toMap()));
         r.data = QJsonObject{{QStringLiteral("currentSceneTransitionName"), now.value(QStringLiteral("transitionName"))},
                              {QStringLiteral("currentSceneTransitionUuid"), now.value(QStringLiteral("transitionUuid"))},
                              {QStringLiteral("currentSceneTransitionKind"), now.value(QStringLiteral("transitionKind"))},
@@ -1063,9 +1066,11 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
         return r;
     }
     if (type == QLatin1String("GetCurrentSceneTransition")) {
-        r.data = describe(current());
-        r.data[QStringLiteral("transitionDuration")] =
-            m_cutTransition ? QJsonValue(QJsonValue::Null) : QJsonValue(engine->transitionMs());
+        const QVariantMap now = current();
+        r.data = describe(now);
+        r.data[QStringLiteral("transitionDuration")] = now.value(QStringLiteral("hasDuration")).toBool()
+                                                           ? QJsonValue(engine->transitionMs())
+                                                           : QJsonValue(QJsonValue::Null);
         r.data[QStringLiteral("transitionSettings")] = QJsonValue::Null;
         return r;
     }
@@ -1073,16 +1078,13 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
         QString name;
         if (!requireString(QStringLiteral("transitionName"), name))
             return r;
-        for (const Transition &t : kTransitions) {
-            if (name != QLatin1String(t.name))
-                continue;
-            m_cutTransition = t.id == QLatin1String("cut");
-            if (!m_cutTransition)
-                engine->setTransitionKind(QLatin1String(t.id));
-            scheduleDiff();
-            return r;
-        }
-        return fail_result(ResourceNotFound, QStringLiteral("No transition has that name (GetSceneTransitionList lists them)."));
+        const int id = engine->transitionByName(name);
+        if (!id)
+            return fail_result(ResourceNotFound,
+                               QStringLiteral("No transition has that name (GetSceneTransitionList lists them)."));
+        engine->setCurrentTransition(id);
+        scheduleDiff();
+        return r;
     }
     if (type == QLatin1String("SetCurrentSceneTransitionDuration")) {
         double ms;
@@ -1096,10 +1098,7 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
     if (type == QLatin1String("TriggerStudioModeTransition")) {
         if (!engine->studioMode())
             return fail_result(StudioModeNotActive, QStringLiteral("Studio mode is off."));
-        if (m_cutTransition)
-            engine->cut();
-        else
-            engine->transition();
+        engine->transition();
         return r;
     }
 
@@ -1172,6 +1171,57 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
             return fail_result(UnknownRequestType, QStringLiteral("Flux Broadcaster does not do %1.").arg(type));
         }
         return r;
+    }
+
+    /* ---- Filters ---- */
+    if (type == QLatin1String("GetSourceFilterList") || type == QLatin1String("SetSourceFilterEnabled")) {
+        /* A source is a scene or an input; an input may have video filters,
+         * audio filters or both, listed together. */
+        QStringList targets;
+        Result ignored;
+        const int scene = find_scene(scenes, d, ignored, QStringLiteral("sourceName"), QStringLiteral("sourceUuid"));
+        if (scene >= 0) {
+            targets << QStringLiteral("scene:%1").arg(scene);
+        } else {
+            const QVariantMap source = find_input(sources, d, r, QStringLiteral("sourceName"), QStringLiteral("sourceUuid"));
+            if (source.isEmpty())
+                return r;
+            const int sourceId = source.value(QStringLiteral("source")).toInt();
+            targets << QStringLiteral("source:%1").arg(sourceId) << QStringLiteral("audio:%1").arg(sourceId);
+        }
+        if (type == QLatin1String("GetSourceFilterList")) {
+            QJsonArray list;
+            for (const QString &target : targets)
+                for (const QVariant &v : engine->filters(target)) {
+                    const QVariantMap filter = v.toMap();
+                    list.append(QJsonObject{
+                        {QStringLiteral("filterName"), filter.value(QStringLiteral("name")).toString()},
+                        {QStringLiteral("filterKind"), filter.value(QStringLiteral("kind")).toString()},
+                        {QStringLiteral("filterIndex"), int(list.size())},
+                        {QStringLiteral("filterEnabled"), filter.value(QStringLiteral("enabled")).toBool()},
+                        {QStringLiteral("filterSettings"),
+                         QJsonObject::fromVariantMap(filter.value(QStringLiteral("values")).toMap())}});
+                }
+            r.data = QJsonObject{{QStringLiteral("filters"), list}};
+            return r;
+        }
+        QString name;
+        bool on;
+        if (!requireString(QStringLiteral("filterName"), name) || !requireBool(QStringLiteral("filterEnabled"), on))
+            return r;
+        for (const QString &target : targets) {
+            QVariantList filters = engine->filters(target);
+            for (QVariant &v : filters) {
+                QVariantMap filter = v.toMap();
+                if (filter.value(QStringLiteral("name")).toString() != name)
+                    continue;
+                filter[QStringLiteral("enabled")] = on;
+                v = filter;
+                engine->setFilters(target, filters);
+                return r;
+            }
+        }
+        return fail_result(ResourceNotFound, QStringLiteral("No filter by that name."));
     }
 
     /* ---- Outputs ---- */
@@ -1376,7 +1426,7 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
         if (source.isEmpty())
             return r;
         if (source.value(QStringLiteral("kind")).toString() != QLatin1String("title"))
-            return fail_result(InvalidResourceState, QStringLiteral("The input is not a Flux Motion title."));
+            return fail_result(InvalidResourceState, QStringLiteral("The input is not a graphic."));
         const int sourceId = source.value(QStringLiteral("source")).toInt();
         if (type == QLatin1String("FluxUncueTitle"))
             engine->uncueTitle(sourceId);

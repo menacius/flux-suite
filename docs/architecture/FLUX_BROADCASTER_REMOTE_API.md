@@ -79,6 +79,9 @@ SetCurrentSceneTransitionDuration, TriggerStudioModeTransition.
 **Scene items:** GetSceneItemList, GetSceneItemId, GetSceneItemEnabled,
 SetSceneItemEnabled, GetSceneItemLocked, SetSceneItemLocked, GetSceneItemIndex.
 
+**Filters:** GetSourceFilterList, SetSourceFilterEnabled (`sourceName` is a scene or an input;
+an input lists its video and audio filters together).
+
 **Outputs:** GetOutputList, GetOutputStatus, StartOutput, StopOutput,
 ToggleOutput.
 

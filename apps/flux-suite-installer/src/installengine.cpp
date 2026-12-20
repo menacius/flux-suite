@@ -28,6 +28,21 @@ QString shellQuote(QString value)
     return QStringLiteral("'") + value + QStringLiteral("'");
 }
 
+/* Stream Deck keeps its plugins' files open while it runs, and reads them
+ * again only when it starts. */
+bool streamDeckRunning()
+{
+#if defined(Q_OS_WIN)
+    QProcess tasks;
+    tasks.start(QStringLiteral("tasklist.exe"),
+                {QStringLiteral("/NH"), QStringLiteral("/FI"), QStringLiteral("IMAGENAME eq StreamDeck.exe")});
+    return tasks.waitForFinished(10000) &&
+           tasks.readAllStandardOutput().toLower().contains("streamdeck.exe");
+#else
+    return false;
+#endif
+}
+
 bool removeTree(const QString &path)
 {
     if (!QFileInfo::exists(path)) {
@@ -58,7 +73,9 @@ bool legacyPluginMatches(const QString &root, const Product &product)
 QStringList installationCandidates(const Product &product, const QString &target)
 {
     QStringList raw{target};
-    if (product.kind == QStringLiteral("obs-plugin")) {
+    if (product.kind == QStringLiteral("streamdeck-plugin")) {
+        /* One place only: the user's Stream Deck plugins. */
+    } else if (product.kind == QStringLiteral("obs-plugin")) {
         const QStringList dataRoots{
             qEnvironmentVariable("ProgramData"),
             qEnvironmentVariable("APPDATA")};
@@ -189,6 +206,10 @@ InstallEngine::Result InstallEngine::performInstall(Product product, QString app
         return {false, error};
     }
 
+    if (product.kind == QStringLiteral("streamdeck-plugin") && streamDeckRunning()) {
+        return {false, flux_text("FluxSetup.QuitStreamDeckAndTryAgain")};
+    }
+
     const QFileInfo targetInfo(installPath);
     if (!QDir().mkpath(targetInfo.absolutePath())) {
         return {false, flux_text("FluxSetup.CannotCreateInstallDirectory").arg(targetInfo.absolutePath())};
@@ -284,6 +305,9 @@ InstallEngine::Result InstallEngine::performUninstall(Product product, QString i
 {
     Q_EMIT stageChanged(product.id, QStringLiteral("uninstall"),
                         flux_text("FluxSetup.Removing").arg(product.name));
+    if (product.kind == QStringLiteral("streamdeck-plugin") && streamDeckRunning()) {
+        return {false, flux_text("FluxSetup.QuitStreamDeckAndTryAgain")};
+    }
     QStringList installedRoots;
     for (const QString &root : installationCandidates(product, installPath)) {
         if (QFileInfo::exists(root) && safelyIdentifiesInstallation(root, product))

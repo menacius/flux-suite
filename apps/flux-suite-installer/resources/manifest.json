@@ -102,14 +102,14 @@
       "name": "Flux Broadcaster",
       "tagline": "Live production and streaming",
       "description": "Mix scenes, sources and audio, then stream and record with GPU compositing and Flux Motion titles.",
-      "version": "2027 - v.0.5.0-alpha",
-      "accent": "#e2711a",
+      "version": "2027 - v.0.8.60-alpha",
+      "accent": "#2f7df6",
       "glyph": "FB",
       "icon": ":/flux/icons/flux-broadcaster.svg",
-      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v.0.5.0-alpha_windows-x64.zip",
+      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v.0.8.60-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "3bc39d9a4e5ae39df873fdad44147f85d19270796611fb337957f5af899aab41",
-      "size": 64309182,
+      "sha256": "3aad2a7699146a1654cd4f4c8c525a56be23112a85d2de2d14d9733734de7928",
+      "size": 64992790,
       "installFolder": "Flux Broadcaster",
       "executable": "Flux Broadcaster.exe",
       "platforms": [
@@ -119,15 +119,45 @@
       "kind": "application",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "",
-        "version": "2027 - v.0.5.0-alpha",
+        "fromVersion": "2027 - v.0.5.0-alpha",
+        "version": "2027 - v.0.8.60-alpha",
         "entries": [
-          "First release: Direct3D 12 compositor with scenes, sources, filters, transitions and Studio Mode.",
-          "Stream and record with hardware encoders: RTMP, SRT, WHIP and multitrack audio with LUFS metering.",
-          "Flux Motion titles live in the Graphics dock, with cue, take and out.",
-          "Per-layer FSR 1 upscaling, HDR output and colour management.",
-          "Remote control over WebSocket (obs-websocket 5 compatible) and a C plugin SDK.",
-          "Screen projectors for program, preview and scenes, and a Performance dock with graphs."
+          "Scene transitions as in OBS, with stingers, and a Transitions layer in the Downstream Keyer.",
+          "Sources work as in OBS; preview editing with snapping, fill, fit and aspect lock.",
+          "Graphics and Live Text Cues docks reworked, with their actions in the headers.",
+          "Downstream Keyer, teleprompter, screen timers and editable hotkeys.",
+          "Menus, dialogs and tooltips follow one dark style, with icons and rounded corners.",
+          "Source filters over remote control, and a Stream Deck plugin."
+        ]
+      }
+    },
+    {
+      "id": "broadcaster-streamdeck",
+      "name": "Flux Broadcaster for Stream Deck",
+      "tagline": "Keys and dials for live production",
+      "description": "Switch scenes, mix audio, cue graphics, stream and record from an Elgato Stream Deck.",
+      "version": "2027 - v.0.8.60-alpha",
+      "accent": "#2f7df6",
+      "glyph": "SD",
+      "icon": ":/flux/icons/flux-broadcaster-streamdeck.svg",
+      "package": "../Flux Broadcaster Stream Deck/Flux_Broadcaster_Stream_Deck_2027_-_v.0.8.60-alpha_windows-x64.zip",
+      "url": "",
+      "sha256": "5fe8dfc2a60f7d9e4145d10dc8f742afbf02eeb262568cd9639a1877a91a870e",
+      "size": 92282,
+      "installFolder": "com.fluxsuite.broadcaster.sdPlugin",
+      "executable": "manifest.json",
+      "platforms": [
+        "windows"
+      ],
+      "packageRoot": "",
+      "kind": "streamdeck-plugin",
+      "archiveLimit": 3,
+      "changelog": {
+        "fromVersion": "",
+        "version": "2027 - v.0.8.60-alpha",
+        "entries": [
+          "First release: stream, record, replay buffer, outputs, scenes, sources, filters, audio with dials, media, Studio Mode, transitions, collections, profiles and graphics.",
+          "Needs Stream Deck 7.1 or later, and remote control turned on in Flux Broadcaster."
         ]
       }
     }

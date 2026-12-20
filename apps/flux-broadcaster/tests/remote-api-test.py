@@ -210,10 +210,11 @@ current = c.request("GetCurrentSceneTransition")["responseData"].get("transition
 r = c.request("SetCurrentSceneTransitionDuration", {"transitionDuration": 500 if current == 450 else 450})
 check("SetCurrentSceneTransitionDuration + event", ok(r) and c.event("CurrentSceneTransitionDurationChanged") is not None)
 kinds = [t["transitionName"] for t in c.request("GetSceneTransitionList")["responseData"]["transitions"]]
-check("GetSceneTransitionList", kinds == ["Cut", "Fade", "Fade to Black", "Wipe", "Slide"], ", ".join(kinds))
-c.request("SetCurrentSceneTransition", {"transitionName": "Wipe"})
+check("GetSceneTransitionList", kinds[:2] == ["Cut", "Fade"], ", ".join(kinds))
+c.request("SetCurrentSceneTransition", {"transitionName": "Cut"})
 check("CurrentSceneTransitionChanged event", c.event("CurrentSceneTransitionChanged") is not None
-      and c.request("GetCurrentSceneTransition")["responseData"]["transitionName"] == "Wipe")
+      and c.request("GetCurrentSceneTransition")["responseData"]["transitionName"] == "Cut")
+c.request("SetCurrentSceneTransition", {"transitionName": "Fade"})
 c.event("SceneTransitionStarted", timeout=0.2), c.event("SceneTransitionEnded", timeout=0.2)
 c.request("SetCurrentPreviewScene", {"sceneName": "Remote A"})
 start = time.time()

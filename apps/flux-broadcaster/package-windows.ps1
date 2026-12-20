@@ -109,7 +109,8 @@ Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\include\flux-broadcaster-plugi
 Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\examples\example-plugin.c') -Destination (Join-Path $sdk 'examples')
 Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\README.md') -Destination $sdk
 # Debug symbols stay out.
-Get-ChildItem -LiteralPath $PackageDir -Recurse -Include '*.pdb', '*.ilk', '*.exp', '*.lib' | Remove-Item -Force
+Get-ChildItem -LiteralPath $PackageDir -Recurse -File |
+    Where-Object { @('.pdb', '.ilk', '.exp', '.lib') -contains $_.Extension } | Remove-Item -Force
 
 $zipName = "Flux_Broadcaster_$($ReleaseLabel -replace '[\\/:*?\"<>|\s]+', '_')_windows-x64.zip"
 $zipPath = Join-Path (Split-Path $PackageDir -Parent) $zipName

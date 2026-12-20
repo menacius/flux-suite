@@ -725,6 +725,11 @@ QWidget *InstallerWindow::createProductCard(const Product &product)
 
 QString InstallerWindow::installPathFor(const Product &product) const
 {
+    if (product.kind == QStringLiteral("streamdeck-plugin")) {
+        // Stream Deck reads the plugins of the signed-in user only.
+        const QString roaming = appDataEnvironment("APPDATA", QStandardPaths::AppDataLocation);
+        return QDir(roaming).filePath(QStringLiteral("Elgato/StreamDeck/Plugins/") + product.installFolder);
+    }
     if (product.kind == QStringLiteral("obs-plugin")) {
 #if defined(Q_OS_WIN)
         // This is the current OBS-recommended Windows plugin location. Unlike
@@ -750,7 +755,9 @@ QString InstallerWindow::installPathFor(const Product &product) const
 QStringList InstallerWindow::installCandidatesFor(const Product &product) const
 {
     QStringList raw{installPathFor(product)};
-    if (product.kind == QStringLiteral("obs-plugin")) {
+    if (product.kind == QStringLiteral("streamdeck-plugin")) {
+        return raw;
+    } else if (product.kind == QStringLiteral("obs-plugin")) {
         for (const auto &root : {
                  appDataEnvironment("ProgramData", QStandardPaths::GenericDataLocation),
                  appDataEnvironment("APPDATA", QStandardPaths::AppDataLocation)}) {
@@ -952,7 +959,7 @@ void InstallerWindow::startProductRelease(const Product &product)
         refreshCard(product);
     }
     m_installAll->setEnabled(false);
-    if (m_systemWideInstall
+    if ((m_systemWideInstall && product.kind != QStringLiteral("streamdeck-plugin"))
 #if defined(Q_OS_WIN)
         || product.kind == QStringLiteral("obs-plugin")
 #endif

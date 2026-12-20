@@ -95,6 +95,23 @@ void PerformanceMonitor::add(const QString &key, double value)
     m_history.insert(key, list);
 }
 
+std::uint64_t PerformanceMonitor::since(const QString &key, std::uint64_t count)
+{
+    m_counts[key] = count;
+    std::uint64_t &base = m_bases[key];
+    if (count < base)
+        base = 0;
+    return count - base;
+}
+
+void PerformanceMonitor::reset()
+{
+    m_bases = m_counts;
+    m_history.clear();
+    m_lastMissed = m_lastSkipped = 0;
+    sample();
+}
+
 void PerformanceMonitor::sample()
 {
     /* CPU: the program's share of all the cores since the last sample. */
@@ -143,10 +160,20 @@ void PerformanceMonitor::sample()
     add(QStringLiteral("gpuMs"), gpuMs);
     add(QStringLiteral("cpuMs"), cpuMs);
 
+    missed = since(QStringLiteral("missed"), missed);
+    frames = since(QStringLiteral("frames"), frames);
+
     std::uint64_t skipped = 0, sent = 0, dropped = 0;
+    QVariantMap encodeSkipped;
     if (auto *outputs = OutputController::instance()) {
-        for (const QVariant &encode : outputs->encodes())
-            skipped += encode.toMap().value(QStringLiteral("skipped")).toULongLong();
+        for (const QVariant &encode : outputs->encodes()) {
+            const QVariantMap map = encode.toMap();
+            const QString letter = map.value(QStringLiteral("letter")).toString();
+            const std::uint64_t count = since(QStringLiteral("encode ") + letter,
+                                              map.value(QStringLiteral("skipped")).toULongLong());
+            encodeSkipped.insert(letter, qulonglong(count));
+            skipped += count;
+        }
         const QVariantMap status = outputs->status();
         for (const QVariant &output : status) {
             const QVariantMap map = output.toMap();
@@ -154,6 +181,9 @@ void PerformanceMonitor::sample()
             dropped += map.value(QStringLiteral("dropped")).toULongLong();
         }
     }
+    sent = since(QStringLiteral("sent"), sent);
+    dropped = since(QStringLiteral("dropped"), dropped);
+    m_values[QStringLiteral("encodeSkipped")] = encodeSkipped;
     m_values[QStringLiteral("missed")] = qulonglong(missed);
     m_values[QStringLiteral("missedPercent")] = missed + frames ? 100.0 * double(missed) / double(missed + frames) : 0.0;
     m_values[QStringLiteral("skipped")] = qulonglong(skipped);

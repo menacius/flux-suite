@@ -12,6 +12,7 @@
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
 #include <QIcon>
+#include <QPalette>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickGraphicsConfiguration>
@@ -21,6 +22,7 @@
 #include <QSGRendererInterface>
 
 #include <memory>
+#include <utility>
 
 #include <windows.h>
 
@@ -41,7 +43,7 @@ QSGRendererInterface::GraphicsApi requested_graphics_api()
 }
 
 /* The Flux Suite splash card (the one Flux Motion and Flux Encoder show),
- * in the Broadcaster's orange. */
+ * in the Broadcaster's blue. */
 flux::brand::CardSpec card_spec()
 {
     flux::brand::CardSpec spec;
@@ -66,13 +68,39 @@ flux::brand::CardSpec card_spec()
  * as the mouse moves, everything stops. While such a loop runs, this sends
  * the posted events on each message the loop dispatches to the window
  * (WM_MOVING, WM_SIZING, WM_WINDOWPOSCHANGED...), at most every 4 ms. The
- * engine itself has its own thread and never stopped. */
+ * engine itself has its own thread and never stopped.
+ *
+ * Pressing a title bar button (close, minimise, maximise) runs another such
+ * loop, one that dispatches nothing until the mouse button is let go: the
+ * press is taken here instead, and the button acts on the release over it. */
 class MoveLoopPump : public QAbstractNativeEventFilter {
 public:
     bool nativeEventFilter(const QByteArray &, void *message, qintptr *) override
     {
         const MSG *msg = static_cast<const MSG *>(message);
+        const auto titleButton = [](WPARAM hit) { return hit == HTCLOSE || hit == HTMINBUTTON || hit == HTMAXBUTTON; };
         switch (msg->message) {
+        case WM_NCLBUTTONDOWN:
+        case WM_NCLBUTTONDBLCLK:
+            if (!titleButton(msg->wParam))
+                break;
+            m_pressed = msg->hwnd;
+            m_button = msg->wParam;
+            return true;
+        case WM_NCLBUTTONUP: {
+            const HWND pressed = std::exchange(m_pressed, nullptr);
+            if (pressed != msg->hwnd || msg->wParam != m_button || !titleButton(msg->wParam))
+                break;
+            const WPARAM command = m_button == HTCLOSE       ? SC_CLOSE
+                                   : m_button == HTMINBUTTON ? SC_MINIMIZE
+                                   : IsZoomed(msg->hwnd)     ? SC_RESTORE
+                                                             : SC_MAXIMIZE;
+            PostMessageW(msg->hwnd, WM_SYSCOMMAND, command, 0);
+            return true;
+        }
+        case WM_LBUTTONUP:
+            m_pressed = nullptr;
+            break;
         case WM_ENTERSIZEMOVE:
             m_inLoop = true;
             break;
@@ -98,7 +126,40 @@ private:
     bool m_inLoop = false;
     bool m_pumping = false;
     ULONGLONG m_last = 0;
+    HWND m_pressed = nullptr; /* the window whose title button is held */
+    WPARAM m_button = 0;
 };
+
+/* The colours of qml/Theme.qml, for what Qt draws from the palette. */
+QPalette dark_palette()
+{
+    const QColor window(0x1e, 0x1e, 0x21), raised(0x29, 0x29, 0x2e), button(0x2a, 0x2a, 0x2f);
+    const QColor input(0x17, 0x17, 0x1a), text(0xd8, 0xd8, 0xdd), bright(0xf2, 0xf2, 0xf5);
+    const QColor muted(0x92, 0x92, 0x9b), disabled(0x6c, 0x6c, 0x74), border(0x46, 0x46, 0x4e);
+    QPalette palette;
+    palette.setColor(QPalette::Window, window);
+    palette.setColor(QPalette::WindowText, text);
+    palette.setColor(QPalette::Base, input);
+    palette.setColor(QPalette::AlternateBase, raised);
+    palette.setColor(QPalette::Text, text);
+    palette.setColor(QPalette::PlaceholderText, muted);
+    palette.setColor(QPalette::Button, button);
+    palette.setColor(QPalette::ButtonText, text);
+    palette.setColor(QPalette::BrightText, bright);
+    palette.setColor(QPalette::ToolTipBase, raised);
+    palette.setColor(QPalette::ToolTipText, text);
+    palette.setColor(QPalette::Highlight, QColor(0x2f, 0x7d, 0xf6));
+    palette.setColor(QPalette::HighlightedText, Qt::white);
+    palette.setColor(QPalette::Link, QColor(0x5a, 0xa2, 0xff));
+    palette.setColor(QPalette::Light, raised);
+    palette.setColor(QPalette::Midlight, button);
+    palette.setColor(QPalette::Mid, border);
+    palette.setColor(QPalette::Dark, border); /* the tooltip's frame */
+    palette.setColor(QPalette::Shadow, Qt::black);
+    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+        palette.setColor(QPalette::Disabled, role, disabled);
+    return palette;
+}
 
 } // namespace
 
@@ -115,6 +176,9 @@ int main(int argc, char *argv[])
     QGuiApplication::setApplicationVersion(QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/flux-broadcaster-icon.svg")));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
+    /* Whatever the style draws by itself (tooltips, plain popups) takes the
+     * theme's dark colours (qml/Theme.qml), not the light defaults. */
+    QGuiApplication::setPalette(dark_palette());
 
     /* The splash, from start-up until the window has drawn its first frame.
      * Not for unattended runs that start minimised. */

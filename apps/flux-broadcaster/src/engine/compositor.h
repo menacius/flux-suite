@@ -37,9 +37,11 @@ public:
      * smaller output draws the sources at its own size instead of scaling
      * the canvas afterwards. A size of another aspect is letterboxed.
      * toneMapHdr: the canvas is for SDR (monitors, SDR outputs), so HDR
-     * sources are tone mapped into SDR range; SDR sources are unchanged. */
+     * sources are tone mapped into SDR range; SDR sources are unchanged.
+     * keys false: a clean feed, without the downstream keyer. */
     void buildCanvas(SourceFrameContext &frame, const RenderState &state, CanvasId canvas, const Targets &targets,
-                     std::uint32_t width, std::uint32_t height, const SourceLookup &sources, bool toneMapHdr);
+                     std::uint32_t width, std::uint32_t height, const SourceLookup &sources, bool toneMapHdr,
+                     bool keys = true);
 
     /* One source fitted into the target (an ISO recording). */
     void buildSource(SourceFrameContext &frame, SourceId source, RGHandle target, std::uint32_t width,
@@ -65,10 +67,15 @@ private:
     SourcePicture applyFilters(SourceFrameContext &frame, const SourcePicture &input,
                                const std::vector<VideoFilter> &filters, bool toneMapHdr, const std::string &name);
     Lut *lut(SourceFrameContext &frame, const std::string &path);
+    /* The draws of a scene's layers, at `opacity` of their own. */
+    std::vector<Draw> sceneDraws(SourceFrameContext &frame, const RenderState &state, const Scene &scene,
+                                 CanvasId canvas, std::uint32_t width, std::uint32_t height,
+                                 const SourceLookup &sources, bool toneMapHdr, float opacity);
     void renderScene(SourceFrameContext &frame, const RenderState &state, const Scene *scene, CanvasId canvas,
                      RGHandle target, std::uint32_t width, std::uint32_t height, const SourceLookup &sources,
                      bool toneMapHdr);
-    void drawPass(SourceFrameContext &frame, const std::string &name, std::vector<Draw> draws, RGHandle target);
+    void drawPass(SourceFrameContext &frame, const std::string &name, std::vector<Draw> draws, RGHandle target,
+                  bool clear = true);
     const SourcePicture *picture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources);
     /* FSR 1: the cropped picture upscaled to width x height and sharpened;
      * a picture in canvas units (PixelLayout::Linear), made once a frame. */

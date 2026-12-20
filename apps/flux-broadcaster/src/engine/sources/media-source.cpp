@@ -577,6 +577,17 @@ void MediaSource::run()
         if (error.empty() && decoder.videoStream >= 0) {
             AVStream *stream = decoder.format->streams[decoder.videoStream];
             const AVCodec *codec = avcodec_find_decoder(stream->codecpar->codec_id);
+            /* VP8 and VP9 with transparency (WebM stingers): only libvpx
+             * decodes the alpha. */
+            if (const AVDictionaryEntry *mode = av_dict_get(stream->metadata, "alpha_mode", nullptr, 0);
+                mode && std::string(mode->value) == "1") {
+                const AVCodec *vpx = avcodec_find_decoder_by_name(
+                    stream->codecpar->codec_id == AV_CODEC_ID_VP8 ? "libvpx" : "libvpx-vp9");
+                if (vpx) {
+                    codec = vpx;
+                    settings.hardware = false;
+                }
+            }
             for (int attempt = 0; codec && attempt < 2 && !decoder.video; ++attempt) {
                 const bool hardware = attempt == 0 && settings.hardware;
                 if (attempt == 0 && !settings.hardware)
@@ -632,6 +643,7 @@ void MediaSource::run()
             {
                 std::lock_guard lock(m_mutex);
                 m_info = info;
+                m_fps = decoder.video ? av_q2d(decoder.format->streams[decoder.videoStream]->avg_frame_rate) : 0.0;
                 m_audio->setHasSound(decoder.audio != nullptr);
                 m_hasVideo = decoder.video != nullptr;
                 m_hasAudio = decoder.audio != nullptr;

@@ -209,12 +209,13 @@ ColumnLayout {
             ToolTip.visible: hovered; ToolTip.text: qsTr("Move down")
             onClicked: { pane.picked(); pane.move(pane.current, 1) }
         }
-        Menu {
+        FluxMenu {
             id: addMenu
             Repeater {
                 model: pane.kinds
-                delegate: MenuItem {
+                delegate: FluxMenuItem {
                     required property var modelData
+                    iconName: "filter"
                     text: modelData.label
                     onTriggered: pane.add(modelData.kind)
                 }

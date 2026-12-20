@@ -12,7 +12,7 @@ APPS = {  # name: (light, dark)
     "suite": ("#ff6b5f", "#e8372b"),
     "encoder": ("#4fc08a", "#2f8f63"),
     "motion": ("#9a6bff", "#6a2ee8"),
-    "broadcaster": ("#ffa94d", "#ef7d1c"),
+    "broadcaster": ("#5aa2ff", "#2269dd"),
 }
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 

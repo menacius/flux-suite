@@ -5,7 +5,9 @@ import QtQuick.Layouts
 import Flux.Broadcaster
 
 /* Choose a kind of source, then (for capture, cameras, devices, NDI and
- * applications) which one; media takes a file or a URL. */
+ * applications) which one; media takes a file or a URL. As in OBS, a source
+ * the collection already has can be added again (Add existing), and a new one
+ * can be named and added hidden. */
 Popup {
     id: popup
     width: 300
@@ -19,32 +21,36 @@ Popup {
     /* A source was added that is of use only after a look at its settings. */
     signal added()
     property var choices: []
+    property var existing: []
+    /* Kinds that have nothing to choose. */
+    readonly property bool plain: kind === "color" || kind === "test_pattern" || kind === "whip" || kind === "image"
 
     function choose(k) {
-        if (k === "image") {
-            close()
-            imageDialog.open()
-        } else if (k === "test_pattern" || k === "color") {
-            EngineController.addSource(k, k === "color" ? "#202a44" : "", "")
-            close()
-        } else if (k === "whip") {
-            EngineController.addSource(k, "", "")
-            close()
-            added()
-        } else if (k === "media" || k === "browser") {
-            kind = k
-            choices = []
-        } else if (k === "title") {
-            kind = k
-            choices = []
+        kind = k
+        choices = []
+        existing = EngineController.existingSources(k)
+        if (k === "title")
             EngineController.refreshMotionTitles()
-        } else {
-            kind = k
+        else if (!plain && k !== "media" && k !== "browser")
             choices = EngineController.targets(k)
+    }
+    /* A new source: under the name typed, else the one offered. */
+    function create(target, label) {
+        EngineController.addSource(kind, target, label, nameField.text.trim(), visibleCheck.checked)
+        close()
+    }
+    function createPlain() {
+        if (kind === "image") {
+            imageDialog.open()
+            return
         }
+        const whip = kind === "whip"
+        create(kind === "color" ? "#202a44" : "", "")
+        if (whip)
+            added()
     }
 
-    onAboutToShow: { kind = ""; choices = [] }
+    onAboutToShow: { kind = ""; choices = []; existing = []; nameField.text = ""; visibleCheck.checked = true }
 
     background: Rectangle {
         color: Theme.raised
@@ -56,23 +62,20 @@ Popup {
         id: imageDialog
         title: qsTr("Add an image")
         nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp)")]
-        onAccepted: EngineController.addImage(selectedFile)
+        onAccepted: popup.create(decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "").replace(/^file:/, "")), "")
     }
     FileDialog {
         id: pageDialog
         title: qsTr("Add a page")
         nameFilters: [qsTr("Web pages (*.html *.htm)"), qsTr("All files (*)")]
-        onAccepted: {
-            EngineController.addSource("browser", decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "")), "")
-            popup.close()
-        }
+        onAccepted: popup.create(decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "").replace(/^file:/, "")), "")
     }
     FileDialog {
         id: mediaDialog
         title: qsTr("Add a media file")
         nameFilters: [qsTr("Media (*.mp4 *.mkv *.mov *.webm *.avi *.ts *.m2ts *.flv *.mxf *.gif *.mp3 *.wav *.flac *.ogg *.m4a *.aac)"),
                       qsTr("All files (*)")]
-        onAccepted: { EngineController.addMedia(selectedFile); popup.close() }
+        onAccepted: popup.create(decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "").replace(/^file:/, "")), "")
     }
 
     contentItem: Flickable {
@@ -87,14 +90,18 @@ Popup {
                 text: popup.kind === "" ? qsTr("Add a source") :
                       popup.kind === "display" ? qsTr("Choose a display") :
                       popup.kind === "window" ? qsTr("Choose a window") :
-                      popup.kind === "title" ? qsTr("Choose a Flux Motion title") :
+                      popup.kind === "title" ? qsTr("Choose a graphic") :
                       popup.kind === "audio_input" ? qsTr("Choose an input device") :
                       popup.kind === "audio_output" ? qsTr("Choose an output device") :
                       popup.kind === "audio_app" ? qsTr("Choose an application") :
                       popup.kind === "ndi" ? qsTr("Choose an NDI source") :
                       popup.kind === "plugin" ? qsTr("Choose a plugin source") :
                       popup.kind === "media" ? qsTr("A file or a stream") :
-                      popup.kind === "browser" ? qsTr("A web page") : qsTr("Choose a camera")
+                      popup.kind === "browser" ? qsTr("A web page") :
+                      popup.kind === "color" ? qsTr("Colour") :
+                      popup.kind === "test_pattern" ? qsTr("Test pattern") :
+                      popup.kind === "whip" ? qsTr("WHIP input") :
+                      popup.kind === "image" ? qsTr("Image") : qsTr("Choose a camera")
                 color: Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
@@ -117,7 +124,7 @@ Popup {
                     { k: "browser", icon: "source-browser", label: qsTr("Browser (web page, alerts, chat)…") },
                     { k: "ndi", icon: "source-ndi", label: qsTr("NDI source") },
                     { k: "whip", icon: "source-whip", label: qsTr("WHIP input (WebRTC publisher)") },
-                    { k: "title", icon: "source-title", label: qsTr("Flux Motion title") },
+                    { k: "title", icon: "source-title", label: qsTr("Graphic") },
                     { k: "image", icon: "source-image", label: qsTr("Image…") },
                     { k: "color", icon: "source-color", label: qsTr("Colour") },
                     { k: "test_pattern", icon: "source-test-pattern", label: qsTr("Test pattern") },
@@ -130,6 +137,60 @@ Popup {
                     label: modelData.label
                     onClicked: popup.choose(modelData.k)
                 }
+            }
+
+            /* The same source again, as it is. */
+            Text {
+                visible: popup.existing.length > 0 && popup.kind !== ""
+                text: qsTr("Add existing")
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.smallFontSize
+                leftPadding: 8
+                topPadding: 4
+            }
+            Repeater {
+                model: popup.kind === "" ? [] : popup.existing
+                delegate: SelectableRow {
+                    required property var modelData
+                    width: contentColumn.width
+                    iconName: "copy"
+                    label: modelData.name
+                    onClicked: {
+                        EngineController.addExistingSource(modelData.source, visibleCheck.checked)
+                        popup.close()
+                    }
+                }
+            }
+            Text {
+                visible: popup.kind !== ""
+                text: qsTr("Create new")
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.smallFontSize
+                leftPadding: 8
+                topPadding: 8
+            }
+            FormField {
+                id: nameField
+                visible: popup.kind !== ""
+                x: 6
+                width: contentColumn.width - 12
+                placeholderText: qsTr("Name (optional)")
+            }
+            FormCheck {
+                id: visibleCheck
+                visible: popup.kind !== ""
+                width: contentColumn.width
+                text: qsTr("Make source visible")
+                checked: true
+            }
+            SelectableRow {
+                visible: popup.plain
+                width: contentColumn.width
+                iconName: "add"
+                label: popup.kind === "image" ? qsTr("Choose an image…") : qsTr("Create")
+                onClicked: popup.createPlain()
             }
 
             Repeater {
@@ -148,8 +209,7 @@ Popup {
                         /* The default device: the source has the usual name. */
                         const name = modelData.id === "" && popup.kind === "audio_input" ? qsTr("Mic/Aux")
                                    : modelData.id === "" && popup.kind === "audio_output" ? qsTr("Desktop audio") : modelData.label
-                        EngineController.addSource(popup.kind, modelData.id, name)
-                        popup.close()
+                        popup.create(modelData.id, name)
                     }
                 }
             }
@@ -180,9 +240,8 @@ Popup {
                         enabled: pageField.text.trim() !== ""
                         onClicked: {
                             const typed = pageField.text.trim()
-                            EngineController.addSource("browser", /^[a-z][a-z0-9+.-]*:/i.test(typed) ? typed : "https://" + typed, "")
+                            popup.create(/^[a-z][a-z0-9+.-]*:/i.test(typed) ? typed : "https://" + typed, "")
                             pageField.text = ""
-                            popup.close()
                         }
                     }
                 }
@@ -228,7 +287,7 @@ Popup {
                         text: qsTr("Add")
                         compact: true
                         enabled: /^[a-z][a-z0-9+.-]*:\/\//i.test(urlField.text.trim())
-                        onClicked: { EngineController.addMedia(urlField.text.trim()); urlField.text = ""; popup.close() }
+                        onClicked: { popup.create(urlField.text.trim(), ""); urlField.text = "" }
                     }
                 }
                 Text {
@@ -242,12 +301,12 @@ Popup {
             }
             Text {
                 visible: popup.kind === "title" ? (EngineController.motionState !== "" || EngineController.motionTitles.length === 0)
-                                                : popup.kind !== "" && popup.kind !== "media" && popup.kind !== "browser" && popup.choices.length === 0
+                                                : popup.kind !== "" && !popup.plain && popup.kind !== "media" && popup.kind !== "browser" && popup.choices.length === 0
                 wrapMode: Text.Wrap
                 width: contentColumn.width
-                text: popup.kind === "title" ? (EngineController.motionState === "loading" ? qsTr("Starting Flux Motion…")
+                text: popup.kind === "title" ? (EngineController.motionState === "loading" ? qsTr("Starting Graphics…")
                                                 : EngineController.motionState !== "" ? EngineController.motionState
-                                                : qsTr("No titles in Flux Motion yet"))
+                                                : qsTr("No graphics yet"))
                       : popup.kind === "camera" ? qsTr("No cameras found")
                       : popup.kind === "ndi" ? qsTr("No NDI sources found yet. They appear as they answer: go back and look again in a moment.")
                       : popup.kind === "plugin" ? qsTr("No plugin offers a source. Plugins go in the plugins folder of the data folder (Settings → Plugins).")
@@ -264,7 +323,7 @@ Popup {
                 text: qsTr("Back")
                 compact: true
                 tone: "transparent"
-                onClicked: { popup.kind = ""; popup.choices = [] }
+                onClicked: { popup.kind = ""; popup.choices = []; popup.existing = [] }
             }
         }
     }

@@ -9,25 +9,32 @@ import Flux.Broadcaster
  * (settings.json), the scene collection or the profile. */
 FluxWindow {
     id: dialog
-    signal hotkeysRequested()
+    property HotkeyActions actions
+    escapeCloses: !Hotkeys.capturing
+    onClosed: Hotkeys.cancelCapture()
     signal resetLayoutRequested()
     signal sourceSettingsRequested(int source)
 
     title: qsTr("Settings")
     width: 820
-    height: 600
+    height: 700
     minimumWidth: 640
-    minimumHeight: 460
+    minimumHeight: 560
+    /* The pictures of the displays need the engine's device; set before the
+     * window is first shown. */
+    Component.onCompleted: EngineController.adoptWindow(dialog)
 
     property int page: 0
+    property int projectorTab: 0
     readonly property var pages: [
         { icon: "settings", label: qsTr("General") },
         { icon: "canvas-main", label: qsTr("Video") },
         { icon: "headphones", label: qsTr("Audio") },
         { icon: "transition", label: qsTr("Studio") },
         { icon: "source-display", label: qsTr("Projectors") },
+        { icon: "teleprompter", label: qsTr("Teleprompter") },
         { icon: "keyboard", label: qsTr("Hotkeys and layout") },
-        { icon: "source-title", label: qsTr("Flux Motion") },
+        { icon: "source-title", label: qsTr("Graphics") },
         { icon: "api", label: qsTr("Remote control") },
         { icon: "plugin", label: qsTr("Plugins") },
         { icon: "output", label: qsTr("About") }
@@ -325,24 +332,30 @@ FluxWindow {
                     /* Sound heard in every scene: the usual desktop and microphone. */
                     Label { text: qsTr("Global audio sources") }
                     Where { text: qsTr("In every scene, kept with the scene collection “%1”. A scene's own sound is a source in the scene (Sources → Add → Audio input or output capture), or a camera's or window's.").arg(Workspace.collection) }
-                    Repeater {
-                        model: EngineController.globalAudio
-                        delegate: SelectableRow {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            height: 32
-                            iconName: modelData.icon
-                            label: modelData.name
-                            detail: modelData.status === "Capturing" ? "" : modelData.status
-                            onDoubleClicked: dialog.sourceSettingsRequested(modelData.source)
-                            trailing: [
-                                FluxButton { iconName: "settings"; compact: true; tone: "transparent"
-                                             ToolTip.visible: hovered; ToolTip.text: qsTr("Device, volume and filters")
-                                             onClicked: dialog.sourceSettingsRequested(modelData.source) },
-                                FluxButton { iconName: "remove"; compact: true; tone: "transparent"
-                                             ToolTip.visible: hovered; ToolTip.text: qsTr("Remove")
-                                             onClicked: EngineController.removeGlobalAudio(modelData.source) }
-                            ]
+                    /* A Column: see MonitorDevices. */
+                    Column {
+                        id: globalList
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Repeater {
+                            model: EngineController.globalAudio
+                            delegate: SelectableRow {
+                                required property var modelData
+                                width: globalList.width
+                                height: 32
+                                iconName: modelData.icon
+                                label: modelData.name
+                                detail: modelData.status === "Capturing" ? "" : modelData.status
+                                onDoubleClicked: dialog.sourceSettingsRequested(modelData.source)
+                                trailing: [
+                                    FluxButton { iconName: "settings"; compact: true; tone: "transparent"
+                                                 ToolTip.visible: hovered; ToolTip.text: qsTr("Device, volume and filters")
+                                                 onClicked: dialog.sourceSettingsRequested(modelData.source) },
+                                    FluxButton { iconName: "remove"; compact: true; tone: "transparent"
+                                                 ToolTip.visible: hovered; ToolTip.text: qsTr("Remove")
+                                                 onClicked: EngineController.removeGlobalAudio(modelData.source) }
+                                ]
+                            }
                         }
                     }
                     RowLayout {
@@ -353,25 +366,9 @@ FluxWindow {
                                      onClicked: EngineController.addGlobalAudio("audio_input", "", "") }
                     }
                     Item { Layout.preferredHeight: 6 }
-                    Label { text: qsTr("Monitoring device") }
-                    Where { text: qsTr("Monitoring is kept with the profile “%1”.").arg(Workspace.profile) }
-                    ListView {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.min(contentHeight, 200)
-                        clip: true
-                        model: dialog.devices
-                        boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: ScrollBar {}
-                        delegate: SelectableRow {
-                            required property var modelData
-                            width: ListView.view.width
-                            height: 30
-                            iconName: modelData.id === OutputController.monitorDevice ? "check" : "headphones"
-                            label: modelData.name
-                            selected: modelData.id === OutputController.monitorDevice
-                            onClicked: OutputController.setMonitorDevice(modelData.id)
-                        }
-                    }
+                    Label { text: qsTr("Monitoring devices") }
+                    Where { text: qsTr("Monitoring is kept with the profile “%1”. The same list is under the headphones button of the audio mixer.").arg(Workspace.profile) }
+                    MonitorDevices { Layout.fillWidth: true }
                     Toggle {
                         text: qsTr("Monitor the master")
                         hint: qsTr("Every channel, as the outputs hear them (and the monitor-only ones).")
@@ -388,7 +385,7 @@ FluxWindow {
                         text: OutputController.monitorStatus === "" ? qsTr("Nothing is monitored now.")
                                                                     : qsTr("Monitoring: %1").arg(OutputController.monitorStatus)
                     }
-                    Hint { text: qsTr("Each source's monitoring (off, monitor only, monitor and output) is under the headphones in the audio mixer. Audio is 48 kHz stereo.") }
+                    Hint { text: qsTr("Each source's monitoring and devices are under its headphones in the mixer and in its audio settings; the master and the preview play on the first device. Audio is 48 kHz stereo.") }
                     Item { Layout.fillHeight: true }
                 }
 
@@ -412,12 +409,12 @@ FluxWindow {
                     RowLayout {
                         spacing: 8
                         Label { text: qsTr("Transition"); Layout.fillWidth: true }
-                        FormChoice {
+                        FormChoice { iconName: "transition";
                             Layout.preferredWidth: 160
-                            model: EngineController.transitionKinds
-                            textRole: "label"
-                            currentIndex: EngineController.transitionKinds.findIndex(k => k.id === EngineController.transitionKind)
-                            onActivated: (i) => EngineController.transitionKind = EngineController.transitionKinds[i].id
+                            model: EngineController.transitions
+                            textRole: "name"
+                            currentIndex: EngineController.transitions.findIndex(t => t.id === EngineController.currentTransition)
+                            onActivated: (i) => EngineController.currentTransition = EngineController.transitions[i].id
                         }
                     }
                     RowLayout {
@@ -436,90 +433,150 @@ FluxWindow {
 
                 /* Projectors */
                 ColumnLayout {
-                    spacing: 14
+                    spacing: 10
                     Heading { text: qsTr("Projectors") }
-                    Where { text: qsTr("Kept for the app. Open one with the button or a right click on the program or preview monitor, or from a scene's menu. They apply to the open projectors at once.") }
-                    Label { text: qsTr("Resolution") }
-                    Choices {
-                        options: [
-                            { value: "", label: qsTr("Canvas") },
-                            { value: "1280x720", label: "720p" },
-                            { value: "1920x1080", label: "1080p" },
-                            { value: "2560x1440", label: "1440p" },
-                            { value: "3840x2160", label: "4K" }
-                        ]
-                        current: dialog.values.projectorResolution || ""
-                        onChosen: (value) => AppSettings.setValue("projectorResolution", value)
+                    Where { text: qsTr("Kept for the app. Pick a display and give it something to show, or open a projector with the button or a right click on the program or preview monitor, or from a scene's menu.") }
+                    ScreenSettings {
+                        Layout.fillWidth: true
+                        live: dialog.visible && dialog.page === 4
                     }
-                    Hint { text: qsTr("The size the picture is composited at; a vertical canvas is fitted inside it.") }
-                    Label { text: qsTr("Frame rate") }
-                    Choices {
-                        options: [{ value: 0, label: qsTr("Canvas") }].concat(
-                                     [60, 50, 30, 25, 24, 15].map(f => ({ value: f, label: f + " fps" })))
-                        current: Number(dialog.values.projectorFps || 0)
-                        onChosen: (value) => AppSettings.setValue("projectorFps", value)
+                    FormTabs {
+                        labels: [qsTr("Timers"), qsTr("Options")]
+                        current: dialog.projectorTab
+                        controlled: true
+                        onPicked: (index) => {
+                            dialog.projectorTab = index
+                            projectorScroll.ScrollBar.vertical.position = 0
+                        }
                     }
-                    Hint { text: qsTr("Never more than the canvas's own rate.") }
                     Divider {}
-                    Toggle {
-                        text: qsTr("Always on top")
-                        checked: dialog.values.projectorOnTop === true
-                        onToggled: (on) => AppSettings.setValue("projectorOnTop", on)
+                    ScrollView {
+                        id: projectorScroll
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        contentWidth: availableWidth
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+                        StackLayout {
+                            width: projectorScroll.availableWidth - 12
+                            /* The shown tab's height, not the longest one's. */
+                            height: currentIndex === 0 ? timersTab.implicitHeight : optionsTab.implicitHeight
+                            currentIndex: dialog.projectorTab
+                            TimersSettings { id: timersTab }
+                            ColumnLayout {
+                                id: optionsTab
+                                spacing: 14
+                        Label { text: qsTr("Resolution") }
+                        Choices {
+                            options: [
+                                { value: "", label: qsTr("Canvas") },
+                                { value: "1280x720", label: "720p" },
+                                { value: "1920x1080", label: "1080p" },
+                                { value: "2560x1440", label: "1440p" },
+                                { value: "3840x2160", label: "4K" }
+                            ]
+                            current: dialog.values.projectorResolution || ""
+                            onChosen: (value) => AppSettings.setValue("projectorResolution", value)
+                        }
+                        Hint { text: qsTr("The size the picture is composited at; a vertical canvas is fitted inside it.") }
+                        Label { text: qsTr("Frame rate") }
+                        Choices {
+                            options: [{ value: 0, label: qsTr("Canvas") }].concat(
+                                         [60, 50, 30, 25, 24, 15].map(f => ({ value: f, label: f + " fps" })))
+                            current: Number(dialog.values.projectorFps || 0)
+                            onChosen: (value) => AppSettings.setValue("projectorFps", value)
+                        }
+                        Hint { text: qsTr("Never more than the canvas's own rate.") }
+                        Divider {}
+                        Toggle {
+                            text: qsTr("Always on top")
+                            checked: dialog.values.projectorOnTop === true
+                            onToggled: (on) => AppSettings.setValue("projectorOnTop", on)
+                        }
+                        Toggle {
+                            text: qsTr("Hide the mouse pointer on a full-screen projector")
+                            checked: dialog.values.projectorHideCursor === true
+                            onToggled: (on) => AppSettings.setValue("projectorHideCursor", on)
+                        }
+                        Toggle {
+                            text: qsTr("Projector windows without a title bar")
+                            hint: qsTr("Drag the picture to move the window.")
+                            checked: dialog.values.projectorBorderless === true
+                            onToggled: (on) => AppSettings.setValue("projectorBorderless", on)
+                        }
+                        Toggle {
+                            text: qsTr("Open the projector windows again at the next start")
+                            hint: qsTr("What a display shows full screen is kept above.")
+                            checked: dialog.values.projectorRestore === true
+                            onToggled: (on) => AppSettings.setValue("projectorRestore", on)
+                        }
+                            }
+                        }
                     }
-                    Toggle {
-                        text: qsTr("Hide the mouse pointer on a full-screen projector")
-                        checked: dialog.values.projectorHideCursor === true
-                        onToggled: (on) => AppSettings.setValue("projectorHideCursor", on)
+                }
+
+                /* Teleprompter */
+                ColumnLayout {
+                    spacing: 10
+                    Heading { text: qsTr("Teleprompter") }
+                    Where { text: qsTr("Kept for the app. The script is each scene collection's own.") }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 150
+                        PrompterView {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            height: parent.height
+                            width: Math.min(parent.width, height * Teleprompter.aspect)
+                        }
                     }
-                    Toggle {
-                        text: qsTr("Projector windows without a title bar")
-                        hint: qsTr("Drag the picture to move the window.")
-                        checked: dialog.values.projectorBorderless === true
-                        onToggled: (on) => AppSettings.setValue("projectorBorderless", on)
+                    Divider {}
+                    ScrollView {
+                        id: prompterScroll
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        contentWidth: availableWidth
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        TeleprompterSettings {
+                            width: prompterScroll.availableWidth - 12
+                            onProjectorsRequested: dialog.page = 4
+                        }
                     }
-                    Toggle {
-                        text: qsTr("Open the same projectors at the next start")
-                        checked: dialog.values.projectorRestore === true
-                        onToggled: (on) => AppSettings.setValue("projectorRestore", on)
-                    }
-                    Item { Layout.fillHeight: true }
                 }
 
                 /* Hotkeys and layout */
                 ColumnLayout {
-                    spacing: 14
+                    spacing: 8
                     Heading { text: qsTr("Hotkeys and layout") }
-                    Where { text: qsTr("Kept for the app (layouts.json).") }
-                    RowLayout {
-                        spacing: 8
-                        Label { text: qsTr("Hotkeys for scenes, transitions, outputs and the command palette"); Layout.fillWidth: true }
-                        FluxButton { text: qsTr("Edit hotkeys…"); iconName: "keyboard"; compact: true
-                                     onClicked: { dialog.close(); dialog.hotkeysRequested() } }
+                    HotkeySettings {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        actions: dialog.actions
                     }
+                    Divider {}
                     RowLayout {
                         spacing: 8
-                        Label { text: qsTr("Docks back where they started"); Layout.fillWidth: true }
+                        Label { text: qsTr("Docks back where they started (named layouts are in the header's Layout menu)"); Layout.fillWidth: true }
                         FluxButton { text: qsTr("Reset the layout"); iconName: "refresh"; compact: true
                                      onClicked: dialog.resetLayoutRequested() }
                     }
-                    Hint { text: qsTr("Named layouts, and showing or hiding docks, are in the Layout menu of the header.") }
-                    Item { Layout.fillHeight: true }
                 }
 
                 /* Flux Motion */
                 ColumnLayout {
                     spacing: 14
-                    Heading { text: qsTr("Flux Motion") }
-                    Where { text: qsTr("Titles come from the Flux Motion editor's title store, through its title server.") }
+                    Heading { text: qsTr("Graphics") }
+                    Where { text: qsTr("Graphics come from the Graphics editor's store, through its server.") }
                     Label {
                         Layout.fillWidth: true
-                        text: EngineController.motionState === "loading" ? qsTr("Loading the titles…")
+                        text: EngineController.motionState === "loading" ? qsTr("Loading the graphics…")
                             : EngineController.motionState !== "" ? EngineController.motionState
-                            : qsTr("%n title(s) in Flux Motion", "", EngineController.motionTitles.length)
+                            : qsTr("%n graphic(s)", "", EngineController.motionTitles.length)
                     }
                     RowLayout {
                         spacing: 8
-                        FluxButton { text: qsTr("Reload the titles"); iconName: "refresh"; compact: true
+                        FluxButton { text: qsTr("Reload the graphics"); iconName: "refresh"; compact: true
                                      onClicked: EngineController.refreshMotionTitles() }
                     }
                     Hint { text: qsTr("Its log is %TEMP%\\flux-broadcaster-motion.log.") }

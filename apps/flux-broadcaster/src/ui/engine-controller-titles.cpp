@@ -99,7 +99,7 @@ void EngineController::syncTitleSources()
     if (!engine())
         return;
     std::map<SceneId, std::vector<SourceId>> feeds;
-    const std::set<SourceId> program = sceneSources(m_program);
+    const std::set<SourceId> program = programSources();
     std::set<SourceId> inProgram;
     for (SourceRecord &record : m_sources) {
         if (record.kind != SourceKind::Title)
@@ -150,7 +150,7 @@ void EngineController::updateTitleSetups()
 {
     if (!engine())
         return;
-    const std::set<SourceId> program = sceneSources(m_program);
+    const std::set<SourceId> program = programSources();
     const std::set<SourceId> preview = m_studioMode ? sceneSources(m_preview) : std::set<SourceId>{};
     QVariantList setups;
     for (const SourceRecord &record : m_sources) {
@@ -232,7 +232,8 @@ bool EngineController::deferForUncue(SceneId next, std::function<void()> again)
     m_uncueWaiting.clear();
     if (!m_uncueEnabled || !engine() || next == m_program)
         return false;
-    const std::set<SourceId> staying = sceneSources(next);
+    std::set<SourceId> staying = sceneSources(next);
+    staying.merge(keyedSources());
     for (const SourceId id : sceneSources(m_program)) {
         const SourceRecord *record = findSource(id);
         if (!record || record->kind != SourceKind::Title || staying.count(id) ||

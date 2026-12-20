@@ -29,12 +29,38 @@ ApplicationWindow {
         }
     }
 
-    /* Hotkeys. Each one is also a command in the palette (paletteCommands
-     * lists the same key), so the palette is where they are found. */
-    readonly property var hotkeys: dockManager.hotkeys
-    readonly property bool shortcutsOn: !hotkeysDialog.visible
-    Shortcut { sequence: window.hotkeys.settings || ""; enabled: window.shortcutsOn; onActivated: settingsDialog.open() }
-    Shortcut { sequence: window.hotkeys.fullScreen || ""; enabled: window.shortcutsOn; onActivated: window.toggleFullScreen() }
+    /* Hotkeys (HotkeyActions: every action, global as in OBS). The
+     * interface's own are window shortcuts; each one is also a command in
+     * the palette, so the palette is where they are found. */
+    readonly property var hotkeys: {
+        const first = {}
+        for (const action of hotkeyActions.actions)
+            first[action.id] = action.keys[0] || ""
+        return first
+    }
+    readonly property var interfaceCommands: [
+        { id: "palette", label: qsTr("Command palette"), run: () => commandPalette.open() },
+        { id: "settings", label: qsTr("Settings"), run: () => settingsDialog.open() },
+        { id: "fullScreen", label: qsTr("Full screen"), run: () => window.toggleFullScreen() },
+        { id: "addSource", label: qsTr("Add source"), run: () => sourcesDock.openAdd() },
+        { id: "addScene", label: qsTr("Add scene"), run: () => EngineController.addScene() }
+    ]
+    Instantiator {
+        model: window.interfaceCommands
+        delegate: Shortcut {
+            required property var modelData
+            sequences: (hotkeyActions.byId[modelData.id] || {}).keys || []
+            enabled: !Hotkeys.capturing
+            onActivated: modelData.run()
+        }
+    }
+    HotkeyActions {
+        id: hotkeyActions
+        manager: dockManager
+        window: window
+        interfaceCommands: window.interfaceCommands
+        onSaveReplaysRequested: window.saveReplays()
+    }
 
     /* Full screen: the window covers the whole screen, without the taskbar.
      * Leaving it goes back to how the window was (maximised or not). */
@@ -48,26 +74,7 @@ ApplicationWindow {
             window.visibility = Window.FullScreen
         }
     }
-    Shortcut { sequence: window.hotkeys.palette; enabled: window.shortcutsOn; onActivated: commandPalette.open() }
-    readonly property string transitionLabel: (EngineController.transitionKinds.find(k => k.id === EngineController.transitionKind) || {}).label || ""
-    Shortcut { sequence: window.hotkeys.fade; enabled: window.shortcutsOn && EngineController.studioMode; onActivated: EngineController.transition() }
-    Shortcut { sequence: window.hotkeys.cut; enabled: window.shortcutsOn && EngineController.studioMode; onActivated: EngineController.cut() }
-    Shortcut { sequence: window.hotkeys.studio; enabled: window.shortcutsOn; onActivated: EngineController.studioMode = !EngineController.studioMode }
-    Shortcut { sequence: window.hotkeys.live; enabled: window.shortcutsOn; onActivated: OutputController.toggleLive() }
-    Shortcut { sequence: window.hotkeys.record; enabled: window.shortcutsOn; onActivated: OutputController.toggleKind("record") }
-    Shortcut { sequence: window.hotkeys.replay; enabled: window.shortcutsOn; onActivated: window.saveReplays() }
-    Shortcut { sequence: window.hotkeys.addSource; enabled: window.shortcutsOn; onActivated: addSource.open() }
-    Shortcut { sequence: window.hotkeys.addScene; enabled: window.shortcutsOn; onActivated: EngineController.addScene() }
-    /* Ctrl+1 to Ctrl+9: the first nine scenes (to preview in studio mode). */
-    Instantiator {
-        model: Math.min(9, EngineController.scenes.length)
-        delegate: Shortcut {
-            required property int index
-            sequence: window.hotkeys["scene" + (index + 1)] || ""
-            enabled: window.shortcutsOn
-            onActivated: EngineController.activateScene(index)
-        }
-    }
+    readonly property string transitionLabel: (EngineController.transitions.find(t => t.id === EngineController.currentTransition) || {}).name || ""
 
     function saveReplays() {
         const outputs = OutputController.outputs
@@ -76,6 +83,27 @@ ApplicationWindow {
             if (outputs[i].kind === "replay" && (info.state || "off") !== "off")
                 OutputController.saveReplay(outputs[i].id)
         }
+    }
+
+    readonly property var prompterCommands: [
+        { id: "prompterPlay", icon: "play", label: qsTr("Play / pause"), run: () => Teleprompter.playPause() },
+        { id: "prompterStop", icon: "stop", label: qsTr("Stop"), run: () => Teleprompter.stop() },
+        { id: "prompterRestart", icon: "restart", label: qsTr("Start again"), run: () => Teleprompter.restart() },
+        { id: "prompterTop", icon: "move-up", label: qsTr("To the top"), run: () => Teleprompter.top() },
+        { id: "prompterFaster", icon: "add", label: qsTr("Faster"), run: () => Teleprompter.changeSpeed(5) },
+        { id: "prompterSlower", icon: "remove", label: qsTr("Slower"), run: () => Teleprompter.changeSpeed(-5) },
+        { id: "prompterNext", icon: "next", label: qsTr("Next marker"), run: () => Teleprompter.nextMarker() },
+        { id: "prompterPrevious", icon: "previous", label: qsTr("Previous marker"),
+          run: () => Teleprompter.previousMarker() }
+    ]
+    function openSettings(page) {
+        settingsDialog.page = page === "projectors" ? 4 : 5
+        settingsDialog.open()
+    }
+
+    function openHotkeys() {
+        settingsDialog.page = 6
+        settingsDialog.open()
     }
 
     /* Everything the palette offers, built when it opens. */
@@ -99,22 +127,26 @@ ApplicationWindow {
         add(general, "transition", qsTr("Cut to program"), () => EngineController.cut(), studio ? hotkeys.cut : "", studio)
         add(general, "transition", EngineController.swapScenes ? qsTr("Keep the preview after a transition") : qsTr("Swap preview and program after a transition"),
             () => EngineController.swapScenes = !EngineController.swapScenes, "", studio)
-        for (const kind of EngineController.transitionKinds)
-            add(general, "transition", qsTr("Use transition: %1").arg(kind.label), () => EngineController.transitionKind = kind.id, "",
-                studio && kind.id !== EngineController.transitionKind)
+        for (const transition of EngineController.transitions) {
+            const id = transition.id
+            add(general, "transition", qsTr("Use transition: %1").arg(transition.name),
+                () => EngineController.currentTransition = id, "", id !== EngineController.currentTransition)
+        }
+        add(general, "transition", EngineController.fadedToBlack ? qsTr("Fade back from black") : qsTr("Fade to black"),
+            () => EngineController.fadeToBlack())
 
         const scenes = EngineController.scenes
         const sceneGroup = qsTr("Scene")
         for (let i = 0; i < scenes.length; ++i) {
             const index = i
             add(sceneGroup, "scene", (studio ? qsTr("Preview %1") : qsTr("Switch to %1")).arg(scenes[i].name),
-                () => EngineController.activateScene(index), i < 9 ? (hotkeys["scene" + (i + 1)] || "") : "")
+                () => EngineController.activateScene(index), hotkeys["scene." + scenes[i].id + ".switch"] || "")
         }
         add(sceneGroup, "add", qsTr("Add scene"), () => EngineController.addScene(), hotkeys.addScene)
-        add(qsTr("Source"), "add", qsTr("Add source"), () => addSource.open(), hotkeys.addSource)
+        add(qsTr("Source"), "add", qsTr("Add source"), () => sourcesDock.openAdd(), hotkeys.addSource)
         add(qsTr("Source"), "fit", qsTr("Fit the selected source to the canvas"), () => EngineController.fitLayer(), "",
             EngineController.selectedLayer >= 0)
-        add(qsTr("Audio"), "add", qsTr("Add audio input"), () => addSource.open())
+        add(qsTr("Audio"), "add", qsTr("Add audio input"), () => sourcesDock.openAdd())
 
         const canvases = EngineController.canvases
         for (let i = 0; i < canvases.length; ++i) {
@@ -141,7 +173,7 @@ ApplicationWindow {
         }
 
         const titles = EngineController.titleCues
-        const titleGroup = qsTr("Title")
+        const titleGroup = qsTr("Graphics")
         for (let i = 0; i < titles.length; ++i) {
             const t = titles[i]
             add(titleGroup, "cue", qsTr("Cue %1").arg(t.name), () => EngineController.cueTitle(t.source))
@@ -153,9 +185,12 @@ ApplicationWindow {
             }
             add(titleGroup, "uncue", qsTr("Uncue %1").arg(t.name), () => EngineController.uncueTitle(t.source), "",
                 t.active)
-            add(titleGroup, "edit", qsTr("Edit %1 in Flux Motion").arg(t.name), () => EngineController.editTitle(t.source))
+            add(titleGroup, "edit", qsTr("Edit %1 in the Graphics editor").arg(t.name), () => EngineController.editTitle(t.source))
         }
-        add(titleGroup, "refresh", qsTr("Reload titles from Flux Motion"), () => EngineController.refreshMotionTitles())
+        add(titleGroup, "refresh", qsTr("Reload the graphics"), () => EngineController.refreshMotionTitles())
+
+        for (const c of prompterCommands)
+            add(qsTr("Teleprompter"), c.icon, c.label, c.run, hotkeys[c.id])
 
         const layoutGroup = qsTr("Layout")
         for (const id of Object.keys(dockManager.dockNames)) {
@@ -171,7 +206,7 @@ ApplicationWindow {
         for (const name of dockManager.profileNames)
             add(layoutGroup, "layout", qsTr("Use the layout %1").arg(name), () => dockManager.applyProfile(name))
         add(layoutGroup, "refresh", qsTr("Reset to the default layout"), () => dockManager.resetLayout())
-        add(layoutGroup, "keyboard", qsTr("Hotkeys…"), () => hotkeysDialog.open())
+        add(layoutGroup, "keyboard", qsTr("Hotkeys…"), () => window.openHotkeys())
         add(layoutGroup, "settings", qsTr("Settings…"), () => settingsDialog.open(), hotkeys.settings)
         add(layoutGroup, fullScreen ? "minimize" : "maximize", fullScreen ? qsTr("Leave full screen") : qsTr("Full screen"),
             () => window.toggleFullScreen(), hotkeys.fullScreen)
@@ -484,7 +519,7 @@ ApplicationWindow {
                         property int canvasIndex: -1
                         function popupFor(i) { canvasIndex = i; x = 0; y = 30; open() }
                         padding: 4
-                        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+                        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
                         contentItem: SelectableRow {
                             width: 200
                             iconName: "remove"
@@ -509,50 +544,17 @@ ApplicationWindow {
                         sceneName: (EngineController.scenes[EngineController.previewIndex] || {}).name || ""
                         output: VideoMonitorItem.Preview
                         onProjectorRequested: projectorManager.choose("preview", 0)
+                        editable: EngineController.studioMode
+                        sources: sourcesDock
                     }
-                    ColumnLayout {
+                    StudioControls {
                         visible: EngineController.studioMode
+                        hotkeys: window.hotkeys
                         Layout.fillWidth: false
-                        Layout.preferredWidth: 132
+                        Layout.preferredWidth: 150
+                        Layout.maximumHeight: implicitHeight
+                        Layout.fillHeight: true
                         Layout.alignment: Qt.AlignVCenter
-                        spacing: 8
-                        FluxSwitch {
-                            id: swapSwitch
-                            text: qsTr("Swap")
-                            checked: EngineController.swapScenes
-                            onToggled: (on) => EngineController.swapScenes = on
-                            HoverHandler { id: swapHover }
-                            ToolTip.visible: swapHover.hovered
-                            ToolTip.delay: 500
-                            ToolTip.text: checked ? qsTr("After the transition, the scene that left the program goes to the preview")
-                                                  : qsTr("The preview keeps its scene after the transition")
-                        }
-                        FluxButton { text: qsTr("Cut"); Layout.fillWidth: true; onClicked: EngineController.cut()
-                                     ToolTip.visible: hovered; ToolTip.text: qsTr("Cut to preview (%1)").arg(window.hotkeys.cut || "–") }
-                        FluxButton { text: qsTr("Transition"); iconName: "transition"; Layout.fillWidth: true
-                                     tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.bright
-                                     enabled: !EngineController.transitioning
-                                     onClicked: EngineController.transition()
-                                     ToolTip.visible: hovered; ToolTip.text: qsTr("%1 to preview (%2)").arg(window.transitionLabel).arg(window.hotkeys.fade || "–") }
-                        FormChoice {
-                            Layout.fillWidth: true
-                            model: EngineController.transitionKinds
-                            textRole: "label"
-                            valueRole: "id"
-                            popup.width: 150
-                            currentIndex: EngineController.transitionKinds.findIndex(k => k.id === EngineController.transitionKind)
-                            onActivated: (i) => EngineController.transitionKind = EngineController.transitionKinds[i].id
-                            ToolTip.visible: hovered && !popup.visible
-                            ToolTip.delay: 500
-                            ToolTip.text: qsTr("What the transition does; the sound follows it")
-                        }
-                        NumberField {
-                            Layout.fillWidth: true
-                            label: ""
-                            suffix: "ms"
-                            value: EngineController.transitionMs
-                            onCommitted: (v) => EngineController.transitionMs = v
-                        }
                     }
                     Monitor {
                         id: programMonitor
@@ -564,6 +566,8 @@ ApplicationWindow {
                         onAir: window.anyLive
                         output: VideoMonitorItem.Program
                         onProjectorRequested: projectorManager.choose("program", 0)
+                        editable: !EngineController.studioMode
+                        sources: sourcesDock
                     }
                 }
                 }
@@ -597,100 +601,16 @@ ApplicationWindow {
             title: qsTr("Scenes")
             manager: dockManager
         }
-        Panel {
+        SourcesDock {
             id: sourcesDock
             dockId: "sources"
             title: qsTr("Sources")
-            actions: [
-                FluxButton { iconName: "move-up"; compact: true; tone: "transparent"; enabled: EngineController.selectedLayer > 0
-                             onClicked: EngineController.moveLayer(EngineController.selectedLayer, -1) },
-                FluxButton { iconName: "move-down"; compact: true; tone: "transparent"
-                             enabled: EngineController.selectedLayer >= 0 && EngineController.selectedLayer < EngineController.layers.length - 1
-                             onClicked: EngineController.moveLayer(EngineController.selectedLayer, 1) },
-                FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: EngineController.selectedLayer >= 0
-                             ToolTip.visible: hovered; ToolTip.text: qsTr("Remove source")
-                             onClicked: EngineController.removeLayer(EngineController.selectedLayer) },
-                FluxButton { iconName: "add"; compact: true; tone: "transparent"
-                             ToolTip.visible: hovered; ToolTip.text: qsTr("Add source")
-                             onClicked: addSource.open() }
-            ]
-            AddSourcePopup {
-                id: addSource
-                onAdded: if (EngineController.layers.length > 0) sourceSettings.edit(EngineController.layers[Math.max(0, EngineController.selectedLayer)].source)
-                x: parent.width - width - 4
-                y: 4
-            }
-            /* On a further canvas: whether this scene has a layout of its own there. */
-            Rectangle {
-                id: layoutBanner
-                visible: EngineController.layout !== "main"
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 4
-                height: visible ? layoutColumn.implicitHeight + 16 : 0
-                radius: 6
-                color: Theme.selection
-                Column {
-                    id: layoutColumn
-                    x: 8; y: 8
-                    width: parent.width - 16
-                    spacing: 6
-                    Text {
-                        width: parent.width
-                        wrapMode: Text.WordWrap
-                        text: EngineController.layout === "follows"
-                              ? qsTr("This canvas shows the main layout, scaled to fill it. New sources go to the main layout.")
-                              : qsTr("This scene has its own layout on this canvas.")
-                        color: Theme.text
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.smallFontSize
-                    }
-                    FluxButton {
-                        text: EngineController.layout === "follows" ? qsTr("Customise for this canvas") : qsTr("Follow the main layout")
-                        compact: true
-                        onClicked: EngineController.layout === "follows" ? EngineController.customizeLayout() : EngineController.followMainLayout()
-                    }
-                }
-            }
-            ListView {
-                anchors.fill: parent
-                anchors.margins: 4
-                anchors.topMargin: layoutBanner.visible ? layoutBanner.height + 8 : 4
-                enabled: EngineController.layout !== "follows"
-                opacity: enabled ? 1 : 0.55
-                model: EngineController.layers
-                spacing: 2
-                clip: true
-                delegate: SelectableRow {
-                    required property int index
-                    required property var modelData
-                    width: ListView.view.width
-                    height: 46
-                    iconName: modelData.icon
-                    label: modelData.name
-                    subtitle: modelData.status || ""
-                    selected: index === EngineController.selectedLayer
-                    opacity: modelData.visible ? 1 : 0.5
-                    onClicked: EngineController.selectedLayer = index
-                    onDoubleClicked: sourceSettings.edit(modelData.source)
-                    trailing: [
-                        IconToggle { name: "settings"; ToolTip.visible: settingsHover.hovered; ToolTip.text: qsTr("Source settings")
-                                     HoverHandler { id: settingsHover }
-                                     onClicked: { EngineController.selectedLayer = index; sourceSettings.edit(modelData.source) } },
-                        IconToggle { name: "visible"; on: modelData.visible; onClicked: EngineController.setLayerVisible(index, !modelData.visible) },
-                        IconToggle { name: "lock"; on: modelData.locked; onClicked: EngineController.setLayerLocked(index, !modelData.locked) }
-                    ]
-                }
-            }
-            Text {
-                visible: EngineController.layers.length === 0
-                anchors.centerIn: parent
-                text: qsTr("No sources. Add one with +")
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSize
-            }
+            settingsWindow: sourceSettings
+        }
+        TransitionsDock {
+            id: transitionsDock
+            dockId: "transitions"
+            title: qsTr("Scene Transitions")
         }
         Panel {
             id: propertiesPanel
@@ -824,7 +744,7 @@ ApplicationWindow {
                     Text { visible: props.current.live === true; text: qsTr("Sync"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold; font.capitalization: Font.AllUppercase }
                     FluxButton {
                         visible: props.current.title === true
-                        text: qsTr("Edit in Flux Motion")
+                        text: qsTr("Edit graphic")
                         iconName: "edit"
                         compact: true
                         onClicked: EngineController.editTitle(props.current.source)
@@ -837,11 +757,16 @@ ApplicationWindow {
             id: performanceDock
             dockId: "performance"
             title: qsTr("Performance")
-            PerformanceView {
-                anchors.fill: parent
-                interfaceGpuMs: programMonitor.gpuFrameMs
-                sharedDevice: programMonitor.sharedDevice
+            actions: FluxButton {
+                iconName: "refresh"
+                compact: true
+                tone: "transparent"
+                textColor: Theme.muted
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Reset stats")
+                onClicked: PerformanceMonitor.reset()
             }
+            PerformanceView { anchors.fill: parent }
         }
         CamerasMasksDock {
             id: camerasDock
@@ -855,7 +780,7 @@ ApplicationWindow {
                 FluxButton {
                     iconName: "headphones"; compact: true; tone: "transparent"
                     textColor: OutputController.monitorStatus === "" ? Theme.text
-                             : OutputController.monitorStatus === "Monitoring" ? Theme.accent : Theme.warning
+                             : OutputController.monitorOk ? Theme.accent : Theme.warning
                     ToolTip.visible: hovered && !monitorPopup.visible
                     ToolTip.text: OutputController.monitorStatus === "" ? qsTr("Audio monitoring")
                                 : qsTr("Audio monitoring: %1").arg(OutputController.monitorStatus)
@@ -905,6 +830,9 @@ ApplicationWindow {
                             monitor: modelData.monitor || "off"
                             monitorFeedback: !!modelData.monitorFeedback
                             onMonitorChosen: (mode) => OutputController.setChannelMonitor(channelId, mode)
+                            monitors: OutputController.monitors
+                            monitorOn: modelData.monitorOn || []
+                            onMonitorDeviceToggled: (monitor, on) => OutputController.setChannelMonitorOn(channelId, monitor, on)
                             mono: !!modelData.mono
                             monoSound: !!OutputController.monoSounds[modelData.id]
                             pan: modelData.pan || 0
@@ -945,6 +873,23 @@ ApplicationWindow {
             id: titlesDock
             dockId: "titles"
             manager: dockManager
+            cuesHost: cuesDock.bodyItem
+            cuesToolsHost: cuesDock.actionItem
+        }
+        /* The Graphics dock's live text cues, in a dock of their own. */
+        Panel {
+            id: cuesDock
+            dockId: "cues"
+            title: qsTr("Live Text Cues")
+        }
+        KeyerDock {
+            id: keyerDock
+            dockId: "keyer"
+        }
+        TeleprompterDock {
+            id: teleprompterDock
+            dockId: "teleprompter"
+            onSettingsRequested: (page) => window.openSettings(page)
         }
         Panel {
             id: outputsPanel
@@ -960,7 +905,7 @@ ApplicationWindow {
                 x: outputsPanel.width - width - 8
                 y: 4
                 padding: 4
-                background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+                background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
                 contentItem: Column {
                     width: 220
                     Repeater {
@@ -999,6 +944,7 @@ ApplicationWindow {
                             output: modelData
                             info: OutputController.status[modelData.id] || ({})
                             onToggled: OutputController.toggleOutput(modelData.id)
+                            onEnableRequested: (on) => OutputController.setOutputSetting(modelData.id, "enabled", on)
                             onSettingsRequested: outputSettings.edit(modelData.id)
                             onSaveRequested: OutputController.saveReplay(modelData.id)
                         }
@@ -1008,30 +954,44 @@ ApplicationWindow {
         }
     }
 
+    /* The tooltips' look. The engine has one tooltip for every attached
+     * ToolTip, in all its windows, so it is dressed once. */
+    Component {
+        id: toolTipBackground
+        Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.radius }
+    }
+    Item {
+        Component.onCompleted: {
+            const tip = ToolTip.toolTip
+            tip.background = toolTipBackground.createObject(window)
+            tip.palette.toolTipText = Theme.text
+        }
+    }
+
     DockManager {
         id: dockManager
         docks: ({ scenes: scenesDock, sources: sourcesDock, properties: propertiesPanel,
-                  performance: performanceDock, mixer: mixerDock, titles: titlesDock, outputs: outputsPanel, masks: camerasDock })
+                  performance: performanceDock, mixer: mixerDock, titles: titlesDock, outputs: outputsPanel, masks: camerasDock,
+                  cues: cuesDock, keyer: keyerDock, teleprompter: teleprompterDock, transitions: transitionsDock })
         areas: ({ left: leftArea, right: rightArea, bottom: bottomArea })
         centre: centreSplit
         workspace: workspace
         holder: dockHolder
     }
-    DockMenu { id: dockMenu; manager: dockManager }
     ProjectorManager { id: projectorManager }
-    LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: hotkeysDialog.open() }
-    HotkeysDialog { id: hotkeysDialog; manager: dockManager }
+    LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: window.openHotkeys() }
     SourceSettingsWindow { id: sourceSettings }
     SettingsDialog {
         id: settingsDialog
-        onHotkeysRequested: hotkeysDialog.open()
+        actions: hotkeyActions
         onResetLayoutRequested: dockManager.resetLayout()
         onSourceSettingsRequested: (source) => sourceSettings.edit(source, "audio")
     }
     Component.onCompleted: {
         for (const id in dockManager.docks) {
             const dock = dockManager.docks[id]
-            dock.menuRequested.connect(anchor => dockMenu.openFor(id, anchor))
+            dock.closeRequested.connect(() => dockManager.setHidden(id, true))
+            dock.locked = Qt.binding(() => dockManager.locked)
             dock.dragMoved.connect(p => dockManager.dragMoved(id, p))
             dock.dragFinished.connect(p => dockManager.dragFinished(id, p))
         }

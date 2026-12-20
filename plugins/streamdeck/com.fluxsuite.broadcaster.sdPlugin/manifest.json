@@ -1,0 +1,316 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.fluxsuite.broadcaster",
+  "Name": "Flux Broadcaster",
+  "Version": "0.8.60.0",
+  "Author": "Flux Suite",
+  "Description": "Control Flux Broadcaster: scenes, sources, audio, graphics, streaming and recording.",
+  "Category": "Flux Broadcaster",
+  "CategoryIcon": "imgs/category",
+  "Icon": "imgs/plugin",
+  "URL": "https://github.com/menacius/flux-suite",
+  "CodePath": "bin/plugin.js",
+  "PropertyInspectorPath": "ui/inspector.html",
+  "SDKVersion": 2,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "Nodejs": {
+    "Version": "24"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Actions": [
+    {
+      "UUID": "com.fluxsuite.broadcaster.stream",
+      "Name": "Stream",
+      "Tooltip": "Start or stop streaming",
+      "Icon": "imgs/stream-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/stream-0"
+        },
+        {
+          "Image": "imgs/stream-1"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.record",
+      "Name": "Record",
+      "Tooltip": "Start or stop recording",
+      "Icon": "imgs/record-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/record-0"
+        },
+        {
+          "Image": "imgs/record-1"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.replay",
+      "Name": "Replay Buffer",
+      "Tooltip": "Start or stop the replay buffer",
+      "Icon": "imgs/replay-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/replay-0"
+        },
+        {
+          "Image": "imgs/replay-1"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.replay-save",
+      "Name": "Replay Buffer Save",
+      "Tooltip": "Save the running replay buffer",
+      "Icon": "imgs/replay-save-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/replay-save-0"
+        }
+      ],
+      "SupportedInMultiActions": true
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.output",
+      "Name": "Output",
+      "Tooltip": "Start or stop one output",
+      "Icon": "imgs/output-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/output-0"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.scene",
+      "Name": "Scene",
+      "Tooltip": "Switch scene",
+      "Icon": "imgs/scene-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/scene-0"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.source",
+      "Name": "Source Visibility",
+      "Tooltip": "Show or hide a source",
+      "Icon": "imgs/source-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/source-0"
+        },
+        {
+          "Image": "imgs/source-1"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.filter",
+      "Name": "Filter",
+      "Tooltip": "Enable or disable a filter",
+      "Icon": "imgs/filter-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/filter-0"
+        },
+        {
+          "Image": "imgs/filter-1"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.mute",
+      "Name": "Audio Mixer",
+      "Tooltip": "Mute or unmute an audio source",
+      "Icon": "imgs/mute-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/mute-0"
+        },
+        {
+          "Image": "imgs/mute-1"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.volume",
+      "Name": "Audio Mixer Volume",
+      "Tooltip": "Set or adjust the volume of an audio source",
+      "Icon": "imgs/volume-list",
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/volume-0"
+        }
+      ],
+      "Encoder": {
+        "layout": "$B1",
+        "Icon": "imgs/volume-list",
+        "TriggerDescription": {
+          "Rotate": "Adjust volume",
+          "Push": "Mute / unmute",
+          "Touch": "Mute / unmute"
+        }
+      }
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.media",
+      "Name": "Media Source Control",
+      "Tooltip": "Play, pause, stop or restart a media source",
+      "Icon": "imgs/media-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/media-0"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.studio",
+      "Name": "Studio Mode",
+      "Tooltip": "Turn Studio Mode on or off",
+      "Icon": "imgs/studio-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/studio-0"
+        },
+        {
+          "Image": "imgs/studio-1"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.transition",
+      "Name": "Transition",
+      "Tooltip": "Take the preview to the program in Studio Mode",
+      "Icon": "imgs/transition-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/transition-0"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.scene-transition",
+      "Name": "Scene Transition",
+      "Tooltip": "Choose the scene transition",
+      "Icon": "imgs/scene-transition-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/scene-transition-0"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.collection",
+      "Name": "Scene Collection",
+      "Tooltip": "Switch scene collection",
+      "Icon": "imgs/collection-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/collection-0"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.profile",
+      "Name": "Profile",
+      "Tooltip": "Switch profile",
+      "Icon": "imgs/profile-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/profile-0"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.graphic",
+      "Name": "Graphic",
+      "Tooltip": "Cue a Flux Motion graphic on or out",
+      "Icon": "imgs/graphic-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/graphic-0"
+        }
+      ]
+    }
+  ]
+}

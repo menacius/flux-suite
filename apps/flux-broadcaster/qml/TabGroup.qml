@@ -3,7 +3,8 @@ import QtQuick.Controls.Basic
 
 /* One place in a dock area: a dock, or several docks as tabs. The tabs sit
  * on any side and show text, an icon or both; right-click them to change
- * that. A tab drags out like a dock's title bar. DockManager creates these. */
+ * that. A tab drags along the tabs to change their order, or out like a
+ * dock's title bar. DockManager creates these. */
 Item {
     id: slot
     property var manager // DockManager (var: the types refer to each other)
@@ -33,6 +34,25 @@ Item {
     readonly property bool sideTabs: tabPosition === "left" || tabPosition === "right"
     readonly property int stripSize: sideTabs ? (tabStyle === "icon" ? 36 : 124) : 30
 
+    /* Where a drop on the tabs puts the dock: before which tab. */
+    function tabDropAt(p) {
+        if (!tabbed) return null
+        const s = manager.rectOf(strip)
+        if (!manager.inside(s, p)) return null
+        let before = "", edge = 0
+        for (let i = 0; i < tabRepeater.count; ++i) {
+            const tab = tabRepeater.itemAt(i)
+            const r = manager.rectOf(tab)
+            if (sideTabs ? p.y < r.y + r.height / 2 : p.x < r.x + r.width / 2) {
+                before = tab.modelData
+                edge = sideTabs ? r.y - 2 : r.x - 2
+                break
+            }
+            edge = sideTabs ? r.y + r.height : r.x + r.width
+        }
+        const line = sideTabs ? Qt.rect(s.x + 2, edge, s.width - 4, 3) : Qt.rect(edge, s.y + 2, 3, s.height - 4)
+        return { strip: group.docks.find(d => d !== manager.dragging), before: before, line: line, area: area }
+    }
     function select(id) {
         current = id
         manager.setCurrent(area, groupIndex, id)
@@ -79,6 +99,8 @@ Item {
             contentWidth: tabs.width
             contentHeight: tabs.height
             clip: true
+            /* Only when they do not fit, so that a drag moves the tab. */
+            interactive: contentWidth > width || contentHeight > height
             flickableDirection: slot.sideTabs ? Flickable.VerticalFlick : Flickable.HorizontalFlick
             Grid {
                 id: tabs
@@ -86,6 +108,7 @@ Item {
                 columns: slot.sideTabs ? 1 : -1
                 spacing: 2
                 Repeater {
+                    id: tabRepeater
                     model: slot.shown
                     delegate: Rectangle {
                         id: tab
@@ -143,6 +166,7 @@ Item {
                             onTapped: (point) => tabMenu.openAt(tab, point.position)
                         }
                         DragHandler {
+                            enabled: !slot.manager.locked
                             target: null
                             onCentroidChanged: if (active) slot.manager.dragMoved(tab.modelData, centroid.scenePosition)
                             onActiveChanged: if (!active) slot.manager.dragFinished(tab.modelData, centroid.scenePosition)
@@ -172,7 +196,7 @@ Item {
             open()
         }
         padding: 4
-        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
         component Heading: Text {
             color: Theme.muted
             font.family: Theme.fontFamily
@@ -187,36 +211,40 @@ Item {
             width: 210
             Heading { text: qsTr("Tab position") }
             Repeater {
-                model: [["top", qsTr("Top")], ["bottom", qsTr("Bottom")], ["left", qsTr("Left")], ["right", qsTr("Right")]]
+                model: [["top", qsTr("Top"), "arrow-up"], ["bottom", qsTr("Bottom"), "arrow-down"],
+                        ["left", qsTr("Left"), "arrow-left"], ["right", qsTr("Right"), "arrow-right"]]
                 delegate: SelectableRow {
                     required property var modelData
                     width: 210
-                    iconName: slot.tabPosition === modelData[0] ? "check" : ""
+                    iconName: modelData[2]
+                    selected: slot.tabPosition === modelData[0]
                     label: modelData[1]
                     onClicked: { tabMenu.close(); slot.manager.setGroupOption(slot.area, slot.groupIndex, "tabPosition", modelData[0]) }
                 }
             }
             Heading { text: qsTr("Tabs show") }
             Repeater {
-                model: [["text", qsTr("Text")], ["icon", qsTr("Icon")], ["both", qsTr("Text and icon")]]
+                model: [["text", qsTr("Text"), "text"], ["icon", qsTr("Icon"), "photo"], ["both", qsTr("Text and icon"), "view-thumbs"]]
                 delegate: SelectableRow {
                     required property var modelData
                     width: 210
-                    iconName: slot.tabStyle === modelData[0] ? "check" : ""
+                    iconName: modelData[2]
+                    selected: slot.tabStyle === modelData[0]
                     label: modelData[1]
                     onClicked: { tabMenu.close(); slot.manager.setGroupOption(slot.area, slot.groupIndex, "tabs", modelData[0]) }
                 }
             }
-            Rectangle { width: 210; height: 1; color: Theme.border }
+            Rectangle { width: 210; height: 1; color: Theme.border; visible: !slot.manager.locked }
             SelectableRow {
                 width: 210
+                visible: !slot.manager.locked
                 iconName: "layout"
                 label: qsTr("Detach %1").arg(slot.manager.dockNames[slot.current] || "")
                 onClicked: { tabMenu.close(); slot.manager.detach(slot.current) }
             }
             SelectableRow {
                 width: 210
-                visible: slot.inStack
+                visible: slot.inStack && !slot.manager.locked
                 iconName: "layout"
                 label: qsTr("Out of the stack")
                 onClicked: { tabMenu.close(); slot.manager.unstack(slot.current) }

@@ -102,6 +102,10 @@ public:
     /* Flux Motion: the title server link (started on first use), its titles
      * (waits for the server), and live control of a title source. */
     std::shared_ptr<MotionLink> motion();
+    /* Titles come from this Flux Motion project scope (the scene
+     * collection's). Call with no title sources open; a change restarts the
+     * title server when it is next used. */
+    void setTitleScope(const std::string &scope);
     std::vector<MotionTitle> motionTitles(std::string *error);
     /* MotionLink::storeChanges() of a running link; 0 before one starts. */
     std::uint64_t motionStoreChanges();
@@ -211,6 +215,8 @@ private:
     std::unique_ptr<TexturePool> m_pool;
     /* Before the sources: title sources keep using it until they are gone. */
     std::shared_ptr<MotionLink> m_motion;
+    std::wstring m_titleScope;                /* with m_motionMutex held */
+    std::weak_ptr<MotionLink> m_feedLink;     /* render thread: who has the mask scenes */
     std::mutex m_motionMutex;
     std::unique_ptr<D3D11Bridge> m_bridge;
     std::mutex m_bridgeMutex;

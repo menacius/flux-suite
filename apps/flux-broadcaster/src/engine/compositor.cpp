@@ -15,17 +15,25 @@ const char *transition_kind_id(TransitionKind kind)
     switch (kind) {
     case TransitionKind::Cut: return "cut";
     case TransitionKind::Fade: return "fade";
-    case TransitionKind::FadeBlack: return "fade_black";
-    case TransitionKind::Wipe: return "wipe";
+    case TransitionKind::FadeColor: return "fade_color";
+    case TransitionKind::Swipe: return "swipe";
     case TransitionKind::Slide: return "slide";
+    case TransitionKind::LumaWipe: return "luma_wipe";
+    case TransitionKind::Stinger: return "stinger";
     }
     return "fade";
 }
 
 bool transition_kind_from_id(const std::string &id, TransitionKind &kind)
 {
-    for (const TransitionKind k : {TransitionKind::Cut, TransitionKind::Fade, TransitionKind::FadeBlack,
-                                   TransitionKind::Wipe, TransitionKind::Slide})
+    /* The names of earlier collections. */
+    if (id == "fade_black" || id == "wipe") {
+        kind = id == "wipe" ? TransitionKind::LumaWipe : TransitionKind::FadeColor;
+        return true;
+    }
+    for (const TransitionKind k : {TransitionKind::Cut, TransitionKind::Fade, TransitionKind::FadeColor,
+                                   TransitionKind::Swipe, TransitionKind::Slide, TransitionKind::LumaWipe,
+                                   TransitionKind::Stinger})
         if (id == transition_kind_id(k)) {
             kind = k;
             return true;
@@ -33,17 +41,26 @@ bool transition_kind_from_id(const std::string &id, TransitionKind &kind)
     return false;
 }
 
-TransitionLevels transition_levels(TransitionKind kind, double progress)
+TransitionLevels transition_levels(const ActiveTransition &transition, double progress)
 {
-    if (progress >= 1.0 || kind == TransitionKind::Cut)
+    if (progress >= 1.0 || transition.kind == TransitionKind::Cut)
         return {0.0f, 1.0f};
-    const float mix = transition_mix(progress);
-    if (kind == TransitionKind::FadeBlack)
-        return {std::max(0.0f, 1.0f - 2.0f * mix), std::max(0.0f, 2.0f * mix - 1.0f)};
     constexpr float kHalfPi = 1.57079633f;
+    const float mix = transition_mix(progress);
+    const auto outThenIn = [](float at, float point) {
+        point = std::clamp(point, 0.01f, 0.99f);
+        return TransitionLevels{std::max(0.0f, 1.0f - at / point), std::max(0.0f, (at - point) / (1.0f - point))};
+    };
+    if (transition.kind == TransitionKind::FadeColor)
+        return outThenIn(mix, transition.colorPoint);
+    if (transition.kind == TransitionKind::Stinger) {
+        const float at = float(std::clamp(progress, 0.0, 1.0));
+        if (!transition.audioCrossfade)
+            return outThenIn(at, transition.point);
+        return {std::cos(at * kHalfPi), std::sin(at * kHalfPi)};
+    }
     return {std::cos(mix * kHalfPi), std::sin(mix * kHalfPi)};
 }
-
 
 namespace {
 
@@ -72,6 +89,10 @@ DrawConstants layer_constants(const Canvas &canvas, const LayerTransform &t, con
     k.uvRect[1] = t.cropTop / sh;
     k.uvRect[2] = 1.0f - t.cropRight / sw;
     k.uvRect[3] = 1.0f - t.cropBottom / sh;
+    if (t.flipH)
+        std::swap(k.uvRect[0], k.uvRect[2]);
+    if (t.flipV)
+        std::swap(k.uvRect[1], k.uvRect[3]);
     k.params[0] = std::clamp(t.opacity, 0.0f, 1.0f);
     k.params[3] = W / H;
     k.color[0] = picture.scale;
@@ -120,6 +141,43 @@ LayerTransform place(LayerTransform t, const Placement &p)
     t.width *= p.scale;
     t.height *= p.scale;
     return t;
+}
+
+/* A layer on its way in or out: `at` is how much of it is there, 0..1. */
+void apply_item_transition(const ItemTransition &item, float at, const Canvas &target,
+                           const SourcePicture &picture, LayerTransform &t)
+{
+    const Direction d = item.direction;
+    if (item.kind == ItemTransition::Kind::Fade) {
+        t.opacity *= at;
+    } else if (item.kind == ItemTransition::Kind::Slide) {
+        /* In from the edge the direction starts at, to where it belongs. */
+        const float away = 1.0f - at;
+        if (d == Direction::Left)
+            t.x += away * (float(target.width) - t.x);
+        else if (d == Direction::Right)
+            t.x -= away * (t.x + t.width);
+        else if (d == Direction::Up)
+            t.y += away * (float(target.height) - t.y);
+        else
+            t.y -= away * (t.y + t.height);
+    } else if (item.kind == ItemTransition::Kind::Swipe) {
+        /* Uncovered in the direction, by cutting what is not there yet. */
+        const float away = 1.0f - at;
+        const bool across = d == Direction::Left || d == Direction::Right;
+        const float crop = across ? float(picture.width) - t.cropLeft - t.cropRight
+                                  : float(picture.height) - t.cropTop - t.cropBottom;
+        const float gone = away * crop, size = (across ? t.width : t.height) * away;
+        /* A flipped picture is cut on the other side of the source. */
+        const bool fromStart = (d == Direction::Left || d == Direction::Up) != (across ? t.flipH : t.flipV);
+        float &side = across ? (fromStart ? t.cropLeft : t.cropRight) : (fromStart ? t.cropTop : t.cropBottom);
+        side += gone;
+        (across ? t.width : t.height) -= size;
+        if (d == Direction::Left)
+            t.x += size;
+        else if (d == Direction::Up)
+            t.y += size;
+    }
 }
 
 void bind_target(PassContext &pass, RGHandle target, const CompositorPipelines &pipelines)
@@ -471,49 +529,66 @@ const SourcePicture *Compositor::upscaled(SourceFrameContext &frame, SourceId id
     return &m_upscaled.emplace(key, result).first->second;
 }
 
+std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, const RenderState &state,
+                                                    const Scene &scene, CanvasId canvasId, std::uint32_t width,
+                                                    std::uint32_t height, const SourceLookup &sources,
+                                                    bool toneMapHdr, float opacity)
+{
+    std::vector<Draw> draws;
+    const Canvas canvas = state.canvasSize(canvasId);
+    bool own = false;
+    const std::vector<Layer> &layers = scene.layersFor(canvasId, &own);
+    /* Layers are laid out on `layout`; a canvas without its own layout
+     * shows the main one scaled to cover it. Then into the target. */
+    const Canvas layout = own ? canvas : state.canvas;
+    const Placement toCanvas = own ? Placement{} : cover(state.canvas, canvas);
+    const Canvas targetSize{width, height, canvas.fps};
+    const Placement total = then(toCanvas, contain(canvas, targetSize));
+    for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
+        if (!layer->drawn(frame.timeSeconds) || layer->transform.opacity <= 0.0f)
+            continue;
+        const SourcePicture *pic = shown(frame, layer->source, sources, toneMapHdr);
+        if (!pic)
+            continue;
+        LayerTransform transform = layer->transform;
+        transform.opacity *= opacity;
+        if (transform.fit)
+            transform = fit_to_canvas(layout, pic->width, pic->height, transform);
+        LayerTransform placed = place(transform, total);
+        if (const double progress = layer->itemProgress(frame.timeSeconds); progress < 1.0) {
+            const float at = transition_mix(layer->visible ? progress : 1.0 - progress);
+            apply_item_transition(layer->visible ? layer->show : layer->hide, at, targetSize, *pic, placed);
+            /* Moving or partly there: drawn as it is, without upscaling. */
+            draws.push_back({*pic, layer_constants(targetSize, placed, *pic, toneMapHdr)});
+            continue;
+        }
+        /* FSR 1 where the layer is drawn larger than its (cropped) picture. */
+        if (transform.scaling == LayerScaling::Fsr) {
+            const std::uint32_t w = std::uint32_t(std::lround(std::abs(placed.width)));
+            const std::uint32_t h = std::uint32_t(std::lround(std::abs(placed.height)));
+            const float cropW = float(pic->width) - transform.cropLeft - transform.cropRight;
+            const float cropH = float(pic->height) - transform.cropTop - transform.cropBottom;
+            if (w >= 1 && h >= 1 && w <= 8192 && h <= 8192 && cropW >= 1 && cropH >= 1 &&
+                (float(w) > cropW * 1.01f || float(h) > cropH * 1.01f)) {
+                if (const SourcePicture *up = upscaled(frame, layer->source, *pic, transform, w, h, toneMapHdr)) {
+                    placed.cropLeft = placed.cropTop = placed.cropRight = placed.cropBottom = 0;
+                    draws.push_back({*up, layer_constants(targetSize, placed, *up, toneMapHdr)});
+                    continue;
+                }
+            }
+        }
+        draws.push_back({*pic, layer_constants(targetSize, placed, *pic, toneMapHdr)});
+    }
+    return draws;
+}
+
 void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state, const Scene *scene,
                              CanvasId canvasId, RGHandle target, std::uint32_t width, std::uint32_t height,
                              const SourceLookup &sources, bool toneMapHdr)
 {
     std::vector<Draw> draws;
-    if (scene) {
-        const Canvas canvas = state.canvasSize(canvasId);
-        bool own = false;
-        const std::vector<Layer> &layers = scene->layersFor(canvasId, &own);
-        /* Layers are laid out on `layout`; a canvas without its own layout
-         * shows the main one scaled to cover it. Then into the target. */
-        const Canvas layout = own ? canvas : state.canvas;
-        const Placement toCanvas = own ? Placement{} : cover(state.canvas, canvas);
-        const Canvas targetSize{width, height, canvas.fps};
-        const Placement total = then(toCanvas, contain(canvas, targetSize));
-        for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
-            if (!layer->visible || layer->transform.opacity <= 0.0f)
-                continue;
-            const SourcePicture *pic = shown(frame, layer->source, sources, toneMapHdr);
-            if (!pic)
-                continue;
-            LayerTransform transform = layer->transform;
-            if (transform.fit)
-                transform = fit_to_canvas(layout, pic->width, pic->height, transform);
-            LayerTransform placed = place(transform, total);
-            /* FSR 1 where the layer is drawn larger than its (cropped) picture. */
-            if (transform.scaling == LayerScaling::Fsr) {
-                const std::uint32_t w = std::uint32_t(std::lround(std::abs(placed.width)));
-                const std::uint32_t h = std::uint32_t(std::lround(std::abs(placed.height)));
-                const float cropW = float(pic->width) - transform.cropLeft - transform.cropRight;
-                const float cropH = float(pic->height) - transform.cropTop - transform.cropBottom;
-                if (w >= 1 && h >= 1 && w <= 8192 && h <= 8192 && cropW >= 1 && cropH >= 1 &&
-                    (float(w) > cropW * 1.01f || float(h) > cropH * 1.01f)) {
-                    if (const SourcePicture *up = upscaled(frame, layer->source, *pic, transform, w, h, toneMapHdr)) {
-                        placed.cropLeft = placed.cropTop = placed.cropRight = placed.cropBottom = 0;
-                        draws.push_back({*up, layer_constants(targetSize, placed, *up, toneMapHdr)});
-                        continue;
-                    }
-                }
-            }
-            draws.push_back({*pic, layer_constants(targetSize, placed, *pic, toneMapHdr)});
-        }
-    }
+    if (scene)
+        draws = sceneDraws(frame, state, *scene, canvasId, width, height, sources, toneMapHdr, 1.0f);
     const std::string name = scene ? "Scene " + scene->name : "Empty scene";
     if (!scene || !has_enabled(scene->filters)) {
         drawPass(frame, name, std::move(draws), target);
@@ -544,7 +619,7 @@ void Compositor::buildScene(SourceFrameContext &frame, const RenderState &state,
 }
 
 void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, std::vector<Draw> draws,
-                          RGHandle target)
+                          RGHandle target, bool clear)
 {
     const CompositorPipelines &pipelines = frame.pipelines;
     auto builder = frame.graph.addPass(name, [draws, target, &pipelines](PassContext &pass) {
@@ -588,49 +663,116 @@ void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, st
             list->DrawInstanced(4, 1, 0, 0);
         }
     });
-    builder.write(target, true, {0.0f, 0.0f, 0.0f, 1.0f});
+    builder.write(target, clear, {0.0f, 0.0f, 0.0f, 1.0f});
     for (const Draw &draw : draws)
         builder.read(draw.picture.texture);
 }
 
 void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state, CanvasId canvas,
                              const Targets &targets, std::uint32_t width, std::uint32_t height,
-                             const SourceLookup &sources, bool toneMapHdr)
+                             const SourceLookup &sources, bool toneMapHdr, bool keys)
 {
     const RGTextureDesc desc{width, height, kCanvasFormat};
     const CompositorPipelines &pipelines = frame.pipelines;
 
     const double progress = state.transitionProgress(frame.timeSeconds);
+    const bool moving = progress < 1.0;
+    const ActiveTransition &t = state.transition;
 
-    if (progress < 1.0) {
-        const RGHandle from = frame.graph.createTexture(desc, "Transition from");
-        const RGHandle to = frame.graph.createTexture(desc, "Transition to");
-        renderScene(frame, state, state.find(state.transition.from), canvas, from, width, height, sources,
-                    toneMapHdr);
-        renderScene(frame, state, state.find(state.program), canvas, to, width, height, sources, toneMapHdr);
-        const float mix = transition_mix(progress);
-        const TransitionKind kind = state.transition.kind;
-        const float shape = kind == TransitionKind::FadeBlack ? 1.0f
-                            : kind == TransitionKind::Wipe    ? 2.0f
-                            : kind == TransitionKind::Slide   ? 3.0f
-                                                              : 0.0f;
-        const RGHandle program = targets.program;
-        frame.graph.addPass("Transition", [from, to, program, mix, shape, &pipelines](PassContext &pass) {
+    /* The keyer's layers over (or under) the Transitions layer, bottom first.
+     * `side`: -1 the scene that leaves, 1 the one that comes, 0 neither. A key
+     * under the layer that went on or off with the scene change is shown on
+     * its own side of the transition only. */
+    const auto drawKeys = [&](RGHandle target, bool over, int side) {
+        if (!keys)
+            return;
+        std::vector<Draw> keyed;
+        for (const DownstreamKey &key : state.keys) {
+            if (key.overTransition != over)
+                continue;
+            float level = key.level(frame.timeSeconds);
+            if (side && key.seconds > 0.0 && key.start >= t.startSeconds - 0.001)
+                level = side < 0 ? key.from : key.to;
+            if (level <= 0.0f)
+                continue;
+            if (key.scene) {
+                if (const Scene *scene = state.find(key.scene))
+                    for (Draw &draw :
+                         sceneDraws(frame, state, *scene, canvas, width, height, sources, toneMapHdr, level))
+                        keyed.push_back(std::move(draw));
+            } else if (const SourcePicture *pic = shown(frame, key.source, sources, toneMapHdr)) {
+                const Canvas targetSize{width, height, 0};
+                LayerTransform transform = fit_to_canvas(targetSize, pic->width, pic->height);
+                transform.opacity = level;
+                keyed.push_back({*pic, layer_constants(targetSize, transform, *pic, toneMapHdr)});
+            }
+        }
+        if (!keyed.empty())
+            drawPass(frame, "Downstream keyer", std::move(keyed), target, false);
+    };
+
+    /* One pass from two pictures: the transition shader's shapes. */
+    const auto mixPass = [&](const char *name, RGHandle from, RGHandle to, RGHandle target, DrawConstants k) {
+        frame.graph.addPass(name, [from, to, target, k, &pipelines](PassContext &pass) {
             ID3D12GraphicsCommandList *list = pass.list();
-            bind_target(pass, program, pipelines);
+            bind_target(pass, target, pipelines);
             list->SetPipelineState(pipelines.get(Pipeline::Crossfade));
             list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
                                                  pass.srvTable({pass.srv(from), pass.srv(to)}));
-            DrawConstants k = full_target();
-            k.params[2] = mix;
-            k.params[3] = shape;
             list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
                                                 sizeof(DrawConstants) / 4, &k, 0);
             list->DrawInstanced(4, 1, 0, 0);
-        }).read(from).read(to).write(program);
+        }).read(from).read(to).write(target);
+    };
+
+    /* Fading to black covers everything, so it is made last. */
+    const float black = keys ? state.black(frame.timeSeconds) : 0.0f;
+    const RGHandle program = black > 0.0f ? frame.graph.createTexture(desc, "Before black") : targets.program;
+
+    if (moving && t.kind != TransitionKind::Stinger) {
+        const RGHandle from = frame.graph.createTexture(desc, "Transition from");
+        const RGHandle to = frame.graph.createTexture(desc, "Transition to");
+        renderScene(frame, state, state.find(t.from), canvas, from, width, height, sources, toneMapHdr);
+        drawKeys(from, false, -1);
+        renderScene(frame, state, state.find(state.program), canvas, to, width, height, sources, toneMapHdr);
+        drawKeys(to, false, 1);
+        DrawConstants k = full_target();
+        k.params[0] = float(t.color);
+        k.params[1] = t.colorPoint;
+        k.params[2] = transition_mix(progress);
+        k.params[3] = float(t.kind);
+        k.color[0] = t.kind == TransitionKind::LumaWipe ? float(t.pattern) : float(t.direction);
+        k.color[1] = t.softness;
+        k.color[2] = t.kind == TransitionKind::LumaWipe ? (t.invert ? 1.0f : 0.0f) : (t.swipeIn ? 1.0f : 0.0f);
+        k.color[3] = float(width) / float(height);
+        mixPass("Transition", from, to, program, k);
+    } else if (moving) {
+        /* A stinger: the old scene until its point, the new one after. */
+        const bool past = progress >= t.point;
+        renderScene(frame, state, state.find(past ? state.program : t.from), canvas, program, width, height,
+                    sources, toneMapHdr);
+        drawKeys(program, false, past ? 1 : -1);
+        if (const SourcePicture *pic = shown(frame, t.media, sources, toneMapHdr)) {
+            /* The video covers the canvas, on the Transitions layer. */
+            const Canvas targetSize{width, height, 0};
+            const Placement p = cover({pic->width, pic->height, 0}, targetSize);
+            const LayerTransform full{p.dx, p.dy, float(pic->width) * p.scale, float(pic->height) * p.scale};
+            std::vector<Draw> draw;
+            draw.push_back({*pic, layer_constants(targetSize, full, *pic, toneMapHdr)});
+            drawPass(frame, "Stinger", std::move(draw), program, false);
+        }
     } else {
-        renderScene(frame, state, state.find(state.program), canvas, targets.program, width, height, sources,
-                    toneMapHdr);
+        renderScene(frame, state, state.find(state.program), canvas, program, width, height, sources, toneMapHdr);
+        drawKeys(program, false, 0);
+    }
+    drawKeys(program, true, 0);
+
+    if (black > 0.0f) {
+        DrawConstants k = full_target();
+        k.params[1] = 1.0f; /* FadeColor to black, all of the way at 1 */
+        k.params[2] = black;
+        k.params[3] = float(TransitionKind::FadeColor);
+        mixPass("Fade to black", program, program, targets.program, k);
     }
 
     if (targets.preview.valid())

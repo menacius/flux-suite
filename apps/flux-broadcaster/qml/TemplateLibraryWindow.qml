@@ -380,7 +380,7 @@ FluxWindow {
         width: 360
         padding: 14
         modal: true
-        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
         contentItem: ColumnLayout {
             spacing: 10
             FormLabel { text: qsTr("Delete “%1”?").arg(win.chosen ? win.chosen.title : ""); font.weight: Font.DemiBold }

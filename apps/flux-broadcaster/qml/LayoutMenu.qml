@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 /* The header's Layout menu: show or hide each dock, named layouts (apply,
- * save the current one, delete), reset, hotkeys. */
+ * save the current one, delete), lock, reset, hotkeys. */
 Popup {
     id: menu
     property DockManager manager
@@ -11,7 +11,7 @@ Popup {
 
     padding: 6
     width: 280
-    background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+    background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
 
     component Heading: Text {
         color: Theme.muted
@@ -33,8 +33,9 @@ Popup {
                 required property string modelData
                 readonly property bool shown: menu.manager && (menu.manager.revision, !menu.manager.isHidden(modelData))
                 width: menu.width - 12
-                iconName: shown ? "check" : ""
+                iconName: menu.manager.dockIcons[modelData]
                 label: menu.manager.dockNames[modelData]
+                trailing: FluxIcon { visible: shown; name: "check"; size: 14; color: Theme.accentText }
                 onClicked: menu.manager.setHidden(modelData, shown)
             }
         }
@@ -84,6 +85,18 @@ Popup {
             }
         }
         Rectangle { width: menu.width - 12; height: 1; color: Theme.border }
+        SelectableRow {
+            width: menu.width - 12
+            iconName: "lock"
+            label: qsTr("Lock Layout")
+            onClicked: menu.manager.setLocked(!menu.manager.locked)
+            trailing: FluxSwitch { // shows the state; the row takes the click
+                enabled: false
+                width: 36
+                spacing: 0
+                checked: menu.manager !== null && menu.manager.locked
+            }
+        }
         SelectableRow {
             width: menu.width - 12
             iconName: "refresh"

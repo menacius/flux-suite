@@ -42,7 +42,7 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: options.setup.supported === false
         color: Theme.warning
-        text: qsTr("Cameras and Scene Masks need a newer Flux Motion: update Flux Motion.")
+        text: qsTr("Cameras and Scene Masks need a newer Graphics version: update Graphics.")
     }
 
     FluxSwitch {
@@ -153,7 +153,7 @@ ColumnLayout {
                         font.pixelSize: Theme.fontSize
                         font.weight: Font.DemiBold
                     }
-                    FormChoice {
+                    FormChoice { iconName: "scene";
                         Layout.preferredWidth: 150
                         model: options.sceneChoices
                         textRole: "name"
@@ -203,7 +203,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     visible: card.assigned
                     spacing: 6
-                    FormChoice {
+                    FormChoice { iconName: "source-camera";
                         id: fit
                         readonly property var choices: [
                             { id: 0, name: qsTr("Fit to the box") }, { id: 1, name: qsTr("Fill horizontally") },
@@ -216,7 +216,7 @@ ColumnLayout {
                         currentIndex: Math.max(0, choices.findIndex(c => c.id === card.mask.box))
                         onActivated: (i) => card.set("box", choices[i].id)
                     }
-                    FormChoice {
+                    FormChoice { iconName: "center";
                         Layout.fillWidth: true
                         model: [qsTr("Top left"), qsTr("Top"), qsTr("Top right"), qsTr("Left"), qsTr("Center"),
                                 qsTr("Right"), qsTr("Bottom left"), qsTr("Bottom"), qsTr("Bottom right")]

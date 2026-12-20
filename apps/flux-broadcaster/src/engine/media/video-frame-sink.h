@@ -17,6 +17,7 @@ struct VideoFeed {
     enum class Kind { Canvas, Source };
     Kind kind = Kind::Canvas;
     std::uint64_t id = 0; /* canvas id (0: main) or source id */
+    bool clean = false;   /* a canvas without the downstream keyer's pictures */
 
     bool operator==(const VideoFeed &) const = default;
     auto operator<=>(const VideoFeed &) const = default;

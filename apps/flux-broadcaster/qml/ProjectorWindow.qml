@@ -69,6 +69,8 @@ ApplicationWindow {
     Component.onDestruction: EngineController.removeProjector(number)
     onClosing: (close) => { close.accepted = false; Qt.callLater(win.closeRequested) }
 
+    readonly property string timersTarget: fullScreen ? Screens.key(Qt.application.screens[screenIndex]) : "windows"
+
     VideoMonitorItem {
         id: video
         anchors.centerIn: parent
@@ -79,6 +81,10 @@ ApplicationWindow {
     FrameAnimation {
         running: win.visible
         onTriggered: video.update()
+    }
+    TimersOverlay {
+        anchors.fill: parent
+        visible: Screens.timersOn(win.timersTarget)
     }
     MouseArea {
         anchors.fill: parent
@@ -97,20 +103,19 @@ ApplicationWindow {
             win.fullScreenRequested(win.fullScreen ? -1 : Math.max(0, at))
         }
     }
-    Menu {
+    FluxMenu {
         id: menu
-        palette { window: Theme.raised; windowText: Theme.text; text: Theme.text; base: Theme.raised
-                  light: Theme.hover; midlight: Theme.hover; dark: Theme.borderStrong; mid: Theme.borderStrong }
-        MenuItem {
-            text: qsTr("Always on top"); checkable: true; checked: win.values.projectorOnTop === true
+        FluxMenuItem {
+            iconName: "to-top"; text: qsTr("Always on top"); checkable: true; checked: win.values.projectorOnTop === true
             onTriggered: AppSettings.setValue("projectorOnTop", checked)
         }
-        MenuItem {
+        FluxMenuItem {
+            iconName: win.fullScreen ? "minimize" : "maximize"
             text: win.fullScreen ? qsTr("In a window") : qsTr("Full screen")
             onTriggered: win.fullScreenRequested(win.fullScreen ? -1 : Math.max(0,
                              Qt.application.screens.findIndex(s => s.name === win.screen.name)))
         }
-        MenuItem { text: qsTr("Close projector"); onTriggered: win.closeRequested() }
+        FluxMenuItem { iconName: "close"; text: qsTr("Close projector"); onTriggered: win.closeRequested() }
     }
     Shortcut { sequence: "Esc"; onActivated: win.closeRequested() }
 }

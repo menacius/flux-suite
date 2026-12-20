@@ -46,7 +46,7 @@ foreach ($font in @('Satoshi-Regular.otf', 'Satoshi-Medium.otf',
 
 $manifest = Get-Content -Raw -LiteralPath (Join-Path $root 'resources\manifest.json') | ConvertFrom-Json
 if ($manifest.schema -ne 2) { throw 'Unexpected manifest schema.' }
-if ($manifest.products.Count -ne 3) { throw 'Expected exactly three Flux products.' }
+if ($manifest.products.Count -ne 5) { throw 'Expected exactly five Flux products.' }
 foreach ($product in $manifest.products) {
     if (-not $product.id -or -not $product.version -or -not $product.sha256 -or -not $product.icon) {
         throw "Incomplete product manifest entry: $($product.name)"

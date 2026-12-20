@@ -146,7 +146,7 @@ FluxWindow {
                     visible: win.mappings.length > 0
                     Layout.fillWidth: true
                     FormLabel { text: qsTr("Mapping") }
-                    FormChoice {
+                    FormChoice { iconName: "table";
                         Layout.fillWidth: true
                         model: win.mappings.map(m => {
                             const s = win.sources.find(x => x.id === m.source_id)
@@ -169,7 +169,7 @@ FluxWindow {
                     columnSpacing: 10
                     rowSpacing: 6
                     FormLabel { text: qsTr("Source") }
-                    FormChoice {
+                    FormChoice { iconName: "database";
                         Layout.fillWidth: true
                         model: win.sources.map(s => s.name)
                         currentIndex: win.mapping ? Math.max(0, win.sources.findIndex(s => s.id === win.mapping.source_id)) : 0
@@ -180,7 +180,7 @@ FluxWindow {
                         })
                     }
                     FormLabel { text: qsTr("Table") }
-                    FormChoice {
+                    FormChoice { iconName: "table";
                         Layout.fillWidth: true
                         readonly property var tables: win.result.tables || []
                         model: tables.map(t => qsTr("%1 (%2 rows × %3 columns)").arg(t.path || qsTr("rows")).arg(t.rows).arg(t.columns.length))
@@ -188,14 +188,14 @@ FluxWindow {
                         onActivated: (i) => win.change(m => m.table_path = tables[i].path)
                     }
                     FormLabel { text: qsTr("Rows") }
-                    FormChoice {
+                    FormChoice { icons: ["restart", "add", "link"];
                         Layout.fillWidth: true
                         model: [qsTr("Replace the cue rows"), qsTr("Add to the cue rows"), qsTr("Keep the cue rows in step")]
                         currentIndex: win.mapping ? win.mapping.update_mode : 2
                         onActivated: (i) => win.change(m => m.update_mode = i)
                     }
                     FormLabel { text: qsTr("Row identity") }
-                    FormChoice {
+                    FormChoice { iconName: "table";
                         Layout.fillWidth: true
                         model: [qsTr("The source's row number")].concat(win.columnNames)
                         currentIndex: win.mapping && win.mapping.row_id_field !== ""
@@ -251,14 +251,14 @@ FluxWindow {
                             FluxIcon { name: columnRow.layerInfo.kind === "image" ? "photo" : "edit"; size: 14; color: Theme.muted }
                             FormLabel { Layout.fillWidth: true; text: columnRow.layerInfo.name }
                         }
-                        FormChoice {
+                        FormChoice { iconName: "table";
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
                             model: [qsTr("Nothing (typed by hand)")].concat(win.columnNames)
                             currentIndex: columnRow.current ? win.columnNames.indexOf(columnRow.current.binding.field_path) + 1 : 0
                             onActivated: (i) => win.setColumn(columnRow.layerInfo.id, i === 0 ? "" : win.columnNames[i - 1])
                         }
-                        FormChoice {
+                        FormChoice { iconName: "filter";
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
                             enabled: columnRow.current !== null
@@ -273,7 +273,7 @@ FluxWindow {
                 FormHint {
                     visible: win.exposed.length === 0
                     Layout.fillWidth: true
-                    text: qsTr("The title has no live text values: expose text in Flux Motion first.")
+                    text: qsTr("The title has no live text values: expose text in the Graphics editor first.")
                 }
 
                 RowLayout {

@@ -276,11 +276,34 @@ FluxWindow {
                     }
                     SettingRow {
                         label: qsTr("Monitoring")
-                        SettingChoice {
+                        SettingChoice { icons: ["volume-muted", "headphones", "volume"];
                             Layout.fillWidth: true
                             options: [{id: "off", label: qsTr("Off")}, {id: "only", label: qsTr("Monitor only")}, {id: "both", label: qsTr("Monitor and output")}]
                             value: win.settings.monitor || "off"
                             onChosen: (id) => { OutputController.setChannelMonitor(String(win.sourceId), id); win.refresh() }
+                        }
+                    }
+                    /* The devices it is heard on; they are set in the mixer. */
+                    SettingRow {
+                        id: monitorRow
+                        label: qsTr("Monitored on")
+                        readonly property var chosen: (OutputController.channels.find(
+                                                           c => c.source === win.sourceId) || {}).monitorOn || []
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 12
+                            enabled: (win.settings.monitor || "off") !== "off"
+                            opacity: enabled ? 1 : 0.5
+                            Repeater {
+                                model: OutputController.monitors
+                                delegate: FormCheck {
+                                    required property var modelData
+                                    text: modelData.name
+                                    checked: monitorRow.chosen.indexOf(modelData.id) >= 0
+                                    onToggled: OutputController.setChannelMonitorOn(String(win.sourceId),
+                                                                                   modelData.id, checked)
+                                }
+                            }
                         }
                     }
                     SettingRow {
@@ -321,7 +344,7 @@ FluxWindow {
                     SettingRow {
                         visible: win.kindId === "camera"
                         label: qsTr("Camera sound")
-                        SettingChoice {
+                        SettingChoice { icons: ["audio-input", "volume-muted"];
                             Layout.fillWidth: true
                             options: [{id: "auto", label: qsTr("Automatic (the camera's microphone or HDMI)")}, {id: "none", label: qsTr("No sound")}]
                                      .concat(win.audioInputs.map(d => ({id: d.id, label: d.name})))
@@ -421,7 +444,7 @@ FluxWindow {
                     label: win.kindId === "camera" ? qsTr("Camera") : win.kindId === "audio_app" ? qsTr("Application")
                            : win.audioKind ? qsTr("Device") : win.kindId === "ndi" ? qsTr("NDI source")
                            : win.kindId === "window" ? qsTr("Window") : qsTr("Display")
-                    SettingChoice {
+                    SettingChoice { iconName: "audio-input";
                         Layout.fillWidth: true
                         options: win.choices
                         value: win.settings[win.targetKey] || ""
@@ -443,7 +466,7 @@ FluxWindow {
                                       {id: String(i), label: qsTr("Input %1 (mono)").arg(i)}, {id: String(i + 1), label: qsTr("Input %1 (mono)").arg(i + 1)})
                         return list
                     }
-                    SettingChoice {
+                    SettingChoice { iconName: "audio-input";
                         Layout.fillWidth: true
                         options: asioRow.modes
                         value: win.settings.asioChannels || "1-2"
@@ -459,7 +482,7 @@ FluxWindow {
                 SettingRow {
                     visible: win.tab === "general" && (win.kindId === "display" || win.kindId === "window")
                     label: qsTr("Colour format")
-                    SettingChoice {
+                    SettingChoice { icons: ["check", "photo", "star"];
                         Layout.fillWidth: true
                         options: [{id: "auto", label: qsTr("Automatic (FP16 on an HDR display)")}, {id: "sdr", label: qsTr("8-bit SDR")}, {id: "fp16", label: qsTr("FP16 HDR")}]
                         value: win.settings.captureFormat || "auto"
@@ -553,7 +576,7 @@ FluxWindow {
                     id: startRow
                     visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
                     label: qsTr("Starts playing")
-                    SettingChoice {
+                    SettingChoice { icons: ["play", "scene", "transition"];
                         Layout.fillWidth: true
                         options: [{id: "always", label: qsTr("Immediately")},
                                   {id: "program", label: qsTr("When its scene enters the program")},
@@ -599,6 +622,13 @@ FluxWindow {
                     text: qsTr("Hardware decoding")
                     checked: (win.settings.hardware || "1") === "1"
                     onToggled: (on) => win.set("hardware", on ? "1" : "0")
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "media"
+                    text: qsTr("Time on projectors")
+                    hint: qsTr("The projector timers count this file while it is on the program or cued in the preview (Settings → Projectors → Timers).")
+                    checked: win.settings.projectorTimer === "1"
+                    onToggled: (on) => win.set("projectorTimer", on ? "1" : "0")
                 }
                 SettingRow {
                     visible: win.tab === "general" && win.kindId === "media" && win.mediaLive
@@ -658,7 +688,7 @@ FluxWindow {
                     id: browserSound
                     visible: win.tab === "general" && win.kindId === "browser"
                     label: qsTr("Sound")
-                    SettingChoice {
+                    SettingChoice { icons: ["volume", "audio-desktop"];
                         Layout.fillWidth: true
                         options: [{id: "mixer", label: qsTr("In the mixer")},
                                   {id: "desktop", label: qsTr("Only on this computer (desktop sound)")},
@@ -795,7 +825,7 @@ FluxWindow {
                 /* Flux Motion title */
                 FluxButton {
                     visible: win.tab === "general" && win.kindId === "title"
-                    text: qsTr("Edit in Flux Motion")
+                    text: qsTr("Edit graphic")
                     iconName: "edit"
                     compact: true
                     onClicked: EngineController.editTitle(win.sourceId)

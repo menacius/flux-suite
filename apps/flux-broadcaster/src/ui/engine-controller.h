@@ -7,11 +7,14 @@
  * engine an immutable snapshot after every change. */
 
 #include "engine/engine.h"
+#include "engine/projector-timers.h"
 #include "engine/media/audio-filters.h"
 #include "engine/media/audio-mixer.h"
 
+#include <QJsonObject>
 #include <QObject>
 #include <functional>
+#include <optional>
 #include <set>
 #include <QHash>
 #include <QQuickImageProvider>
@@ -39,16 +42,31 @@ class EngineController : public QObject {
     Q_PROPERTY(QVariantList layers READ layers NOTIFY layersChanged)
     Q_PROPERTY(int selectedLayer READ selectedLayer WRITE selectLayer NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap layer READ layer NOTIFY selectionChanged)
+    /* The chosen layers (indices); selectedLayer is the one of them that the
+     * Properties show. */
+    Q_PROPERTY(QVariantList selection READ selection NOTIFY selectionChanged)
+    /* The edited scene's groups: [{group, name, visible, locked, expanded}]. */
+    Q_PROPERTY(QVariantList layerGroups READ layerGroups NOTIFY layersChanged)
+    Q_PROPERTY(bool canPaste READ canPaste NOTIFY selectionChanged)
+    Q_PROPERTY(bool canPasteTransform READ canPasteTransform NOTIFY selectionChanged)
+    Q_PROPERTY(bool canPasteFilters READ canPasteFilters NOTIFY selectionChanged)
     Q_PROPERTY(bool studioMode READ studioMode WRITE setStudioMode NOTIFY studioModeChanged)
     /* The Graphics dock's "Uncue before scene transition": off, no source's
      * own setting applies. Kept in the collection. */
     Q_PROPERTY(bool uncueEnabled READ uncueEnabled WRITE setUncueEnabled NOTIFY uncueEnabledChanged)
     Q_PROPERTY(int transitionMs READ transitionMs WRITE setTransitionMs NOTIFY transitionChanged)
     Q_PROPERTY(bool transitioning READ transitioning NOTIFY transitionChanged)
-    /* What the transition button does: fade (a crossfade), fade_black, wipe
-     * or slide; transitionKinds: [{id, label}]. */
-    Q_PROPERTY(QString transitionKind READ transitionKind WRITE setTransitionKind NOTIFY transitionChanged)
+    /* The Scene Transitions, as OBS's: [{id, name, kind, kindLabel, fixed
+     * (Cut and Fade), hasDuration, settings}], the one in use, the kinds that
+     * can be added [{id, label}] and the luma wipe's patterns. */
+    Q_PROPERTY(QVariantList transitions READ transitions NOTIFY transitionsChanged)
+    Q_PROPERTY(int currentTransition READ currentTransition WRITE setCurrentTransition NOTIFY transitionChanged)
     Q_PROPERTY(QVariantList transitionKinds READ transitionKinds CONSTANT)
+    Q_PROPERTY(QVariantList wipePatterns READ wipePatterns CONSTANT)
+    /* [{id, transition, ms, black (fade to black), label}] */
+    Q_PROPERTY(QVariantList quickTransitions READ quickTransitions NOTIFY transitionsChanged)
+    Q_PROPERTY(double tbar READ tbar NOTIFY transitionChanged)
+    Q_PROPERTY(bool fadedToBlack READ fadedToBlack NOTIFY transitionChanged)
     /* Studio mode: after a cut or transition the scene that left the program
      * goes to the preview. Off: the preview keeps its scene. */
     Q_PROPERTY(bool swapScenes READ swapScenes WRITE setSwapScenes NOTIFY transitionChanged)
@@ -90,6 +108,19 @@ class EngineController : public QObject {
      * pending, remaining, row (the cue row last taken), source (the one cues
      * go to, or -1)}]. */
     Q_PROPERTY(QVariantList graphics READ graphics NOTIFY titleCuesChanged)
+    /* The downstream keyer, top first: [{key, group (0: none), kind
+     * "scene"|"graphic", name, source, enabled (its switch), on (on the
+     * program)}]; keyGroups, top first: [{group, name, on, scenes (ids)}]. */
+    Q_PROPERTY(QVariantList keys READ keys NOTIFY keysChanged)
+    Q_PROPERTY(QVariantList keyGroups READ keyGroups NOTIFY keysChanged)
+    /* The keyer's Transitions layer: how many of its rows (keys without a
+     * group, then groups) are above it. What is above is drawn over the scene
+     * transitions; what is below is part of what they go between. */
+    Q_PROPERTY(int transitionsLayer READ transitionsLayer NOTIFY keysChanged)
+    /* Hotkeys of scenes, sources, keys and graphics: id -> [combination],
+     * kept with the collection (qml/HotkeyActions.qml). */
+    Q_PROPERTY(QVariantMap collectionHotkeys READ collectionHotkeys NOTIFY collectionHotkeysChanged)
+    Q_PROPERTY(int keyFadeMs READ keyFadeMs WRITE setKeyFadeMs NOTIFY keysChanged)
     /* Scene thumbnails: on while a view shows them. thumbnails maps a scene
      * id (string) to the serial of its newest picture, served as
      * image://scenes/<id>?<serial>. */
@@ -120,9 +151,37 @@ public:
     int transitionMs() const { return m_transitionMs; }
     void setTransitionMs(int ms);
     bool transitioning() const { return m_transitionActive; }
-    QString transitionKind() const;
-    void setTransitionKind(const QString &kind);
+    QVariantList transitions() const;
+    int currentTransition() const { return m_currentTransition; }
+    void setCurrentTransition(int id);
     QVariantList transitionKinds() const;
+    QVariantList wipePatterns() const;
+    QVariantList quickTransitions() const;
+    double tbar() const;
+    bool fadedToBlack() const { return m_black; }
+    /* A new one is chosen at once; its id (0: no such kind). */
+    Q_INVOKABLE int addTransition(const QString &kind, const QString &name);
+    Q_INVOKABLE void removeTransition(int id);
+    Q_INVOKABLE void renameTransition(int id, const QString &name);
+    /* color, colorPoint (%), direction, swipeIn, pattern, softness (%),
+     * invert; a stinger: path, point, pointType (ms, frame), audioFade
+     * (fade_out_in, crossfade), monitor (off, only, both), volumeDb. */
+    Q_INVOKABLE void setTransitionSetting(int id, const QString &key, const QVariant &value);
+    Q_INVOKABLE void addQuickTransition(int transition, int ms);
+    Q_INVOKABLE void removeQuickTransition(int id);
+    Q_INVOKABLE void quickTransition(int id);
+    /* The program to black and back; ms below 0: the transition's time. */
+    Q_INVOKABLE void fadeToBlack(int ms = -1);
+    /* The T-bar: 0..1 of the way while it is held; let go at an end, the
+     * transition is done or undone. */
+    Q_INVOKABLE void setTbar(double value);
+    Q_INVOKABLE void releaseTbar();
+    /* What transitions to this scene, instead of the one in use; transition
+     * 0: no override. */
+    Q_INVOKABLE QVariantMap sceneTransition(int sceneIndex) const;
+    Q_INVOKABLE void setSceneTransition(int sceneIndex, int transition, int ms);
+    int transitionByName(const QString &name) const;
+    static QString transitionKindLabel(flux::broadcaster::engine::TransitionKind kind);
     bool swapScenes() const { return m_swapScenes; }
     void setSwapScenes(bool on);
     QVariantMap stats() const { return m_stats; }
@@ -162,6 +221,14 @@ public:
     Q_INVOKABLE void removeScene(int index);
     /* Studio mode: puts the scene in preview. Otherwise: cuts to it. */
     Q_INVOKABLE void activateScene(int index);
+    Q_INVOKABLE void activateSceneById(int scene);
+    QVariantMap collectionHotkeys() const { return m_hotkeys; }
+    Q_INVOKABLE void setCollectionHotkey(const QString &id, const QStringList &keys);
+    Q_INVOKABLE void resetCollectionHotkey(const QString &id);
+    /* {scenes: [{id, name, items: [{source, name}]}], media: [{source, name}]} */
+    Q_INVOKABLE QVariantMap hotkeyTargets() const;
+    /* Every item of the source in the scene, on every canvas. */
+    Q_INVOKABLE void setSceneItemVisible(int scene, int source, bool visible);
     Q_INVOKABLE void cut();
     /* The chosen transition, over transitionMs; nothing while one runs. */
     Q_INVOKABLE void transition();
@@ -169,7 +236,30 @@ public:
     /* Sources: kind is test_pattern, color, display, window, camera, image.
      * For display/window/camera, targets(kind) lists what can be chosen. */
     Q_INVOKABLE QVariantList targets(const QString &kind) const;
-    Q_INVOKABLE void addSource(const QString &kind, const QString &target, const QString &label);
+    Q_INVOKABLE void addSource(const QString &kind, const QString &target, const QString &label,
+                               const QString &name = {}, bool visible = true);
+    /* "Add existing": sources of a kind (id), and one more layer of one. */
+    Q_INVOKABLE QVariantList existingSources(const QString &kind) const;
+    Q_INVOKABLE void addExistingSource(int source, bool visible);
+    int transitionsLayer() const;
+    Q_INVOKABLE void moveTransitionsLayer(int delta);
+    QVariantList keys() const;
+    int keyFadeMs() const { return m_keyFadeMs; }
+    void setKeyFadeMs(int ms);
+    QVariantList keyGroups() const;
+    Q_INVOKABLE void addKeyScene(int scene, int group = 0);
+    Q_INVOKABLE void addKeyGraphic(const QString &titleId, int group = 0);
+    Q_INVOKABLE void removeKey(int key);
+    /* By delta places among the keys of its group (-1: one up). */
+    Q_INVOKABLE void moveKey(int key, int delta);
+    Q_INVOKABLE void setKeyOn(int key, bool on);
+    /* Groups: switched as one, by hand or with the scenes assigned to them. */
+    Q_INVOKABLE int addKeyGroup();
+    Q_INVOKABLE void renameKeyGroup(int group, const QString &name);
+    Q_INVOKABLE void removeKeyGroup(int group);
+    Q_INVOKABLE void moveKeyGroup(int group, int delta);
+    Q_INVOKABLE void setKeyGroupOn(int group, bool on);
+    Q_INVOKABLE void setKeyGroupScene(int group, int scene, bool assigned);
     Q_INVOKABLE void addImage(const QUrl &file);
     /* A media file, or a URL (srt://, rtmp://, rtsp://, udp://, http(s)). */
     Q_INVOKABLE void addMedia(const QUrl &file);
@@ -189,8 +279,43 @@ public:
 
     /* Layers of the edited scene */
     Q_INVOKABLE void selectLayer(int index);
-    Q_INVOKABLE void removeLayer(int index);
-    Q_INVOKABLE void moveLayer(int index, int delta);
+    QVariantList selection() const;
+    Q_INVOKABLE void toggleSelected(int index);
+    Q_INVOKABLE void selectTo(int index);
+    Q_INVOKABLE void selectGroup(int group);
+    Q_INVOKABLE void removeSelected();
+    /* up, down, top, bottom */
+    Q_INVOKABLE void orderSelected(const QString &action);
+    Q_INVOKABLE void dragLayer(int from, int to, int group);
+    QVariantList layerGroups() const;
+    Q_INVOKABLE void groupSelected();
+    Q_INVOKABLE void ungroup(int group);
+    Q_INVOKABLE void removeGroup(int group);
+    Q_INVOKABLE void renameGroup(int group, const QString &name);
+    /* visible, locked, expanded */
+    Q_INVOKABLE void setGroupFlag(int group, const QString &key, bool value);
+    bool canPaste() const { return !m_clipboard.empty(); }
+    bool canPasteTransform() const { return m_copiedTransform.has_value(); }
+    bool canPasteFilters() const { return m_copiedFilters.has_value(); }
+    Q_INVOKABLE void copySelected();
+    Q_INVOKABLE void pasteLayers(bool reference);
+    Q_INVOKABLE void copyTransform();
+    Q_INVOKABLE void pasteTransform();
+    Q_INVOKABLE void copyFilters();
+    Q_INVOKABLE void pasteFilters();
+    Q_INVOKABLE void transformSelected(const QString &action);
+    Q_INVOKABLE void setSelectedColor(const QString &color);
+    Q_INVOKABLE void setItemTransition(bool show, const QString &kind, const QString &direction, int ms);
+    /* The preview: what can be seen of the edited scene, top first, in canvas
+     * pixels: [{index, x, y, width, height, rotation, locked, selected}].
+     * The edits below go to the engine only, until finishEdit(). */
+    Q_INVOKABLE QVariantList layerRects() const;
+    Q_INVOKABLE void moveSelectedBy(double dx, double dy);
+    Q_INVOKABLE void setLayerRect(int index, double x, double y, double width, double height);
+    Q_INVOKABLE void cropLayerBy(int index, double left, double top, double right, double bottom);
+    Q_INVOKABLE void finishEdit();
+    Q_INVOKABLE void duplicateScene(int index);
+    Q_INVOKABLE void moveScene(int index, int delta);
     Q_INVOKABLE void setLayerVisible(int index, bool visible);
     Q_INVOKABLE void setLayerLocked(int index, bool locked);
     /* x, y, width, height, rotation, opacity (0..100), cropLeft, cropTop,
@@ -247,6 +372,12 @@ public:
     /* A new empty scene at the end, not switched to; its index, or -1 when
      * the name is taken or empty. */
     int createScene(const QString &name);
+    /* The teleprompter's text in this collection ({title, script, position}).
+     * `save` schedules the collection to be written. */
+    QJsonObject prompterText() const { return m_prompterText; }
+    void setPrompterText(const QJsonObject &text, bool save);
+    /* The media sources marked for the projector timers (setting "projectorTimer"). */
+    std::vector<flux::broadcaster::timers::MediaSource> timedSources() const;
     /* Every source of the collection: [{source, name, kind (id), kindLabel, audio}]. */
     QVariantList allSources() const;
 
@@ -273,6 +404,7 @@ public:
         double volumeDb = 0;
         bool muted = false;
         QString monitor; /* off, only, both */
+        QString monitorOn; /* monitoring device ids, "mon1,mon2"; empty: the first */
         double offsetMs = 0;
         std::uint32_t tracks = flux::broadcaster::media::kAllAudioTracks;
         bool mono = false;
@@ -353,12 +485,17 @@ public:
     Q_INVOKABLE int graphicsCall(const QString &command, const QVariantList &args = {});
 
 signals:
+    /* Another collection was opened: its teleprompter text. */
+    void prompterTextLoaded();
+    void collectionHotkeysChanged();
     void scenesChanged();
     void layersChanged();
     void selectionChanged();
     void studioModeChanged();
     void uncueEnabledChanged();
+    void keysChanged();
     void transitionChanged();
+    void transitionsChanged();
     void statsChanged();
     void lastErrorChanged();
     void canvasesChanged();
@@ -410,8 +547,65 @@ private:
                                                      const flux::broadcaster::engine::SourceSettings &settings,
                                                      const QString &name,
                                                      flux::broadcaster::engine::SourceId id = 0);
-    void addLayer(flux::broadcaster::engine::SourceId source);
-    void transitionTo(flux::broadcaster::engine::SceneId scene, bool animate);
+    void addLayer(flux::broadcaster::engine::SourceId source, bool visible = true);
+    /* forced: a transition's id, instead of the scene's override or the one in
+     * use; manual: held by the T-bar. */
+    void transitionTo(flux::broadcaster::engine::SceneId scene, bool animate, int forced = 0, int forcedMs = -1,
+                      bool manual = false);
+    void transitionWith(int transition, int ms);
+    bool buildTransition(flux::broadcaster::engine::SceneId scene, int forced, int forcedMs,
+                         flux::broadcaster::engine::ActiveTransition &out, int &ms) const;
+    /* The engine's snapshot, without saving. */
+    void pushState();
+
+    struct TransitionRecord {
+        int id = 0;
+        flux::broadcaster::engine::TransitionKind kind{};
+        QString name;
+        QVariantMap settings;
+        flux::broadcaster::engine::SourceId media = 0; /* a stinger's video */
+    };
+    struct QuickTransition {
+        int id = 0;
+        int transition = 0;
+        int ms = 300;
+        bool black = false;
+    };
+    std::vector<TransitionRecord> m_transitions;
+    std::vector<QuickTransition> m_quick;
+    QHash<quint64, QPair<int, int>> m_sceneTransitions; /* scene -> transition, ms */
+    int m_nextTransitionId = 3;
+    int m_nextQuickId = 1;
+    int m_currentTransition = 2;
+    bool m_black = false;
+    float m_blackFrom = 0, m_blackTo = 0;
+    double m_blackStart = 0, m_blackSeconds = 0;
+    const TransitionRecord *findTransition(int id) const;
+    QString uniqueTransitionName(const QString &wanted, int except) const;
+    void resetTransitions();
+    void openStinger(TransitionRecord &record);
+    std::vector<flux::broadcaster::engine::SourceId> stingerSources() const;
+    void addStingerAudio(std::vector<AudioSourceInfo> &list) const;
+    void saveTransitions(QJsonObject &root) const;
+    void loadTransitions(const QJsonObject &root);
+
+    struct ClipboardLayer {
+        flux::broadcaster::engine::Layer layer;
+        SourceRecord source;
+    };
+    std::vector<ClipboardLayer> m_clipboard;
+    std::optional<flux::broadcaster::engine::LayerTransform> m_copiedTransform;
+    std::optional<std::pair<std::vector<flux::broadcaster::engine::VideoFilter>,
+                            std::vector<flux::broadcaster::media::AudioFilterSpec>>>
+        m_copiedFilters;
+    std::set<flux::broadcaster::engine::LayerId> m_selection;
+    std::vector<int> selectedIndices() const;
+    void setSelection(const std::vector<int> &indices, int primary);
+    bool isLocked(const flux::broadcaster::engine::Layer &layer) const;
+    void applyVisibility(flux::broadcaster::engine::Scene &scene);
+    void releaseSource(flux::broadcaster::engine::SourceId source);
+    QString uniqueSourceName(const QString &wanted, flux::broadcaster::engine::SourceId except) const;
+    flux::broadcaster::engine::LayerTransform placedTransform(const flux::broadcaster::engine::Layer &layer) const;
     /* Ends a running transition (its time is up, or something else takes
      * over), and puts the scene that left in the preview if they swap. */
     /* sync: false when the program changes again right away. */
@@ -446,10 +640,59 @@ private:
     void load();
     void save() const;
     void createDefaultCollection();
+    /* The collection's own Flux Motion store (title-store.h); adoptShared:
+     * it starts as a copy of the one all collections used to share. */
+    void useTitleScope(const QString &scope, bool adoptShared);
+    QStringList editorArguments(const QString &titleId) const;
+    QString m_titleScope;
+    QJsonObject m_prompterText;
+    int m_motionListing = 0; /* bumps when the collection changes */
     QString collectionPath() const;
 
     std::vector<flux::broadcaster::engine::Scene> m_scenes;
     std::vector<SourceRecord> m_sources;
+    struct KeyRecord {
+        flux::broadcaster::engine::DownstreamKey key;
+        int id = 0;
+        int group = 0;       /* 0: none */
+        bool enabled = false; /* its switch */
+        bool on = false;     /* on the program: its switch and its group's */
+        int generation = 0;  /* a later switch drops a waiting fade-out */
+    };
+    struct KeyGroup {
+        int id = 0;
+        QString name;
+        bool on = false;
+        std::set<flux::broadcaster::engine::SceneId> scenes;
+    };
+    std::vector<KeyRecord> m_keys; /* bottom first within a group */
+    QVariantMap m_hotkeys;
+    /* Saved hotkeys with this session's source ids; those of scenes and
+     * sources that are gone are dropped. */
+    void loadHotkeys(const QJsonObject &saved, const std::map<flux::broadcaster::engine::SourceId,
+                                                             flux::broadcaster::engine::SourceId> &remap);
+    QJsonObject saveHotkeys() const;
+    std::vector<KeyGroup> m_keyGroups; /* top first */
+    int m_nextKeyId = 1;
+    int m_nextKeyGroupId = 1;
+    int m_keyFadeMs = 300;
+    /* The sources of the program scene and of the keys that are on. */
+    std::set<flux::broadcaster::engine::SourceId> programSources() const;
+    std::set<flux::broadcaster::engine::SourceId> keyedSources() const;
+    std::vector<flux::broadcaster::engine::DownstreamKey> renderKeys() const;
+    KeyRecord *findKey(int id);
+    KeyGroup *findKeyGroup(int id);
+    void syncKeys();
+    void applyGroupScenes(flux::broadcaster::engine::SceneId from, flux::broadcaster::engine::SceneId to);
+    void releaseKeySource(flux::broadcaster::engine::SourceId source);
+    void fadeKey(KeyRecord &record, float to, bool instant = false);
+    void fadeKeyWhenPlayedOut(int key, int generation, int polls);
+    /* Keys of a scene or a source that is going away. */
+    void dropKeys(flux::broadcaster::engine::SceneId scene, flux::broadcaster::engine::SourceId source);
+    void loadKeys(const QJsonArray &saved, const QJsonArray &groups,
+                  const std::map<flux::broadcaster::engine::SourceId, flux::broadcaster::engine::SourceId> &remap);
+    QJsonArray saveKeys() const;
+    QJsonArray saveKeyGroups() const;
     flux::broadcaster::engine::SceneId m_program = 0;
     flux::broadcaster::engine::SceneId m_preview = 0;
     flux::broadcaster::engine::SceneId m_nextSceneId = 1;
@@ -461,9 +704,10 @@ private:
     bool m_studioMode = true;
     bool m_uncueEnabled = true;
     int m_transitionMs = 300;
+    int m_transitionsAt = 0; /* see transitionsLayer */
+    int keyUnit(int key) const;
     bool m_transitionActive = false;
     flux::broadcaster::engine::ActiveTransition m_transition;
-    flux::broadcaster::engine::TransitionKind m_transitionKind = flux::broadcaster::engine::TransitionKind::Fade;
     bool m_swapScenes = true;
     /* The scene to preview once the running transition is over; 0: none. */
     flux::broadcaster::engine::SceneId m_previewAfter = 0;

@@ -26,15 +26,48 @@ enum class MonitorMode { Off, MonitorOnly, MonitorAndOutput };
 inline constexpr int kAudioTracks = 6;
 inline constexpr std::uint32_t kAllAudioTracks = (1u << kAudioTracks) - 1;
 
+/* Monitoring devices: up to this many, each with its own mix. The first is
+ * the main one (the master and preview monitoring play there). */
+inline constexpr int kMonitorBuses = 4;
+
+/* Where a channel may be heard, bit n for device n. `ids` and `devices` are
+ * the monitoring devices (endpoint ids, resolved); `selected` the ids the
+ * source asks for, "mon1,mon3" (empty: the first); `captured` the device a
+ * desktop audio channel records (empty: not one), which it never plays on.
+ * Two entries for one device count as the first, so nothing is doubled. */
+struct MonitorRoute {
+    std::uint32_t selected = 0; /* where its own monitoring plays */
+    std::uint32_t allowed = 0;  /* where anything of it may play */
+};
+inline MonitorRoute monitor_route(const std::vector<std::string> &ids, const std::vector<std::string> &devices,
+                                  const std::string &selected, const std::string &captured)
+{
+    MonitorRoute route;
+    const std::string list = "," + selected + ",";
+    for (std::size_t i = 0; i < ids.size() && i < std::size_t(kMonitorBuses); ++i) {
+        std::size_t first = 0;
+        while (devices[first] != devices[i])
+            ++first;
+        if (!captured.empty() && devices[i] == captured)
+            continue;
+        route.allowed |= 1u << first;
+        if (selected.empty() ? i == 0 : list.find("," + ids[i] + ",") != std::string::npos)
+            route.selected |= 1u << first;
+    }
+    return route;
+}
+
 struct AudioChannel {
     std::string id;
     std::shared_ptr<AudioInput> input;
     float gain = 1.0f; /* linear */
     bool muted = false;
     MonitorMode monitor = MonitorMode::Off;
-    /* False for desktop audio captured from the monitoring device itself:
-     * monitoring it would feed it back into itself. */
-    bool monitorAllowed = true;
+    /* The monitoring devices it plays on when monitored, and those it may
+     * play on at all (never the one desktop audio is captured from, which
+     * would feed it back into itself). Bit n: device n. */
+    std::uint32_t monitorOn = 1;
+    std::uint32_t monitorAllowed = (1u << kMonitorBuses) - 1;
     /* In the program / preview; null: always in the program (a global
      * device, as OBS's desktop audio and mic/aux). Only channels in the
      * program reach the outputs, at the level a transition gives them. */
@@ -90,8 +123,8 @@ public:
     void setMono(const std::string &id, bool mono);
     void setPan(const std::string &id, float pan);
     void setMonitorMode(const std::string &id, MonitorMode mode);
-    /* Where monitored channels play (null: nowhere). */
-    void setMonitor(std::shared_ptr<AudioMonitor> monitor);
+    /* The monitoring devices, by their number (null: none open there). */
+    void setMonitors(std::array<std::shared_ptr<AudioMonitor>, kMonitorBuses> monitors);
     /* Monitoring the master: every channel is heard on the monitoring
      * device (the outputs' mix and the "monitor only" ones), except one
      * captured from that device. */
@@ -129,14 +162,14 @@ private:
     std::map<std::string, AudioLevels> m_levels;
     AudioLevels m_master;
 
-    std::shared_ptr<AudioMonitor> m_monitor;
+    std::array<std::shared_ptr<AudioMonitor>, kMonitorBuses> m_monitors;
     bool m_monitorMaster = false;
     bool m_monitorPreview = false;
     LoudnessMeter m_loudness;
     std::array<LoudnessMeter, kAudioTracks> m_trackLoudness;
     std::array<std::vector<float>, kAudioTracks> m_trackMix;
     std::vector<float> m_mix;
-    std::vector<float> m_monitorMix;
+    std::array<std::vector<float>, kMonitorBuses> m_monitorMix;
     std::vector<float> m_scratch;
     std::vector<float> m_fadeScratch;
     std::thread m_thread;

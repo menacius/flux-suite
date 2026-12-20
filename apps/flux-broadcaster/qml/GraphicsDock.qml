@@ -6,15 +6,14 @@ import QtQuick.Layouts
 /* Graphics: the Flux Motion titles, laid out and worked like the Flux Motion
  * dock in OBS (the same buttons, in the same places, with the same menus).
  *
- * Titles (folded to a rail from the Settings menu): search and the list/icon
- * view button, the list, the status line (and the
- * tile size in icon view), then: Add (menu) | Duplicate, Delete ... visible
- * titles only | Edit Details, Export, Edit, Add to scene.
+ * Titles: in the header, as the Scenes dock's, View, visible titles only,
+ * Delete and Add (menu); then search, the list and the status line. The rest
+ * of a title's actions are in its context menu.
  *
- * Live Text Cues: one row per cue with its cue button, check box and values,
- * then: Add row, Delete, Data sources (menu), Move up, Move down | Playlist
- * (hold for its settings), countdown, Persistence (hold for its settings)
- * ... Settings (menu), external data (hold for its menu).
+ * Live Text Cues: in the header Move up, Move down, Import (data, external
+ * data), Settings, Delete and Add row; one row per cue with its cue button,
+ * check box and values; under them Playlist (hold for its settings), countdown
+ * and Persistence (hold for its settings).
  *
  * Cue Preview: a section of its own, with "select a row before cue" and
  * "show cue preview". Cue states use the dock's colours: red on air, green
@@ -25,15 +24,14 @@ Panel {
     title: qsTr("Graphics")
     property var manager
 
-    readonly property var view: Object.assign({ mode: "grid", gridSize: 90, visibleOnly: false, titlesCollapsed: false,
-                                                split: 0.365, splitWide: 0.42, columnWidths: ({}),
+    readonly property var view: Object.assign({ mode: "grid", gridSize: 90, listSize: 32, visibleOnly: false, 
+                                                columnWidths: ({}),
                                                 playlistHold: 5, playlistLoop: false, playlistReverse: false,
                                                 playlistRestartOnActive: false, playlistStopOnInactive: false,
                                                 linesPerRow: 1,
                                                 cuePreview: false, selectBeforeCue: false },
                                               (manager && manager.views && manager.views.graphics) || {})
-    readonly property string mode: view.mode === "grid" ? "grid" : "list"
-    readonly property bool collapsed: view.titlesCollapsed === true
+    readonly property string mode: ["list", "thumbs", "grid"].indexOf(view.mode) >= 0 ? view.mode : "grid"
     function setView(change) {
         if (manager)
             manager.setView("graphics", Object.assign({}, view, change))
@@ -59,7 +57,7 @@ Panel {
         for (let i = 0; i < graphics.length; ++i)
             if (graphics[i].id === selectedId)
                 return graphics[i]
-        return shown.length > 0 ? graphics[shown[0]] : null
+        return (shown.length > 0 && graphics[shown[0]]) || null
     }
     readonly property string currentId: selected ? selected.id : ""
     readonly property var columns: selected && selected.columns ? selected.columns : []
@@ -265,15 +263,15 @@ Panel {
     function textItems(editor) {
         const some = editor.selectedText !== ""
         return [
-            { label: qsTr("Undo"), enabled: editor.canUndo, run: () => editor.undo() },
-            { label: qsTr("Redo"), enabled: editor.canRedo, run: () => editor.redo() },
+            { icon: "undo", label: qsTr("Undo"), enabled: editor.canUndo, run: () => editor.undo() },
+            { icon: "redo", label: qsTr("Redo"), enabled: editor.canRedo, run: () => editor.redo() },
             "-",
-            { label: qsTr("Cut"), enabled: some, run: () => editor.cut() },
-            { label: qsTr("Copy"), enabled: some, run: () => editor.copy() },
-            { label: qsTr("Paste"), enabled: editor.canPaste, run: () => editor.paste() },
-            { label: qsTr("Delete"), enabled: some, run: () => editor.remove(editor.selectionStart, editor.selectionEnd) },
+            { icon: "scissors", label: qsTr("Cut"), enabled: some, run: () => editor.cut() },
+            { icon: "copy", label: qsTr("Copy"), enabled: some, run: () => editor.copy() },
+            { icon: "clipboard", label: qsTr("Paste"), enabled: editor.canPaste, run: () => editor.paste() },
+            { icon: "remove", label: qsTr("Delete"), enabled: some, run: () => editor.remove(editor.selectionStart, editor.selectionEnd) },
             "-",
-            { label: qsTr("Select all"), enabled: editor.length > 0, run: () => editor.selectAll() }
+            { icon: "select-all", label: qsTr("Select all"), enabled: editor.length > 0, run: () => editor.selectAll() }
         ]
     }
     function cellMenu(anchor, x, y, row, column, editor) {
@@ -285,25 +283,25 @@ Panel {
                 let items = []
                 if (editor && !managed)
                     items = textItems(editor).concat(["-",
-                        { label: qsTr("Insert Variable"), enabled: variables.length > 0,
+                        { icon: "variable", label: qsTr("Insert Variable"), enabled: variables.length > 0,
                           run: () => Qt.callLater(dock.variableMenu, anchor, x, y, editor, variables) },
-                        { label: qsTr("New Variable..."), run: () => variablesWindow.edit() },
+                        { icon: "add", label: qsTr("New Variable..."), run: () => variablesWindow.edit() },
                         "-"])
                 else if (!editor && !managed)
-                    items = [{ label: qsTr("Choose image…"), run: () => dock.chooseImage(row, column) }, "-"]
+                    items = [{ icon: "photo", label: qsTr("Choose image…"), run: () => dock.chooseImage(row, column) }, "-"]
                 if (found) {
                     if (managed)
-                        items.push({ label: qsTr("Externally managed table value"), enabled: false, run: () => {} }, "-",
-                                   { label: qsTr("Convert to editable value"),
+                        items.push({ icon: "table", label: qsTr("Externally managed table value"), enabled: false, run: () => {} }, "-",
+                                   { icon: "edit", label: qsTr("Convert to editable value"),
                                      run: () => calls.call("cell-detach", [dock.currentId, row, column], dock.refreshed()) })
                     else {
-                        items.push({ label: qsTr("Bind external data…"), enabled: sources.length > 0,
+                        items.push({ icon: "link", label: qsTr("Bind external data…"), enabled: sources.length > 0,
                                      run: () => bindPopup.start(row, column, sources, info) })
                         if (info.state === "bound")
-                            items.push({ label: qsTr("Remove external binding"),
+                            items.push({ icon: "unlink", label: qsTr("Remove external binding"),
                                          run: () => calls.call("cell-bind", [dock.currentId, row, column, "", ""], dock.refreshed()) })
                         if (info.state === "detached")
-                            items.push({ label: qsTr("Restore table managed value"),
+                            items.push({ icon: "restart", label: qsTr("Restore table managed value"),
                                          run: () => calls.call("cell-restore", [dock.currentId, row, column], dock.refreshed()) })
                     }
                 }
@@ -315,7 +313,7 @@ Panel {
     }
     function variableMenu(anchor, x, y, editor, variables) {
         openMenu(anchor, variables.slice(0, 20).map(v => ({
-            label: v.name, run: () => editor.insert(editor.cursorPosition, "{!" + v.name + "!}")
+            icon: "variable", label: v.name, run: () => editor.insert(editor.cursorPosition, "{!" + v.name + "!}")
         })), x, y)
     }
 
@@ -453,9 +451,9 @@ Panel {
     }
     function persistenceItems() {
         return [
-            { label: qsTr("Background persistence"), checked: dock.backgroundPersistence,
+            { icon: "photo", label: qsTr("Background persistence"), checked: dock.backgroundPersistence,
               run: () => dock.setPersistence(!dock.backgroundPersistence, dock.textPersistence) },
-            { label: qsTr("Text persistence"), checked: dock.textPersistence, enabled: dock.backgroundPersistence,
+            { icon: "text", label: qsTr("Text persistence"), checked: dock.textPersistence, enabled: dock.backgroundPersistence,
               run: () => dock.setPersistence(dock.backgroundPersistence, !dock.textPersistence) }
         ]
     }
@@ -501,6 +499,7 @@ Panel {
         say(qsTr("External data refreshed"))
     }
     function dataSourcesItems() {
+        const on = dataEnabled(selected)
         return [
             { icon: "fxm-import", label: qsTr("Import data"), run: () => { dataImportDialog.append = false; dataImportDialog.open() } },
             { icon: "fxm-import", label: qsTr("Import and append data"),
@@ -509,44 +508,39 @@ Panel {
             "-",
             { icon: "fxm-import", label: qsTr("Populate from external table"), run: () => mappingWindow.edit(dock.currentId) },
             "-",
-            { icon: "fxm-edit", label: qsTr("Variables"), run: () => variablesWindow.edit() }
-        ]
-    }
-    function externalItems() {
-        const on = dataEnabled(selected)
-        return [
-            { label: on ? qsTr("Disable external data source") : qsTr("Enable external data source"),
+            { icon: "fxm-globe", label: on ? qsTr("Disable external data source") : qsTr("Enable external data source"),
               run: () => calls.call("data-enabled", [dock.currentId, !on], dock.refreshed()) },
-            { label: qsTr("External data source settings"), run: () => dataWindow.edit(dock.currentId) }
+            { icon: "fxm-globe", label: qsTr("External data source settings"), run: () => dataWindow.edit(dock.currentId) },
+            { icon: "fxm-globe", label: qsTr("Refresh external data"), run: () => dock.refreshData() },
+            "-",
+            { icon: "fxm-edit", label: qsTr("Variables"), run: () => variablesWindow.edit() }
         ]
     }
     function playlistItems() {
         const toggle = (key) => () => { const change = {}; change[key] = !dock.view[key]; dock.setView(change) }
         return [
-            { label: qsTr("Loop"), checked: view.playlistLoop, run: toggle("playlistLoop") },
-            { label: qsTr("Reverse order"), checked: view.playlistReverse, run: toggle("playlistReverse") },
-            { label: qsTr("Restart on source active"), checked: view.playlistRestartOnActive, run: toggle("playlistRestartOnActive") },
-            { label: qsTr("Stop on source inactive"), checked: view.playlistStopOnInactive, run: toggle("playlistStopOnInactive") },
+            { icon: "repeat", label: qsTr("Loop"), checked: view.playlistLoop, run: toggle("playlistLoop") },
+            { icon: "undo", label: qsTr("Reverse order"), checked: view.playlistReverse, run: toggle("playlistReverse") },
+            { icon: "restart", label: qsTr("Restart on source active"), checked: view.playlistRestartOnActive, run: toggle("playlistRestartOnActive") },
+            { icon: "stop", label: qsTr("Stop on source inactive"), checked: view.playlistStopOnInactive, run: toggle("playlistStopOnInactive") },
             "-",
-            { spin: true, label: qsTr("Hold seconds"), suffix: "s", value: view.playlistHold,
+            { spin: true, icon: "clock", label: qsTr("Hold seconds"), suffix: "s", value: view.playlistHold,
               min: 1, max: 3600,
               commit: (v) => dock.setView({ playlistHold: v }) }
         ]
     }
     function settingsItems() {
         return [
-            { label: qsTr("Collapse titles and graphics"), checked: dock.collapsed,
-              run: () => dock.setView({ titlesCollapsed: !dock.collapsed }) },
-            { label: qsTr("Uncue before scene transition"), checked: EngineController.uncueEnabled,
+            { icon: "transition", label: qsTr("Uncue before scene transition"), checked: EngineController.uncueEnabled,
               run: () => EngineController.uncueEnabled = !EngineController.uncueEnabled },
             "-",
-            { spin: true, label: qsTr("Live text lines per row"), value: view.linesPerRow,
+            { spin: true, icon: "text", label: qsTr("Live text lines per row"), value: view.linesPerRow,
               min: 1, max: 8,
               commit: (v) => dock.setView({ linesPerRow: v }) },
             "-",
-            { label: qsTr("Select row before cue"), checked: view.selectBeforeCue,
+            { icon: "cue", label: qsTr("Select row before cue"), checked: view.selectBeforeCue,
               run: () => { dock.armedRow = -1; dock.setView({ selectBeforeCue: !dock.view.selectBeforeCue }) } },
-            { label: qsTr("Show cue preview"), checked: view.cuePreview, enabled: view.selectBeforeCue === true,
+            { icon: "eye", label: qsTr("Show cue preview"), checked: view.cuePreview, enabled: view.selectBeforeCue === true,
               run: () => dock.setView({ cuePreview: !dock.view.cuePreview }) },
             { icon: "fxm-list-view", label: qsTr("Open Live Text columns window"), checked: dock.liveDetached,
               enabled: dock.hasRows || dock.liveDetached, run: () => dock.detachLiveText(!dock.liveDetached) }
@@ -570,18 +564,23 @@ Panel {
         imageDialog.open()
     }
 
-    /* ── The live text in a window of its own ── */
+    /* ── The live text: in the Live Text Cues dock, or a window of its own ── */
+    property Item cuesHost
+    property Item cuesToolsHost
     property bool liveDetached: false
+    function placeCues() {
+        cueTools.parent = liveDetached ? liveWindowTools : cuesToolsHost
+        cues.parent = liveDetached ? liveWindowFrame : cuesHost
+        detachedNote.parent = cuesHost
+    }
+    onCuesHostChanged: if (cuesHost && cuesToolsHost) placeCues()
+    onCuesToolsHostChanged: if (cuesHost && cuesToolsHost) placeCues()
     function detachLiveText(on) {
         if (on === liveDetached) return
         liveDetached = on
-        if (on) {
-            liveText.parent = liveWindowFrame
-            liveWindow.open()
-        } else {
-            liveText.parent = liveHolder
-            liveWindow.close()
-        }
+        placeCues()
+        if (on) liveWindow.open()
+        else liveWindow.close()
     }
     FluxWindow {
         id: liveWindow
@@ -591,8 +590,131 @@ Panel {
         minimumWidth: 420
         minimumHeight: 240
         escapeCloses: false
-        windowContent: Item { id: liveWindowFrame }
+        windowContent: Item {
+            Row {
+                id: liveWindowTools
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: 4
+                spacing: 2
+            }
+            Item {
+                id: liveWindowFrame
+                anchors.fill: parent
+                anchors.topMargin: 36
+            }
+        }
         onClosed: dock.detachLiveText(false)
+    }
+
+    actions: [
+        FluxButton {
+            id: viewButton
+            iconName: dock.mode === "grid" ? "view-grid" : dock.mode === "thumbs" ? "view-thumbs" : "view-list"
+            compact: true; tone: "transparent"
+            ToolTip.visible: hovered && !viewMenu.visible; ToolTip.text: qsTr("View")
+            onClicked: viewMenu.visible ? viewMenu.close() : viewMenu.open()
+        },
+        FluxButton {
+            iconName: "visible"; compact: true; tone: "transparent"
+            checked: dock.view.visibleOnly === true
+            ToolTip.visible: hovered
+            ToolTip.text: qsTr("Show only titles and graphics used by currently visible or active sources")
+            onClicked: dock.setView({ visibleOnly: !dock.view.visibleOnly })
+        },
+        FluxButton {
+            iconName: "remove"; compact: true; tone: "transparent"; enabled: dock.selected !== null
+            ToolTip.visible: hovered; ToolTip.text: qsTr("Delete")
+            onClicked: dock.deleteTitles()
+        },
+        FluxButton {
+            id: addTitleButton
+            iconName: "add"; compact: true; tone: "transparent"
+            ToolTip.visible: hovered; ToolTip.text: qsTr("Add a blank title or create one from a template")
+            onClicked: dock.openMenu(addTitleButton, dock.addItems())
+        }
+    ]
+
+    /* View options, under the view button, as the Scenes dock's. */
+    Popup {
+        id: viewMenu
+        x: dock.width - width - 4
+        y: 4
+        width: 230
+        padding: 6
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
+        contentItem: Column {
+            spacing: 0
+            Repeater {
+                model: [
+                    { mode: "list", icon: "view-list", label: qsTr("List") },
+                    { mode: "thumbs", icon: "view-thumbs", label: qsTr("List with thumbnails") },
+                    { mode: "grid", icon: "view-grid", label: qsTr("Grid") }
+                ]
+                delegate: SelectableRow {
+                    required property var modelData
+                    width: viewMenu.width - 12
+                    iconName: modelData.icon
+                    label: modelData.label
+                    selected: dock.mode === modelData.mode
+                    onClicked: dock.setView({ mode: modelData.mode })
+                }
+            }
+            Rectangle { width: viewMenu.width - 12; height: 1; color: Theme.border }
+            RowLayout {
+                width: viewMenu.width - 12
+                height: 34
+                spacing: 8
+                opacity: dock.mode === "list" ? 0.4 : 1
+                Text {
+                    Layout.leftMargin: 10
+                    text: qsTr("Size")
+                    color: Theme.text
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
+                }
+                SizeSlider {
+                    Layout.fillWidth: true
+                    Layout.rightMargin: 6
+                    enabled: dock.mode !== "list"
+                    from: dock.mode === "grid" ? 90 : 28
+                    to: dock.mode === "grid" ? 300 : 110
+                    value: dock.mode === "grid" ? dock.view.gridSize : dock.view.listSize
+                    onMoved: dock.setView(dock.mode === "grid" ? { gridSize: value } : { listSize: value })
+                }
+            }
+        }
+    }
+
+    /* The live text's buttons, in its header (placeCues). */
+    Row {
+        id: cueTools
+        spacing: 2
+        visible: parent !== dock.bodyItem
+        DockButton { iconName: "move-up"; tip: qsTr("Move cue up")
+                     enabled: dock.hasRows && dock.actionRows.length > 0 && dock.actionRows[0] > 0
+                     onTapped: dock.moveRow(-1) }
+        DockButton { iconName: "move-down"; tip: qsTr("Move cue down")
+                     enabled: dock.hasRows && dock.actionRows.length > 0 && dock.actionRows[0] < dock.rowCount - 1
+                     onTapped: dock.moveRow(1) }
+        DockButton {
+            iconName: "file-import"
+            tip: qsTr("Import: data and external data")
+            enabled: dock.hasData
+            textColor: dock.dataEnabled(dock.selected) ? dock.queuedColor : Theme.text
+            instantMenu: true
+            menuItems: () => dock.dataSourcesItems()
+        }
+        DockButton {
+            iconName: "settings"
+            tip: qsTr("Configure live text cue table display settings")
+            enabled: dock.selected !== null
+            instantMenu: true
+            menuItems: () => dock.settingsItems()
+        }
+        DockButton { iconName: "remove"; tip: qsTr("Delete the selected cue rows")
+                     enabled: dock.hasRows && dock.actionRows.length > 0; onTapped: dock.deleteRows() }
+        DockButton { iconName: "add"; tip: qsTr("Add a cue row"); enabled: dock.hasRows; onTapped: dock.addRow() }
     }
 
     /* A dock toolbar button. menuItems: a menu that opens on click
@@ -686,7 +808,7 @@ Panel {
         property var items: []
         width: 290
         padding: 6
-        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
         contentItem: Column {
             spacing: 0
             Repeater {
@@ -707,9 +829,10 @@ Panel {
                                 current = Math.max(modelData.min, Math.min(modelData.max, Math.round(v)))
                                 modelData.commit(current)
                             }
+                            FluxIcon { Layout.leftMargin: 10; name: modelData.icon || ""; size: 16; color: Theme.muted }
                             Text {
                                 Layout.fillWidth: true
-                                Layout.leftMargin: 6
+                                Layout.leftMargin: 2
                                 text: modelData.label
                                 color: Theme.muted
                                 elide: Text.ElideRight
@@ -866,9 +989,9 @@ Panel {
     }
     function addItems() {
         return [
-            { label: qsTr("Add blank title"), run: () => EngineController.newGraphic("") },
-            { label: qsTr("Add from templates library"), run: () => templateWindow.edit() },
-            { label: qsTr("Import"), run: () => importDialog.open() }
+            { icon: "add", label: qsTr("Add blank title"), run: () => EngineController.newGraphic("") },
+            { icon: "template", label: qsTr("Add from templates library"), run: () => templateWindow.edit() },
+            { icon: "file-import", label: qsTr("Import"), run: () => importDialog.open() }
         ]
     }
 
@@ -904,8 +1027,8 @@ Panel {
     }
     FileDialog {
         id: importDialog
-        title: qsTr("Import a Flux Motion title")
-        nameFilters: [qsTr("Flux Motion titles (*.fxm *.fxmt)")]
+        title: qsTr("Import a graphic")
+        nameFilters: [qsTr("Graphics (*.fxm *.fxmt)")]
         onAccepted: EngineController.importGraphic(selectedFile)
     }
     FileDialog {
@@ -914,7 +1037,7 @@ Panel {
         title: qsTr("Export the title")
         fileMode: FileDialog.SaveFile
         defaultSuffix: "fxm"
-        nameFilters: [qsTr("Flux Motion title (*.fxm)")]
+        nameFilters: [qsTr("Graphic (*.fxm)")]
         onAccepted: EngineController.exportGraphic(titleId, selectedFile)
     }
     FileDialog {
@@ -958,7 +1081,7 @@ Panel {
         width: 460
         padding: 14
         modal: true
-        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
         function start(g, exporting) {
             graphic = g
             forExport = exporting
@@ -1054,7 +1177,7 @@ Panel {
         width: 380
         padding: 12
         modal: true
-        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
         function start(list) { if (list.length === 0) return; graphics = list; removeSources.checked = false; open() }
         contentItem: ColumnLayout {
             spacing: 10
@@ -1106,7 +1229,7 @@ Panel {
         width: 380
         padding: 12
         modal: true
-        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
         function start(r, c, list, info) {
             row = r
             column = c
@@ -1119,14 +1242,14 @@ Panel {
             spacing: 8
             SectionLabel { text: qsTr("Bind external data") }
             FieldLabel { text: qsTr("Source") }
-            FormChoice {
+            FormChoice { iconName: "database";
                 id: sourceBox
                 Layout.fillWidth: true
                 model: bindPopup.sources.map(s => s.name)
                 onActivated: fieldBox.currentIndex = 0
             }
             FieldLabel { text: qsTr("Field") }
-            FormChoice {
+            FormChoice { iconName: "table";
                 id: fieldBox
                 Layout.fillWidth: true
                 model: (bindPopup.sources[sourceBox.currentIndex] || {}).fields || []
@@ -1157,7 +1280,7 @@ Panel {
         width: 360
         padding: 12
         modal: true
-        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
         contentItem: ColumnLayout {
             spacing: 10
             SectionLabel { text: qsTr("Clear all live text cues") }
@@ -1178,67 +1301,13 @@ Panel {
         }
     }
 
-    /* Stacked like the OBS dock when tall; side by side in a wide, short
-     * dock such as the Broadcaster's bottom row. */
-    SplitView {
-        id: split
+    /* ── Titles ── */
+    ColumnLayout {
+        id: titlesPane
         anchors.fill: parent
-        /* Where the user leaves the divider is kept (as a share of the dock). */
-        onResizingChanged: {
-            if (resizing) return
-            if (orientation === Qt.Vertical) {
-                if (!dock.collapsed)
-                    dock.setView({ split: Math.round(titlesPane.height / height * 1000) / 1000 })
-                titlesPane.SplitView.preferredHeight = Qt.binding(() => titlesPane.preferred)
-            } else {
-                dock.setView({ splitWide: Math.round(titlesPane.width / width * 1000) / 1000 })
-                titlesPane.SplitView.preferredWidth = Qt.binding(() => titlesPane.preferredAcross)
-            }
-        }
-        orientation: dock.width > dock.height * 1.6 ? Qt.Horizontal : Qt.Vertical
-        handle: Rectangle {
-            implicitHeight: 5
-            implicitWidth: 5
-            color: SplitHandle.pressed ? Theme.accent : SplitHandle.hovered ? Theme.borderStrong : Theme.border
-        }
-
-        /* ── Titles ── */
-        ColumnLayout {
-            id: titlesPane
-            readonly property bool rail: dock.collapsed && split.orientation === Qt.Vertical
-            readonly property real preferred: rail ? 32 : split.height * dock.view.split
-            readonly property real preferredAcross: split.width * dock.view.splitWide
-            SplitView.preferredHeight: preferred
-            SplitView.preferredWidth: preferredAcross
-            SplitView.minimumHeight: rail ? 32 : 160
-            SplitView.maximumHeight: rail ? 32 : Number.POSITIVE_INFINITY
-            SplitView.minimumWidth: 220
-            spacing: 4
-
-            /* Folded: the rail. */
-            RowLayout {
-                visible: dock.collapsed
-                Layout.fillWidth: true
-                Layout.leftMargin: 4
-                Layout.rightMargin: 4
-                spacing: 4
-                DockButton { text: "▸"; tip: qsTr("Expand titles and graphics"); onTapped: dock.setView({ titlesCollapsed: false }) }
-                DockButton {
-                    iconName: dock.selected && dock.selected.shown ? "fxm-layer-visible" : "fxm-layer-hidden"
-                    text: dock.selected ? dock.selected.name : qsTr("No title selected")
-                    onTapped: dock.editTitle()
-                }
-                Item { Layout.fillWidth: true }
-                DockButton {
-                    iconName: "fxm-cue"
-                    textColor: dock.titleState(dock.selected) !== "" ? dock.stateColor(dock.titleState(dock.selected)) : dock.idleColor
-                    tip: dock.selected ? dock.stateText(dock.selected) : ""
-                }
-            }
-            Item { visible: dock.collapsed; Layout.fillHeight: true }
+        spacing: 4
 
             RowLayout {
-                visible: !dock.collapsed
                 Layout.fillWidth: true
                 Layout.leftMargin: 6
                 Layout.rightMargin: 4
@@ -1264,15 +1333,9 @@ Panel {
                     }
                     onTextChanged: dock.filter = text.toLowerCase()
                 }
-                DockButton {
-                    iconName: dock.mode === "grid" ? "fxm-list-view" : "fxm-icon-view"
-                    tip: dock.mode === "grid" ? qsTr("List view") : qsTr("Icon view")
-                    onTapped: dock.setView({ mode: dock.mode === "grid" ? "list" : "grid" })
-                }
             }
 
             Item {
-                visible: !dock.collapsed
                 Layout.fillWidth: true
                 Layout.fillHeight: true
 
@@ -1294,7 +1357,7 @@ Panel {
                         readonly property bool current: dock.pickedIds.indexOf(graphic.id) >= 0
                         readonly property string cueState: dock.titleState(graphic)
                         width: ListView.view.width
-                        height: 40
+                        height: dock.mode === "thumbs" ? dock.view.listSize + 8 : 34
                         color: current ? Theme.selection
                              : titleHover.hovered ? Theme.hover
                              : index % 2 ? Qt.rgba(1, 1, 1, 0.025) : "transparent"
@@ -1314,9 +1377,10 @@ Panel {
                             anchors.rightMargin: 8
                             spacing: 10
                             GraphicThumb {
+                                visible: dock.mode === "thumbs"
                                 graphic: titleRow.graphic
-                                Layout.preferredHeight: 32
-                                Layout.preferredWidth: 57
+                                Layout.preferredHeight: dock.view.listSize
+                                Layout.preferredWidth: Math.round(dock.view.listSize * 16 / 9)
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
@@ -1441,7 +1505,7 @@ Panel {
                     visible: dock.shown.length === 0
                     text: EngineController.motionState === "loading" ? qsTr("Loading the titles…")
                         : EngineController.motionState !== "" ? EngineController.motionState
-                        : dock.graphics.length === 0 ? qsTr("No titles yet: add one below")
+                        : dock.graphics.length === 0 ? qsTr("No titles yet: add one with +")
                         : dock.view.visibleOnly ? qsTr("No visible title matches")
                         : qsTr("No title matches")
                     color: Theme.muted
@@ -1451,7 +1515,6 @@ Panel {
             }
 
             RowLayout {
-                visible: !dock.collapsed
                 Layout.fillWidth: true
                 Layout.leftMargin: 8
                 Layout.rightMargin: 8
@@ -1472,85 +1535,49 @@ Panel {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.smallFontSize
                 }
-                SizeSlider {
-                    visible: dock.mode === "grid"
-                    Layout.preferredWidth: 130
-                    Layout.preferredHeight: 18
-                    from: 90
-                    to: 300
-                    value: dock.view.gridSize
-                    onMoved: dock.setView({ gridSize: value })
-                }
-            }
-            Divider { visible: !dock.collapsed }
-            RowLayout {
-                visible: !dock.collapsed
-                Layout.fillWidth: true
-                Layout.leftMargin: 4
-                Layout.rightMargin: 4
-                Layout.bottomMargin: 2
-                spacing: 1
-                DockButton {
-                    iconName: "fxm-add"
-                    tip: qsTr("Add a blank title or create one from a template")
-                    instantMenu: true
-                    menuItems: () => dock.addItems()
-                }
-                Separator {}
-                DockButton { iconName: "fxm-duplicate"; tip: qsTr("Duplicate"); enabled: dock.selected !== null && dock.single
-                             onTapped: dock.duplicateTitle() }
-                DockButton { iconName: "fxm-delete"; tip: qsTr("Delete"); enabled: dock.selected !== null
-                             onTapped: dock.deleteTitles() }
-                Item { Layout.fillWidth: true }
-                DockButton {
-                    iconName: "fxm-layer-visible"
-                    tip: qsTr("Show only titles and graphics used by currently visible or active sources")
-                    lit: dock.view.visibleOnly === true
-                    onTapped: dock.setView({ visibleOnly: !dock.view.visibleOnly })
-                }
-                Separator {}
-                DockButton { iconName: "fxm-rename"; tip: qsTr("Edit Details"); enabled: dock.selected !== null && dock.single
-                             onTapped: detailsPopup.start(dock.selected, false) }
-                DockButton { iconName: "fxm-export"; tip: qsTr("Export"); enabled: dock.selected !== null && dock.single
-                             onTapped: detailsPopup.start(dock.selected, true) }
-                DockButton { iconName: "fxm-edit"; tip: qsTr("Edit"); enabled: dock.selected !== null && dock.single
-                             onTapped: dock.editTitle() }
-                DockButton { iconName: "fxm-add-to-scene"; tip: qsTr("Add to scene"); enabled: dock.selected !== null && dock.single
-                             onTapped: dock.addToScene() }
             }
         }
 
-        /* ── Live text (here, or in its own window) ── */
-        Item {
-            id: liveHolder
-            SplitView.minimumHeight: 130
-            SplitView.minimumWidth: 300
-            SplitView.fillWidth: true
-            SplitView.fillHeight: true
-            ColumnLayout {
-                anchors.centerIn: parent
-                width: parent.width - 24
-                visible: dock.liveDetached
-                spacing: 8
-                Text {
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.WordWrap
-                    text: qsTr("The live text columns are in their own window.")
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.smallFontSize
-                }
-                FluxButton {
-                    Layout.alignment: Qt.AlignHCenter
-                    text: qsTr("Show Live Text columns window")
-                    compact: true
-                    onClicked: liveWindow.open()
-                }
-            }
+    /* ── Live text cues and the cue preview ── */
+    ColumnLayout {
+        id: detachedNote
+        anchors.centerIn: parent
+        width: parent ? parent.width - 24 : 0
+        visible: dock.liveDetached
+        spacing: 8
+        Text {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: qsTr("The live text columns are in their own window.")
+            color: Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.smallFontSize
+        }
+        FluxButton {
+            Layout.alignment: Qt.AlignHCenter
+            text: qsTr("Show Live Text columns window")
+            compact: true
+            onClicked: liveWindow.open()
+        }
+    }
+    SplitView {
+        id: cues
+        anchors.fill: parent
+        /* Side by side in a wide, short dock. */
+        orientation: width > height * 1.6 ? Qt.Horizontal : Qt.Vertical
+        handle: Rectangle {
+            implicitHeight: 5
+            implicitWidth: 5
+            color: SplitHandle.pressed ? Theme.accent : SplitHandle.hovered ? Theme.borderStrong : Theme.border
+        }
+
         ColumnLayout {
             id: liveText
-            anchors.fill: parent
+            SplitView.fillWidth: true
+            SplitView.fillHeight: true
+            SplitView.minimumHeight: 130
+            SplitView.minimumWidth: 300
             spacing: 0
 
             RowLayout {
@@ -1559,7 +1586,7 @@ Panel {
                 Layout.leftMargin: 8
                 Layout.rightMargin: 8
                 SectionLabel {
-                    text: dock.selected ? qsTr("Live Text Cues") : qsTr("Live Text (select a title)")
+                    text: dock.selected ? dock.selected.name : qsTr("Live Text (select a title)")
                     Layout.fillWidth: true
                 }
                 Text {
@@ -1669,6 +1696,14 @@ Panel {
                 contentWidth: dock.tableWidth(width)
                 ScrollBar.vertical: ScrollBar {}
                 ScrollBar.horizontal: ScrollBar { policy: cueList.contentWidth > cueList.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                /* Shift and the wheel: across the columns. */
+                WheelHandler {
+                    parent: cueList
+                    target: null
+                    acceptedModifiers: Qt.ShiftModifier
+                    onWheel: (event) => cueList.contentX = Math.max(0, Math.min(cueList.contentWidth - cueList.width,
+                                            cueList.contentX - (event.angleDelta.y || event.angleDelta.x) * 0.75))
+                }
                 model: !dock.selected ? 0 : dock.hasRows ? dock.rowCount : 1
                 currentIndex: dock.selectedRow
                 onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
@@ -1743,19 +1778,35 @@ Panel {
                                 Layout.fillHeight: true
                                 Layout.preferredWidth: dock.columnWidth(index, cueList.width) - 6
                                 Layout.rightMargin: 6
-                                Text {
-                                    anchors.fill: parent
-                                    anchors.topMargin: 6
-                                    anchors.bottomMargin: 6
+                                /* A value stays in its column, each of its lines
+                                 * cut short on its own. */
+                                clip: true
+                                Column {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
                                     visible: !editor.visible
-                                    text: cell.kind === "i" ? cell.value.replace(/^.*[\\\/]/, "") : cell.value
-                                    color: cueRow.cueState !== "" || cueRow.chosen ? Theme.bright : Theme.text
-                                    elide: Text.ElideRight
-                                    maximumLineCount: dock.view.linesPerRow
-                                    verticalAlignment: Text.AlignVCenter
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Theme.fontSize
-                                    font.italic: cell.kind === "i"
+                                    Repeater {
+                                        model: {
+                                            const all = (cell.kind === "i" ? cell.value.replace(/^.*[\\\/]/, "")
+                                                                           : cell.value).split("\n")
+                                            const lines = all.slice(0, dock.view.linesPerRow)
+                                            if (all.length > lines.length)
+                                                lines[lines.length - 1] += " …"
+                                            return lines
+                                        }
+                                        delegate: Text {
+                                            required property string modelData
+                                            width: parent.width
+                                            text: modelData
+                                            textFormat: Text.PlainText
+                                            color: cueRow.cueState !== "" || cueRow.chosen ? Theme.bright : Theme.text
+                                            elide: Text.ElideRight
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fontSize
+                                            font.italic: cell.kind === "i"
+                                        }
+                                    }
                                 }
                                 TapHandler {
                                     /* A click edits the value; an image is chosen, and a title
@@ -1846,7 +1897,7 @@ Panel {
                     wrapMode: Text.WordWrap
                     visible: !dock.selected || (dock.hasRows && dock.rowCount === 0)
                     text: !dock.selected ? qsTr("Select a title")
-                        : qsTr("No cue rows: add one below")
+                        : qsTr("No cue rows: add one with +")
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.smallFontSize
@@ -1861,23 +1912,6 @@ Panel {
                 Layout.topMargin: 2
                 Layout.bottomMargin: 2
                 spacing: 1
-                DockButton { iconName: "fxm-add"; tip: qsTr("Add a cue row"); enabled: dock.hasRows; onTapped: dock.addRow() }
-                DockButton { iconName: "fxm-delete"; tip: qsTr("Delete the selected cue rows")
-                             enabled: dock.hasRows && dock.actionRows.length > 0; onTapped: dock.deleteRows() }
-                DockButton {
-                    iconName: "fxm-import"
-                    tip: qsTr("Data sources")
-                    enabled: dock.hasData
-                    instantMenu: true
-                    menuItems: () => dock.dataSourcesItems()
-                }
-                DockButton { iconName: "fxm-move-up"; tip: qsTr("Move cue up")
-                             enabled: dock.hasRows && dock.actionRows.length > 0 && dock.actionRows[0] > 0
-                             onTapped: dock.moveRow(-1) }
-                DockButton { iconName: "fxm-move-down"; tip: qsTr("Move cue down")
-                             enabled: dock.hasRows && dock.actionRows.length > 0 && dock.actionRows[0] < dock.rowCount - 1
-                             onTapped: dock.moveRow(1) }
-                Separator {}
                 DockButton {
                     iconName: "fxm-play"
                     tip: qsTr("Automatically cue live text rows as a playlist")
@@ -1908,26 +1942,7 @@ Panel {
                     }
                 }
                 Item { Layout.fillWidth: true }
-                DockButton {
-                    iconName: "fxm-settings"
-                    text: parent.width > 340 ? qsTr("Settings") : ""
-                    tip: qsTr("Configure live text cue table display settings")
-                    enabled: dock.selected !== null
-                    instantMenu: true
-                    menuItems: () => dock.settingsItems()
-                }
-                DockButton {
-                    iconName: "fxm-globe"
-                    textColor: dock.dataEnabled(dock.selected) ? dock.queuedColor : dock.idleColor
-                    tip: dock.dataEnabled(dock.selected) ? qsTr("External data is enabled. Click to refresh; hold for the settings.")
-                                                         : qsTr("External data is disabled. Click to refresh; hold for the settings.")
-                    enabled: dock.hasData
-                    lit: enabled && dock.dataEnabled(dock.selected)
-                    menuItems: () => dock.externalItems()
-                    onTapped: dock.refreshData()
-                }
             }
-        }
         }
 
         /* ── Cue preview: the row selected before its cue ── */
@@ -1987,7 +2002,7 @@ Panel {
             { icon: "fxm-add", label: qsTr("Add row"), enabled: hasRows, run: () => dock.addRow() },
             { icon: "fxm-delete", label: qsTr("Delete"), enabled: hasRows && actionRows.length > 0, run: () => dock.deleteRows() },
             "-",
-            { label: qsTr("Clear all live text cues"), enabled: hasRows && rowCount > 0, run: () => clearPopup.open() }
+            { icon: "none", label: qsTr("Clear all live text cues"), enabled: hasRows && rowCount > 0, run: () => clearPopup.open() }
         ], x, y)
     }
 }

@@ -22,7 +22,7 @@ Popup {
 
     padding: 6
     width: 300
-    background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+    background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
     onClosed: action = ""
 
     function begin(what) {

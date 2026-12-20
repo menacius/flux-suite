@@ -1,17 +1,21 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 /* A dock: title bar with optional actions, then content. A dock of the
- * window's layout (dockId set) also has a menu button, and its title bar
- * drags it to another place (DockManager.qml). */
+ * window's layout (dockId set) also has a close button, and its title bar
+ * drags it to another place (DockManager.qml); a locked layout has neither. */
 Rectangle {
     id: panel
     property string title
     property string dockId
+    property bool locked
     property alias actions: actionRow.data
+    readonly property alias actionItem: actionRow
     default property alias content: body.data
+    readonly property alias bodyItem: body
 
-    signal menuRequested(Item anchor)
+    signal closeRequested()
     signal dragMoved(point scenePosition)
     signal dragFinished(point scenePosition)
 
@@ -30,7 +34,7 @@ Rectangle {
 
             DragHandler {
                 id: titleDrag
-                enabled: panel.dockId !== ""
+                enabled: panel.dockId !== "" && !panel.locked
                 target: null
                 cursorShape: active ? Qt.ClosedHandCursor : Qt.ArrowCursor
                 onCentroidChanged: if (active) panel.dragMoved(centroid.scenePosition)
@@ -54,13 +58,14 @@ Rectangle {
                 }
                 Row { id: actionRow; spacing: 2 }
                 FluxButton {
-                    id: menuButton
-                    visible: panel.dockId !== ""
-                    iconName: "dots"
+                    visible: panel.dockId !== "" && !panel.locked
+                    iconName: "close"
                     compact: true
                     tone: "transparent"
                     textColor: Theme.muted
-                    onClicked: panel.menuRequested(menuButton)
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Close")
+                    onClicked: panel.closeRequested()
                 }
             }
         }

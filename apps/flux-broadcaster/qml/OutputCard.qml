@@ -11,6 +11,8 @@ Rectangle {
     signal toggled()
     signal settingsRequested()
     signal saveRequested()
+    signal enableRequested(bool on)
+    readonly property bool usable: output.enabled !== false
 
     readonly property string kind: output.kind || "stream"
     readonly property string outputState: info.state || "off"
@@ -22,6 +24,7 @@ Rectangle {
     /* Compact: one line while ready; a second one with the numbers while it
      * runs, or the error / last saved replay. */
     readonly property string note: outputState === "failed" || outputState === "reconnecting" ? (info.error || "")
+                                  : !usable ? ""
                                   : kind === "replay" && (info.lastSaved || "") !== "" ? qsTr("Saved %1").arg(info.lastSaved) : ""
     readonly property bool twoLines: running || note !== ""
     implicitWidth: 300
@@ -36,7 +39,7 @@ Rectangle {
         case "live": return kind === "stream" ? qsTr("Live") : kind === "record" ? qsTr("Recording") : qsTr("Buffering")
         case "reconnecting": return qsTr("Reconnecting")
         case "failed": return qsTr("Failed")
-        default: return qsTr("Ready")
+        default: return usable ? qsTr("Ready") : qsTr("Disabled")
         }
     }
     /* The loudness the output carries (its track), short-term LUFS. */
@@ -69,7 +72,29 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 26
             spacing: 8
-            FluxIcon { name: card.kind === "replay" ? "replay" : card.kind === "record" ? "record" : "stream"; size: 16; color: card.running ? card.stateColor : Theme.muted }
+            /* Enabled or not; locked while the output runs. */
+            Rectangle {
+                Layout.preferredWidth: 28; Layout.preferredHeight: 16; radius: 8
+                color: card.usable ? Theme.accent : Theme.button
+                border.color: card.usable ? Theme.accent : Theme.borderStrong
+                opacity: card.running ? 0.45 : 1
+                Rectangle {
+                    x: card.usable ? parent.width - width - 2 : 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 12; height: 12; radius: 6
+                    color: Theme.bright
+                }
+                ToolTip.visible: enableMouse.containsMouse
+                ToolTip.text: card.running ? qsTr("Stop the output to disable it")
+                              : card.usable ? qsTr("Disable this output") : qsTr("Enable this output")
+                MouseArea {
+                    id: enableMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: if (!card.running) card.enableRequested(!card.usable)
+                }
+            }
+            FluxIcon { visible: card.width >= 260; name: card.kind === "replay" ? "replay" : card.kind === "record" ? "record" : "stream"; size: 16; color: card.running ? card.stateColor : Theme.muted }
             Text {
                 text: card.output.name || ""
                 color: Theme.bright
@@ -81,7 +106,9 @@ Rectangle {
             }
             /* Where it goes and what it carries. */
             Text {
-                text: [card.info.target || card.output.target || "", card.output.feedLabel || ""].filter(t => t !== "").join("  ·  ")
+                opacity: card.usable ? 1 : 0.45
+                text: [card.info.target || card.output.target || "", card.output.feedLabel || "",
+                       card.output.downstreamKeys === false ? qsTr("clean") : ""].filter(t => t !== "").join("  ·  ")
                 color: Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
@@ -108,7 +135,7 @@ Rectangle {
                 MouseArea { id: encodeMouse; anchors.fill: parent; hoverEnabled: true }
             }
             Text {
-                visible: card.kind !== "replay" || !card.running
+                visible: (card.kind !== "replay" || !card.running) && (card.width >= 220 || card.running)
                 text: card.running ? (card.info.time || "00:00:00") : card.stateText()
                 color: card.running ? card.stateColor : Theme.muted
                 font.family: card.running ? Theme.monoFamily : Theme.fontFamily
@@ -132,14 +159,15 @@ Rectangle {
                 Layout.preferredWidth: 22; Layout.preferredHeight: 22; radius: 11
                 color: card.running ? (card.kind === "replay" ? Theme.button : Theme.live) : startMouse.containsMouse ? Theme.hover : Theme.button
                 ToolTip.visible: startMouse.containsMouse
-                ToolTip.text: card.running ? qsTr("Stop") : qsTr("Start")
+                ToolTip.text: card.running ? qsTr("Stop") : card.usable ? qsTr("Start") : qsTr("Disabled")
+                opacity: card.usable ? 1 : 0.35
                 Rectangle {
                     anchors.centerIn: parent
                     width: card.running ? 8 : 10; height: width
                     radius: card.running ? 1 : 5
                     color: card.running ? Theme.bright : card.kind === "replay" ? Theme.accentText : Theme.live
                 }
-                MouseArea { id: startMouse; anchors.fill: parent; hoverEnabled: true; onClicked: card.toggled() }
+                MouseArea { id: startMouse; anchors.fill: parent; hoverEnabled: true; onClicked: if (card.usable) card.toggled() }
             }
         }
         Text {

@@ -187,15 +187,15 @@ FluxWindow {
         width: 380
         padding: 14
         modal: true
-        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: 6 }
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
         contentItem: ColumnLayout {
             spacing: 10
             FormLabel { text: qsTr("Import %1 variables").arg(win.incoming.length); font.weight: Font.DemiBold }
             FormLabel { text: qsTr("Into") }
-            FormChoice { id: importScope; Layout.fillWidth: true
+            FormChoice { icons: ["folder", "folders", "api"]; id: importScope; Layout.fillWidth: true
                              model: [qsTr("Where the file puts them"), qsTr("This scene collection"), qsTr("Global")] }
             FormLabel { text: qsTr("A variable that already exists") }
-            FormChoice { id: importReplace; Layout.fillWidth: true
+            FormChoice { icons: ["lock", "file-import"]; id: importReplace; Layout.fillWidth: true
                              model: [qsTr("Keep mine"), qsTr("Take the file's")] }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
@@ -223,7 +223,7 @@ FluxWindow {
                 onTextChanged: win.search = text
             }
             FormLabel { text: qsTr("When a value changes on air") }
-            FormChoice {
+            FormChoice { iconName: "cue";
                 Layout.preferredWidth: 170
                 model: win.onAirNames.slice(1)
                 currentIndex: Math.max(0, win.onAirKeys.indexOf(win.defaultOnAir) - 1)
@@ -346,14 +346,14 @@ FluxWindow {
                         columnSpacing: 10
                         rowSpacing: 6
                         FormLabel { text: qsTr("Type") }
-                        FormChoice {
+                        FormChoice { iconName: "variable";
                             Layout.fillWidth: true
                             model: win.typeNames
                             currentIndex: win.variable ? Math.max(0, win.typeKeys.indexOf(win.variable.type || "text")) : 0
                             onActivated: (i) => win.change(v => { if (i === 0) delete v.type; else v.type = win.typeKeys[i] })
                         }
                         FormLabel { text: qsTr("On air") }
-                        FormChoice {
+                        FormChoice { iconName: "cue";
                             Layout.fillWidth: true
                             model: win.onAirNames
                             currentIndex: win.variable ? Math.max(0, win.onAirKeys.indexOf(win.variable.on_air || "default")) : 0
@@ -400,7 +400,7 @@ FluxWindow {
                     }
 
                     FormHeading { text: qsTr("Read from a data source"); Layout.topMargin: 10 }
-                    FormChoice {
+                    FormChoice { iconName: "database";
                         Layout.fillWidth: true
                         model: [qsTr("Not linked (typed)")].concat(win.sources.map(s => s.name))
                         currentIndex: win.linkSource ? win.sources.indexOf(win.linkSource) + 1 : 0
@@ -410,7 +410,7 @@ FluxWindow {
                             v.link = { source: s.id, field: s.fields.length ? s.fields[0] : "" }
                         })
                     }
-                    FormChoice {
+                    FormChoice { icons: ["variable", "table"];
                         id: linkMode
                         visible: win.linkSource !== null
                         Layout.fillWidth: true
@@ -437,7 +437,7 @@ FluxWindow {
                         readonly property var table: win.linkSource ? (win.linkSource.tables.find(t => t.path === win.link.table) || null) : null
                         readonly property var columnNames: table ? table.columns : []
                         FormLabel { visible: parent.byRow; text: qsTr("Table") }
-                        FormChoice {
+                        FormChoice { iconName: "table";
                             visible: parent.byRow
                             Layout.fillWidth: true
                             model: win.linkSource ? win.linkSource.tables.map(t => t.path || qsTr("rows")) : []
@@ -445,7 +445,7 @@ FluxWindow {
                             onActivated: (i) => win.change(v => { v.link.table = win.linkSource.tables[i].path })
                         }
                         FormLabel { text: parent.byRow ? qsTr("Column") : qsTr("Value") }
-                        FormChoice {
+                        FormChoice { iconName: "table";
                             Layout.fillWidth: true
                             readonly property var options: parent.byRow ? parent.columnNames : (win.linkSource ? win.linkSource.fields : [])
                             model: options.indexOf(win.link.field) < 0 && win.link.field ? options.concat([win.link.field]) : options
@@ -453,7 +453,7 @@ FluxWindow {
                             onActivated: (i) => win.change(v => v.link.field = model[i])
                         }
                         FormLabel { visible: parent.byRow; text: qsTr("Row named by") }
-                        FormChoice {
+                        FormChoice { iconName: "variable";
                             visible: parent.byRow
                             Layout.fillWidth: true
                             readonly property var names: win.variables.filter(x => win.variable && x.name !== win.variable.name).map(x => x.name)
@@ -462,7 +462,7 @@ FluxWindow {
                             onActivated: (i) => win.change(v => v.link.row_variable = model[i])
                         }
                         FormLabel { visible: parent.byRow; text: qsTr("Matched in") }
-                        FormChoice {
+                        FormChoice { iconName: "table";
                             visible: parent.byRow
                             Layout.fillWidth: true
                             model: [qsTr("Row number (1, 2, …)")].concat(parent.columnNames)

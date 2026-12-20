@@ -81,6 +81,7 @@ public:
     struct State {
         double position = 0; /* seconds from the start, of what shows now */
         double duration = 0; /* 0: unknown or live */
+        double fps = 0;      /* the picture's; 0: unknown */
         bool paused = false;
         bool ended = false;
         bool live = false;   /* a network stream */
@@ -125,6 +126,7 @@ private:
     std::string m_status = "Opening";
     std::string m_info;
     double m_duration = 0;
+    double m_fps = 0;
     /* Media clock time of the stream's first timestamp, and that timestamp. */
     double m_base = 0;
     double m_startPts = 0;

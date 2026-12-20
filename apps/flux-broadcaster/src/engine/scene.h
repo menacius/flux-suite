@@ -47,6 +47,7 @@ struct LayerTransform {
     float opacity = 1;
     /* Source pixels cut from each edge. */
     float cropLeft = 0, cropTop = 0, cropRight = 0, cropBottom = 0;
+    bool flipH = false, flipV = false;
     /* Until the operator moves it, the layer fits the source inside the
      * canvas (keeping aspect) whenever the source size changes. */
     bool fit = true;
@@ -95,12 +96,55 @@ inline bool has_enabled(const std::vector<VideoFilter> &filters)
     return std::any_of(filters.begin(), filters.end(), [](const VideoFilter &f) { return f.enabled; });
 }
 
+/* The four ways a transition moves. */
+enum class Direction { Left, Right, Up, Down };
+
+/* How a layer appears or goes when it is shown or hidden (as OBS's show and
+ * hide transitions). */
+struct ItemTransition {
+    enum class Kind { None, Fade, Slide, Swipe };
+    Kind kind = Kind::None;
+    Direction direction = Direction::Left;
+    int ms = 300;
+
+    bool operator==(const ItemTransition &) const = default;
+};
+
 struct Layer {
     LayerId id = 0;
     SourceId source = 0;
     bool visible = true;
     bool locked = false;
     LayerTransform transform;
+    /* The interface's: its own eye (`visible` is that and its folder's), the
+     * folder it is listed in (0: none) and its colour label ("": none). */
+    bool eye = true;
+    int group = 0;
+    std::string color;
+    ItemTransition show, hide;
+    /* When `visible` last changed (engine clock); 0: not since it was made. */
+    double changed = 0;
+
+    /* How far the show or hide transition is, 0..1; 1 when none runs. */
+    double itemProgress(double seconds) const
+    {
+        const ItemTransition &t = visible ? show : hide;
+        if (changed <= 0.0 || t.kind == ItemTransition::Kind::None || t.ms <= 0)
+            return 1.0;
+        return std::clamp((seconds - changed) * 1000.0 / t.ms, 0.0, 1.0);
+    }
+    /* Visible, or still on its way out. */
+    bool drawn(double seconds) const { return visible || itemProgress(seconds) < 1.0; }
+};
+
+/* A folder of layers in the Sources list, shown, hidden, locked and moved as
+ * one. Its layers are next to each other. */
+struct LayerGroup {
+    int id = 0;
+    std::string name;
+    bool visible = true;
+    bool locked = false;
+    bool expanded = true;
 };
 
 struct Scene {
@@ -108,6 +152,7 @@ struct Scene {
     std::string name;
     /* Top first, as the interface lists them; drawn last to first. */
     std::vector<Layer> layers;
+    std::vector<LayerGroup> groups;
     /* Layouts of further canvases. A canvas without one shows the main
      * layout scaled to cover it (centred, edges cropped). */
     std::map<CanvasId, std::vector<Layer>> canvasLayers;
@@ -132,13 +177,21 @@ struct Scene {
     }
 };
 
-/* Fade: the two scenes mix (a crossfade). FadeBlack: the old scene fades to
- * black, then the new one in. Wipe: the new scene uncovers from the left.
- * Slide: the new scene pushes the old one out to the left. */
-enum class TransitionKind { Cut, Fade, FadeBlack, Wipe, Slide };
+/* The transitions, as OBS's. Cut: at once. Fade: the two scenes mix (a
+ * crossfade). FadeColor: the old scene fades to a colour, then the new one
+ * in. Swipe: one scene is drawn across the other. Slide: the new scene pushes
+ * the old one out. LumaWipe: the new scene comes in through a pattern.
+ * Stinger: a video plays over the programme and the scenes are cut under it
+ * at a chosen point. */
+enum class TransitionKind { Cut, Fade, FadeColor, Swipe, Slide, LumaWipe, Stinger };
 
 const char *transition_kind_id(TransitionKind kind); /* stable, for saved files */
 bool transition_kind_from_id(const std::string &id, TransitionKind &kind);
+
+/* The luma wipe's patterns, by stable id; the index is what the shader draws. */
+inline constexpr const char *kWipePatterns[] = {"left_to_right", "right_to_left", "top_to_bottom", "bottom_to_top",
+                                                "diagonal",      "iris",          "box",           "clock",
+                                                "barn_doors",    "blinds",        "checkers",      "dissolve"};
 
 /* How far a transition's picture is, 0 to 1, from its share of the time. */
 inline float transition_mix(double progress)
@@ -147,19 +200,53 @@ inline float transition_mix(double progress)
     return t * t * (3.0f - 2.0f * t); /* eases in and out */
 }
 
-/* The level of the sound of what leaves and what comes in, with the picture:
- * fading to black fades one out and then the other in; the rest crossfade at
- * equal power, which keeps the loudness of two different sounds steady. */
-struct TransitionLevels {
-    float out = 0, in = 1;
-};
-TransitionLevels transition_levels(TransitionKind kind, double progress);
-
 struct ActiveTransition {
     TransitionKind kind = TransitionKind::Fade;
     SceneId from = 0;
     double startSeconds = 0;  /* engine clock */
     double durationSeconds = 0;
+    /* 0 or more: held there by hand (the T-bar), instead of following the clock. */
+    double manual = -1;
+    Direction direction = Direction::Left;
+    bool swipeIn = false;          /* Swipe: the new scene comes over the old one */
+    std::uint32_t color = 0;       /* FadeColor, 0xRRGGBB */
+    float colorPoint = 0.5f;       /* FadeColor: the share at which it is all colour */
+    int pattern = 0;               /* LumaWipe: an index into kWipePatterns */
+    float softness = 0.03f;        /* LumaWipe: the width of its edge */
+    bool invert = false;           /* LumaWipe */
+    SourceId media = 0;            /* Stinger: the video */
+    float point = 0.5f;            /* Stinger: the share at which the scenes are cut */
+    bool audioCrossfade = false;   /* Stinger: crossfade instead of out, then in */
+};
+
+/* The level of the sound of what leaves and what comes in, with the picture:
+ * fading through a colour fades one out and then the other in; a stinger as
+ * it is set; the rest crossfade at equal power, which keeps the loudness of
+ * two different sounds steady. */
+struct TransitionLevels {
+    float out = 0, in = 1;
+};
+TransitionLevels transition_levels(const ActiveTransition &transition, double progress);
+
+/* The downstream keyer: a scene's layers, or one source fitted to the canvas,
+ * drawn over the program after its transition. Not on the preview. */
+struct DownstreamKey {
+    SceneId scene = 0;   /* one of the two */
+    SourceId source = 0;
+    /* Its opacity fades from `from` to `to`, starting at `start` (engine clock). */
+    float from = 0, to = 0;
+    double start = 0, seconds = 0;
+    /* Above the Transitions layer of the keyer: drawn over the transition.
+     * Below it, the key is part of the scenes the transition goes between. */
+    bool overTransition = true;
+
+    float level(double time) const
+    {
+        if (seconds <= 0.0)
+            return to;
+        const float t = float(std::clamp((time - start) / seconds, 0.0, 1.0));
+        return from + (to - from) * t;
+    }
 };
 
 struct RenderState {
@@ -168,6 +255,7 @@ struct RenderState {
     /* The canvas the interface's program and preview monitors show. */
     CanvasId viewCanvas = kMainCanvas;
     std::vector<Scene> scenes;
+    std::vector<DownstreamKey> keys; /* bottom first */
     /* Filters of sources, wherever they are drawn. */
     std::map<SourceId, std::vector<VideoFilter>> sourceFilters;
     SceneId program = 0;
@@ -176,6 +264,20 @@ struct RenderState {
     /* Program fades from this scene to `program` while active. */
     bool transitionActive = false;
     ActiveTransition transition;
+    /* Videos of stinger transitions, kept open so they start at once. */
+    std::vector<SourceId> stingers;
+    /* Fade to black, over the program and its keys: from `blackFrom` to
+     * `blackTo`, starting at `blackStart`. */
+    float blackFrom = 0, blackTo = 0;
+    double blackStart = 0, blackSeconds = 0;
+
+    float black(double time) const
+    {
+        if (blackSeconds <= 0.0)
+            return blackTo;
+        const float t = float(std::clamp((time - blackStart) / blackSeconds, 0.0, 1.0));
+        return blackFrom + (blackTo - blackFrom) * t;
+    }
     /* The scene the preview goes to when the transition is over (the swap);
      * its sound fades in the preview meanwhile. `preview`: no change. */
     SceneId previewAfter = 0;
@@ -183,7 +285,11 @@ struct RenderState {
     /* The share of the time of the running transition gone by; 1 without one. */
     double transitionProgress(double seconds) const
     {
-        if (!transitionActive || transition.durationSeconds <= 0.0)
+        if (!transitionActive)
+            return 1.0;
+        if (transition.manual >= 0.0)
+            return std::min(transition.manual, 1.0);
+        if (transition.durationSeconds <= 0.0)
             return 1.0;
         return std::clamp((seconds - transition.startSeconds) / transition.durationSeconds, 0.0, 1.0);
     }

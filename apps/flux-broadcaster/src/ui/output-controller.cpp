@@ -189,7 +189,7 @@ OutputController::OutputController(QObject *parent) : QObject(parent)
         QTimer::singleShot(start, this, [this, what] {
             for (Output &output : m_outputs)
                 if (what.contains(QLatin1String("all")) || what.contains(output.id) || what.contains(output.kind))
-                    if (!m_manager->active(output.id.toStdString()))
+                    if (output.enabled && !m_manager->active(output.id.toStdString()))
                         startOutput(output);
             emit statusChanged();
         });
@@ -312,6 +312,9 @@ void OutputController::load()
                 output.id = id;
             output.name = o.value(QStringLiteral("name")).toString(output.name);
             output.goLive = o.value(QStringLiteral("goLive")).toBool(output.goLive);
+            output.enabled = o.value(QStringLiteral("enabled")).toBool(true);
+            output.downstreamKeys = o.value(QStringLiteral("downstreamKeys")).toBool(true);
+            output.hotkeys = o.value(QStringLiteral("hotkeys")).toObject().toVariantMap();
             output.protocol = o.value(QStringLiteral("protocol")).toString(output.protocol);
             output.server = o.value(QStringLiteral("server")).toString();
             output.secret = unprotect(o.value(QStringLiteral("keyProtected")).toString());
@@ -341,7 +344,19 @@ void OutputController::load()
 
     const QJsonObject audio = root.value(QStringLiteral("audio")).toObject();
     adoptLegacyChannels(audio.value(QStringLiteral("channels")).toArray(), false);
-    m_monitorDevice = audio.value(QStringLiteral("monitorDevice")).toString();
+    /* Profiles from before several devices kept one, "monitorDevice". */
+    std::vector<Monitor> kept;
+    for (const QJsonValue &value : audio.value(QStringLiteral("monitors")).toArray()) {
+        const QJsonObject object = value.toObject();
+        const QString id = object.value(QStringLiteral("id")).toString();
+        if (!id.isEmpty() && kept.size() < std::size_t(media::kMonitorBuses))
+            kept.push_back({id, object.value(QStringLiteral("name")).toString(),
+                            object.value(QStringLiteral("device")).toString()});
+    }
+    if (kept.empty())
+        kept.push_back({QStringLiteral("mon1"), QString(),
+                        audio.value(QStringLiteral("monitorDevice")).toString()});
+    m_monitors = std::move(kept);
     m_monitorMaster = audio.value(QStringLiteral("monitorMaster")).toBool(false);
     m_monitorPreview = audio.value(QStringLiteral("monitorPreview")).toBool(false);
 }
@@ -355,6 +370,9 @@ void OutputController::save()
             {QStringLiteral("name"), o.name},
             {QStringLiteral("kind"), o.kind},
             {QStringLiteral("goLive"), o.goLive},
+            {QStringLiteral("enabled"), o.enabled},
+            {QStringLiteral("downstreamKeys"), o.downstreamKeys},
+            {QStringLiteral("hotkeys"), QJsonObject::fromVariantMap(o.hotkeys)},
             {QStringLiteral("protocol"), o.protocol},
             {QStringLiteral("server"), o.server},
             {QStringLiteral("keyProtected"), protect(o.secret)},
@@ -375,11 +393,17 @@ void OutputController::save()
             {QStringLiteral("audioTrack"), o.audioTrack},
         });
     }
+    QJsonArray monitors;
+    for (const Monitor &monitor : m_monitors)
+        monitors.append(QJsonObject{{QStringLiteral("id"), monitor.id},
+                                    {QStringLiteral("name"), monitor.name},
+                                    {QStringLiteral("device"), monitor.device}});
     /* Format 3: the audio channels are sources of the scene collection. */
     const QJsonObject root{
         {QStringLiteral("format"), 3},
         {QStringLiteral("outputs"), outputs},
-        {QStringLiteral("audio"), QJsonObject{{QStringLiteral("monitorDevice"), m_monitorDevice},
+        {QStringLiteral("audio"), QJsonObject{{QStringLiteral("monitorDevice"), monitorDevice()},
+                                              {QStringLiteral("monitors"), monitors},
                                               {QStringLiteral("monitorMaster"), m_monitorMaster},
                                               {QStringLiteral("monitorPreview"), m_monitorPreview}}},
     };
@@ -444,6 +468,9 @@ QVariantList OutputController::outputs() const
             {QStringLiteral("name"), o.name},
             {QStringLiteral("kind"), o.kind},
             {QStringLiteral("goLive"), o.goLive},
+            {QStringLiteral("enabled"), o.enabled},
+            {QStringLiteral("downstreamKeys"), o.downstreamKeys},
+            {QStringLiteral("hotkeys"), o.hotkeys},
             {QStringLiteral("protocol"), o.protocol},
             {QStringLiteral("server"), o.server},
             {QStringLiteral("hasKey"), !o.secret.isEmpty()},
@@ -538,10 +565,13 @@ QVariantList OutputController::encodes() const
         const QString feed = (encode.feed.kind == media::VideoFeed::Kind::Source ? QStringLiteral("source:")
                                                                                    : QStringLiteral("canvas:")) +
                              QString::number(encode.feed.id);
+        QString feedLabel = engine ? engine->feedLabel(feed) : feed;
+        if (encode.feed.clean)
+            feedLabel += tr(" (clean)");
         list.append(QVariantMap{
             {QStringLiteral("letter"), encode_letter(int(i))},
             {QStringLiteral("label"), QString::fromStdString(encode.label)},
-            {QStringLiteral("feedLabel"), engine ? engine->feedLabel(feed) : feed},
+            {QStringLiteral("feedLabel"), feedLabel},
             {QStringLiteral("outputs"), names.join(QStringLiteral(", "))},
             {QStringLiteral("encodeMs"), encode.stats.encodeMs},
             {QStringLiteral("skipped"), qulonglong(encode.stats.skipped)},
@@ -569,6 +599,19 @@ bool OutputController::live() const
     return std::any_of(m_outputs.begin(), m_outputs.end(), [this](const Output &o) {
         return o.goLive && m_manager->active(o.id.toStdString());
     });
+}
+
+double OutputController::elapsedSeconds(const QString &kind) const
+{
+    double seconds = -1;
+    for (const Output &o : m_outputs) {
+        if (o.kind != kind)
+            continue;
+        const media::OutputStatus status = m_manager->status(o.id.toStdString());
+        if (status.active)
+            seconds = std::max(seconds, status.stats.seconds);
+    }
+    return seconds;
 }
 
 QString OutputController::liveTime() const
@@ -650,6 +693,10 @@ void OutputController::removeOutput(const QString &id)
 
 bool OutputController::startOutput(Output &o)
 {
+    if (!o.enabled) {
+        setError(tr("%1 is disabled: turn it on first.").arg(o.name));
+        return false;
+    }
     if (!m_encoderAvailable) {
         setError(m_encoderProblem);
         return false;
@@ -658,6 +705,7 @@ bool OutputController::startOutput(Output &o)
     config.kind = output_kind(o.kind);
     media::VideoEncoderSettings &v = config.video;
     v.feed = parse_feed(o.feed);
+    v.feed.clean = !o.downstreamKeys && v.feed.kind == media::VideoFeed::Kind::Canvas;
     v.width = std::uint32_t(std::max(0, o.width));
     v.height = std::uint32_t(std::max(0, o.height));
     v.codec = o.codec.toStdString();
@@ -765,7 +813,7 @@ void OutputController::toggleLive()
     } else {
         bool any = false;
         for (Output &o : m_outputs)
-            if (o.goLive) {
+            if (o.goLive && o.enabled) {
                 any = true;
                 if (!m_manager->active(o.id.toStdString()))
                     startOutput(o);
@@ -786,7 +834,7 @@ void OutputController::toggleKind(const QString &kind)
             continue;
         if (running)
             m_manager->stop(o.id.toStdString());
-        else if (!m_manager->active(o.id.toStdString()))
+        else if (o.enabled && !m_manager->active(o.id.toStdString()))
             startOutput(o);
     }
     emit statusChanged();
@@ -826,6 +874,13 @@ void OutputController::setOutputSetting(const QString &id, const QString &key, c
             o->name = value.toString().trimmed();
     } else if (key == QLatin1String("goLive"))
         o->goLive = value.toBool();
+    else if (key == QLatin1String("enabled")) {
+        /* Not under a running output: a stray click must not end a broadcast. */
+        if (m_manager->active(id.toStdString()))
+            return;
+        o->enabled = value.toBool();
+    } else if (key == QLatin1String("downstreamKeys"))
+        o->downstreamKeys = value.toBool();
     else if (key == QLatin1String("protocol"))
         o->protocol = value.toString();
     else if (key == QLatin1String("server"))
@@ -871,6 +926,15 @@ void OutputController::setOutputSetting(const QString &id, const QString &key, c
         return;
     scheduleSave();
     emit outputsChanged();
+}
+
+void OutputController::setOutputHotkeys(const QString &id, const QString &action, const QStringList &keys)
+{
+    if (Output *o = find(id)) {
+        o->hotkeys.insert(action, keys);
+        scheduleSave();
+        emit outputsChanged();
+    }
 }
 
 void OutputController::setOutputSecret(const QString &id, const QString &secret)
@@ -929,14 +993,118 @@ static media::MonitorMode monitor_mode(const QString &mode)
     return media::MonitorMode::Off;
 }
 
+media::MonitorRoute OutputController::monitorRoute(const Channel &channel) const
+{
+    const std::string standard = media::default_audio_device(true);
+    const auto resolve = [&standard](const QString &device) {
+        return device.isEmpty() ? standard : device.toStdString();
+    };
+    std::vector<std::string> ids, devices;
+    for (const Monitor &monitor : m_monitors) {
+        ids.push_back(monitor.id.toStdString());
+        devices.push_back(resolve(monitor.device));
+    }
+    const std::string captured =
+        channel.kind == QLatin1String("audio_output") ? resolve(channel.device) : std::string();
+    return media::monitor_route(ids, devices, channel.monitorOn.toStdString(), captured);
+}
+
+QStringList OutputController::monitorIds(const Channel &channel) const
+{
+    const QStringList asked = channel.monitorOn.split(QLatin1Char(','), Qt::SkipEmptyParts);
+    QStringList ids;
+    for (std::size_t i = 0; i < m_monitors.size(); ++i)
+        if (asked.isEmpty() ? i == 0 : asked.contains(m_monitors[i].id))
+            ids.append(m_monitors[i].id);
+    return ids;
+}
+
 bool OutputController::monitorFeedback(const Channel &channel) const
 {
-    if (channel.kind != QLatin1String("audio_output"))
-        return false;
-    const auto resolve = [](const QString &device) {
-        return device.isEmpty() ? QString::fromStdString(media::default_audio_device(true)) : device;
+    return channel.kind == QLatin1String("audio_output") && !monitorIds(channel).isEmpty() &&
+           monitorRoute(channel).selected == 0;
+}
+
+QVariantList OutputController::monitors() const
+{
+    QVariantList list;
+    for (std::size_t i = 0; i < m_monitors.size(); ++i) {
+        const Monitor &monitor = m_monitors[i];
+        list.append(QVariantMap{{QStringLiteral("id"), monitor.id},
+                                {QStringLiteral("name"), monitor.name.isEmpty()
+                                                             ? tr("Monitor %1").arg(monitor.id.mid(3))
+                                                             : monitor.name},
+                                {QStringLiteral("device"), monitor.device}});
+    }
+    return list;
+}
+
+void OutputController::addMonitor()
+{
+    if (m_monitors.size() >= std::size_t(media::kMonitorBuses))
+        return;
+    /* The lowest number free, so a source set for it finds it again. */
+    int number = 1;
+    const auto used = [this](int n) {
+        const QString id = QStringLiteral("mon%1").arg(n);
+        return std::any_of(m_monitors.begin(), m_monitors.end(), [&id](const Monitor &m) { return m.id == id; });
     };
-    return resolve(channel.device) == resolve(m_monitorDevice);
+    while (used(number))
+        ++number;
+    m_monitors.push_back({QStringLiteral("mon%1").arg(number), QString(), QString()});
+    applyChannels();
+    scheduleSave();
+    emit monitorsChanged();
+}
+
+void OutputController::removeMonitor(const QString &id)
+{
+    if (m_monitors.size() <= 1)
+        return;
+    std::erase_if(m_monitors, [&id](const Monitor &monitor) { return monitor.id == id; });
+    applyChannels();
+    scheduleSave();
+    emit monitorsChanged();
+}
+
+void OutputController::setMonitorOutput(const QString &id, const QString &device)
+{
+    for (Monitor &monitor : m_monitors) {
+        if (monitor.id != id || monitor.device == device)
+            continue;
+        monitor.device = device;
+        applyChannels();
+        scheduleSave();
+        emit monitorsChanged();
+    }
+}
+
+void OutputController::renameMonitor(const QString &id, const QString &name)
+{
+    for (Monitor &monitor : m_monitors) {
+        if (monitor.id != id || monitor.name == name.trimmed())
+            continue;
+        monitor.name = name.trimmed();
+        scheduleSave();
+        emit monitorsChanged();
+    }
+}
+
+void OutputController::setChannelMonitorOn(const QString &id, const QString &monitor, bool on)
+{
+    const auto channel = std::find_if(m_channels.begin(), m_channels.end(),
+                                      [&id](const Channel &c) { return c.id == id; });
+    EngineController *engine = EngineController::instance();
+    if (channel == m_channels.end() || !engine)
+        return;
+    QStringList ids = monitorIds(*channel);
+    ids.removeAll(monitor);
+    if (on)
+        ids.append(monitor);
+    /* "-": none of them (empty means the main one). */
+    engine->setSourceAudio(id.toULongLong(), QStringLiteral("monitorOn"),
+                           ids.isEmpty() ? QStringLiteral("-") : ids.join(QLatin1Char(',')));
+    applyChannels();
 }
 
 void OutputController::applyChannels()
@@ -956,6 +1124,7 @@ void OutputController::applyChannels()
             channel.volumeDb = info.volumeDb;
             channel.muted = info.muted;
             channel.monitor = info.monitor;
+            channel.monitorOn = info.monitorOn;
             channel.offsetMs = info.offsetMs;
             channel.tracks = info.tracks;
             channel.mono = info.mono;
@@ -983,27 +1152,34 @@ void OutputController::applyChannels()
     m_channels = std::move(channels);
 
     std::vector<media::AudioChannel> mixerChannels;
-    bool monitored = m_monitorMaster || m_monitorPreview;
+    /* The devices to open: those something plays on. */
+    std::uint32_t open = m_monitorMaster || m_monitorPreview ? 1u : 0u;
     for (const Channel &channel : m_channels) {
         media::AudioChannel mixerChannel{channel.id.toStdString(), channel.input,
                                          float(std::pow(10.0, channel.volumeDb / 20.0)), channel.muted,
                                          monitor_mode(channel.monitor)};
-        mixerChannel.monitorAllowed = !monitorFeedback(channel);
+        const media::MonitorRoute route = monitorRoute(channel);
+        mixerChannel.monitorOn = route.selected;
+        mixerChannel.monitorAllowed = route.allowed;
         mixerChannel.presence = channel.presence;
         mixerChannel.filters = channel.filters;
         mixerChannel.offset = channel.offsetMs / 1000.0;
         mixerChannel.tracks = channel.tracks;
         mixerChannel.mono = channel.mono;
         mixerChannel.pan = float(channel.pan / 100.0);
-        monitored = monitored || (mixerChannel.monitor != media::MonitorMode::Off && mixerChannel.monitorAllowed);
+        if (mixerChannel.monitor != media::MonitorMode::Off)
+            open |= route.selected;
         mixerChannels.push_back(std::move(mixerChannel));
     }
-    /* The monitoring device is open only while something is monitored. */
-    if (!monitored)
-        m_monitor.reset();
-    else if (!m_monitor || m_monitor->deviceId() != m_monitorDevice.toStdString())
-        m_monitor = std::make_shared<media::AudioMonitor>(m_monitorDevice.toStdString());
-    m_manager->mixer().setMonitor(m_monitor);
+    /* A monitoring device is open only while something plays on it. */
+    for (std::size_t bus = 0; bus < m_openMonitors.size(); ++bus) {
+        auto &monitor = m_openMonitors[bus];
+        if (!(open & (1u << bus)) || bus >= m_monitors.size())
+            monitor.reset();
+        else if (!monitor || monitor->deviceId() != m_monitors[bus].device.toStdString())
+            monitor = std::make_shared<media::AudioMonitor>(m_monitors[bus].device.toStdString());
+    }
+    m_manager->mixer().setMonitors(m_openMonitors);
     m_manager->mixer().setMonitorMaster(m_monitorMaster);
     m_manager->mixer().setMonitorPreview(m_monitorPreview);
     m_manager->mixer().setChannels(std::move(mixerChannels));
@@ -1012,7 +1188,25 @@ void OutputController::applyChannels()
 
 QString OutputController::monitorStatus() const
 {
-    return m_monitor ? QString::fromStdString(m_monitor->status()) : QString();
+    QStringList parts;
+    const QVariantList named = monitors();
+    for (std::size_t bus = 0; bus < m_openMonitors.size() && bus < m_monitors.size(); ++bus) {
+        if (!m_openMonitors[bus])
+            continue;
+        const QString status = QString::fromStdString(m_openMonitors[bus]->status());
+        parts.append(m_monitors.size() == 1
+                         ? status
+                         : named.at(int(bus)).toMap().value(QStringLiteral("name")).toString() +
+                               QStringLiteral(": ") + status);
+    }
+    return parts.join(QStringLiteral(" · "));
+}
+
+bool OutputController::monitorOk() const
+{
+    return std::all_of(m_openMonitors.begin(), m_openMonitors.end(), [](const auto &monitor) {
+        return !monitor || monitor->status() == "Monitoring";
+    });
 }
 
 void OutputController::setChannelMonitor(const QString &id, const QString &mode)
@@ -1041,15 +1235,6 @@ void OutputController::setMonitorPreview(bool on)
     scheduleSave();
 }
 
-void OutputController::setMonitorDevice(const QString &device)
-{
-    if (device == m_monitorDevice)
-        return;
-    m_monitorDevice = device;
-    applyChannels();
-    scheduleSave();
-}
-
 bool OutputController::anyActive() const
 {
     return std::any_of(m_outputs.begin(), m_outputs.end(),
@@ -1067,10 +1252,11 @@ void OutputController::reloadProfile()
     m_saveTimer.stop();
     m_outputs.clear();
     m_nextOutput = 1;
-    m_monitorDevice.clear();
+    m_monitors = {Monitor{QStringLiteral("mon1"), QString(), QString()}};
     m_monitorMaster = false;
     m_monitorPreview = false;
     load();
+    emit monitorsChanged();
     applyChannels();
     emit outputsChanged();
     emit statusChanged();
@@ -1136,6 +1322,7 @@ QVariantList OutputController::channelList(bool all) const
                                 {QStringLiteral("muted"), channel.muted},
                                 {QStringLiteral("monitor"), channel.monitor},
                                 {QStringLiteral("monitorFeedback"), monitorFeedback(channel)},
+                                {QStringLiteral("monitorOn"), monitorIds(channel)},
                                 {QStringLiteral("offsetMs"), channel.offsetMs},
                                 {QStringLiteral("tracks"), int(channel.tracks)},
                                 {QStringLiteral("mono"), channel.mono},

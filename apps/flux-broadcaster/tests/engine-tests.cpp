@@ -7,6 +7,8 @@
 #include "engine/media/audio-mixer.h"
 #include "engine/media/media-clock.h"
 #include "engine/scene.h"
+#include "engine/projector-timers.h"
+#include "engine/teleprompter.h"
 #include "engine/sources/media-source.h"
 #include "engine/plugins/plugin-manager.h"
 
@@ -301,17 +303,19 @@ std::string transition_sound_follows_the_picture()
 {
     using engine::TransitionKind;
     for (const double at : {0.0, 0.25, 0.5, 0.75, 1.0}) {
-        for (const TransitionKind kind : {TransitionKind::Fade, TransitionKind::Wipe, TransitionKind::Slide}) {
-            const auto l = engine::transition_levels(kind, at);
+        for (const TransitionKind kind : {TransitionKind::Fade, TransitionKind::LumaWipe, TransitionKind::Slide,
+                                          TransitionKind::Swipe}) {
+            const auto l = engine::transition_levels({.kind = kind}, at);
             /* Two different sounds keep their joint loudness. */
             if (std::abs(l.out * l.out + l.in * l.in - 1.0f) > 1e-3f)
                 return "a crossfade is not of equal power at " + std::to_string(at);
         }
-        const auto l = engine::transition_levels(TransitionKind::FadeBlack, at);
+        const auto l = engine::transition_levels({.kind = TransitionKind::FadeColor}, at);
         if (l.out > 1e-4f && l.in > 1e-4f)
             return "through black, both scenes are heard at once";
     }
-    const auto start = engine::transition_levels(TransitionKind::Fade, 0), end = engine::transition_levels(TransitionKind::Fade, 1);
+    const engine::ActiveTransition fade{.kind = TransitionKind::Fade};
+    const auto start = engine::transition_levels(fade, 0), end = engine::transition_levels(fade, 1);
     if (start.out != 1.0f || start.in > 1e-4f || end.out > 1e-4f || std::abs(end.in - 1.0f) > 1e-4f)
         return "a crossfade does not go from one scene to the other";
 
@@ -320,6 +324,54 @@ std::string transition_sound_follows_the_picture()
         envelope.set(i / 60.0, i < 540 ? 0.0f : float(i - 540) / 60.0f);
     if (std::abs(envelope.at(9.508) - 0.508f) > 1e-3f || envelope.at(20.0) != 1.0f)
         return "the level between two pictures is " + std::to_string(envelope.at(9.508));
+    return {};
+}
+
+/* A stinger's sound goes by its transition point; the T-bar holds a
+ * transition where it is; fade to black takes its time; a hidden layer is
+ * drawn until its hide transition is over. */
+std::string transition_rules()
+{
+    using engine::TransitionKind;
+    engine::ActiveTransition stinger{.kind = TransitionKind::Stinger};
+    stinger.point = 0.25f;
+    const auto early = engine::transition_levels(stinger, 0.125), at = engine::transition_levels(stinger, 0.25),
+               late = engine::transition_levels(stinger, 0.625);
+    if (std::abs(early.out - 0.5f) > 1e-4f || early.in != 0.0f || at.out > 1e-4f || at.in > 1e-4f ||
+        late.out != 0.0f || std::abs(late.in - 0.5f) > 1e-4f)
+        return "a stinger does not fade out to its point and in after it";
+    stinger.audioCrossfade = true;
+    if (const auto l = engine::transition_levels(stinger, 0.5); std::abs(l.out * l.out + l.in * l.in - 1.0f) > 1e-3f)
+        return "a stinger's crossfade is not of equal power";
+
+    TransitionKind kind;
+    for (const auto &[id, want] : {std::pair{"fade_black", TransitionKind::FadeColor},
+                                   std::pair{"wipe", TransitionKind::LumaWipe},
+                                   std::pair{"stinger", TransitionKind::Stinger}})
+        if (!engine::transition_kind_from_id(id, kind) || kind != want)
+            return std::string("the saved kind ") + id + " is not understood";
+
+    engine::RenderState state;
+    state.transitionActive = true;
+    state.transition.startSeconds = 10;
+    state.transition.durationSeconds = 1;
+    state.transition.manual = 0.3;
+    if (state.transitionProgress(100) != 0.3)
+        return "the T-bar does not hold the transition";
+    state.blackTo = 1;
+    state.blackStart = 5;
+    state.blackSeconds = 2;
+    if (state.black(5) != 0.0f || std::abs(state.black(6) - 0.5f) > 1e-4f || state.black(9) != 1.0f)
+        return "fade to black does not take its time";
+
+    engine::Layer layer;
+    layer.visible = false;
+    layer.changed = 20;
+    if (layer.drawn(20.1))
+        return "a layer without a hide transition stays";
+    layer.hide = {engine::ItemTransition::Kind::Fade, engine::Direction::Left, 1000};
+    if (!layer.drawn(20.5) || layer.drawn(21.5) || std::abs(layer.itemProgress(20.5) - 0.5) > 1e-6)
+        return "a hide transition does not last its time";
     return {};
 }
 
@@ -567,7 +619,92 @@ std::string filter_changes_do_not_click()
     }
     return error;
 }
+std::string projector_timer_rules()
+{
+    using namespace flux::broadcaster::timers;
+    if (duration(-3) != "00:00:00" || duration(3725.9) != "01:02:05")
+        return "duration text";
+    if (periodic_warning(0, 900, 5) || !periodic_warning(900, 900, 5) || !periodic_warning(904, 900, 5) ||
+        periodic_warning(905, 900, 5) || periodic_warning(900, 0, 5))
+        return "periodic warning";
+    std::vector<MediaSource> sources(3);
+    sources[0] = {"cued", false, true, false, 0, 10};
+    sources[1] = {"paused", true, false, false, 1, 10};
+    sources[2] = {"playing", true, false, true, 2, 10};
+    if (timed_source(sources, false) != 2)
+        return "the playing source on the program wins";
+    sources.pop_back();
+    if (timed_source(sources, false) != 1)
+        return "then the one on the program";
+    if (timed_source(sources, true) != -1)
+        return "only playing";
+    sources.pop_back();
+    if (timed_source(sources, false) != 0)
+        return "then the preview";
+    if (timed_source({}, false) != -1)
+        return "no source, nothing timed";
+    return {};
+}
 } // namespace
+
+std::string teleprompter_rules()
+{
+    namespace rules = flux::broadcaster::teleprompter;
+    std::string name;
+    if (!rules::is_marker("  #Marker  Intro \r", &name) || name != "Intro")
+        return "marker line not read";
+    if (!rules::is_marker("#marker", &name) || !name.empty())
+        return "marker without a name not read";
+    if (rules::is_marker("say #marker", &name) || rules::is_marker("#mark", &name))
+        return "a text line taken for a marker";
+    const std::vector<double> markers{0, 300, 600};
+    if (rules::next_marker(markers, 0) != 300 || rules::next_marker(markers, 600) != 600)
+        return "next marker wrong";
+    if (rules::previous_marker(markers, 600) != 300 || rules::previous_marker(markers, 305) != 0)
+        return "previous marker wrong";
+
+    using Action = rules::MicGate::Action;
+    rules::MicGate gate;
+    if (gate.update(false, true, true, 1.0, 0.0) != Action::Pause || !gate.holding())
+        return "microphone off did not pause";
+    if (gate.update(true, false, true, 1.0, 5.0) != Action::None ||
+        gate.update(true, false, true, 1.0, 5.5) != Action::None)
+        return "resumed before the delay";
+    if (gate.update(true, false, true, 1.0, 6.1) != Action::Play || gate.holding())
+        return "did not resume";
+    gate.play_by_hand();
+    if (gate.update(false, true, true, 1.0, 7.0) != Action::None)
+        return "paused what was played by hand";
+    gate.update(true, true, true, 1.0, 8.0);
+    if (gate.update(false, true, true, 1.0, 9.0) != Action::Pause)
+        return "the override outlived the microphone coming back";
+    gate.pause_by_hand();
+    if (gate.update(true, false, true, 0.0, 10.0) != Action::None)
+        return "resumed after a pause by hand";
+    return {};
+}
+
+std::string monitoring_routes()
+{
+    using flux::broadcaster::media::monitor_route;
+    const std::vector<std::string> ids{"mon1", "mon2", "mon3"};
+    const std::vector<std::string> devices{"speakers", "phones", "speakers"};
+    auto route = monitor_route(ids, devices, "", "");
+    if (route.selected != 1u || route.allowed != 3u)
+        return "no choice is not the first device";
+    route = monitor_route(ids, devices, "mon2", "");
+    if (route.selected != 2u)
+        return "the second device not chosen";
+    route = monitor_route(ids, devices, "mon1,mon3", "");
+    if (route.selected != 1u)
+        return "two entries for one device doubled";
+    route = monitor_route(ids, devices, "mon1,mon2", "speakers");
+    if (route.selected != 2u || route.allowed != 2u)
+        return "desktop audio fed back into its own device";
+    if (monitor_route(ids, devices, "-", "").selected != 0u || monitor_route(ids, devices, "mon4", "").selected != 0u)
+        return "a device that is not asked for was chosen";
+    return {};
+}
 
 int main()
 {
@@ -581,7 +718,11 @@ int main()
         {"media sound is continuous", media_sound_is_continuous},
         {"media settings change in place", media_settings_change_in_place},
         {"transition sound follows the picture", transition_sound_follows_the_picture},
+        {"transition rules", transition_rules},
         {"mixer mono and pan", mixer_mono_and_pan},
+        {"projector timer rules", projector_timer_rules},
+        {"teleprompter rules", teleprompter_rules},
+        {"monitoring device routing", monitoring_routes},
         {"ASIO device captures", asio_device_captures},
         {"plugin loads and registers", plugin_loads_and_registers},
         {"plugin audio filter runs", plugin_audio_filter_runs},

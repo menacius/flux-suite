@@ -23,7 +23,11 @@ QVariantMap defaults()
         {QStringLiteral("confirmExit"), true},
         {QStringLiteral("recordFolder"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation)},
         {QStringLiteral("startMaximized"), true},
+        {QStringLiteral("previewSnap"), true},        /* PreviewEditor: snap to the canvas */
+        {QStringLiteral("previewAspectLock"), true},  /* and keep a source's shape */
         {QStringLiteral("thumbnailInterval"), 0.0},
+        {QStringLiteral("hotkeyFocus"), QStringLiteral("always")}, /* always, background, focused */
+        {QStringLiteral("hotkeyStandardGlobal"), false},           /* standard keys from other programs too */
         {QStringLiteral("projectorResolution"), QString()}, /* "WxH"; empty: the canvas */
         {QStringLiteral("projectorFps"), 0},                /* 0: the canvas */
         {QStringLiteral("projectorOnTop"), false},
@@ -31,6 +35,37 @@ QVariantMap defaults()
         {QStringLiteral("projectorBorderless"), false},
         {QStringLiteral("projectorRestore"), false},
         {QStringLiteral("projectorsOpen"), QString()},
+        {QStringLiteral("projectorScreens"), QString()},   /* JSON: Screens.qml */
+        {QStringLiteral("timersEnabled"), false},
+        {QStringLiteral("timersHiddenTargets"), QString()}, /* JSON: screens without it */
+        {QStringLiteral("timersFont"), QStringLiteral("Segoe UI")},
+        {QStringLiteral("timersFontSize"), 28},
+        {QStringLiteral("timersTextColor"), QStringLiteral("#ffffff")},
+        {QStringLiteral("timersBackgroundColor"), QStringLiteral("#000000")},
+        {QStringLiteral("timersBackgroundOpacity"), 160},
+        {QStringLiteral("timersPadding"), 8},
+        {QStringLiteral("timersShowStreaming"), true},
+        {QStringLiteral("timersShowRecording"), false},
+        {QStringLiteral("timersShowMediaElapsed"), false},
+        {QStringLiteral("timersShowMediaRemaining"), false},
+        {QStringLiteral("timersMediaOnlyPlaying"), false},
+        {QStringLiteral("timersStreamingPosition"), QStringLiteral("bottom-right")},
+        {QStringLiteral("timersStreamingOffset"), 24},
+        {QStringLiteral("timersRecordingPosition"), QStringLiteral("bottom-left")},
+        {QStringLiteral("timersRecordingOffset"), 24},
+        {QStringLiteral("timersElapsedPosition"), QStringLiteral("top-right")},
+        {QStringLiteral("timersElapsedOffset"), 24},
+        {QStringLiteral("timersRemainingPosition"), QStringLiteral("top-left")},
+        {QStringLiteral("timersRemainingOffset"), 24},
+        {QStringLiteral("timersMediaWarningSeconds"), 0},
+        {QStringLiteral("timersMediaWarningColor"), QStringLiteral("#ff0000")},
+        {QStringLiteral("timersMediaWarningOpacity"), 200},
+        {QStringLiteral("timersTimeWarningStreaming"), false},
+        {QStringLiteral("timersTimeWarningRecording"), false},
+        {QStringLiteral("timersTimeWarningInterval"), 900},
+        {QStringLiteral("timersTimeWarningDuration"), 5},
+        {QStringLiteral("timersTimeWarningColor"), QStringLiteral("#ffaa00")},
+        {QStringLiteral("timersTimeWarningOpacity"), 220},
         {QStringLiteral("remoteEnabled"), false},
         {QStringLiteral("remotePort"), 4455},
         {QStringLiteral("remoteAuth"), true},

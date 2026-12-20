@@ -353,7 +353,7 @@ FluxWindow {
             Layout.rightMargin: 12
             spacing: 6
             FormLabel { text: qsTr("Update") }
-            FormChoice {
+            FormChoice { icons: ["refresh", "cue", "edit"];
                 Layout.preferredWidth: 230
                 model: [qsTr("Automatically"), qsTr("When a title is cued"), qsTr("Only when I press Refresh")]
                 currentIndex: Math.max(0, win.updateModes.indexOf(win.provider.refresh_mode === undefined ? 1 : win.provider.refresh_mode))
@@ -389,7 +389,7 @@ FluxWindow {
             Layout.rightMargin: 12
             spacing: 6
             FormHeading { text: qsTr("Table") }
-            FormChoice {
+            FormChoice { iconName: "table";
                 Layout.fillWidth: true
                 readonly property var tables: win.view.tables || []
                 model: tables.map(t => qsTr("%1 (%2 rows × %3 columns)").arg(t.path || qsTr("rows")).arg(t.rows).arg(t.columns.length))
@@ -535,7 +535,7 @@ FluxWindow {
                 FluxIcon { name: layerRow.layerInfo.kind === "image" ? "photo" : "edit"; size: 14; color: Theme.muted }
                 FormLabel { Layout.fillWidth: true; text: layerRow.layerInfo.name }
             }
-            FormChoice {
+            FormChoice { iconName: "database";
                 Layout.preferredWidth: layerRow.column
                 textRole: "label"
                 model: layerRow.options
@@ -555,7 +555,7 @@ FluxWindow {
                     win.setBinding(layerRow.index, b)
                 }
             }
-            FormChoice {
+            FormChoice { iconName: "filter";
                 Layout.preferredWidth: layerRow.column
                 enabled: layerRow.binding !== null
                 readonly property int preset: win.presetIndex(layerRow.binding)
@@ -596,7 +596,7 @@ FluxWindow {
                 columnSpacing: 10
                 rowSpacing: 6
                 FormLabel { text: qsTr("Kind") }
-                FormChoice {
+                FormChoice { iconName: "variable";
                     Layout.fillWidth: true
                     model: win.typeNames.slice(1)
                     currentIndex: Math.max(0, (win.provider.type || 1) - 1)
@@ -622,7 +622,7 @@ FluxWindow {
                                  onClicked: locationDialog.open() }
                 }
                 FormLabel { text: qsTr("Update") }
-                FormChoice {
+                FormChoice { icons: ["refresh", "cue", "edit"];
                     Layout.fillWidth: true
                     model: [qsTr("Automatically"), qsTr("When a title is cued"), qsTr("Only when I press Refresh")]
                     currentIndex: Math.max(0, win.updateModes.indexOf(win.provider.refresh_mode === undefined ? 1 : win.provider.refresh_mode))
@@ -757,7 +757,7 @@ FluxWindow {
                 Layout.topMargin: 10
                 FormHeading { text: type === 6 ? qsTr("Values") : qsTr("Fields kept with the source") }
                 Item { Layout.fillWidth: true }
-                FormChoice {
+                FormChoice { iconName: "database";
                     id: discovered
                     visible: type !== 6
                     Layout.preferredWidth: 260
@@ -868,7 +868,7 @@ FluxWindow {
             text: fieldRow.field.name || ""
             onEditingFinished: if (text !== (fieldRow.field.name || "")) win.changeSource(s => s.fields[fieldRow.index].name = text, false)
         }
-        FormChoice {
+        FormChoice { iconName: "variable";
             Layout.fillWidth: true
             Layout.preferredWidth: 1
             model: win.dataTypes
@@ -974,7 +974,7 @@ FluxWindow {
                 FormField { Layout.fillWidth: true; text: editor.format.suffix || ""
                                 onEditingFinished: if (text !== (editor.format.suffix || "")) editor.setFormat({ suffix: text }) }
                 FormLabel { text: qsTr("Letters") }
-                FormChoice {
+                FormChoice { icons: ["check", "arrow-up", "arrow-down", "text"];
                     Layout.fillWidth: true
                     model: [qsTr("As received"), "UPPERCASE", "lowercase", qsTr("Title Case")]
                     currentIndex: editor.format.text_case || 0
@@ -1006,7 +1006,7 @@ FluxWindow {
                     onEditingFinished: if (text !== (editor.format.date_time_format || "")) editor.setFormat({ date_time_format: text })
                 }
                 FormLabel { text: qsTr("When empty") }
-                FormChoice {
+                FormChoice { icons: ["none", "text", "edit"];
                     Layout.fillWidth: true
                     model: [qsTr("Show nothing"), qsTr("Show the missing value"), qsTr("Show this text")]
                     currentIndex: editor.format.empty_value_mode || 0

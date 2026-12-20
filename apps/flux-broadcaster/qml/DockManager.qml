@@ -25,14 +25,16 @@ Item {
     readonly property var dockNames: ({
         scenes: qsTr("Scenes"), sources: qsTr("Sources"), properties: qsTr("Properties"),
         performance: qsTr("Performance"), mixer: qsTr("Audio mixer"), titles: qsTr("Graphics"),
-        outputs: qsTr("Outputs"), masks: qsTr("Cameras & Masks")
+        outputs: qsTr("Outputs"), masks: qsTr("Cameras & Masks"), cues: qsTr("Live Text Cues"),
+        keyer: qsTr("Downstream Keyer"), teleprompter: qsTr("Teleprompter"), transitions: qsTr("Scene Transitions")
     })
     readonly property var dockIcons: ({
         scenes: "scene", sources: "source-display", properties: "settings", performance: "encode",
-        mixer: "volume", titles: "source-title", outputs: "output", masks: "source-camera"
+        mixer: "volume", titles: "source-title", outputs: "output", masks: "source-camera",
+        cues: "playlist", keyer: "stack-2", teleprompter: "teleprompter", transitions: "transition"
     })
     /* The dock that takes the spare room of its area, in this order. */
-    readonly property var fillOrder: ["sources", "properties", "outputs", "titles", "mixer", "scenes", "performance"]
+    readonly property var fillOrder: ["sources", "properties", "outputs", "cues", "titles", "mixer", "scenes", "performance"]
 
     /* The dock ids of an area's entries (names or groups). */
     function idsOf(entries) {
@@ -43,16 +45,21 @@ Item {
                                                      stacked: false }, more || {})
         return {
             areas: { left: [],
-                     right: [group(["titles", "properties", "masks"], { tabs: "icon", tabPosition: "left" })],
-                     bottom: [group(["scenes"]), group(["sources"]), group(["mixer"]), group(["outputs"]),
+                     right: [group(["titles", "properties", "masks", "keyer", "teleprompter"], { tabs: "icon", tabPosition: "left" }),
+                             group(["cues"])],
+                     bottom: [group(["scenes", "transitions"]), group(["sources"]), group(["mixer"]), group(["outputs"]),
                               group(["performance"], { stacked: true })] },
             hidden: ["properties"],
             sizes: { left: 366, right: 480, bottom: 592,
                      cross: { mixer: 284, outputs: 385, sources: 339 },
                      docks: { scenes: 273, mixer: 599, outputs: 598, performance: 598, properties: 300, masks: 240,
-                              titles: 1101 } }
+                              titles: 560 } }
         }
     }
+
+    /* A locked layout: docks cannot be closed or dragged (still resized). */
+    property bool locked: false
+    function setLocked(on) { locked = on; store() }
 
     property var layout: defaultLayout()
     property var profiles: ({})
@@ -60,29 +67,15 @@ Item {
     readonly property var profileNames: Object.keys(profiles).sort((a, b) => a.localeCompare(b))
     property int revision: 0            // bumps when the layout changes (menus re-read it)
 
-    /* ── hotkeys ── */
-    readonly property var hotkeyCommands: {
-        const list = [
-            { id: "palette", label: qsTr("Command palette") },
-            { id: "settings", label: qsTr("Settings") },
-            { id: "fullScreen", label: qsTr("Full screen") },
-            { id: "fade", label: qsTr("Fade to program (studio mode)") },
-            { id: "cut", label: qsTr("Cut to program (studio mode)") },
-            { id: "studio", label: qsTr("Studio mode") },
-            { id: "live", label: qsTr("Go live / end") },
-            { id: "record", label: qsTr("Start / stop recording") },
-            { id: "replay", label: qsTr("Save replay buffers") },
-            { id: "addSource", label: qsTr("Add source") },
-            { id: "addScene", label: qsTr("Add scene") }
-        ]
-        for (let i = 1; i <= 9; ++i)
-            list.push({ id: "scene" + i, label: qsTr("Scene %1").arg(i) })
-        return list
-    }
+    /* ── hotkeys ── the app's own combinations (HotkeyActions has the list
+     * of actions): command -> [combination]. */
     readonly property var defaultHotkeys: {
         const keys = { palette: "Ctrl+K", settings: "Ctrl+,", fullScreen: "F11", fade: "Space", cut: "Return", studio: "Ctrl+Shift+M",
                        live: "Ctrl+Shift+L", record: "Ctrl+Shift+R", replay: "Ctrl+Shift+B",
-                       addSource: "Ctrl+N", addScene: "Ctrl+Shift+N" }
+                       addSource: "Ctrl+N", addScene: "Ctrl+Shift+N",
+                       /* The teleprompter's have none until one is set. */
+                       prompterPlay: "", prompterStop: "", prompterRestart: "", prompterTop: "",
+                       prompterFaster: "", prompterSlower: "", prompterNext: "", prompterPrevious: "" }
         for (let i = 1; i <= 9; ++i)
             keys["scene" + i] = "Ctrl+" + i
         return keys
@@ -96,27 +89,15 @@ Item {
         views = next
         saveTimer.restart()
     }
-    readonly property var hotkeys: Object.assign({}, defaultHotkeys, hotkeyOverrides)
-
-    function setHotkey(command, sequence) {
+    /* keys undefined: back to the standard. */
+    function setHotkey(command, keys) {
         const next = Object.assign({}, hotkeyOverrides)
-        if (sequence === defaultHotkeys[command])
+        if (keys === undefined)
             delete next[command]
         else
-            next[command] = sequence
+            next[command] = keys
         hotkeyOverrides = next
         store()
-    }
-    function resetHotkeys() { hotkeyOverrides = {}; store() }
-    /* Commands that share a key with another. */
-    function hotkeyConflicts() {
-        const seen = {}, clash = {}
-        for (const c of hotkeyCommands) {
-            const key = hotkeys[c.id]
-            if (!key) continue
-            if (seen[key]) { clash[c.id] = true; clash[seen[key]] = true } else seen[key] = c.id
-        }
-        return clash
     }
 
     /* ── layout ──
@@ -184,10 +165,26 @@ Item {
         for (const area of areaNames)
             for (const id of idsOf(base.areas[area]))
                 if (!placed[id]) {
-                    /* Cameras & Masks starts as a tab beside Performance. */
-                    const host = id === "masks" ? result.areas[area].find(g => g.docks.indexOf("performance") >= 0) : null
-                    if (host) host.docks.push(id)
-                    else result.areas[area].push(newGroup(id))
+                    /* A layout saved before a dock existed: Scene Transitions
+                     * starts as a tab beside Scenes, Cameras & Masks beside
+                     * Performance, the keyer beside
+                     * Graphics (as the teleprompter does), and the live text
+                     * cues below Graphics. */
+                    const holding = other => {
+                        for (const a of areaNames) {
+                            const at = result.areas[a].findIndex(g => g.docks.indexOf(other) >= 0)
+                            if (at >= 0) return { groups: result.areas[a], at: at }
+                        }
+                        return null
+                    }
+                    const beside = id === "transitions" ? holding("scenes") : id === "masks" ? holding("performance") : id === "keyer" || id === "teleprompter" ? holding("titles") : null
+                    const above = id === "cues" ? holding("titles") : null
+                    if (beside) beside.groups[beside.at].docks.push(id)
+                    else if (above) {
+                        above.groups.splice(above.at + 1, 0, newGroup(id))
+                        /* Graphics held the live text: its height is shared now. */
+                        result.sizes.docks.titles = base.sizes.docks.titles
+                    } else result.areas[area].push(newGroup(id))
                     placed[id] = true
                 }
         for (const id of ((candidate && candidate.hidden) || []))
@@ -369,6 +366,21 @@ Item {
             next.hidden = next.hidden.filter(h => h !== id)
         })
     }
+    /* As a tab of the group that holds `other`, before the tab `before` ("":
+     * last). Also how tabs change their order. */
+    function insertTab(id, other, before) {
+        if (id === other || id === before) return
+        change(next => {
+            takeOut(next, id)
+            const f = find(other, next)
+            if (!f) return
+            const g = next.areas[f.area][f.group]
+            const at = g.docks.indexOf(before)
+            g.docks.splice(at < 0 ? g.docks.length : at, 0, id)
+            g.current = id
+            next.hidden = next.hidden.filter(h => h !== id)
+        })
+    }
     /* Into a group of its own stacked with the group that holds `other`:
      * after it (under it in the bottom area) or before it. */
     function stackWith(id, other, after) {
@@ -497,12 +509,13 @@ Item {
         profile = data.profile || ""
         hotkeyOverrides = data.hotkeys || {}
         views = data.views || {}
+        locked = data.locked === true
         layout = normalized(data.current)
         apply()
     }
     function store() {
         LayoutStore.save(JSON.stringify({ current: layout, profiles: profiles, profile: profile,
-                                          hotkeys: hotkeyOverrides, views: views }))
+                                          hotkeys: hotkeyOverrides, views: views, locked: locked }))
     }
     /* After the user drags a boundary. */
     function sizesChanged() { saveTimer.restart() }
@@ -538,6 +551,8 @@ Item {
                 for (const slot of slots) {
                     const s = rectOf(slot)
                     if (!inside(s, p)) continue
+                    const tabs = slot.tabDropAt(p)
+                    if (tabs) return tabs
                     const along = horizontal ? (p.x - s.x) / s.width : (p.y - s.y) / s.height
                     const across = horizontal ? (p.y - s.y) / s.height : (p.x - s.x) / s.width
                     const alone = slot.group.docks.length === 1 && slot.group.docks[0] === dragging
@@ -582,6 +597,7 @@ Item {
         return null
     }
     function dragMoved(id, p) {
+        if (locked) return
         dragging = id
         const target = targetAt(p)
         dropTarget = target && (target.tab === id || target.stack === id) ? null : target
@@ -589,11 +605,13 @@ Item {
         ghost.y = p.y + 10
     }
     function dragFinished(id, p) {
+        if (locked) return
         const target = targetAt(p)
         dragging = ""
         dropTarget = null
         if (!target) return
-        if (target.tab) tabWith(id, target.tab)
+        if (target.strip) insertTab(id, target.strip, target.before)
+        else if (target.tab) tabWith(id, target.tab)
         else if (target.stack) stackWith(id, target.stack, target.after)
         else moveDock(id, target.area, target.index)
     }

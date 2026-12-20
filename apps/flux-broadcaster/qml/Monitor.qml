@@ -13,6 +13,11 @@ Item {
     readonly property alias gpuFrameMs: video.gpuFrameMs
     readonly property alias sharedDevice: video.sharedDevice
 
+    /* The monitor of the scene being edited: its sources are moved and sized
+     * on it (PreviewEditor). */
+    property bool editable: false
+    property var sources
+
     signal projectorRequested()
     function refresh() { video.update() }
 
@@ -80,6 +85,12 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 2
                 }
+                PreviewEditor {
+                    id: previewEditor
+                    anchors.fill: video
+                    visible: root.editable
+                    sources: root.sources
+                }
                 Text {
                     visible: !video.sharedDevice
                     anchors.centerIn: parent
@@ -90,6 +101,50 @@ Item {
                     color: Theme.warning
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSize
+                }
+            }
+        }
+
+        /* Under the picture, for the chosen source. Its room is always there,
+         * so that the picture does not move when one is chosen. */
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 28
+            Row {
+                anchors.centerIn: parent
+                spacing: 4
+                visible: root.editable && previewEditor.hasSelection
+                FluxButton {
+                    compact: true; iconName: "magnet"; text: qsTr("Snapping")
+                    checked: previewEditor.snapping
+                    ToolTip.visible: hovered; ToolTip.delay: 500
+                    ToolTip.text: qsTr("Catch on the edges and the middles of the canvas (Ctrl: not this time)")
+                    onClicked: AppSettings.setValue("previewSnap", !previewEditor.snapping)
+                }
+                FluxButton {
+                    compact: true; iconName: "maximize"; text: qsTr("Fill screen")
+                    ToolTip.visible: hovered; ToolTip.delay: 500
+                    ToolTip.text: qsTr("Cover the whole canvas, keeping the shape")
+                    onClicked: EngineController.transformSelected("fill")
+                }
+                FluxButton {
+                    compact: true; iconName: "fit"; text: qsTr("Fit screen")
+                    ToolTip.visible: hovered; ToolTip.delay: 500
+                    ToolTip.text: qsTr("All of it inside the canvas, keeping the shape")
+                    onClicked: EngineController.transformSelected("fit")
+                }
+                FluxButton {
+                    compact: true; iconName: "lock"; text: qsTr("Lock aspect")
+                    checked: previewEditor.lockAspect
+                    ToolTip.visible: hovered; ToolTip.delay: 500
+                    ToolTip.text: qsTr("Keep the shape while sizing (Shift: the other way)")
+                    onClicked: AppSettings.setValue("previewAspectLock", !previewEditor.lockAspect)
+                }
+                FluxButton {
+                    compact: true; iconName: "restart"; text: qsTr("Reset")
+                    ToolTip.visible: hovered; ToolTip.delay: 500
+                    ToolTip.text: qsTr("The source's own size, at the top left, without crop or rotation")
+                    onClicked: EngineController.transformSelected("reset")
                 }
             }
         }

@@ -17,7 +17,8 @@ AudioMixer::AudioMixer()
     m_mix.resize(std::size_t(kAudioBlock) * kAudioChannels);
     m_scratch.resize(m_mix.size());
     m_fadeScratch.resize(m_mix.size());
-    m_monitorMix.resize(m_mix.size());
+    for (auto &mix : m_monitorMix)
+        mix.resize(m_mix.size());
     for (auto &track : m_trackMix)
         track.resize(m_mix.size());
     m_thread = std::thread([this] { run(); });
@@ -125,13 +126,12 @@ void AudioMixer::setMonitorMode(const std::string &id, MonitorMode mode)
             channel.monitor = mode;
 }
 
-void AudioMixer::setMonitor(std::shared_ptr<AudioMonitor> monitor)
+void AudioMixer::setMonitors(std::array<std::shared_ptr<AudioMonitor>, kMonitorBuses> monitors)
 {
-    /* The old monitor may close its device here: not under the mutex. */
-    std::shared_ptr<AudioMonitor> old;
+    /* An old monitor may close its device here: not under the mutex. */
     {
         std::lock_guard lock(m_mutex);
-        old = std::exchange(m_monitor, std::move(monitor));
+        m_monitors.swap(monitors);
     }
 }
 
@@ -217,12 +217,12 @@ AudioLevels AudioMixer::takeMasterLevels()
 void AudioMixer::mixBlock(double time)
 {
     std::fill(m_mix.begin(), m_mix.end(), 0.0f);
-    std::fill(m_monitorMix.begin(), m_monitorMix.end(), 0.0f);
+    for (auto &mix : m_monitorMix)
+        std::fill(mix.begin(), mix.end(), 0.0f);
     for (auto &track : m_trackMix)
         std::fill(track.begin(), track.end(), 0.0f);
     std::lock_guard lock(m_mutex);
-    bool monitored = false;
-    const bool master = m_monitorMaster && m_monitor;
+    std::array<bool, kMonitorBuses> monitored{};
     for (AudioChannel &channel : m_channels) {
         /* Muted and inactive inputs are still read, so their buffers stay
          * current; the filters run too, so they never start from stale state. */
@@ -282,23 +282,17 @@ void AudioMixer::mixBlock(double time)
          * the preview scene's. Never one that would feed the monitoring
          * device back into itself. */
         const bool outputs = channel.monitor != MonitorMode::MonitorOnly;
-        const bool canMonitor = channel.monitorAllowed && m_monitor;
-        const bool monitorProgram = canMonitor && (master || channel.monitor != MonitorMode::Off);
-        const bool monitorPreview = canMonitor && m_monitorPreview && channel.presence;
-        monitored = monitored || monitorProgram || monitorPreview;
 
         /* How much of it is in the program and preview, at the block's own
          * time: a transition's fade is in step with its picture. */
-        std::array<float, kLevelSteps + 1> toOutput, toMonitor;
-        float anyOutput = 0.0f, anyMonitor = 0.0f;
+        std::array<float, kLevelSteps + 1> toOutput, program, preview;
+        float anyOutput = 0.0f;
         for (std::uint32_t s = 0; s <= kLevelSteps; ++s) {
             const double at = time + double(s * kLevelStep) / kAudioRate;
-            const float program = channel.presence ? channel.presence->program.at(at) : 1.0f;
-            toOutput[s] = outputs ? program : 0.0f;
-            toMonitor[s] = std::max(monitorProgram ? program : 0.0f,
-                                    monitorPreview ? channel.presence->preview.at(at) : 0.0f);
+            program[s] = channel.presence ? channel.presence->program.at(at) : 1.0f;
+            preview[s] = m_monitorPreview && channel.presence ? channel.presence->preview.at(at) : 0.0f;
+            toOutput[s] = outputs ? program[s] : 0.0f;
             anyOutput = std::max(anyOutput, toOutput[s]);
-            anyMonitor = std::max(anyMonitor, toMonitor[s]);
         }
         const auto addTo = [&](std::vector<float> &mix, const std::array<float, kLevelSteps + 1> &level) {
             for (std::uint32_t s = 0; s < kLevelSteps; ++s) {
@@ -317,12 +311,34 @@ void AudioMixer::mixBlock(double time)
                 if (channel.tracks & (1u << t))
                     addTo(m_trackMix[std::size_t(t)], toOutput);
         }
-        if (anyMonitor > 0.0f)
-            addTo(m_monitorMix, toMonitor);
+        for (int bus = 0; bus < kMonitorBuses; ++bus) {
+            const std::uint32_t bit = 1u << bus;
+            if (!m_monitors[std::size_t(bus)] || !(channel.monitorAllowed & bit))
+                continue;
+            const bool own = channel.monitor != MonitorMode::Off && (channel.monitorOn & bit);
+            const bool wantsProgram = own || (bus == 0 && m_monitorMaster);
+            const bool wantsPreview = bus == 0 && m_monitorPreview && channel.presence;
+            if (!wantsProgram && !wantsPreview)
+                continue;
+            monitored[std::size_t(bus)] = true;
+            std::array<float, kLevelSteps + 1> toMonitor;
+            float any = 0.0f;
+            for (std::uint32_t s = 0; s <= kLevelSteps; ++s) {
+                toMonitor[s] = std::max(wantsProgram ? program[s] : 0.0f, wantsPreview ? preview[s] : 0.0f);
+                any = std::max(any, toMonitor[s]);
+            }
+            if (any > 0.0f)
+                addTo(m_monitorMix[std::size_t(bus)], toMonitor);
+        }
     }
-    monitored = monitored || master || (m_monitorPreview && m_monitor);
-    if (monitored && m_monitor)
-        m_monitor->push(m_monitorMix.data(), kAudioBlock);
+    /* A device with nothing to play is left to run out; the main one plays
+     * silence while the master or preview is monitored. */
+    for (int bus = 0; bus < kMonitorBuses; ++bus) {
+        const std::size_t i = std::size_t(bus);
+        const bool whole = bus == 0 && (m_monitorMaster || m_monitorPreview);
+        if (m_monitors[i] && (monitored[i] || whole))
+            m_monitors[i]->push(m_monitorMix[i].data(), kAudioBlock);
+    }
     for (std::size_t i = 0; i < m_mix.size(); ++i) {
         float &peak = m_master.peak[i & 1];
         peak = std::max(peak, std::abs(m_mix[i]));

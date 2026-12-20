@@ -70,7 +70,7 @@ inline constexpr Accent kEncoderAccent{
 
 /* Flux Broadcaster's default theme (mirrored in its qml/Theme.qml). */
 inline constexpr Accent kBroadcasterAccent{
-    "#e2711a", "#ef7d1c", "#c45f12", "#ffb978", "#ffa94d", "#6b3a12", "#4a3222",
+    "#2f7df6", "#4a90ff", "#2466d1", "#9cc4ff", "#5aa2ff", "#173b6c", "#22324a",
 };
 
 /* The launcher look: warmer neutrals, a violet accent and larger radii. */
