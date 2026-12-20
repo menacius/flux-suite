@@ -6,8 +6,9 @@ import Flux.Broadcaster
 
 /* The header's menu for scene collections or profiles (kind), as in OBS:
  * pick one to switch to it; new, duplicate, rename, remove, import, export.
- * A scene collection is the scenes and sources; a profile the outputs, the
- * audio channels and the monitoring device. */
+ * A scene collection is the scenes and sources, with their media, audio
+ * channels and hotkeys; a profile the video (canvas size and frame rate),
+ * the outputs and the monitoring device. */
 Popup {
     id: menu
     property string kind: "collection"

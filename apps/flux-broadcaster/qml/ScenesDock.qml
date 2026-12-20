@@ -25,21 +25,30 @@ Panel {
         value: dock.mode !== "list" && dock.visible
     }
 
-    actions: [
-        FluxButton { id: viewButton
-                     iconName: dock.mode === "grid" ? "view-grid" : dock.mode === "thumbs" ? "view-thumbs" : "view-list"
-                     compact: true; tone: "transparent"
-                     ToolTip.visible: hovered && !viewMenu.visible; ToolTip.text: qsTr("View")
-                     onClicked: viewMenu.visible ? viewMenu.close() : viewMenu.open() },
-        FluxButton { iconName: "filter"; compact: true; tone: "transparent"; enabled: EngineController.editIndex >= 0
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("Scene filters")
-                     onClicked: sceneSettings.edit(EngineController.editIndex) },
+    actions: FluxButton {
+        id: viewButton
+        iconName: dock.mode === "grid" ? "view-grid" : dock.mode === "thumbs" ? "view-thumbs" : "view-list"
+        compact: true; tone: "transparent"
+        ToolTip.visible: hovered && !viewMenu.visible; ToolTip.text: qsTr("View")
+        onClicked: viewMenu.visible ? viewMenu.close() : viewMenu.open()
+    }
+    toolbar: [
+        FluxButton { iconName: "add"; compact: true; tone: "transparent"
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Add scene")
+                     onClicked: EngineController.addScene() },
         FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: EngineController.scenes.length > 1
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Remove scene")
                      onClicked: EngineController.removeScene(EngineController.editIndex) },
-        FluxButton { iconName: "add"; compact: true; tone: "transparent"
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("Add scene")
-                     onClicked: EngineController.addScene() }
+        FluxButton { iconName: "filter"; compact: true; tone: "transparent"; enabled: EngineController.editIndex >= 0
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Scene filters")
+                     onClicked: sceneSettings.edit(EngineController.editIndex) },
+        FluxButton { iconName: "move-up"; compact: true; tone: "transparent"; enabled: EngineController.editIndex > 0
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Move scene up")
+                     onClicked: EngineController.moveScene(EngineController.editIndex, -1) },
+        FluxButton { iconName: "move-down"; compact: true; tone: "transparent"
+                     enabled: EngineController.editIndex >= 0 && EngineController.editIndex < EngineController.scenes.length - 1
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Move scene down")
+                     onClicked: EngineController.moveScene(EngineController.editIndex, 1) }
     ]
 
     /* View options, under the view button. */

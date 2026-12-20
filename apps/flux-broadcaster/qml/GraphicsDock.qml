@@ -621,17 +621,19 @@ Panel {
             ToolTip.visible: hovered
             ToolTip.text: qsTr("Show only titles and graphics used by currently visible or active sources")
             onClicked: dock.setView({ visibleOnly: !dock.view.visibleOnly })
-        },
-        FluxButton {
-            iconName: "remove"; compact: true; tone: "transparent"; enabled: dock.selected !== null
-            ToolTip.visible: hovered; ToolTip.text: qsTr("Delete")
-            onClicked: dock.deleteTitles()
-        },
+        }
+    ]
+    toolbar: [
         FluxButton {
             id: addTitleButton
             iconName: "add"; compact: true; tone: "transparent"
             ToolTip.visible: hovered; ToolTip.text: qsTr("Add a blank title or create one from a template")
             onClicked: dock.openMenu(addTitleButton, dock.addItems())
+        },
+        FluxButton {
+            iconName: "remove"; compact: true; tone: "transparent"; enabled: dock.selected !== null
+            ToolTip.visible: hovered; ToolTip.text: qsTr("Delete")
+            onClicked: dock.deleteTitles()
         }
     ]
 

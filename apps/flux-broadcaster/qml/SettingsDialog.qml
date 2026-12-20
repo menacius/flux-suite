@@ -750,13 +750,7 @@ FluxWindow {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.margins: 10
-                Item { Layout.fillWidth: true }
-                FluxButton { text: qsTr("Close"); compact: true; onClicked: dialog.close() }
-            }
+            WindowFooter { onCloseClicked: dialog.close() }
         }
     }
 }

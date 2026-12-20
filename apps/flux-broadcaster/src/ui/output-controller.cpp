@@ -399,7 +399,7 @@ void OutputController::save()
                                     {QStringLiteral("name"), monitor.name},
                                     {QStringLiteral("device"), monitor.device}});
     /* Format 3: the audio channels are sources of the scene collection. */
-    const QJsonObject root{
+    QJsonObject root{
         {QStringLiteral("format"), 3},
         {QStringLiteral("outputs"), outputs},
         {QStringLiteral("audio"), QJsonObject{{QStringLiteral("monitorDevice"), monitorDevice()},
@@ -409,6 +409,16 @@ void OutputController::save()
     };
 
     const QString path = settingsPath();
+    /* The profile also holds the video, which is not the outputs' to write. */
+    {
+        QFile existing(path);
+        if (existing.open(QIODevice::ReadOnly)) {
+            const QJsonObject old = QJsonDocument::fromJson(existing.readAll()).object();
+            for (auto it = old.begin(); it != old.end(); ++it)
+                if (!root.contains(it.key()))
+                    root.insert(it.key(), it.value());
+        }
+    }
     QDir().mkpath(QFileInfo(path).absolutePath());
     QSaveFile file(path);
     if (file.open(QIODevice::WriteOnly)) {

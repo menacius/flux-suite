@@ -264,7 +264,8 @@ set(FLUX_BROADCASTER_QML
     qml/OutputCard.qml
     qml/IconToggle.qml
     qml/NumberField.qml
-    qml/AddSourcePopup.qml
+    qml/AddSourceMenu.qml
+    qml/WindowFooter.qml
     qml/AudioStrip.qml
     qml/MonitorDevices.qml
     qml/FiltersView.qml
@@ -316,6 +317,7 @@ set(FLUX_BROADCASTER_QML
     qml/PerformanceView.qml
     qml/ProjectorWindow.qml
     qml/ProjectorManager.qml
+    qml/SceneSwitcherWindow.qml
     qml/Screens.qml
     qml/ScreenSettings.qml
     qml/TimersSettings.qml
@@ -373,6 +375,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/title-store.h
         src/ui/projector-timers-controller.cpp
         src/ui/projector-timers-controller.h
+        src/ui/scene-switcher.cpp
+        src/ui/scene-switcher.h
         src/ui/teleprompter-controller.cpp
         src/ui/teleprompter-controller.h
         src/remote/teleprompter-remote.cpp

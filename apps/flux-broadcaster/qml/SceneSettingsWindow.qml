@@ -44,7 +44,6 @@ FluxWindow {
                     id: nameField
                     Layout.fillWidth: true
                     implicitHeight: 28
-                    text: win.info.name || ""
                     color: Theme.text
                     selectByMouse: true
                     font.family: Theme.fontFamily
@@ -53,6 +52,8 @@ FluxWindow {
                     background: Rectangle { color: Theme.input; radius: 4; border.color: nameField.activeFocus ? Theme.accent : Theme.border }
                     onEditingFinished: if (text !== win.info.name) EngineController.renameScene(win.sceneIndex, text)
                 }
+                /* Not while it is being typed in: the info is read again often. */
+                Binding { target: nameField; property: "text"; value: win.info.name || ""; when: !nameField.activeFocus }
             }
             Text {
                 Layout.fillWidth: true
@@ -68,12 +69,6 @@ FluxWindow {
                 videoTarget: win.visible && win.sceneIndex >= 0 ? "scene:" + win.sceneIndex : ""
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.margins: 10
-            Item { Layout.fillWidth: true }
-            FluxButton { text: qsTr("Close"); compact: true; onClicked: win.close() }
-        }
+        WindowFooter { onCloseClicked: win.close() }
     }
 }

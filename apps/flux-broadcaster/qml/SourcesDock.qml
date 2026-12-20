@@ -33,7 +33,7 @@ Panel {
         return list
     }
 
-    function openAdd() { addSource.open() }
+    function openAdd() { addSource.open(null) }
     function editSettings(page) {
         if (current >= 0 && current < layers.length)
             settingsWindow.edit(layers[current].source, page)
@@ -62,30 +62,31 @@ Panel {
         return true
     }
 
-    actions: [
+    toolbar: [
+        FluxButton { id: addButton; iconName: "add"; compact: true; tone: "transparent"
+                     ToolTip.visible: hovered && !addSource.adding; ToolTip.text: qsTr("Add source")
+                     onClicked: addSource.open(addButton) },
+        FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: dock.selection.length > 0
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Remove source")
+                     onClicked: dock.confirmRemove() },
+        FluxButton { iconName: "filter"; compact: true; tone: "transparent"; enabled: dock.current >= 0
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Source filters")
+                     onClicked: dock.editSettings("filters") },
+        FluxButton { iconName: "settings"; compact: true; tone: "transparent"; enabled: dock.current >= 0
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Source properties")
+                     onClicked: dock.editSettings() },
         FluxButton { iconName: "move-up"; compact: true; tone: "transparent"; enabled: dock.selection.length > 0
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Move up")
                      onClicked: EngineController.orderSelected("up") },
         FluxButton { iconName: "move-down"; compact: true; tone: "transparent"; enabled: dock.selection.length > 0
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Move down")
-                     onClicked: EngineController.orderSelected("down") },
-        FluxButton { iconName: "settings"; compact: true; tone: "transparent"; enabled: dock.current >= 0
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("Source settings")
-                     onClicked: dock.editSettings() },
-        FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: dock.selection.length > 0
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("Remove source")
-                     onClicked: dock.confirmRemove() },
-        FluxButton { iconName: "add"; compact: true; tone: "transparent"
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("Add source")
-                     onClicked: addSource.open() }
+                     onClicked: EngineController.orderSelected("down") }
     ]
 
-    AddSourcePopup {
+    AddSourceMenu {
         id: addSource
         onAdded: if (EngineController.layers.length > 0)
                      dock.settingsWindow.edit(EngineController.layers[Math.max(0, EngineController.selectedLayer)].source)
-        x: parent.width - width - 4
-        y: 4
     }
 
     FluxDialog {
@@ -163,7 +164,7 @@ Panel {
 
     FluxMenu {
         id: itemMenu
-        FluxMenuItem { iconName: "add"; text: qsTr("Add source…"); onTriggered: addSource.open() }
+        FluxMenuItem { iconName: "add"; text: qsTr("Add source…"); onTriggered: addSource.open(null) }
         FluxMenuItem { iconName: "folders"; text: qsTr("Group selected"); onTriggered: EngineController.groupSelected() }
         FluxMenuItem { iconName: "rename"; text: qsTr("Rename"); onTriggered: renamer.start(dock.layers[dock.current].source, dock.layers[dock.current].name, 0) }
         FluxMenuItem { iconName: "remove"; text: qsTr("Remove"); onTriggered: dock.confirmRemove() }

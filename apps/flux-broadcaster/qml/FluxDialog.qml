@@ -8,6 +8,7 @@ Dialog {
     property string acceptText: qsTr("OK")
     property string rejectText: qsTr("Cancel")
     property bool destructive: false
+    property bool acceptEnabled: true
 
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -48,6 +49,7 @@ Dialog {
             FluxButton {
                 text: dialog.acceptText
                 compact: true
+                enabled: dialog.acceptEnabled
                 tone: dialog.destructive ? Theme.live : Theme.accent
                 toneHover: dialog.destructive ? Theme.liveHover : Theme.accentHover
                 textColor: "white"

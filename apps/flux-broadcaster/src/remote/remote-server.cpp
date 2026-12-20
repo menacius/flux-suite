@@ -1386,11 +1386,15 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
                 engine->mediaControl(sourceId, QStringLiteral("pause"));
             else if (action == QLatin1String("OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART"))
                 engine->mediaControl(sourceId, QStringLiteral("restart"));
+            else if (action == QLatin1String("OBS_WEBSOCKET_MEDIA_INPUT_ACTION_NEXT"))
+                engine->mediaControl(sourceId, QStringLiteral("next"));
+            else if (action == QLatin1String("OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PREVIOUS"))
+                engine->mediaControl(sourceId, QStringLiteral("previous"));
             else if (action == QLatin1String("OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP")) {
                 engine->mediaControl(sourceId, QStringLiteral("pause"));
                 engine->mediaControl(sourceId, QStringLiteral("seek"), 0);
             } else if (action != QLatin1String("OBS_WEBSOCKET_MEDIA_INPUT_ACTION_NONE"))
-                return fail_result(InvalidRequestField, QStringLiteral("Media actions here: PLAY, PAUSE, RESTART, STOP, NONE."));
+                return fail_result(InvalidRequestField, QStringLiteral("Media actions here: PLAY, PAUSE, RESTART, STOP, NEXT, PREVIOUS, NONE."));
             return r;
         }
     }

@@ -307,31 +307,17 @@ FluxWindow {
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.margins: 10
-            spacing: 8
+        WindowFooter {
+            message: win.message
+            saveText: qsTr("Save")
+            saveEnabled: win.mapping !== null && win.mapping.source_id !== "" && win.mapping.table_path !== ""
+            onCloseClicked: win.close()
+            onSaveClicked: win.save()
             FluxButton {
                 visible: win.mapping !== null && win.mapping.id !== ""
                 iconName: "remove"
                 text: qsTr("Remove the mapping")
                 onClicked: win.remove()
-            }
-            Text {
-                Layout.fillWidth: true
-                text: win.message
-                color: Theme.warning
-                elide: Text.ElideRight
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.smallFontSize
-            }
-            FluxButton { text: qsTr("Cancel"); onClicked: win.close() }
-            FluxButton {
-                text: qsTr("Save")
-                tone: Theme.accent
-                enabled: win.mapping !== null && win.mapping.source_id !== "" && win.mapping.table_path !== ""
-                onClicked: win.save()
             }
         }
     }

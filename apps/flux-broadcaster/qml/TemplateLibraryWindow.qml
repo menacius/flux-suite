@@ -358,19 +358,10 @@ FluxWindow {
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.margins: 10
-            Text {
-                Layout.fillWidth: true
-                text: win.message !== "" ? win.message : qsTr("%1 templates").arg(win.shown.length)
-                color: win.message !== "" ? Theme.warning : Theme.muted
-                elide: Text.ElideRight
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.smallFontSize
-            }
-            FluxButton { text: qsTr("Close"); onClicked: win.close() }
+        WindowFooter {
+            message: win.message !== "" ? win.message : qsTr("%1 templates").arg(win.shown.length)
+            calm: win.message === ""
+            onCloseClicked: win.close()
         }
     }
 

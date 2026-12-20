@@ -106,6 +106,31 @@ MediaSettings media_settings(const SourceSettings &settings)
                   : start == "transition" ? MediaStart::AfterTransition
                                           : MediaStart::Always;
     media.bufferSeconds = std::atof(setting(settings, "bufferMs", "200").c_str()) / 1000.0;
+    /* The playlist: one entry a line; two or more make one. */
+    {
+        const std::string list = setting(settings, "playlist");
+        std::size_t from = 0;
+        while (from <= list.size()) {
+            std::size_t to = list.find('\n', from);
+            if (to == std::string::npos)
+                to = list.size();
+            std::string entry = list.substr(from, to - from);
+            while (!entry.empty() && (entry.back() == '\r' || entry.back() == ' '))
+                entry.pop_back();
+            if (!entry.empty())
+                media.playlist.push_back(std::move(entry));
+            from = to + 1;
+        }
+        if (media.playlist.size() < 2)
+            media.playlist.clear();
+        else
+            media.path = media.playlist.front();
+    }
+    const std::string mode = setting(settings, "playlistMode", "loop");
+    media.playlistMode = mode == "once"      ? PlaylistMode::Once
+                         : mode == "shuffle" ? PlaylistMode::Shuffle
+                         : mode == "repeat"  ? PlaylistMode::RepeatOne
+                                             : PlaylistMode::Loop;
     return media;
 }
 

@@ -1312,7 +1312,7 @@ void EngineController::setSourceSettings(int source, const QVariantMap &changes)
             if (g_engine)
                 g_engine->setSourceSyncOffset(record->id, it.value().toDouble() / 1000.0);
         } else if (record->kind == SourceKind::Media &&
-                   (key == "loop" || key == "restartOnActive" || key == "closeWhenInactive" || key == "preload" ||
+                   (key == "loop" || key == "playlistMode" || key == "restartOnActive" || key == "closeWhenInactive" || key == "preload" ||
                     key == "hardware" || key == "start")) {
             /* The file plays on where it is. */
             media = true;
@@ -1411,6 +1411,12 @@ void EngineController::mediaControl(int source, const QString &action, double va
         media->restart();
     else if (action == QLatin1String("seek"))
         media->seek(value);
+    else if (action == QLatin1String("next"))
+        media->next();
+    else if (action == QLatin1String("previous"))
+        media->previous();
+    else if (action == QLatin1String("item"))
+        media->select(int(value));
     logEvent(QStringLiteral("media %1 %2").arg(action, findSource(SourceId(source)) ? findSource(SourceId(source))->name : QString()));
 }
 
@@ -1454,7 +1460,9 @@ QVariantMap EngineController::mediaState(int source) const
                        {QStringLiteral("live"), state.live},         {QStringLiteral("waiting"), state.waiting},
                        {QStringLiteral("preloaded"), state.preloaded},
                        {QStringLiteral("hasVideo"), state.hasVideo},
-                       {QStringLiteral("hasAudio"), state.hasAudio}};
+                       {QStringLiteral("hasAudio"), state.hasAudio},
+                       {QStringLiteral("index"), state.index},
+                       {QStringLiteral("count"), state.count}};
 }
 
 std::vector<flux::broadcaster::timers::MediaSource> EngineController::timedSources() const
@@ -2685,6 +2693,7 @@ void EngineController::reloadCollection()
     m_selectedLayer = -1;
     m_cuedRows.clear();
     m_prompterText = {};
+    m_switcher = {};
     m_hotkeys.clear();
     emit collectionHotkeysChanged();
     m_studioMode = true;
@@ -2699,6 +2708,7 @@ void EngineController::reloadCollection()
     emit motionTitlesChanged();
     load();
     emit prompterTextLoaded();
+    emit switcherLoaded();
     commit();
     applyGroupScenes(0, m_program);
     commit(false);
@@ -2713,6 +2723,42 @@ void EngineController::reloadCollection()
     updateTitleCues();
     if (listed || hasTitleSources())
         refreshMotionTitles();
+}
+
+void EngineController::saveProfileSettings() const
+{
+    Workspace::instance()->setProfileSection(
+        QStringLiteral("video"),
+        QJsonObject{{QStringLiteral("canvas"), QJsonObject{{QStringLiteral("width"), int(m_canvas.width)},
+                                                           {QStringLiteral("height"), int(m_canvas.height)},
+                                                           {QStringLiteral("fps"), int(m_canvas.fps)}}},
+                    {QStringLiteral("studioMode"), m_studioMode},
+                    {QStringLiteral("swapScenes"), m_swapScenes},
+                    {QStringLiteral("uncueBeforeTransition"), m_uncueEnabled}});
+}
+
+/* Another profile is in use: its video and modes apply (the outputs are
+ * stopped, Workspace checked). A profile that has none yet keeps what is set. */
+void EngineController::reloadProfileSettings()
+{
+    const QJsonObject video = Workspace::instance()->profileSection(QStringLiteral("video"));
+    if (video.isEmpty()) {
+        saveProfileSettings();
+        return;
+    }
+    const QJsonObject canvas = video.value(QStringLiteral("canvas")).toObject();
+    setVideo(std::clamp(canvas.value(QStringLiteral("width")).toInt(int(m_canvas.width)), 16, 7680),
+             std::clamp(canvas.value(QStringLiteral("height")).toInt(int(m_canvas.height)), 16, 4320),
+             std::clamp(canvas.value(QStringLiteral("fps")).toInt(int(m_canvas.fps)), 1, 240));
+    setStudioMode(video.value(QStringLiteral("studioMode")).toBool(m_studioMode));
+    setSwapScenes(video.value(QStringLiteral("swapScenes")).toBool(m_swapScenes));
+    setUncueEnabled(video.value(QStringLiteral("uncueBeforeTransition")).toBool(m_uncueEnabled));
+}
+
+void EngineController::setSwitcherData(const QJsonObject &data)
+{
+    m_switcher = data;
+    m_saveTimer.start();
 }
 
 void EngineController::setPrompterText(const QJsonObject &text, bool save)
@@ -2745,33 +2791,13 @@ QStringList EngineController::editorArguments(const QString &titleId) const
 
 void EngineController::createDefaultCollection()
 {
+    /* As in OBS: one empty scene, and the user adds what is needed. */
     Scene first;
     first.id = m_nextSceneId++;
-    first.name = tr("Bars").toStdString();
-    Scene second;
-    second.id = m_nextSceneId++;
-    second.name = tr("Desktop").toStdString();
-    m_scenes = {first, second};
+    first.name = tr("Scene").toStdString();
+    m_scenes = {first};
     m_program = first.id;
-    m_preview = second.id;
-
-    if (const SourceId bars = createSource(SourceKind::TestPattern, {}, tr("Test pattern"))) {
-        Layer layer;
-        layer.id = m_nextLayerId++;
-        layer.source = bars;
-        m_scenes[0].layers.push_back(layer);
-    }
-    const auto displays = list_capture_displays();
-    if (!displays.empty()) {
-        SourceSettings settings{{"target", displays.front().id}, {"cursor", "1"}};
-        if (const SourceId display =
-                createSource(SourceKind::Display, settings, QString::fromStdString(displays.front().label))) {
-            Layer layer;
-            layer.id = m_nextLayerId++;
-            layer.source = display;
-            m_scenes[1].layers.push_back(layer);
-        }
-    }
+    m_preview = first.id;
 }
 
 void EngineController::load()
@@ -2794,8 +2820,14 @@ void EngineController::load()
         useTitleScope(titlestore::newScope(), true);
 
     m_prompterText = root.value(QStringLiteral("teleprompter")).toObject();
+    m_switcher = root.value(QStringLiteral("sceneSwitcher")).toObject();
 
-    const QJsonObject canvas = root.value(QStringLiteral("canvas")).toObject();
+    /* The profile's part of the setup; a collection from before profiles had it
+     * has the canvas and the modes itself, and gives them to a profile that has none. */
+    QJsonObject video = Workspace::instance()->profileSection(QStringLiteral("video"));
+    if (video.isEmpty())
+        video = root;
+    const QJsonObject canvas = video.value(QStringLiteral("canvas")).toObject();
     m_canvas.width = std::uint32_t(std::clamp(canvas.value(QStringLiteral("width")).toInt(1920), 16, 7680));
     m_canvas.height = std::uint32_t(std::clamp(canvas.value(QStringLiteral("height")).toInt(1080), 16, 4320));
     m_canvas.fps = std::uint32_t(std::clamp(canvas.value(QStringLiteral("fps")).toInt(60), 1, 240));
@@ -2814,11 +2846,11 @@ void EngineController::load()
     m_viewCanvas = CanvasId(root.value(QStringLiteral("viewCanvas")).toInteger());
     if (!std::any_of(m_canvases.begin(), m_canvases.end(), [this](const CanvasInfo &c) { return c.id == m_viewCanvas; }))
         m_viewCanvas = kMainCanvas;
-    m_studioMode = root.value(QStringLiteral("studioMode")).toBool(true);
-    m_uncueEnabled = root.value(QStringLiteral("uncueBeforeTransition")).toBool(true);
+    m_studioMode = video.value(QStringLiteral("studioMode")).toBool(true);
+    m_uncueEnabled = video.value(QStringLiteral("uncueBeforeTransition")).toBool(true);
     emit uncueEnabledChanged();
     m_transitionMs = root.value(QStringLiteral("transitionMs")).toInt(300);
-    m_swapScenes = root.value(QStringLiteral("swapScenes")).toBool(true);
+    m_swapScenes = video.value(QStringLiteral("swapScenes")).toBool(true);
 
     /* Saved source id -> id in this session. */
     std::map<SourceId, SourceId> remap;
@@ -3016,15 +3048,10 @@ void EngineController::save() const
         {QStringLiteral("format"), 1},
         {QStringLiteral("titleScope"), m_titleScope},
         {QStringLiteral("teleprompter"), m_prompterText},
-        {QStringLiteral("canvas"), QJsonObject{{QStringLiteral("width"), int(m_canvas.width)},
-                                               {QStringLiteral("height"), int(m_canvas.height)},
-                                               {QStringLiteral("fps"), int(m_canvas.fps)}}},
+        {QStringLiteral("sceneSwitcher"), m_switcher},
         {QStringLiteral("canvases"), canvases},
         {QStringLiteral("viewCanvas"), qint64(m_viewCanvas)},
-        {QStringLiteral("studioMode"), m_studioMode},
-        {QStringLiteral("uncueBeforeTransition"), m_uncueEnabled},
         {QStringLiteral("transitionMs"), m_transitionMs},
-        {QStringLiteral("swapScenes"), m_swapScenes},
         {QStringLiteral("program"), qint64(m_program)},
         {QStringLiteral("preview"), qint64(m_preview)},
         {QStringLiteral("sources"), sources},
@@ -3037,6 +3064,7 @@ void EngineController::save() const
     };
 
     saveTransitions(root);
+    saveProfileSettings();
 
     const QString path = collectionPath();
     QDir().mkpath(QFileInfo(path).absolutePath());

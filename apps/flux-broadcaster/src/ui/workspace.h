@@ -2,9 +2,11 @@
 
 /* Scene collections and profiles, as in OBS.
  *
- * A scene collection is the scenes and sources (collections/<name>.json); a
- * profile is the outputs, the audio channels and the monitoring device
- * (profiles/<name>.json). workspace.json remembers which of each is in use.
+ * A scene collection is the scenes and their sources, with the media, the
+ * audio channels, the transitions and the hotkeys of them
+ * (collections/<name>.json); a profile is everything else that sets up the
+ * broadcast: the video (canvas size and frame rate), studio mode, the
+ * outputs and the monitoring device (profiles/<name>.json). workspace.json remembers which of each is in use.
  * All of it is in the app's data folder, next to layouts.json, which stays
  * the same whatever the collection and profile.
  *
@@ -15,6 +17,7 @@
  * (tests): that side cannot be switched then. FLUX_BROADCASTER_DATA puts
  * the folders somewhere else (tests). */
 
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -46,6 +49,8 @@ public:
     QStringList profiles() const { return names(QStringLiteral("profiles")); }
     QString profile() const { return m_profile; }
     bool profileFixed() const { return !m_profileOverride.isEmpty(); }
+    /* No collection, profile or workspace file was there when the app started: the first run. */
+    bool freshInstall() const { return m_fresh; }
 
     /* The folder of collections, profiles and the app's own settings. */
     QString dataRoot() const { return root(); }
@@ -69,6 +74,11 @@ public:
     /* Whether a name can be used for a new one: "" if so, else why not. */
     Q_INVOKABLE QString checkName(const QString &kind, const QString &name) const;
 
+    /* A part of the profile's file that is not the outputs' (the video):
+     * read, and written without touching the rest. */
+    QJsonObject profileSection(const QString &key) const;
+    void setProfileSection(const QString &key, const QJsonObject &value);
+
 signals:
     void changed();
     void error(const QString &message);
@@ -91,4 +101,5 @@ private:
     QString m_profileOverride;
     QString m_collection;
     QString m_profile;
+    bool m_fresh = false;
 };

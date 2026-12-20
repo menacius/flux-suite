@@ -25,6 +25,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace flux::broadcaster::engine {
 
@@ -32,8 +33,17 @@ namespace flux::broadcaster::engine {
  * program (with the transition), or when the transition to it is over. */
 enum class MediaStart { Always, WithProgram, AfterTransition };
 
+/* What a playlist does at the end of an item: go on and start again after
+ * the last (Loop), stop after the last (Once), pick any other (Shuffle), or
+ * play the same item again (RepeatOne). */
+enum class PlaylistMode { Loop, Once, Shuffle, RepeatOne };
+
 struct MediaSettings {
     std::string path;          /* file path or URL */
+    /* Two or more entries: a playlist, played in turn (path is the first);
+     * `loop` then gives way to `playlistMode`. */
+    std::vector<std::string> playlist;
+    PlaylistMode playlistMode = PlaylistMode::Loop;
     bool loop = true;          /* files: start again at the end */
     bool hardware = true;      /* decode on the GPU when the codec allows */
     bool preload = true;       /* files: keep the whole file in memory */
@@ -77,6 +87,10 @@ public:
     void pause();
     void restart();
     void seek(double seconds);
+    /* Playlist: the next or previous item, or item `index`. Any thread. */
+    void next();
+    void previous();
+    void select(int index);
 
     struct State {
         double position = 0; /* seconds from the start, of what shows now */
@@ -88,13 +102,15 @@ public:
         bool hasVideo = true, hasAudio = true; /* true until it is open */
         bool waiting = false; /* ready at the start, until the program starts it */
         double preloaded = -1; /* share of the file in memory, 0..1; -1: not kept there */
+        int index = 0;         /* playlist: the item playing */
+        int count = 0;         /* playlist: how many items; 0: not a playlist */
     };
     State state() const;
 
     static bool isNetwork(const std::string &path);
 
 private:
-    enum class Command { None, Restart, Seek, Pause, Play, Wait, Close, Reload };
+    enum class Command { None, Restart, Seek, Pause, Play, Wait, Close, Reload, Item };
     struct Decoder;
     class FileInMemory;
 
@@ -110,9 +126,14 @@ private:
     void startLocked(double time);
     /* With m_mutex held: the file is to be closed, nothing shows it. */
     bool closedLocked() const { return !m_network && m_settings.closeWhenInactive && !m_inUse; }
+    bool playlistLocked() const { return m_settings.playlist.size() > 1; }
+    /* With m_mutex held: the item after the one playing, or -1 at the end of
+     * a playlist that stops there. */
+    int nextItemLocked();
+    int previousItemLocked();
 
     MediaSettings m_settings;
-    bool m_network;
+    std::atomic<bool> m_network;
     std::shared_ptr<MediaAudioInput> m_audio = std::make_shared<MediaAudioInput>();
     std::thread m_thread;
     std::atomic<bool> m_stop{false};
@@ -121,6 +142,10 @@ private:
     std::condition_variable m_wake;
     Command m_command = Command::None;
     double m_seekTo = 0;
+    int m_item = 0;         /* the playlist item playing */
+    int m_target = 0;       /* Command::Item: the one to play */
+    bool m_advance = false; /* open m_item at once */
+    std::vector<int> m_history; /* shuffled items played, for previous() */
     bool m_paused = false;
     bool m_ended = false;
     std::string m_status = "Opening";

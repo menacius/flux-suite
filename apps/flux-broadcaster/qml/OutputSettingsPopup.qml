@@ -12,10 +12,10 @@ FluxWindow {
     property string outputId
     title: qsTr("Output: %1").arg(s.name || "")
     width: 600
-    height: Math.min(body.implicitHeight + 32, 800)
+    height: Math.min(body.implicitHeight + 32 + 54, 800)
     minimumWidth: 480
     minimumHeight: 320
-    padding: 16
+    padding: 0
 
     function edit(id) { outputId = id; feedChoices = EngineController.feedChoices(); open() }
 
@@ -76,23 +76,31 @@ FluxWindow {
         onActivated: (i) => settingsPopup.set(settingKey, values[i])
     }
 
-    windowContent: Flickable {
-        contentHeight: body.implicitHeight
+    windowContent: ColumnLayout {
+      spacing: 0
+      Flickable {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        contentHeight: body.implicitHeight + 32
         clip: true
+        boundsBehavior: Flickable.StopAtBounds
         ColumnLayout {
             id: body
-            width: parent.width
+            x: 16
+            y: 16
+            width: parent.width - 32
             spacing: 8
 
             RowLayout {
                 Layout.fillWidth: true
                 FluxIcon { name: settingsPopup.s.kind === "replay" ? "replay" : settingsPopup.s.kind === "record" ? "record" : "stream"; size: 20; color: Theme.accentText }
                 Field {
-                    text: settingsPopup.s.name || ""
+                    id: outputName
                     font.pixelSize: 15
                     onEditingFinished: settingsPopup.set("name", text)
                 }
-                FluxButton { text: qsTr("Done"); compact: true; tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.bright; onClicked: settingsPopup.close() }
+                /* Not while it is being typed in: the output is read again often. */
+                Binding { target: outputName; property: "text"; value: settingsPopup.s.name || ""; when: !outputName.activeFocus }
             }
             Text {
                 visible: settingsPopup.running
@@ -331,24 +339,21 @@ FluxWindow {
                 font.pixelSize: Theme.smallFontSize
             }
 
-            Rectangle { Layout.fillWidth: true; Layout.topMargin: 8; height: 1; color: Theme.border }
-            RowLayout {
-                Layout.fillWidth: true
-                FluxButton {
-                    text: qsTr("Remove output")
-                    iconName: "remove"
-                    compact: true
-                    onClicked: { const id = settingsPopup.outputId; settingsPopup.close(); OutputController.removeOutput(id) }
-                }
-                Item { Layout.fillWidth: true }
-                FluxButton {
-                    visible: settingsPopup.s.kind !== "stream"
-                    text: qsTr("Open folder")
-                    iconName: "folder"
-                    compact: true
-                    onClicked: OutputController.openOutputFolder(settingsPopup.outputId)
-                }
-            }
         }
+      }
+      WindowFooter {
+        onCloseClicked: settingsPopup.close()
+        FluxButton {
+            text: qsTr("Remove output")
+            iconName: "remove"
+            onClicked: { const id = settingsPopup.outputId; settingsPopup.close(); OutputController.removeOutput(id) }
+        }
+        FluxButton {
+            visible: settingsPopup.s.kind !== "stream"
+            text: qsTr("Open folder")
+            iconName: "folder"
+            onClicked: OutputController.openOutputFolder(settingsPopup.outputId)
+        }
+      }
     }
 }

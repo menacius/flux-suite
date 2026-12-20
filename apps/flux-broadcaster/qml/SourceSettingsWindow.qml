@@ -21,6 +21,19 @@ FluxWindow {
     /* Media: where it plays, polled while the window is open. */
     property var media: ({})
     readonly property bool mediaLive: /^[a-z][a-z0-9+.-]*:\/\//i.test(settings.path || "") && !/^file:/i.test(settings.path || "")
+    /* Media playlist: the files in turn (two or more), else the one file. */
+    readonly property var playlistItems: {
+        const list = (settings.playlist || "").split("\n").map(x => x.trim()).filter(x => x !== "")
+        if (list.length > 1)
+            return list
+        return settings.path && !mediaLive ? [settings.path] : []
+    }
+    function setPlaylist(list) {
+        EngineController.setSourceSettings(sourceId, {playlist: list.length > 1 ? list.join("\n") : "",
+                                                      path: list.length ? list[0] : (settings.path || "")})
+        refresh()
+    }
+    function fileName(path) { return String(path).replace(/\\/g, "/").split("/").pop() }
     function clock(seconds) {
         const s = Math.max(0, Math.floor(seconds || 0))
         const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, r = s % 60
@@ -122,6 +135,14 @@ FluxWindow {
                       qsTr("All files (*)")]
         onAccepted: win.set("path", decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "")))
     }
+    FileDialog {
+        id: playlistDialog
+        title: qsTr("Add files to the playlist")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: mediaDialog.nameFilters
+        onAccepted: win.setPlaylist(win.playlistItems.concat(
+            selectedFiles.map(f => decodeURIComponent(f.toString().replace(/^file:\/{3}/, "")))))
+    }
     Timer {
         interval: 250
         repeat: true
@@ -148,9 +169,10 @@ FluxWindow {
                 Field {
                     id: nameField
                     Layout.fillWidth: true
-                    text: win.info.name || ""
                     onEditingFinished: EngineController.renameSource(win.sourceId, text)
                 }
+                /* Not while it is being typed in: the info is read again often. */
+                Binding { target: nameField; property: "text"; value: win.info.name || ""; when: !nameField.activeFocus }
                 FluxButton {
                     visible: win.info.device === true
                     text: win.info.running ? qsTr("Stop") : qsTr("Start")
@@ -407,6 +429,22 @@ FluxWindow {
                         onClicked: EngineController.mediaControl(win.sourceId, win.media.paused || win.media.ended ? "play" : "pause")
                     }
                     FluxButton {
+                        visible: (win.media.count || 0) > 1
+                        iconName: "previous"
+                        compact: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Previous item")
+                        onClicked: EngineController.mediaControl(win.sourceId, "previous")
+                    }
+                    FluxButton {
+                        visible: (win.media.count || 0) > 1
+                        iconName: "next"
+                        compact: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Next item")
+                        onClicked: EngineController.mediaControl(win.sourceId, "next")
+                    }
+                    FluxButton {
                         iconName: "restart"
                         compact: true
                         ToolTip.visible: hovered
@@ -558,6 +596,7 @@ FluxWindow {
                     Field {
                         id: pathField
                         Layout.fillWidth: true
+                        enabled: win.kindId !== "media" || win.playlistItems.length < 2
                         text: win.mediaLive ? (win.settings.path || "") : (win.settings.path || "").replace(/\//g, "\\")
                         font.family: Theme.monoFamily
                         font.pixelSize: Theme.smallFontSize
@@ -570,7 +609,112 @@ FluxWindow {
                                 win.set("path", value)
                         }
                     }
-                    FluxButton { text: qsTr("Choose…"); compact: true; onClicked: mediaDialog.open() }
+                    FluxButton { text: qsTr("Choose…"); compact: true; enabled: win.kindId !== "media" || win.playlistItems.length < 2; onClicked: mediaDialog.open() }
+                }
+                /* Playlist: several files, played in turn. */
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
+                    label: qsTr("Playlist")
+                    FluxButton { text: qsTr("Add files…"); compact: true; onClicked: playlistDialog.open() }
+                    Text {
+                        Layout.fillWidth: true
+                        text: win.playlistItems.length > 1 ? qsTr("%1 items · double-click one to play it").arg(win.playlistItems.length)
+                                                           : qsTr("Add two or more files to play them in turn.")
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.smallFontSize
+                        elide: Text.ElideRight
+                    }
+                }
+                Rectangle {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive && win.playlistItems.length > 1
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 130
+                    Layout.preferredHeight: Math.min(win.playlistItems.length, 7) * 28 + 2
+                    color: Theme.input
+                    radius: 4
+                    border.color: Theme.border
+                    clip: true
+                    ListView {
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        model: win.playlistItems
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: Rectangle {
+                            id: row
+                            required property int index
+                            required property string modelData
+                            readonly property bool current: (win.media.count || 0) > 1 && win.media.index === index
+                            width: ListView.view.width
+                            height: 28
+                            color: current ? Theme.selection : (rowHover.hovered ? Theme.hover : "transparent")
+                            HoverHandler { id: rowHover }
+                            TapHandler { onDoubleTapped: EngineController.mediaControl(win.sourceId, "item", row.index) }
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 4
+                                spacing: 4
+                                Text {
+                                    text: row.index + 1
+                                    Layout.preferredWidth: 22
+                                    color: Theme.muted
+                                    font.family: Theme.monoFamily
+                                    font.pixelSize: Theme.smallFontSize
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: win.fileName(row.modelData)
+                                    color: row.current ? Theme.bright : Theme.text
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.fontSize
+                                    elide: Text.ElideMiddle
+                                    ToolTip.visible: nameHover.hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: row.modelData
+                                    HoverHandler { id: nameHover }
+                                }
+                                FluxButton {
+                                    iconName: "move-up"; compact: true; enabled: row.index > 0
+                                    onClicked: {
+                                        const l = win.playlistItems.slice()
+                                        l.splice(row.index - 1, 0, l.splice(row.index, 1)[0])
+                                        win.setPlaylist(l)
+                                    }
+                                }
+                                FluxButton {
+                                    iconName: "move-down"; compact: true; enabled: row.index < win.playlistItems.length - 1
+                                    onClicked: {
+                                        const l = win.playlistItems.slice()
+                                        l.splice(row.index + 1, 0, l.splice(row.index, 1)[0])
+                                        win.setPlaylist(l)
+                                    }
+                                }
+                                FluxButton {
+                                    iconName: "remove"; compact: true
+                                    onClicked: {
+                                        const l = win.playlistItems.slice()
+                                        l.splice(row.index, 1)
+                                        win.setPlaylist(l)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive && win.playlistItems.length > 1
+                    label: qsTr("At the end")
+                    SettingChoice {
+                        Layout.fillWidth: true
+                        options: [{id: "loop", label: qsTr("Play on, and start again after the last")},
+                                  {id: "once", label: qsTr("Play on, stop after the last")},
+                                  {id: "shuffle", label: qsTr("Shuffle")},
+                                  {id: "repeat", label: qsTr("Repeat the item")}]
+                        value: win.settings.playlistMode || "loop"
+                        onChosen: (id) => win.set("playlistMode", id)
+                    }
                 }
                 SettingRow {
                     id: startRow
@@ -586,7 +730,7 @@ FluxWindow {
                     }
                 }
                 FluxSwitch {
-                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive && win.playlistItems.length < 2
                     text: qsTr("Loop")
                     checked: (win.settings.loop || "1") === "1"
                     onToggled: (on) => win.set("loop", on ? "1" : "0")
@@ -842,12 +986,6 @@ FluxWindow {
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.margins: 10
-            Item { Layout.fillWidth: true }
-            FluxButton { text: qsTr("Close"); compact: true; onClicked: win.close() }
-        }
+        WindowFooter { onCloseClicked: win.close() }
     }
 }

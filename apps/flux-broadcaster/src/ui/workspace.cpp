@@ -47,6 +47,12 @@ Workspace::Workspace()
     if (!m_profileOverride.isEmpty())
         m_profile = QFileInfo(m_profileOverride).completeBaseName();
 
+    m_fresh = m_collectionOverride.isEmpty() && m_profileOverride.isEmpty() &&
+              qEnvironmentVariable("FLUX_BROADCASTER_DATA").isEmpty() &&
+              !QFileInfo::exists(root() + QStringLiteral("/workspace.json")) &&
+              !QFileInfo::exists(root() + QStringLiteral("/scene-collection.json")) &&
+              !QFileInfo::exists(root() + QStringLiteral("/settings.json")) &&
+              QDir(root() + QStringLiteral("/collections")).entryList({QStringLiteral("*.json")}, QDir::Files).isEmpty();
     QFile file(root() + QStringLiteral("/workspace.json"));
     if (file.open(QIODevice::ReadOnly)) {
         const QJsonObject state = QJsonDocument::fromJson(file.readAll()).object();
@@ -188,13 +194,43 @@ bool Workspace::canSwitch(const QString &kind)
     return true;
 }
 
+QJsonObject Workspace::profileSection(const QString &key) const
+{
+    QFile file(profilePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object().value(key).toObject();
+}
+
+void Workspace::setProfileSection(const QString &key, const QJsonObject &value)
+{
+    QJsonObject root;
+    {
+        QFile file(profilePath());
+        if (file.open(QIODevice::ReadOnly))
+            root = QJsonDocument::fromJson(file.readAll()).object();
+    }
+    if (root.value(key).toObject() == value)
+        return;
+    root.insert(key, value);
+    QDir().mkpath(QFileInfo(profilePath()).absolutePath());
+    QSaveFile out(profilePath());
+    if (out.open(QIODevice::WriteOnly)) {
+        out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+        out.commit();
+    }
+}
+
 void Workspace::saveCurrent(const QString &kind)
 {
     if (isCollection(kind)) {
         if (EngineController *engine = EngineController::instance())
             engine->saveNow();
-    } else if (OutputController *outputs = OutputController::instance()) {
-        outputs->saveNow();
+    } else {
+        if (EngineController *engine = EngineController::instance())
+            engine->saveProfileSettings();
+        if (OutputController *outputs = OutputController::instance())
+            outputs->saveNow();
     }
 }
 
@@ -205,8 +241,11 @@ void Workspace::apply(const QString &kind, const QString &name)
     if (isCollection(kind)) {
         if (EngineController *engine = EngineController::instance())
             engine->reloadCollection();
-    } else if (OutputController *outputs = OutputController::instance()) {
-        outputs->reloadProfile();
+    } else {
+        if (OutputController *outputs = OutputController::instance())
+            outputs->reloadProfile();
+        if (EngineController *engine = EngineController::instance())
+            engine->reloadProfileSettings();
     }
     emit changed();
 }

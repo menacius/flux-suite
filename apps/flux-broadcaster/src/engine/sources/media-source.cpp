@@ -25,6 +25,7 @@ extern "C" {
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <random>
 #include <vector>
 
 namespace flux::broadcaster::engine {
@@ -321,6 +322,8 @@ std::string MediaSource::status() const
     std::string text = m_info.empty() ? m_status : m_info;
     if (!m_info.empty() && m_status != "Playing")
         text += " · " + m_status;
+    if (playlistLocked())
+        text += " · " + std::to_string(m_item + 1) + "/" + std::to_string(m_settings.playlist.size());
     if (m_waiting)
         text += " · Ready";
     else if (m_paused)
@@ -340,6 +343,10 @@ MediaSource::State MediaSource::state() const
     s.paused = m_paused || m_waiting;
     s.ended = m_ended;
     s.live = m_network;
+    if (playlistLocked()) {
+        s.index = m_item;
+        s.count = int(m_settings.playlist.size());
+    }
     s.hasVideo = m_hasVideo;
     s.hasAudio = m_hasAudio;
     if (m_waiting)
@@ -438,6 +445,7 @@ void MediaSource::apply(const MediaSettings &settings)
         m_settings.closeWhenInactive = settings.closeWhenInactive;
         m_settings.start = settings.start;
         m_settings.bufferSeconds = settings.bufferSeconds;
+        m_settings.playlistMode = settings.playlistMode;
         if (startNow)
             startLocked(media::now_seconds());
         if (closedLocked())
@@ -456,10 +464,90 @@ void MediaSource::play()
             startLocked(media::now_seconds());
         else if (m_paused)
             m_command = Command::Play;
-        else if (m_ended)
+        else if (m_ended && playlistLocked() && m_settings.playlistMode == PlaylistMode::Once) {
+            /* The playlist played out: again from its first item. */
+            m_target = 0;
+            m_command = Command::Item;
+        } else if (m_ended)
             m_command = Command::Restart;
         else
             return;
+    }
+    m_wake.notify_all();
+}
+
+int MediaSource::nextItemLocked()
+{
+    const int count = int(m_settings.playlist.size());
+    if (count < 2)
+        return -1;
+    switch (m_settings.playlistMode) {
+    case PlaylistMode::RepeatOne:
+        return m_item;
+    case PlaylistMode::Once:
+        return m_item + 1 < count ? m_item + 1 : -1;
+    case PlaylistMode::Shuffle: {
+        static std::mt19937 random{std::random_device{}()};
+        const int pick = int(random() % unsigned(count - 1));
+        return pick >= m_item ? pick + 1 : pick; /* any but the one playing */
+    }
+    case PlaylistMode::Loop:
+        break;
+    }
+    return (m_item + 1) % count;
+}
+
+int MediaSource::previousItemLocked()
+{
+    const int count = int(m_settings.playlist.size());
+    if (count < 2)
+        return -1;
+    if (m_settings.playlistMode == PlaylistMode::Shuffle && !m_history.empty()) {
+        const int back = m_history.back();
+        m_history.pop_back();
+        return back;
+    }
+    return (m_item + count - 1) % count;
+}
+
+void MediaSource::next()
+{
+    {
+        std::lock_guard lock(m_mutex);
+        const int item = nextItemLocked();
+        if (item < 0)
+            return;
+        if (m_settings.playlistMode == PlaylistMode::Shuffle)
+            m_history.push_back(m_item);
+        m_target = item;
+        m_command = Command::Item;
+    }
+    m_wake.notify_all();
+}
+
+void MediaSource::previous()
+{
+    {
+        std::lock_guard lock(m_mutex);
+        const int item = previousItemLocked();
+        if (item < 0)
+            return;
+        m_target = item;
+        m_command = Command::Item;
+    }
+    m_wake.notify_all();
+}
+
+void MediaSource::select(int index)
+{
+    {
+        std::lock_guard lock(m_mutex);
+        if (!playlistLocked() || index < 0 || index >= int(m_settings.playlist.size()))
+            return;
+        if (m_settings.playlistMode == PlaylistMode::Shuffle)
+            m_history.push_back(m_item);
+        m_target = index;
+        m_command = Command::Item;
     }
     m_wake.notify_all();
 }
@@ -525,6 +613,8 @@ void MediaSource::run()
         {
             std::lock_guard lock(m_mutex);
             settings = m_settings;
+            m_advance = false;
+            m_network = isNetwork(m_settings.path);
             resume = m_resume;
             if (!settings.preload)
                 m_memory.reset();
@@ -669,15 +759,29 @@ void MediaSource::run()
         /* Open again: a dropped stream at once, an unreadable file after a
          * while (it may be copied there later), or on restart. */
         std::unique_lock lock(m_mutex);
-        if (closedLocked() || (m_resume && error.empty()))
+        if (closedLocked() || m_advance || (m_resume && error.empty()))
             continue;
         m_resume = false;
+        /* A playlist item that cannot be opened: on to the next, after a moment. */
+        const bool skip = !error.empty() && playlistLocked() && nextItemLocked() >= 0 &&
+                          m_settings.playlistMode != PlaylistMode::RepeatOne;
         if (m_status == "Playing")
             m_status = m_network ? "Reconnecting" : "Opening";
-        m_wake.wait_for(lock, std::chrono::seconds(m_network && error.empty() ? 1 : 3),
-                        [this] { return m_stop.load() || m_command == Command::Restart || closedLocked(); });
-        if (m_command == Command::Restart)
+        m_wake.wait_for(lock, std::chrono::seconds(skip ? 1 : m_network && error.empty() ? 1 : 3), [this] {
+            return m_stop.load() || m_command == Command::Restart || m_command == Command::Item || closedLocked();
+        });
+        if (m_command == Command::Restart) {
             m_command = Command::None;
+        } else if (m_command == Command::Item) {
+            m_command = Command::None;
+            m_item = m_target;
+            m_settings.path = m_settings.playlist[std::size_t(m_item)];
+        } else if (skip && !m_stop && !closedLocked()) {
+            if (m_settings.playlistMode == PlaylistMode::Shuffle)
+                m_history.push_back(m_item);
+            m_item = nextItemLocked();
+            m_settings.path = m_settings.playlist[std::size_t(m_item)];
+        }
     }
 }
 
@@ -1004,6 +1108,14 @@ bool MediaSource::playOnce(Decoder &d)
                 to = m_seekTo;
             }
             seekTo(to);
+        } else if (command == Command::Item) {
+            std::lock_guard lock(m_mutex);
+            if (m_target < 0 || m_target >= int(m_settings.playlist.size()))
+                continue;
+            m_item = m_target;
+            m_settings.path = m_settings.playlist[std::size_t(m_item)];
+            m_advance = true;
+            return false;
         } else if (command == Command::Reload) {
             std::lock_guard lock(m_mutex);
             m_resume = !m_network;
@@ -1080,9 +1192,17 @@ bool MediaSource::playOnce(Decoder &d)
             if (interrupted)
                 continue;
             bool loop;
+            int following = -1;
             {
                 std::lock_guard lock(m_mutex);
                 loop = m_settings.loop;
+                if (playlistLocked()) {
+                    /* A playlist goes on to its next item; the same item again
+                     * is a loop. */
+                    loop = m_settings.playlistMode == PlaylistMode::RepeatOne;
+                    if (!loop)
+                        following = nextItemLocked();
+                }
             }
             if (loop) {
                 const bool byVideo = d.video && firstVideoPts < 1e299;
@@ -1100,6 +1220,20 @@ bool MediaSource::playOnce(Decoder &d)
                 std::lock_guard lock(m_mutex);
                 m_base = std::max(m_base + loopLength, clockLocked() + kPreroll);
                 continue;
+            }
+            if (following >= 0) {
+                /* The last picture plays out, then the next item opens. */
+                if (!waitUntil(endPts, 0.0))
+                    continue;
+                std::lock_guard lock(m_mutex);
+                if (m_command != Command::None)
+                    continue;
+                if (m_settings.playlistMode == PlaylistMode::Shuffle)
+                    m_history.push_back(m_item);
+                m_item = following;
+                m_settings.path = m_settings.playlist[std::size_t(m_item)];
+                m_advance = true;
+                return false;
             }
             /* The last picture stays until it is played again. */
             waitUntil(endPts, 0.0);

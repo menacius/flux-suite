@@ -164,7 +164,8 @@ Item {
             /* The first nine: Ctrl+1 to Ctrl+9 (or what was set for them
              * before hotkeys belonged to the scene itself). */
             const legacy = manager.hotkeyOverrides["scene" + (i + 1)]
-            const standard = i >= 9 ? "" : legacy !== undefined ? legacy : "Ctrl+" + (i + 1)
+            const standard = i >= 9 || AppSettings.values.standardHotkeys === false ? ""
+                           : legacy !== undefined ? legacy : "Ctrl+" + (i + 1)
             scoped("scene." + scene.id + ".switch", group, qsTr("Switch to scene"),
                    () => EngineController.activateSceneById(scene.id), undefined, standard)
             for (const item of scene.items) {

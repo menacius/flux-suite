@@ -8,6 +8,7 @@ Popup {
     id: menu
     property DockManager manager
     signal hotkeysRequested()
+    signal switcherRequested()
 
     padding: 6
     width: 280
@@ -108,6 +109,12 @@ Popup {
             iconName: "keyboard"
             label: qsTr("Hotkeys…")
             onClicked: { menu.close(); menu.hotkeysRequested() }
+        }
+        SelectableRow {
+            width: menu.width - 12
+            iconName: "transition"
+            label: qsTr("Scene Switcher…")
+            onClicked: { menu.close(); menu.switcherRequested() }
         }
     }
 }

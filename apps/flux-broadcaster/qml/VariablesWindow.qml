@@ -479,21 +479,11 @@ FluxWindow {
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.margins: 10
-            spacing: 8
-            Text {
-                Layout.fillWidth: true
-                text: win.message
-                color: Theme.warning
-                elide: Text.ElideRight
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.smallFontSize
-            }
-            FluxButton { text: qsTr("Cancel"); onClicked: win.close() }
-            FluxButton { text: qsTr("Save"); tone: Theme.accent; onClicked: win.save() }
+        WindowFooter {
+            message: win.message
+            saveText: qsTr("Save")
+            onCloseClicked: win.close()
+            onSaveClicked: win.save()
         }
     }
 }

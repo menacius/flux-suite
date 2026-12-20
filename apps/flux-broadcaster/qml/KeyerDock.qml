@@ -42,7 +42,7 @@ Panel {
         return EngineController.scenes.filter(s => ids.indexOf(Number(s.id)) >= 0).map(s => s.name).join(", ")
     }
 
-    actions: FluxButton {
+    toolbar: FluxButton {
         id: addButton
         iconName: "add"
         compact: true

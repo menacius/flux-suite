@@ -78,6 +78,10 @@ Item {
                        prompterFaster: "", prompterSlower: "", prompterNext: "", prompterPrevious: "" }
         for (let i = 1; i <= 9; ++i)
             keys["scene" + i] = "Ctrl+" + i
+        /* A new install has none; they are set in Settings → Hotkeys. */
+        if (AppSettings.values.standardHotkeys === false)
+            for (const id in keys)
+                keys[id] = ""
         return keys
     }
     property var hotkeyOverrides: ({})

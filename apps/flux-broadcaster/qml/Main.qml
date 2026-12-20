@@ -207,6 +207,9 @@ ApplicationWindow {
             add(layoutGroup, "layout", qsTr("Use the layout %1").arg(name), () => dockManager.applyProfile(name))
         add(layoutGroup, "refresh", qsTr("Reset to the default layout"), () => dockManager.resetLayout())
         add(layoutGroup, "keyboard", qsTr("Hotkeys…"), () => window.openHotkeys())
+        add(layoutGroup, "transition", qsTr("Scene Switcher…"), () => switcherWindow.open())
+        add(layoutGroup, "transition", SceneSwitcher.enabled ? qsTr("Pause the Scene Switcher") : qsTr("Resume the Scene Switcher"),
+            () => SceneSwitcher.enabled = !SceneSwitcher.enabled)
         add(layoutGroup, "settings", qsTr("Settings…"), () => settingsDialog.open(), hotkeys.settings)
         add(layoutGroup, fullScreen ? "minimize" : "maximize", fullScreen ? qsTr("Leave full screen") : qsTr("Full screen"),
             () => window.toggleFullScreen(), hotkeys.fullScreen)
@@ -269,50 +272,62 @@ ApplicationWindow {
                 sourceSize: Qt.size(28, 28)
                 width: 28; height: 28
             }
-            Column {
-                Text { text: "Flux Broadcaster"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.Bold }
-                /* The scene collection and the profile in use: each opens its menu. */
-                Row {
-                    spacing: 2
-                    Repeater {
-                        model: [
-                            { kind: "collection", icon: "folders", tip: qsTr("Scene collection (saved automatically)") },
-                            { kind: "profile", icon: "user-circle", tip: qsTr("Profile: outputs and audio") }
-                        ]
-                        delegate: Rectangle {
-                            id: workspaceChip
-                            required property var modelData
-                            width: chipRow.implicitWidth + 10
-                            height: 18
-                            radius: 4
-                            color: chipHover.hovered ? Theme.hover : "transparent"
-                            HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler {
-                                onTapped: {
-                                    workspaceMenu.kind = workspaceChip.modelData.kind
-                                    const p = workspaceChip.mapToItem(workspaceMenu.parent, 0, workspaceChip.height + 4)
-                                    workspaceMenu.x = p.x
-                                    workspaceMenu.y = p.y
-                                    workspaceMenu.open()
-                                }
+            Text { text: "Flux Broadcaster"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.Bold }
+            Item { Layout.preferredWidth: 6 }
+            /* The scene collection and the profile in use, right of the name: each opens its menu. */
+            Repeater {
+                model: [
+                    { kind: "collection", icon: "folders", caption: qsTr("Scene collection"), tip: qsTr("Scene collection: scenes, sources, media and hotkeys (saved automatically)") },
+                    { kind: "profile", icon: "user-circle", caption: qsTr("Profile"), tip: qsTr("Profile: video, outputs and audio settings") }
+                ]
+                delegate: Rectangle {
+                    id: workspaceChip
+                    required property var modelData
+                    Layout.preferredWidth: Math.min(chipRow.implicitWidth + 24, 300)
+                    Layout.preferredHeight: 34
+                    radius: Theme.radius
+                    color: chipHover.hovered || (workspaceMenu.visible && workspaceMenu.kind === modelData.kind) ? Theme.hover : Theme.input
+                    border.color: chipHover.hovered ? Theme.borderStrong : Theme.border
+                    HoverHandler { id: chipHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler {
+                        onTapped: {
+                            workspaceMenu.kind = workspaceChip.modelData.kind
+                            const p = workspaceChip.mapToItem(workspaceMenu.parent, 0, workspaceChip.height + 4)
+                            workspaceMenu.x = p.x
+                            workspaceMenu.y = p.y
+                            workspaceMenu.open()
+                        }
+                    }
+                    ToolTip.visible: chipHover.hovered
+                    ToolTip.text: modelData.tip
+                    ToolTip.delay: 500
+                    Row {
+                        id: chipRow
+                        anchors.centerIn: parent
+                        width: Math.min(implicitWidth, parent.width - 24)
+                        spacing: 8
+                        FluxIcon { name: workspaceChip.modelData.icon; size: 18; color: Theme.accentText; anchors.verticalCenter: parent.verticalCenter }
+                        Column {
+                            anchors.verticalCenter: parent.verticalCenter
+                            Text {
+                                text: workspaceChip.modelData.caption
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                font.capitalization: Font.AllUppercase
+                                font.letterSpacing: 0.6
                             }
-                            ToolTip.visible: chipHover.hovered
-                            ToolTip.text: modelData.tip
-                            ToolTip.delay: 500
-                            Row {
-                                id: chipRow
-                                anchors.centerIn: parent
-                                spacing: 4
-                                FluxIcon { name: workspaceChip.modelData.icon; size: 12; color: Theme.muted; anchors.verticalCenter: parent.verticalCenter }
-                                Text {
-                                    text: (workspaceChip.modelData.kind === "collection" ? Workspace.collection : Workspace.profile) + "  ▾"
-                                    color: Theme.muted
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Theme.smallFontSize
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
+                            Text {
+                                text: workspaceChip.modelData.kind === "collection" ? Workspace.collection : Workspace.profile
+                                color: Theme.bright
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.fontSize
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                width: Math.min(implicitWidth, 220)
                             }
                         }
+                        Text { text: "▾"; color: Theme.muted; font.pixelSize: Theme.fontSize + 2; anchors.verticalCenter: parent.verticalCenter }
                     }
                 }
             }
@@ -895,15 +910,15 @@ ApplicationWindow {
             id: outputsPanel
             dockId: "outputs"
             title: qsTr("Outputs")
-            actions: FluxButton {
+            toolbar: FluxButton {
                 iconName: "add"; compact: true; tone: "transparent"
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Add output")
                 onClicked: addOutputMenu.open()
             }
             Popup {
                 id: addOutputMenu
-                x: outputsPanel.width - width - 8
-                y: 4
+                x: 8
+                y: outputsPanel.height - height - 44
                 padding: 4
                 background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
                 contentItem: Column {
@@ -979,7 +994,8 @@ ApplicationWindow {
         holder: dockHolder
     }
     ProjectorManager { id: projectorManager }
-    LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: window.openHotkeys() }
+    LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: window.openHotkeys(); onSwitcherRequested: switcherWindow.open() }
+    SceneSwitcherWindow { id: switcherWindow }
     SourceSettingsWindow { id: sourceSettings }
     SettingsDialog {
         id: settingsDialog
@@ -988,6 +1004,7 @@ ApplicationWindow {
         onSourceSettingsRequested: (source) => sourceSettings.edit(source, "audio")
     }
     Component.onCompleted: {
+        SceneSwitcher.start()
         for (const id in dockManager.docks) {
             const dock = dockManager.docks[id]
             dock.closeRequested.connect(() => dockManager.setHidden(id, true))

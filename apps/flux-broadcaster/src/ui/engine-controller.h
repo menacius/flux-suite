@@ -264,9 +264,10 @@ public:
     /* A media file, or a URL (srt://, rtmp://, rtsp://, udp://, http(s)). */
     Q_INVOKABLE void addMedia(const QUrl &file);
     /* Media sources: action play, pause, restart or seek (value: seconds
-     * from the start); state {position, duration, paused, ended, live,
+     * from the start); a playlist's next, previous or item (value: the
+     * index); state {position, duration, paused, ended, live,
      * waiting (ready, until the program starts it), preloaded (0..1 of the
-     * file in memory, -1: not kept there)}. */
+     * file in memory, -1: not kept there), index and count (a playlist's)}. */
     Q_INVOKABLE void mediaControl(int source, const QString &action, double value = 0);
     Q_INVOKABLE QVariantMap mediaState(int source) const;
 
@@ -375,6 +376,16 @@ public:
     /* The teleprompter's text in this collection ({title, script, position}).
      * `save` schedules the collection to be written. */
     QJsonObject prompterText() const { return m_prompterText; }
+    /* The Scene Switcher's macros, kept with the collection (scene-switcher.h). */
+    QJsonObject switcherData() const { return m_switcher; }
+    /* The profile's part of the setup: canvas size and frame rate, studio
+     * mode, swapping scenes, uncue before a transition. Saved with the
+     * profile (workspace.h); a profile that has none yet takes what is set. */
+    void saveProfileSettings() const;
+    void reloadProfileSettings();
+    void setSwitcherData(const QJsonObject &data);
+    int programSceneId() const { return int(m_program); }
+    int previewSceneId() const { return int(m_preview); }
     void setPrompterText(const QJsonObject &text, bool save);
     /* The media sources marked for the projector timers (setting "projectorTimer"). */
     std::vector<flux::broadcaster::timers::MediaSource> timedSources() const;
@@ -487,6 +498,7 @@ public:
 signals:
     /* Another collection was opened: its teleprompter text. */
     void prompterTextLoaded();
+    void switcherLoaded();
     void collectionHotkeysChanged();
     void scenesChanged();
     void layersChanged();
@@ -646,6 +658,7 @@ private:
     QStringList editorArguments(const QString &titleId) const;
     QString m_titleScope;
     QJsonObject m_prompterText;
+    QJsonObject m_switcher;
     int m_motionListing = 0; /* bumps when the collection changes */
     QString collectionPath() const;
 

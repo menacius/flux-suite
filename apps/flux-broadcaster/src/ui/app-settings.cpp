@@ -27,6 +27,7 @@ QVariantMap defaults()
         {QStringLiteral("previewAspectLock"), true},  /* and keep a source's shape */
         {QStringLiteral("thumbnailInterval"), 0.0},
         {QStringLiteral("hotkeyFocus"), QStringLiteral("always")}, /* always, background, focused */
+        {QStringLiteral("standardHotkeys"), true},                 /* Space, Ctrl+1..9 and the other standard keys; off on a new install */
         {QStringLiteral("hotkeyStandardGlobal"), false},           /* standard keys from other programs too */
         {QStringLiteral("projectorResolution"), QString()}, /* "WxH"; empty: the canvas */
         {QStringLiteral("projectorFps"), 0},                /* 0: the canvas */
@@ -92,8 +93,13 @@ AppSettings *AppSettings::create(QQmlEngine *, QJSEngine *)
 AppSettings::AppSettings()
 {
     QFile file(path());
-    if (file.open(QIODevice::ReadOnly))
+    if (file.open(QIODevice::ReadOnly)) {
         m_values = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+    } else if (Workspace::instance()->freshInstall()) {
+        /* A new install has no hotkeys until one is set. */
+        m_values.insert(QStringLiteral("standardHotkeys"), false);
+        save();
+    }
 }
 
 QString AppSettings::dataFolder() const
