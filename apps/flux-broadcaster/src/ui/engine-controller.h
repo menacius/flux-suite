@@ -167,8 +167,15 @@ public:
      * invert; a stinger: path, point, pointType (ms, frame), audioFade
      * (fade_out_in, crossfade), monitor (off, only, both), volumeDb. */
     Q_INVOKABLE void setTransitionSetting(int id, const QString &key, const QVariant &value);
+    /* Back to the kind's own values (a stinger keeps its video). */
+    Q_INVOKABLE void resetTransitionSettings(int id);
+    /* A luma wipe pattern's index, as the shader and the preview draw it. */
+    Q_INVOKABLE int wipePatternIndex(const QString &id) const;
     Q_INVOKABLE void addQuickTransition(int transition, int ms);
     Q_INVOKABLE void removeQuickTransition(int id);
+    /* A quick transition's button: the transition it uses (any of the list),
+     * its duration, or fade to black. */
+    Q_INVOKABLE void setQuickTransition(int id, int transition, int ms, bool black);
     Q_INVOKABLE void quickTransition(int id);
     /* The program to black and back; ms below 0: the transition's time. */
     Q_INVOKABLE void fadeToBlack(int ms = -1);
@@ -263,6 +270,9 @@ public:
     Q_INVOKABLE void addImage(const QUrl &file);
     /* A media file, or a URL (srt://, rtmp://, rtsp://, udp://, http(s)). */
     Q_INVOKABLE void addMedia(const QUrl &file);
+    /* Files dropped on a dock: "sources" takes pictures, video and sound, "graphics" takes .fxm/.fxmt. */
+    Q_INVOKABLE bool acceptsFiles(const QList<QUrl> &files, const QString &dock) const;
+    Q_INVOKABLE void dropFiles(const QList<QUrl> &files, const QString &dock);
     /* Media sources: action play, pause, restart or seek (value: seconds
      * from the start); a playlist's next, previous or item (value: the
      * index); state {position, duration, paused, ended, live,
@@ -270,6 +280,8 @@ public:
      * file in memory, -1: not kept there), index and count (a playlist's)}. */
     Q_INVOKABLE void mediaControl(int source, const QString &action, double value = 0);
     Q_INVOKABLE QVariantMap mediaState(int source) const;
+    /* The media sources of the project, the ones on air first: {source, name, icon, onAir}. */
+    Q_INVOKABLE QVariantList mediaSources() const;
 
     /* Browser sources: action refresh, or window (the page in a window with
      * the same cookies, to sign in). */
@@ -453,7 +465,7 @@ public:
     Q_INVOKABLE void refreshMotionTitles();
     Q_INVOKABLE bool hasTitleSources() const;
     Q_INVOKABLE void cueTitle(int source);
-    Q_INVOKABLE void cueTitleRow(int source, int row);
+    Q_INVOKABLE void cueTitleRow(int source, int row, bool reload = false);
     Q_INVOKABLE void uncueTitle(int source);
     Q_INVOKABLE void editTitle(int source);
 
@@ -478,7 +490,7 @@ public:
     Q_INVOKABLE void addGraphicToScene(const QString &id);
     /* Cues (row -1: its current cue, or the last row taken) or uncues the
      * title through one of its sources, the one in the program first. */
-    Q_INVOKABLE bool cueGraphic(const QString &id, int row);
+    Q_INVOKABLE bool cueGraphic(const QString &id, int row, bool reload = false);
     Q_INVOKABLE void uncueGraphic(const QString &id);
     /* Cue rows: add after a row (a copy of it; -1 adds an empty row at the
      * end), delete, move by -1/+1, set one value. */

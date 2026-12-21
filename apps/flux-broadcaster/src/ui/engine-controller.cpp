@@ -29,6 +29,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSet>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -1210,6 +1211,14 @@ QVariantMap param(const QString &key, const QString &label, const QString &type,
                        {QStringLiteral("value"), value}, {QStringLiteral("unit"), unit}};
 }
 
+/* A choice: the value is the index of the option. */
+QVariantMap choiceParam(const QString &key, const QString &label, const QStringList &options, int value)
+{
+    QVariantMap map = param(key, label, QStringLiteral("choice"), 0, options.size() - 1, 1, value);
+    map.insert(QStringLiteral("options"), options);
+    return map;
+}
+
 QVariantMap filter_kind(const QString &id, const QString &label, const QVariantList &params)
 {
     return QVariantMap{{QStringLiteral("kind"), id}, {QStringLiteral("label"), label}, {QStringLiteral("params"), params}};
@@ -1398,6 +1407,83 @@ void EngineController::addMedia(const QUrl &file)
     addSource(QStringLiteral("media"), file.isLocalFile() ? file.toLocalFile() : file.toString(), {});
 }
 
+namespace {
+
+enum class DroppedKind { None, Image, Media, Graphic };
+
+/* What a dropped file is, by its extension. Stills Windows decodes go to the
+ * image source; animated or less common stills, video and sound go to the
+ * media source (FFmpeg reads them all). */
+DroppedKind droppedKind(const QUrl &url)
+{
+    if (!url.isLocalFile())
+        return DroppedKind::None;
+    static const QSet<QString> images{
+        QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"), QStringLiteral("jpe"),
+        QStringLiteral("jfif"), QStringLiteral("bmp"), QStringLiteral("dib"), QStringLiteral("tif"),
+        QStringLiteral("tiff"), QStringLiteral("ico"), QStringLiteral("jxr"), QStringLiteral("heic"),
+        QStringLiteral("heif"), QStringLiteral("avif")};
+    static const QSet<QString> media{
+        // animated and other stills
+        QStringLiteral("gif"), QStringLiteral("webp"), QStringLiteral("apng"), QStringLiteral("tga"),
+        // video
+        QStringLiteral("mp4"), QStringLiteral("m4v"), QStringLiteral("mkv"), QStringLiteral("mov"),
+        QStringLiteral("webm"), QStringLiteral("avi"), QStringLiteral("ts"), QStringLiteral("m2ts"),
+        QStringLiteral("mts"), QStringLiteral("mxf"), QStringLiteral("flv"), QStringLiteral("f4v"),
+        QStringLiteral("wmv"), QStringLiteral("asf"), QStringLiteral("mpg"), QStringLiteral("mpeg"),
+        QStringLiteral("vob"), QStringLiteral("ogv"), QStringLiteral("3gp"), QStringLiteral("3g2"),
+        // sound
+        QStringLiteral("mp3"), QStringLiteral("wav"), QStringLiteral("flac"), QStringLiteral("ogg"),
+        QStringLiteral("oga"), QStringLiteral("opus"), QStringLiteral("m4a"), QStringLiteral("aac"),
+        QStringLiteral("wma"), QStringLiteral("aiff"), QStringLiteral("aif"), QStringLiteral("ac3"),
+        QStringLiteral("eac3"), QStringLiteral("mka"), QStringLiteral("amr")};
+    const QString suffix = QFileInfo(url.toLocalFile()).suffix().toLower();
+    if (suffix == QLatin1String("fxm") || suffix == QLatin1String("fxmt") || suffix == QLatin1String("fxmp") ||
+        suffix == QLatin1String("fxmproj"))
+        return DroppedKind::Graphic;
+    if (images.contains(suffix))
+        return DroppedKind::Image;
+    if (media.contains(suffix))
+        return DroppedKind::Media;
+    return DroppedKind::None;
+}
+
+} // namespace
+
+bool EngineController::acceptsFiles(const QList<QUrl> &files, const QString &dock) const
+{
+    const bool graphics = dock == QLatin1String("graphics");
+    for (const QUrl &url : files) {
+        const DroppedKind kind = droppedKind(url);
+        if (graphics ? kind == DroppedKind::Graphic : (kind == DroppedKind::Image || kind == DroppedKind::Media))
+            return true;
+    }
+    return false;
+}
+
+void EngineController::dropFiles(const QList<QUrl> &files, const QString &dock)
+{
+    const bool graphics = dock == QLatin1String("graphics");
+    for (const QUrl &url : files) {
+        switch (droppedKind(url)) {
+        case DroppedKind::Graphic:
+            if (graphics)
+                importGraphic(url);
+            break;
+        case DroppedKind::Image:
+            if (!graphics)
+                addImage(url);
+            break;
+        case DroppedKind::Media:
+            if (!graphics)
+                addMedia(url);
+            break;
+        case DroppedKind::None:
+            break;
+        }
+    }
+}
+
 void EngineController::mediaControl(int source, const QString &action, double value)
 {
     const auto media = g_engine ? std::dynamic_pointer_cast<MediaSource>(g_engine->source(SourceId(source))) : nullptr;
@@ -1463,6 +1549,22 @@ QVariantMap EngineController::mediaState(int source) const
                        {QStringLiteral("hasAudio"), state.hasAudio},
                        {QStringLiteral("index"), state.index},
                        {QStringLiteral("count"), state.count}};
+}
+
+QVariantList EngineController::mediaSources() const
+{
+    QVariantList onAir, others;
+    const std::set<SourceId> program = g_engine ? programSources() : std::set<SourceId>{};
+    for (const SourceRecord &record : m_sources) {
+        if (record.kind != SourceKind::Media || is_global(record.settings))
+            continue;
+        const bool live = program.count(record.id) > 0;
+        (live ? onAir : others).append(QVariantMap{{QStringLiteral("source"), int(record.id)},
+                                                   {QStringLiteral("name"), record.name},
+                                                   {QStringLiteral("icon"), kind_icon(record.kind)},
+                                                   {QStringLiteral("onAir"), live}});
+    }
+    return onAir + others;
 }
 
 std::vector<flux::broadcaster::timers::MediaSource> EngineController::timedSources() const
@@ -1552,10 +1654,17 @@ QVariantList EngineController::filterKinds(const QString &type) const
               param(QStringLiteral("opacity"), tr("Opacity"), number, 0, 1, 0.01, 1),
               param(QStringLiteral("multiply"), tr("Colour multiply"), color, 0, 0xffffff, 1, 0xffffff)}),
         filter_kind(QStringLiteral("chroma_key"), tr("Chroma key"),
-             {param(QStringLiteral("key_color"), tr("Key colour"), color, 0, 0xffffff, 1, 0x00ff00),
-              param(QStringLiteral("similarity"), tr("Similarity"), number, 0, 1, 0.01, 0.4),
-              param(QStringLiteral("smoothness"), tr("Smoothness"), number, 0, 1, 0.01, 0.08),
-              param(QStringLiteral("spill"), tr("Key colour spill reduction"), number, 0, 1, 0.01, 0.1)}),
+             {param(QStringLiteral("key_color"), tr("Color"), color, 0, 0xffffff, 1, 0x00ff00),
+              param(QStringLiteral("threshold"), tr("Key threshold"), number, 0, 100, 1, 13),
+              param(QStringLiteral("black_clip_low"), tr("Black clip: from"), number, 0, 255, 1, 0),
+              param(QStringLiteral("black_clip_high"), tr("Black clip: to"), number, 0, 255, 1, 15),
+              param(QStringLiteral("white_clip_low"), tr("White clip: from"), number, 0, 255, 1, 200),
+              param(QStringLiteral("white_clip_high"), tr("White clip: to"), number, 0, 255, 1, 255),
+              param(QStringLiteral("spill"), tr("Spill Suppression"), number, 0, 1, 0.01, 0.8),
+              param(QStringLiteral("solidify"), tr("Solidify"), number, 0, 1, 0.01, 0.19),
+              param(QStringLiteral("edge_color"), tr("Edge Coloring"), number, 0, 5, 0.1, 1.7),
+              choiceParam(QStringLiteral("display"), tr("Display"),
+                          {tr("Result"), tr("Alpha Channel : White"), tr("Alpha Channel : Black")}, 0)}),
         filter_kind(QStringLiteral("color_key"), tr("Colour key"),
              {param(QStringLiteral("key_color"), tr("Key colour"), color, 0, 0xffffff, 1, 0x00ff00),
               param(QStringLiteral("similarity"), tr("Similarity"), number, 0, 1, 0.01, 0.1),
@@ -2146,6 +2255,7 @@ void EngineController::updateTitleCues()
             {QStringLiteral("ending"), cue.ending},
             {QStringLiteral("pending"), cue.pending},
             {QStringLiteral("remaining"), cue.remaining},
+            {QStringLiteral("changes"), cue.changes},
             {QStringLiteral("inProgram"), inProgram.count(record.id) > 0},
             {QStringLiteral("shown"), inProgram.count(record.id) > 0 || inPreview.count(record.id) > 0},
             {QStringLiteral("rows"), rows},
@@ -2202,6 +2312,7 @@ void EngineController::updateTitleCues()
             {QStringLiteral("ending"), state.value(QStringLiteral("ending")).toBool()},
             {QStringLiteral("pending"), state.value(QStringLiteral("pending")).toBool()},
             {QStringLiteral("remaining"), state.value(QStringLiteral("remaining")).toDouble()},
+            {QStringLiteral("changes"), state.value(QStringLiteral("changes")).toBool()},
             {QStringLiteral("row"), state.isEmpty() ? -1 : state.value(QStringLiteral("row")).toInt()},
         };
         graphics.append(graphic);
@@ -2295,9 +2406,9 @@ void EngineController::cueTitle(int source)
     logEvent(QStringLiteral("cue\t%1").arg(record ? record->name : QString::number(source)));
 }
 
-void EngineController::cueTitleRow(int source, int row)
+void EngineController::cueTitleRow(int source, int row, bool reload)
 {
-    if (!g_engine || row < 0 || !g_engine->cueTitle(SourceId(source), true, row))
+    if (!g_engine || row < 0 || !g_engine->cueTitle(SourceId(source), true, row, reload))
         return;
     m_cuedRows.insert(source, row);
     updateTitleCues();
@@ -2526,7 +2637,7 @@ void EngineController::addGraphicToScene(const QString &id)
     addSource(QStringLiteral("title"), id, title.value(QStringLiteral("label")).toString());
 }
 
-bool EngineController::cueGraphic(const QString &id, int row)
+bool EngineController::cueGraphic(const QString &id, int row, bool reload)
 {
     const int source = graphicSource(id);
     if (source < 0) {
@@ -2534,7 +2645,7 @@ bool EngineController::cueGraphic(const QString &id, int row)
         return false;
     }
     if (row >= 0)
-        cueTitleRow(source, row);
+        cueTitleRow(source, row, reload);
     else
         cueTitle(source);
     return true;
@@ -2782,7 +2893,15 @@ void EngineController::useTitleScope(const QString &scope, bool adoptShared)
 
 QStringList EngineController::editorArguments(const QString &titleId) const
 {
-    QStringList arguments{QStringLiteral("--title-id"), titleId, QStringLiteral("--project-scope"), m_titleScope};
+    /* The plugin-hosted mode is the one OBS uses: the editor opens the title
+     * itself (not as a project file) at the host canvas format. */
+    QStringList arguments{QStringLiteral("--hosted-by-obs"),
+                          QStringLiteral("--title-id"), titleId,
+                          QStringLiteral("--project-scope"), m_titleScope,
+                          QStringLiteral("--host-width"), QString::number(m_canvas.width),
+                          QStringLiteral("--host-height"), QString::number(m_canvas.height),
+                          QStringLiteral("--host-fps-num"), QString::number(m_canvas.fps),
+                          QStringLiteral("--host-fps-den"), QStringLiteral("1")};
     const QString config = qEnvironmentVariable("FLUX_BROADCASTER_MOTION_CONFIG");
     if (!config.isEmpty())
         arguments << QStringLiteral("--config-root") << config;

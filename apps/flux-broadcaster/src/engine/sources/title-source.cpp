@@ -285,7 +285,7 @@ std::string TitleSource::status() const
     return state + " · " + m_status;
 }
 
-void TitleSource::cue(int row)
+void TitleSource::cue(int row, bool reload)
 {
     {
         std::lock_guard lock(m_mutex);
@@ -296,7 +296,7 @@ void TitleSource::cue(int row)
             return;
         }
     }
-    m_link->cue(m_key, row);
+    m_link->cue(m_key, row, reload);
 }
 
 void TitleSource::setOptions(std::string json)

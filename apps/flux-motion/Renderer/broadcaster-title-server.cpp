@@ -464,7 +464,8 @@ public:
             /* Titles with cue rows are cued in the store: on the main thread. */
             const std::string key = fields[1];
             const int row = std::atoi(fields[2].c_str());
-            QMetaObject::invokeMethod(QCoreApplication::instance(), [this, key, row] { cue_row(key, row); },
+            const bool reload = fields.size() >= 4 && fields[3] == "reload";
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [this, key, row, reload] { cue_row(key, row, reload); },
                                       Qt::QueuedConnection);
         }
         else if (command == "uncue" && fields.size() >= 2) {
@@ -499,7 +500,7 @@ public:
                 std::snprintf(remaining, sizeof(remaining), "%.1f", status.remaining_seconds);
                 const std::string line = "status\t" + key + "\t" + (status.active ? "1" : "0") + "\t" +
                                          (status.ending ? "1" : "0") + "\t" + (status.pending ? "1" : "0") +
-                                         "\t" + remaining;
+                                         "\t" + remaining + "\t" + (status.changes ? "1" : "0");
                 if (line != title->lastStatus) {
                     title->lastStatus = line;
                     lines.push_back(line);
@@ -776,7 +777,7 @@ private:
      * itself and its cue revision moves on, which every source of the title
      * follows. In Loop and Pause titles a different row on air plays its out
      * first. Main thread. */
-    void cue_row(const std::string &key, int row)
+    void cue_row(const std::string &key, int row, bool reload = false)
     {
         std::string titleId;
         {
@@ -793,7 +794,7 @@ private:
             with_source(key, [](obs_source_t *source) { title_source_cue(source, -1); });
             return;
         }
-        cue_title(titleId, row);
+        cue_title(titleId, row, 0, reload);
     }
 
     /* Sources the title reads that refresh when it is cued, and those that
@@ -823,7 +824,7 @@ private:
                 refresh(source);
     }
 
-    void cue_title(const std::string &titleId, int row, int attempt = 0)
+    void cue_title(const std::string &titleId, int row, int attempt = 0, bool reload = false)
     {
         const auto title = TitleDataStore::instance().get_title(titleId);
         if (!title)
@@ -841,7 +842,7 @@ private:
             !cache.prepareLiveCueForPlayback(title, row)) {
             if (attempt < 200) /* 5 s */
                 QTimer::singleShot(25, QCoreApplication::instance(),
-                                   [this, titleId, row, attempt] { cue_title(titleId, row, attempt + 1); });
+                                   [this, titleId, row, attempt, reload] { cue_title(titleId, row, attempt + 1, reload); });
             return;
         }
         if (attempt == 0)
@@ -858,7 +859,29 @@ private:
         title->cue_persistent_text_columns.assign(exposed.size(), false);
         title->cue_uncue_requested = false;
         const int previous = title->current_cue_row >= 0 ? title->current_cue_row : title->pending_cue_row;
-        if (background && holds && previous >= 0 && previous != row) {
+        if (reload && holds && title->current_cue_row == row) {
+            /* The row hands over to itself, as in the Flux Motion dock: every
+             * column goes out and comes back in with the changes, the
+             * background staying with Background Persistence. */
+            /* With text persistence, the columns whose text did not change
+             * stay too. */
+            const auto &rows = title->live_text_rows;
+            const auto &onAir = cued_values_[titleId];
+            for (std::size_t col = 0; text && background && col < exposed.size(); ++col) {
+                const auto &target = exposed[col];
+                const int at = target && target->exposed_single_value ? 0 : row;
+                if (!target || col >= onAir.size() || at >= int(rows.size()) || col >= rows[std::size_t(at)].size())
+                    continue;
+                title->cue_persistent_text_columns[col] =
+                    render_live_text_cue_value(*title, at, *target, rows[std::size_t(at)][col]) == onAir[col];
+            }
+            title->pending_cue_row = row;
+            title->cue_persistence_transition = background;
+        } else if (reload && !holds && title->current_cue_row == row) {
+            /* Other playback modes start the row again. */
+            title_source_apply_cue_row(title, row);
+            title->pending_cue_row = -1;
+        } else if (background && holds && previous >= 0 && previous != row) {
             /* The background stays; with text persistence, so do the columns
              * that show the same text in both rows. */
             const auto &rows = title->live_text_rows;
@@ -883,6 +906,18 @@ private:
             title_source_apply_cue_row(title, row);
             title->current_cue_row = row;
             title->pending_cue_row = -1;
+        }
+        /* What the row shows now, for a later reload to compare with. */
+        {
+            auto &shown = cued_values_[titleId];
+            shown.assign(exposed.size(), std::string());
+            for (std::size_t col = 0; col < exposed.size(); ++col) {
+                const auto &target = exposed[col];
+                const auto &rows = title->live_text_rows;
+                const int at = target && target->exposed_single_value ? 0 : row;
+                if (target && at < int(rows.size()) && col < rows[std::size_t(at)].size())
+                    shown[col] = render_live_text_cue_value(*title, at, *target, rows[std::size_t(at)][col]);
+            }
         }
         ++title->cue_revision;
         title->last_cue_row = row;
@@ -942,12 +977,25 @@ private:
             return reply(true, title->id);
         }
         if (command == "import") {
+            /* A project holds several titles: each becomes a graphic. */
             std::string error;
-            const auto title = store.import_title(arg(0), &error);
-            if (!title)
+            const std::size_t count = store.import_title_count(arg(0));
+            std::string first;
+            for (std::size_t i = 0; i < count; ++i) {
+                std::string failure;
+                const auto title = store.import_title(arg(0), &failure, nullptr, count > 1 ? i : static_cast<std::size_t>(-1));
+                if (!title) {
+                    if (error.empty())
+                        error = failure.empty() ? "The file could not be imported." : failure;
+                    continue;
+                }
+                if (first.empty())
+                    first = title->id;
+            }
+            if (first.empty())
                 return reply(false, error.empty() ? "The file could not be imported." : error);
             store_saved();
-            return reply(true, title->id);
+            return reply(true, first);
         }
 
         const auto title = store.get_title(arg(0));
@@ -1093,8 +1141,11 @@ private:
                 values[std::size_t(col)] = value;
             }
             /* The row on air shows the edit at once, as in the dock. */
-            if (title->current_cue_row >= 0 && (everyRow || title->current_cue_row == row))
+            if (title->current_cue_row >= 0 && (everyRow || title->current_cue_row == row)) {
                 title_source_apply_cue_row(title, title->current_cue_row);
+                /* Every source of the title follows the runtime revision. */
+                TitleDataStore::instance().touch_runtime_change();
+            }
             CacheManager::instance().refreshLiveCueStructureAsync(title);
             store_saved();
             return reply(true, {});
@@ -1144,8 +1195,10 @@ private:
                 pin_external_data_field(*title, cell.binding.source_id, cell.binding.field_path);
                 set_live_text_external_binding(*title, std::move(cell));
             }
-            if (title->current_cue_row >= 0 && title->current_cue_row == row)
+            if (title->current_cue_row >= 0 && title->current_cue_row == row) {
                 title_source_apply_cue_row(title, row);
+                TitleDataStore::instance().touch_runtime_change();
+            }
             CacheManager::instance().refreshLiveCueStructureAsync(title);
             store_saved();
             return reply(true, {});
@@ -1178,8 +1231,10 @@ private:
                 title->last_cue_row = std::clamp(title->last_cue_row, 0, std::max(0, last));
             }
             fxm::live_text::normalize_live_text_rows(title, exposed);
-            if (title->current_cue_row >= 0)
+            if (title->current_cue_row >= 0) {
                 title_source_apply_cue_row(title, title->current_cue_row);
+                TitleDataStore::instance().touch_runtime_change();
+            }
             CacheManager::instance().refreshLiveCueStructure(title);
             store_saved();
             return reply(true, std::to_string(rows.size()));
@@ -1541,6 +1596,8 @@ private:
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11DeviceContext4> context4_;
     std::mutex mutex_;
+    /* Per title, the text of each column as it was cued (main thread). */
+    std::map<std::string, std::vector<std::string>> cued_values_;
     std::map<std::string, std::unique_ptr<Attached>> attached_;
     std::map<std::string, std::unique_ptr<SceneFeed>> feeds_; /* main thread */
     QTimer store_poll_;

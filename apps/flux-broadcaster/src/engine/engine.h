@@ -113,7 +113,7 @@ public:
      * frame, for their sound (Source::presence) and for media that starts
      * with the program (Source::setOnAir). */
     void updateOnAir(const RenderState &state, double time);
-    bool cueTitle(SourceId id, bool on, int row = -1);
+    bool cueTitle(SourceId id, bool on, int row = -1, bool reload = false);
     /* A title source's settings (camera, Scene Masks) as JSON. */
     void setTitleOptions(SourceId id, const std::string &json);
     /* Scenes the Flux Motion titles show in their Scene Masks, each with the

@@ -46,6 +46,7 @@ struct MotionCueStatus {
     bool ending = false;
     bool pending = false;
     double remaining = 0;
+    bool changes = false; /* the title changed after the row on air was cued */
 };
 
 class MotionLink {
@@ -81,7 +82,7 @@ public:
     bool attach(const std::string &key, const std::string &titleId, HANDLE releaseFence, Listener listener,
                 std::string *error);
     void detach(const std::string &key);
-    void cue(const std::string &key, int row = -1);
+    void cue(const std::string &key, int row = -1, bool reload = false);
 
     /* The engine's tick grid {origin in QPC nanoseconds, fps}: the server
      * ticks 0.5 ms after every engine tick, so a cue sent before a tick is

@@ -279,6 +279,7 @@ set(FLUX_BROADCASTER_QML
     qml/OutputSettingsPopup.qml
     qml/GraphicsDock.qml
     qml/KeyerDock.qml
+    qml/MediaControlsDock.qml
     qml/CamerasMasksDock.qml
     qml/TitleOptions.qml
     qml/MaskPad.qml
@@ -352,6 +353,9 @@ qt_add_qml_module(flux-broadcaster
     QML_FILES ${FLUX_BROADCASTER_QML}
     SOURCES
         src/ui/gpu-status.cpp
+        src/ui/transition-preview.cpp
+        src/ui/transition-preview.h
+        src/engine/wipe-patterns.h
         src/ui/gpu-status.h
         src/ui/performance-monitor.cpp
         src/ui/performance-monitor.h

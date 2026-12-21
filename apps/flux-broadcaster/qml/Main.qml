@@ -529,17 +529,14 @@ ApplicationWindow {
                         onClicked: EngineController.addCanvas("vertical")
                     }
                     Item { Layout.fillWidth: true }
-                    Popup {
+                    FluxMenu {
                         id: canvasMenu
                         property int canvasIndex: -1
-                        function popupFor(i) { canvasIndex = i; x = 0; y = 30; open() }
-                        padding: 4
-                        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
-                        contentItem: SelectableRow {
-                            width: 200
+                        function popupFor(i) { canvasIndex = i; popup() }
+                        FluxMenuItem {
                             iconName: "remove"
-                            label: qsTr("Remove canvas")
-                            onClicked: { EngineController.removeCanvas(canvasMenu.canvasIndex); canvasMenu.close() }
+                            text: qsTr("Remove canvas")
+                            onTriggered: EngineController.removeCanvas(canvasMenu.canvasIndex)
                         }
                     }
                 }
@@ -901,6 +898,10 @@ ApplicationWindow {
             id: keyerDock
             dockId: "keyer"
         }
+        MediaControlsDock {
+            id: mediaDock
+            dockId: "media"
+        }
         TeleprompterDock {
             id: teleprompterDock
             dockId: "teleprompter"
@@ -987,7 +988,7 @@ ApplicationWindow {
         id: dockManager
         docks: ({ scenes: scenesDock, sources: sourcesDock, properties: propertiesPanel,
                   performance: performanceDock, mixer: mixerDock, titles: titlesDock, outputs: outputsPanel, masks: camerasDock,
-                  cues: cuesDock, keyer: keyerDock, teleprompter: teleprompterDock, transitions: transitionsDock })
+                  cues: cuesDock, keyer: keyerDock, teleprompter: teleprompterDock, transitions: transitionsDock, media: mediaDock })
         areas: ({ left: leftArea, right: rightArea, bottom: bottomArea })
         centre: centreSplit
         workspace: workspace

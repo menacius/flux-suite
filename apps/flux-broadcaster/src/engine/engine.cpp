@@ -528,7 +528,7 @@ std::vector<MotionTitle> Engine::motionTitles(std::string *error)
     return motion()->titles(15000, error);
 }
 
-bool Engine::cueTitle(SourceId id, bool on, int row)
+bool Engine::cueTitle(SourceId id, bool on, int row, bool reload)
 {
     std::shared_ptr<Source> source;
     {
@@ -542,7 +542,7 @@ bool Engine::cueTitle(SourceId id, bool on, int row)
     if (!title)
         return false;
     if (on)
-        title->cue(row);
+        title->cue(row, reload);
     else
         title->uncue();
     return true;

@@ -251,9 +251,15 @@ bool filter_constants(const VideoFilter &f, int pass, DrawConstants &k)
         r[3] = 1.0f;
     } else if (f.kind == "chroma_key") {
         p[0] = hex(f, "key_color", 0x00ff00);
-        p[1] = float(f.value("similarity", 0.4) * 0.5);
-        p[2] = float(f.value("smoothness", 0.08) * 0.5);
-        p[3] = float(f.value("spill", 0.1) * 0.5);
+        p[1] = float(std::clamp(f.value("threshold", 13.0), 0.0, 100.0));
+        p[2] = float(std::clamp(f.value("black_clip_low", 0.0), 0.0, 255.0));
+        p[3] = float(std::clamp(f.value("black_clip_high", 15.0), 0.0, 255.0));
+        q[0] = float(std::clamp(f.value("white_clip_low", 200.0), 0.0, 255.0));
+        q[1] = float(std::clamp(f.value("white_clip_high", 255.0), 0.0, 255.0));
+        q[2] = float(std::clamp(f.value("spill", 0.8), 0.0, 1.0));
+        q[3] = float(std::clamp(f.value("solidify", 0.19), 0.0, 1.0));
+        r[0] = float(std::clamp(f.value("edge_color", 1.7), 0.0, 5.0));
+        r[1] = float(std::clamp(f.value("display", 0.0), 0.0, 2.0));
         r[3] = 2.0f;
     } else if (f.kind == "color_key") {
         p[0] = hex(f, "key_color", 0x00ff00);

@@ -623,7 +623,10 @@ public:
                                         std::string *error = nullptr) const;
     std::shared_ptr<Title> import_title(const std::string &path,
                                         std::string *error = nullptr,
-                                        TitleImportDiagnostics *diagnostics = nullptr);
+                                        TitleImportDiagnostics *diagnostics = nullptr,
+                                        std::size_t title_index = static_cast<std::size_t>(-1));
+    /* How many titles a file holds: the titles of a project, else one. */
+    std::size_t import_title_count(const std::string &path) const;
     std::shared_ptr<Title> duplicate_title(const std::string &id,
                                            const std::string &name = {});
 

@@ -37,7 +37,7 @@ public:
     std::string status() const override;
 
     /* Live control, any thread. row -1 takes the current cue row. */
-    void cue(int row = -1);
+    void cue(int row = -1, bool reload = false);
     void uncue();
     MotionCueStatus cueStatus() const;
     /* The title source's settings (see MotionLink::options), any thread. */

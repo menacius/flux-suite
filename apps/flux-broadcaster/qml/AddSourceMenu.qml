@@ -111,9 +111,9 @@ Item {
     FileDialog {
         id: fileDialog
         title: root.kind === "image" ? qsTr("Choose an image") : root.kind === "browser" ? qsTr("Choose a page") : qsTr("Choose a media file")
-        nameFilters: root.kind === "image" ? [qsTr("Images (*.png *.jpg *.jpeg *.bmp *.gif *.tif *.tiff *.webp)")]
+        nameFilters: root.kind === "image" ? [qsTr("Images (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp)")]
                    : root.kind === "browser" ? [qsTr("Web pages (*.html *.htm)"), qsTr("All files (*)")]
-                   : [qsTr("Media (*.mp4 *.mkv *.mov *.webm *.avi *.ts *.m2ts *.flv *.mxf *.gif *.mp3 *.wav *.flac *.ogg *.m4a *.aac)"),
+                   : [qsTr("Media (*.mp4 *.m4v *.mkv *.mov *.webm *.avi *.ts *.m2ts *.mts *.mxf *.flv *.wmv *.mpg *.mpeg *.ogv *.3gp *.gif *.webp *.mp3 *.wav *.flac *.ogg *.opus *.m4a *.aac *.wma *.aiff *.ac3)"),
                       qsTr("All files (*)")]
         onAccepted: pathField.text = root.localPath(selectedFile)
     }

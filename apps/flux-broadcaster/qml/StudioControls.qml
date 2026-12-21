@@ -104,12 +104,62 @@ Flickable {
                     acceptedButtons: Qt.RightButton
                     onTapped: { quickMenu.quick = quick.modelData.id; quickMenu.popup() }
                 }
+                FluxIcon {
+                    anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter
+                    name: "arrow-down"; size: 12; color: Theme.muted
+                    TapHandler { onTapped: { quickMenu.quick = quick.modelData.id; quickMenu.popup() } }
+                }
             }
         }
     }
+    TransitionSettingsWindow { id: properties }
     FluxMenu {
         id: quickMenu
         property int quick: 0
+        readonly property var entry: EngineController.quickTransitions.find(q => q.id === quick) || ({})
+        readonly property var transition: EngineController.transitions.find(t => t.id === entry.transition) || ({})
         FluxMenuItem { iconName: "remove"; text: qsTr("Remove"); onTriggered: EngineController.removeQuickTransition(quickMenu.quick) }
+        FluxMenuItem {
+            text: qsTr("Fade to Black")
+            checkable: true
+            checked: !!quickMenu.entry.black
+            onTriggered: EngineController.setQuickTransition(quickMenu.quick, quickMenu.entry.transition, quickMenu.entry.ms, checked)
+        }
+        MenuSeparator {}
+        FluxMenuItem {
+            text: qsTr("Properties…")
+            enabled: quickMenu.transition.fixed === false
+            onTriggered: properties.edit(quickMenu.transition.id)
+        }
+        MenuSeparator {}
+        Instantiator {
+            model: EngineController.transitions
+            delegate: FluxMenuItem {
+                required property var modelData
+                text: modelData.name
+                checkable: true
+                checked: modelData.id === quickMenu.entry.transition
+                onTriggered: EngineController.setQuickTransition(quickMenu.quick, modelData.id, quickMenu.entry.ms, !!quickMenu.entry.black)
+            }
+            onObjectAdded: (index, object) => quickMenu.addItem(object)
+            onObjectRemoved: (index, object) => quickMenu.removeItem(object)
+        }
+        MenuSeparator {}
+        MenuItem {
+            id: durationItem
+            hoverEnabled: false
+            enabled: quickMenu.transition.hasDuration !== false
+            contentItem: RowLayout {
+                spacing: 8
+                Text { text: qsTr("Duration"); Layout.fillWidth: true; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
+                NumberField {
+                    Layout.preferredWidth: 100
+                    suffix: "ms"
+                    value: quickMenu.entry.ms !== undefined ? quickMenu.entry.ms : 300
+                    onCommitted: (v) => EngineController.setQuickTransition(quickMenu.quick, quickMenu.entry.transition, v, !!quickMenu.entry.black)
+                }
+            }
+            background: Item {}
+        }
     }
 }

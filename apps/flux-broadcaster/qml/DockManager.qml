@@ -26,12 +26,12 @@ Item {
         scenes: qsTr("Scenes"), sources: qsTr("Sources"), properties: qsTr("Properties"),
         performance: qsTr("Performance"), mixer: qsTr("Audio mixer"), titles: qsTr("Graphics"),
         outputs: qsTr("Outputs"), masks: qsTr("Cameras & Masks"), cues: qsTr("Live Text Cues"),
-        keyer: qsTr("Downstream Keyer"), teleprompter: qsTr("Teleprompter"), transitions: qsTr("Scene Transitions")
+        keyer: qsTr("Downstream Keyer"), teleprompter: qsTr("Teleprompter"), transitions: qsTr("Scene Transitions"), media: qsTr("Media Controls")
     })
     readonly property var dockIcons: ({
         scenes: "scene", sources: "source-display", properties: "settings", performance: "encode",
         mixer: "volume", titles: "source-title", outputs: "output", masks: "source-camera",
-        cues: "playlist", keyer: "stack-2", teleprompter: "teleprompter", transitions: "transition"
+        cues: "playlist", keyer: "stack-2", teleprompter: "teleprompter", transitions: "transition", media: "play"
     })
     /* The dock that takes the spare room of its area, in this order. */
     readonly property var fillOrder: ["sources", "properties", "outputs", "cues", "titles", "mixer", "scenes", "performance"]
@@ -47,7 +47,7 @@ Item {
             areas: { left: [],
                      right: [group(["titles", "properties", "masks", "keyer", "teleprompter"], { tabs: "icon", tabPosition: "left" }),
                              group(["cues"])],
-                     bottom: [group(["scenes", "transitions"]), group(["sources"]), group(["mixer"]), group(["outputs"]),
+                     bottom: [group(["scenes", "transitions"]), group(["sources", "media"]), group(["mixer"]), group(["outputs"]),
                               group(["performance"], { stacked: true })] },
             hidden: ["properties"],
             sizes: { left: 366, right: 480, bottom: 592,
@@ -181,7 +181,7 @@ Item {
                         }
                         return null
                     }
-                    const beside = id === "transitions" ? holding("scenes") : id === "masks" ? holding("performance") : id === "keyer" || id === "teleprompter" ? holding("titles") : null
+                    const beside = id === "transitions" ? holding("scenes") : id === "masks" ? holding("performance") : id === "media" ? holding("sources") : id === "keyer" || id === "teleprompter" ? holding("titles") : null
                     const above = id === "cues" ? holding("titles") : null
                     if (beside) beside.groups[beside.at].docks.push(id)
                     else if (above) {

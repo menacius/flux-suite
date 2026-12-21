@@ -6,6 +6,7 @@
  * snapshot (RenderState) whenever something changes, so the render thread
  * never sees a half-edited scene. */
 
+#include "wipe-patterns.h"
 #include <algorithm>
 #include <cstdint>
 #include <map>
@@ -188,10 +189,8 @@ enum class TransitionKind { Cut, Fade, FadeColor, Swipe, Slide, LumaWipe, Stinge
 const char *transition_kind_id(TransitionKind kind); /* stable, for saved files */
 bool transition_kind_from_id(const std::string &id, TransitionKind &kind);
 
-/* The luma wipe's patterns, by stable id; the index is what the shader draws. */
-inline constexpr const char *kWipePatterns[] = {"left_to_right", "right_to_left", "top_to_bottom", "bottom_to_top",
-                                                "diagonal",      "iris",          "box",           "clock",
-                                                "barn_doors",    "blinds",        "checkers",      "dissolve"};
+/* The luma wipe's patterns, by stable id (kWipePatterns): the index is what
+ * the shader draws. */
 
 /* How far a transition's picture is, 0 to 1, from its share of the time. */
 inline float transition_mix(double progress)

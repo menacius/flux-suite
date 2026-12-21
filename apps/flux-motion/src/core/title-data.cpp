@@ -9339,7 +9339,8 @@ bool TitleDataStore::export_packed_title(
 }
 
 std::shared_ptr<Title> TitleDataStore::import_title(const std::string &path, std::string *error,
-                                                        TitleImportDiagnostics *diagnostics)
+                                                        TitleImportDiagnostics *diagnostics,
+                                                        std::size_t title_index)
 {
     if (error) error->clear();
     if (diagnostics)
@@ -9398,6 +9399,8 @@ std::shared_ptr<Title> TitleDataStore::import_title(const std::string &path, std
                 });
             jt = selected != root["titles"].end()
                 ? *selected : root["titles"].front();
+            if (title_index < root["titles"].size())
+                jt = root["titles"][title_index];
         } else if (root.is_object() && root.contains("title"))
             jt = root["title"];
         else if (root.is_array() && !root.empty())
@@ -9464,6 +9467,21 @@ std::shared_ptr<Title> TitleDataStore::import_title(const std::string &path, std
             .arg(QString::fromStdString(path), QString::fromUtf8(e.what())));
         return nullptr;
     }
+}
+
+std::size_t TitleDataStore::import_title_count(const std::string &path) const
+{
+    const QString input_path = QString::fromStdString(path);
+    if (QFileInfo(input_path).suffix().compare(QStringLiteral("fxmp"), Qt::CaseInsensitive) == 0 ||
+        fxm::packed_title::has_packed_signature(input_path))
+        return 1;
+    json root;
+    std::string error;
+    if (!read_json_file(path, root, &error))
+        return 1;
+    if (root.is_object() && root.contains("titles") && root["titles"].is_array() && !root["titles"].empty())
+        return root["titles"].size();
+    return 1;
 }
 
 void TitleDataStore::load()

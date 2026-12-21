@@ -1401,8 +1401,10 @@ void OutputController::setChannelVolume(const QString &id, double db)
         m_manager->mixer().setGain(id.toStdString(), float(std::pow(10.0, channel.volumeDb / 20.0)));
         if (EngineController *engine = EngineController::instance())
             engine->setSourceAudio(id.toULongLong(), QStringLiteral("volumeDb"), QString::number(channel.volumeDb));
+        /* No channelsChanged here: it rebuilds the mixer's strips, which would
+         * destroy the fader being dragged. The fader holds its own value. */
+        return;
     }
-    emit channelsChanged();
 }
 
 void OutputController::setChannelMuted(const QString &id, bool muted)

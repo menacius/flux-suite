@@ -63,6 +63,9 @@ struct TitleSourceCueStatus {
     bool ending = false;
     bool pending = false;
     double remaining_seconds = 0.0;
+    /* The title changed after the row on air was cued: cueing it again
+     * reloads it with the changes. */
+    bool changes = false;
 };
 // Commands are queued and consumed by the source video tick, never the caller.
 bool title_source_cue(obs_source_t *source, int row = -1);

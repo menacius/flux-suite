@@ -442,10 +442,25 @@ Panel {
             }
         }
     }
+    /* Pictures, video and sound dropped on the list become sources. */
+    DropArea {
+        anchors.fill: parent
+        enabled: dock.editable
+        readonly property string graphicMime: "application/x-flux-graphic"
+        onEntered: (drag) => drag.accepted = drag.formats.indexOf(graphicMime) >= 0
+                                             || (drag.hasUrls && EngineController.acceptsFiles(drag.urls, "sources"))
+        onDropped: (drop) => {
+            if (drop.formats.indexOf(graphicMime) >= 0) {
+                drop.getDataAsString(graphicMime).split("\n").forEach(id => { if (id !== "") EngineController.addGraphicToScene(id) })
+                drop.acceptProposedAction()
+            } else
+                EngineController.dropFiles(drop.urls, "sources")
+        }
+    }
     Text {
         visible: dock.layers.length === 0
         anchors.centerIn: parent
-        text: qsTr("No sources. Add one with +")
+        text: qsTr("No sources. Add one with + or drop files here")
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize

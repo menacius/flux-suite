@@ -29,7 +29,8 @@ TitleSourceCueStatus title_source_cue_status(obs_source_t *source)
         return {};
     auto *data = it->second;
     return {true, data->external_cue_active.load(), data->external_cue_ending.load(),
-            (data->external_cue_command.load() != 0 || data->external_command_in_flight.load()), data->external_cue_remaining.load()};
+            (data->external_cue_command.load() != 0 || data->external_command_in_flight.load()), data->external_cue_remaining.load(),
+            data->pending_program_changes.load(std::memory_order_acquire)};
 }
 
 static std::shared_ptr<Title> source_external_cue_control(

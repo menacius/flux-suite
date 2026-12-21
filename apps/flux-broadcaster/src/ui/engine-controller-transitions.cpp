@@ -71,13 +71,39 @@ QVariantList EngineController::transitionKinds() const
 
 QVariantList EngineController::wipePatterns() const
 {
-    const QStringList labels{tr("Left to right"), tr("Right to left"), tr("Top to bottom"), tr("Bottom to top"),
-                             tr("Diagonal"),      tr("Iris"),          tr("Box"),           tr("Clock"),
-                             tr("Barn doors"),    tr("Blinds"),        tr("Checkers"),      tr("Dissolve")};
+    /* The OBS luma wipes by their names, then the older patterns this app
+     * began with (shown only while a transition still uses one). Iris, Clock
+     * and Square are the same pattern as the older Iris, Clock and Box. */
+    struct Entry { const char *id; QString label; bool legacy; };
+    const Entry entries[] = {
+        {"barndoor_botleft", tr("Barndoor Bottom Left"), false}, {"barndoor_h", tr("Barndoor Horizontal"), false},
+        {"barndoor_topleft", tr("Barndoor Top Left"), false},    {"barndoor_v", tr("Barndoor Vertical"), false},
+        {"blinds_h", tr("Blinds Horizontal"), false},            {"box_botleft", tr("Box Bottom Left"), false},
+        {"box_botright", tr("Box Bottom Right"), false},         {"box_topleft", tr("Box Top Left"), false},
+        {"box_topright", tr("Box Top Right"), false},            {"burst", tr("Burst"), false},
+        {"checkerboard_small", tr("Checkerboard Small"), false}, {"circles", tr("Circles"), false},
+        {"clock", tr("Clock"), false},                           {"cloud", tr("Cloud"), false},
+        {"curtain", tr("Curtain"), false},                       {"fan", tr("Fan"), false},
+        {"fractal", tr("Fractal"), false},                       {"iris", tr("Iris"), false},
+        {"linear_h", tr("Linear Horizontal"), false},            {"linear_topleft", tr("Linear Top Left"), false},
+        {"linear_topright", tr("Linear Top Right"), false},      {"linear_v", tr("Linear Vertical"), false},
+        {"parallel_zigzag_h", tr("Parallel Zigzag Horizontal"), false},
+        {"parallel_zigzag_v", tr("Parallel Zigzag Vertical"), false},
+        {"sinus9", tr("Sinus 9"), false},                        {"spiral", tr("Spiral"), false},
+        {"square", tr("Square"), false},                         {"squares", tr("Squares"), false},
+        {"stripes_h", tr("Stripes Horizontal"), false},          {"stripes_v", tr("Stripes Vertical"), false},
+        {"watercolor", tr("Watercolor"), false},                 {"zigzag_h", tr("Zigzag Horizontal"), false},
+        {"zigzag_v", tr("Zigzag Vertical"), false},
+        {"left_to_right", tr("Left to right"), true}, {"right_to_left", tr("Right to left"), true},
+        {"top_to_bottom", tr("Top to bottom"), true}, {"bottom_to_top", tr("Bottom to top"), true},
+        {"diagonal", tr("Diagonal"), true},           {"box", tr("Box"), true},
+        {"barn_doors", tr("Barn doors"), true},       {"blinds", tr("Blinds"), true},
+        {"checkers", tr("Checkers"), true},           {"dissolve", tr("Dissolve"), true}};
     QVariantList list;
-    for (int i = 0; i < labels.size() && i < int(std::size(kWipePatterns)); ++i)
-        list.append(QVariantMap{{QStringLiteral("id"), QString::fromLatin1(kWipePatterns[i])},
-                                {QStringLiteral("label"), labels[i]}});
+    for (const Entry &e : entries)
+        list.append(QVariantMap{{QStringLiteral("id"), QString::fromLatin1(e.id)},
+                                {QStringLiteral("label"), e.label},
+                                {QStringLiteral("legacy"), e.legacy}});
     return list;
 }
 
@@ -203,6 +229,31 @@ void EngineController::renameTransition(int id, const QString &name)
         }
 }
 
+int EngineController::wipePatternIndex(const QString &id) const
+{
+    for (int i = 0; i < int(std::size(kWipePatterns)); ++i)
+        if (id == QLatin1String(kWipePatterns[i]))
+            return i;
+    return 0;
+}
+
+void EngineController::resetTransitionSettings(int id)
+{
+    for (TransitionRecord &record : m_transitions) {
+        if (record.id != id)
+            continue;
+        if (record.kind == TransitionKind::Stinger) {
+            for (const char *key : {"pointType", "point", "audioFade", "monitor", "volumeDb"})
+                record.settings.remove(QLatin1String(key));
+        } else {
+            record.settings.clear();
+        }
+        emit transitionsChanged();
+        commit(false);
+        return;
+    }
+}
+
 void EngineController::setTransitionSetting(int id, const QString &key, const QVariant &value)
 {
     for (TransitionRecord &record : m_transitions) {
@@ -292,6 +343,22 @@ void EngineController::addQuickTransition(int transition, int ms)
     m_quick.push_back({m_nextQuickId++, transition, std::clamp(ms, 0, 10000), false});
     emit transitionsChanged();
     m_saveTimer.start();
+}
+
+void EngineController::setQuickTransition(int id, int transition, int ms, bool black)
+{
+    if (!findTransition(transition))
+        return;
+    for (QuickTransition &quick : m_quick) {
+        if (quick.id != id)
+            continue;
+        quick.transition = transition;
+        quick.ms = std::clamp(ms, 0, 10000);
+        quick.black = black;
+        emit transitionsChanged();
+        m_saveTimer.start();
+        return;
+    }
 }
 
 void EngineController::removeQuickTransition(int id)

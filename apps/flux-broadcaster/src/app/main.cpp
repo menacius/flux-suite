@@ -1,3 +1,4 @@
+#include "ui/transition-preview.h"
 #include "engine/engine.h"
 #include "engine/plugins/plugin-manager.h"
 #include "engine/sources/browser-source.h"
@@ -18,6 +19,8 @@
 #include <QQuickGraphicsConfiguration>
 #include <QQuickGraphicsDevice>
 #include <QQuickStyle>
+#include <QMouseEvent>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 
@@ -27,6 +30,30 @@
 #include <windows.h>
 
 namespace {
+
+/* A text field keeps its focus until Esc, unless a click elsewhere takes it
+ * away. This takes it away: a press outside the field that has the focus in a
+ * window lets go of it (which finishes the edit), in every window and popup. */
+class ReleaseTextFocus : public QObject
+{
+public:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() != QEvent::MouseButtonPress)
+            return false;
+        const auto *window = qobject_cast<QQuickWindow *>(watched);
+        if (!window)
+            return false;
+        QQuickItem *focused = window->activeFocusItem();
+        if (!focused || !(focused->inherits("QQuickTextInput") || focused->inherits("QQuickTextEdit")))
+            return false;
+        const QPointF at = static_cast<QMouseEvent *>(event)->position();
+        const QRectF area = focused->mapRectToScene(QRectF(0, 0, focused->width(), focused->height()));
+        if (!area.contains(at))
+            focused->setFocus(false, Qt::MouseFocusReason);
+        return false;
+    }
+};
 
 /* D3D12 unless FLUX_BROADCASTER_RHI names another backend. Only D3D12 can
  * share the engine's device; the others leave the monitors black. */
@@ -170,6 +197,8 @@ int main(int argc, char *argv[])
 
     QApplication app(argc, argv);
     MoveLoopPump moveLoopPump;
+    ReleaseTextFocus releaseTextFocus;
+    app.installEventFilter(&releaseTextFocus);
     app.installNativeEventFilter(&moveLoopPump);
     QGuiApplication::setApplicationName(QStringLiteral("Flux Broadcaster"));
     QGuiApplication::setOrganizationName(QStringLiteral("Flux Suite"));
@@ -231,6 +260,7 @@ int main(int argc, char *argv[])
         QObject::connect(&qml, &QQmlApplicationEngine::objectCreationFailed, &app,
                          [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
         qml.addImageProvider(QStringLiteral("scenes"), new SceneThumbnailProvider);
+        qml.addImageProvider(QStringLiteral("transition"), new TransitionPreviewProvider);
         progress(45, QStringLiteral("Loading the scene collection and the interface…"));
         qml.loadFromModule("Flux.Broadcaster", "Main");
         if (qml.rootObjects().isEmpty()) {

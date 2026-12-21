@@ -543,7 +543,8 @@ void MotionLink::handleLine(const std::string &line)
             listener = found->second;
         }
         if (listener.status)
-            listener.status({fields[2] == "1", fields[3] == "1", fields[4] == "1", std::atof(fields[5].c_str())});
+            listener.status({fields[2] == "1", fields[3] == "1", fields[4] == "1", std::atof(fields[5].c_str()),
+                             fields.size() >= 7 && fields[6] == "1"});
     }
 }
 
@@ -614,9 +615,9 @@ void MotionLink::setGrid(std::pair<std::int64_t, std::uint32_t> grid)
         send("grid\t" + std::to_string(grid.first) + "\t" + std::to_string(grid.second));
 }
 
-void MotionLink::cue(const std::string &key, int row)
+void MotionLink::cue(const std::string &key, int row, bool reload)
 {
-    send("cue\t" + clean(key) + "\t" + std::to_string(row));
+    send("cue\t" + clean(key) + "\t" + std::to_string(row) + (reload ? "\treload" : ""));
 }
 
 void MotionLink::uncue(const std::string &key)

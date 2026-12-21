@@ -80,6 +80,24 @@ Panel {
         if (t.pending) return "queued"
         return ""
     }
+    /* A title on air that changed since the row was cued: its cue button
+     * blinks as a reload, and a click cues the row again with the changes. */
+    function needsReload(g) { return !!g && g.active === true && g.ending !== true && g.changes === true }
+    property bool blink: false
+    Timer {
+        interval: 500
+        repeat: true
+        running: dock.needsReload(dock.selected)
+        onTriggered: dock.blink = !dock.blink
+        onRunningChanged: dock.blink = false
+    }
+    /* Cues the row again with the changes: the server hands the row over to
+     * itself, with the title's playback mode and the persistence setting. */
+    function reloadRowOnAir(row) {
+        stopPlaylist()
+        selectedRow = row
+        EngineController.cueGraphic(currentId, hasRows ? row : -1, true)
+    }
     function stateColor(state) {
         return state === "ending" ? endingColor : state === "onair" ? onAirColor
              : state === "queued" ? queuedColor : idleColor
@@ -103,6 +121,11 @@ Panel {
         selectedId = id
         picked = [id]
         clearRows()
+    }
+    /* Dragging titles onto the Sources dock adds them to the scene. */
+    readonly property string dragMime: "application/x-flux-graphic"
+    function dragPayload(id) {
+        return (pickedIds.indexOf(id) >= 0 ? pickedIds : [id]).join("\n")
     }
     function pick(id, modifiers) {
         if (modifiers & Qt.ControlModifier) {
@@ -207,6 +230,10 @@ Panel {
      * a row before cue" the first click previews the row, the second takes. */
     function cueClick(row) {
         const state = hasRows ? rowState(row) : titleState(selected)
+        if (state === "onair" && needsReload(selected)) {
+            reloadRowOnAir(row)
+            return
+        }
         if (state === "onair" || state === "queued") {
             stopPlaylist()
             EngineController.uncueGraphic(currentId)
@@ -392,6 +419,39 @@ Panel {
         EngineController.refreshMotionTitles()
         loadPersistence()
     }
+    /* The variables' values, as the OBS dock shows them: a {!NAME!} in a cue
+     * cell reads as the variable's current value, in italics. Editing shows
+     * the authored text. */
+    property var varValues: ({})
+    function loadVariables() {
+        calls.call("vars-get", [], (ok, data) => {
+            if (!ok) return
+            const map = {}
+            for (const v of data.variables || []) {
+                const key = String(v.name).trim().toLowerCase()
+                if (!(key in map) || v.scope !== "global")
+                    map[key] = String(v.current === undefined ? "" : v.current)
+            }
+            varValues = map
+        })
+    }
+    function escapeHtml(t) {
+        return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    }
+    function hasVariable(t) { return t.indexOf("{!") >= 0 }
+    function styledLine(t) {
+        let out = "", at = 0
+        const re = /\{!([^!]*)!\}/g
+        let m
+        while ((m = re.exec(t)) !== null) {
+            const key = m[1].trim().toLowerCase()
+            if (!(key in varValues)) continue
+            out += escapeHtml(t.slice(at, m.index)) + "<i>" + escapeHtml(varValues[key]) + "</i>"
+            at = m.index + m[0].length
+        }
+        return out + escapeHtml(t.slice(at))
+    }
+    onCellsChanged: if (hasRows) Qt.callLater(loadVariables)
     Connections {
         target: EngineController
         function onGraphicsDone(action, ok, result) {
@@ -1020,17 +1080,13 @@ Panel {
     /* Title files dropped on the dock are imported, as in the Flux Motion dock. */
     DropArea {
         anchors.fill: parent
-        onEntered: (drag) => drag.accepted = drag.hasUrls && drag.urls.some(u => /\.fxmt?$/i.test(String(u)))
-        onDropped: (drop) => {
-            for (const url of drop.urls)
-                if (/\.fxmt?$/i.test(String(url)))
-                    EngineController.importGraphic(url)
-        }
+        onEntered: (drag) => drag.accepted = drag.hasUrls && EngineController.acceptsFiles(drag.urls, "graphics")
+        onDropped: (drop) => EngineController.dropFiles(drop.urls, "graphics")
     }
     FileDialog {
         id: importDialog
         title: qsTr("Import a graphic")
-        nameFilters: [qsTr("Graphics (*.fxm *.fxmt)")]
+        nameFilters: [qsTr("Graphics and projects (*.fxm *.fxmt *.fxmp *.fxmproj)")]
         onAccepted: EngineController.importGraphic(selectedFile)
     }
     FileDialog {
@@ -1364,6 +1420,16 @@ Panel {
                              : titleHover.hovered ? Theme.hover
                              : index % 2 ? Qt.rgba(1, 1, 1, 0.025) : "transparent"
                         HoverHandler { id: titleHover }
+                        DragHandler {
+                            id: titleRowDrag
+                            target: null
+                            acceptedButtons: Qt.LeftButton
+                            onActiveChanged: if (active && dock.pickedIds.indexOf(titleRow.graphic.id) < 0) dock.select(titleRow.graphic.id)
+                        }
+                        Drag.active: titleRowDrag.active
+                        Drag.dragType: Drag.Automatic
+                        Drag.supportedActions: Qt.CopyAction
+                        Drag.mimeData: ({ "application/x-flux-graphic": dock.dragPayload(titleRow.graphic.id) })
                         TapHandler {
                             acceptedButtons: Qt.LeftButton
                             onTapped: (point) => { titleList.forceActiveFocus(); dock.pick(titleRow.graphic.id, point.modifiers) }
@@ -1451,6 +1517,16 @@ Panel {
                             color: tile.current ? Theme.selection : tileHover.hovered ? Theme.raised : "transparent"
                         }
                         HoverHandler { id: tileHover }
+                        DragHandler {
+                            id: tileDrag
+                            target: null
+                            acceptedButtons: Qt.LeftButton
+                            onActiveChanged: if (active && dock.pickedIds.indexOf(tile.graphic.id) < 0) dock.select(tile.graphic.id)
+                        }
+                        Drag.active: tileDrag.active
+                        Drag.dragType: Drag.Automatic
+                        Drag.supportedActions: Qt.CopyAction
+                        Drag.mimeData: ({ "application/x-flux-graphic": dock.dragPayload(tile.graphic.id) })
                         TapHandler {
                             acceptedButtons: Qt.LeftButton
                             onTapped: (point) => { titleGrid.forceActiveFocus(); dock.pick(tile.graphic.id, point.modifiers) }
@@ -1713,6 +1789,7 @@ Panel {
                     id: cueRow
                     required property int index
                     readonly property string cueState: dock.hasRows ? dock.rowState(index) : dock.titleState(dock.selected)
+                    readonly property bool reload: cueState === "onair" && dock.needsReload(dock.selected)
                     readonly property bool chosen: dock.highlighted.indexOf(index) >= 0 || dock.selectedRow === index
                     readonly property var values: dock.hasRows ? (dock.cells[index] || []) : [dock.selected ? dock.selected.name : ""]
                     width: cueList.contentWidth
@@ -1746,10 +1823,11 @@ Panel {
                         }
                         DockButton {
                             Layout.preferredWidth: 28
-                            iconName: "fxm-cue"
-                            tip: qsTr("Play cue")
+                            iconName: cueRow.reload ? "refresh" : "fxm-cue"
+                            tip: cueRow.reload ? qsTr("Reload the cue with the changes") : qsTr("Play cue")
                             enabled: dock.canCue
-                            textColor: cueRow.cueState !== "" ? dock.stateColor(cueRow.cueState)
+                            textColor: cueRow.reload ? (dock.blink ? "#e63737" : dock.endingColor)
+                                     : cueRow.cueState !== "" ? dock.stateColor(cueRow.cueState)
                                      : dock.armedRow === cueRow.index ? dock.queuedColor : dock.idleColor
                             onTapped: dock.cueClick(cueRow.index)
                         }
@@ -1800,8 +1878,8 @@ Panel {
                                         delegate: Text {
                                             required property string modelData
                                             width: parent.width
-                                            text: modelData
-                                            textFormat: Text.PlainText
+                                            text: cell.kind !== "i" && dock.hasVariable(modelData) ? dock.styledLine(modelData) : modelData
+                                            textFormat: cell.kind !== "i" && dock.hasVariable(modelData) ? Text.StyledText : Text.PlainText
                                             color: cueRow.cueState !== "" || cueRow.chosen ? Theme.bright : Theme.text
                                             elide: Text.ElideRight
                                             font.family: Theme.fontFamily

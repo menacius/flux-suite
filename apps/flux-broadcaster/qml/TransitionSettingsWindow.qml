@@ -14,10 +14,32 @@ FluxWindow {
 
     title: qsTr("Transition: %1").arg(info.name || "")
     width: 460
-    height: 460
+    height: 640
     minimumWidth: 420
-    minimumHeight: 360
+    minimumHeight: 520
 
+    property real progress: 0
+    readonly property string previewSource: {
+        const dirs = { left: 0, right: 1, up: 2, down: 3 }
+        return "image://transition/" + kind + "?p=" + Math.round(progress * 1000)
+            + "&dir=" + (dirs[get("direction", "left")] || 0)
+            + "&in=" + (get("swipeIn", false) === true ? 1 : 0)
+            + "&c=" + String(get("color", "#000000")).replace("#", "")
+            + "&cp=" + get("colorPoint", 50)
+            + "&pat=" + EngineController.wipePatternIndex(get("pattern", "left_to_right"))
+            + "&soft=" + get("softness", 3)
+            + "&inv=" + (get("invert", false) === true ? 1 : 0)
+    }
+    function preview() { previewAnimation.restart() }
+    SequentialAnimation {
+        id: previewAnimation
+        PauseAnimation { duration: 250 }
+        NumberAnimation { target: win; property: "progress"; from: 0; to: 1; duration: Math.max(300, win.info.hasDuration ? EngineController.transitionMs : 700); easing.type: Easing.Linear }
+        PauseAnimation { duration: 500 }
+        onStopped: win.progress = 0
+    }
+    onKindChanged: progress = 0
+    onVisibleChanged: if (visible) preview()
     function edit(id) {
         transitionId = id
         open()
@@ -67,6 +89,33 @@ FluxWindow {
             Layout.fillHeight: true
             Layout.margins: 14
             spacing: 10
+            /* The preview: A (blue) to B (orange) with these settings. */
+            Rectangle {
+                id: previewFrame
+                Layout.fillWidth: true
+                Layout.preferredHeight: width * 9 / 16
+                Layout.maximumHeight: 240
+                color: "#000"
+                border.color: Theme.border
+                visible: win.kind !== "stinger" && win.kind !== "cut" && win.kind !== ""
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    fillMode: Image.Stretch
+                    cache: false
+                    sourceSize: Qt.size(320, 180)
+                    source: win.previewSource
+                }
+            }
+            Text {
+                visible: win.kind === "stinger"
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("A stinger plays its own video, so it has no preview here: use Transition in the studio.")
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.smallFontSize
+            }
             RowLayout {
                 spacing: 8
                 Text { text: qsTr("Name"); Layout.fillWidth: true; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
@@ -120,7 +169,7 @@ FluxWindow {
             Choice {
                 visible: win.kind === "luma_wipe"
                 label: qsTr("Pattern"); key: "pattern"; fallback: "left_to_right"
-                options: EngineController.wipePatterns
+                options: EngineController.wipePatterns.filter(o => !o.legacy || o.id === win.get("pattern", "left_to_right"))
             }
             Number { visible: win.kind === "luma_wipe"; label: qsTr("Softness"); suffix: "%"; key: "softness"; fallback: 3 }
             FormCheck {
@@ -185,6 +234,10 @@ FluxWindow {
             }
             Item { Layout.fillHeight: true }
         }
-        WindowFooter { onCloseClicked: win.close() }
+        WindowFooter {
+            onCloseClicked: win.close()
+            FluxButton { text: qsTr("Defaults"); compact: true; onClicked: EngineController.resetTransitionSettings(win.transitionId) }
+            FluxButton { text: qsTr("Preview Transition"); compact: true; iconName: "transition"; visible: win.kind !== "stinger"; onClicked: win.preview() }
+        }
     }
 }

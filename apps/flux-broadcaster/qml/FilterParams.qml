@@ -100,6 +100,15 @@ ColumnLayout {
                         form.pane.setValue(paramRow.modelData.key, Math.max(paramRow.modelData.min, Math.min(paramRow.modelData.max, v)))
                 }
             }
+            /* choice: the value is the index of the option */
+            FormChoice {
+                visible: paramRow.modelData.type === "choice"
+                Layout.fillWidth: true
+                iconName: "eye"
+                model: paramRow.modelData.options || []
+                currentIndex: Math.max(0, Math.min(Math.round(paramRow.current), (paramRow.modelData.options || []).length - 1))
+                onActivated: (i) => form.pane.setValue(paramRow.modelData.key, i)
+            }
             /* color: a swatch and a picker */
             Rectangle {
                 visible: paramRow.modelData.type === "color"

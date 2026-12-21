@@ -425,6 +425,7 @@ void refresh_active_row(const std::shared_ptr<Title> &title)
     if (!title || title->current_cue_row < 0 || title->current_cue_row >= int(title->live_text_rows.size()))
         return;
     title_source_apply_cue_row(title, title->current_cue_row);
+    TitleDataStore::instance().touch_runtime_change();
 }
 
 QString template_root()

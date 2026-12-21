@@ -254,15 +254,42 @@ float4 ps_filter(VSOut i) : SV_Target
         e *= rgb_from_hex(p1.z);
         return float4(srgb_to_linear(saturate(e)), c.a * p1.y);
     } else if (kind < 2.5) {
-        // Chroma key (as OBS's): distance from the key colour in Cb/Cr.
+        // Chroma key: the distance from the key colour in Cb/Cr gives the
+        // matte, whose black and white points are clipped (0-255), then
+        // solidified; the key colour is taken out of the picture (spill), most
+        // on the edge, where the matte is partly open.
         float3 e = linear_to_srgb(fit_sdr(c.rgb));
-        float distance = length(chroma_of(e) - chroma_of(rgb_from_hex(p0.x)));
-        float base = distance - p0.y;
-        float mask = pow(saturate(base / max(p0.z, 1e-4)), 1.5);
-        float spill = pow(saturate(base / max(p0.w, 1e-4)), 1.5);
-        float grey = dot(e, float3(0.2126, 0.7152, 0.0722));
-        e = lerp(grey.xxx, e, spill);
-        return float4(srgb_to_linear(saturate(e)), c.a * mask);
+        float2 keyChroma = chroma_of(rgb_from_hex(p0.x));
+        float y = dot(e, float3(0.2126, 0.7152, 0.0722));
+        float2 pixelChroma = float2((e.b - y) / 1.8556, (e.r - y) / 1.5748);
+        float distance = length(pixelChroma - keyChroma);
+        float threshold = p0.y * 0.005; // 0-100 on the 0-0.5 span of the chroma plane
+        float matte = saturate((distance - threshold) / max(threshold, 0.02));
+        float level = matte * 255.0;
+        // Black clip: up to its low end is transparent, from its high end untouched.
+        matte = smoothstep(p0.z, max(p0.w, p0.z + 0.5), level) * matte;
+        // White clip: from its low end the matte opens up to full at its high end.
+        level = matte * 255.0;
+        matte = lerp(matte, 1.0, smoothstep(p1.x, max(p1.y, p1.x + 0.5), level));
+        // Solidify: what is partly open leans to opaque.
+        matte = saturate(matte / max(1.0 - p1.w, 1e-3));
+        // Spill: the part of the colour that points to the key colour goes, with more
+        // of it on the edge.
+        float2 keyDir = keyChroma / max(length(keyChroma), 1e-4);
+        float edge = 4.0 * matte * (1.0 - matte);
+        float amount = saturate(p1.z + edge * p2.x * 0.5);
+        float2 cleaned = pixelChroma - amount * max(dot(pixelChroma, keyDir), 0.0) * keyDir;
+        float3 d = float3(0.0, 0.0, 0.0);
+        d.b = y + cleaned.x * 1.8556;
+        d.r = y + cleaned.y * 1.5748;
+        d.g = (y - 0.2126 * d.r - 0.0722 * d.b) / 0.7152;
+        float alpha = c.a * matte;
+        // Display: 0 the result, 1 the matte (opaque white), 2 the matte reversed.
+        [branch] if (p2.y > 0.5) {
+            float shown = p2.y > 1.5 ? 1.0 - matte : matte;
+            return float4(srgb_to_linear(shown.xxx), c.a);
+        }
+        return float4(srgb_to_linear(saturate(d)), alpha);
     } else if (kind < 3.5) {
         // Colour key: distance from the key colour in RGB.
         float3 e = linear_to_srgb(fit_sdr(c.rgb));
@@ -345,35 +372,117 @@ float4 ps_copy(VSOut i) : SV_Target
 // left, 1 right, 2 up, 3 down) or the wipe's pattern; color.y: its softness;
 // color.z: swipe in / invert; color.w: the picture's aspect ratio.
 
-// The wipe's patterns: when (0..1) the new scene reaches a point.
+// The wipe's patterns: when (0..1) the new scene reaches a point. The same
+// patterns are in wipe-patterns.h (the transition editor's preview): keep
+// the two the same.
+float wipe_tri(float x) { return abs(frac(x) * 2.0 - 1.0); }
+float wipe_hash(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
+float wipe_vnoise(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = wipe_hash(i), b = wipe_hash(i + float2(1, 0)), c = wipe_hash(i + float2(0, 1)), d = wipe_hash(i + float2(1, 1));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+float wipe_fbm(float2 p, int octaves)
+{
+    float sum = 0.0, amp = 0.5, total = 0.0;
+    for (int i = 0; i < octaves; ++i) {
+        sum += wipe_vnoise(p) * amp;
+        total += amp;
+        p *= 2.0;
+        amp *= 0.5;
+    }
+    return sum / total;
+}
+float wipe_ridged(float2 p, int octaves)
+{
+    float sum = 0.0, amp = 0.5, total = 0.0;
+    for (int i = 0; i < octaves; ++i) {
+        sum += (1.0 - abs(wipe_vnoise(p) * 2.0 - 1.0)) * amp;
+        total += amp;
+        p *= 2.0;
+        amp *= 0.5;
+    }
+    return sum / total;
+}
+
 float wipe_luma(float2 uv, int pattern, float aspect)
 {
     float2 d = uv - 0.5;
-    float at = uv.x;
+    float u = uv.x, v = uv.y;
+    float radius = length(d * float2(aspect, 1.0)) / (0.5 * sqrt(aspect * aspect + 1.0));
+    float angle = frac(atan2(d.x, -d.y) / 6.28318531 + 1.0);
+    float at = u;
     [branch] switch (pattern) {
-    case 1: at = 1.0 - uv.x; break;
-    case 2: at = uv.y; break;
-    case 3: at = 1.0 - uv.y; break;
-    case 4: at = (uv.x + uv.y) * 0.5; break;
-    case 5: at = length(d * float2(aspect, 1.0)) / length(float2(aspect, 1.0) * 0.5); break;
+    case 1: at = 1.0 - u; break;
+    case 2: at = v; break;
+    case 3: at = 1.0 - v; break;
+    case 4: at = (u + v) * 0.5; break;
+    case 5: at = radius; break;
     case 6: at = max(abs(d.x), abs(d.y)) * 2.0; break;
-    case 7: at = frac(atan2(d.x, -d.y) / 6.28318531 + 1.0); break;
+    case 7: at = angle; break;
     case 8: at = abs(d.x) * 2.0; break;
-    case 9: at = frac(uv.y * 10.0); break;
+    case 9: at = frac(v * 10.0); break;
     case 10: {
         float across = round(8.0 * aspect);
         float2 cell = floor(uv * float2(across, 8.0));
-        at = frac((cell.x + cell.y) * 0.5) + frac(uv.x * across) * 0.5;
+        at = frac((cell.x + cell.y) * 0.5) + frac(u * across) * 0.5;
         break;
     }
-    case 11: {
-        float2 cell = floor(uv * float2(180.0 * aspect, 180.0));
-        at = frac(sin(dot(cell, float2(12.9898, 78.233))) * 43758.5453);
+    case 11: at = wipe_hash(floor(uv * float2(180.0 * aspect, 180.0))); break;
+    case 12: at = abs(u + v - 1.0); break;
+    case 13: at = abs(d.y) * 2.0; break;
+    case 14: at = abs(u - v); break;
+    case 15: at = abs(d.x) * 2.0; break;
+    case 16: at = frac(v * 8.0); break;
+    case 17: at = max(u, 1.0 - v); break;
+    case 18: at = max(1.0 - u, 1.0 - v); break;
+    case 19: at = max(u, v); break;
+    case 20: at = max(1.0 - u, v); break;
+    case 21: at = radius * (0.55 + 0.45 * abs(sin(angle * 6.28318531 * 3.0))); break;
+    case 22: {
+        float across = round(16.0 * aspect);
+        float2 cell = floor(uv * float2(across, 16.0));
+        at = frac((cell.x + cell.y) * 0.5) + frac(u * across) * 0.5;
+        break;
+    }
+    case 23: at = length(frac(uv * float2(6.0 * aspect, 6.0)) - 0.5) * 1.41421356; break;
+    case 24: at = saturate((wipe_fbm(uv * float2(aspect, 1.0) * 3.0, 4) - 0.3) / 0.4); break;
+    case 25: at = saturate(abs(d.x) * 1.8 + 0.1 * (0.5 + 0.5 * sin(u * 50.0))); break;
+    case 26: at = frac(angle * 4.0); break;
+    case 27: at = saturate(1.0 - (wipe_ridged(uv * float2(aspect, 1.0) * 3.0, 5) - 0.4) / 0.5); break;
+    case 28: at = u; break;
+    case 29: at = (u + v) * 0.5; break;
+    case 30: at = ((1.0 - u) + v) * 0.5; break;
+    case 31: at = v; break;
+    case 32: at = saturate(u * 0.85 + 0.15 * wipe_tri(v * 8.0)); break;
+    case 33: at = saturate(v * 0.85 + 0.15 * wipe_tri(u * aspect * 8.0)); break;
+    case 34: at = saturate(u * 0.7 + 0.3 * (0.5 + 0.5 * sin(v * 9.0 * 6.28318531))); break;
+    case 35: at = frac(angle + radius * 2.0); break;
+    case 36: at = max(abs(d.x) * aspect, abs(d.y)) / (0.5 * max(aspect, 1.0)); break;
+    case 37: {
+        float2 g = frac(uv * float2(6.0 * aspect, 6.0)) - 0.5;
+        at = max(abs(g.x), abs(g.y)) * 2.0;
+        break;
+    }
+    case 38: at = fmod(floor(v * 12.0), 2.0) < 0.5 ? u : 1.0 - u; break;
+    case 39: at = fmod(floor(u * 12.0 * aspect), 2.0) < 0.5 ? v : 1.0 - v; break;
+    case 40: at = saturate((wipe_fbm(uv * float2(aspect, 1.0) * 1.5, 3) - 0.25) / 0.5); break;
+    case 41: {
+        float row = floor(v * 10.0);
+        at = (row + (fmod(row, 2.0) < 0.5 ? u : 1.0 - u)) / 10.0;
+        break;
+    }
+    case 42: {
+        float col = floor(u * 10.0);
+        at = (col + (fmod(col, 2.0) < 0.5 ? v : 1.0 - v)) / 10.0;
         break;
     }
     default: break;
     }
-    return at;
+    return saturate(at);
 }
 
 float3 wipe_sample(Texture2D tex, float2 uv)
