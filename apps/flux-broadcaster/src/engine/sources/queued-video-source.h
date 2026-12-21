@@ -8,6 +8,8 @@
  * whose time has come and drops the older ones, so the source keeps its own
  * pace whatever the canvas frame rate. Frames due later wait in the queue. */
 
+#include "frame-cadence.h"
+#include "frame-health.h"
 #include "source.h"
 
 #include <deque>
@@ -30,6 +32,9 @@ struct QueuedFrame {
 class QueuedVideoSource : public Source {
 public:
     bool addToGraph(SourceFrameContext &frame, SourcePicture &picture) override;
+    /* Live sources (see setRegularize) are judged on how their pictures
+     * arrive; files are always ok. */
+    SourceHealth health() const override;
 
     /* Frames waiting, for producers that pace themselves. */
     std::size_t queued() const;
@@ -38,6 +43,14 @@ protected:
     /* Any thread. Frames are expected in time order; one earlier than the
      * last queued replaces the queue (a seek or a restart). */
     void submitFrame(QueuedFrame frame);
+    /* Live sources whose stamps jitter (a network stream, NDI): the times of
+     * the frames are smoothed to the even grid the source runs at, so the
+     * picture changes at a steady cadence on any canvas (see FrameCadence).
+     * Files carry exact times and stay as they are. */
+    void setRegularize(bool on);
+    /* A live source's name for the log, the rate it announces (0: not
+     * known) and what to check when it falls short. */
+    void describeLive(std::string label, double nominalFps, std::string hint);
     /* Memory for a frame of this size, reused from frames already shown. */
     std::vector<std::uint8_t> takeBuffer(std::size_t bytes);
     /* Drops the frames not shown yet; the current picture stays. */
@@ -54,6 +67,9 @@ private:
     std::deque<QueuedFrame> m_queue;
     std::vector<std::vector<std::uint8_t>> m_spare;
     bool m_clearPicture = false;
+    bool m_regularize = false;
+    FrameCadence m_cadence;
+    FrameHealth m_health;
 
     /* Engine thread. The texture rests in PIXEL_SHADER_RESOURCE. */
     ComPtr<ID3D12Resource> m_texture;

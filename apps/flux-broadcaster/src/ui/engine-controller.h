@@ -562,6 +562,9 @@ private:
     bool sourceUsed(flux::broadcaster::engine::SourceId source) const;
     SourceRecord *findSourceRecord(flux::broadcaster::engine::SourceId id);
     QString statusOf(flux::broadcaster::engine::SourceId id) const;
+    /* "ok", "warn" or "bad": how the source delivers (a capture card giving
+     * fewer pictures than its mode, a stream dropping them). */
+    QString healthOf(flux::broadcaster::engine::SourceId id) const;
     /* Closes the engine's source and opens it again with its record's
      * settings after delayMs (a camera needs the old one gone first). */
     void reopenSource(flux::broadcaster::engine::SourceId id, int delayMs);

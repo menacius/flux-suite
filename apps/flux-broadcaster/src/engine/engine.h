@@ -92,6 +92,8 @@ public:
      * free, else a new one; later sources get other ids. */
     SourceId reserveSourceId(SourceId id);
     std::string sourceStatus(SourceId id) const;
+    /* "ok", "warn" or "bad", and the message when it is not ok. */
+    SourceHealth sourceHealth(SourceId id) const;
     std::shared_ptr<Source> source(SourceId id) const;
     /* Extra delay for a live source (camera), seconds; see Source. */
     /* Changed settings of a media source that play on where the file is

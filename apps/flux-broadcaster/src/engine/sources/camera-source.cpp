@@ -1,6 +1,7 @@
 #include "camera-source.h"
 
 #include "../media/media-clock.h"
+#include "frame-cadence.h"
 
 #include <mfapi.h>
 #include <mferror.h>
@@ -258,14 +259,19 @@ void CameraSource::capture()
      * (moved to another USB port gives it a new link) or the setting holds a
      * name, the first device with that name opens instead. */
     std::string id = m_id;
+    std::string label = "Camera";
     {
         const auto cameras = list_cameras();
         const auto byId = std::find_if(cameras.begin(), cameras.end(), [&](const auto &c) { return c.id == id; });
+        if (byId != cameras.end())
+            label = byId->name;
         if (byId == cameras.end()) {
             const auto byName =
                 std::find_if(cameras.begin(), cameras.end(), [&](const auto &c) { return c.name == id; });
-            if (byName != cameras.end())
+            if (byName != cameras.end()) {
                 id = byName->id;
+                label = byName->name;
+            }
             else if (id.empty() && !cameras.empty())
                 id = cameras.front().id;
             else if (cameras.empty() || id.empty()) {
@@ -312,6 +318,12 @@ void CameraSource::capture()
         if (width * height > 3840u * 2160u || width == 0)
             continue;
         const UINT64 fps100 = den ? UINT64(num) * 100 / den : 0;
+        if (m_log) {
+            GUID subtype{};
+            type->GetGUID(MF_MT_SUBTYPE, &subtype);
+            std::fprintf(m_log, "# mode %u: %ux%u %.2f fps, subtype %08lX\n", unsigned(index), width, height,
+                         double(fps100) / 100.0, static_cast<unsigned long>(subtype.Data1));
+        }
         const UINT64 smooth = fps100 >= 2397 ? 1 : 0;
         const UINT64 score = (smooth << 62) + UINT64(width) * height * 100000 + std::min<UINT64>(fps100, 99999);
         if (score > bestScore) {
@@ -329,6 +341,8 @@ void CameraSource::capture()
     MFGetAttributeRatio(current.Get(), MF_MT_FRAME_RATE, &num, &den);
     width &= ~1u;
     height &= ~1u;
+    if (m_log)
+        std::fprintf(m_log, "# chosen: %ux%u %.2f fps\n", width, height, den ? double(num) / double(den) : 0.0);
 
     ComPtr<IMFMediaType> output;
     MFCreateMediaType(&output);
@@ -350,8 +364,11 @@ void CameraSource::capture()
                    std::to_string(int(m_fps + 0.5)) + " fps";
     }
     setSize(width, height);
+    m_health.reset();
+    m_health.configure(label, m_fps, "the USB port, cable or signal");
 
     bool started = false;
+    FrameCadence cadence;
     while (!m_stop) {
         DWORD flags = 0;
         LONGLONG sampleTime = 0;
@@ -376,6 +393,7 @@ void CameraSource::capture()
         if (!sample)
             continue;
         started = true;
+        m_health.frame(arrival);
 
         /* The capture time the driver stamped: absolute QPC in 100 ns units,
          * turned into media-clock seconds like every other time here. */
@@ -399,7 +417,10 @@ void CameraSource::capture()
             continue;
         sample.Reset();
 
-        const double capture = device > 0 ? device : arrival;
+        /* The driver's stamps jitter by a millisecond or two (more on USB
+         * capture cards); the grid they average to is what the source runs
+         * at, and the engine picks pictures by it. */
+        const double capture = cadence.regularize(device > 0 ? device : arrival);
         double latency = 0;
         {
             std::lock_guard lock(m_mutex);
@@ -430,6 +451,7 @@ void CameraSource::capture()
         m_pending.clear();
         m_spare.clear();
     }
+    m_health.reset();
     reader.Reset();
     source->Shutdown();
 }

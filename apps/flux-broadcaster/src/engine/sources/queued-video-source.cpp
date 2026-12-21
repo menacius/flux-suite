@@ -1,5 +1,7 @@
 #include "queued-video-source.h"
 
+#include "../media/media-clock.h"
+
 #include <cstring>
 
 namespace flux::broadcaster::engine {
@@ -30,6 +32,10 @@ void QueuedVideoSource::submitFrame(QueuedFrame frame)
         return;
     setSize(frame.width, frame.height);
     std::lock_guard lock(m_mutex);
+    if (m_regularize) {
+        frame.time = m_cadence.regularize(frame.time);
+        m_health.frame(media::now_seconds());
+    }
     if (!m_queue.empty() && frame.time < m_queue.back().time) {
         for (QueuedFrame &old : m_queue)
             if (m_spare.size() < 4)
@@ -42,6 +48,29 @@ void QueuedVideoSource::submitFrame(QueuedFrame frame)
             m_spare.push_back(std::move(m_queue.front().data));
         m_queue.pop_front();
     }
+}
+
+void QueuedVideoSource::setRegularize(bool on)
+{
+    std::lock_guard lock(m_mutex);
+    m_regularize = on;
+    m_cadence.reset();
+    m_health.reset();
+}
+
+void QueuedVideoSource::describeLive(std::string label, double nominalFps, std::string hint)
+{
+    m_health.configure(std::move(label), nominalFps, std::move(hint));
+}
+
+SourceHealth QueuedVideoSource::health() const
+{
+    bool live;
+    {
+        std::lock_guard lock(m_mutex);
+        live = m_regularize;
+    }
+    return live ? m_health.health(media::now_seconds()) : SourceHealth{};
 }
 
 std::vector<std::uint8_t> QueuedVideoSource::takeBuffer(std::size_t bytes)
@@ -65,11 +94,14 @@ void QueuedVideoSource::clearFrames()
         if (m_spare.size() < 4)
             m_spare.push_back(std::move(old.data));
     m_queue.clear();
+    m_cadence.reset();
+    m_health.reset();
 }
 
 void QueuedVideoSource::shiftFrames(double seconds)
 {
     std::lock_guard lock(m_mutex);
+    m_cadence.reset();
     for (QueuedFrame &frame : m_queue)
         frame.time += seconds;
 }

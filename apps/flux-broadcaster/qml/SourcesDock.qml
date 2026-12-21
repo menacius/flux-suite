@@ -422,7 +422,8 @@ Panel {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
                         text: entry.item ? entry.item.status || "" : ""
-                        color: Theme.muted
+                        color: entry.item && entry.item.health === "bad" ? Theme.live
+                             : entry.item && entry.item.health === "warn" ? Theme.warning : Theme.muted
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.smallFontSize
                     }

@@ -107,6 +107,8 @@ NdiSource::NdiSource(std::string name, bool lowBandwidth, double bufferSeconds)
     : m_name(std::move(name)), m_lowBandwidth(lowBandwidth), m_buffer(bufferSeconds),
       m_audio(std::make_shared<NdiAudioInput>())
 {
+    /* The sender's stamps carry its scheduling jitter. */
+    setRegularize(true);
     m_thread = std::thread([this] { run(); });
 }
 
@@ -209,6 +211,7 @@ void NdiSource::run()
                 if (format != text) {
                     format = text;
                     setStatus(format);
+                    describeLive(m_name, fps, "the network or the sender");
                 }
                 lastVideoAt = media::now_seconds();
             }

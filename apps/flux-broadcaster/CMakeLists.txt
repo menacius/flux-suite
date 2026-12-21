@@ -276,6 +276,7 @@ set(FLUX_BROADCASTER_QML
     qml/FluxColorPicker.qml
     qml/FluxColorPopup.qml
     qml/FluxSlider.qml
+    qml/FluxRangeSlider.qml
     qml/OutputSettingsPopup.qml
     qml/GraphicsDock.qml
     qml/KeyerDock.qml

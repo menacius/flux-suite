@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v.0.8.61-alpha, Development Version 24.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v.0.8.61-alpha, Development Version 25.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -290,7 +290,13 @@ Environment variables for development:
 - `FLUX_BROADCASTER_TEST_REPLAY_SAVE_AT=<seconds>`: saves every replay buffer then.
 - `FLUX_BROADCASTER_CAMERA_LOG=<folder>`: writes `camera-N.csv` per camera with
   the driver timestamp, arrival and engine tick of every frame, for measuring
-  cadence and sync between devices.
+  cadence and sync between devices; its header lists the modes the device offers
+  and the one chosen. Live sources (cameras, NDI, network streams) smooth their
+  frame times to the even grid the source runs at (`frame-cadence.h`), so the
+  picture changes at a steady cadence. Each is also judged over the last 5 s
+  (`frame-health.h`): a rate below what its mode claims, lost pictures or
+  silence show in red or yellow next to the source, and as a `[health]` line on
+  stderr when the level changes.
 - `FLUX_BROADCASTER_MOTION_RENDERER=<path>`: the `flux-motion-renderer.exe` that
   runs Flux Motion titles (default: the Flux Suite install). Its log goes to
   `%TEMP%\flux-broadcaster-motion.log`.

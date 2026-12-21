@@ -82,6 +82,15 @@ using SourceSettings = std::map<std::string, std::string>;
  * with a transition that still runs; or in it (also while it leaves). */
 enum class OnAir { Off, Entering, On };
 
+/* How well a live source delivers: ok, or something to look at (a rate below
+ * what its mode claims, lost pictures), or a fault. The message is short and
+ * says what to check. */
+enum class HealthLevel { Ok, Warn, Bad };
+struct SourceHealth {
+    HealthLevel level = HealthLevel::Ok;
+    std::string message;
+};
+
 class Source {
 public:
     virtual ~Source() = default;
@@ -94,6 +103,10 @@ public:
     /* Any thread: a short human-readable state ("1920×1080 · 60 fps",
      * "Waiting for the camera"). */
     virtual std::string status() const = 0;
+
+    /* Any thread: how the source is delivering, judged over the last few
+     * seconds. Sources that cannot tell are always ok. */
+    virtual SourceHealth health() const { return {}; }
 
     /* Any thread: extra delay before the source's pictures show, seconds,
      * to line it up with other sources. Only live sources use it. */

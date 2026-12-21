@@ -615,6 +615,11 @@ void MediaSource::run()
             settings = m_settings;
             m_advance = false;
             m_network = isNetwork(m_settings.path);
+            /* A stream's stamps (whole milliseconds, a sender's clock)
+             * jitter; a file's are exact. */
+            setRegularize(m_network);
+            if (m_network)
+                describeLive(m_settings.path, 0, "the network or the sender");
             resume = m_resume;
             if (!settings.preload)
                 m_memory.reset();

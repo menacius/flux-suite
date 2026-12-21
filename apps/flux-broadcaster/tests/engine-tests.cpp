@@ -9,6 +9,8 @@
 #include "engine/scene.h"
 #include "engine/projector-timers.h"
 #include "engine/teleprompter.h"
+#include "engine/sources/frame-cadence.h"
+#include "engine/sources/frame-health.h"
 #include "engine/sources/media-source.h"
 #include "engine/plugins/plugin-manager.h"
 
@@ -706,6 +708,147 @@ std::string monitoring_routes()
     return {};
 }
 
+/* FrameCadence: jittery stamps of a live source come out as an even grid, a
+ * dropped picture is one lost frame and not a slower source, and a restart
+ * begins again. The cadence of a 20.4 fps source on a 60 fps canvas has no
+ * pictures held for 4 ticks. */
+std::string frame_cadence_evens_jitter()
+{
+    using flux::broadcaster::engine::FrameCadence;
+    const double period = 0.0490835;
+    unsigned seed = 12345;
+    const auto jitter = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return (double(seed >> 8) / double(1 << 24) - 0.5) * 0.003; /* +-1.5 ms */
+    };
+
+    FrameCadence cadence;
+    std::vector<double> raw, even;
+    for (int i = 0; i < 600; ++i) {
+        raw.push_back(10.0 + i * period + jitter());
+        even.push_back(cadence.regularize(raw.back()));
+    }
+    double worst = 0, spread = 0;
+    for (std::size_t i = 100; i < even.size(); ++i) {
+        worst = std::max(worst, std::abs(even[i] - raw[i]));
+        spread = std::max(spread, std::abs(even[i] - even[i - 1] - period));
+        if (even[i] <= even[i - 1])
+            return "times do not increase";
+    }
+    if (worst > 0.004)
+        return "smoothed times stray from the stamps by " + std::to_string(worst * 1000) + " ms";
+    if (spread > 0.0003)
+        return "smoothed spacing still jitters by " + std::to_string(spread * 1000) + " ms";
+    if (std::abs(cadence.period() - period) > 0.00005)
+        return "period not found: " + std::to_string(cadence.period() * 1000) + " ms";
+
+    /* The newest picture at or before each 60 Hz tick, held for how many ticks. */
+    const auto longestHold = [](const std::vector<double> &times) {
+        int longest = 0, run = 0;
+        long last = -1;
+        for (int n = 0;; ++n) {
+            const double tick = times[100] + 0.0123 + n / 60.0;
+            if (tick > times.back())
+                break;
+            long newest = -1;
+            for (std::size_t i = 0; i < times.size(); ++i)
+                if (times[i] <= tick)
+                    newest = long(i);
+            run = newest == last ? run + 1 : 1;
+            last = newest;
+            longest = std::max(longest, run);
+        }
+        return longest;
+    };
+    if (longestHold(even) > 3)
+        return "a picture is held for " + std::to_string(longestHold(even)) + " ticks";
+
+    /* One lost picture: the next one stays on the grid. */
+    FrameCadence lossy;
+    double before = 0, after = 0;
+    for (int i = 0; i < 300; ++i) {
+        if (i == 200)
+            continue;
+        const double e = lossy.regularize(5.0 + i * period + jitter());
+        if (i == 199)
+            before = e;
+        if (i == 201)
+            after = e;
+    }
+    if (std::abs((after - before) - 2 * period) > 0.001)
+        return "a dropped picture changed the rate";
+
+    /* A restarted sender (clock far behind) and a long stall start a new grid. */
+    FrameCadence restart;
+    for (int i = 0; i < 100; ++i)
+        restart.regularize(50.0 + i * period);
+    double t = 0;
+    for (int i = 0; i < 40; ++i)
+        t = restart.regularize(3.0 + i * 0.04);
+    if (std::abs(t - (3.0 + 39 * 0.04)) > 0.001 || std::abs(restart.period() - 0.04) > 0.0005)
+        return "a restarted stream did not start a new grid";
+    double u = 0;
+    for (int i = 0; i < 40; ++i)
+        u = restart.regularize(20.0 + i * 0.04);
+    if (std::abs(u - (20.0 + 39 * 0.04)) > 0.001)
+        return "a stall did not start a new grid";
+    return {};
+}
+
+/* FrameHealth: a source that gives fewer pictures than its mode claims, loses
+ * them, or stops, is told apart from one that delivers evenly. */
+std::string frame_health_judges_delivery()
+{
+    using flux::broadcaster::engine::FrameHealth;
+    using flux::broadcaster::engine::HealthLevel;
+    const auto feed = [](FrameHealth &health, double fps, double seconds, double lossEvery = 0) {
+        double last = 0;
+        for (int i = 0; i * (1.0 / fps) < seconds; ++i) {
+            if (lossEvery > 0 && i % int(lossEvery) == 0 && i > 0)
+                continue;
+            last = 100.0 + i / fps;
+            health.frame(last);
+        }
+        return last;
+    };
+
+    FrameHealth good;
+    good.configure("test", 25, "the port");
+    double now = feed(good, 25, 8);
+    if (good.health(now).level != HealthLevel::Ok)
+        return "a steady 25 fps was not ok: " + good.health(now).message;
+
+    FrameHealth slow;
+    slow.configure("test", 25, "the port");
+    now = feed(slow, 20.4, 8);
+    const auto slowHealth = slow.health(now);
+    if (slowHealth.level != HealthLevel::Bad || slowHealth.message.find("20.4 of 25 fps") == std::string::npos ||
+        slowHealth.message.find("the port") == std::string::npos)
+        return "20.4 of 25 fps not reported: " + slowHealth.message;
+
+    FrameHealth lossy;
+    lossy.configure("test", 0, "");
+    now = feed(lossy, 30, 8, 5);
+    if (lossy.health(now).level == HealthLevel::Ok)
+        return "one picture in five lost was not noticed";
+
+    FrameHealth stopped;
+    stopped.configure("test", 25, "");
+    now = feed(stopped, 25, 6);
+    if (stopped.health(now + 3).level != HealthLevel::Bad)
+        return "a source that went quiet was not reported";
+    stopped.reset();
+    if (stopped.health(now + 3).level != HealthLevel::Ok)
+        return "a reset source still reported a fault";
+
+    FrameHealth fresh;
+    fresh.configure("test", 25, "");
+    now = feed(fresh, 10, 1.0);
+    if (fresh.health(now).level != HealthLevel::Ok)
+        return "judged before enough pictures arrived";
+    return {};
+}
+
 int main()
 {
     const std::vector<std::pair<const char *, std::function<std::string()>>> tests = {
@@ -723,6 +866,8 @@ int main()
         {"projector timer rules", projector_timer_rules},
         {"teleprompter rules", teleprompter_rules},
         {"monitoring device routing", monitoring_routes},
+        {"frame cadence evens jitter", frame_cadence_evens_jitter},
+        {"frame health judges delivery", frame_health_judges_delivery},
         {"ASIO device captures", asio_device_captures},
         {"plugin loads and registers", plugin_loads_and_registers},
         {"plugin audio filter runs", plugin_audio_filter_runs},

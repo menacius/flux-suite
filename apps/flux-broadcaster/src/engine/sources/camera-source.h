@@ -10,6 +10,8 @@
  * captured at the same moment and arrival jitter never changes which frame
  * a tick gets. A per-source sync offset adds to the delay. */
 
+#include "../media/media-clock.h"
+#include "frame-health.h"
 #include "source.h"
 
 #include <mfobjects.h>
@@ -47,6 +49,7 @@ public:
     SourceKind kind() const override { return SourceKind::Camera; }
     bool addToGraph(SourceFrameContext &frame, SourcePicture &picture) override;
     std::string status() const override;
+    SourceHealth health() const override { return m_health.health(media::now_seconds()); }
     void setSyncOffset(double seconds) override { m_syncOffset->store(seconds); }
     std::shared_ptr<media::AudioInput> audio() const override { return m_audio; }
 
@@ -94,6 +97,7 @@ private:
     double m_latency = 0; /* decaying maximum of arrival - capture, seconds */
     std::FILE *m_log = nullptr;
     double m_fps = 0;
+    FrameHealth m_health;
     /* Shared with the delayed audio, which may outlive the source in the mixer. */
     std::shared_ptr<std::atomic<double>> m_syncOffset = std::make_shared<std::atomic<double>>(0.0);
     std::shared_ptr<media::AudioInput> m_audio;

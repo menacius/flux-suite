@@ -198,7 +198,8 @@ FluxWindow {
             Text {
                 Layout.fillWidth: true
                 text: (win.info.kind || "") + (win.info.status ? "  ·  " + win.info.status : "")
-                color: win.info.running === false ? Theme.warning : Theme.muted
+                color: win.info.health === "bad" ? Theme.live
+                     : win.info.running === false || win.info.health === "warn" ? Theme.warning : Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
                 elide: Text.ElideRight

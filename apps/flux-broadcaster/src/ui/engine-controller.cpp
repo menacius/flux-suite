@@ -467,6 +467,7 @@ QVariantList EngineController::layers() const
             {QStringLiteral("kind"), source ? kind_label(source->kind) : QString()},
             {QStringLiteral("icon"), source ? kind_icon(source->kind) : QStringLiteral("scene")},
             {QStringLiteral("status"), statusOf(layer.source)},
+            {QStringLiteral("health"), healthOf(layer.source)},
             {QStringLiteral("source"), int(layer.source)},
             {QStringLiteral("visible"), layer.eye},
             {QStringLiteral("locked"), layer.locked},
@@ -495,6 +496,7 @@ QVariantMap EngineController::layer() const
         {QStringLiteral("name"), source ? source->name : tr("Missing source")},
         {QStringLiteral("kind"), source ? kind_label(source->kind) : QString()},
         {QStringLiteral("status"), statusOf(layer.source)},
+        {QStringLiteral("health"), healthOf(layer.source)},
         {QStringLiteral("locked"), isLocked(layer)},
         {QStringLiteral("fit"), t.fit},
         {QStringLiteral("x"), qRound(t.x)},
@@ -1193,6 +1195,23 @@ EngineController::SourceRecord *EngineController::findSourceRecord(SourceId id)
     return nullptr;
 }
 
+QString EngineController::healthOf(SourceId id) const
+{
+    if (!g_engine)
+        return QStringLiteral("ok");
+    const SourceRecord *record = findSource(id);
+    if (record && is_stopped(record->settings))
+        return QStringLiteral("ok");
+    switch (g_engine->sourceHealth(id).level) {
+    case HealthLevel::Warn:
+        return QStringLiteral("warn");
+    case HealthLevel::Bad:
+        return QStringLiteral("bad");
+    default:
+        return QStringLiteral("ok");
+    }
+}
+
 QString EngineController::statusOf(SourceId id) const
 {
     if (const SourceRecord *record = findSource(id); record && is_stopped(record->settings))
@@ -1209,6 +1228,17 @@ QVariantMap param(const QString &key, const QString &label, const QString &type,
                        {QStringLiteral("type"), type}, {QStringLiteral("min"), min},
                        {QStringLiteral("max"), max},   {QStringLiteral("step"), step},
                        {QStringLiteral("value"), value}, {QStringLiteral("unit"), unit}};
+}
+
+/* A range: two numbers kept under two keys (from, to) and shown as one slider
+ * with two handles. `value` and `valueHigh` are the defaults. */
+QVariantMap rangeParam(const QString &key, const QString &keyHigh, const QString &label, double min, double max,
+                       double step, double value, double valueHigh)
+{
+    QVariantMap map = param(key, label, QStringLiteral("range"), min, max, step, value);
+    map.insert(QStringLiteral("keyHigh"), keyHigh);
+    map.insert(QStringLiteral("valueHigh"), valueHigh);
+    return map;
 }
 
 /* A choice: the value is the index of the option. */
@@ -1262,6 +1292,7 @@ QVariantMap EngineController::sourceInfo(int source) const
         {QStringLiteral("device"), is_device(record->kind)},
         {QStringLiteral("running"), !is_stopped(record->settings)},
         {QStringLiteral("status"), statusOf(record->id)},
+        {QStringLiteral("health"), healthOf(record->id)},
         {QStringLiteral("settings"), settings},
         {QStringLiteral("audioOnly"), is_audio_only(record->kind)},
         {QStringLiteral("global"), is_global(record->settings)},
@@ -1656,10 +1687,8 @@ QVariantList EngineController::filterKinds(const QString &type) const
         filter_kind(QStringLiteral("chroma_key"), tr("Chroma key"),
              {param(QStringLiteral("key_color"), tr("Color"), color, 0, 0xffffff, 1, 0x00ff00),
               param(QStringLiteral("threshold"), tr("Key threshold"), number, 0, 100, 1, 13),
-              param(QStringLiteral("black_clip_low"), tr("Black clip: from"), number, 0, 255, 1, 0),
-              param(QStringLiteral("black_clip_high"), tr("Black clip: to"), number, 0, 255, 1, 15),
-              param(QStringLiteral("white_clip_low"), tr("White clip: from"), number, 0, 255, 1, 200),
-              param(QStringLiteral("white_clip_high"), tr("White clip: to"), number, 0, 255, 1, 255),
+              rangeParam(QStringLiteral("black_clip_low"), QStringLiteral("black_clip_high"), tr("Black clip"), 0, 255, 1, 0, 15),
+              rangeParam(QStringLiteral("white_clip_low"), QStringLiteral("white_clip_high"), tr("White clip"), 0, 255, 1, 200, 255),
               param(QStringLiteral("spill"), tr("Spill Suppression"), number, 0, 1, 0.01, 0.8),
               param(QStringLiteral("solidify"), tr("Solidify"), number, 0, 1, 0.01, 0.19),
               param(QStringLiteral("edge_color"), tr("Edge Coloring"), number, 0, 5, 0.1, 1.7),
@@ -2186,7 +2215,7 @@ void EngineController::pollStats()
     /* Source states change on their own (a camera opens, a window closes). */
     QStringList statuses;
     for (const Layer &layer : shownLayers())
-        statuses << statusOf(layer.source);
+        statuses << statusOf(layer.source) + QLatin1Char('|') + healthOf(layer.source);
     if (statuses != m_lastStatuses) {
         m_lastStatuses = statuses;
         emit layersChanged();

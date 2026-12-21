@@ -363,7 +363,20 @@ std::string Engine::sourceStatus(SourceId id) const
 {
     std::lock_guard lock(m_sourceMutex);
     const auto found = m_sources.find(id);
-    return found == m_sources.end() ? std::string("Missing") : found->second->status();
+    if (found == m_sources.end())
+        return "Missing";
+    std::string status = found->second->status();
+    const SourceHealth health = found->second->health();
+    if (health.level != HealthLevel::Ok && !health.message.empty())
+        status += " · " + health.message;
+    return status;
+}
+
+SourceHealth Engine::sourceHealth(SourceId id) const
+{
+    std::lock_guard lock(m_sourceMutex);
+    const auto found = m_sources.find(id);
+    return found == m_sources.end() ? SourceHealth{} : found->second->health();
 }
 
 void Engine::setTitleScope(const std::string &scope)

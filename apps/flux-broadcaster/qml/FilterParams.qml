@@ -57,6 +57,8 @@ ColumnLayout {
             required property var modelData
             readonly property var stored: form.pane.selected && form.pane.selected.values ? form.pane.selected.values[modelData.key] : undefined
             readonly property real current: stored !== undefined ? Number(stored) : modelData.value
+            readonly property var storedHigh: modelData.keyHigh && form.pane.selected && form.pane.selected.values ? form.pane.selected.values[modelData.keyHigh] : undefined
+            readonly property real currentHigh: storedHigh !== undefined ? Number(storedHigh) : (modelData.valueHigh !== undefined ? modelData.valueHigh : modelData.max)
             readonly property int decimals: modelData.step >= 1 ? 0 : modelData.step >= 0.1 ? 1 : 2
             Layout.fillWidth: true
             spacing: 8
@@ -98,6 +100,55 @@ ColumnLayout {
                     const v = parseFloat(text)
                     if (!isNaN(v))
                         form.pane.setValue(paramRow.modelData.key, Math.max(paramRow.modelData.min, Math.min(paramRow.modelData.max, v)))
+                }
+            }
+            /* range: one slider with a handle for each end, and the two values */
+            FluxRangeSlider {
+                id: range
+                visible: paramRow.modelData.type === "range"
+                Layout.fillWidth: true
+                from: paramRow.modelData.min
+                to: paramRow.modelData.max
+                stepSize: paramRow.modelData.step
+                first.value: paramRow.current
+                second.value: paramRow.currentHigh
+                function commit() {
+                    form.pane.setRange(paramRow.modelData.key, Number(first.value.toFixed(paramRow.decimals)),
+                                       paramRow.modelData.keyHigh, Number(second.value.toFixed(paramRow.decimals)))
+                }
+                first.onMoved: commit()
+                second.onMoved: commit()
+                /* Double-click: the defaults. */
+                TapHandler {
+                    onDoubleTapped: form.pane.setRange(paramRow.modelData.key, paramRow.modelData.value,
+                                                       paramRow.modelData.keyHigh, paramRow.modelData.valueHigh)
+                }
+            }
+            Repeater {
+                model: paramRow.modelData.type === "range" ? 2 : 0
+                delegate: TextField {
+                    id: rangeField
+                    required property int index
+                    readonly property real shown: index === 0 ? paramRow.current : paramRow.currentHigh
+                    Layout.preferredWidth: 46
+                    implicitHeight: 26
+                    text: shown.toFixed(paramRow.decimals)
+                    color: Theme.text
+                    selectByMouse: true
+                    horizontalAlignment: Text.AlignRight
+                    font.family: Theme.monoFamily
+                    font.pixelSize: Theme.smallFontSize
+                    rightPadding: 6
+                    background: Rectangle { color: Theme.input; radius: 4; border.color: rangeField.activeFocus ? Theme.accent : Theme.border }
+                    onEditingFinished: {
+                        const v = parseFloat(text)
+                        if (isNaN(v))
+                            return
+                        const m = paramRow.modelData
+                        const low = index === 0 ? Math.max(m.min, Math.min(paramRow.currentHigh, v)) : paramRow.current
+                        const high = index === 1 ? Math.min(m.max, Math.max(paramRow.current, v)) : paramRow.currentHigh
+                        form.pane.setRange(m.key, low, m.keyHigh, high)
+                    }
                 }
             }
             /* choice: the value is the index of the option */

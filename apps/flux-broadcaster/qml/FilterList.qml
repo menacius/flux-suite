@@ -58,8 +58,11 @@ ColumnLayout {
         const k = kindOf(kind)
         const values = {}
         for (const p of k.params)
-            if (p.type !== "file")
+            if (p.type !== "file") {
                 values[p.key] = p.value
+                if (p.keyHigh)
+                    values[p.keyHigh] = p.valueHigh
+            }
         /* The name is the kind's, numbered when there is one already. */
         let name = k.label, n = 2
         while (list.some(f => f.name === name))
@@ -73,6 +76,16 @@ ColumnLayout {
     function setValue(key, value) {
         const next = copy()
         next[current].values[key] = value
+        store(next)
+    }
+    /* A range changes both its ends at once (one stored change). */
+    function setRange(keyLow, low, keyHigh, high) {
+        /* From never goes past to. */
+        if (low > high)
+            low = high
+        const next = copy()
+        next[current].values[keyLow] = low
+        next[current].values[keyHigh] = high
         store(next)
     }
     function setField(index, key, value) {
@@ -101,8 +114,11 @@ ColumnLayout {
             return
         const next = copy()
         for (const p of selectedKind.params)
-            if (p.type !== "file")
+            if (p.type !== "file") {
                 next[current].values[p.key] = p.value
+                if (p.keyHigh)
+                    next[current].values[p.keyHigh] = p.valueHigh
+            }
         store(next)
         /* The controls show the new values. */
         params = []
