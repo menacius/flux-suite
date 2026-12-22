@@ -1408,7 +1408,8 @@ void SceneSwitcher::tick()
                 m_lastRun = tr("%1 · switched back").arg(macro.value(QStringLiteral("name")).toString());
                 changed = true;
             }
-            runtime.script.clear();
+            /* What still waits runs on: an action of its own (a scene switch)
+             * may be what ended the conditions. */
         }
     }
     if (changed)
