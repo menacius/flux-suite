@@ -5,6 +5,7 @@
 #include "engine/sources/browser-source.h"
 #include "engine/sources/camera-source.h"
 #include "engine/sources/media-source.h"
+#include "engine/sources/slideshow-source.h"
 #include "engine/sources/ndi-source.h"
 #include "engine/plugins/plugin-manager.h"
 #include "engine/sources/graphics-capture-source.h"
@@ -179,6 +180,8 @@ std::string setting_or(const SourceSettings &settings, const char *key, const ch
     return found == settings.end() ? std::string(fallback) : found->second;
 }
 
+} // namespace
+
 QVariantMap itemTransitionMap(const ItemTransition &item)
 {
     const char *kind = item.kind == ItemTransition::Kind::Fade    ? "fade"
@@ -210,8 +213,6 @@ ItemTransition item_transition_from_json(const QJsonObject &object)
     item.ms = std::clamp(object.value(QStringLiteral("ms")).toInt(300), 50, 20000);
     return item;
 }
-
-} // namespace
 
 void EngineController::setEngine(Engine *engine)
 {
@@ -420,6 +421,7 @@ QVariantList EngineController::scenes() const
             {QStringLiteral("id"), QString::number(scene.id)},
             {QStringLiteral("name"), QString::fromStdString(scene.name)},
             {QStringLiteral("layerCount"), int(scene.layers.size())},
+            {QStringLiteral("hidden"), scene.hidden},
         });
     }
     return list;
@@ -846,13 +848,18 @@ QVariantMap EngineController::hotkeyTargets() const
                                   {QStringLiteral("items"), items}});
     }
     for (const SourceRecord &record : m_sources)
-        if (record.kind == SourceKind::Media)
+        if (record.kind == SourceKind::Media || record.kind == SourceKind::Slideshow)
             media.append(QVariantMap{{QStringLiteral("source"), int(record.id)},
                                      {QStringLiteral("name"), record.name}});
     return {{QStringLiteral("scenes"), scenes}, {QStringLiteral("media"), media}};
 }
 
 void EngineController::setSceneItemVisible(int scene, int source, bool visible)
+{
+    setSceneItem(scene, source, visible, nullptr);
+}
+
+void EngineController::setSceneItem(int scene, int source, bool visible, const ItemTransition *once)
 {
     Scene *found = findScene(SceneId(scene));
     if (!found)
@@ -862,6 +869,8 @@ void EngineController::setSceneItemVisible(int scene, int source, bool visible)
         for (Layer &layer : layers)
             if (layer.source == SourceId(source) && layer.eye != visible) {
                 layer.eye = visible;
+                if (once)
+                    layer.next = *once;
                 changed = true;
             }
     };
@@ -935,6 +944,14 @@ void EngineController::renameScene(int index, const QString &name)
     if (index < 0 || index >= int(m_scenes.size()) || name.trimmed().isEmpty())
         return;
     m_scenes[std::size_t(index)].name = name.trimmed().toStdString();
+    commit(false);
+}
+
+void EngineController::setSceneHidden(int index, bool hidden)
+{
+    if (index < 0 || index >= int(m_scenes.size()) || m_scenes[std::size_t(index)].hidden == hidden)
+        return;
+    m_scenes[std::size_t(index)].hidden = hidden;
     commit(false);
 }
 
@@ -1671,7 +1688,26 @@ void EngineController::dropFiles(const QList<QUrl> &files, const QString &dock)
 
 void EngineController::mediaControl(int source, const QString &action, double value)
 {
-    const auto media = g_engine ? std::dynamic_pointer_cast<MediaSource>(g_engine->source(SourceId(source))) : nullptr;
+    const auto live = g_engine ? g_engine->source(SourceId(source)) : nullptr;
+    if (const auto slides = std::dynamic_pointer_cast<SlideshowSource>(live)) {
+        if (action == QLatin1String("play"))
+            slides->play();
+        else if (action == QLatin1String("pause"))
+            slides->pause();
+        else if (action == QLatin1String("restart"))
+            slides->restart();
+        else if (action == QLatin1String("next"))
+            slides->next();
+        else if (action == QLatin1String("previous"))
+            slides->previous();
+        else if (action == QLatin1String("item"))
+            slides->select(int(value));
+        else
+            return;
+        logEvent(QStringLiteral("slideshow %1 %2").arg(action, findSource(SourceId(source)) ? findSource(SourceId(source))->name : QString()));
+        return;
+    }
+    const auto media = std::dynamic_pointer_cast<MediaSource>(live);
     if (!media)
         return;
     if (action == QLatin1String("play"))
@@ -1722,7 +1758,15 @@ void EngineController::copyText(const QString &text) const
 
 QVariantMap EngineController::mediaState(int source) const
 {
-    const auto media = g_engine ? std::dynamic_pointer_cast<MediaSource>(g_engine->source(SourceId(source))) : nullptr;
+    const auto live = g_engine ? g_engine->source(SourceId(source)) : nullptr;
+    if (const auto slides = std::dynamic_pointer_cast<SlideshowSource>(live)) {
+        const SlideshowSource::State state = slides->state();
+        /* Live: there is no time to seek in. */
+        return QVariantMap{{QStringLiteral("paused"), state.paused}, {QStringLiteral("ended"), state.ended},
+                           {QStringLiteral("live"), true},           {QStringLiteral("index"), state.index},
+                           {QStringLiteral("count"), state.count}};
+    }
+    const auto media = std::dynamic_pointer_cast<MediaSource>(live);
     if (!media)
         return {};
     const MediaSource::State state = media->state();
@@ -1852,6 +1896,7 @@ QVariantList EngineController::filterKinds(const QString &type) const
         filter_kind(QStringLiteral("chroma_key"), tr("Chroma key"),
              {param(QStringLiteral("key_color"), tr("Color"), color, 0, 0xffffff, 1, 0x00ff00),
               param(QStringLiteral("threshold"), tr("Key threshold"), number, 0, 100, 1, 13),
+              param(QStringLiteral("smoothness"), tr("Smoothness"), number, 0, 100, 1, 0),
               rangeParam(QStringLiteral("black_clip_low"), QStringLiteral("black_clip_high"), tr("Black clip"), 0, 255, 1, 0, 15),
               rangeParam(QStringLiteral("white_clip_low"), QStringLiteral("white_clip_high"), tr("White clip"), 0, 255, 1, 200, 255),
               param(QStringLiteral("spill"), tr("Spill Suppression"), number, 0, 1, 0.01, 0.8),
@@ -2165,6 +2210,65 @@ bool EngineController::setSceneLayer(int sceneIndex, qint64 layerId, const QStri
         return true;
     }
     return false;
+}
+
+int EngineController::sceneItemState(int scene, int source) const
+{
+    const Scene *found = findScene(SceneId(scene));
+    int state = -1;
+    if (found)
+        for (const Layer &layer : found->layers)
+            if (layer.source == SourceId(source))
+                state = std::max(state, layer.eye ? 1 : 0);
+    return state;
+}
+
+QVariantList EngineController::sourceList() const
+{
+    QVariantList list;
+    for (const SourceRecord &record : m_sources)
+        list.append(QVariantMap{{QStringLiteral("source"), int(record.id)},
+                                {QStringLiteral("name"), record.name},
+                                {QStringLiteral("kind"), QString::fromLatin1(source_kind_id(record.kind))}});
+    return list;
+}
+
+bool EngineController::sourceShown(int source, bool preview) const
+{
+    const std::set<SourceId> in = preview ? sceneSources(m_preview) : programSources();
+    return in.count(SourceId(source)) > 0;
+}
+
+void EngineController::programScene(int scene, int chosen, int ms)
+{
+    const SceneId id = SceneId(scene);
+    if (!findScene(id) || id == m_program)
+        return;
+    if (!chosen && ms <= 0) {
+        activateSceneById(scene);
+        /* Studio mode: the scene is in the preview; take it to the program. */
+        if (m_studioMode)
+            transition();
+        return;
+    }
+    /* Its own length for the usual transition: the scene's override, or the
+     * one in use. */
+    if (!chosen) {
+        const auto own = m_sceneTransitions.find(id);
+        chosen = own != m_sceneTransitions.end() ? own->first : m_currentTransition;
+    }
+    const int length = ms > 0 ? ms : -1;
+    if (m_studioMode) {
+        activateScene(indexOf(id));
+        transitionWith(chosen, length);
+        return;
+    }
+    if (deferForUncue(id, [this, scene, chosen, ms] { programScene(scene, chosen, ms); }))
+        return;
+    m_selectedLayer = -1;
+    transitionTo(id, true, chosen, length);
+    emit selectionChanged();
+    commit();
 }
 
 void EngineController::setProgramScene(int index)
@@ -3470,6 +3574,7 @@ void EngineController::load()
         };
         scene.layers = readLayers(object.value(QStringLiteral("layers")).toArray());
         scene.filters = video_filters_from_json(object.value(QStringLiteral("filters")).toArray());
+        scene.hidden = object.value(QStringLiteral("hidden")).toBool(false);
         const QJsonObject layouts = object.value(QStringLiteral("canvasLayouts")).toObject();
         for (auto it = layouts.begin(); it != layouts.end(); ++it) {
             const CanvasId canvas = it.key().toULongLong();
@@ -3577,6 +3682,8 @@ QJsonObject EngineController::contentJson(bool forHistory) const
         };
         if (!scene.filters.empty())
             object.insert(QStringLiteral("filters"), video_filters_to_json(scene.filters));
+        if (scene.hidden)
+            object.insert(QStringLiteral("hidden"), true);
         QJsonObject layouts;
         for (const auto &[canvas, layers] : scene.canvasLayers)
             layouts.insert(QString::number(canvas), writeLayers(layers));

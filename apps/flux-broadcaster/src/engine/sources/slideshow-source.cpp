@@ -92,28 +92,110 @@ void SlideshowSource::request(std::size_t position)
         return;
     m_requested = true;
     m_requestedPosition = position;
-    const std::string path = m_settings.files[m_order[position % m_order.size()]];
-    m_pending = std::async(std::launch::async, [path, position] {
+    const std::size_t file = m_order[position % m_order.size()];
+    const std::string path = m_settings.files[file];
+    m_pending = std::async(std::launch::async, [path, position, file] {
         Decoded result;
         result.position = position;
+        result.file = file;
         decode_image_file(path, result.pixels, result.width, result.height, result.error);
         return result;
     });
 }
 
+SlideshowSource::State SlideshowSource::state() const
+{
+    std::lock_guard lock(m_mutex);
+    State state;
+    state.count = int(m_order.size());
+    if (m_order.empty())
+        return state;
+    state.index = int(m_jump ? m_order[*m_jump] : m_shownFile);
+    state.paused = m_paused;
+    state.ended = !m_jump && m_hasPicture && !m_settings.loop && m_position + 1 >= m_order.size();
+    return state;
+}
+
+void SlideshowSource::play()
+{
+    std::lock_guard lock(m_mutex);
+    m_paused = false;
+}
+
+void SlideshowSource::pause()
+{
+    std::lock_guard lock(m_mutex);
+    m_paused = true;
+}
+
+void SlideshowSource::restart()
+{
+    std::lock_guard lock(m_mutex);
+    if (m_order.empty())
+        return;
+    m_jump = 0;
+    m_paused = false;
+}
+
+void SlideshowSource::next()
+{
+    std::lock_guard lock(m_mutex);
+    step(1);
+}
+
+void SlideshowSource::previous()
+{
+    std::lock_guard lock(m_mutex);
+    step(-1);
+}
+
+/* One on or back from where it is going; the ends join only when it loops. */
+void SlideshowSource::step(int by)
+{
+    if (m_order.empty())
+        return;
+    const int count = int(m_order.size());
+    int to = int(m_jump.value_or(m_position)) + by;
+    to = m_settings.loop ? (to % count + count) % count : std::clamp(to, 0, count - 1);
+    m_jump = std::size_t(to);
+}
+
+void SlideshowSource::select(int index)
+{
+    std::lock_guard lock(m_mutex);
+    const auto found = std::find(m_order.begin(), m_order.end(), std::size_t(std::max(index, 0)));
+    if (index >= 0 && found != m_order.end())
+        m_jump = std::size_t(found - m_order.begin());
+}
+
 bool SlideshowSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
 {
+    std::lock_guard lock(m_mutex);
     if (m_order.empty())
         return false;
     const double now = frame.timeSeconds;
+    /* Paused, the time of the one showing stands still. */
+    if (m_paused)
+        m_shownAt += now - m_frameAt;
+    m_frameAt = now;
 
-    const bool due = !m_hasPicture || now - m_shownAt >= m_settings.intervalSeconds;
+    if (m_jump && !m_pending.valid())
+        request(*m_jump);
+
+    const bool due = !m_hasPicture || m_jump || (!m_paused && now - m_shownAt >= m_settings.intervalSeconds);
     const bool last = m_position + 1 >= m_order.size();
-    const bool stays = m_hasPicture && last && !m_settings.loop;
+    const bool stays = m_hasPicture && !m_jump && last && !m_settings.loop;
 
-    if (m_pending.valid() && m_pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready &&
-        (due || !m_hasPicture) && !stays) {
+    bool ready = m_pending.valid() && m_pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+    if (ready && m_jump && m_requestedPosition != *m_jump) {
+        /* Decoded ahead, but another one is asked for now. */
+        m_pending.get();
+        request(*m_jump);
+        ready = false;
+    }
+    if (ready && due && !stays) {
         Decoded next = m_pending.get();
+        m_jump.reset();
         if (next.pixels.empty()) {
             /* Unreadable: on to the next, and give up when all of them fail. */
             setStatus(next.error);
@@ -135,6 +217,7 @@ bool SlideshowSource::addToGraph(SourceFrameContext &frame, SourcePicture &pictu
             m_fresh = true;
             setSize(next.width, next.height);
             m_position = next.position;
+            m_shownFile = next.file;
             m_shownAt = now;
             m_hasPicture = true;
             setStatus(std::to_string(m_position + 1) + " / " + std::to_string(m_order.size()) + " · " +

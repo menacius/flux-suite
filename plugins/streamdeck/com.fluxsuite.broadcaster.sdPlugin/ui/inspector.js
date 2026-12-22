@@ -9,7 +9,13 @@ const number = (key, label, placeholder) => ({ type: "number", key, label, place
 const time = { type: "checkbox", key: "showTime", label: "Show time" };
 const audio = select("input", "Audio source", "audio");
 
+const moves = options("action", "Action", [["next", "Next"], ["previous", "Previous"], ["playpause", "Play / Pause"],
+    ["first", "Back to the first"], ["item", "Go to item"]]);
+const item = number("item", "Item number", "For Go to item");
+
 const FIELDS = {
+    playlist: [select("input", "Playlist", "playlists"), moves, item],
+    slideshow: [select("input", "Slideshow", "slideshows"), moves, item],
     stream: [time],
     record: [time],
     output: [select("output", "Output", "outputs")],

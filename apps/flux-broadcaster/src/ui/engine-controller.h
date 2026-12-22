@@ -28,6 +28,11 @@ class QQmlEngine;
 #include <QQuickWindow>
 class QJSEngine;
 
+/* A show or hide transition as the interface and the saved files write it:
+ * {kind, direction, ms}. */
+QVariantMap itemTransitionMap(const flux::broadcaster::engine::ItemTransition &item);
+flux::broadcaster::engine::ItemTransition item_transition_from_json(const QJsonObject &object);
+
 class EngineController : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -235,6 +240,7 @@ public:
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
     Q_INVOKABLE void renameScene(int index, const QString &name);
+    Q_INVOKABLE void setSceneHidden(int index, bool hidden);
     Q_INVOKABLE void removeScene(int index);
     /* Studio mode: puts the scene in preview. Otherwise: cuts to it. */
     Q_INVOKABLE void activateScene(int index);
@@ -246,6 +252,19 @@ public:
     Q_INVOKABLE QVariantMap hotkeyTargets() const;
     /* Every item of the source in the scene, on every canvas. */
     Q_INVOKABLE void setSceneItemVisible(int scene, int source, bool visible);
+    /* For Scene Automations. once: the show or hide transition of this change
+     * only (null: each layer's own). */
+    void setSceneItem(int scene, int source, bool visible,
+                      const flux::broadcaster::engine::ItemTransition *once);
+    /* 1 shown, 0 hidden, -1 not in the scene. */
+    int sceneItemState(int scene, int source) const;
+    QVariantList sourceList() const; /* [{source, name, kind}] */
+    /* On the program (with the keyer), or in the preview scene. */
+    bool sourceShown(int source, bool preview) const;
+    /* The scene to the program with a transition (0: the usual one) over ms
+     * (0: the usual time). */
+    void programScene(int scene, int transition, int ms);
+    void logAutomation(const QString &text) const { logEvent(QStringLiteral("automation\t") + text); }
     Q_INVOKABLE void cut();
     /* The chosen transition, over transitionMs; nothing while one runs. */
     Q_INVOKABLE void transition();
@@ -279,6 +298,9 @@ public:
     /* By delta places among the keys of its group (-1: one up). */
     Q_INVOKABLE void moveKey(int key, int delta);
     Q_INVOKABLE void setKeyOn(int key, bool on);
+    /* How a key comes and goes: kind "none" (a cut), "fade", "slide" or
+     * "swipe"; ms 0: the keyer's time. */
+    Q_INVOKABLE void setKeyTransition(int key, const QString &kind, const QString &direction, int ms);
     /* Groups: switched as one, by hand or with the scenes assigned to them. */
     Q_INVOKABLE int addKeyGroup();
     Q_INVOKABLE void renameKeyGroup(int group, const QString &name);

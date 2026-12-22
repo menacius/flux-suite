@@ -10,6 +10,7 @@
 #include <deque>
 #include <future>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,9 +36,25 @@ public:
     bool addToGraph(SourceFrameContext &frame, SourcePicture &picture) override;
     std::string status() const override;
 
+    /* Controls, from any thread; the next frame acts on them. */
+    struct State {
+        int index = 0; /* of the image showing, or going to, as listed */
+        int count = 0;
+        bool paused = false;
+        bool ended = false; /* on the last one, without looping */
+    };
+    State state() const;
+    void play();
+    void pause();
+    void restart(); /* the first one, running */
+    void next();
+    void previous();
+    void select(int index); /* as listed */
+
 private:
     struct Decoded {
         std::size_t position = 0; /* in m_order */
+        std::size_t file = 0;
         std::vector<std::uint8_t> pixels;
         std::uint32_t width = 0, height = 0;
         std::string error;
@@ -45,8 +62,14 @@ private:
     void reorder(std::size_t first);
     void request(std::size_t position);
     void setStatus(std::string text);
+    void step(int by);
 
     SlideshowSettings m_settings;
+    mutable std::mutex m_mutex; /* of what the controls and the frames share */
+    std::optional<std::size_t> m_jump; /* the position asked for */
+    bool m_paused = false;
+    double m_frameAt = 0;
+    std::size_t m_shownFile = 0;
     std::vector<std::size_t> m_order; /* indexes into the files, the order they show in */
     std::future<Decoded> m_pending;
     bool m_requested = false;

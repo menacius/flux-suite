@@ -295,6 +295,7 @@ bool filter_constants(const VideoFilter &f, int pass, DrawConstants &k)
         q[3] = float(std::clamp(f.value("solidify", 0.19), 0.0, 1.0));
         r[0] = float(std::clamp(f.value("edge_color", 1.7), 0.0, 5.0));
         r[1] = float(std::clamp(f.value("display", 0.0), 0.0, 2.0));
+        r[2] = float(std::clamp(f.value("smoothness", 0.0), 0.0, 100.0));
         r[3] = 2.0f;
     } else if (f.kind == "color_key") {
         p[0] = hex(f, "key_color", 0x00ff00);
@@ -738,7 +739,7 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             transform = fit_to_canvas(layout, pic->width, pic->height, transform);
         LayerTransform placed = place(transform, total);
         if (progress < 1.0) {
-            const ItemTransition &item = layer->visible ? layer->show : layer->hide;
+            const ItemTransition &item = layer->transitionNow();
             /* OBS's timing: Fade evenly, Slide and Swipe eased in and out. */
             const float t = float(layer->visible ? progress : 1.0 - progress);
             const float at = item.kind == ItemTransition::Kind::Fade ? t : cubic_ease_in_out(t);
@@ -963,15 +964,36 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
                 level = side < 0 ? key.from : key.to;
             if (level <= 0.0f)
                 continue;
+            const Canvas targetSize{width, height, 0};
+            const ItemTransition &item = key.transition;
+            /* As the sources' show and hide transitions: Fade evenly, Slide
+             * and Swipe eased in and out. A cut's level is only ever 0 or 1. */
+            const bool travels =
+                level < 1.0f &&
+                (item.kind == ItemTransition::Kind::Slide || item.kind == ItemTransition::Kind::Swipe);
             if (key.scene) {
-                if (const Scene *scene = state.find(key.scene))
-                    for (Draw &draw :
-                         sceneDraws(frame, state, *scene, canvas, width, height, sources, toneMapHdr, level))
-                        keyed.push_back(std::move(draw));
+                if (const Scene *scene = state.find(key.scene)) {
+                    std::vector<Draw> inner = sceneDraws(frame, state, *scene, canvas, width, height, sources,
+                                                         toneMapHdr, travels ? 1.0f : level);
+                    if (travels) {
+                        /* The scene as one picture, which moves or is uncovered. */
+                        Draw whole = groupDraw(frame, std::move(inner), {}, width, height, toneMapHdr,
+                                               "Keyed scene " + scene->name);
+                        LayerTransform transform{0, 0, float(width), float(height)};
+                        apply_item_transition(item, cubic_ease_in_out(level), targetSize, whole.picture, transform);
+                        whole.constants = layer_constants(targetSize, transform, whole.picture, toneMapHdr);
+                        keyed.push_back(std::move(whole));
+                    } else {
+                        for (Draw &draw : inner)
+                            keyed.push_back(std::move(draw));
+                    }
+                }
             } else if (const SourcePicture *pic = shown(frame, key.source, sources, toneMapHdr)) {
-                const Canvas targetSize{width, height, 0};
                 LayerTransform transform = fit_to_canvas(targetSize, pic->width, pic->height);
-                transform.opacity = level;
+                if (travels)
+                    apply_item_transition(item, cubic_ease_in_out(level), targetSize, *pic, transform);
+                else
+                    transform.opacity = level;
                 keyed.push_back({*pic, layer_constants(targetSize, transform, *pic, toneMapHdr)});
             }
         }

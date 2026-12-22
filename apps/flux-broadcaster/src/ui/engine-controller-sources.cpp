@@ -88,10 +88,13 @@ void EngineController::applyVisibility(Scene &scene)
             if (visible != layer.visible) {
                 layer.visible = visible;
                 layer.changed = now;
+                layer.once = layer.next;
                 /* The state is drawn until the hide transition is over. */
-                if (!visible && layer.hide.kind != ItemTransition::Kind::None)
-                    QTimer::singleShot(layer.hide.ms + 50, this, [this] { emit audioSourcesChanged(); });
+                const ItemTransition &leaving = layer.transitionNow();
+                if (!visible && leaving.kind != ItemTransition::Kind::None)
+                    QTimer::singleShot(leaving.ms + 50, this, [this] { emit audioSourcesChanged(); });
             }
+            layer.next.reset();
         }
     });
 }
@@ -869,6 +872,7 @@ void EngineController::duplicateScene(int index)
          ++n)
         name = tr("%1 copy %2").arg(base).arg(n);
     scene.name = name.toStdString();
+    scene.hidden = false;
     each_list(scene, [this](std::vector<Layer> &layers) {
         for (Layer &layer : layers)
             layer.id = m_nextLayerId++;

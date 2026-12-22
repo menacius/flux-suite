@@ -27,6 +27,7 @@ password under *Connection to Flux Broadcaster* in any action's settings.
 | Audio Mixer | Mute, push to talk or push to mute. |
 | Audio Mixer Volume | Sets or steps the volume; on a dial, turn for volume and press for mute. |
 | Media Source Control | Play/pause, play/stop, restart, stop. |
+| Playlist, Slideshow | Next, previous, play/pause, back to the first, or go to one item of a media source's playlist or of an image slideshow. The key shows the place (3/12). |
 | Studio Mode, Transition, Scene Transition | As their names say. |
 | Scene Collection, Profile | Switches to one (not while an output runs). |
 | Graphic | Cues a Flux Motion graphic on or out, or one row of its live text. |

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -123,13 +124,17 @@ struct Layer {
     int group = 0;
     std::string color;
     ItemTransition show, hide;
+    /* A transition for one change only (Scene Automations): `next` waits for
+     * the change, `once` is the one running. Neither is saved. */
+    std::optional<ItemTransition> next, once;
+    const ItemTransition &transitionNow() const { return once ? *once : visible ? show : hide; }
     /* When `visible` last changed (engine clock); 0: not since it was made. */
     double changed = 0;
 
     /* How far the show or hide transition is, 0..1; 1 when none runs. */
     double itemProgress(double seconds) const
     {
-        const ItemTransition &t = visible ? show : hide;
+        const ItemTransition &t = transitionNow();
         if (changed <= 0.0 || t.kind == ItemTransition::Kind::None || t.ms <= 0)
             return 1.0;
         return std::clamp((seconds - changed) * 1000.0 / t.ms, 0.0, 1.0);
@@ -162,6 +167,8 @@ struct Scene {
     std::map<CanvasId, std::vector<Layer>> canvasLayers;
     /* Filters on the whole scene, after its layers are drawn. */
     std::vector<VideoFilter> filters;
+    /* Left out of the Scenes dock's list unless it shows all scenes. */
+    bool hidden = false;
 
     /* The layers drawn on a canvas, and whether they are in that canvas's
      * own coordinates (false: main-canvas coordinates, to be mapped). */
@@ -270,6 +277,9 @@ struct DownstreamKey {
     /* Its opacity fades from `from` to `to`, starting at `start` (engine clock). */
     float from = 0, to = 0;
     double start = 0, seconds = 0;
+    /* How it comes and goes, from the same two numbers (Kind::None: a cut).
+     * ms 0: the keyer's own time. */
+    ItemTransition transition{ItemTransition::Kind::Fade, Direction::Left, 0};
     /* Above the Transitions layer of the keyer: drawn over the transition.
      * Below it, the key is part of the scenes the transition goes between. */
     bool overTransition = true;

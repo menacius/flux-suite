@@ -28,7 +28,11 @@ QVariantList EngineController::keys() const
         } else if (const SourceRecord *source = findSource(record->key.source)) {
             name = source->name;
         }
+        const QVariantMap transition = itemTransitionMap(record->key.transition);
         list.append(QVariantMap{
+            {QStringLiteral("transition"), transition.value(QStringLiteral("kind"))},
+            {QStringLiteral("direction"), transition.value(QStringLiteral("direction"))},
+            {QStringLiteral("transitionMs"), record->key.transition.ms},
             {QStringLiteral("key"), record->id},
             {QStringLiteral("group"), record->group},
             {QStringLiteral("kind"), record->key.scene ? QStringLiteral("scene") : QStringLiteral("graphic")},
@@ -289,6 +293,21 @@ void EngineController::setKeyOn(int key, bool on)
     commit(false);
 }
 
+void EngineController::setKeyTransition(int key, const QString &kind, const QString &direction, int ms)
+{
+    KeyRecord *record = findKey(key);
+    if (!record)
+        return;
+    ItemTransition item = item_transition_from_json(
+        {{QStringLiteral("kind"), kind}, {QStringLiteral("direction"), direction}});
+    item.ms = ms <= 0 ? 0 : std::clamp(ms, 50, 20000);
+    if (item == record->key.transition)
+        return;
+    record->key.transition = item;
+    emit keysChanged();
+    commit(false);
+}
+
 int EngineController::addKeyGroup()
 {
     KeyGroup group;
@@ -519,10 +538,15 @@ void EngineController::fadeKey(KeyRecord &record, float to, bool instant)
     record.key.from = instant ? to : record.key.level(now);
     record.key.to = to;
     record.key.start = now;
-    record.key.seconds = instant ? 0.0 : m_keyFadeMs / 1000.0;
+    const int ms = record.key.transition.kind == ItemTransition::Kind::None ? 0
+                   : record.key.transition.ms > 0                           ? record.key.transition.ms
+                                                                            : m_keyFadeMs;
+    /* A cut still has a length (next to none): a key under the Transitions
+     * layer is then shown on its own side of a scene transition. */
+    record.key.seconds = instant ? 0.0 : std::max(ms / 1000.0, 1e-6);
     /* Faded out: the titles it held are no longer on the program. */
     if (to <= 0.0f && !instant)
-        QTimer::singleShot(m_keyFadeMs + 50, this, [this] { commit(false); });
+        QTimer::singleShot(ms + 50, this, [this] { commit(false); });
 }
 
 void EngineController::fadeKeyWhenPlayedOut(int key, int generation, int polls)
@@ -568,7 +592,9 @@ QJsonArray EngineController::saveKeys() const
                                  {QStringLiteral("source"), qint64(record.key.source)},
                                  {QStringLiteral("group"), record.group},
                                  {QStringLiteral("enabled"), record.enabled},
-                                 {QStringLiteral("on"), record.on}});
+                                 {QStringLiteral("on"), record.on},
+                                 {QStringLiteral("transition"),
+                                  QJsonObject::fromVariantMap(itemTransitionMap(record.key.transition))}});
     return saved;
 }
 
@@ -620,6 +646,11 @@ void EngineController::loadKeys(const QJsonArray &saved, const QJsonArray &group
         if (record.group && !findKeyGroup(record.group))
             record.group = 0;
         record.id = m_nextKeyId++;
+        if (const QJsonObject transition = object.value(QStringLiteral("transition")).toObject(); !transition.isEmpty()) {
+            record.key.transition = item_transition_from_json(transition);
+            if (transition.value(QStringLiteral("ms")).toInt() <= 0)
+                record.key.transition.ms = 0;
+        }
         if (record.group) {
             /* The group goes on with its scenes (applyGroupScenes). */
             record.enabled = object.value(QStringLiteral("enabled")).toBool(true);

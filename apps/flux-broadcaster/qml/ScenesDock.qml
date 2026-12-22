@@ -19,6 +19,25 @@ Panel {
             manager.setView("scenes", Object.assign({}, view, change))
     }
 
+    /* The scenes listed: hidden ones only while all are shown. Each keeps
+     * its place in the engine's list as "at". */
+    readonly property bool showHidden: view.showHidden === true
+    readonly property var shown: EngineController.scenes
+        .map((scene, at) => Object.assign({ at: at }, scene))
+        .filter(scene => dock.showHidden || !scene.hidden)
+    function shownPosition(at) { return shown.findIndex(scene => scene.at === at) }
+    function canMove(at, delta) {
+        const p = shownPosition(at)
+        return p >= 0 && p + delta >= 0 && p + delta < shown.length
+    }
+    /* Past the next listed scene, over any hidden ones between. */
+    function move(at, delta) {
+        if (canMove(at, delta)) {
+            const target = shown[shownPosition(at) + delta].at
+            EngineController.dragScene(at, delta < 0 ? target : target + 1)
+        }
+    }
+
     Binding {
         target: EngineController
         property: "sceneThumbnails"
@@ -32,8 +51,12 @@ Panel {
         ToolTip.visible: hovered && !viewMenu.visible; ToolTip.text: qsTr("View")
         onClicked: viewMenu.visible ? viewMenu.close() : viewMenu.open()
     }
-    /* From the right: Add, Up, Down, Remove, Filters, then View. */
+    /* From the right: Add, Up, Down, Remove, Filters, Show all, then View. */
     toolbar: [
+        FluxButton { iconName: "visible"; compact: true; tone: "transparent"; checked: dock.showHidden
+                     ToolTip.visible: hovered
+                     ToolTip.text: dock.showHidden ? qsTr("Leave hidden scenes out") : qsTr("Show all scenes, hidden ones too")
+                     onClicked: dock.setView({ showHidden: !dock.showHidden }) },
         FluxButton { iconName: "filter"; compact: true; tone: "transparent"; enabled: EngineController.editIndex >= 0
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Scene filters")
                      onClicked: sceneSettings.edit(EngineController.editIndex) },
@@ -41,12 +64,12 @@ Panel {
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Remove scene")
                      onClicked: EngineController.removeScene(EngineController.editIndex) },
         FluxButton { iconName: "move-down"; compact: true; tone: "transparent"
-                     enabled: EngineController.editIndex >= 0 && EngineController.editIndex < EngineController.scenes.length - 1
+                     enabled: dock.canMove(EngineController.editIndex, 1)
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Move scene down")
-                     onClicked: EngineController.moveScene(EngineController.editIndex, 1) },
-        FluxButton { iconName: "move-up"; compact: true; tone: "transparent"; enabled: EngineController.editIndex > 0
+                     onClicked: dock.move(EngineController.editIndex, 1) },
+        FluxButton { iconName: "move-up"; compact: true; tone: "transparent"; enabled: dock.canMove(EngineController.editIndex, -1)
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Move scene up")
-                     onClicked: EngineController.moveScene(EngineController.editIndex, -1) },
+                     onClicked: dock.move(EngineController.editIndex, -1) },
         FluxButton { iconName: "add"; compact: true; tone: "transparent"
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Add scene")
                      onClicked: EngineController.addScene() }
@@ -157,10 +180,17 @@ Panel {
         FluxMenuItem { iconName: "source-display"; text: qsTr("Projector…")
                    onTriggered: dock.projectorRequested(EngineController.scenes[sceneMenu.sceneIndex].id) }
         FluxMenuItem { iconName: "copy"; text: qsTr("Duplicate"); onTriggered: EngineController.duplicateScene(sceneMenu.sceneIndex) }
-        FluxMenuItem { iconName: "move-up"; text: qsTr("Move up"); enabled: sceneMenu.sceneIndex > 0
-                   onTriggered: EngineController.moveScene(sceneMenu.sceneIndex, -1) }
-        FluxMenuItem { iconName: "move-down"; text: qsTr("Move down"); enabled: sceneMenu.sceneIndex < EngineController.scenes.length - 1
-                   onTriggered: EngineController.moveScene(sceneMenu.sceneIndex, 1) }
+        FluxMenuItem { iconName: "move-up"; text: qsTr("Move up"); enabled: dock.canMove(sceneMenu.sceneIndex, -1)
+                   onTriggered: dock.move(sceneMenu.sceneIndex, -1) }
+        FluxMenuItem { iconName: "move-down"; text: qsTr("Move down"); enabled: dock.canMove(sceneMenu.sceneIndex, 1)
+                   onTriggered: dock.move(sceneMenu.sceneIndex, 1) }
+        FluxMenuItem {
+            readonly property var scene: EngineController.scenes[sceneMenu.sceneIndex]
+            readonly property bool isHidden: scene !== undefined && scene.hidden === true
+            iconName: "visible"
+            text: isHidden ? qsTr("Show in the list") : qsTr("Hide")
+            onTriggered: EngineController.setSceneHidden(sceneMenu.sceneIndex, !isHidden)
+        }
         FluxMenuItem { iconName: "remove"; text: qsTr("Remove"); enabled: EngineController.scenes.length > 1
                    onTriggered: EngineController.removeScene(sceneMenu.sceneIndex) }
         FluxMenuSeparator {}
@@ -223,17 +253,16 @@ Panel {
             const p = view.mapFromItem(reorder, x, y)
             const cx = p.x + view.contentX, cy = p.y + view.contentY
             const item = view.itemAt(cx, cy)
-            const count = EngineController.scenes.length
             if (!item) {
-                to = count
-                const last = view.itemAtIndex(count - 1)
+                to = EngineController.scenes.length
+                const last = view.itemAtIndex(dock.shown.length - 1)
                 marker = last ? (grid ? Qt.rect(last.x + last.width - 1, last.y, 3, last.height)
                                       : Qt.rect(0, last.y + last.height, view.width, 3))
                               : Qt.rect(0, 0, view.width, 3)
                 return
             }
             const after = grid ? cx > item.x + item.width / 2 : cy > item.y + item.height / 2
-            to = item.index + (after ? 1 : 0)
+            to = item.at + (after ? 1 : 0)
             marker = grid ? Qt.rect(after ? item.x + item.width - 1 : item.x - 1, item.y, 3, item.height)
                           : Qt.rect(0, (after ? item.y + item.height : item.y) - 1, view.width, 3)
         }
@@ -285,12 +314,12 @@ Panel {
         visible: dock.mode !== "grid"
         anchors.fill: parent
         anchors.margins: 4
-        model: EngineController.scenes
+        model: dock.shown
         spacing: 2
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-        onContentHeightChanged: Qt.callLater(() => list.positionViewAtIndex(Math.max(0, EngineController.editIndex), ListView.Contain))
+        onContentHeightChanged: Qt.callLater(() => list.positionViewAtIndex(Math.max(0, dock.shownPosition(EngineController.editIndex)), ListView.Contain))
         TapHandler {
             acceptedButtons: Qt.RightButton
             onTapped: (point) => {
@@ -300,18 +329,19 @@ Panel {
         }
         delegate: SelectableRow {
             id: sceneRow
-            required property int index
             required property var modelData
+            readonly property int at: modelData.at
+            opacity: modelData.hidden ? 0.45 : 1
             readonly property bool thumbs: dock.mode === "thumbs"
             width: ListView.view.width
             height: thumbs ? dock.view.listSize + 8 : 34
             iconName: thumbs ? "" : "scene"
             label: modelData.name
             detail: modelData.layerCount
-            selected: index === EngineController.editIndex
-            live: index === EngineController.programIndex
+            selected: at === EngineController.editIndex
+            live: at === EngineController.programIndex
             leading: thumbs ? thumbComponent : null
-            onClicked: EngineController.activateScene(index)
+            onClicked: EngineController.activateScene(at)
 
             Component {
                 id: thumbComponent
@@ -339,11 +369,11 @@ Panel {
             Drag.mimeData: ({ "application/x-flux-scene": String(sceneRow.modelData.id) })
             TapHandler {
                 acceptedButtons: Qt.RightButton
-                onTapped: dock.openMenu(sceneRow.index, () => rowRename.start(sceneRow.modelData.name))
+                onTapped: dock.openMenu(sceneRow.at, () => rowRename.start(sceneRow.modelData.name))
             }
             RenameField {
                 id: rowRename
-                sceneIndex: sceneRow.index
+                sceneIndex: sceneRow.at
                 anchors.fill: parent
                 anchors.leftMargin: sceneRow.thumbs ? dock.view.listSize * dock.aspect + 30 : 30
             }
@@ -362,8 +392,8 @@ Panel {
         cellWidth: Math.floor(width / columns)
         cellHeight: Math.round((cellWidth - 8) / dock.aspect) + 30
         /* A new cell size leaves the old scroll position: keep the edited scene in view. */
-        onCellHeightChanged: Qt.callLater(() => grid.positionViewAtIndex(Math.max(0, EngineController.editIndex), GridView.Contain))
-        model: EngineController.scenes
+        onCellHeightChanged: Qt.callLater(() => grid.positionViewAtIndex(Math.max(0, dock.shownPosition(EngineController.editIndex)), GridView.Contain))
+        model: dock.shown
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -376,10 +406,11 @@ Panel {
         }
         delegate: Item {
             id: tile
-            required property int index
             required property var modelData
-            readonly property bool selected: index === EngineController.editIndex
-            readonly property bool live: index === EngineController.programIndex
+            readonly property int at: modelData.at
+            opacity: modelData.hidden ? 0.45 : 1
+            readonly property bool selected: at === EngineController.editIndex
+            readonly property bool live: at === EngineController.programIndex
             width: grid.cellWidth
             height: grid.cellHeight
 
@@ -439,13 +470,13 @@ Panel {
                 hoverEnabled: true
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onClicked: (mouse) => mouse.button === Qt.RightButton
-                                      ? dock.openMenu(tile.index, () => tileRename.start(tile.modelData.name))
-                                      : EngineController.activateScene(tile.index)
+                                      ? dock.openMenu(tile.at, () => tileRename.start(tile.modelData.name))
+                                      : EngineController.activateScene(tile.at)
                 onDoubleClicked: tileRename.start(tile.modelData.name)
             }
             RenameField {
                 id: tileRename
-                sceneIndex: tile.index
+                sceneIndex: tile.at
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom

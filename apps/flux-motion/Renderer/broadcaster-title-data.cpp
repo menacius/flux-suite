@@ -31,6 +31,8 @@
 #include <QSettings>
 #include <QTimer>
 
+#include <filesystem>
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -602,6 +604,9 @@ std::string BroadcasterTitleData::title_meta(const Title &title)
                        {"playbackMode", title.playback_mode},
                        {"cameras", cameras},
                        {"masks", masks},
+                       /* The Graphics dock's badges, as the OBS dock draws them. */
+                       {"typeIcon", std::filesystem::path(title_type_icon_name(title_display_graphic_type(title)))
+                                        .stem().string()},
                        {"layers", title.layers.size()},
                        {"duration", title.duration},
                        {"description", title.description},

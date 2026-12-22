@@ -1,40 +1,31 @@
 #pragma once
 
 /* Scene Automations (formerly Scene Switcher): macros that act on their own, in the manner of OBS's
- * Advanced Scene Switcher. A macro has conditions (the window in front, the
- * time of day, how long the computer has been idle, the scene on the program
- * or in the preview, an output running, a media file's state) and actions
- * (switch scene, start or stop the stream or recording, control a media
- * file, mute a channel, show or hide a source, wait). When its conditions
- * come true its actions run once; with "switch back" the scene it left
- * returns when they stop being true.
+ * Advanced Scene Switcher. A macro has conditions and actions; when its
+ * conditions come true its actions run once, and with "switch back" the scene
+ * it left returns when they stop being true.
  *
  * The macros are part of the scene collection (EngineController::switcherData);
  * the Switcher looks at them four times a second. SceneSwitcherWindow.qml
  * edits them. A macro is a map:
  *   {id, name, enabled, logic ("all"|"any"), revert, cooldown (s),
  *    conditions: [{type, not, hold (s), ...}], actions: [{type, ...}]}
- * with conditions of type
- *   window {field "title"|"exe", text (a regular expression)}
- *   time {from "HH:mm", to "HH:mm", days (bits 0..6: Monday first)}
- *   idle {seconds}
- *   scene {where "program"|"preview", scene}
- *   output {output "stream"|"record", on}
- *   media {source, state "ended"|"playing"|"paused"}
- * and actions of type
- *   scene {scene, target "program"|"preview"}
- *   output {output "stream"|"record", action "start"|"stop"|"toggle"}
- *   media {source, action "play"|"pause"|"restart"|"next"|"previous"}
- *   mute {channel, state "mute"|"unmute"|"toggle"}
- *   visible {scene, source, visible}
- *   wait {seconds} */
+ * What else a condition or action holds, per type, is described once, by
+ * fields(): the window draws its controls from it, and a new entry starts with
+ * its defaults. Variables (the "variable" condition and action, and ${name}
+ * in texts) last as long as the app runs. */
 
 #include <QHash>
 #include <QObject>
 #include <QTimer>
+#include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
+
+#include <map>
+
+class QNetworkAccessManager;
 
 class SceneSwitcher : public QObject {
     Q_OBJECT
@@ -75,10 +66,13 @@ public:
     /* A new condition or action of a type, with its starting values. */
     Q_INVOKABLE QVariantMap newCondition(const QString &type) const;
     Q_INVOKABLE QVariantMap newAction(const QString &type) const;
+    /* The controls of a condition (list "conditions") or an action, as it is
+     * now: [{key, kind ("choice", "number", "text", "days", "front"), label,
+     * def, options [{id, label, value}], missing, placeholder, suffix, width,
+     * from, to}]. */
+    Q_INVOKABLE QVariantList fields(const QString &list, const QVariantMap &entry) const;
     /* The window in front: {title, exe}. */
     Q_INVOKABLE QVariantMap foreground() const;
-    /* The channels a mute action can name: [{id, name}]. */
-    Q_INVOKABLE QVariantList channelChoices() const;
 
 signals:
     void enabledChanged();
@@ -91,10 +85,16 @@ private:
         bool seen = false;       /* evaluated at least once */
         qint64 lastRun = 0;      /* ms since the epoch */
         QHash<int, qint64> since; /* condition index -> when it became true */
+        QHash<int, QVariant> memory; /* condition index -> what it saw last */
         int returnTo = 0;        /* the scene to go back to, 0: none */
         int takenScene = 0;      /* the scene this macro put on the program */
         QVariantList script;     /* actions still to run */
         qint64 resumeAt = 0;     /* a wait ends */
+    };
+    /* A channel's volume on its way. */
+    struct Fade {
+        double from = 0, to = 0;
+        qint64 start = 0, ms = 0;
     };
 
     void tick();
@@ -103,7 +103,11 @@ private:
     void fire(const QVariantMap &macro, Runtime &runtime, qint64 now);
     void runScript(Runtime &runtime, qint64 now);
     void perform(const QVariantMap &action, Runtime &runtime);
-    void goToScene(int scene, Runtime *runtime);
+    void goToScene(int scene, Runtime *runtime, int transition = 0, int ms = 0);
+    void fadeStep();
+    /* ${name} replaced by the variable's value. */
+    QString expanded(QString text) const;
+    QStringList processes();
     void load();
     void store();
     int indexOfMacro(int id) const;
@@ -112,7 +116,16 @@ private:
     bool m_enabled = true;
     QVariantList m_macros;
     int m_nextId = 1;
-    QHash<int, Runtime> m_runtime;
+    /* std::map: a macro running another keeps its own Runtime in place. */
+    std::map<int, Runtime> m_runtime;
+    std::map<QString, Fade> m_fades; /* by channel id */
+    QHash<QString, QString> m_variables;
+    QTimer m_fadeTimer;
+    QNetworkAccessManager *m_network = nullptr;
+    int m_scene = 0, m_sceneBefore = 0; /* the program, and what it was */
+    bool m_sceneMoved = false;          /* it changed since the last look */
+    QStringList m_processes;            /* this tick's, when asked for */
+    bool m_processesKnown = false;
     QTimer m_timer;
     QString m_lastRun;
     bool m_started = false;

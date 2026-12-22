@@ -23,6 +23,8 @@ const GLYPHS = {
     muted: fill("M4 9h4l5-4.5v15L8 15H4z") + stroke("M16 9.5l5 5M21 9.5l-5 5"),
     volume: stroke("M6 3v8M6 17v4M12 3v2M12 11v10M18 3v10M18 19v2") + circle(6, 14, 2.5) + circle(12, 8, 2.5) + circle(18, 16, 2.5),
     media: fill("M5 5v14l9-7z") + stroke("M17 5v14M21 5v14"),
+    playlist: stroke("M3 6h12M3 11h12M3 16h7") + fill("M15 13v8l6-4z"),
+    slideshow: stroke("M6 4h15v12H6zM3 8v12h14M9 13l3-3 3 3 2-2 4 4") + dot(10.5, 8, 1.3),
     studio: stroke("M3 6h8v12H3zM13 6h8v12h-8z"),
     transition: stroke("M4 6h6v12H4zM14 6h6v12h-6M9 12h9M15 9l3 3-3 3"),
     "scene-transition": stroke("M3 18L21 6M3 6h6M3 12h3M15 18h6M18 12h3"),

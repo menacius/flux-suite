@@ -28,6 +28,8 @@ const actions = [
     ["mute", "Audio Mixer", "Mute or unmute an audio source", "speaker", ["muted", RED]],
     ["volume", "Audio Mixer Volume", "Set or adjust the volume of an audio source", "volume"],
     ["media", "Media Source Control", "Play, pause, stop or restart a media source", "media"],
+    ["playlist", "Playlist", "Move in the files of a media source playlist", "playlist"],
+    ["slideshow", "Slideshow", "Move in the images of a slideshow", "slideshow"],
     ["studio", "Studio Mode", "Turn Studio Mode on or off", "studio", ["studio", "#ffffff", "#2f7df6"]],
     ["transition", "Transition", "Take the preview to the program in Studio Mode", "transition"],
     ["scene-transition", "Scene Transition", "Choose the scene transition", "scene-transition"],

@@ -101,7 +101,44 @@ const muteToggle = (ask, settings) => ask("ToggleInputMute", { inputName: need(s
 
 const MEDIA = "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_";
 
+/* A playlist (a media source with several files) or a slideshow: move in it.
+ * The key shows where it is. */
+function sequence(glyph, what) {
+    const status = (ask, inputName) => ask("GetMediaInputStatus", { inputName });
+    return {
+        async view(ask, settings) {
+            if (!settings.input) return { image: keyImage(glyph, { color: DIM }), title: null };
+            const { mediaState, mediaItemIndex, mediaItemCount } = await status(ask, settings.input);
+            const playing = mediaState === "OBS_MEDIA_STATE_PLAYING";
+            const where = mediaItemCount ? `${mediaItemIndex + 1}/${mediaItemCount}` : "-";
+            /* A key for one item lights when that one is showing. */
+            const on = settings.action === "item" && Number(settings.item) === mediaItemIndex + 1;
+            return {
+                image: keyImage(glyph, on ? { color: "#ffffff", border: BLUE } : playing ? { color: GREEN } : {}),
+                title: `${settings.input}\n${where}`,
+            };
+        },
+        async press(ask, settings) {
+            const inputName = need(settings.input, what);
+            const action = settings.action || "next";
+            const trigger = (name) => ask("TriggerMediaInputAction", { inputName, mediaAction: MEDIA + name });
+            const select = (mediaItemIndex) => ask("FluxSelectMediaInputItem", { inputName, mediaItemIndex });
+            if (action === "next") return trigger("NEXT");
+            if (action === "previous") return trigger("PREVIOUS");
+            if (action === "first") return select(0);
+            /* Items count from 1 on the key, from 0 on the wire. */
+            if (action === "item") return select(Math.floor(Number(need(settings.item, "an item number"))) - 1);
+            const { mediaState } = await status(ask, inputName);
+            if (mediaState === "OBS_MEDIA_STATE_ENDED") return trigger("RESTART");
+            return trigger(mediaState === "OBS_MEDIA_STATE_PAUSED" ? "PLAY" : "PAUSE");
+        },
+    };
+}
+
 const ACTIONS = {
+    playlist: sequence("playlist", "a playlist"),
+    slideshow: sequence("slideshow", "a slideshow"),
+
     stream: outputToggle("GetStreamStatus", "StartStream", "StopStream"),
     record: outputToggle("GetRecordStatus", "StartRecord", "StopRecord"),
     replay: outputToggle("GetReplayBufferStatus", "StartReplayBuffer", "StopReplayBuffer"),
@@ -357,6 +394,17 @@ async function lists(ask, settings) {
         return named(found);
     });
     await attempt("media", async () => named((await inputs()).filter((i) => i.inputKind === "media").map((i) => i.inputName)));
+    await attempt("slideshows", async () => named((await inputs()).filter((i) => i.inputKind === "slideshow").map((i) => i.inputName)));
+    await attempt("playlists", async () => {
+        const found = [];
+        for (const { inputName, inputKind } of await inputs()) {
+            if (inputKind !== "media") continue;
+            try {
+                if ((await ask("GetMediaInputStatus", { inputName })).mediaItemCount > 1) found.push(inputName);
+            } catch { /* it cannot be asked now */ }
+        }
+        return named(found);
+    });
     await attempt("titles", async () => named((await ask("FluxGetTitleList")).titles.map((t) => t.inputName)));
     await attempt("outputs", async () =>
         (await ask("GetOutputList")).outputs.map((o) => ({ value: o.outputId, label: o.outputName })));

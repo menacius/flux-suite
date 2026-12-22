@@ -263,6 +263,13 @@ float2 chroma_of(float3 e)
     return float2((e.b - y) / 1.8556, (e.r - y) / 1.5748);
 }
 
+// How far a pixel's Cb/Cr is from the key colour's.
+float key_distance(float2 uv, float2 keyChroma)
+{
+    float3 e = linear_to_srgb(fit_sdr(tex0.SampleLevel(linearClamp, uv, 0).rgb));
+    return length(chroma_of(e) - keyChroma);
+}
+
 float4 ps_filter(VSOut i) : SV_Target
 {
     float4 c = tex0.Sample(linearClamp, i.local);
@@ -295,7 +302,20 @@ float4 ps_filter(VSOut i) : SV_Target
         float2 pixelChroma = float2((e.b - y) / 1.8556, (e.r - y) / 1.5748);
         float distance = length(pixelChroma - keyChroma);
         float threshold = p0.y * 0.005; // 0-100 on the 0-0.5 span of the chroma plane
-        float matte = saturate((distance - threshold) / max(threshold, 0.02));
+        float ramp = max(threshold, 0.02);
+        // Smoothness, as OBS's chroma key: the distance is averaged with the
+        // pixels around, and the matte opens more gradually.
+        float smoothness = p2.z * 0.01;
+        [branch] if (smoothness > 0.0) {
+            float2 near0 = texel * float2(1.0, 0.5), near1 = texel * float2(0.5, -1.0);
+            float around = key_distance(i.local + near0, keyChroma) + key_distance(i.local - near0, keyChroma) +
+                           key_distance(i.local + near1, keyChroma) + key_distance(i.local - near1, keyChroma);
+            float average = (around * 2.0 + distance) / 9.0;
+            distance = lerp(distance, average, saturate(smoothness * 10.0));
+            ramp += smoothness * 0.3;
+        }
+        float matte = saturate((distance - threshold) / ramp);
+        matte = lerp(matte, pow(matte, 1.5), saturate(smoothness * 10.0));
         float level = matte * 255.0;
         // Black clip: up to its low end is transparent, from its high end untouched.
         matte = smoothstep(p0.z, max(p0.w, p0.z + 0.5), level) * matte;

@@ -219,9 +219,60 @@ Panel {
         FluxMenuSeparator {}
         FluxMenuItem { iconName: "remove"; text: qsTr("Remove the group"); onTriggered: EngineController.removeKeyGroup(groupMenu.group.group) }
     }
+    /* How a key comes and goes. */
+    FluxMenu {
+        id: transitionMenu
+        title: qsTr("Transition"); iconName: "transition"
+        property int target: -1
+        readonly property var key: dock.keys.find(k => k.key === target) || ({})
+        readonly property string kind: key.transition || "fade"
+        readonly property string direction: key.direction || "left"
+        readonly property int ms: key.transitionMs || 0
+        function apply(kind, direction, ms) { EngineController.setKeyTransition(target, kind, direction, ms) }
+        Repeater {
+            model: [{ kind: "none", icon: "none", label: qsTr("Cut") }, { kind: "fade", icon: "transition", label: qsTr("Fade") },
+                    { kind: "slide", icon: "arrows-shuffle", label: qsTr("Slide") },
+                    { kind: "swipe", icon: "next", label: qsTr("Swipe") }]
+            delegate: FluxMenuItem {
+                required property var modelData
+                iconName: modelData.icon
+                text: modelData.label
+                checkable: true
+                checked: transitionMenu.kind === modelData.kind
+                onTriggered: transitionMenu.apply(modelData.kind, transitionMenu.direction, transitionMenu.ms)
+            }
+        }
+        FluxMenuSeparator {}
+        Repeater {
+            model: [{ id: "left", label: qsTr("To the left") }, { id: "right", label: qsTr("To the right") },
+                    { id: "up", label: qsTr("Upwards") }, { id: "down", label: qsTr("Downwards") }]
+            delegate: FluxMenuItem {
+                required property var modelData
+                iconName: "arrow-" + modelData.id
+                text: modelData.label
+                checkable: true
+                checked: transitionMenu.direction === modelData.id
+                enabled: transitionMenu.kind === "slide" || transitionMenu.kind === "swipe"
+                onTriggered: transitionMenu.apply(transitionMenu.kind, modelData.id, transitionMenu.ms)
+            }
+        }
+        FluxMenuSeparator {}
+        NumberField {
+            width: 260
+            label: qsTr("Duration (0 = keyer's)")
+            suffix: "ms"
+            from: 0; to: 20000; step: 50
+            enabledEdit: transitionMenu.kind !== "none"
+            value: transitionMenu.ms
+            onCommitted: (v) => transitionMenu.apply(transitionMenu.kind, transitionMenu.direction, v)
+        }
+    }
     FluxMenu {
         id: keyMenu
         property var key: ({})
+        FluxMenuItem { iconName: "transition"; text: qsTr("Transition…")
+                       onTriggered: { transitionMenu.target = keyMenu.key.key; Qt.callLater(() => transitionMenu.popup()) } }
+        FluxMenuSeparator {}
         FluxMenuItem { iconName: "move-up"; text: qsTr("Move up"); onTriggered: EngineController.moveKey(keyMenu.key.key, -1) }
         FluxMenuItem { iconName: "move-down"; text: qsTr("Move down"); onTriggered: EngineController.moveKey(keyMenu.key.key, 1) }
         FluxMenuSeparator {}
@@ -422,6 +473,12 @@ Panel {
                             live: key.on === true
                             trailing: [
                                 FluxButton {
+                                    iconName: "transition"; compact: true; tone: "transparent"
+                                    textColor: key.transition !== "fade" || key.transitionMs > 0 ? Theme.accentText : Theme.muted
+                                    ToolTip.visible: hovered; ToolTip.text: qsTr("Transition")
+                                    onClicked: { transitionMenu.target = key.key; transitionMenu.popup() }
+                                },
+                                FluxButton {
                                     iconName: "move-up"; compact: true; tone: "transparent"; textColor: Theme.muted
                                     ToolTip.visible: hovered; ToolTip.text: qsTr("Move up")
                                     onClicked: EngineController.moveKey(key.key, -1)
@@ -567,7 +624,7 @@ Panel {
             }
         }
         NumberField {
-            label: qsTr("Fade")
+            label: qsTr("Duration")
             suffix: "ms"
             value: EngineController.keyFadeMs
             onCommitted: (v) => EngineController.keyFadeMs = v

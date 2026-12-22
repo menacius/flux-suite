@@ -647,6 +647,7 @@ QStringList RemoteServer::requestTypes() const
         QStringLiteral("GetLastReplayBufferReplay"),
         /* Media inputs */ QStringLiteral("GetMediaInputStatus"), QStringLiteral("SetMediaInputCursor"),
         QStringLiteral("OffsetMediaInputCursor"), QStringLiteral("TriggerMediaInputAction"),
+        QStringLiteral("FluxSelectMediaInputItem"),
         /* UI */ QStringLiteral("GetStudioModeEnabled"), QStringLiteral("SetStudioModeEnabled"),
         /* Flux Broadcaster */ QStringLiteral("FluxGetTitleList"), QStringLiteral("FluxCueTitle"),
         QStringLiteral("FluxUncueTitle"),
@@ -1362,7 +1363,19 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
             const bool live = state.value(QStringLiteral("live")).toBool();
             r.data = QJsonObject{{QStringLiteral("mediaState"), mediaState},
                                  {QStringLiteral("mediaDuration"), live || duration <= 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(qint64(duration * 1000))},
-                                 {QStringLiteral("mediaCursor"), live ? QJsonValue(QJsonValue::Null) : QJsonValue(qint64(position * 1000))}};
+                                 {QStringLiteral("mediaCursor"), live ? QJsonValue(QJsonValue::Null) : QJsonValue(qint64(position * 1000))},
+                                 /* Flux Broadcaster's: where in a playlist or slideshow. */
+                                 {QStringLiteral("mediaItemIndex"), state.value(QStringLiteral("index")).toInt()},
+                                 {QStringLiteral("mediaItemCount"), state.value(QStringLiteral("count")).toInt()}};
+            return r;
+        }
+        if (type == QLatin1String("FluxSelectMediaInputItem")) {
+            double item;
+            if (!requireNumber(QStringLiteral("mediaItemIndex"), item))
+                return r;
+            if (item < 0 || item >= state.value(QStringLiteral("count")).toInt())
+                return fail_result(RequestFieldOutOfRange, QStringLiteral("There is no such item."));
+            engine->mediaControl(sourceId, QStringLiteral("item"), int(item));
             return r;
         }
         if (type == QLatin1String("SetMediaInputCursor") || type == QLatin1String("OffsetMediaInputCursor")) {

@@ -220,6 +220,36 @@
       ]
     },
     {
+      "UUID": "com.fluxsuite.broadcaster.playlist",
+      "Name": "Playlist",
+      "Tooltip": "Move in the files of a media source playlist",
+      "Icon": "imgs/playlist-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/playlist-0"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.slideshow",
+      "Name": "Slideshow",
+      "Tooltip": "Move in the images of a slideshow",
+      "Icon": "imgs/slideshow-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/slideshow-0"
+        }
+      ]
+    },
+    {
       "UUID": "com.fluxsuite.broadcaster.studio",
       "Name": "Studio Mode",
       "Tooltip": "Turn Studio Mode on or off",

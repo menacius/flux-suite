@@ -73,6 +73,15 @@ Panel {
     readonly property color endingColor: Theme.cueEnding
     readonly property color idleColor: Theme.cueIdle
 
+    /* What a title is (the OBS dock's badge icons) and how many scene
+     * windows it has, from the Graphics server. */
+    function typeIcon(g) { return (g && g.meta && g.meta.typeIcon) || "" }
+    function windowCount(g) { return g && g.meta && g.meta.masks ? g.meta.masks.length : 0 }
+    function typeTip(g) {
+        const names = { "title-type-text": qsTr("Title"), "title-type-graphic": qsTr("Graphic"),
+                        "title-type-mask": qsTr("Mask"), "title-type-stinger": qsTr("Stinger") }
+        return names[typeIcon(g)] || ""
+    }
     function titleState(t) {
         if (!t) return ""
         if (t.ending) return "ending"
@@ -667,15 +676,8 @@ Panel {
         onClosed: dock.detachLiveText(false)
     }
 
-    /* From the right: Add, Remove, View, Visibility. */
+    /* From the right: Add, Remove, Visibility, View, as the Scenes dock. */
     actions: [
-        FluxButton {
-            iconName: "visible"; compact: true; tone: "transparent"
-            checked: dock.view.visibleOnly === true
-            ToolTip.visible: hovered
-            ToolTip.text: qsTr("Show only titles and graphics used by currently visible or active sources")
-            onClicked: dock.setView({ visibleOnly: !dock.view.visibleOnly })
-        },
         FluxButton {
             id: viewButton
             iconName: dock.mode === "grid" ? "view-grid" : dock.mode === "thumbs" ? "view-thumbs" : "view-list"
@@ -685,6 +687,13 @@ Panel {
         }
     ]
     toolbar: [
+        FluxButton {
+            iconName: "visible"; compact: true; tone: "transparent"
+            checked: dock.view.visibleOnly === true
+            ToolTip.visible: hovered
+            ToolTip.text: qsTr("Show only titles and graphics used by currently visible or active sources")
+            onClicked: dock.setView({ visibleOnly: !dock.view.visibleOnly })
+        },
         FluxButton {
             iconName: "remove"; compact: true; tone: "transparent"; enabled: dock.selected !== null
             ToolTip.visible: hovered; ToolTip.text: qsTr("Delete")
@@ -1479,6 +1488,22 @@ Panel {
                                     font.pixelSize: Theme.smallFontSize
                                 }
                             }
+                            Text {
+                                visible: dock.windowCount(titleRow.graphic) > 0
+                                text: qsTr("Scene windows: %1").arg(dock.windowCount(titleRow.graphic))
+                                color: Theme.muted
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.smallFontSize
+                            }
+                            FluxIcon {
+                                visible: dock.typeIcon(titleRow.graphic) !== ""
+                                name: dock.typeIcon(titleRow.graphic)
+                                size: 15
+                                color: Theme.muted
+                                HoverHandler { id: typeHover }
+                                ToolTip.visible: typeHover.hovered
+                                ToolTip.text: dock.typeTip(titleRow.graphic)
+                            }
                             FluxIcon {
                                 visible: !!(titleRow.graphic.meta && titleRow.graphic.meta.usesData)
                                 name: "database"
@@ -1560,10 +1585,44 @@ Panel {
                             height: Math.round(width * 9 / 16)
                             opacity: tile.graphic.inCollection || tile.current ? 1 : 0.6
                         }
+                        /* As the OBS dock's tiles: the type at the top left; a
+                         * title with scene windows says how many instead. */
+                        Rectangle {
+                            visible: dock.windowCount(tile.graphic) === 0 && dock.typeIcon(tile.graphic) !== ""
+                            anchors.left: tileThumb.left
+                            anchors.top: tileThumb.top
+                            anchors.margins: 3
+                            width: 20; height: 20
+                            radius: Theme.r(4)
+                            color: "#96000000"
+                            FluxIcon { anchors.centerIn: parent; name: dock.typeIcon(tile.graphic); size: 14; color: "#ffffff" }
+                        }
+                        Rectangle {
+                            visible: dock.windowCount(tile.graphic) > 0
+                            anchors.right: tileThumb.right
+                            anchors.top: tileThumb.top
+                            anchors.margins: 3
+                            width: windowsText.implicitWidth + 10
+                            height: windowsText.implicitHeight + 3
+                            radius: Theme.r(4)
+                            color: "#af000000"
+                            Text {
+                                id: windowsText
+                                anchors.centerIn: parent
+                                /* A tile too narrow for the words keeps the number. */
+                                readonly property string words: qsTr("Scene windows: %1").arg(dock.windowCount(tile.graphic))
+                                text: windowsMetrics.advanceWidth(words) + 16 > tileThumb.width
+                                      ? String(dock.windowCount(tile.graphic)) : words
+                                color: "#ffffff"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                FontMetrics { id: windowsMetrics; font: windowsText.font }
+                            }
+                        }
                         Text {
                             visible: tile.cueState === "onair" || tile.cueState === "ending"
                             anchors.right: tileThumb.right
-                            anchors.top: tileThumb.top
+                            anchors.bottom: tileThumb.bottom
                             anchors.margins: 5
                             text: dock.clock(tile.graphic.remaining)
                             color: dock.stateColor(tile.cueState)
