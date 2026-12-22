@@ -437,15 +437,6 @@ void CameraSource::capture()
     /* The D3D11 device for Media Foundation, made once: MJPEG decoding (in
      * hardware where the GPU has a decoder) and the conversion to NV12 then
      * run on the GPU, and the frames stay there. */
-    /* Development switch: FLUX_BROADCASTER_CAMERA_CPU=1 keeps the frames in
-     * system memory, the way before the GPU path, for comparing the two. */
-    if (!m_share && !m_shareFailed) {
-        char *cpu = nullptr;
-        std::size_t cpuLength = 0;
-        if (_dupenv_s(&cpu, &cpuLength, "FLUX_BROADCASTER_CAMERA_CPU") == 0 && cpu && *cpu && *cpu != '0')
-            m_shareFailed = true;
-        std::free(cpu);
-    }
     if (!m_share && !m_shareFailed) {
         try {
             m_share = std::make_unique<GpuShare>(m_context);
@@ -530,14 +521,7 @@ void CameraSource::capture()
         }
     }
 
-    /* A camera that already sends NV12 has nothing to decode or convert,
-     * and the GPU way stalls some devices' sound: a Cam Link 4K's HDMI audio
-     * then comes 50 ms every 2 s, for every program, while its picture runs
-     * on. Its frames come through system memory, uploaded as they are. */
-    GUID bestSubtype{};
-    const bool native12 =
-        best && SUCCEEDED(best->GetGUID(MF_MT_SUBTYPE, &bestSubtype)) && bestSubtype == MFVideoFormat_NV12;
-    bool onGpu = manager != nullptr && !native12;
+    bool onGpu = manager != nullptr;
     ComPtr<IMFSourceReader> reader = onGpu ? openReader(true) : ComPtr<IMFSourceReader>();
     if (!reader) {
         onGpu = false;

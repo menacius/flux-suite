@@ -2,8 +2,6 @@
 
 #include <windows.graphics.directx.direct3d11.interop.h>
 
-#include <cstdlib>
-
 namespace flux::broadcaster::engine {
 
 namespace {
@@ -43,12 +41,6 @@ D3D11Bridge::D3D11Bridge(D3D12Context &context, bool video) : m_d3d12(context)
                     "CreateSharedHandle (frame fence)");
     throw_if_failed(m_device->OpenSharedFence(fenceHandle.handle, IID_PPV_ARGS(&m_engineFence)),
                     "OpenSharedFence (frame fence)");
-
-    char *gpuWait = nullptr;
-    std::size_t gpuWaitLength = 0;
-    if (_dupenv_s(&gpuWait, &gpuWaitLength, "FLUX_BROADCASTER_GPU_WAIT") == 0 && gpuWait && *gpuWait && *gpuWait != '0')
-        m_gpuWait = true;
-    std::free(gpuWait);
 
     ComPtr<IDXGIDevice> dxgiDevice;
     throw_if_failed(m_device.As(&dxgiDevice), "IDXGIDevice");
@@ -104,20 +96,8 @@ D3D11Bridge::SharedTexture D3D11Bridge::createSharedTexture(std::uint32_t width,
 
 void D3D11Bridge::waitForEngine(std::uint64_t value)
 {
-    if (!value || m_engineFence->GetCompletedValue() >= value)
-        return;
-    if (!m_gpuWait) {
-        if (HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
-            /* Bounded: an engine that stopped drawing must not hold the
-             * caller; the GPU wait below then keeps the order. */
-            const bool done = SUCCEEDED(m_engineFence->SetEventOnCompletion(value, event)) &&
-                              WaitForSingleObject(event, 500) == WAIT_OBJECT_0;
-            CloseHandle(event);
-            if (done)
-                return;
-        }
-    }
-    m_context->Wait(m_engineFence.Get(), value);
+    if (value)
+        m_context->Wait(m_engineFence.Get(), value);
 }
 
 } // namespace flux::broadcaster::engine

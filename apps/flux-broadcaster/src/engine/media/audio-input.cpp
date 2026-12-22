@@ -633,22 +633,9 @@ bool WasapiInput::captureOnce()
     bool quiet = false;
     std::uint64_t delivered = 0;
     const char *name = m_deviceId.empty() ? "the default device" : m_deviceId.c_str();
-    /* Diagnostics of a quiet stream: what the stream itself reports. */
-    ComPtr<IAudioClock> clock;
-    client->GetService(IID_PPV_ARGS(&clock));
-    UINT64 clockFrequency = 0;
-    if (clock)
-        clock->GetFrequency(&clockFrequency);
-    std::uint64_t wakeEvents = 0, wakeTimeouts = 0;
-    double lastDiagnosis = 0;
-    bool probed = false;
     while (!m_stopping && ok) {
         /* Loopback only signals while something plays; poll as well. */
-        const DWORD woke = WaitForMultipleObjects(2, handles, FALSE, 10);
-        if (woke == WAIT_OBJECT_0 + 1)
-            ++wakeEvents;
-        else if (woke == WAIT_TIMEOUT)
-            ++wakeTimeouts;
+        WaitForMultipleObjects(2, handles, FALSE, 10);
         if (silence) {
             UINT32 padding = 0;
             BYTE *data = nullptr;
@@ -682,7 +669,6 @@ bool WasapiInput::captureOnce()
             quiet = false;
             lastPacket = now;
             delivered += frames;
-            wakeEvents = wakeTimeouts = 0;
         }
         const double now = now_seconds();
         if (FAILED(hr)) {
@@ -694,53 +680,6 @@ bool WasapiInput::captureOnce()
             std::fprintf(stderr,
                          "[audio] %.3f s: %s went quiet (%.1f s after opening, %llu frames; %d captures open)\n",
                          now, name, lastPacket - opened, static_cast<unsigned long long>(delivered), capturing);
-        } else if (watch && quiet && now - lastDiagnosis >= 0.5) {
-            lastDiagnosis = now;
-            UINT32 padding = 0;
-            const HRESULT paddingHr = client->GetCurrentPadding(&padding);
-            UINT64 devicePosition = 0, qpc = 0;
-            if (clock)
-                clock->GetPosition(&devicePosition, &qpc);
-            std::fprintf(stderr,
-                         "[audio-diag] %.3f s: quiet %.2f s; padding %u (0x%08lx); device clock %.3f s; "
-                         "woken by event %llu, by timeout %llu\n",
-                         now, now - lastPacket, padding, static_cast<unsigned long>(paddingHr),
-                         clockFrequency ? double(devicePosition) / double(clockFrequency) : -1.0,
-                         static_cast<unsigned long long>(wakeEvents), static_cast<unsigned long long>(wakeTimeouts));
-            /* Once per stream: does a fresh stream in this process, on the
-             * same device and format, get sound? */
-            if (!probed) {
-                probed = true;
-                ComPtr<IAudioClient> second;
-                ComPtr<IAudioCaptureClient> secondCapture;
-                std::uint64_t got = 0;
-                HRESULT secondHr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &second);
-                if (SUCCEEDED(secondHr))
-                    secondHr = second->Initialize(AUDCLNT_SHAREMODE_SHARED, flags & ~AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                                                  2'000'000, 0, reinterpret_cast<WAVEFORMATEX *>(&format), nullptr);
-                if (SUCCEEDED(secondHr))
-                    secondHr = second->GetService(IID_PPV_ARGS(&secondCapture));
-                if (SUCCEEDED(secondHr))
-                    secondHr = second->Start();
-                const double probeStart = now_seconds();
-                while (SUCCEEDED(secondHr) && now_seconds() - probeStart < 1.0) {
-                    Sleep(10);
-                    UINT32 next = 0;
-                    while (SUCCEEDED(secondCapture->GetNextPacketSize(&next)) && next > 0) {
-                        BYTE *data = nullptr;
-                        UINT32 n = 0;
-                        DWORD f = 0;
-                        if (FAILED(secondCapture->GetBuffer(&data, &n, &f, nullptr, nullptr)))
-                            break;
-                        got += n;
-                        secondCapture->ReleaseBuffer(n);
-                    }
-                }
-                if (second)
-                    second->Stop();
-                std::fprintf(stderr, "[audio-diag] %.3f s: a fresh stream in this process got %llu frames in 1 s (0x%08lx)\n",
-                             now_seconds(), static_cast<unsigned long long>(got), static_cast<unsigned long>(secondHr));
-            }
         } else if (watch && now - lastPacket > kStallSeconds) {
             ok = false;
             m_stalled = true;

@@ -30,12 +30,8 @@ public:
      * wait until the engine has finished reading a texture. */
     ID3D11Fence *engineFrameFence() const { return m_engineFence.Get(); }
 
-    /* Before D3D11 writes a texture the engine may still read: until the
-     * engine's frame fence reaches value. Waited for on the calling thread,
-     * not queued on the GPU: a D3D11 queue held on a D3D12 fence that is
-     * not yet signalled stalled a USB capture card's sound (a Cam Link 4K's,
-     * 50 ms every 2 s) on NVIDIA. FLUX_BROADCASTER_GPU_WAIT=1 queues it on
-     * the GPU as before, for comparing. */
+    /* Before D3D11 writes a texture the engine may still read: its queue
+     * waits, on the GPU, until the engine's frame fence reaches value. */
     void waitForEngine(std::uint64_t value);
 
     /* A D3D12 fence shared with D3D11 (created by the caller's needs). */
@@ -59,7 +55,6 @@ private:
     ComPtr<ID3D11Device5> m_device;
     ComPtr<ID3D11DeviceContext4> m_context;
     ComPtr<ID3D11Fence> m_engineFence;
-    bool m_gpuWait = false;
     winrt::Windows::Graphics::DirectX::Direct3D11::IDirect3DDevice m_winrtDevice{nullptr};
 };
 
