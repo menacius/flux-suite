@@ -49,6 +49,9 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/compositor.cpp
     src/engine/compositor.h
     src/engine/scene.h
+    src/engine/luma-wipes.cpp
+    src/engine/luma-wipes.h
+    src/engine/wipe-patterns.h
     src/engine/projector-timers.h
     src/engine/teleprompter.h
     src/engine/engine.cpp
@@ -60,6 +63,8 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/sources/graphics-capture-source.h
     src/engine/sources/camera-source.cpp
     src/engine/sources/camera-source.h
+    src/engine/sources/directshow-camera.cpp
+    src/engine/sources/directshow-camera.h
     src/engine/sources/image-source.cpp
     src/engine/sources/slideshow-source.cpp
     src/engine/sources/image-source.h
@@ -114,6 +119,17 @@ add_library(flux-broadcaster-engine STATIC
     sdk/include/flux-broadcaster-plugin.h
 )
 target_include_directories(flux-broadcaster-engine PUBLIC src sdk/include)
+
+# The Luma Wipe's images (OBS Studio's luma_wipes), built into the engine.
+file(GLOB FLUX_LUMA_WIPE_IMAGES CONFIGURE_DEPENDS resources/luma_wipes/*.png)
+set(FLUX_LUMA_WIPES_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/luma-wipe-images.cpp")
+add_custom_command(OUTPUT "${FLUX_LUMA_WIPES_SOURCE}"
+    COMMAND "${CMAKE_COMMAND}" "-DDIR=${CMAKE_CURRENT_SOURCE_DIR}/resources/luma_wipes"
+            "-DOUT=${FLUX_LUMA_WIPES_SOURCE}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed-luma-wipes.cmake"
+    DEPENDS ${FLUX_LUMA_WIPE_IMAGES} cmake/embed-luma-wipes.cmake
+    COMMENT "Embedding the luma wipe images"
+    VERBATIM)
+target_sources(flux-broadcaster-engine PRIVATE "${FLUX_LUMA_WIPES_SOURCE}")
 target_compile_definitions(flux-broadcaster-engine PRIVATE
     FLUX_BROADCASTER_SEMANTIC_VERSION="${FLUX_BROADCASTER_SEMANTIC_VERSION}")
 
@@ -179,7 +195,7 @@ get_filename_component(FLUX_FFMPEG_ROOT "${FLUX_FFMPEG_LIB_DIR}" DIRECTORY)
 set(FLUX_FFMPEG_BIN_DIR "${FLUX_FFMPEG_ROOT}/bin")
 target_link_libraries(flux-broadcaster-engine PUBLIC
     d3d12 dxgi d3d11 dxguid windowsapp
-    mfplat mfreadwrite mf mfuuid windowscodecs dwmapi avrt ole32 mmdevapi cfgmgr32)
+    mfplat mfreadwrite mf mfuuid windowscodecs dwmapi avrt ole32 oleaut32 strmiids mmdevapi cfgmgr32)
 target_compile_definitions(flux-broadcaster-engine PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 if(MSVC)
     target_compile_options(flux-broadcaster-engine PRIVATE /bigobj /W4 /wd4100)
@@ -194,7 +210,7 @@ find_program(FLUX_FXC fxc
 set(FLUX_BROADCASTER_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/compositor.hlsl")
 set(FLUX_BROADCASTER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
 set(FLUX_BROADCASTER_SHADER_HEADERS)
-foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_linear ps_unpremultiply ps_filter ps_test_pattern ps_copy ps_downscale ps_crossfade ps_monitor ps_luma ps_chroma ps_fsr_easu ps_fsr_rcas)
+foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_uyvy ps_linear ps_unpremultiply ps_filter ps_test_pattern ps_copy ps_downscale ps_crossfade ps_monitor ps_luma ps_chroma ps_fsr_easu ps_fsr_rcas)
     if(entry MATCHES "^vs_")
         set(profile vs_5_1)
     else()
@@ -244,7 +260,6 @@ target_link_libraries(flux-broadcaster PRIVATE
     Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2
     Qt6::Widgets Qt6::Svg   # the Flux Suite splash card (flux-brand-card.h)
     Qt6::GuiPrivate   # <rhi/qrhi.h> before Qt 6.9 is exported from the private include tree
-    pdh               # GPU usage counters
     crypt32)          # DPAPI for the stream key
 target_compile_definitions(flux-broadcaster PRIVATE
     FLUX_BROADCASTER_SEMANTIC_VERSION="${FLUX_BROADCASTER_SEMANTIC_VERSION}"
@@ -366,6 +381,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/gpu-status.h
         src/ui/performance-monitor.cpp
         src/ui/performance-monitor.h
+        src/ui/sparkline-graph.cpp
+        src/ui/sparkline-graph.h
         src/ui/output-controller.cpp
         src/ui/output-controller.h
         src/ui/engine-controller.cpp

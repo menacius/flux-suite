@@ -1,5 +1,7 @@
 #include "transition-preview.h"
 
+#include "engine/luma-wipes.h"
+#include "engine/scene.h"
 #include "engine/wipe-patterns.h"
 
 #include <QColor>
@@ -29,9 +31,25 @@ QImage picture(const QSize &size, const QColor &fill, const QString &letter)
     return image;
 }
 
+/* In sRGB values: OBS's fades on an SDR canvas. */
 QRgb mix(QRgb a, QRgb b, float t)
 {
     const auto channel = [t](int x, int y) { return int(x + (y - x) * t + 0.5f); };
+    return qRgb(channel(qRed(a), qRed(b)), channel(qGreen(a), qGreen(b)), channel(qBlue(a), qBlue(b)));
+}
+
+/* In linear light: OBS's luma wipe. */
+QRgb mix_linear(QRgb a, QRgb b, float t)
+{
+    const auto decode = [](int c) {
+        const float x = c / 255.0f;
+        return x <= 0.04045f ? x / 12.92f : std::pow((x + 0.055f) / 1.055f, 2.4f);
+    };
+    const auto encode = [](float x) {
+        x = std::clamp(x, 0.0f, 1.0f);
+        return int((x <= 0.0031308f ? x * 12.92f : 1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f) * 255.0f + 0.5f);
+    };
+    const auto channel = [&](int x, int y) { return encode(decode(x) + (decode(y) - decode(x)) * t); };
     return qRgb(channel(qRed(a), qRed(b)), channel(qGreen(a), qGreen(b)), channel(qBlue(a), qBlue(b)));
 }
 
@@ -46,13 +64,18 @@ QImage TransitionPreviewProvider::requestImage(const QString &id, QSize *size, c
     if (size)
         *size = wanted;
 
-    const float t = std::clamp(q.queryItemValue(QStringLiteral("p")).toFloat() / 1000.0f, 0.0f, 1.0f);
+    using namespace flux::broadcaster::engine;
+    const float time = std::clamp(q.queryItemValue(QStringLiteral("p")).toFloat() / 1000.0f, 0.0f, 1.0f);
+    /* OBS's timing: Swipe and Slide eased, the rest evenly. */
+    const bool eased = kind == QLatin1String("swipe") || kind == QLatin1String("slide");
+    const float t = eased ? cubic_ease_in_out(time) : time;
     const int direction = q.queryItemValue(QStringLiteral("dir")).toInt();
     const bool swipeIn = q.queryItemValue(QStringLiteral("in")) == QLatin1String("1");
     const QColor through(QLatin1Char('#') + q.queryItemValue(QStringLiteral("c")));
-    const float point = std::clamp(q.queryItemValue(QStringLiteral("cp")).toFloat() / 100.0f, 0.01f, 1.0f);
+    const float point = std::clamp(q.queryItemValue(QStringLiteral("cp")).toFloat() / 100.0f, 0.0f, 1.0f);
     const int pattern = q.queryItemValue(QStringLiteral("pat")).toInt();
-    const float soft = std::max(0.001f, q.queryItemValue(QStringLiteral("soft")).toFloat() / 100.0f);
+    const LumaWipeImage *lumaImage = kind == QLatin1String("luma_wipe") ? luma_wipe_image(pattern) : nullptr;
+    const float soft = std::clamp(q.queryItemValue(QStringLiteral("soft")).toFloat() / 100.0f, 0.0f, 1.0f);
     const bool invert = q.queryItemValue(QStringLiteral("inv")) == QLatin1String("1");
 
     const QImage a = picture(wanted, QColor(0x25, 0x63, 0xc8), QStringLiteral("A"));
@@ -88,13 +111,17 @@ QImage TransitionPreviewProvider::requestImage(const QString &id, QSize *size, c
                 const float pu = u + stepX * t, pv = v + stepY * t;
                 px = inside(pu, pv) ? sample(a, pu, pv) : sample(b, pu - stepX, pv - stepY);
             } else if (kind == QLatin1String("fade_color")) {
-                px = t < point ? mix(la[x], colorRgb, t / point)
-                               : mix(colorRgb, lb[x], std::clamp((t - point) / std::max(1.0f - point, 0.01f), 0.f, 1.f));
+                /* transition-fade-to-color.c */
+                const bool first = t < point;
+                const float swp = first ? obs_smoothstep(0.0f, point, t) : 1.0f - obs_smoothstep(point, 1.0f, t);
+                px = mix(first ? la[x] : lb[x], colorRgb, swp);
             } else if (kind == QLatin1String("luma_wipe")) {
-                float at = flux::broadcaster::engine::wipe_luma(u, v, pattern, aspect);
+                /* luma_wipe_transition.effect */
+                float luma = lumaImage ? lumaImage->sample(u, v) : wipe_luma(u, v, pattern, aspect);
                 if (invert)
-                    at = 1.0f - at;
-                px = mix(la[x], lb[x], std::clamp((t * (1.0f + soft) - at) / soft, 0.f, 1.f));
+                    luma = 1.0f - luma;
+                const float at = t * (1.0f + soft);
+                px = luma <= at - soft ? lb[x] : luma >= at ? la[x] : mix_linear(la[x], lb[x], (at - luma) / soft);
             } else {
                 px = mix(la[x], lb[x], t);
             }

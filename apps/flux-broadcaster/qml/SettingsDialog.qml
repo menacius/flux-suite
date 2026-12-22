@@ -32,6 +32,7 @@ FluxWindow {
         { key: "appearance", icon: "palette", label: qsTr("Appearance") },
         { key: "video", icon: "canvas-main", label: qsTr("Video") },
         { key: "audio", icon: "headphones", label: qsTr("Audio") },
+        { key: "devices", icon: "source-camera", label: qsTr("Devices") },
         { key: "studio", icon: "transition", label: qsTr("Studio") },
         { key: "projectors", icon: "source-display", label: qsTr("Projectors") },
         { key: "teleprompter", icon: "teleprompter", label: qsTr("Teleprompter") },
@@ -62,6 +63,7 @@ FluxWindow {
     property var devices: []
     onAboutToShow: {
         loadVideo()
+        devicesPage.load()
         devices = OutputController.audioDevices("desktop")
     }
 
@@ -236,6 +238,13 @@ FluxWindow {
                                          onClicked: EngineController.refreshThumbnails() }
                         }
                         Hint { text: qsTr("Live draws each scene in turn, a few times a second; less often costs the GPU less with many scenes. Once draws each scene when the app opens (and a new scene when it is made); Refresh now draws them all again.") }
+                    }
+                    Divider {}
+                    Toggle {
+                        text: qsTr("Unload hidden sources")
+                        hint: qsTr("A source whose layers are all hidden (the eye off, in every scene) is closed: a camera or capture card is let go, a video or web page stops, and the CPU and GPU it took are freed. Showing it opens it again, which takes a moment (a camera up to a second or two). Graphics, nested scenes, sound sources and what the keyer or a stinger uses stay open.")
+                        checked: dialog.values.unloadHiddenSources === true
+                        onToggled: (on) => AppSettings.setValue("unloadHiddenSources", on)
                     }
                     Divider {}
                     ColumnLayout {
@@ -540,6 +549,118 @@ FluxWindow {
                     }
                     Hint { text: qsTr("Each source's monitoring and devices are under its headphones in the mixer and in its audio settings; the master and the preview play on the first device. Audio is 48 kHz stereo.") }
                     Item { Layout.fillHeight: true }
+                }
+
+                /* Devices: the user's names for cameras and sound devices, by
+                 * their id. */
+                ColumnLayout {
+                    id: devicesPage
+                    spacing: 10
+                    property var sections: []
+                    function load() {
+                        sections = [
+                            { title: qsTr("Cameras and capture cards"), icon: "source-camera",
+                              list: EngineController.devices("camera") },
+                            { title: qsTr("Audio inputs"), icon: "audio-input",
+                              list: EngineController.devices("audio_input") },
+                            { title: qsTr("Audio outputs"), icon: "audio-desktop",
+                              list: EngineController.devices("audio_output") },
+                            { title: qsTr("Not connected"), icon: "settings", missing: true,
+                              list: EngineController.devices("missing") }
+                        ]
+                    }
+                    function rename(id, name) {
+                        EngineController.setDeviceName(id, name)
+                        load()
+                    }
+                    /* A camera's symbolic link without the prefix and the class:
+                     * bus, vendor, product and instance. Others as they are. */
+                    function shortId(id) {
+                        if (!id.startsWith("\\\\?\\"))
+                            return id
+                        const parts = id.substring(4).split("#")
+                        return parts.length >= 3 ? parts.slice(0, 3).join("#") : id
+                    }
+                    Heading { text: qsTr("Devices") }
+                    Where { text: qsTr("Kept for the app (settings.json): a name belongs to the device itself, whatever the scene collection.") }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Hint { text: qsTr("Give a device a name of your own to tell identical ones apart, as two Cam Links or two USB microphones. The name shows in the device lists of sources, monitoring and health messages, and on new sources; sources still called by the old name take the new one. To find which is which, unplug one and press Refresh.") }
+                        FluxButton { text: qsTr("Refresh"); iconName: "refresh"; compact: true; onClicked: devicesPage.load()
+                                     Layout.alignment: Qt.AlignTop }
+                    }
+                    ScrollView {
+                        id: devicesScroll
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        contentWidth: availableWidth
+                        clip: true
+                        Column {
+                            id: deviceSections
+                            width: devicesScroll.availableWidth
+                            spacing: 18
+                            Repeater {
+                                model: devicesPage.sections
+                                delegate: Column {
+                                    id: section
+                                    required property var modelData
+                                    width: deviceSections.width
+                                    spacing: 10
+                                    visible: modelData.list.length > 0 || !modelData.missing
+                                    Label { text: section.modelData.title; font.weight: Font.DemiBold }
+                                    Hint {
+                                        width: section.width
+                                        visible: section.modelData.list.length === 0
+                                        text: qsTr("None connected.")
+                                    }
+                                    Repeater {
+                                        model: section.modelData.list
+                                        delegate: ColumnLayout {
+                                            id: deviceRow
+                                            required property var modelData
+                                            width: section.width
+                                            spacing: 4
+                                            RowLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 8
+                                                FluxIcon { visible: !section.modelData.missing
+                                                           name: section.modelData.icon
+                                                           size: 16
+                                                           color: deviceRow.modelData.connected ? Theme.text : Theme.disabled }
+                                                Field {
+                                                    Layout.fillWidth: true
+                                                    text: deviceRow.modelData.name
+                                                    placeholderText: deviceRow.modelData.deviceName || qsTr("Name")
+                                                    placeholderTextColor: Theme.muted
+                                                    onEditingFinished: {
+                                                        if (text.trim() !== (deviceRow.modelData.name || ""))
+                                                            devicesPage.rename(deviceRow.modelData.id, text)
+                                                    }
+                                                }
+                                                FluxButton {
+                                                    visible: (deviceRow.modelData.name || "") !== ""
+                                                    iconName: deviceRow.modelData.connected ? "refresh" : "remove"
+                                                    compact: true; tone: "transparent"
+                                                    ToolTip.visible: hovered
+                                                    ToolTip.text: deviceRow.modelData.connected ? qsTr("Back to the device's own name")
+                                                                                                : qsTr("Forget this name")
+                                                    onClicked: devicesPage.rename(deviceRow.modelData.id, "")
+                                                }
+                                            }
+                                            Hint {
+                                                Layout.leftMargin: 24
+                                                elide: Text.ElideMiddle
+                                                wrapMode: Text.NoWrap
+                                                text: (deviceRow.modelData.connected
+                                                       ? qsTr("Device: %1").arg(deviceRow.modelData.deviceName) + " · "
+                                                       : "") + devicesPage.shortId(deviceRow.modelData.id)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 /* Studio */

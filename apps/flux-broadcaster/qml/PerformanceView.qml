@@ -3,11 +3,15 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Flux.Broadcaster
 
-/* The Performance dock: graphs, the disk, and the running encodes. */
+/* The Performance stats dock: graphs of the program, of the computer and of
+ * the stream outputs, the disk, and the running encodes. */
 Flickable {
     id: root
     readonly property var v: PerformanceMonitor.values
-    readonly property var h: PerformanceMonitor.history
+    /* The time one frame of the main canvas may take. */
+    readonly property real budgetMs: EngineController.video.fps > 0 ? 1000 / EngineController.video.fps : 0
+    /* The stream outputs since the reset: their state and totals. */
+    readonly property var streams: PerformanceMonitor.streams
 
     contentHeight: column.implicitHeight + 16
     clip: true
@@ -15,6 +19,11 @@ Flickable {
     ScrollBar.vertical: ScrollBar {}
 
     function number(value, digits) { return value !== undefined ? Number(value).toFixed(digits) : "—" }
+    function rate(kbps) {
+        if (kbps === undefined || kbps < 0) return "—"
+        return kbps >= 1000 ? qsTr("%1 Mb/s").arg((kbps / 1000).toFixed(kbps >= 10000 ? 1 : 2))
+                            : qsTr("%1 kb/s").arg(Math.round(kbps))
+    }
     function duration(seconds) {
         if (seconds === undefined || seconds < 0) return "—"
         const days = Math.floor(seconds / 86400), hours = Math.floor(seconds / 3600) % 24,
@@ -53,64 +62,139 @@ Flickable {
             StatTile {
                 Layout.fillWidth: true
                 label: qsTr("CPU usage")
+                format: (x) => root.number(x, 1) + " %"
                 value: root.number(root.v.cpu, 1) + " %"
-                samples: root.h.cpu || []
+                series: "cpu"
                 floor: 10
                 tip: qsTr("Flux Broadcaster's share of all the processor's cores.")
             }
             StatTile {
                 Layout.fillWidth: true
                 label: qsTr("GPU usage")
+                format: (x) => root.number(x, 0) + " %"
                 value: root.v.gpu >= 0 ? root.number(root.v.gpu, 0) + " %" : "—"
-                samples: root.h.gpu || []
+                series: "gpu"
                 ceiling: 100
                 tip: qsTr("The GPU's busiest engine, all programs together (as Task Manager shows it).")
             }
             StatTile {
                 Layout.fillWidth: true
                 label: qsTr("Memory usage")
+                format: (x) => root.number(x, 0) + " MB"
                 value: root.number(root.v.memoryMb, 0) + " MB"
-                samples: root.h.memoryMb || []
+                series: "memoryMb"
                 tip: qsTr("Flux Broadcaster's memory: %1 % of the computer's.").arg(root.number(root.v.memoryPercent, 1))
             }
             StatTile {
                 Layout.fillWidth: true
+                label: qsTr("GPU memory")
+                format: (x) => root.number(x, 0) + " MB"
+                value: root.v.vramMb >= 0 ? root.number(root.v.vramMb, 0) + " MB" : "—"
+                series: "vramMb"
+                ceiling: root.v.vramTotalMb > 0 ? root.v.vramTotalMb : 0
+                warning: root.v.vramBudgetMb > 0 && root.v.vramMb > root.v.vramBudgetMb * 0.9
+                tip: qsTr("The video memory Flux Broadcaster holds on the GPU. Windows lets it use %1 MB; the card has %2 MB.")
+                         .arg(root.number(root.v.vramBudgetMb, 0)).arg(root.number(root.v.vramTotalMb, 0))
+            }
+            StatTile {
+                Layout.fillWidth: true
+                label: qsTr("System CPU")
+                format: (x) => root.number(x, 1) + " %"
+                value: root.number(root.v.systemCpu, 1) + " %"
+                series: "systemCpu"
+                ceiling: 100
+                warning: root.v.systemCpuHigh === true
+                tip: qsTr("All the programs on the computer together. A processor near 100 % delays frames and encodes.")
+            }
+            StatTile {
+                Layout.fillWidth: true
+                label: qsTr("System memory")
+                format: (x) => root.number(x, 0) + " %"
+                value: root.number(root.v.systemMemoryPercent, 0) + " %"
+                series: "systemMemoryPercent"
+                ceiling: 100
+                warning: root.v.systemMemoryPercent > 90
+                tip: qsTr("All the programs on the computer together; %1 MB free.").arg(root.number(root.v.systemMemoryFreeMb, 0))
+            }
+            StatTile {
+                Layout.fillWidth: true
                 label: qsTr("Engine FPS")
-                value: root.number(root.v.fps, 1)
-                samples: root.h.fps || []
+                format: (x) => root.number(x, 1) + " fps"
+                value: root.number(root.v.fps, 1) + (EngineController.video.fps > 0 ? " / " + EngineController.video.fps : "")
+                series: "fps"
+                warning: EngineController.video.fps > 0 && root.v.fps > 0 && root.v.fps < EngineController.video.fps * 0.95
+                tip: qsTr("Frames the engine draws a second, and the canvas's rate.")
             }
             StatTile {
                 Layout.fillWidth: true
                 label: qsTr("GPU / frame")
+                format: (x) => root.number(x, 2) + " ms"
                 value: root.number(root.v.gpuMs, 2) + " ms"
-                samples: root.h.gpuMs || []
-                floor: 0.5
+                series: "gpuMs"
+                floor: Math.max(0.5, root.budgetMs)
+                warning: root.budgetMs > 0 && root.v.gpuMs > root.budgetMs * 0.9
+                tip: qsTr("The GPU's time to draw one frame. A frame may take %1 ms; the graph's top is that, at least.").arg(root.number(root.budgetMs, 2))
             }
             StatTile {
                 Layout.fillWidth: true
                 label: qsTr("CPU / frame")
+                format: (x) => root.number(x, 2) + " ms"
                 value: root.number(root.v.cpuMs, 2) + " ms"
-                samples: root.h.cpuMs || []
+                series: "cpuMs"
                 floor: 0.5
+                warning: root.budgetMs > 0 && root.v.cpuMs > root.budgetMs * 0.9
+                tip: qsTr("The render thread's time to build and submit one frame (of %1 ms).").arg(root.number(root.budgetMs, 2))
             }
             StatTile {
                 Layout.fillWidth: true
                 label: qsTr("Missed frames")
+                format: (x) => qsTr("%1 missed").arg(x)
                 value: (root.v.missed || 0) + " (" + root.number(root.v.missedPercent, 1) + " %)"
-                samples: root.h.missed || []
-                warning: (root.h.missed || []).slice(-5).some(n => n > 0)
+                series: "missed"
+                warning: root.v.missedRecently === true
                 tip: qsTr("Frames the engine did not draw in time. The graph shows each second's.")
             }
             StatTile {
                 Layout.fillWidth: true
                 label: qsTr("Skipped frames")
+                format: (x) => qsTr("%1 skipped").arg(x)
                 value: (root.v.skipped || 0) + " (" + root.number(root.v.skippedPercent, 1) + " %)"
-                samples: root.h.skipped || []
-                warning: (root.h.skipped || []).slice(-5).some(n => n > 0)
+                series: "skipped"
+                warning: root.v.skippedRecently === true
                 tip: qsTr("Frames an encoder could not keep up with. Lost on the network: %1.").arg(root.v.dropped || 0)
+            }
+            StatTile {
+                Layout.fillWidth: true
+                label: qsTr("Network streaming")
+                value: root.streams.length > 0 ? root.rate(root.v.streamKbps) : "—"
+                series: "streamKbps"
+                capacity: PerformanceMonitor.networkSamples
+                floor: 1000
+                warning: root.streams.some(s => s.trouble)
+                describe: (ago) => PerformanceMonitor.describeNetwork(ago)
+                tip: root.streams.length === 0
+                     ? qsTr("No stream output has been on since the stats were reset.")
+                     : root.streams.map(s => s.name + ": " + root.rate(s.kbps)
+                                        + " · " + qsTr("avg %1").arg(root.rate(s.avgKbps))
+                                        + " · " + qsTr("peak %1").arg(root.rate(s.peakKbps))
+                                        + (s.targetKbps > 0 ? " · " + qsTr("target %1").arg(root.rate(s.targetKbps)) : "")
+                                        + "\n    " + qsTr("dropped %1 (%2 %) · reconnections %3")
+                                              .arg(s.dropped).arg(Number(s.droppedPercent).toFixed(2)).arg(s.reconnects)).join("\n")
+                       + "\n" + qsTr("The last five minutes, all the stream outputs added up.")
             }
         }
 
+        Line {
+            label: qsTr("Network adapters (all programs)")
+            value: root.v.uploadKbps >= 0
+                   ? "↑ " + root.rate(root.v.uploadKbps) + "  ↓ " + root.rate(root.v.downloadKbps) : "—"
+            tip: qsTr("What all the computer's network adapters send and receive. Other uploads compete with the stream.")
+        }
+        Line {
+            label: qsTr("Running for")
+            value: root.duration(root.v.uptimeSeconds)
+            tip: qsTr("Since Flux Broadcaster started.")
+        }
         Line {
             label: qsTr("Disk space available")
             value: root.v.diskFreeGb >= 0 ? root.number(root.v.diskFreeGb, 1) + " GB" : "—"

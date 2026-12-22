@@ -32,6 +32,7 @@ QVariantMap defaults()
         {QStringLiteral("guidesProgram"), true},      /* and on the Program monitor */
         {QStringLiteral("previewAspectLock"), true},  /* and keep a source's shape */
         {QStringLiteral("thumbnailInterval"), 0.0},
+        {QStringLiteral("unloadHiddenSources"), false}, /* EngineController::applyUnloadHidden */
         {QStringLiteral("hotkeyFocus"), QStringLiteral("always")}, /* always, background, focused */
         {QStringLiteral("standardHotkeys"), true},                 /* Space, Ctrl+1..9 and the other standard keys; off on a new install */
         {QStringLiteral("hotkeyStandardGlobal"), false},           /* standard keys from other programs too */

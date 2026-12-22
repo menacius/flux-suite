@@ -19,6 +19,9 @@
  *   timers...       the timers on projectors (ProjectorTimers)
  *   colorRecent     the colour selector's recent colours ("#RRGGBB[AA]")
  *   colorPickerMode the colour picker's numbers: 0 RGB, 1 HSB
+ *   deviceNames     the user's names for devices, { id: name }: cameras by
+ *                   symbolic link, audio endpoints and ASIO drivers by id
+ *                   (Settings → Devices; media::set_device_names)
  *   remoteEnabled, remotePort, remoteAuth, remotePassword
  *                   the remote API (RemoteServer): off, 4455, on, made on
  *                   first use

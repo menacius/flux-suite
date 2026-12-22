@@ -15,6 +15,7 @@
 #include <wrl/implements.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 
 namespace flux::broadcaster::media {
@@ -91,6 +92,25 @@ bool audio_input_kind_from_id(const std::string &id, AudioInputKind &kind)
     return true;
 }
 
+namespace {
+std::mutex g_deviceNamesMutex;
+std::map<std::string, std::string> g_deviceNames;
+} // namespace
+
+void set_device_names(std::map<std::string, std::string> names)
+{
+    std::erase_if(names, [](const auto &entry) { return entry.first.empty() || entry.second.empty(); });
+    std::lock_guard lock(g_deviceNamesMutex);
+    g_deviceNames = std::move(names);
+}
+
+std::string device_name(const std::string &id, const std::string &fallback)
+{
+    std::lock_guard lock(g_deviceNamesMutex);
+    const auto found = g_deviceNames.find(id);
+    return found != g_deviceNames.end() ? found->second : fallback;
+}
+
 std::vector<AudioDevice> list_audio_devices(bool outputs)
 {
     ComScope com;
@@ -117,9 +137,10 @@ std::vector<AudioDevice> list_audio_devices(bool outputs)
             PROPVARIANT name;
             PropVariantInit(&name);
             if (SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName, &name)) && name.vt == VT_LPWSTR)
-                entry.name = narrow(name.pwszVal);
+                entry.deviceName = narrow(name.pwszVal);
             PropVariantClear(&name);
         }
+        entry.name = device_name(entry.id, entry.deviceName);
         devices.push_back(std::move(entry));
     }
     return devices;
@@ -497,10 +518,14 @@ void WasapiInput::run()
     SetThreadDescription(GetCurrentThread(), L"Flux Broadcaster audio capture");
     ComScope com;
     while (!m_stopping) {
+        m_stalled = false;
         if (!captureOnce() && !m_stopping) {
-            /* Device missing or lost: try again shortly. */
+            /* Device missing or lost: try again shortly; one that only went
+             * quiet opens again at once. */
             reset();
-            WaitForSingleObject(m_stopEvent, 2000);
+            std::fprintf(stderr, "[audio] %.3f s: capture of %s failed: %s; trying again\n", now_seconds(),
+                         m_deviceId.empty() ? "the default device" : m_deviceId.c_str(), status().c_str());
+            WaitForSingleObject(m_stopEvent, m_stalled ? 50 : 2000);
         }
     }
 }
@@ -593,9 +618,37 @@ bool WasapiInput::captureOnce()
 
     bool ok = true;
     HANDLE handles[] = {m_stopEvent, ready};
+    /* A device can stop delivering with no error (a USB capture card's
+     * sound) and mostly comes back by itself: the stream stays open, and
+     * the gap becomes silence when it does (pushLocked keeps the time line).
+     * One that brings nothing for this long is opened again. Not loopback
+     * without the silent stream, which is quiet whenever nothing plays. */
+    constexpr double kQuietSeconds = 0.5;
+    constexpr double kStallSeconds = 8.0;
+    const bool watch = !loopback || silence;
+    static std::atomic<int> s_capturing{0};
+    const int capturing = ++s_capturing;
+    const double opened = now_seconds();
+    double lastPacket = opened;
+    bool quiet = false;
+    std::uint64_t delivered = 0;
+    const char *name = m_deviceId.empty() ? "the default device" : m_deviceId.c_str();
+    /* Diagnostics of a quiet stream: what the stream itself reports. */
+    ComPtr<IAudioClock> clock;
+    client->GetService(IID_PPV_ARGS(&clock));
+    UINT64 clockFrequency = 0;
+    if (clock)
+        clock->GetFrequency(&clockFrequency);
+    std::uint64_t wakeEvents = 0, wakeTimeouts = 0;
+    double lastDiagnosis = 0;
+    bool probed = false;
     while (!m_stopping && ok) {
         /* Loopback only signals while something plays; poll as well. */
-        WaitForMultipleObjects(2, handles, FALSE, 10);
+        const DWORD woke = WaitForMultipleObjects(2, handles, FALSE, 10);
+        if (woke == WAIT_OBJECT_0 + 1)
+            ++wakeEvents;
+        else if (woke == WAIT_TIMEOUT)
+            ++wakeTimeouts;
         if (silence) {
             UINT32 padding = 0;
             BYTE *data = nullptr;
@@ -620,12 +673,83 @@ bool WasapiInput::captureOnce()
             else
                 push(reinterpret_cast<const float *>(data), frames, time);
             capture->ReleaseBuffer(frames);
+            const double now = now_seconds();
+            if (quiet && watch) {
+                std::fprintf(stderr, "[audio] %.3f s: %s delivers again after %.2f s (flags %lu)\n", now, name,
+                             now - lastPacket, static_cast<unsigned long>(bufferFlags));
+                setStatus("Capturing");
+            }
+            quiet = false;
+            lastPacket = now;
+            delivered += frames;
+            wakeEvents = wakeTimeouts = 0;
         }
+        const double now = now_seconds();
         if (FAILED(hr)) {
             ok = false; /* AUDCLNT_E_DEVICE_INVALIDATED: unplugged or format changed */
             setStatus("Device lost; retrying");
+            std::fprintf(stderr, "[audio] %.3f s: %s lost (0x%08lx)\n", now, name, static_cast<unsigned long>(hr));
+        } else if (watch && !quiet && now - lastPacket > kQuietSeconds) {
+            quiet = true;
+            std::fprintf(stderr,
+                         "[audio] %.3f s: %s went quiet (%.1f s after opening, %llu frames; %d captures open)\n",
+                         now, name, lastPacket - opened, static_cast<unsigned long long>(delivered), capturing);
+        } else if (watch && quiet && now - lastDiagnosis >= 0.5) {
+            lastDiagnosis = now;
+            UINT32 padding = 0;
+            const HRESULT paddingHr = client->GetCurrentPadding(&padding);
+            UINT64 devicePosition = 0, qpc = 0;
+            if (clock)
+                clock->GetPosition(&devicePosition, &qpc);
+            std::fprintf(stderr,
+                         "[audio-diag] %.3f s: quiet %.2f s; padding %u (0x%08lx); device clock %.3f s; "
+                         "woken by event %llu, by timeout %llu\n",
+                         now, now - lastPacket, padding, static_cast<unsigned long>(paddingHr),
+                         clockFrequency ? double(devicePosition) / double(clockFrequency) : -1.0,
+                         static_cast<unsigned long long>(wakeEvents), static_cast<unsigned long long>(wakeTimeouts));
+            /* Once per stream: does a fresh stream in this process, on the
+             * same device and format, get sound? */
+            if (!probed) {
+                probed = true;
+                ComPtr<IAudioClient> second;
+                ComPtr<IAudioCaptureClient> secondCapture;
+                std::uint64_t got = 0;
+                HRESULT secondHr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, &second);
+                if (SUCCEEDED(secondHr))
+                    secondHr = second->Initialize(AUDCLNT_SHAREMODE_SHARED, flags & ~AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                                  2'000'000, 0, reinterpret_cast<WAVEFORMATEX *>(&format), nullptr);
+                if (SUCCEEDED(secondHr))
+                    secondHr = second->GetService(IID_PPV_ARGS(&secondCapture));
+                if (SUCCEEDED(secondHr))
+                    secondHr = second->Start();
+                const double probeStart = now_seconds();
+                while (SUCCEEDED(secondHr) && now_seconds() - probeStart < 1.0) {
+                    Sleep(10);
+                    UINT32 next = 0;
+                    while (SUCCEEDED(secondCapture->GetNextPacketSize(&next)) && next > 0) {
+                        BYTE *data = nullptr;
+                        UINT32 n = 0;
+                        DWORD f = 0;
+                        if (FAILED(secondCapture->GetBuffer(&data, &n, &f, nullptr, nullptr)))
+                            break;
+                        got += n;
+                        secondCapture->ReleaseBuffer(n);
+                    }
+                }
+                if (second)
+                    second->Stop();
+                std::fprintf(stderr, "[audio-diag] %.3f s: a fresh stream in this process got %llu frames in 1 s (0x%08lx)\n",
+                             now_seconds(), static_cast<unsigned long long>(got), static_cast<unsigned long>(secondHr));
+            }
+        } else if (watch && now - lastPacket > kStallSeconds) {
+            ok = false;
+            m_stalled = true;
+            setStatus("No sound from the device; opening it again");
+            std::fprintf(stderr, "[audio] %.3f s: %s brought nothing for %.0f s; opening it again\n", now, name,
+                         kStallSeconds);
         }
     }
+    --s_capturing;
     client->Stop();
     if (silenceClient)
         silenceClient->Stop();
@@ -711,6 +835,8 @@ void ProcessLoopbackInput::run()
     while (!m_stopping) {
         if (!captureOnce() && !m_stopping) {
             reset();
+            std::fprintf(stderr, "[audio] %.3f s: application audio failed: %s; trying again\n", now_seconds(),
+                         status().c_str());
             WaitForSingleObject(m_stopEvent, 2000);
         }
     }

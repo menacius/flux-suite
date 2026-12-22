@@ -209,6 +209,64 @@ Panel {
         sceneMenu.popup()
     }
 
+    /* A scene dragged within the dock goes to another place in the list (it
+     * is still dragged to the Sources and the Downstream Keyer as before). */
+    component SceneReorder: DropArea {
+        id: reorder
+        required property var view
+        /* grid: before or after the cell under the pointer; list: the row. */
+        property bool grid: false
+        readonly property string sceneMime: "application/x-flux-scene"
+        property int to: -1
+        property rect marker: Qt.rect(0, 0, 0, 0)
+        function look(x, y) {
+            const p = view.mapFromItem(reorder, x, y)
+            const cx = p.x + view.contentX, cy = p.y + view.contentY
+            const item = view.itemAt(cx, cy)
+            const count = EngineController.scenes.length
+            if (!item) {
+                to = count
+                const last = view.itemAtIndex(count - 1)
+                marker = last ? (grid ? Qt.rect(last.x + last.width - 1, last.y, 3, last.height)
+                                      : Qt.rect(0, last.y + last.height, view.width, 3))
+                              : Qt.rect(0, 0, view.width, 3)
+                return
+            }
+            const after = grid ? cx > item.x + item.width / 2 : cy > item.y + item.height / 2
+            to = item.index + (after ? 1 : 0)
+            marker = grid ? Qt.rect(after ? item.x + item.width - 1 : item.x - 1, item.y, 3, item.height)
+                          : Qt.rect(0, (after ? item.y + item.height : item.y) - 1, view.width, 3)
+        }
+        anchors.fill: view
+        onEntered: (drag) => {
+            drag.accepted = drag.formats.indexOf(sceneMime) >= 0
+            if (drag.accepted)
+                look(drag.x, drag.y)
+        }
+        onPositionChanged: (drag) => look(drag.x, drag.y)
+        onExited: to = -1
+        onDropped: (drop) => {
+            look(drop.x, drop.y)
+            const at = to
+            to = -1
+            const index = EngineController.scenes.findIndex(s => String(s.id) === drop.getDataAsString(sceneMime).split("\n")[0])
+            if (index >= 0 && at >= 0) {
+                EngineController.dragScene(index, at)
+                drop.acceptProposedAction()
+            }
+        }
+        Rectangle {
+            parent: reorder.view.contentItem
+            visible: reorder.containsDrag && reorder.to >= 0
+            x: reorder.marker.x
+            y: reorder.marker.y
+            width: reorder.marker.width
+            height: reorder.marker.height
+            color: Theme.accent
+            z: 10
+        }
+    }
+
     /* Double-click on a scene: rename it in place. */
     component RenameField: TextField {
         property int sceneIndex: -1
@@ -291,6 +349,9 @@ Panel {
             }
         }
     }
+
+    SceneReorder { view: list; visible: list.visible; enabled: list.visible }
+    SceneReorder { view: grid; grid: true; visible: grid.visible; enabled: grid.visible }
 
     GridView {
         id: grid

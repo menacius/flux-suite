@@ -195,11 +195,32 @@ bool transition_kind_from_id(const std::string &id, TransitionKind &kind);
 /* The luma wipe's patterns, by stable id (kWipePatterns): the index is what
  * the shader draws. */
 
-/* How far a transition's picture is, 0 to 1, from its share of the time. */
-inline float transition_mix(double progress)
+/* The timing of OBS's transitions (plugins/obs-transitions). The time goes
+ * evenly from 0 to 1; Swipe and Slide move by cubic_ease_in_out of it, Fade
+ * and Luma Wipe by the time itself, Fade to Color by smoothstep on each side
+ * of its point (in the shader). */
+inline float cubic_ease_in_out(float t)
+{
+    if (t < 0.5f)
+        return 4.0f * t * t * t;
+    const float temp = 2.0f * t - 2.0f;
+    return (t - 1.0f) * temp * temp + 1.0f;
+}
+
+/* OBS's smoothstep (transition-fade-to-color.c), from min to max. */
+inline float obs_smoothstep(float min, float max, float x)
+{
+    const float d = max - min;
+    x = d != 0.0f ? std::clamp((x - min) / d, 0.0f, 1.0f) : (x >= max ? 1.0f : 0.0f);
+    return x * x * (3.0f - 2.0f * x);
+}
+
+/* How far the picture of a transition of this kind is, from its share of the
+ * time: what the shader gets. Fade to Color gets the time itself. */
+inline float transition_picture(TransitionKind kind, double progress)
 {
     const float t = float(std::clamp(progress, 0.0, 1.0));
-    return t * t * (3.0f - 2.0f * t); /* eases in and out */
+    return kind == TransitionKind::Swipe || kind == TransitionKind::Slide ? cubic_ease_in_out(t) : t;
 }
 
 struct ActiveTransition {
@@ -219,6 +240,17 @@ struct ActiveTransition {
     SourceId media = 0;            /* Stinger: the video */
     float point = 0.5f;            /* Stinger: the share at which the scenes are cut */
     bool audioCrossfade = false;   /* Stinger: crossfade instead of out, then in */
+    /* Stinger with a track matte (OBS's): the scenes mix by the matte's
+     * brightness instead of cutting at the point (which is then the sound's
+     * only). Horizontal: the stinger on the left of the video, the matte on
+     * the right; Vertical: the stinger on top, the matte below; Mask: the
+     * video is all matte, and no stinger is drawn. */
+    enum class Matte { None, Horizontal, Vertical, Mask };
+    Matte matte = Matte::None;
+    bool invertMatte = false;
+    /* Stinger: the share of the time its video lasts; after it (OBS's last
+     * quarter of a second) the video is no longer drawn, as OBS clears it. */
+    float videoEnd = 1.0f;
 };
 
 /* The level of the sound of what leaves and what comes in, with the picture:

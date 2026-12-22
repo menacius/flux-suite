@@ -41,6 +41,13 @@ Lohmann) and Mbed TLS (copyright the Mbed TLS Contributors). The license texts a
 `LICENSES/usrsctp-BSD-3-Clause.txt`, `LICENSES/nlohmann-json-MIT.txt` and
 `LICENSES/mbedTLS-License.txt`.
 
+The Luma Wipe transition of Flux Broadcaster uses the wipe images of OBS
+Studio 32.1.2 (https://obsproject.com, `plugins/obs-transitions/data/luma_wipes`),
+copyright the OBS Project contributors, GPL-2.0-or-later, used here under
+GPL-3.0-or-later. They are in `apps/flux-broadcaster/resources/luma_wipes`,
+unchanged, and are built into the program. Its transitions follow the shaders
+and timing of OBS Studio's obs-transitions plugin, under the same license.
+
 Its browser sources use the loader of the Microsoft WebView2 SDK, copyright
 (C) Microsoft Corporation, under the license in
 `LICENSES/WebView2-SDK-License.txt`. The WebView2 runtime itself is part of

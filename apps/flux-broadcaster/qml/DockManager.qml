@@ -24,7 +24,7 @@ Item {
     readonly property var areaNames: ["left", "right", "bottom"]
     readonly property var dockNames: ({
         scenes: qsTr("Scenes"), sources: qsTr("Sources"), properties: qsTr("Properties"),
-        performance: qsTr("Performance"), mixer: qsTr("Audio mixer"), titles: qsTr("Graphics"),
+        performance: qsTr("Performance stats"), mixer: qsTr("Audio mixer"), titles: qsTr("Graphics"),
         outputs: qsTr("Outputs"), masks: qsTr("Cameras & Masks"), cues: qsTr("Live Text Cues"),
         keyer: qsTr("Downstream Keyer"), teleprompter: qsTr("Teleprompter"), transitions: qsTr("Scene Transitions"), media: qsTr("Media Controls")
     })

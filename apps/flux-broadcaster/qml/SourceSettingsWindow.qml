@@ -393,7 +393,7 @@ FluxWindow {
                     SettingRow {
                         visible: win.kindId === "camera"
                         label: qsTr("Camera sound")
-                        SettingChoice { icons: ["audio-input", "volume-muted"];
+                        SettingChoice { icons: ["audio-input", "volume-muted"]; iconName: "audio-input"
                             Layout.fillWidth: true
                             options: [{id: "auto", label: qsTr("Automatic (the camera's microphone or HDMI)")}, {id: "none", label: qsTr("No sound")}]
                                      .concat(win.audioInputs.map(d => ({id: d.id, label: d.name})))
@@ -509,7 +509,10 @@ FluxWindow {
                     label: win.kindId === "camera" ? qsTr("Camera") : win.kindId === "audio_app" ? qsTr("Application")
                            : win.audioKind ? qsTr("Device") : win.kindId === "ndi" ? qsTr("NDI source")
                            : win.kindId === "window" ? qsTr("Window") : qsTr("Display")
-                    SettingChoice { iconName: "audio-input";
+                    SettingChoice {
+                        iconName: ({ camera: "source-camera", display: "source-display", window: "source-window",
+                                     ndi: "source-ndi", audio_app: "audio-app", audio_output: "audio-desktop" })[win.kindId]
+                                  || "audio-input"
                         Layout.fillWidth: true
                         options: win.choices
                         value: win.settings[win.targetKey] || ""
@@ -769,6 +772,31 @@ FluxWindow {
                                   : qsTr("Goes on from where it was.")
                     checked: (win.settings.restartOnActive || "1") === "1"
                     onToggled: (on) => win.set("restartOnActive", on ? "1" : "0")
+                }
+                SettingRow {
+                    /* Only for a file with both (or one already left out, to bring it back). */
+                    visible: win.tab === "general" && win.kindId === "media" &&
+                             ((win.media.fileVideo === true && win.media.fileAudio === true) ||
+                              (win.settings.streams || "both") !== "both")
+                    label: qsTr("Load")
+                    SettingChoice { icons: ["source-media", "photo", "volume"];
+                        Layout.fillWidth: true
+                        options: [{id: "both", label: qsTr("Video and audio")},
+                                  {id: "video", label: qsTr("Video only")},
+                                  {id: "audio", label: qsTr("Audio only")}]
+                        value: win.settings.streams || "both"
+                        onChosen: (id) => win.set("streams", id)
+                    }
+                }
+                Text {
+                    visible: win.tab === "general" && win.kindId === "media" && (win.settings.streams || "both") !== "both"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: win.settings.streams === "video" ? qsTr("The audio is not loaded: the source is not in the audio mixer.")
+                                                           : qsTr("The video is not loaded: only the sound plays.")
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize - 1
                 }
                 FluxSwitch {
                     visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive

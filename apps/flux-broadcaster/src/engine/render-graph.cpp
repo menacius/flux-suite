@@ -86,16 +86,20 @@ SrvRequest PassContext::srv(RGHandle handle) const
 
 D3D12_GPU_DESCRIPTOR_HANDLE PassContext::srvTable(const std::vector<SrvRequest> &srvs) const
 {
-    DescriptorRange range = m_context->allocateShaderVisible(static_cast<std::uint32_t>(srvs.size()));
+    /* The whole table the root signature has (kSrvTableSize), the rest null
+     * views, so every descriptor it covers is valid. */
+    const std::uint32_t count = std::max(static_cast<std::uint32_t>(srvs.size()), kSrvTableSize);
+    DescriptorRange range = m_context->allocateShaderVisible(count);
     D3D12_CPU_DESCRIPTOR_HANDLE cpu = range.cpu;
-    for (const SrvRequest &request : srvs) {
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const SrvRequest request = i < srvs.size() ? srvs[i] : SrvRequest{};
         D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
-        desc.Format = request.format;
+        desc.Format = request.resource ? request.format : DXGI_FORMAT_R8G8B8A8_UNORM;
         desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         desc.Texture2D.MipLevels = 1;
         desc.Texture2D.PlaneSlice = request.plane;
-        m_context->device()->CreateShaderResourceView(request.resource, request.resource ? &desc : nullptr, cpu);
+        m_context->device()->CreateShaderResourceView(request.resource, &desc, cpu);
         cpu.ptr += m_context->srvDescriptorSize();
     }
     return range.gpu;

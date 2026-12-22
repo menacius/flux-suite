@@ -129,6 +129,9 @@ public:
      * device (the outputs' mix and the "monitor only" ones), except one
      * captured from that device. */
     void setMonitorMaster(bool on);
+    /* The master volume (linear): every track the outputs hear, and their
+     * meters; changes ramp over a block. Monitoring is not affected. */
+    void setMasterGain(float gain);
     /* Monitoring the preview: the channels in the preview scene are heard on
      * the monitoring device (not in the outputs). */
     void setMonitorPreview(bool on);
@@ -164,6 +167,8 @@ private:
 
     std::array<std::shared_ptr<AudioMonitor>, kMonitorBuses> m_monitors;
     bool m_monitorMaster = false;
+    float m_masterGain = 1.0f;
+    float m_masterApplied = -1.0f; /* the gain the last block ended on; -1: none yet */
     bool m_monitorPreview = false;
     LoudnessMeter m_loudness;
     std::array<LoudnessMeter, kAudioTracks> m_trackLoudness;

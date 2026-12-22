@@ -45,6 +45,7 @@ enum class Pipeline {
     FsrEasu,       /* FSR 1 upscale: linear picture to perceptual, premultiplied */
     FsrRcas,       /* FSR 1 sharpen: back to a linear picture */
     TestPattern,
+    ConvertUyvy,   /* a UYVY frame (packed pixel pairs) to 8-bit sRGB, 1:1 */
     Copy,
     Downscale,     /* an opaque canvas picture to a smaller size (area mean) */
     Crossfade,

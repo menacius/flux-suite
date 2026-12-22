@@ -4,7 +4,9 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import Flux.Broadcaster
 
-/* A transition's properties: its name and what its kind has to set. */
+/* A transition's properties: its name and what its kind has to set, as the
+ * properties of OBS's transitions (plugins/obs-transitions): the same
+ * settings, ranges, defaults and order. */
 FluxWindow {
     id: win
     property int transitionId: 0
@@ -14,7 +16,7 @@ FluxWindow {
 
     title: qsTr("Transition: %1").arg(info.name || "")
     width: 460
-    height: 640
+    height: 720
     minimumWidth: 420
     minimumHeight: 520
 
@@ -26,7 +28,7 @@ FluxWindow {
             + "&in=" + (get("swipeIn", false) === true ? 1 : 0)
             + "&c=" + String(get("color", "#000000")).replace("#", "")
             + "&cp=" + get("colorPoint", 50)
-            + "&pat=" + EngineController.wipePatternIndex(get("pattern", "left_to_right"))
+            + "&pat=" + EngineController.wipePatternIndex(get("pattern", "linear_h"))
             + "&soft=" + get("softness", 3)
             + "&inv=" + (get("invert", false) === true ? 1 : 0)
     }
@@ -54,6 +56,7 @@ FluxWindow {
         nameFilters: [qsTr("Video (*.mov *.webm *.mp4 *.mkv *.avi)"), qsTr("All files (*)")]
         onAccepted: win.set("path", selectedFile.toString())
     }
+    FluxColorPopup { id: colorPopup }
 
     component Choice: RowLayout {
         id: choice
@@ -126,31 +129,43 @@ FluxWindow {
                 }
             }
 
-            /* Fade to Color */
+            /* Fade to Color: Color, Peak Color Point */
             RowLayout {
                 visible: win.kind === "fade_color"
                 spacing: 8
                 Text { text: qsTr("Color"); Layout.fillWidth: true; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
-                Repeater {
-                    model: ["#000000", "#ffffff", "#c0392b", "#1f618d"]
-                    delegate: Rectangle {
-                        required property string modelData
-                        width: 24; height: 24; radius: Theme.r(4)
-                        color: modelData
-                        border.width: win.get("color", "#000000") === modelData ? 2 : 1
-                        border.color: win.get("color", "#000000") === modelData ? Theme.accent : Theme.borderStrong
-                        TapHandler { onTapped: win.set("color", parent.modelData) }
-                    }
+                Rectangle {
+                    width: 24; height: 24; radius: Theme.r(4)
+                    color: win.get("color", "#000000")
+                    border.color: Theme.borderStrong
                 }
                 FormField {
                     Layout.preferredWidth: 80
                     text: win.get("color", "#000000")
                     onEditingFinished: if (/^#[0-9a-fA-F]{6}$/.test(text)) win.set("color", text.toLowerCase())
                 }
+                FluxButton {
+                    id: colorButton
+                    text: qsTr("Select Color"); compact: true
+                    onClicked: colorPopup.choose(colorButton, win.get("color", "#000000"),
+                                                 (c) => win.set("color", String(c).slice(0, 7).toLowerCase()), false, qsTr("Color"))
+                }
             }
-            Number { visible: win.kind === "fade_color"; label: qsTr("Point at which it is all color"); suffix: "%"; key: "colorPoint"; fallback: 50 }
+            RowLayout {
+                visible: win.kind === "fade_color"
+                spacing: 8
+                Text { text: qsTr("Peak Color Point"); Layout.fillWidth: true; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
+                FluxSlider {
+                    id: pointSlider
+                    Layout.preferredWidth: 150
+                    from: 0; to: 100; stepSize: 1
+                    value: win.get("colorPoint", 50)
+                    onMoved: win.set("colorPoint", Math.round(value))
+                }
+                Number { compact: true; suffix: "%"; key: "colorPoint"; fallback: 50; from: 0; to: 100 }
+            }
 
-            /* Swipe and Slide */
+            /* Swipe: Direction, Swipe In. Slide: Direction. */
             Choice {
                 visible: win.kind === "swipe" || win.kind === "slide"
                 icons: ["arrow-left", "arrow-right", "arrow-up", "arrow-down"]
@@ -160,18 +175,25 @@ FluxWindow {
             }
             FormCheck {
                 visible: win.kind === "swipe"
-                text: qsTr("Swipe in: the new scene comes over the old one")
+                text: qsTr("Swipe In")
                 checked: win.get("swipeIn", false) === true
                 onToggled: win.set("swipeIn", checked)
             }
 
-            /* Luma Wipe */
+            /* Luma Wipe: Image, Softness (0 to 1, step 0.05, 0.03), Invert.
+             * Softness is kept in hundredths. */
             Choice {
                 visible: win.kind === "luma_wipe"
-                label: qsTr("Pattern"); key: "pattern"; fallback: "left_to_right"
-                options: EngineController.wipePatterns.filter(o => !o.legacy || o.id === win.get("pattern", "left_to_right"))
+                label: qsTr("Image"); key: "pattern"; fallback: "linear_h"
+                options: EngineController.wipePatterns.filter(o => !o.legacy || o.id === win.get("pattern", "linear_h"))
             }
-            Number { visible: win.kind === "luma_wipe"; label: qsTr("Softness"); suffix: "%"; key: "softness"; fallback: 3 }
+            NumberField {
+                visible: win.kind === "luma_wipe"
+                label: qsTr("Softness")
+                decimals: 2; step: 0.05; from: 0; to: 1
+                value: win.get("softness", 3) / 100
+                onCommitted: (v) => win.set("softness", Math.round(v * 100 * 1000) / 1000)
+            }
             FormCheck {
                 visible: win.kind === "luma_wipe"
                 text: qsTr("Invert")
@@ -187,7 +209,7 @@ FluxWindow {
                     Layout.fillWidth: true
                     readOnly: true
                     text: win.get("path", "")
-                    placeholderText: qsTr("No video chosen")
+                    placeholderText: qsTr("Video File")
                 }
                 FluxButton { text: qsTr("Browse…"); compact: true; onClicked: videoDialog.open() }
             }
@@ -200,38 +222,79 @@ FluxWindow {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
             }
+            /* OBS's order: Transition Point Type, hardware decoding, Preload
+             * Video to RAM, Transition Point, the track matte, Audio
+             * Monitoring, Audio Fade Style. */
             Choice {
                 visible: win.kind === "stinger"
                 icons: ["clock", "photo"]
-                label: qsTr("Transition point in"); key: "pointType"; fallback: "ms"
-                options: [{ id: "ms", label: qsTr("Time (ms)") }, { id: "frame", label: qsTr("Frames") }]
+                label: win.get("trackMatte", false) === true ? qsTr("Audio Transition Point Type") : qsTr("Transition Point Type")
+                key: "pointType"; fallback: "ms"
+                options: [{ id: "ms", label: qsTr("Time") }, { id: "frame", label: qsTr("Frame") }]
+            }
+            FormCheck {
+                visible: win.kind === "stinger"
+                text: qsTr("Use hardware decoding when available")
+                checked: win.get("hardware", true) === true
+                onToggled: win.set("hardware", checked)
+            }
+            FormCheck {
+                id: preloadCheck
+                visible: win.kind === "stinger"
+                text: qsTr("Preload Video to RAM")
+                checked: win.get("preload", false) === true
+                onToggled: win.set("preload", checked)
+                ToolTip.visible: hovered
+                ToolTip.delay: 500
+                ToolTip.text: qsTr("Load the entire Stinger to RAM, avoiding real-time decoding during playback.\nRequires a lot of RAM (a typical 5 second 1080p60 video takes ~1 GB).")
             }
             Number {
                 visible: win.kind === "stinger"
-                label: qsTr("Transition point")
-                suffix: win.get("pointType", "ms") === "frame" ? qsTr("frame") : "ms"
-                key: "point"; fallback: 500
+                label: win.get("pointType", "ms") === "frame" ? qsTr("Transition Point (frame)") : qsTr("Transition Point")
+                suffix: win.get("pointType", "ms") === "frame" ? "" : "ms"
+                key: "point"; fallback: 500; from: 0; to: 120000
             }
-            Choice {
+            /* Use a Track Matte: OBS's checkable group. */
+            FormCheck {
                 visible: win.kind === "stinger"
-                iconName: "volume"
-                label: qsTr("Audio fade style"); key: "audioFade"; fallback: "fade_out_in"
-                options: [{ id: "fade_out_in", label: qsTr("Fade out, then fade in") }, { id: "crossfade", label: qsTr("Crossfade") }]
+                text: qsTr("Use a Track Matte")
+                checked: win.get("trackMatte", false) === true
+                onToggled: win.set("trackMatte", checked)
+            }
+            ColumnLayout {
+                visible: win.kind === "stinger" && win.get("trackMatte", false) === true
+                Layout.fillWidth: true
+                Layout.leftMargin: 18
+                spacing: 10
+                Choice {
+                    Layout.fillWidth: true
+                    iconName: "stack-2"
+                    label: qsTr("Matte Layout"); key: "matteLayout"; fallback: "horizontal"
+                    options: [{ id: "horizontal", label: qsTr("Same file, side-by-side (stinger on the left, track matte on the right)") },
+                              { id: "vertical", label: qsTr("Same file, stacked (stinger on top, track matte at the bottom)") },
+                              { id: "mask", label: qsTr("Mask only") }]
+                }
+                FormCheck {
+                    text: qsTr("Invert Matte Colors")
+                    checked: win.get("invertMatte", false) === true
+                    onToggled: win.set("invertMatte", checked)
+                }
             }
             Choice {
                 visible: win.kind === "stinger"
                 icons: ["volume-muted", "headphones", "volume"]
-                label: qsTr("Audio monitoring"); key: "monitor"; fallback: "off"
-                options: [{ id: "off", label: qsTr("Off") }, { id: "only", label: qsTr("Monitor only") },
-                          { id: "both", label: qsTr("Monitor and output") }]
+                label: qsTr("Audio Monitoring"); key: "monitor"; fallback: "off"
+                options: [{ id: "off", label: qsTr("Monitor Off") }, { id: "only", label: qsTr("Monitor Only (mute output)") },
+                          { id: "both", label: qsTr("Monitor and Output") }]
+            }
+            Choice {
+                visible: win.kind === "stinger"
+                iconName: "volume"
+                label: qsTr("Audio Fade Style"); key: "audioFade"; fallback: "fade_out_in"
+                options: [{ id: "fade_out_in", label: qsTr("Fade out to transition point then fade in") },
+                          { id: "crossfade", label: qsTr("Crossfade") }]
             }
             Number { visible: win.kind === "stinger"; label: qsTr("Volume"); suffix: "dB"; key: "volumeDb"; fallback: 0 }
-            FormCheck {
-                visible: win.kind === "stinger"
-                text: qsTr("Hardware decoding")
-                checked: win.get("hardware", true) === true
-                onToggled: win.set("hardware", checked)
-            }
             Item { Layout.fillHeight: true }
         }
         WindowFooter {

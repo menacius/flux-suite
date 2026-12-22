@@ -787,7 +787,7 @@ ApplicationWindow {
         Panel {
             id: performanceDock
             dockId: "performance"
-            title: qsTr("Performance")
+            title: qsTr("Performance stats")
             actions: FluxButton {
                 iconName: "refresh"
                 compact: true
@@ -905,6 +905,8 @@ ApplicationWindow {
                 anchors.margins: 10
                 master: true
                 name: qsTr("Master")
+                volumeDb: OutputController.masterVolumeDb
+                onVolumeMoved: (db) => OutputController.masterVolumeDb = db
                 level: OutputController.levels["master"] || [-90, -90]
                 loudness: OutputController.loudness
                 onLoudnessResetRequested: OutputController.resetLoudness()

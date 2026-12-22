@@ -9,6 +9,7 @@
 #include "compositor_ps_luma.h"
 #include "compositor_ps_monitor.h"
 #include "compositor_ps_nv12.h"
+#include "compositor_ps_uyvy.h"
 #include "compositor_ps_rgba.h"
 #include "compositor_ps_rgba_premultiplied.h"
 #include "compositor_ps_rgbx.h"
@@ -35,7 +36,7 @@ CompositorPipelines::CompositorPipelines(ID3D12Device *device)
 {
     D3D12_DESCRIPTOR_RANGE textures{};
     textures.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    textures.NumDescriptors = 2;
+    textures.NumDescriptors = kSrvTableSize;
     textures.BaseShaderRegister = 0;
     textures.OffsetInDescriptorsFromTableStart = 0;
 
@@ -123,6 +124,7 @@ CompositorPipelines::CompositorPipelines(ID3D12Device *device)
     create(Pipeline::FsrEasu, bytecode(g_ps_fsr_easu, sizeof(g_ps_fsr_easu)), false, canvas);
     create(Pipeline::FsrRcas, bytecode(g_ps_fsr_rcas, sizeof(g_ps_fsr_rcas)), false, canvas);
     create(Pipeline::TestPattern, bytecode(g_ps_test_pattern, sizeof(g_ps_test_pattern)), false, kSdrFormat);
+    create(Pipeline::ConvertUyvy, bytecode(g_ps_uyvy, sizeof(g_ps_uyvy)), false, kSdrFormat);
     create(Pipeline::Copy, bytecode(g_ps_copy, sizeof(g_ps_copy)), false, canvas);
     create(Pipeline::Downscale, bytecode(g_ps_downscale, sizeof(g_ps_downscale)), false, canvas);
     create(Pipeline::Crossfade, bytecode(g_ps_crossfade, sizeof(g_ps_crossfade)), false, canvas);

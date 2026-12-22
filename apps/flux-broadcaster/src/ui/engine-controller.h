@@ -253,6 +253,15 @@ public:
     /* Sources: kind is test_pattern, color, display, window, camera, image.
      * For display/window/camera, targets(kind) lists what can be chosen. */
     Q_INVOKABLE QVariantList targets(const QString &kind) const;
+    /* Devices for Settings → Devices, each { id, name (the user's, or
+     * empty), deviceName (the system's), connected }: kind "camera" (id: the
+     * symbolic link), "audio_input" (WASAPI and ASIO), "audio_output"; or
+     * "missing", names given to devices not connected now. */
+    Q_INVOKABLE QVariantList devices(const QString &kind) const;
+    /* The user's name for a device, kept in settings.json (deviceNames);
+     * empty: the system's name again. Sources of the device still called by
+     * the old name take the new one. */
+    Q_INVOKABLE void setDeviceName(const QString &id, const QString &name);
     Q_INVOKABLE void addSource(const QString &kind, const QString &target, const QString &label,
                                const QString &name = {}, bool visible = true);
     /* "Add existing": sources of a kind (id), and one more layer of one. */
@@ -278,6 +287,10 @@ public:
     Q_INVOKABLE void setKeyGroupOn(int group, bool on);
     Q_INVOKABLE void setKeyGroupExpanded(int group, bool expanded);
     Q_INVOKABLE void setKeyGroupScene(int group, int scene, bool assigned);
+    /* The keyer's list as dragged, top first: {key}, {group} (a header; the
+     * keys after it are in it) and {transitions}. Keys before any header are
+     * on their own. Refused when a group would hold the same picture twice. */
+    Q_INVOKABLE void arrangeKeys(const QVariantList &rows);
     Q_INVOKABLE void addImage(const QUrl &file);
     /* A media file, or a URL (srt://, rtmp://, rtsp://, udp://, http(s)). */
     Q_INVOKABLE void addMedia(const QUrl &file);
@@ -311,6 +324,9 @@ public:
     /* up, down, top, bottom */
     Q_INVOKABLE void orderSelected(const QString &action);
     Q_INVOKABLE void dragLayer(int from, int to, int group);
+    /* A group dragged as one: before the layer at `to` (the list's size: to
+     * the end), never inside another group. */
+    Q_INVOKABLE void dragGroup(int group, int to);
     QVariantList layerGroups() const;
     Q_INVOKABLE void groupSelected();
     Q_INVOKABLE void ungroup(int group);
@@ -340,6 +356,9 @@ public:
     Q_INVOKABLE void finishEdit();
     Q_INVOKABLE void duplicateScene(int index);
     Q_INVOKABLE void moveScene(int index, int delta);
+    /* Dragged in the list: the scene at `from` goes before the one at `to`
+     * (the number of scenes: to the end). */
+    Q_INVOKABLE void dragScene(int from, int to);
     Q_INVOKABLE void setLayerVisible(int index, bool visible);
     Q_INVOKABLE void setLayerLocked(int index, bool locked);
     /* x, y, width, height, rotation, opacity (0..100), cropLeft, cropTop,
@@ -585,6 +604,8 @@ private:
      * settings after delayMs (a camera needs the old one gone first). */
     void reopenSource(flux::broadcaster::engine::SourceId id, int delayMs);
     void applyThumbnailInterval();
+    /* settings.json's deviceNames to the engine. */
+    void applyDeviceNames();
 
     flux::broadcaster::engine::SourceId createSource(flux::broadcaster::engine::SourceKind kind,
                                                      const flux::broadcaster::engine::SourceSettings &settings,
@@ -637,6 +658,9 @@ private:
         SourceRecord source;
     };
     std::vector<ClipboardLayer> m_clipboard;
+    /* The groups copied whole (every layer of them in m_clipboard): pasted
+     * as groups again, in whatever scene. */
+    std::vector<flux::broadcaster::engine::LayerGroup> m_clipboardGroups;
     std::optional<flux::broadcaster::engine::LayerTransform> m_copiedTransform;
     std::optional<std::pair<std::vector<flux::broadcaster::engine::VideoFilter>,
                             std::vector<flux::broadcaster::media::AudioFilterSpec>>>
@@ -646,6 +670,11 @@ private:
     void setSelection(const std::vector<int> &indices, int primary);
     bool isLocked(const flux::broadcaster::engine::Layer &layer) const;
     void applyVisibility(flux::broadcaster::engine::Scene &scene);
+    /* Settings → General "unloadHiddenSources": a source none of whose layers
+     * is visible (in any scene, on any canvas) is closed, its settings kept,
+     * and opened again as soon as one is shown. Titles, scenes, sound-only
+     * sources and what the keyer or a stinger uses stay open. */
+    void applyUnloadHidden();
     void releaseSource(flux::broadcaster::engine::SourceId source);
     QString uniqueSourceName(const QString &wanted, flux::broadcaster::engine::SourceId except) const;
     flux::broadcaster::engine::LayerTransform placedTransform(const flux::broadcaster::engine::Layer &layer) const;
@@ -798,6 +827,9 @@ private:
     QTimer m_thumbnailTimer;
     QTimer m_statsTimer;
     QTimer m_saveTimer;
+    /* Closed by applyUnloadHidden(), to open again when shown. */
+    std::set<flux::broadcaster::engine::SourceId> m_unloaded;
+    QTimer m_unloadTimer; /* again once a hide transition is over */
     QTimer m_transitionTimer;
 };
 

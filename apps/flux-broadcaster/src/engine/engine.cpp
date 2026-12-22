@@ -55,16 +55,40 @@ Engine::Engine()
     /* Outputs exist before the first frame, so the interface can wrap them
      * as soon as it starts. */
     ensureOutputs(Canvas{});
+    m_reaper = std::thread([this] { reap(); });
 }
 
 Engine::~Engine()
 {
     stop();
     m_context->waitForGpu();
+    {
+        std::lock_guard lock(m_reaperMutex);
+        m_reaperStop = true;
+    }
+    m_reaperWake.notify_all();
+    if (m_reaper.joinable())
+        m_reaper.join();
     std::lock_guard lock(m_sourceMutex);
     m_sources.clear();
     m_pendingDestroy.clear();
     m_graveyard.clear();
+}
+
+void Engine::reap()
+{
+    for (;;) {
+        std::vector<std::shared_ptr<Source>> batch;
+        {
+            std::unique_lock lock(m_reaperMutex);
+            m_reaperWake.wait(lock, [&] { return m_reaperStop || !m_reaperQueue.empty(); });
+            if (m_reaperQueue.empty())
+                return;
+            batch.swap(m_reaperQueue);
+        }
+        /* Here, outside the lock: the destructors may take a while. */
+        batch.clear();
+    }
 }
 
 double Engine::clock() const
@@ -101,6 +125,10 @@ MediaSettings media_settings(const SourceSettings &settings)
     media.loop = setting(settings, "loop", "1") == "1";
     media.hardware = setting(settings, "hardware", "1") == "1";
     media.preload = setting(settings, "preload", "1") == "1";
+    media.decodeToMemory = setting(settings, "decodeToMemory", "0") == "1";
+    const std::string streams = setting(settings, "streams", "both");
+    media.skipVideo = streams == "audio";
+    media.skipAudio = streams == "video";
     media.restartOnActive = setting(settings, "restartOnActive", "1") == "1";
     media.closeWhenInactive = setting(settings, "closeWhenInactive", "0") == "1";
     const std::string start = setting(settings, "start", "always");
@@ -1329,7 +1357,25 @@ void Engine::renderFrame(const RenderState &state, double time)
             m_graveyard.emplace_back(std::move(source), m_context->pendingFrameFenceValue());
         m_pendingDestroy.clear();
     }
-    std::erase_if(m_graveyard, [&](const auto &entry) { return entry.second <= m_context->completedFrameValue(); });
+    {
+        /* The GPU is done with them: to the reaper, never destroyed here. */
+        const std::uint64_t completed = m_context->completedFrameValue();
+        std::vector<std::shared_ptr<Source>> done;
+        std::erase_if(m_graveyard, [&](auto &entry) {
+            if (entry.second > completed)
+                return false;
+            done.push_back(std::move(entry.first));
+            return true;
+        });
+        if (!done.empty()) {
+            {
+                std::lock_guard lock(m_reaperMutex);
+                for (auto &source : done)
+                    m_reaperQueue.push_back(std::move(source));
+            }
+            m_reaperWake.notify_one();
+        }
+    }
     collectThumbnails(state);
     {
         std::lock_guard lock(m_ringMutex);
@@ -1349,6 +1395,7 @@ void Engine::renderFrame(const RenderState &state, double time)
 
     const long long cpuStart = qpc();
     ID3D12GraphicsCommandList *list = m_context->beginFrame();
+    m_lateNote.waitMs = double(qpc() - cpuStart) * 1000.0 / double(m_tickFrequency);
     m_context->beginGpuTimer(list);
 
     RenderGraph graph(*m_context, *m_pool);
@@ -1502,6 +1549,9 @@ void Engine::renderFrame(const RenderState &state, double time)
         addConversionPass(graph, found->second, input, draw.color, key.width, key.height);
         drawnSinks.push_back(draw.sink);
     }
+    const long long buildEnd = qpc();
+    m_lateNote.buildMs = double(buildEnd - cpuStart) * 1000.0 / double(m_tickFrequency) - m_lateNote.waitMs;
+    m_lateNote.slowest = m_compositor.slowestSource();
     for (const auto &finish : frame.beforeExecute)
         finish();
     graph.execute(list);
@@ -1537,6 +1587,7 @@ void Engine::renderFrame(const RenderState &state, double time)
     ++m_serial;
 
     const double cpuMs = double(qpc() - cpuStart) * 1000.0 / double(m_tickFrequency);
+    m_lateNote.submitMs = double(qpc() - buildEnd) * 1000.0 / double(m_tickFrequency);
     std::lock_guard lock(m_statsMutex);
     m_stats.cpuFrameMs = m_stats.cpuFrameMs * 0.9 + cpuMs * 0.1;
     m_stats.gpuFrameMs = m_context->lastGpuFrameMs();
@@ -1598,11 +1649,13 @@ void Engine::run()
         }
 
         const long long frameStart = qpc();
+        m_lateNote = {};
         try {
             /* The nominal time of the tick, not the time the thread woke:
              * encoders stamp frames with it. */
             const double time = media::seconds_from_qpc(next);
             updateOnAir(current, time);
+            m_lateNote.onAirMs = double(qpc() - frameStart) * 1000.0 / double(m_tickFrequency);
             renderFrame(current, time);
         } catch (const std::exception &) {
             /* A failed frame (device removed, out of memory) is skipped;
@@ -1633,10 +1686,18 @@ void Engine::run()
             next = tickTime(tick);
             /* Long stalls are rare and worth a line: which tick, how long the
              * frame itself took, and how many ticks were lost. */
+            /* Where the frame's time went: on-air update, waiting for the
+             * GPU to free a frame, building (and the slowest source in it),
+             * executing and submitting the graph. */
             if (missed > 1)
-                std::fprintf(stderr, "[engine] %.3f s: %lld ticks missed (frame took %.1f ms)\n",
+                std::fprintf(stderr,
+                             "[engine] %.3f s: %lld ticks missed (frame took %.1f ms: on air %.1f, GPU wait %.1f, "
+                             "build %.1f [slowest source %llu %s %.1f], execute %.1f)\n",
                              media::seconds_from_qpc(frameStart), missed,
-                             double(now - frameStart) * 1000.0 / double(m_tickFrequency));
+                             double(now - frameStart) * 1000.0 / double(m_tickFrequency), m_lateNote.onAirMs,
+                             m_lateNote.waitMs, m_lateNote.buildMs, (unsigned long long)m_lateNote.slowest.id,
+                             m_lateNote.slowest.id ? source_kind_id(m_lateNote.slowest.kind) : "-",
+                             m_lateNote.slowest.ms, m_lateNote.submitMs);
             std::lock_guard lock(m_statsMutex);
             m_stats.lateFrames += std::uint64_t(missed);
         }

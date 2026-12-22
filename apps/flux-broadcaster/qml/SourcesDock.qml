@@ -34,6 +34,20 @@ Panel {
     }
 
     function openAdd() { addSource.open(null) }
+    /* Rename in the list (as OBS), or in a dialog when the row is hidden in
+     * a closed group. */
+    function renameLayer(index) {
+        const at = rows.findIndex(r => r.layer && r.index === index)
+        if (at >= 0)
+            list.rename(at)
+        else
+            renamer.start(layers[index].source, layers[index].name, 0)
+    }
+    function renameGroup(group) {
+        const at = rows.findIndex(r => r.header && r.header.group === group)
+        if (at >= 0)
+            list.rename(at)
+    }
     function editSettings(page) {
         if (current >= 0 && current < layers.length)
             settingsWindow.edit(layers[current].source, page)
@@ -56,7 +70,7 @@ Panel {
         else if (ctrl && event.key === Qt.Key_V)
             EngineController.pasteLayers(true)
         else if (event.key === Qt.Key_F2 && current >= 0)
-            renamer.start(layers[current].source, layers[current].name, 0)
+            renameLayer(current)
         else
             return false
         return true
@@ -166,7 +180,7 @@ Panel {
         id: itemMenu
         FluxMenuItem { iconName: "add"; text: qsTr("Add source…"); onTriggered: addSource.open(null) }
         FluxMenuItem { iconName: "folders"; text: qsTr("Group selected"); onTriggered: EngineController.groupSelected() }
-        FluxMenuItem { iconName: "rename"; text: qsTr("Rename"); onTriggered: renamer.start(dock.layers[dock.current].source, dock.layers[dock.current].name, 0) }
+        FluxMenuItem { iconName: "rename"; text: qsTr("Rename"); onTriggered: dock.renameLayer(dock.current) }
         FluxMenuItem { iconName: "remove"; text: qsTr("Remove"); onTriggered: dock.confirmRemove() }
         FluxMenuSeparator {}
         FluxMenuItem { iconName: "copy"; text: qsTr("Copy"); onTriggered: EngineController.copySelected() }
@@ -235,7 +249,15 @@ Panel {
     FluxMenu {
         id: groupMenu
         property var group: ({})
-        FluxMenuItem { iconName: "rename"; text: qsTr("Rename"); onTriggered: renamer.start(0, groupMenu.group.name, groupMenu.group.group) }
+        FluxMenuItem { iconName: "rename"; text: qsTr("Rename"); onTriggered: dock.renameGroup(groupMenu.group.group) }
+        FluxMenuItem { iconName: groupMenu.group.expanded ? "arrow-up" : "arrow-down"
+                       text: groupMenu.group.expanded ? qsTr("Collapse") : qsTr("Expand")
+                       onTriggered: EngineController.setGroupFlag(groupMenu.group.group, "expanded", !groupMenu.group.expanded) }
+        FluxMenuSeparator {}
+        FluxMenuItem { iconName: "copy"; text: qsTr("Copy group"); onTriggered: { EngineController.selectGroup(groupMenu.group.group); EngineController.copySelected() } }
+        FluxMenuItem { iconName: "link"; text: qsTr("Paste reference"); enabled: EngineController.canPaste; onTriggered: EngineController.pasteLayers(true) }
+        FluxMenuItem { iconName: "clipboard"; text: qsTr("Paste duplicate"); enabled: EngineController.canPaste; onTriggered: EngineController.pasteLayers(false) }
+        FluxMenuSeparator {}
         FluxMenuItem { iconName: "filter"; text: qsTr("Filters…"); onTriggered: groupSettings.edit(groupMenu.group.group, groupMenu.group.name) }
         FluxMenuItem { iconName: "folder"; text: qsTr("Ungroup"); onTriggered: EngineController.ungroup(groupMenu.group.group) }
         FluxMenuItem { iconName: "remove"; text: qsTr("Remove group and its sources")
@@ -305,13 +327,38 @@ Panel {
         /* Where a dragged row would go: the y of the line, -1 while none. */
         property real dropY: -1
 
-        /* The place under `y` of the content: {to, group, y}. */
-        function dropAt(y) {
+        /* The row being renamed in place (-1: none). */
+        property int renaming: -1
+        function rename(row) {
+            renaming = row
+            positionViewAtIndex(row, ListView.Contain)
+        }
+
+        /* The place under `y` of the content: {to, group, y}. A whole group
+         * (`whole`) goes before or after other groups, never into one. */
+        function dropAt(y, whole) {
             const item = itemAt(10, y)
             if (!item)
                 return { to: dock.layers.length, group: 0, y: contentHeight }
             const row = item.row
             const below = y > item.y + item.height / 2
+            if (whole) {
+                const g = row.header ? row.header.group : row.layer.group
+                if (!g)
+                    return { to: row.index + (below ? 1 : 0), group: 0, y: below ? item.y + item.height : item.y }
+                /* Before the group, or after its last layer. */
+                const first = dock.layers.findIndex(l => l.group === g)
+                let last = first
+                while (last + 1 < dock.layers.length && dock.layers[last + 1].group === g)
+                    ++last
+                const rowsOf = dock.rows.map((r, i) => i).filter(i => (dock.rows[i].header && dock.rows[i].header.group === g)
+                                                               || (dock.rows[i].layer && dock.rows[i].layer.group === g))
+                const lastRow = itemAtIndex(rowsOf[rowsOf.length - 1])
+                const firstRow = itemAtIndex(rowsOf[0])
+                const after = row.header ? below && !row.header.expanded : below && row.index === last
+                return after ? { to: last + 1, group: 0, y: lastRow ? lastRow.y + lastRow.height : item.y + item.height }
+                             : { to: first, group: 0, y: firstRow ? firstRow.y : item.y }
+            }
             if (row.header) {
                 const first = dock.layers.findIndex(l => l.group === row.header.group)
                 /* On the lower half: into the group; above it: before it. */
@@ -337,7 +384,11 @@ Panel {
             readonly property var row: dock.rows[index] || ({})
             readonly property var item: row.layer || null
             readonly property var header: row.header || null
-            readonly property bool selected: item ? dock.selection.indexOf(row.index) >= 0 : false
+            /* A group: all of its layers chosen. */
+            readonly property bool selected: item ? dock.selection.indexOf(row.index) >= 0
+                                           : header ? dock.layers.length > 0 && dock.layers.every((l, i) => l.group !== header.group || dock.selection.indexOf(i) >= 0)
+                                                      && dock.layers.some(l => l.group === header.group)
+                                           : false
             width: ListView.view.width
             height: header ? 30 : 40
             radius: Theme.r(4)
@@ -377,19 +428,23 @@ Panel {
                     }
                 }
                 onPositionChanged: (event) => {
-                    if (!entry.item || !(pressedButtons & Qt.LeftButton))
+                    if (!(entry.item || entry.header) || !(pressedButtons & Qt.LeftButton))
                         return
                     if (Math.abs(event.y - pressedAt) > 6)
                         dragging = true
                     if (dragging)
-                        list.dropY = list.dropAt(mapToItem(list.contentItem, event.x, event.y).y).y
+                        list.dropY = list.dropAt(mapToItem(list.contentItem, event.x, event.y).y, entry.header !== null).y
                 }
+                onCanceled: { dragging = false; list.dropY = -1 }
                 onReleased: (event) => {
                     list.dropY = -1
                     if (dragging) {
                         dragging = false
-                        const at = list.dropAt(mapToItem(list.contentItem, event.x, event.y).y)
-                        EngineController.dragLayer(entry.row.index, at.to, at.group)
+                        const at = list.dropAt(mapToItem(list.contentItem, event.x, event.y).y, entry.header !== null)
+                        if (entry.header)
+                            EngineController.dragGroup(entry.header.group, at.to)
+                        else
+                            EngineController.dragLayer(entry.row.index, at.to, at.group)
                     } else if (event.button === Qt.RightButton) {
                         if (entry.header) {
                             groupMenu.group = entry.header
@@ -403,25 +458,31 @@ Panel {
                         EngineController.selectedLayer = entry.row.index
                     }
                 }
-                onDoubleClicked: entry.header ? renamer.start(0, entry.header.name, entry.header.group) : dock.editSettings()
+                /* As OBS: a group is renamed, a source's properties open. */
+                onDoubleClicked: entry.header ? list.rename(entry.index) : dock.editSettings()
             }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: entry.item && entry.item.group ? 24 : 8
                 anchors.rightMargin: 6
                 spacing: 8
-                Text {
+                /* Open or close the group: its own clicks, not the row's. */
+                Item {
                     visible: entry.header !== null
-                    text: entry.header && entry.header.expanded ? "▾" : "▸"
-                    color: Theme.muted
-                    font.pixelSize: Theme.fontSize + 2
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
                     Layout.preferredWidth: 20
                     Layout.preferredHeight: parent.height
-                    TapHandler {
-                        gesturePolicy: TapHandler.ReleaseWithinBounds
-                        onTapped: EngineController.setGroupFlag(entry.header.group, "expanded", !entry.header.expanded)
+                    Text {
+                        anchors.centerIn: parent
+                        text: entry.header && entry.header.expanded ? "▾" : "▸"
+                        color: arrowMouse.containsMouse ? Theme.bright : Theme.muted
+                        font.pixelSize: Theme.fontSize + 2
+                    }
+                    MouseArea {
+                        id: arrowMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: EngineController.setGroupFlag(entry.header.group, "expanded", !entry.header.expanded)
+                        onDoubleClicked: {} /* two clicks: open and close, no rename */
                     }
                 }
                 FluxIcon { name: entry.header ? "folders" : entry.item ? entry.item.icon : "scene"; size: 16; color: entry.selected ? Theme.bright : Theme.muted }
@@ -461,6 +522,45 @@ Panel {
                     onClicked: entry.header ? EngineController.setGroupFlag(entry.header.group, "locked", !entry.header.locked)
                                             : EngineController.setLayerLocked(entry.row.index, !entry.item.locked)
                 }
+            }
+            /* Renamed in place: Enter or leaving it keeps the name, Escape does not. */
+            TextField {
+                id: nameField
+                readonly property bool active: list.renaming === entry.index
+                visible: active
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: (entry.item && entry.item.group ? 24 : 8) + (entry.header ? 28 : 0) + 24
+                anchors.rightMargin: 60
+                height: 26
+                z: 3
+                color: Theme.bright
+                selectByMouse: true
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSize
+                background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: Theme.accent }
+                property bool cancelled: false
+                onActiveChanged: if (active) {
+                    cancelled = false
+                    text = entry.header ? entry.header.name : entry.item ? entry.item.name : ""
+                    /* After a menu closes, or it takes the focus back. */
+                    Qt.callLater(() => { if (active) { forceActiveFocus(); selectAll() } })
+                }
+                function finish() {
+                    if (!active)
+                        return
+                    list.renaming = -1
+                    if (cancelled || text.trim() === "")
+                        return
+                    if (entry.header)
+                        EngineController.renameGroup(entry.header.group, text)
+                    else if (entry.item)
+                        EngineController.renameSource(entry.item.source, text)
+                    list.forceActiveFocus()
+                }
+                onEditingFinished: finish()
+                Keys.onEscapePressed: { cancelled = true; finish(); list.forceActiveFocus() }
             }
         }
     }

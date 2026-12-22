@@ -6,6 +6,7 @@
 #include "engine/media/audio-filters.h"
 #include "engine/media/audio-mixer.h"
 #include "engine/media/media-clock.h"
+#include "engine/luma-wipes.h"
 #include "engine/scene.h"
 #include "engine/projector-timers.h"
 #include "engine/teleprompter.h"
@@ -166,6 +167,79 @@ std::string media_source_waits_for_the_transition()
     return {};
 }
 
+/* Preload Video to RAM (decodeToMemory): the whole file is decoded on
+ * opening, then plays from memory at its pace, and plays again from the
+ * start. FLUX_TEST_MEDIA. */
+std::string media_source_plays_decoded_from_memory()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    engine::MediaSettings settings;
+    settings.path = path;
+    settings.loop = false;
+    settings.decodeToMemory = true;
+    engine::MediaSource source(settings);
+    const auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    const double opened = media::now_seconds();
+    while (source.state().decoded < 1.0 && media::now_seconds() - opened < 20.0)
+        pause(20);
+    auto state = source.state();
+    std::printf("  decoded in %.2f s: %s, %.0f%%\n", media::now_seconds() - opened, source.status().c_str(),
+                state.decoded * 100);
+    if (state.decoded < 1.0)
+        return "not decoded into memory";
+    pause(200);
+    const double start = source.state().position;
+    pause(500);
+    state = source.state();
+    std::printf("  playing: position %.3f to %.3f, %zu queued\n", start, state.position, source.queued());
+    if (state.position - start < 0.4 || state.position - start > 0.6)
+        return "does not play at its pace from memory";
+    if (source.queued() == 0)
+        return "no pictures queued from memory";
+    source.restart();
+    pause(300);
+    state = source.state();
+    if (state.position > 0.35 || source.state().decoded < 1.0)
+        return "does not play again from the start, from memory";
+    return {};
+}
+
+/* A file with picture and sound, one of them left out: no sound (not in the
+ * mixer) or no picture, and the file still reports both. FLUX_TEST_MEDIA. */
+std::string media_source_leaves_out_a_stream()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    const auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    for (const bool video : {true, false}) {
+        engine::MediaSettings settings;
+        settings.path = path;
+        settings.skipAudio = video;
+        settings.skipVideo = !video;
+        engine::MediaSource source(settings);
+        const double opened = media::now_seconds();
+        while (!source.state().fileVideo && media::now_seconds() - opened < 5.0)
+            pause(20);
+        pause(500);
+        const auto state = source.state();
+        std::printf("  %s only: video %d audio %d sound %d queued %zu (file %d/%d)\n", video ? "video" : "audio",
+                    state.hasVideo, state.hasAudio, source.audio()->hasSound(), source.queued(), state.fileVideo,
+                    state.fileAudio);
+        if (!state.fileVideo || !state.fileAudio)
+            return {}; /* the clip lacks one of the two */
+        if (video && (state.hasAudio || source.audio()->hasSound() || !state.hasVideo || source.queued() == 0))
+            return "video only: the sound is still loaded";
+        if (!video && (state.hasVideo || source.queued() != 0 || !source.audio()->hasSound()))
+            return "audio only: the picture is still loaded";
+    }
+    return {};
+}
+
 /* Restart off: held while out of the program and resumed; close when
  * inactive: the file is let go and opened again. FLUX_TEST_MEDIA. */
 std::string media_source_holds_and_closes()
@@ -319,19 +393,28 @@ std::string media_sound_is_continuous()
 
 std::string transition_sound_follows_the_picture()
 {
+    /* As OBS's transitions mix their sound: Fade and Luma Wipe evenly,
+     * Swipe and Slide eased, Fade to Color out to its point and in after. */
     using engine::TransitionKind;
-    for (const double at : {0.0, 0.25, 0.5, 0.75, 1.0}) {
-        for (const TransitionKind kind : {TransitionKind::Fade, TransitionKind::LumaWipe, TransitionKind::Slide,
-                                          TransitionKind::Swipe}) {
+    for (const double at : {0.0, 0.25, 0.5, 0.75}) {
+        const float t = float(at), eased = engine::cubic_ease_in_out(t);
+        for (const TransitionKind kind : {TransitionKind::Fade, TransitionKind::LumaWipe}) {
             const auto l = engine::transition_levels({.kind = kind}, at);
-            /* Two different sounds keep their joint loudness. */
-            if (std::abs(l.out * l.out + l.in * l.in - 1.0f) > 1e-3f)
-                return "a crossfade is not of equal power at " + std::to_string(at);
+            if (std::abs(l.out - (1.0f - t)) > 1e-4f || std::abs(l.in - t) > 1e-4f)
+                return "a fade does not mix its sound evenly at " + std::to_string(at);
+        }
+        for (const TransitionKind kind : {TransitionKind::Slide, TransitionKind::Swipe}) {
+            const auto l = engine::transition_levels({.kind = kind}, at);
+            if (std::abs(l.out - (1.0f - eased)) > 1e-4f || std::abs(l.in - eased) > 1e-4f)
+                return "a slide does not mix its sound as it moves at " + std::to_string(at);
         }
         const auto l = engine::transition_levels({.kind = TransitionKind::FadeColor}, at);
         if (l.out > 1e-4f && l.in > 1e-4f)
             return "through black, both scenes are heard at once";
     }
+    if (std::abs(engine::cubic_ease_in_out(0.25f) - 0.0625f) > 1e-6f ||
+        std::abs(engine::cubic_ease_in_out(0.75f) - 0.9375f) > 1e-6f)
+        return "the easing of Swipe and Slide is not OBS's";
     const engine::ActiveTransition fade{.kind = TransitionKind::Fade};
     const auto start = engine::transition_levels(fade, 0), end = engine::transition_levels(fade, 1);
     if (start.out != 1.0f || start.in > 1e-4f || end.out > 1e-4f || std::abs(end.in - 1.0f) > 1e-4f)
@@ -359,8 +442,20 @@ std::string transition_rules()
         late.out != 0.0f || std::abs(late.in - 0.5f) > 1e-4f)
         return "a stinger does not fade out to its point and in after it";
     stinger.audioCrossfade = true;
-    if (const auto l = engine::transition_levels(stinger, 0.5); std::abs(l.out * l.out + l.in * l.in - 1.0f) > 1e-3f)
-        return "a stinger's crossfade is not of equal power";
+    if (const auto l = engine::transition_levels(stinger, 0.25); std::abs(l.out - 0.75f) > 1e-4f || std::abs(l.in - 0.25f) > 1e-4f)
+        return "a stinger's crossfade is not OBS's (even)";
+
+    /* Every OBS luma wipe is built in and can be read. */
+    for (const char *id : {"linear_h", "clock", "iris", "stripes", "stripes_h", "watercolor"}) {
+        const engine::LumaWipeImage *image = engine::luma_wipe_image(engine::wipe_pattern_index(id));
+        if (!image || image->width < 700 || image->luma.size() != std::size_t(image->width) * image->height)
+            return std::string("the luma wipe ") + id + " cannot be read";
+    }
+    if (const engine::LumaWipeImage *linear = engine::luma_wipe_image(engine::wipe_pattern_index("linear_h"));
+        !linear || std::abs(linear->sample(0.02f, 0.5f) - linear->sample(0.98f, 0.5f)) < 0.5f)
+        return "Linear Horizontal does not go across";
+    if (engine::luma_wipe_image(engine::wipe_pattern_index("left_to_right")))
+        return "an older pattern has an image";
 
     TransitionKind kind;
     for (const auto &[id, want] : {std::pair{"fade_black", TransitionKind::FadeColor},
@@ -394,7 +489,8 @@ std::string transition_rules()
 }
 
 /* A steady sound through the real mixer; returns the last block's left and right. */
-std::array<float, 2> mixed(const std::function<void(media::AudioChannel &)> &setUp, float left, float right)
+std::array<float, 2> mixed(const std::function<void(media::AudioChannel &)> &setUp, float left, float right,
+                           float masterGain = 1.0f)
 {
     auto input = std::make_shared<engine::MediaAudioInput>();
     const double now = media::now_seconds();
@@ -415,6 +511,7 @@ std::array<float, 2> mixed(const std::function<void(media::AudioChannel &)> &set
         std::lock_guard lock(mutex);
         last = {s[(frames - 1) * 2], s[(frames - 1) * 2 + 1]};
     });
+    mixer.setMasterGain(masterGain);
     mixer.setChannels({channel});
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     mixer.removeListener(id);
@@ -449,6 +546,9 @@ std::string mixer_mono_and_pan()
     }, 0.4f, 0.4f);
     if (!is(got, 0.1f, 0.1f))
         return text("a level of 0.25", got);
+    got = mixed([](media::AudioChannel &) {}, 0.5f, 0.1f, 0.5f);
+    if (!is(got, 0.25f, 0.05f))
+        return text("master at half", got);
     return {};
 }
 
@@ -1135,6 +1235,8 @@ int main()
         {"hidden source keeps few pictures", hidden_source_keeps_few_pictures},
         {"media source decodes on the GPU", media_source_decodes_on_gpu},
         {"media source waits for the transition", media_source_waits_for_the_transition},
+        {"media source plays decoded from memory", media_source_plays_decoded_from_memory},
+        {"media source leaves out a stream", media_source_leaves_out_a_stream},
         {"media source holds and closes", media_source_holds_and_closes},
         {"media sound is continuous", media_sound_is_continuous},
         {"media settings change in place", media_settings_change_in_place},

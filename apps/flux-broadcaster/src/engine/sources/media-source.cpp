@@ -346,9 +346,8 @@ struct MediaSource::GpuShare {
         const auto *device = static_cast<const AVD3D11VADeviceContext *>(frames->device_ctx->hwctx);
         ID3D11DeviceContext4 *context = bridge.context();
         device->lock(device->lock_ctx);
-        /* After the engine's last read of the slot, on the GPU. */
-        if (const std::uint64_t read = slot->readUntil.load())
-            context->Wait(bridge.engineFrameFence(), read);
+        /* After the engine's last read of the slot. */
+        bridge.waitForEngine(slot->readUntil.load());
         const D3D11_BOX box{0, 0, 0, width, height, 1};
         context->CopySubresourceRegion(slot->d3d11.Get(), 0, 0, 0, 0, texture, index, &box);
         slot->readyValue = ++value;
@@ -443,6 +442,7 @@ MediaSource::State MediaSource::state() const
     s.duration = m_duration;
     s.waiting = m_waiting;
     s.preloaded = m_memory ? m_memory->loaded() : -1.0;
+    s.decoded = m_decodedShare;
     s.paused = m_paused || m_waiting;
     s.ended = m_ended;
     s.live = m_network;
@@ -452,6 +452,8 @@ MediaSource::State MediaSource::state() const
     }
     s.hasVideo = m_hasVideo;
     s.hasAudio = m_hasAudio;
+    s.fileVideo = m_fileVideo;
+    s.fileAudio = m_fileAudio;
     if (m_waiting)
         s.position = 0;
     else if (m_paused)
@@ -539,11 +541,13 @@ void MediaSource::apply(const MediaSettings &settings)
 {
     {
         std::lock_guard lock(m_mutex);
-        const bool reload = settings.hardware != m_settings.hardware || settings.preload != m_settings.preload;
+        const bool reload = settings.hardware != m_settings.hardware || settings.preload != m_settings.preload ||
+                            settings.decodeToMemory != m_settings.decodeToMemory;
         const bool startNow = settings.start == MediaStart::Always && m_waiting;
         m_settings.loop = settings.loop;
         m_settings.hardware = settings.hardware;
         m_settings.preload = settings.preload;
+        m_settings.decodeToMemory = settings.decodeToMemory;
         m_settings.restartOnActive = settings.restartOnActive;
         m_settings.closeWhenInactive = settings.closeWhenInactive;
         m_settings.start = settings.start;
@@ -690,6 +694,165 @@ void MediaSource::seek(double seconds, bool keepPaused)
     m_wake.notify_all();
 }
 
+/* decodeToMemory: the file's frames in the order they are handed over
+ * (each sound a little ahead of the pictures, as when read live). Pictures
+ * are kept as the compositor reads them: NV12 BT.709 limited range, or BGRA
+ * when they have alpha. */
+struct MediaSource::Decoded {
+    struct Entry {
+        bool video = false;
+        double pts = 0, length = 0;
+        AVFrame *frame = nullptr;
+    };
+    std::vector<Entry> entries;
+    std::size_t bytes = 0;
+
+    Decoded() = default;
+    Decoded(const Decoded &) = delete;
+    Decoded &operator=(const Decoded &) = delete;
+    ~Decoded()
+    {
+        for (Entry &entry : entries)
+            av_frame_free(&entry.frame);
+    }
+};
+
+bool MediaSource::decodeAll(Decoder &d, Decoded &out)
+{
+    MEMORYSTATUSEX memory{sizeof memory};
+    GlobalMemoryStatusEx(&memory);
+    const std::uint64_t budget = memory.ullAvailPhys / 2;
+    AVStream *videoStream = d.videoStream >= 0 ? d.format->streams[d.videoStream] : nullptr;
+    AVStream *audioStream = d.audioStream >= 0 ? d.format->streams[d.audioStream] : nullptr;
+    AVFrame *transfer = av_frame_alloc();
+    SwsContext *sws = nullptr;
+    double lastVideo = -1e300, lastAudioEnd = -1e300;
+    bool ok = true;
+    const auto interrupted = [this] {
+        std::lock_guard lock(m_mutex);
+        return m_stop.load() || closedLocked() || m_command == Command::Reload || m_command == Command::Item ||
+               m_command == Command::Close;
+    };
+    /* One decoded frame into the list. */
+    const auto keep = [&](AVFrame *f, AVStream *stream, bool video) {
+        const double tb = av_q2d(stream->time_base);
+        const std::int64_t ts = f->best_effort_timestamp;
+        Decoded::Entry entry;
+        entry.video = video;
+        if (video) {
+            const double fps = av_q2d(stream->avg_frame_rate);
+            entry.length = f->duration > 0 ? double(f->duration) * tb : fps > 0 ? 1.0 / fps : 1.0 / 30.0;
+            entry.pts = ts != AV_NOPTS_VALUE ? double(ts) * tb : lastVideo + entry.length;
+            lastVideo = entry.pts;
+            AVFrame *src = f;
+            if (f->format == AV_PIX_FMT_D3D11) {
+                av_frame_unref(transfer);
+                if (av_hwframe_transfer_data(transfer, f, 0) < 0)
+                    return true;
+                src = transfer;
+            }
+            const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(AVPixelFormat(src->format));
+            const bool alpha = desc && (desc->flags & AV_PIX_FMT_FLAG_ALPHA);
+            const int w = src->width & ~1, h = src->height & ~1;
+            if (w <= 0 || h <= 0)
+                return true;
+            AVFrame *picture = av_frame_alloc();
+            picture->format = alpha ? AV_PIX_FMT_BGRA : AV_PIX_FMT_NV12;
+            picture->width = w;
+            picture->height = h;
+            picture->colorspace = AVCOL_SPC_BT709;
+            picture->color_range = AVCOL_RANGE_MPEG;
+            if (av_frame_get_buffer(picture, 0) < 0) {
+                av_frame_free(&picture);
+                return false;
+            }
+            const int space = sws_space(f->colorspace, src->height);
+            const bool full = f->color_range == AVCOL_RANGE_JPEG;
+            sws = sws_getCachedContext(sws, src->width, src->height, AVPixelFormat(src->format), w, h,
+                                       AVPixelFormat(picture->format), SWS_BILINEAR, nullptr, nullptr, nullptr);
+            if (!sws) {
+                av_frame_free(&picture);
+                return true;
+            }
+            sws_setColorspaceDetails(sws, sws_getCoefficients(space), full ? 1 : 0, sws_getCoefficients(SWS_CS_ITU709),
+                                     alpha ? 1 : 0, 0, 1 << 16, 1 << 16);
+            sws_scale(sws, src->data, src->linesize, 0, src->height, picture->data, picture->linesize);
+            entry.frame = picture;
+            out.bytes += std::size_t(w) * h * (alpha ? 4 : 3) / (alpha ? 1 : 2);
+        } else {
+            entry.length = f->sample_rate > 0 ? double(f->nb_samples) / f->sample_rate : 0.0;
+            entry.pts = ts != AV_NOPTS_VALUE ? double(ts) * tb : lastAudioEnd;
+            lastAudioEnd = entry.pts + entry.length;
+            entry.frame = av_frame_clone(f);
+            if (!entry.frame)
+                return false;
+            out.bytes += std::size_t(f->nb_samples) * std::size_t(std::max(1, f->ch_layout.nb_channels)) * 4;
+        }
+        out.entries.push_back(entry);
+        return out.bytes <= budget;
+    };
+    const auto drain = [&](AVCodecContext *ctx, AVStream *stream, bool video) {
+        while (ok && avcodec_receive_frame(ctx, d.frame) >= 0) {
+            ok = keep(d.frame, stream, video);
+            av_frame_unref(d.frame);
+        }
+    };
+    const auto send = [&](AVCodecContext *ctx, AVStream *stream, bool video, const AVPacket *packet) {
+        if (avcodec_send_packet(ctx, packet) == AVERROR(EAGAIN)) {
+            drain(ctx, stream, video);
+            avcodec_send_packet(ctx, packet);
+        }
+        drain(ctx, stream, video);
+    };
+    double duration;
+    {
+        std::lock_guard lock(m_mutex);
+        duration = m_duration;
+        m_decodedShare = 0;
+        m_status = "Preloading video to RAM";
+    }
+    while (ok) {
+        if (interrupted()) {
+            ok = false;
+            break;
+        }
+        const int read = av_read_frame(d.format, d.packet);
+        if (read < 0) {
+            for (auto [ctx, stream, video] : {std::tuple{d.video, videoStream, true}, std::tuple{d.audio, audioStream, false}})
+                if (ctx)
+                    send(ctx, stream, video, nullptr);
+            break;
+        }
+        if (d.packet->stream_index == d.videoStream && d.video)
+            send(d.video, videoStream, true, d.packet);
+        else if (d.packet->stream_index == d.audioStream && d.audio)
+            send(d.audio, audioStream, false, d.packet);
+        av_packet_unref(d.packet);
+        if (duration > 0 && lastVideo > -1e299) {
+            std::lock_guard lock(m_mutex);
+            m_decodedShare = std::clamp((lastVideo - m_startPts) / duration, 0.0, 0.99);
+        }
+    }
+    av_packet_unref(d.packet);
+    av_frame_free(&transfer);
+    sws_freeContext(sws);
+    if (!ok) {
+        std::lock_guard lock(m_mutex);
+        m_decodedShare = -1;
+        if (!m_stop && out.bytes > budget)
+            std::fprintf(stderr, "Flux Broadcaster: %s does not fit in memory decoded; it plays from the file\n",
+                         m_settings.path.c_str());
+        return false;
+    }
+    /* Each sound a little ahead of the pictures, as read live. */
+    std::stable_sort(out.entries.begin(), out.entries.end(), [](const Decoded::Entry &a, const Decoded::Entry &b) {
+        return a.pts - (a.video ? 0.0 : kAudioAhead) < b.pts - (b.video ? 0.0 : kAudioAhead);
+    });
+    std::lock_guard lock(m_mutex);
+    m_decodedShare = 1;
+    return true;
+}
+
 void MediaSource::run()
 {
     while (!m_stop) {
@@ -698,6 +861,8 @@ void MediaSource::run()
             if (closedLocked()) {
                 /* No file, no memory, no picture until it is shown again. */
                 m_memory.reset();
+                m_decoded.reset();
+                m_decodedShare = -1;
                 m_info.clear();
                 m_status = "Closed while inactive";
                 m_resume = false;
@@ -729,6 +894,9 @@ void MediaSource::run()
             resume = m_resume;
             if (!settings.preload)
                 m_memory.reset();
+            /* Opened again (settings or another file): decoded again. */
+            m_decoded.reset();
+            m_decodedShare = settings.decodeToMemory && !m_network ? 0.0 : -1.0;
         }
         Decoder decoder;
         decoder.format = avformat_alloc_context();
@@ -772,6 +940,19 @@ void MediaSource::run()
             decoder.audioStream = av_find_best_stream(decoder.format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
             if (decoder.videoStream < 0 && decoder.audioStream < 0)
                 error = "No picture or sound";
+            {
+                std::lock_guard lock(m_mutex);
+                m_fileVideo = decoder.videoStream >= 0;
+                m_fileAudio = decoder.audioStream >= 0;
+            }
+            /* One of the two left out, when the file has both. */
+            if (decoder.videoStream >= 0 && decoder.audioStream >= 0) {
+                int &skipped = m_settings.skipVideo ? decoder.videoStream : decoder.audioStream;
+                if (m_settings.skipVideo || m_settings.skipAudio) {
+                    decoder.format->streams[skipped]->discard = AVDISCARD_ALL;
+                    skipped = -1;
+                }
+            }
         }
         std::string info;
         /* The decoders: the picture on the GPU when it can be. */
@@ -899,6 +1080,38 @@ void MediaSource::run()
 
 bool MediaSource::playOnce(Decoder &d)
 {
+    /* Preload Video to RAM: decoded once, then played from memory. */
+    std::shared_ptr<Decoded> cached;
+    std::size_t cacheIndex = 0;
+    {
+        bool decode;
+        {
+            std::lock_guard lock(m_mutex);
+            decode = m_settings.decodeToMemory && !m_network && !playlistLocked();
+            cached = decode ? m_decoded : nullptr;
+        }
+        if (decode && !cached) {
+            auto decoded = std::make_shared<Decoded>();
+            if (decodeAll(d, *decoded)) {
+                cached = std::move(decoded);
+                std::lock_guard lock(m_mutex);
+                m_decoded = cached;
+            } else {
+                bool stop;
+                {
+                    std::lock_guard lock(m_mutex);
+                    stop = m_stop || closedLocked() || m_command == Command::Reload || m_command == Command::Item ||
+                           m_command == Command::Close;
+                }
+                if (stop)
+                    return false;
+                /* Too large: played from the file, from its start. */
+                avformat_seek_file(d.format, -1, INT64_MIN, std::int64_t(m_startPts * AV_TIME_BASE),
+                                   std::int64_t(m_startPts * AV_TIME_BASE), 0);
+                d.flush();
+            }
+        }
+    }
     const double startPts = m_startPts;
     double skipUntil = -1e300;
     /* Opened again: the sound handed over before plays on, and is not sent twice. */
@@ -939,7 +1152,7 @@ bool MediaSource::playOnce(Decoder &d)
     };
     /* A file with both: picture packets wait here while the sound is
      * decoded ahead of them. */
-    const bool readsAhead = !m_network && d.video && d.audio;
+    const bool readsAhead = !cached && !m_network && d.video && d.audio;
     std::deque<AVPacket *> pictures;
     const auto dropPictures = [&] {
         for (AVPacket *&packet : pictures)
@@ -966,6 +1179,7 @@ bool MediaSource::playOnce(Decoder &d)
         avformat_seek_file(d.format, -1, INT64_MIN, target, target, 0);
         d.flush();
         dropPictures();
+        cacheIndex = 0; /* the frames before the place are skipped (skipUntil) */
         atEnd = false;
         clearFrames();
         m_audio->clear();
@@ -1095,7 +1309,12 @@ bool MediaSource::playOnce(Decoder &d)
         /* The decoded frame has the colour; a read-back one has none. */
         const int space = sws_space(f->colorspace, src->height);
         const bool full = f->color_range == AVCOL_RANGE_JPEG;
-        if (!alpha && format == AV_PIX_FMT_NV12 && space == SWS_CS_ITU709 && !full) {
+        if (format == AV_PIX_FMT_BGRA && src->width == int(w) && src->height == int(h)) {
+            /* Already what the compositor reads (a picture decoded into memory). */
+            std::uint8_t *out = q.data.data();
+            for (std::uint32_t y = 0; y < h; ++y, out += std::size_t(w) * 4)
+                std::memcpy(out, src->data[0] + std::size_t(y) * src->linesize[0], std::size_t(w) * 4);
+        } else if (!alpha && format == AV_PIX_FMT_NV12 && space == SWS_CS_ITU709 && !full) {
             /* Already what the compositor reads: copy the planes. */
             std::uint8_t *out = q.data.data();
             for (std::uint32_t y = 0; y < h; ++y, out += w)
@@ -1166,6 +1385,35 @@ bool MediaSource::playOnce(Decoder &d)
     };
 
     /* Takes the decoded frames out of a decoder. False: a command came. */
+    /* One frame, at its time stamp: handed over when it is due. False: a
+     * command came. */
+    const auto process = [&](AVFrame *frame, bool video, double pts, double length) {
+            if (video)
+                lastVideo = pts;
+            else
+                lastAudioEnd = pts + length;
+            endPts = std::max(endPts, pts + length);
+            firstPts = std::min(firstPts, pts);
+            if (video) {
+                endVideoPts = std::max(endVideoPts, pts + length);
+                firstVideoPts = std::min(firstVideoPts, pts);
+            }
+            if (pts < (video ? skipUntil : std::max(skipUntil, skipAudio)))
+                return true;
+            const double time = clockOf(pts);
+            /* Files keep only a little ahead of the clock. The picture sets
+             * the pace when there is one: a video decoder holds frames back
+             * (reordering), so the sound, read alongside, runs ahead of it,
+             * and waiting on the sound would starve the picture. */
+            if (!m_network && (video || !d.video) && !waitUntil(pts, video ? kLead : 2 * kLead))
+                return false;
+            if (video)
+                deliverVideo(frame, time, pts);
+            else
+                deliverAudio(frame, time, pts);
+            return true;
+    };
+    /* Takes the decoded frames out of a decoder. False: a command came. */
     const auto drain = [&](AVCodecContext *ctx, AVStream *stream, bool video) {
         while (avcodec_receive_frame(ctx, d.frame) >= 0) {
             const double tb = av_q2d(stream->time_base);
@@ -1176,36 +1424,14 @@ bool MediaSource::playOnce(Decoder &d)
                 const double fps = av_q2d(stream->avg_frame_rate);
                 length = d.frame->duration > 0 ? double(d.frame->duration) * tb : fps > 0 ? 1.0 / fps : 1.0 / 30.0;
                 pts = ts != AV_NOPTS_VALUE ? double(ts) * tb : lastVideo + length;
-                lastVideo = pts;
             } else {
                 length = d.frame->sample_rate > 0 ? double(d.frame->nb_samples) / d.frame->sample_rate : 0.0;
                 pts = ts != AV_NOPTS_VALUE ? double(ts) * tb : lastAudioEnd;
-                lastAudioEnd = pts + length;
             }
-            endPts = std::max(endPts, pts + length);
-            firstPts = std::min(firstPts, pts);
-            if (video) {
-                endVideoPts = std::max(endVideoPts, pts + length);
-                firstVideoPts = std::min(firstVideoPts, pts);
-            }
-            if (pts < (video ? skipUntil : std::max(skipUntil, skipAudio))) {
-                av_frame_unref(d.frame);
-                continue;
-            }
-            const double time = clockOf(pts);
-            /* Files keep only a little ahead of the clock. The picture sets
-             * the pace when there is one: a video decoder holds frames back
-             * (reordering), so the sound, read alongside, runs ahead of it,
-             * and waiting on the sound would starve the picture. */
-            if (!m_network && (video || !d.video) && !waitUntil(pts, video ? kLead : 2 * kLead)) {
-                av_frame_unref(d.frame);
-                return false;
-            }
-            if (video)
-                deliverVideo(d.frame, time, pts);
-            else
-                deliverAudio(d.frame, time, pts);
+            const bool ok = process(d.frame, video, pts, length);
             av_frame_unref(d.frame);
+            if (!ok)
+                return false;
         }
         return true;
     };
@@ -1310,6 +1536,13 @@ bool MediaSource::playOnce(Decoder &d)
             seekTo(0, true);
         }
 
+        /* Decoded into memory: the next frame from there. */
+        if (cached && cacheIndex < cached->entries.size()) {
+            const Decoded::Entry &entry = cached->entries[cacheIndex++];
+            process(entry.frame, entry.video, entry.pts, entry.length);
+            continue;
+        }
+
         /* Read on while the sound is not far enough ahead; else the next
          * picture, which waits for its time. */
         if (readsAhead && !pictures.empty()) {
@@ -1331,7 +1564,7 @@ bool MediaSource::playOnce(Decoder &d)
             }
         }
 
-        const int read = atEnd ? AVERROR_EOF : av_read_frame(d.format, d.packet);
+        const int read = atEnd || cached ? AVERROR_EOF : av_read_frame(d.format, d.packet);
         if (read < 0) {
             if (m_stop)
                 break;
@@ -1349,7 +1582,7 @@ bool MediaSource::playOnce(Decoder &d)
              * or wait for a command. */
             bool interrupted = false;
             for (auto [ctx, stream, video] : {std::tuple{d.video, videoStream, true}, std::tuple{d.audio, audioStream, false}}) {
-                if (!ctx)
+                if (!ctx || cached)
                     continue;
                 avcodec_send_packet(ctx, nullptr);
                 interrupted = !drain(ctx, stream, video) || interrupted;
@@ -1377,6 +1610,7 @@ bool MediaSource::playOnce(Decoder &d)
                 avformat_seek_file(d.format, -1, INT64_MIN, std::int64_t(startPts * AV_TIME_BASE),
                                    std::int64_t(startPts * AV_TIME_BASE), 0);
                 d.flush();
+                cacheIndex = 0;
                 endPts = endVideoPts = startPts;
                 firstPts = firstVideoPts = 1e300;
                 lastVideo = lastAudioEnd = -1e300;

@@ -1,5 +1,7 @@
 #include "audio-mixer.h"
 
+#include <cstdio>
+
 #include "media-clock.h"
 
 #include <windows.h>
@@ -63,6 +65,9 @@ std::array<float, kAudioChannels> pan_gains(float pan)
 
 void AudioMixer::setChannels(std::vector<AudioChannel> channels)
 {
+    /* The channels replaced are let go after the lock: the last hold on an
+     * input stops its capture thread, which must not keep the mixer waiting. */
+    std::vector<AudioChannel> replaced;
     std::lock_guard lock(m_mutex);
     /* A channel that stays keeps its fade and gain; new filters fade in. */
     for (AudioChannel &channel : channels) {
@@ -79,6 +84,7 @@ void AudioMixer::setChannels(std::vector<AudioChannel> channels)
         channel.fadeLeft = old->fadeLeft;
         change_filters(channel, std::move(filters));
     }
+    replaced.swap(m_channels);
     m_channels = std::move(channels);
     std::map<std::string, AudioLevels> levels;
     for (const AudioChannel &channel : m_channels)
@@ -133,6 +139,12 @@ void AudioMixer::setMonitors(std::array<std::shared_ptr<AudioMonitor>, kMonitorB
         std::lock_guard lock(m_mutex);
         m_monitors.swap(monitors);
     }
+}
+
+void AudioMixer::setMasterGain(float gain)
+{
+    std::lock_guard lock(m_mutex);
+    m_masterGain = std::max(0.0f, gain);
 }
 
 void AudioMixer::setMonitorMaster(bool on)
@@ -339,6 +351,23 @@ void AudioMixer::mixBlock(double time)
         if (m_monitors[i] && (monitored[i] || whole))
             m_monitors[i]->push(m_monitorMix[i].data(), kAudioBlock);
     }
+    /* The master volume, on what the outputs hear: from the last block's
+     * gain to the new one across this block, so a move never clicks. */
+    const float from = m_masterApplied < 0.0f ? m_masterGain : m_masterApplied;
+    const float to = m_masterGain;
+    if (from != 1.0f || to != 1.0f) {
+        const auto scale = [&](std::vector<float> &mix) {
+            for (std::uint32_t f = 0; f < kAudioBlock; ++f) {
+                const float gain = from + (to - from) * float(f + 1) / float(kAudioBlock);
+                mix[std::size_t(f) * kAudioChannels] *= gain;
+                mix[std::size_t(f) * kAudioChannels + 1] *= gain;
+            }
+        };
+        scale(m_mix);
+        for (auto &track : m_trackMix)
+            scale(track);
+    }
+    m_masterApplied = to;
     for (std::size_t i = 0; i < m_mix.size(); ++i) {
         float &peak = m_master.peak[i & 1];
         peak = std::max(peak, std::abs(m_mix[i]));
@@ -362,6 +391,7 @@ void AudioMixer::run()
      * keep timestamps exact over hours. */
     const double origin = std::floor(now_seconds());
     std::int64_t block = std::int64_t((now_seconds() - kLatencySeconds - origin) / kBlockSeconds);
+    double lastLateLog = 0;
 
     while (!m_stopping) {
         const double start = origin + double(block) * kBlockSeconds;
@@ -380,8 +410,14 @@ void AudioMixer::run()
         }
         if (now - due > 1.0) {
             /* The thread was starved for over a second: skip ahead. */
+            std::fprintf(stderr, "[audio] %.3f s: the mixer was %.0f ms late, skipped ahead\n", now, (now - due) * 1000.0);
             block = std::int64_t((now - kLatencySeconds - origin) / kBlockSeconds) - 1;
             continue;
+        }
+        /* Later than its own latency: the sound reaching outputs may break up. */
+        if (now - due > kLatencySeconds && now - lastLateLog > 5.0) {
+            lastLateLog = now;
+            std::fprintf(stderr, "[audio] %.3f s: the mixer is %.0f ms late\n", now, (now - due) * 1000.0);
         }
         mixBlock(start);
         ++block;

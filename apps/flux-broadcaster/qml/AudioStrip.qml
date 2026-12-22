@@ -122,7 +122,6 @@ Item {
 
             Slider {
                 id: fader
-                visible: !strip.master
                 Layout.fillHeight: true
                 implicitWidth: 18
                 orientation: Qt.Vertical
@@ -131,6 +130,14 @@ Item {
                 stepSize: 0.5
                 value: strip.volumeDb
                 onMoved: strip.volumeMoved(value)
+                /* The strip is not rebuilt while the volume changes (see
+                 * OutputController::setChannelVolume): the fader and the
+                 * number under it show the fader's own value, and a reset
+                 * moves it too. */
+                function reset() {
+                    value = 0
+                    strip.volumeMoved(0)
+                }
                 background: Rectangle {
                     x: (fader.width - width) / 2
                     width: 3
@@ -154,13 +161,13 @@ Item {
                     border.color: Theme.handleBorder
                 }
                 /* Double-click: back to 0 dB. */
-                TapHandler { acceptedButtons: Qt.LeftButton; onDoubleTapped: strip.volumeMoved(0) }
+                TapHandler { acceptedButtons: Qt.LeftButton; onDoubleTapped: fader.reset() }
             }
         }
 
         Text {
             Layout.alignment: Qt.AlignHCenter
-            text: strip.master ? qsTr("Master") : (strip.muted ? qsTr("Muted") : (strip.volumeDb > 0 ? "+" : "") + Number(strip.volumeDb).toFixed(1) + " dB")
+            text: strip.muted ? qsTr("Muted") : (fader.value > 0 ? "+" : "") + Number(fader.value).toFixed(1) + " dB"
             color: strip.muted ? Theme.live : Theme.muted
             font.family: Theme.monoFamily
             font.pixelSize: Theme.tinyFontSize

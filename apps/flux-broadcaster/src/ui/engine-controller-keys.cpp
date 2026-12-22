@@ -12,6 +12,8 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <map>
+#include <set>
 
 using namespace flux::broadcaster::engine;
 
@@ -347,6 +349,70 @@ void EngineController::setKeyGroupOn(int group, bool on)
     if (!found || found->on == on)
         return;
     found->on = on;
+    syncKeys();
+    commit(false);
+}
+
+void EngineController::arrangeKeys(const QVariantList &rows)
+{
+    std::vector<int> groupOrder;            /* top first */
+    std::map<int, std::vector<int>> listed; /* group (0: none) -> keys, top first */
+    int current = 0, units = 0, transitionsAt = -1;
+    std::set<int> seenKeys;
+    for (const QVariant &entry : rows) {
+        const QVariantMap row = entry.toMap();
+        if (row.value(QStringLiteral("transitions")).toBool()) {
+            transitionsAt = units;
+        } else if (row.contains(QStringLiteral("key"))) {
+            const int key = row.value(QStringLiteral("key")).toInt();
+            if (!findKey(key) || !seenKeys.insert(key).second)
+                return;
+            listed[current].push_back(key);
+            if (!current)
+                ++units;
+        } else if (row.contains(QStringLiteral("group"))) {
+            const int group = row.value(QStringLiteral("group")).toInt();
+            if (!findKeyGroup(group) ||
+                std::find(groupOrder.begin(), groupOrder.end(), group) != groupOrder.end())
+                return;
+            groupOrder.push_back(group);
+            current = group;
+            ++units;
+        }
+    }
+    /* Everything once, and no group with the same picture twice. */
+    if (seenKeys.size() != m_keys.size() || groupOrder.size() != m_keyGroups.size())
+        return;
+    for (const auto &[group, keys] : listed) {
+        std::set<std::pair<SceneId, SourceId>> pictures;
+        for (const int key : keys) {
+            const KeyRecord *record = findKey(key);
+            if (!pictures.insert({record->key.scene, record->key.source}).second)
+                return;
+        }
+    }
+    /* m_keys: bottom first within a group (the listing reversed). */
+    std::vector<KeyRecord> keys;
+    std::vector<KeyGroup> groups;
+    const auto take = [&](int group) {
+        const auto found = listed.find(group);
+        if (found == listed.end())
+            return;
+        for (auto key = found->second.rbegin(); key != found->second.rend(); ++key) {
+            KeyRecord record = *findKey(*key);
+            record.group = group;
+            keys.push_back(record);
+        }
+    };
+    for (auto group = groupOrder.rbegin(); group != groupOrder.rend(); ++group)
+        take(*group);
+    take(0);
+    for (const int group : groupOrder)
+        groups.push_back(*findKeyGroup(group));
+    m_keys = std::move(keys);
+    m_keyGroups = std::move(groups);
+    if (transitionsAt >= 0)
+        m_transitionsAt = transitionsAt;
     syncKeys();
     commit(false);
 }

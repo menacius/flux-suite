@@ -1,5 +1,6 @@
 #include "queued-video-source.h"
 
+#include "../compositor-pipelines.h"
 #include "../media/media-clock.h"
 
 #include <algorithm>
@@ -18,8 +19,25 @@ constexpr double kOvertakenSeconds = 0.15;
 
 std::size_t frame_bytes(const QueuedFrame &frame)
 {
-    return frame.format == QueuedFrame::Format::Nv12 ? std::size_t(frame.width) * frame.height * 3 / 2
-                                                     : std::size_t(frame.width) * frame.height * 4;
+    switch (frame.format) {
+    case QueuedFrame::Format::Nv12: return std::size_t(frame.width) * frame.height * 3 / 2;
+    case QueuedFrame::Format::Uyvy: return std::size_t(frame.width) * frame.height * 2;
+    case QueuedFrame::Format::Bgra:
+    case QueuedFrame::Format::Bgrx: break;
+    }
+    return std::size_t(frame.width) * frame.height * 4;
+}
+
+/* The texture a frame is uploaded into: UYVY pairs as one RGBA8 texel. */
+DXGI_FORMAT upload_format(QueuedFrame::Format format)
+{
+    switch (format) {
+    case QueuedFrame::Format::Nv12: return DXGI_FORMAT_NV12;
+    case QueuedFrame::Format::Uyvy: return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case QueuedFrame::Format::Bgra:
+    case QueuedFrame::Format::Bgrx: break;
+    }
+    return DXGI_FORMAT_B8G8R8A8_UNORM;
 }
 
 } // namespace
@@ -53,7 +71,8 @@ void QueuedVideoSource::dropGpuPicture(std::uint64_t frameFence)
 
 void QueuedVideoSource::submitFrame(QueuedFrame frame)
 {
-    if (frame.width == 0 || frame.height == 0 || (!frame.gpu && frame.data.size() < frame_bytes(frame)))
+    if (frame.width == 0 || frame.height == 0 || (!frame.gpu && frame.data.size() < frame_bytes(frame)) ||
+        (frame.format == QueuedFrame::Format::Uyvy && (frame.width & 1)))
         return;
     setSize(frame.width, frame.height);
     /* Freed after the lock is let go: large buffers take a while to free,
@@ -201,6 +220,22 @@ bool QueuedVideoSource::addToGraph(SourceFrameContext &frame, SourcePicture &pic
     if (!m_havePicture || !m_texture)
         return false;
 
+    if (m_format == QueuedFrame::Format::Uyvy) {
+        if (!m_converted)
+            return false;
+        picture.texture = m_convertedFrame == frame.frameFenceValue
+                              ? m_convertedHandle
+                              : frame.graph.importTexture(m_converted.Get(),
+                                                          {m_textureWidth, m_textureHeight, kSdrFormat},
+                                                          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Queued frame");
+        picture.layout = PixelLayout::Rgbx;
+        picture.format = kSdrFormat;
+        picture.width = m_textureWidth;
+        picture.height = m_textureHeight;
+        return true;
+    }
+
     const bool nv12 = m_format == QueuedFrame::Format::Nv12;
     const DXGI_FORMAT format = nv12 ? DXGI_FORMAT_NV12 : DXGI_FORMAT_B8G8R8A8_UNORM;
     picture.texture = frame.graph.importTexture(m_texture.Get(), {m_textureWidth, m_textureHeight, format},
@@ -219,15 +254,29 @@ bool QueuedVideoSource::upload(SourceFrameContext &frame, const QueuedFrame &que
 {
     ID3D12Device *device = frame.context.device();
     const bool nv12 = queued.format == QueuedFrame::Format::Nv12;
-    const DXGI_FORMAT format = nv12 ? DXGI_FORMAT_NV12 : DXGI_FORMAT_B8G8R8A8_UNORM;
+    const bool uyvy = queued.format == QueuedFrame::Format::Uyvy;
+    const DXGI_FORMAT format = upload_format(queued.format);
     if (!m_texture || m_format != queued.format || m_textureWidth != queued.width ||
         m_textureHeight != queued.height) {
         if (m_texture)
             m_retired.emplace_back(m_texture, frame.frameFenceValue);
-        m_texture = create_texture_2d(device, queued.width, queued.height, format, D3D12_RESOURCE_FLAG_NONE,
-                                      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, L"Flux Broadcaster queued frame");
-        if (!m_texture)
+        if (m_converted)
+            m_retired.emplace_back(m_converted, frame.frameFenceValue);
+        m_texture.Reset();
+        m_converted.Reset();
+        m_texture = create_texture_2d(device, uyvy ? queued.width / 2 : queued.width, queued.height, format,
+                                      D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                      L"Flux Broadcaster queued frame");
+        if (uyvy && m_texture)
+            m_converted = create_texture_2d(device, queued.width, queued.height, kSdrFormat,
+                                            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                                            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                            L"Flux Broadcaster queued frame (converted)");
+        if (!m_texture || (uyvy && !m_converted)) {
+            m_texture.Reset();
+            m_converted.Reset();
             return false;
+        }
         m_format = queued.format;
         m_textureWidth = queued.width;
         m_textureHeight = queued.height;
@@ -242,7 +291,7 @@ bool QueuedVideoSource::upload(SourceFrameContext &frame, const QueuedFrame &que
     device->GetCopyableFootprints(&desc, 0, planes, 0, layouts, rows, rowSizes, &total);
 
     auto staging = frame.context.allocateUpload(total);
-    const std::size_t rowBytes = nv12 ? queued.width : std::size_t(queued.width) * 4;
+    const std::size_t rowBytes = nv12 ? queued.width : std::size_t(queued.width) * (uyvy ? 2 : 4);
     const std::uint8_t *src = queued.data.data();
     for (UINT plane = 0; plane < planes; ++plane) {
         for (UINT row = 0; row < rows[plane]; ++row) {
@@ -272,6 +321,51 @@ bool QueuedVideoSource::upload(SourceFrameContext &frame, const QueuedFrame &que
     barrier = transition_barrier(m_texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
                                  D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     list->ResourceBarrier(1, &barrier);
+
+    if (uyvy) {
+        /* Into RGB once, here, however many times the frame is drawn. */
+        const RGHandle packed =
+            frame.graph.importTexture(m_texture.Get(), {queued.width / 2, queued.height, format},
+                                      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "UYVY frame");
+        const RGHandle converted =
+            frame.graph.importTexture(m_converted.Get(), {queued.width, queued.height, kSdrFormat},
+                                      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                      D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "UYVY frame converted");
+        DrawConstants k{};
+        k.row0[0] = 2.0f; k.row0[2] = -1.0f;
+        k.row1[1] = -2.0f; k.row1[2] = 1.0f;
+        k.uvRect[2] = 1.0f; k.uvRect[3] = 1.0f;
+        k.params[0] = 1.0f;
+        k.color[0] = queued.bt601 ? 1.0f : 0.0f;
+        const CompositorPipelines &pipelines = frame.pipelines;
+        const std::uint32_t width = queued.width, height = queued.height;
+        frame.graph.addPass("UYVY convert", [packed, converted, k, width, height, &pipelines](PassContext &pass) {
+            ID3D12GraphicsCommandList *list = pass.list();
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = pass.rtv(converted);
+            list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+            const D3D12_VIEWPORT viewport{0, 0, float(width), float(height), 0, 1};
+            const D3D12_RECT scissor{0, 0, LONG(width), LONG(height)};
+            list->RSSetViewports(1, &viewport);
+            list->RSSetScissorRects(1, &scissor);
+            list->SetGraphicsRootSignature(pipelines.rootSignature());
+            list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            list->SetPipelineState(pipelines.get(Pipeline::ConvertUyvy));
+            ID3D12Resource *source = pass.resource(packed);
+            list->SetGraphicsRootDescriptorTable(
+                CompositorPipelines::kTextureTableParameter,
+                pass.srvTable({{source, DXGI_FORMAT_R8G8B8A8_UNORM, 0}, {source, DXGI_FORMAT_R8G8B8A8_UNORM, 0}}));
+            list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4,
+                                                &k, 0);
+            list->DrawInstanced(4, 1, 0, 0);
+        }).read(packed).write(converted);
+        /* Kept even when nothing draws the source this frame: the picture is
+         * converted only once. Draws this frame use the same handle, which
+         * the graph knows to be written. */
+        frame.graph.markOutput(converted);
+        m_convertedHandle = converted;
+        m_convertedFrame = frame.frameFenceValue;
+    }
     return true;
 }
 

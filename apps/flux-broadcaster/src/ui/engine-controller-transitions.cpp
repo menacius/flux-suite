@@ -4,6 +4,7 @@
 
 #include "engine-controller.h"
 
+#include "engine/media/media-clock.h"
 #include "engine/sources/media-source.h"
 #include "engine/sources/title-source.h"
 
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 using namespace flux::broadcaster::engine;
 
@@ -71,9 +73,9 @@ QVariantList EngineController::transitionKinds() const
 
 QVariantList EngineController::wipePatterns() const
 {
-    /* The OBS luma wipes by their names, then the older patterns this app
-     * began with (shown only while a transition still uses one). Iris, Clock
-     * and Square are the same pattern as the older Iris, Clock and Box. */
+    /* OBS's luma wipes, by OBS's names and in its order (wipes.json), then
+     * the older patterns this app began with (shown only while a transition
+     * still uses one). */
     struct Entry { const char *id; QString label; bool legacy; };
     const Entry entries[] = {
         {"barndoor_botleft", tr("Barndoor Bottom Left"), false}, {"barndoor_h", tr("Barndoor Horizontal"), false},
@@ -91,9 +93,9 @@ QVariantList EngineController::wipePatterns() const
         {"parallel_zigzag_v", tr("Parallel Zigzag Vertical"), false},
         {"sinus9", tr("Sinus 9"), false},                        {"spiral", tr("Spiral"), false},
         {"square", tr("Square"), false},                         {"squares", tr("Squares"), false},
-        {"stripes_h", tr("Stripes Horizontal"), false},          {"stripes_v", tr("Stripes Vertical"), false},
-        {"watercolor", tr("Watercolor"), false},                 {"zigzag_h", tr("Zigzag Horizontal"), false},
-        {"zigzag_v", tr("Zigzag Vertical"), false},
+        {"stripes", tr("Stripes"), false},                       {"stripes_h", tr("Strips Horizontal"), false},
+        {"stripes_v", tr("Strips Vertical"), false},             {"watercolor", tr("Watercolor"), false},
+        {"zigzag_h", tr("Zigzag Horizontal"), false},            {"zigzag_v", tr("Zigzag Vertical"), false},
         {"left_to_right", tr("Left to right"), true}, {"right_to_left", tr("Right to left"), true},
         {"top_to_bottom", tr("Top to bottom"), true}, {"bottom_to_top", tr("Bottom to top"), true},
         {"diagonal", tr("Diagonal"), true},           {"box", tr("Box"), true},
@@ -231,10 +233,8 @@ void EngineController::renameTransition(int id, const QString &name)
 
 int EngineController::wipePatternIndex(const QString &id) const
 {
-    for (int i = 0; i < int(std::size(kWipePatterns)); ++i)
-        if (id == QLatin1String(kWipePatterns[i]))
-            return i;
-    return 0;
+    const int index = wipe_pattern_index(id.toLatin1().constData());
+    return index >= 0 ? index : wipe_pattern_index(kDefaultWipePattern);
 }
 
 void EngineController::resetTransitionSettings(int id)
@@ -243,8 +243,14 @@ void EngineController::resetTransitionSettings(int id)
         if (record.id != id)
             continue;
         if (record.kind == TransitionKind::Stinger) {
-            for (const char *key : {"pointType", "point", "audioFade", "monitor", "volumeDb"})
+            const bool preloaded = record.settings.value(QStringLiteral("preload")).toBool();
+            for (const char *key : {"pointType", "point", "audioFade", "monitor", "volumeDb", "preload", "trackMatte",
+                                    "matteLayout", "invertMatte"})
                 record.settings.remove(QLatin1String(key));
+            if (preloaded) {
+                finishTransition();
+                openStinger(record);
+            }
         } else {
             record.settings.clear();
         }
@@ -266,7 +272,7 @@ void EngineController::setTransitionSetting(int id, const QString &key, const QV
             return;
         record.settings.insert(key, stored);
         if (record.kind == TransitionKind::Stinger &&
-            (key == QLatin1String("path") || key == QLatin1String("hardware"))) {
+            (key == QLatin1String("path") || key == QLatin1String("hardware") || key == QLatin1String("preload"))) {
             finishTransition();
             openStinger(record);
         }
@@ -291,6 +297,8 @@ void EngineController::openStinger(TransitionRecord &record)
                                       {"loop", "0"},
                                       {"hardware", record.settings.value(QStringLiteral("hardware"), true).toBool() ? "1" : "0"},
                                       {"preload", "1"},
+                                      /* OBS's Preload Video to RAM: decoded into memory */
+                                      {"decodeToMemory", record.settings.value(QStringLiteral("preload")).toBool() ? "1" : "0"},
                                       {"start", "program"},
                                       {"restartOnActive", "1"},
                                       {"closeWhenInactive", "0"}};
@@ -340,7 +348,7 @@ void EngineController::addQuickTransition(int transition, int ms)
 {
     if (!findTransition(transition))
         return;
-    m_quick.push_back({m_nextQuickId++, transition, std::clamp(ms, 0, 10000), false});
+    m_quick.push_back({m_nextQuickId++, transition, std::clamp(ms, 50, 20000), false});
     emit transitionsChanged();
     touched();
 }
@@ -353,7 +361,7 @@ void EngineController::setQuickTransition(int id, int transition, int ms, bool b
         if (quick.id != id)
             continue;
         quick.transition = transition;
-        quick.ms = std::clamp(ms, 0, 10000);
+        quick.ms = std::clamp(ms, 50, 20000);
         quick.black = black;
         emit transitionsChanged();
         touched();
@@ -423,7 +431,7 @@ void EngineController::setSceneTransition(int index, int transition, int ms)
     if (!findTransition(transition))
         m_sceneTransitions.remove(id);
     else
-        m_sceneTransitions.insert(id, {transition, std::clamp(ms, 0, 10000)});
+        m_sceneTransitions.insert(id, {transition, std::clamp(ms, 50, 20000)});
     emit transitionsChanged();
     touched();
 }
@@ -453,11 +461,8 @@ bool EngineController::buildTransition(SceneId scene, int forced, int forcedMs, 
     out.swipeIn = s.value(QStringLiteral("swipeIn")).toBool();
     out.color = std::uint32_t(QColor(text_of(s, "color", "#000000")).rgb() & 0xffffff);
     out.colorPoint = float(std::clamp(number_of(s, "colorPoint", 50) / 100.0, 0.0, 1.0));
-    const QString pattern = text_of(s, "pattern", "left_to_right");
-    for (int i = 0; i < int(std::size(kWipePatterns)); ++i)
-        if (pattern == QLatin1String(kWipePatterns[i]))
-            out.pattern = i;
-    out.softness = float(std::clamp(number_of(s, "softness", 3) / 100.0, 0.0, 1.0));
+    out.pattern = wipePatternIndex(text_of(s, "pattern", kDefaultWipePattern));
+    out.softness = float(std::clamp(number_of(s, "softness", 3) / 100.0, 0.0, 1.0)); /* OBS: 0.03 */
     out.invert = s.value(QStringLiteral("invert")).toBool();
     if (record->kind != TransitionKind::Stinger)
         return ms > 0;
@@ -472,14 +477,37 @@ bool EngineController::buildTransition(SceneId scene, int forced, int forcedMs, 
             tr("%1: its video is not ready, so this was a cut.").arg(record->name));
         return false;
     }
+    if (state.decoded >= 0.0 && state.decoded < 1.0) {
+        const_cast<EngineController *>(this)->setError(
+            tr("%1: its video is still loading into RAM (%2%), so this was a cut.")
+                .arg(record->name)
+                .arg(int(state.decoded * 100.0)));
+        return false;
+    }
+    /* As OBS: the transition lasts the video and a quarter of a second
+     * more; the point is a share of that, kept within 0.001 and 0.999. */
     const double point = number_of(s, "point", 500);
-    const double seconds = text_of(s, "pointType", "ms") == QLatin1String("frame")
-                               ? point / (state.fps > 0.0 ? state.fps : double(m_canvas.fps))
-                               : point / 1000.0;
-    ms = int(std::lround(state.duration * 1000.0));
+    const double duration = state.duration + 0.25;
+    double share;
+    if (text_of(s, "pointType", "ms") == QLatin1String("frame")) {
+        const double fps = state.fps > 0.0 ? state.fps : double(m_canvas.fps);
+        const double frames = std::max(1.0, std::round(state.duration * fps));
+        share = point / frames;
+    } else {
+        share = point / 1000.0 / duration;
+    }
+    ms = int(std::lround(duration * 1000.0));
     out.media = record->media;
-    out.point = float(std::clamp(seconds / state.duration, 0.0, 1.0));
+    out.point = float(std::clamp(share, 0.001, 0.999));
+    out.videoEnd = float(state.duration / duration);
     out.audioCrossfade = text_of(s, "audioFade", "fade_out_in") == QLatin1String("crossfade");
+    if (s.value(QStringLiteral("trackMatte")).toBool()) {
+        const QString layout = text_of(s, "matteLayout", "horizontal");
+        out.matte = layout == QLatin1String("vertical") ? ActiveTransition::Matte::Vertical
+                    : layout == QLatin1String("mask")   ? ActiveTransition::Matte::Mask
+                                                        : ActiveTransition::Matte::Horizontal;
+        out.invertMatte = s.value(QStringLiteral("invertMatte")).toBool();
+    }
     return ms > 0;
 }
 
@@ -496,6 +524,8 @@ void EngineController::transitionTo(SceneId scene, bool animate, int forced, int
     const bool runs = animate && engine() && buildTransition(scene, forced, forcedMs, next, ms) &&
                       !(manual && next.kind == TransitionKind::Stinger);
     m_program = scene;
+    if (const Scene *to = findScene(scene))
+        std::fprintf(stderr, "[scene] %.3f s: program is %s\n", flux::broadcaster::media::now_seconds(), to->name.c_str());
     if (const Scene *to = findScene(scene))
         logEvent(QStringLiteral("scene\t%1\t%2")
                      .arg(QString::fromStdString(to->name),

@@ -77,6 +77,10 @@ class OutputController : public QObject {
     /* Monitoring the master mix (all channels, as the outputs hear them),
      * and the preview scene's titles in studio mode. Kept with the profile. */
     Q_PROPERTY(bool monitorMaster READ monitorMaster WRITE setMonitorMaster NOTIFY channelsChanged)
+    /* The master volume in dB (-60 to +12), on everything the outputs hear;
+     * kept with the profile. Its own signal: the mixer's strips are not
+     * rebuilt while it moves. */
+    Q_PROPERTY(double masterVolumeDb READ masterVolumeDb WRITE setMasterVolumeDb NOTIFY masterVolumeChanged)
     Q_PROPERTY(bool monitorPreview READ monitorPreview WRITE setMonitorPreview NOTIFY channelsChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
@@ -113,6 +117,8 @@ public:
     Q_INVOKABLE void setChannelMonitorOn(const QString &id, const QString &monitor, bool on);
     bool monitorMaster() const { return m_monitorMaster; }
     void setMonitorMaster(bool on);
+    double masterVolumeDb() const { return m_masterVolumeDb; }
+    void setMasterVolumeDb(double db);
     bool monitorPreview() const { return m_monitorPreview; }
     void setMonitorPreview(bool on);
     QString monitorStatus() const;
@@ -175,6 +181,7 @@ public:
     Q_INVOKABLE void setChannelMonitor(const QString &id, const QString &mode);
 
 signals:
+    void masterVolumeChanged();
     void outputsChanged();
     void statusChanged();
     void channelsChanged();
@@ -239,6 +246,14 @@ private:
         std::shared_ptr<flux::broadcaster::media::AudioInput> input;
         std::shared_ptr<flux::broadcaster::media::AudioPresence> presence;
     };
+    /* pollStatus: when each channel's input last brought samples. */
+    struct InputWatch {
+        const void *input = nullptr;
+        std::uint64_t frames = 0;
+        double since = 0;
+        bool reported = false;
+    };
+    std::map<QString, InputWatch> m_inputWatch;
     struct Monitor {
         QString id;     /* "mon1", ... */
         QString name;
@@ -285,6 +300,7 @@ private:
     QVariantMap m_levels;
     std::vector<Monitor> m_monitors{Monitor{QStringLiteral("mon1"), QString(), QString()}};
     bool m_monitorMaster = false;
+    double m_masterVolumeDb = 0.0;
     bool m_monitorPreview = false;
     std::array<std::shared_ptr<flux::broadcaster::media::AudioMonitor>, flux::broadcaster::media::kMonitorBuses>
         m_openMonitors;

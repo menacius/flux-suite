@@ -1,4 +1,5 @@
 #include "output-controller.h"
+#include "engine/media/media-clock.h"
 
 #include "engine-controller.h"
 #include "app-settings.h"
@@ -359,6 +360,7 @@ void OutputController::load()
     m_monitors = std::move(kept);
     m_monitorMaster = audio.value(QStringLiteral("monitorMaster")).toBool(false);
     m_monitorPreview = audio.value(QStringLiteral("monitorPreview")).toBool(false);
+    m_masterVolumeDb = std::clamp(audio.value(QStringLiteral("masterVolumeDb")).toDouble(0.0), -60.0, 12.0);
 }
 
 void OutputController::save()
@@ -405,6 +407,7 @@ void OutputController::save()
         {QStringLiteral("audio"), QJsonObject{{QStringLiteral("monitorDevice"), monitorDevice()},
                                               {QStringLiteral("monitors"), monitors},
                                               {QStringLiteral("monitorMaster"), m_monitorMaster},
+                                              {QStringLiteral("masterVolumeDb"), m_masterVolumeDb},
                                               {QStringLiteral("monitorPreview"), m_monitorPreview}}},
     };
 
@@ -643,6 +646,37 @@ void OutputController::pollStatus()
     for (const Channel &channel : m_channels) {
         if (channel.input && !channel.input->hasSound())
             silent.append(channel.id);
+    }
+    /* For the log: a channel whose input stopped bringing samples (and its
+     * input's own words for why), and when it brings them again. */
+    {
+        const double now = media::now_seconds();
+        std::map<QString, InputWatch> watched;
+        for (const Channel &channel : m_channels) {
+            if (!channel.input || !channel.input->hasSound())
+                continue;
+            InputWatch watch;
+            if (const auto before = m_inputWatch.find(channel.id);
+                before != m_inputWatch.end() && before->second.input == channel.input.get())
+                watch = before->second;
+            watch.input = channel.input.get();
+            const std::uint64_t frames = channel.input->stats().frames;
+            if (frames != watch.frames || watch.since == 0) {
+                if (watch.reported)
+                    std::fprintf(stderr, "[audio] %.3f s: %s (%s) brings sound again\n", now, qPrintable(channel.name),
+                                 qPrintable(channel.id));
+                watch.frames = frames;
+                watch.since = now;
+                watch.reported = false;
+            } else if (!watch.reported && now - watch.since > 2.0 && frames > 0) {
+                watch.reported = true;
+                std::fprintf(stderr, "[audio] %.3f s: %s (%s, %s) brings no samples for %.1f s; status: %s\n", now,
+                             qPrintable(channel.name), qPrintable(channel.id), qPrintable(channel.kind),
+                             now - watch.since, channel.input->status().c_str());
+            }
+            watched[channel.id] = watch;
+        }
+        m_inputWatch = std::move(watched);
     }
     if (silent != m_silent) {
         m_silent = silent;
@@ -1184,15 +1218,29 @@ void OutputController::applyChannels()
     /* A monitoring device is open only while something plays on it. */
     for (std::size_t bus = 0; bus < m_openMonitors.size(); ++bus) {
         auto &monitor = m_openMonitors[bus];
-        if (!(open & (1u << bus)) || bus >= m_monitors.size())
+        if (!(open & (1u << bus)) || bus >= m_monitors.size()) {
+            if (monitor)
+                std::fprintf(stderr, "[audio] %.3f s: monitor %zu on %s closes\n", media::now_seconds(), bus,
+                             monitor->deviceId().empty() ? "the default device" : monitor->deviceId().c_str());
             monitor.reset();
-        else if (!monitor || monitor->deviceId() != m_monitors[bus].device.toStdString())
+        } else if (!monitor || monitor->deviceId() != m_monitors[bus].device.toStdString()) {
             monitor = std::make_shared<media::AudioMonitor>(m_monitors[bus].device.toStdString());
+            std::fprintf(stderr, "[audio] %.3f s: monitor %zu opens on %s\n", media::now_seconds(), bus,
+                         monitor->deviceId().empty() ? "the default device" : monitor->deviceId().c_str());
+        }
     }
     m_manager->mixer().setMonitors(m_openMonitors);
     m_manager->mixer().setMonitorMaster(m_monitorMaster);
     m_manager->mixer().setMonitorPreview(m_monitorPreview);
+    m_manager->mixer().setMasterGain(float(std::pow(10.0, m_masterVolumeDb / 20.0)));
+    std::fprintf(stderr, "[audio] %.3f s: mixer channels set (%zu)\n", media::now_seconds(), mixerChannels.size());
     m_manager->mixer().setChannels(std::move(mixerChannels));
+    /* What the list now leaves out for want of sound: pollStatus shows a
+     * channel as soon as its sound is found, even within one poll. */
+    m_silent.clear();
+    for (const Channel &channel : m_channels)
+        if (channel.input && !channel.input->hasSound())
+            m_silent.append(channel.id);
     emit channelsChanged();
 }
 
@@ -1236,6 +1284,17 @@ void OutputController::setMonitorMaster(bool on)
     scheduleSave();
 }
 
+void OutputController::setMasterVolumeDb(double db)
+{
+    db = std::clamp(db, -60.0, 12.0);
+    if (db == m_masterVolumeDb)
+        return;
+    m_masterVolumeDb = db;
+    m_manager->mixer().setMasterGain(float(std::pow(10.0, db / 20.0)));
+    emit masterVolumeChanged();
+    scheduleSave();
+}
+
 void OutputController::setMonitorPreview(bool on)
 {
     if (on == m_monitorPreview)
@@ -1265,7 +1324,9 @@ void OutputController::reloadProfile()
     m_monitors = {Monitor{QStringLiteral("mon1"), QString(), QString()}};
     m_monitorMaster = false;
     m_monitorPreview = false;
+    m_masterVolumeDb = 0.0;
     load();
+    emit masterVolumeChanged();
     emit monitorsChanged();
     applyChannels();
     emit outputsChanged();

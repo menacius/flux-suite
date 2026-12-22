@@ -150,7 +150,9 @@ void NdiSource::run()
     }
     NDIlib_recv_create_v3_t create{};
     create.source_to_connect_to.p_ndi_name = m_name.c_str();
-    create.color_format = NDIlib_recv_color_format_BGRX_BGRA;
+    /* UYVY (half the bytes of BGRA, and what NDI decodes to natively) for
+     * pictures without alpha, converted to RGB on the GPU; BGRA with alpha. */
+    create.color_format = NDIlib_recv_color_format_UYVY_BGRA;
     create.bandwidth = m_lowBandwidth ? NDIlib_recv_bandwidth_lowest : NDIlib_recv_bandwidth_highest;
     create.allow_video_fields = false;
     create.p_ndi_recv_name = "Flux Broadcaster";
@@ -192,13 +194,18 @@ void NdiSource::run()
                 video.timestamp != NDIlib_recv_timestamp_undefined ? video.timestamp : video.timecode;
             const bool bgra = video.FourCC == NDIlib_FourCC_video_type_BGRA;
             const bool bgrx = video.FourCC == NDIlib_FourCC_video_type_BGRX;
-            if ((bgra || bgrx) && video.xres > 0 && video.yres > 0 && video.p_data) {
+            const bool uyvy = video.FourCC == NDIlib_FourCC_video_type_UYVY && (video.xres & 1) == 0;
+            if ((bgra || bgrx || uyvy) && video.xres > 0 && video.yres > 0 && video.p_data) {
                 QueuedFrame frame;
-                frame.format = bgra ? QueuedFrame::Format::Bgra : QueuedFrame::Format::Bgrx;
+                frame.format = uyvy ? QueuedFrame::Format::Uyvy
+                               : bgra ? QueuedFrame::Format::Bgra
+                                      : QueuedFrame::Format::Bgrx;
+                /* NDI: BT.601 for SD, BT.709 from 720 lines up. */
+                frame.bt601 = video.yres < 720;
                 frame.width = std::uint32_t(video.xres);
                 frame.height = std::uint32_t(video.yres);
                 frame.time = clockOf(stamp);
-                const std::size_t row = std::size_t(video.xres) * 4;
+                const std::size_t row = std::size_t(video.xres) * (uyvy ? 2 : 4);
                 frame.data = takeBuffer(row * std::size_t(video.yres));
                 for (int y = 0; y < video.yres; ++y)
                     std::memcpy(frame.data.data() + row * std::size_t(y),

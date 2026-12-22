@@ -7,8 +7,9 @@
  * This only turns keys into ids. What the ids are, what they do and where
  * their combinations are kept is qml/HotkeyActions.qml.
  *
- * A thread samples the keyboard and the extra mouse buttons; matching is on
- * the interface thread. A combination is "Ctrl+Alt+Shift+Meta+<key>" (any
+ * A thread samples the keyboard and the extra mouse buttons, only the keys
+ * of the combinations and the modifiers (every key while capturing); the
+ * matching is on the interface thread. A combination is "Ctrl+Alt+Shift+Meta+<key>" (any
  * of the modifiers), or modifiers alone ("Ctrl+Shift"); the modifiers held
  * must be exactly those. Keys are not taken from other programs; in this
  * program a key that triggers a hotkey does not also reach the control that
@@ -22,7 +23,9 @@
 #include <QWindow>
 #include <QtQml/qqmlregistration.h>
 
+#include <atomic>
 #include <bitset>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -68,14 +71,20 @@ private:
         bool down = false;
     };
 
-    void sample(const Keys &keys);
+    /* `watched`: the keys the thread read for this sample. */
+    void sample(const Keys &keys, const Keys &watched);
+    /* What the thread reads: the bindings' keys and the modifiers. */
+    void updateWatched();
     void capture(const Keys &keys);
     void finishCapture(const QString &combination);
     bool allowed(const Binding &binding) const;
 
     std::vector<Binding> m_bindings;
-    Keys m_keys;
+    Keys m_keys, m_watchedBefore;
     bool m_haveKeys = false;
+    std::mutex m_watchMutex;
+    Keys m_watched;                   /* under m_watchMutex */
+    std::atomic<bool> m_watchAll{false}; /* capturing: every key */
     bool m_capturing = false;
     int m_captureModifiers = 0; /* held while capturing, for modifiers alone */
     QPointer<QWindow> m_mainWindow;

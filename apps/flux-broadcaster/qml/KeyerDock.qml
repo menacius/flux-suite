@@ -13,14 +13,14 @@ Panel {
 
     readonly property var keys: EngineController.keys
     readonly property var groups: EngineController.keyGroups
-    /* The keys without a group, then each group and its keys. */
-    readonly property var rows: {
+    /* The keys without a group, then each group and its keys (those of a
+     * closed group `hidden`); rows: what the list shows. */
+    readonly property var allRows: {
         const list = keys.filter(k => k.group === 0).map(k => ({ key: k }))
         for (const group of groups) {
             list.push({ header: group })
-            if (group.expanded !== false)
-                for (const k of keys.filter(k => k.group === group.group))
-                    list.push({ key: k })
+            for (const k of keys.filter(k => k.group === group.group))
+                list.push({ key: k, hidden: group.expanded === false })
         }
         /* The Transitions layer: before the unit (a loose key, or a group) it
          * sits over. */
@@ -36,6 +36,49 @@ Panel {
         }
         list.splice(place, 0, { transitions: true })
         return list
+    }
+    readonly property var rows: allRows.filter(r => !r.hidden)
+
+    /* Dragged: the row `from` (of rows) put before the row `to` (rows.length:
+     * the end). A group goes with its keys and never into another group, nor
+     * among the keys of their own; the order is then the keyer's. */
+    function drop(from, to) {
+        const all = allRows.slice()
+        const moving = rows[from]
+        if (!moving)
+            return
+        const start = all.indexOf(moving)
+        let count = 1
+        if (moving.header)
+            while (start + count < all.length && all[start + count].key && all[start + count].key.group === moving.header.group)
+                ++count
+        let at = to < rows.length ? all.indexOf(rows[to]) : all.length
+        if (at > start && at < start + count)
+            return /* onto itself */
+        const block = all.splice(start, count)
+        if (at > start)
+            at -= count
+        if (moving.header) {
+            /* After the keys of their own, and not between a header and its keys. */
+            const firstHeader = all.findIndex(r => r.header)
+            if (firstHeader >= 0) {
+                let looseEnd = 0
+                for (let i = 0; i < firstHeader; ++i)
+                    if (all[i].key)
+                        looseEnd = i + 1
+                at = Math.max(at, looseEnd)
+            }
+            while (at > 0 && at < all.length && all[at].key && all[at].key.group !== 0)
+                ++at
+        }
+        all.splice(at, 0, ...block)
+        EngineController.arrangeKeys(all.map(r => r.transitions ? { transitions: true }
+                                              : r.header ? { group: r.header.group } : { key: r.key.key }))
+    }
+    function startRename(group) {
+        const at = rows.findIndex(r => r.header && r.header.group === group)
+        if (at >= 0)
+            Qt.callLater(() => list.renaming = at)
     }
     readonly property int units: keys.filter(k => k.group === 0).length + groups.length
 
@@ -163,6 +206,28 @@ Panel {
         }
     }
 
+    FluxMenu {
+        id: groupMenu
+        property var group: ({})
+        FluxMenuItem { iconName: "rename"; text: qsTr("Rename"); onTriggered: dock.startRename(groupMenu.group.group) }
+        FluxMenuItem { iconName: groupMenu.group.expanded === false ? "arrow-down" : "arrow-up"
+                       text: groupMenu.group.expanded === false ? qsTr("Expand") : qsTr("Collapse")
+                       onTriggered: EngineController.setKeyGroupExpanded(groupMenu.group.group, groupMenu.group.expanded === false) }
+        FluxMenuSeparator {}
+        FluxMenuItem { iconName: "move-up"; text: qsTr("Move up"); onTriggered: EngineController.moveKeyGroup(groupMenu.group.group, -1) }
+        FluxMenuItem { iconName: "move-down"; text: qsTr("Move down"); onTriggered: EngineController.moveKeyGroup(groupMenu.group.group, 1) }
+        FluxMenuSeparator {}
+        FluxMenuItem { iconName: "remove"; text: qsTr("Remove the group"); onTriggered: EngineController.removeKeyGroup(groupMenu.group.group) }
+    }
+    FluxMenu {
+        id: keyMenu
+        property var key: ({})
+        FluxMenuItem { iconName: "move-up"; text: qsTr("Move up"); onTriggered: EngineController.moveKey(keyMenu.key.key, -1) }
+        FluxMenuItem { iconName: "move-down"; text: qsTr("Move down"); onTriggered: EngineController.moveKey(keyMenu.key.key, 1) }
+        FluxMenuSeparator {}
+        FluxMenuItem { iconName: "remove"; text: qsTr("Remove"); onTriggered: EngineController.removeKey(keyMenu.key.key) }
+    }
+
     Text {
         visible: dock.units === 0
         anchors.centerIn: parent
@@ -228,19 +293,81 @@ Panel {
             id: list
             Layout.fillWidth: true
             Layout.fillHeight: true
+            /* Dragging moves rows; the wheel and the bar scroll. */
+            interactive: false
             clip: true
             spacing: 2
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {}
             /* Indexes: a switch does not rebuild the rows. */
             model: dock.rows.length
-            delegate: Loader {
+            /* The group header renamed in place (-1: none). */
+            property int renaming: -1
+            /* While a row is dragged: where it would go (a row of rows), and the line's y. */
+            property int dropTo: -1
+            property real dropY: -1
+            function placeAt(y) {
+                const item = itemAt(10, y)
+                if (!item) {
+                    dropTo = dock.rows.length
+                    dropY = contentHeight
+                    return
+                }
+                const below = y > item.y + item.height / 2
+                dropTo = item.index + (below ? 1 : 0)
+                dropY = below ? item.y + item.height : item.y
+            }
+            Rectangle {
+                parent: list.contentItem
+                visible: list.dropY >= 0
+                y: list.dropY - 1
+                width: list.width
+                height: 2
+                color: Theme.accent
+                z: 10
+            }
+            delegate: Item {
                 id: entry
                 required property int index
                 readonly property var row: dock.rows[index] || ({})
                 width: ListView.view.width
                 height: 34
-                sourceComponent: row.transitions ? transitionsRow : row.header ? groupRow : keyRow
+                opacity: rowDrag.active ? 0.5 : 1
+                Loader {
+                    anchors.fill: parent
+                    sourceComponent: entry.row.transitions ? transitionsRow : entry.row.header ? groupRow : keyRow
+                }
+                /* Drag a key, a group or the Transitions row to another place. */
+                DragHandler {
+                    id: rowDrag
+                    target: null
+                    xAxis.enabled: false
+                    acceptedButtons: Qt.LeftButton
+                    onCentroidChanged: if (active) list.placeAt(entry.mapToItem(list.contentItem, centroid.position).y)
+                    onActiveChanged: {
+                        if (active) {
+                            list.placeAt(entry.mapToItem(list.contentItem, centroid.position).y)
+                        } else {
+                            const to = list.dropTo
+                            list.dropTo = -1
+                            list.dropY = -1
+                            if (to >= 0)
+                                dock.drop(entry.index, to)
+                        }
+                    }
+                }
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: {
+                        if (entry.row.header) {
+                            groupMenu.group = entry.row.header
+                            groupMenu.popup()
+                        } else if (entry.row.key) {
+                            keyMenu.key = entry.row.key
+                            keyMenu.popup()
+                        }
+                    }
+                }
 
                 Component {
                     id: transitionsRow
@@ -327,7 +454,13 @@ Panel {
                     Rectangle {
                         id: header
                         readonly property var group: entry.row.header || ({})
-                        property bool renaming: false
+                        readonly property bool renaming: list.renaming === entry.index
+                        property bool cancelled: false
+                        onRenamingChanged: if (renaming) {
+                            cancelled = false
+                            nameField.text = group.name
+                            Qt.callLater(() => { if (renaming) { nameField.forceActiveFocus(); nameField.selectAll() } })
+                        }
                         radius: Theme.r(4)
                         color: Theme.gutter
                         RowLayout {
@@ -344,9 +477,10 @@ Panel {
                                     color: Theme.muted
                                     font.pixelSize: Theme.fontSize + 2
                                 }
-                                TapHandler {
-                                    gesturePolicy: TapHandler.ReleaseWithinBounds
-                                    onTapped: EngineController.setKeyGroupExpanded(header.group.group, header.group.expanded === false)
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: EngineController.setKeyGroupExpanded(header.group.group, header.group.expanded === false)
+                                    onDoubleClicked: {} /* two clicks: open and close, no rename */
                                 }
                             }
                             Rectangle {
@@ -368,22 +502,26 @@ Panel {
                                 font.pixelSize: Theme.fontSize
                                 font.weight: Font.DemiBold
                                 TapHandler {
-                                    onDoubleTapped: {
-                                        header.renaming = true
-                                        nameField.text = header.group.name
-                                        nameField.forceActiveFocus()
-                                        nameField.selectAll()
-                                    }
+                                    onDoubleTapped: list.renaming = entry.index
                                 }
                             }
                             FormField {
                                 id: nameField
                                 visible: header.renaming
                                 Layout.fillWidth: true
+                                Keys.onPressed: (event) => {
+                                    if (event.key === Qt.Key_Escape) {
+                                        header.cancelled = true
+                                        list.renaming = -1
+                                        event.accepted = true
+                                    }
+                                }
                                 onEditingFinished: {
-                                    if (!header.renaming) return
-                                    header.renaming = false
-                                    EngineController.renameKeyGroup(header.group.group, text)
+                                    if (!header.renaming)
+                                        return
+                                    list.renaming = -1
+                                    if (!header.cancelled)
+                                        EngineController.renameKeyGroup(header.group.group, text)
                                 }
                             }
                             FluxButton {

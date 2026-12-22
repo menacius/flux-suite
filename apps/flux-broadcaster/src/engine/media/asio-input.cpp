@@ -408,7 +408,8 @@ std::vector<AudioDevice> list_asio_devices()
         std::string text = narrow(label);
         if (text.find("ASIO") == std::string::npos)
             text += " (ASIO)";
-        devices.push_back({kAsioPrefix + narrow(id), text});
+        const std::string deviceId = kAsioPrefix + narrow(id);
+        devices.push_back({deviceId, device_name(deviceId, text), text});
     }
     RegCloseKey(root);
     return devices;

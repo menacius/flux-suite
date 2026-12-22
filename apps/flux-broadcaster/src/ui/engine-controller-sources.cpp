@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <set>
 #include <utility>
 
 using namespace flux::broadcaster::engine;
@@ -307,6 +309,38 @@ void EngineController::dragLayer(int from, int to, int group)
     commit();
 }
 
+void EngineController::dragGroup(int group, int to)
+{
+    std::vector<Layer> *layers = editLayers();
+    Scene *scene = findScene(editSceneId());
+    if (!layers || !scene || !group_of(*scene, group) || to < 0 || to > int(layers->size()))
+        return;
+    /* Not inside another group: before that group instead. */
+    while (to > 0 && to < int(layers->size()) && (*layers)[std::size_t(to)].group &&
+           (*layers)[std::size_t(to)].group != group &&
+           (*layers)[std::size_t(to - 1)].group == (*layers)[std::size_t(to)].group)
+        --to;
+    std::vector<Layer> members, rest;
+    int before = 0; /* of the layers before `to`, those that stay */
+    for (int i = 0; i < int(layers->size()); ++i) {
+        const Layer &layer = (*layers)[std::size_t(i)];
+        if (layer.group == group) {
+            members.push_back(layer);
+        } else {
+            rest.push_back(layer);
+            if (i < to)
+                ++before;
+        }
+    }
+    if (members.empty())
+        return;
+    rest.insert(rest.begin() + before, members.begin(), members.end());
+    *layers = std::move(rest);
+    tidy(*scene);
+    selectGroup(group);
+    commit();
+}
+
 /* ---- groups ---- */
 
 QVariantList EngineController::layerGroups() const
@@ -457,11 +491,29 @@ void EngineController::copySelected()
 {
     const std::vector<Layer> &layers = shownLayers();
     m_clipboard.clear();
-    for (const int index : selectedIndices()) {
+    m_clipboardGroups.clear();
+    const std::vector<int> indices = selectedIndices();
+    std::set<int> groups;
+    for (const int index : indices) {
         const Layer &layer = layers[std::size_t(index)];
-        if (const SourceRecord *record = findSource(layer.source))
+        if (const SourceRecord *record = findSource(layer.source)) {
             m_clipboard.push_back({layer, *record});
+            if (layer.group)
+                groups.insert(layer.group);
+        }
     }
+    /* A group goes with them when all of its layers were chosen. */
+    if (const Scene *scene = findScene(editSceneId()))
+        for (const int group : groups) {
+            const LayerGroup *found = group_of(*scene, group);
+            bool whole = found != nullptr;
+            for (int i = 0; whole && i < int(layers.size()); ++i)
+                if (layers[std::size_t(i)].group == group &&
+                    std::find(indices.begin(), indices.end(), i) == indices.end())
+                    whole = false;
+            if (whole)
+                m_clipboardGroups.push_back(*found);
+        }
     emit selectionChanged();
 }
 
@@ -475,11 +527,23 @@ void EngineController::pasteLayers(bool reference)
     std::vector<Layer> *layers = editLayers();
     if (!layers)
         layers = &scene->layers;
+    /* The groups copied whole, new in this scene. */
+    std::map<int, int> regrouped;
+    int nextGroup = 1;
+    for (const LayerGroup &group : scene->groups)
+        nextGroup = std::max(nextGroup, group.id + 1);
+    for (const LayerGroup &group : m_clipboardGroups) {
+        LayerGroup copy = group;
+        copy.id = nextGroup++;
+        scene->groups.push_back(copy);
+        regrouped[group.id] = copy.id;
+    }
     std::vector<Layer> pasted;
     for (const ClipboardLayer &item : m_clipboard) {
         Layer layer = item.layer;
         layer.id = m_nextLayerId++;
-        layer.group = 0;
+        const auto group = regrouped.find(layer.group);
+        layer.group = group != regrouped.end() ? group->second : 0;
         layer.changed = 0;
         layer.visible = layer.eye;
         const SourceRecord *original = findSource(layer.source);
@@ -500,10 +564,13 @@ void EngineController::pasteLayers(bool reference)
         pasted.push_back(layer);
     }
     layers->insert(layers->begin(), pasted.begin(), pasted.end());
+    tidy(*scene);
+    applyVisibility(*scene);
     std::vector<int> chosen;
-    for (int i = 0; i < int(pasted.size()); ++i)
-        chosen.push_back(i);
-    setSelection(chosen, chosen.empty() ? -1 : 0);
+    for (int i = 0; i < int(layers->size()); ++i)
+        if (std::any_of(pasted.begin(), pasted.end(), [&](const Layer &l) { return l.id == (*layers)[std::size_t(i)].id; }))
+            chosen.push_back(i);
+    setSelection(chosen, chosen.empty() ? -1 : chosen.front());
     commit();
 }
 
@@ -670,7 +737,7 @@ void EngineController::setItemTransition(bool show, const QString &kind, const Q
                      : direction == QLatin1String("up")   ? Direction::Up
                      : direction == QLatin1String("down") ? Direction::Down
                                                           : Direction::Left;
-    item.ms = std::clamp(ms, 0, 10000);
+    item.ms = std::clamp(ms, 50, 20000);
     for (const int index : selectedIndices())
         (show ? (*layers)[std::size_t(index)].show : (*layers)[std::size_t(index)].hide) = item;
     emit selectionChanged();
@@ -810,6 +877,19 @@ void EngineController::duplicateScene(int index)
         m_sceneTransitions.insert(scene.id, *found);
     m_scenes.insert(m_scenes.begin() + index + 1, std::move(scene));
     activateScene(index + 1);
+    commit();
+}
+
+void EngineController::dragScene(int from, int to)
+{
+    const int count = int(m_scenes.size());
+    if (from < 0 || from >= count || to < 0 || to > count || to == from || to == from + 1)
+        return;
+    Scene moved = std::move(m_scenes[std::size_t(from)]);
+    m_scenes.erase(m_scenes.begin() + from);
+    if (to > from)
+        --to;
+    m_scenes.insert(m_scenes.begin() + to, std::move(moved));
     commit();
 }
 

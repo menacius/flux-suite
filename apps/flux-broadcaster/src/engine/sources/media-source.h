@@ -51,6 +51,14 @@ struct MediaSettings {
     bool loop = true;          /* files: start again at the end */
     bool hardware = true;      /* decode on the GPU when the codec allows */
     bool preload = true;       /* files: keep the whole file in memory */
+    /* Files: every picture and sound decoded into memory once, on opening,
+     * and played from there, with no decoding while it plays (OBS's Preload
+     * Video to RAM; a 5 second 1080p60 video takes about 1 GB). */
+    bool decodeToMemory = false;
+    /* Files with both picture and sound: one of them left out (not decoded;
+     * without its sound the source is not in the audio mixer). */
+    bool skipVideo = false;
+    bool skipAudio = false;
     MediaStart start = MediaStart::Always;
     /* Files: from the beginning each time it comes into the program. Off:
      * it goes on where it was (and a source that waits for the program is
@@ -108,8 +116,11 @@ public:
         bool ended = false;
         bool live = false;   /* a network stream */
         bool hasVideo = true, hasAudio = true; /* true until it is open */
+        /* What the file holds, whether or not it is played (false until it is open). */
+        bool fileVideo = false, fileAudio = false;
         bool waiting = false; /* ready at the start, until the program starts it */
         double preloaded = -1; /* share of the file in memory, 0..1; -1: not kept there */
+        double decoded = -1;   /* decodeToMemory: share decoded into memory, 0..1; -1: not decoded so */
         int index = 0;         /* playlist: the item playing */
         int count = 0;         /* playlist: how many items; 0: not a playlist */
     };
@@ -122,6 +133,10 @@ private:
     struct Decoder;
     class FileInMemory;
     struct GpuShare;
+    struct Decoded;
+    /* decodeToMemory: decodes the whole file into `out`; false when a
+     * command or stop came, or it does not fit in memory. */
+    bool decodeAll(Decoder &decoder, Decoded &out);
     /* Decoder thread: a D3D11VA device for FFmpeg, ours when it can be. */
     AVBufferRef *hardwareDevice();
 
@@ -172,11 +187,14 @@ private:
     bool m_started = false; /* the program has started it (m_settings.start) */
     bool m_inUse = false;
     bool m_hasVideo = true, m_hasAudio = true;
+    bool m_fileVideo = false, m_fileAudio = false;
     bool m_resume = false; /* opened again where it was */
     double m_audioEnd = 0;  /* seconds from the file's start, of the sound handed over */
     bool m_keepPaused = false; /* pause again after the restart or seek asked for */
     bool m_held = false; /* paused for being out of the program, not by the user */
     std::shared_ptr<FileInMemory> m_memory;
+    std::shared_ptr<Decoded> m_decoded; /* decodeToMemory: the file, decoded */
+    double m_decodedShare = -1;
     /* Decoder thread: the D3D11 device decoded pictures are copied on. */
     D3D12Context *m_d3d12 = nullptr;
     std::unique_ptr<GpuShare> m_share;

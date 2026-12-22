@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -43,9 +44,17 @@ const char *audio_input_kind_id(AudioInputKind kind);
 bool audio_input_kind_from_id(const std::string &id, AudioInputKind &kind);
 
 struct AudioDevice {
-    std::string id; /* endpoint id; empty means the system default */
-    std::string name;
+    std::string id;         /* endpoint id; empty means the system default */
+    std::string name;       /* the user's name for it (set_device_names), else deviceName */
+    std::string deviceName; /* the system's */
 };
+
+/* The user's names for devices (cameras, audio endpoints, ASIO drivers), by
+ * their id, so identical devices can be told apart; empty names are left
+ * out. Any thread; the device lists use them. */
+void set_device_names(std::map<std::string, std::string> names);
+/* The user's name for the device with this id, or fallback. */
+std::string device_name(const std::string &id, const std::string &fallback);
 std::vector<AudioDevice> list_audio_devices(bool outputs);
 /* The id of the system's default playback (outputs) or recording device. */
 std::string default_audio_device(bool outputs);
@@ -70,7 +79,8 @@ public:
     void setHasSound(bool sound) { m_hasSound = sound; }
     void setMonoSound(bool mono) { m_monoSound = mono; }
 
-    AudioInputStats stats() const;
+    /* Wrappers (delayed, switchable) give their input's. */
+    virtual AudioInputStats stats() const;
     /* Nothing is buffered. */
     bool empty() const;
 
@@ -113,6 +123,7 @@ private:
     std::string m_deviceId;
     std::thread m_thread;
     std::atomic<bool> m_stopping{false};
+    bool m_stalled = false; /* capture thread: the last stream went quiet */
     void *m_stopEvent = nullptr;
     mutable std::mutex m_statusMutex;
     std::string m_status = "Starting";
@@ -158,6 +169,7 @@ public:
     std::string status() const override { return m_input->status(); }
     bool monoSound() const override { return m_input->monoSound(); }
     bool hasSound() const override { return m_input->hasSound(); }
+    AudioInputStats stats() const override { return m_input->stats(); }
 
 private:
     static constexpr double kHold = 0.004;      /* seconds off that are left alone */
@@ -213,6 +225,11 @@ public:
     {
         std::lock_guard lock(m_inputMutex);
         return !m_input || m_input->hasSound();
+    }
+    AudioInputStats stats() const override
+    {
+        std::lock_guard lock(m_inputMutex);
+        return m_input ? m_input->stats() : AudioInputStats{};
     }
 
 private:

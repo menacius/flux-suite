@@ -207,7 +207,7 @@ ItemTransition item_transition_from_json(const QJsonObject &object)
                      : direction == QLatin1String("up")   ? Direction::Up
                      : direction == QLatin1String("down") ? Direction::Down
                                                           : Direction::Left;
-    item.ms = std::clamp(object.value(QStringLiteral("ms")).toInt(300), 0, 10000);
+    item.ms = std::clamp(object.value(QStringLiteral("ms")).toInt(300), 50, 20000);
     return item;
 }
 
@@ -250,6 +250,25 @@ EngineController::EngineController(QObject *parent) : QObject(parent)
     });
 
     connect(AppSettings::instance(), &AppSettings::changed, this, &EngineController::applyThumbnailInterval);
+    /* Names given to cameras before audio devices had them too. */
+    if (AppSettings *app = AppSettings::instance(); app->values().contains(QStringLiteral("cameraNames"))) {
+        QVariantMap names = app->value(QStringLiteral("deviceNames")).toMap();
+        const QVariantMap cameras = app->value(QStringLiteral("cameraNames")).toMap();
+        for (auto it = cameras.begin(); it != cameras.end(); ++it)
+            if (!names.contains(it.key()))
+                names.insert(it.key(), it.value());
+        app->setValue(QStringLiteral("deviceNames"), names);
+        app->resetValue(QStringLiteral("cameraNames"));
+    }
+    applyDeviceNames();
+    connect(AppSettings::instance(), &AppSettings::changed, this, &EngineController::applyDeviceNames);
+    m_unloadTimer.setSingleShot(true);
+    connect(&m_unloadTimer, &QTimer::timeout, this, &EngineController::pushState);
+    connect(AppSettings::instance(), &AppSettings::changed, this, [this] {
+        const bool on = AppSettings::instance()->value(QStringLiteral("unloadHiddenSources")).toBool();
+        if (on || !m_unloaded.empty())
+            pushState();
+    });
 
     /* New thumbnails arrive every few frames while they are on. */
     m_thumbnailTimer.setInterval(100);
@@ -758,7 +777,7 @@ void EngineController::setStudioMode(bool on)
 
 void EngineController::setTransitionMs(int ms)
 {
-    ms = std::clamp(ms, 0, 10000);
+    ms = std::clamp(ms, 50, 20000); /* as OBS's Duration (50 to 20000 ms) */
     if (m_transitionMs == ms)
         return;
     m_transitionMs = ms;
@@ -1242,6 +1261,8 @@ QString EngineController::statusOf(SourceId id) const
 {
     if (const SourceRecord *record = findSource(id); record && is_stopped(record->settings))
         return tr("Stopped");
+    if (m_unloaded.count(id))
+        return tr("Unloaded while hidden");
     return g_engine ? QString::fromStdString(g_engine->sourceStatus(id)) : QString();
 }
 
@@ -1448,6 +1469,113 @@ void EngineController::refreshThumbnails()
         g_engine->refreshThumbnails();
 }
 
+namespace {
+
+/* A device the system lists now: its id and the system's name. */
+struct ListedDevice {
+    QString id;
+    QString deviceName;
+};
+
+std::vector<ListedDevice> listed_devices(const QString &kind)
+{
+    namespace media = flux::broadcaster::media;
+    std::vector<ListedDevice> list;
+    if (kind == QLatin1String("camera")) {
+        for (const CameraDevice &camera : list_cameras())
+            list.push_back({QString::fromStdString(camera.id), QString::fromStdString(camera.deviceName)});
+    } else if (kind == QLatin1String("audio_input") || kind == QLatin1String("audio_output")) {
+        const bool outputs = kind == QLatin1String("audio_output");
+        for (const media::AudioDevice &device : media::list_audio_devices(outputs))
+            list.push_back({QString::fromStdString(device.id), QString::fromStdString(device.deviceName)});
+        if (!outputs)
+            for (const media::AudioDevice &device : media::list_asio_devices())
+                list.push_back({QString::fromStdString(device.id), QString::fromStdString(device.deviceName)});
+    }
+    return list;
+}
+
+const QStringList &device_kinds()
+{
+    static const QStringList kinds{QStringLiteral("camera"), QStringLiteral("audio_input"),
+                                   QStringLiteral("audio_output")};
+    return kinds;
+}
+
+} // namespace
+
+void EngineController::applyDeviceNames()
+{
+    const QVariantMap names = AppSettings::instance()->value(QStringLiteral("deviceNames")).toMap();
+    std::map<std::string, std::string> map;
+    for (auto it = names.begin(); it != names.end(); ++it)
+        map[it.key().toStdString()] = it.value().toString().trimmed().toStdString();
+    flux::broadcaster::media::set_device_names(std::move(map));
+}
+
+QVariantList EngineController::devices(const QString &kind) const
+{
+    const QVariantMap names = AppSettings::instance()->value(QStringLiteral("deviceNames")).toMap();
+    QVariantList list;
+    const auto entry = [&](const QString &id, const QString &deviceName, bool connected) {
+        return QVariantMap{{QStringLiteral("id"), id},
+                           {QStringLiteral("name"), names.value(id).toString()},
+                           {QStringLiteral("deviceName"), deviceName},
+                           {QStringLiteral("connected"), connected}};
+    };
+    if (kind == QLatin1String("missing")) {
+        /* Named before, not connected now: the name waits for the device. */
+        QStringList present;
+        for (const QString &k : device_kinds())
+            for (const ListedDevice &device : listed_devices(k))
+                present.append(device.id);
+        for (auto it = names.begin(); it != names.end(); ++it)
+            if (!present.contains(it.key()))
+                list.append(entry(it.key(), QString(), false));
+        return list;
+    }
+    for (const ListedDevice &device : listed_devices(kind))
+        list.append(entry(device.id, device.deviceName, true));
+    return list;
+}
+
+void EngineController::setDeviceName(const QString &id, const QString &name)
+{
+    if (id.isEmpty())
+        return;
+    QVariantMap names = AppSettings::instance()->value(QStringLiteral("deviceNames")).toMap();
+    const QString trimmed = name.trimmed();
+    /* What the device was shown as until now, and will be from now on. */
+    QString deviceName;
+    for (const QString &kind : device_kinds())
+        for (const ListedDevice &device : listed_devices(kind))
+            if (device.id == id)
+                deviceName = device.deviceName;
+    const QString before = names.value(id).toString().isEmpty() ? deviceName : names.value(id).toString();
+    const QString after = trimmed.isEmpty() ? deviceName : trimmed;
+    if (trimmed.isEmpty())
+        names.remove(id);
+    else
+        names.insert(id, trimmed);
+    AppSettings::instance()->setValue(QStringLiteral("deviceNames"), names);
+
+    /* Sources of this device that still carry the name it was shown as. */
+    if (before.isEmpty() || after.isEmpty() || before == after)
+        return;
+    std::vector<SourceId> renamed;
+    for (const SourceRecord &record : m_sources) {
+        if (record.kind != SourceKind::Camera && record.kind != SourceKind::AudioInput &&
+            record.kind != SourceKind::AudioOutput)
+            continue;
+        const auto device = record.settings.find("device");
+        if (record.name == before && device != record.settings.end() &&
+            QString::fromStdString(device->second) == id && uniqueSourceName(after, record.id) == after)
+            renamed.push_back(record.id);
+    }
+    for (const SourceId source : renamed)
+        renameSource(int(source), after);
+}
+
 void EngineController::applyThumbnailInterval()
 {
     if (g_engine)
@@ -1604,6 +1732,8 @@ QVariantMap EngineController::mediaState(int source) const
                        {QStringLiteral("preloaded"), state.preloaded},
                        {QStringLiteral("hasVideo"), state.hasVideo},
                        {QStringLiteral("hasAudio"), state.hasAudio},
+                       {QStringLiteral("fileVideo"), state.fileVideo},
+                       {QStringLiteral("fileAudio"), state.fileAudio},
                        {QStringLiteral("index"), state.index},
                        {QStringLiteral("count"), state.count}};
 }
@@ -2175,8 +2305,79 @@ void EngineController::fitLayer()
 
 /* ---- engine ---- */
 
+void EngineController::applyUnloadHidden()
+{
+    if (!g_engine)
+        return;
+    const bool on = AppSettings::instance()->value(QStringLiteral("unloadHiddenSources")).toBool();
+    const double now = g_engine->clock();
+    /* What a visible layer shows, and what a layer still hiding shows (with
+     * the time its hide transition has left). */
+    std::set<SourceId> shown;
+    double hidingLeft = 0;
+    std::set<SourceId> hiding;
+    const auto look = [&](const std::vector<Layer> &layers) {
+        for (const Layer &layer : layers) {
+            if (layer.visible) {
+                shown.insert(layer.source);
+            } else if (layer.drawn(now)) {
+                hiding.insert(layer.source);
+                hidingLeft = std::max(hidingLeft, (1.0 - layer.itemProgress(now)) * layer.hide.ms);
+            }
+        }
+    };
+    for (const Scene &scene : m_scenes) {
+        look(scene.layers);
+        for (const auto &[canvas, layers] : scene.canvasLayers)
+            look(layers);
+    }
+    std::set<SourceId> kept;
+    for (const KeyRecord &record : m_keys)
+        kept.insert(record.key.source);
+    for (const TransitionRecord &transition : m_transitions)
+        kept.insert(transition.media);
+
+    bool changed = false;
+    for (const SourceRecord &record : m_sources) {
+        const SourceId id = record.id;
+        const SourceKind kind = record.kind;
+        const bool exempt = kind == SourceKind::Title || kind == SourceKind::Scene ||
+                            kind == SourceKind::AudioInput || kind == SourceKind::AudioOutput ||
+                            kind == SourceKind::AudioApplication || record.settings.count("global") ||
+                            is_stopped(record.settings) || kept.count(id) || !sourceUsed(id);
+        const bool unload = on && !exempt && !shown.count(id) && !hiding.count(id);
+        const bool loaded = g_engine->source(id) != nullptr;
+        if (unload && loaded) {
+            g_engine->destroySource(id);
+            m_unloaded.insert(id);
+            changed = true;
+        } else if (!unload && m_unloaded.count(id)) {
+            m_unloaded.erase(id);
+            if (!loaded && !is_stopped(record.settings)) {
+                std::string error;
+                if (!g_engine->createSource(kind, record.settings, error, id))
+                    setError(tr("%1 could not be opened: %2").arg(record.name, QString::fromStdString(error)));
+            }
+            changed = true;
+        }
+    }
+    /* Sources removed meanwhile. */
+    std::erase_if(m_unloaded, [this](SourceId id) { return !findSource(id); });
+    /* Closed once the layers hiding it have finished their transition. */
+    if (on && !hiding.empty())
+        m_unloadTimer.start(int(hidingLeft) + 100);
+    if (changed) {
+        QTimer::singleShot(0, this, [this] {
+            emit layersChanged();
+            emit selectionChanged();
+            emit audioSourcesChanged();
+        });
+    }
+}
+
 void EngineController::pushState()
 {
+    applyUnloadHidden();
     if (g_engine) {
         auto state = std::make_shared<RenderState>();
         state->canvas = m_canvas;

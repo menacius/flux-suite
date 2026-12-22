@@ -132,21 +132,47 @@ bool writes(int key, int modifiers)
 Hotkeys::Hotkeys(QObject *parent) : QObject(parent)
 {
     qApp->installEventFilter(this);
+    updateWatched();
+    /* Only the keys that matter are read: each read is a call into the
+     * kernel, and all 255 of them every 10 ms cost the CPU for nothing. */
     m_thread = std::jthread([this](std::stop_token stop) {
-        Keys last;
+        Keys last, lastWatched;
         bool first = true;
         while (!stop.stop_requested()) {
+            Keys watched;
+            if (m_watchAll.load()) {
+                watched.set();
+                watched.reset(0);
+            } else {
+                std::lock_guard lock(m_watchMutex);
+                watched = m_watched;
+            }
             Keys keys;
             for (int key = 1; key < 256; ++key)
-                keys[std::size_t(key)] = (GetAsyncKeyState(key) & 0x8000) != 0;
-            if (first || keys != last) {
-                QMetaObject::invokeMethod(this, [this, keys] { sample(keys); }, Qt::QueuedConnection);
+                if (watched[std::size_t(key)])
+                    keys[std::size_t(key)] = (GetAsyncKeyState(key) & 0x8000) != 0;
+            if (first || keys != last || watched != lastWatched) {
+                QMetaObject::invokeMethod(this, [this, keys, watched] { sample(keys, watched); },
+                                          Qt::QueuedConnection);
                 last = keys;
+                lastWatched = watched;
                 first = false;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
     });
+}
+
+void Hotkeys::updateWatched()
+{
+    Keys watched;
+    for (const int key : {VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN})
+        watched.set(std::size_t(key));
+    for (const Binding &binding : m_bindings)
+        if (binding.key > 0 && binding.key < 256)
+            watched.set(std::size_t(binding.key));
+    std::lock_guard lock(m_watchMutex);
+    m_watched = watched;
 }
 
 Hotkeys::~Hotkeys()
@@ -182,6 +208,7 @@ void Hotkeys::setTable(const QVariantList &actions)
             }))
             gone << old.id;
     m_bindings = std::move(bindings);
+    updateWatched();
     for (const QString &id : std::as_const(gone))
         emit released(id);
 }
@@ -189,6 +216,7 @@ void Hotkeys::setTable(const QVariantList &actions)
 void Hotkeys::startCapture()
 {
     m_captureModifiers = 0;
+    m_watchAll.store(true);
     if (!m_capturing) {
         m_capturing = true;
         emit capturingChanged();
@@ -197,6 +225,7 @@ void Hotkeys::startCapture()
 
 void Hotkeys::cancelCapture()
 {
+    m_watchAll.store(false);
     if (m_capturing) {
         m_capturing = false;
         emit capturingChanged();
@@ -246,13 +275,19 @@ bool Hotkeys::allowed(const Binding &binding) const
     return !(focused && writes(binding.key, binding.modifiers) && typing());
 }
 
-void Hotkeys::sample(const Keys &keys)
+void Hotkeys::sample(const Keys &keys, const Keys &watched)
 {
     if (!m_haveKeys) {
         m_keys = keys;
+        m_watchedBefore = watched;
         m_haveKeys = true;
         return;
     }
+    /* A key read for the first time is taken as it is: held already, it is
+     * not a press (a combination just captured, its key still down). */
+    const Keys added = watched & ~m_watchedBefore;
+    m_keys = (m_keys & ~added) | (keys & added);
+    m_watchedBefore = watched;
     const int modifiers = held_modifiers(keys);
     QStringList down, up;
     for (Binding &binding : m_bindings) {

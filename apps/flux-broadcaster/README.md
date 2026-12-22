@@ -73,7 +73,10 @@ Outputs (phase 2):
   is corrected one sample at a time.
 - Settings (the gear in the header, Ctrl+, or the palette): ask before
   closing while an output runs, open maximised, how often scene thumbnails
-  are drawn again (live, 1 s, 5 s, 30 s; refresh now), the folder for new
+  are drawn again (live, 1 s, 5 s, 30 s; refresh now), unloading hidden
+  sources (a source whose layers are all hidden is closed and opened again
+  when shown; graphics, nested scenes, sound sources and what the keyer or a
+  stinger uses stay open), the folder for new
   recording and replay outputs (`settings.json` in the data folder); the
   main canvas size and frame rate (not while an output runs); the
   monitoring device and the master and preview monitors; studio mode and
@@ -131,16 +134,24 @@ Outputs (phase 2):
   right click on a monitor, or a scene's menu; full screen on a display or in a
   window. Settings → Projectors: resolution, frame rate, always on top, mouse
   pointer, window without a title bar, reopening projector windows at the next start.
-- Performance dock: graphs of CPU, GPU and memory use, engine rate, GPU and
-  CPU time per frame, missed and skipped frames; free disk space and how long
-  it lasts at the recording rate.
+- Performance stats dock: graphs of CPU, GPU, memory and GPU memory use, the
+  program's and the computer's, engine rate against the canvas's, GPU and CPU
+  time per frame against the frame's budget, missed and skipped frames; a
+  network streaming graph of the last five minutes (each stream output's bit
+  rate and target, the computer's whole upload, frames dropped on the network,
+  reconnections; hover for a second's values); the network adapters' upload
+  and download; how long the program has run; free disk space and how long it
+  lasts at the recording rate.
 - Transitions, as in OBS (dock "Scene Transitions"): a list you add to, remove
   from, rename and set up — Cut, Fade, Fade to Color, Swipe, Slide, Luma Wipe
-  (12 generated patterns, softness, invert) and Stinger. A stinger is a video
-  over the change, with its transition point (ms or frame), audio fade style,
+  (OBS's 34 wipe images, softness, invert) and Stinger, with OBS's settings,
+  defaults, timing and sound mixes (durations 50 to 20000 ms). A stinger is a video
+  over the change (stretched over the canvas), with its transition point (ms or
+  frame), audio fade style,
   monitoring and volume; transparency works with ProRes 4444, QuickTime
   Animation or PNG in a .mov (the FFmpeg in use has no libvpx, so a .webm
-  shows without it). There are no track mattes or image wipes. Studio mode has
+  shows without it). As in OBS, a stinger can have a track matte (side by side,
+  stacked or mask only, invertible) and can be preloaded to RAM (decoded). Studio mode has
   Cut, Transition, the T-bar, quick transitions and Swap; a scene can override
   the transition (its right-click menu). Fade to black is a quick transition
   and a hotkey. The sound follows the picture.

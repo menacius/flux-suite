@@ -14,6 +14,7 @@ cbuffer Draw : register(b0)
 
 Texture2D tex0 : register(t0);
 Texture2D tex1 : register(t1);
+Texture2D tex2 : register(t2); // a luma wipe's image (ps_crossfade)
 SamplerState linearClamp : register(s0);
 
 // ---- Colour ----
@@ -196,6 +197,28 @@ float4 ps_nv12(VSOut i) : SV_Target
                         y - 0.1873 * cbcr.x - 0.4681 * cbcr.y,
                         y + 1.8556 * cbcr.x);
     return float4(srgb_to_linear(rgb), params.x);
+}
+
+// UYVY (NDI) to 8-bit sRGB, drawn 1:1 into a picture as wide as the frame:
+// tex0 holds a pair of pixels per texel (R Cb, G Y0, B Cr, A Y1), limited
+// range; color.x is 1 for BT.601 (SD), else BT.709. Chroma is sited with the
+// even pixel, so an odd pixel takes the mean of its pair's and the next one's.
+float4 ps_uyvy(VSOut i) : SV_Target
+{
+    uint width, height;
+    tex0.GetDimensions(width, height);
+    int2 p = int2(i.position.xy);
+    int pair = p.x >> 1;
+    float4 c = tex0.Load(int3(pair, p.y, 0));
+    float y = (p.x & 1) ? c.a : c.g;
+    float2 cbcr = c.rb;
+    if (p.x & 1)
+        cbcr = 0.5 * (cbcr + tex0.Load(int3(min(pair + 1, int(width) - 1), p.y, 0)).rb);
+    y = (y - 16.0 / 255.0) * (255.0 / 219.0);
+    cbcr = (cbcr - 128.0 / 255.0) * (255.0 / 224.0);
+    float3 rgb = color.x > 0.5 ? float3(y + 1.4020 * cbcr.y, y - 0.3441 * cbcr.x - 0.7141 * cbcr.y, y + 1.7720 * cbcr.x)
+                               : float3(y + 1.5748 * cbcr.y, y - 0.1873 * cbcr.x - 0.4681 * cbcr.y, y + 1.8556 * cbcr.x);
+    return float4(saturate(rgb), 1.0);
 }
 
 // A filtered picture: canvas units with straight alpha.
@@ -394,62 +417,32 @@ float4 ps_downscale(VSOut i) : SV_Target
 }
 
 // Transition: from tex0 to tex1 by params.z, in the kind params.w
-// (TransitionKind): 1 mix, 2 through the colour params.x (0xRRGGBB, all of it
-// at params.y), 3 swipe, 4 slide, 5 a luma wipe. color.x: the direction (0
-// left, 1 right, 2 up, 3 down) or the wipe's pattern; color.y: its softness;
-// color.z: swipe in / invert; color.w: the picture's aspect ratio.
+// (TransitionKind), as OBS Studio's obs-transitions draw them: 1 Fade, 2
+// Fade to Color (the colour params.x, 0xRRGGBB, all of it at params.y), 3
+// Swipe, 4 Slide, 5 Luma Wipe, 6 a stinger's track matte (tex2; color.z
+// inverts it). color.x: the direction (0 left, 1 right, 2 up,
+// 3 down), or the wipe's older pattern (-1: its image, tex2); color.y: the
+// wipe's softness, or 1 to fade in sRGB values (OBS on an SDR canvas);
+// color.z: swipe in / invert / (Fade to Color) evenly to the colour;
+// color.w: the picture's aspect ratio. params.z is already eased by kind
+// (scene.h transition_picture); Fade to Color eases here.
 
-// The wipe's patterns: when (0..1) the new scene reaches a point. The same
-// patterns are in wipe-patterns.h (the transition editor's preview): keep
-// the two the same.
-float wipe_tri(float x) { return abs(frac(x) * 2.0 - 1.0); }
+// The older wipe patterns: when (0..1) the new scene reaches a point. The
+// same are in wipe-patterns.h (the transition editor's preview): keep the
+// two the same.
 float wipe_hash(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
-float wipe_vnoise(float2 p)
-{
-    float2 i = floor(p);
-    float2 f = frac(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = wipe_hash(i), b = wipe_hash(i + float2(1, 0)), c = wipe_hash(i + float2(0, 1)), d = wipe_hash(i + float2(1, 1));
-    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
-}
-float wipe_fbm(float2 p, int octaves)
-{
-    float sum = 0.0, amp = 0.5, total = 0.0;
-    for (int i = 0; i < octaves; ++i) {
-        sum += wipe_vnoise(p) * amp;
-        total += amp;
-        p *= 2.0;
-        amp *= 0.5;
-    }
-    return sum / total;
-}
-float wipe_ridged(float2 p, int octaves)
-{
-    float sum = 0.0, amp = 0.5, total = 0.0;
-    for (int i = 0; i < octaves; ++i) {
-        sum += (1.0 - abs(wipe_vnoise(p) * 2.0 - 1.0)) * amp;
-        total += amp;
-        p *= 2.0;
-        amp *= 0.5;
-    }
-    return sum / total;
-}
 
 float wipe_luma(float2 uv, int pattern, float aspect)
 {
     float2 d = uv - 0.5;
     float u = uv.x, v = uv.y;
-    float radius = length(d * float2(aspect, 1.0)) / (0.5 * sqrt(aspect * aspect + 1.0));
-    float angle = frac(atan2(d.x, -d.y) / 6.28318531 + 1.0);
     float at = u;
     [branch] switch (pattern) {
     case 1: at = 1.0 - u; break;
     case 2: at = v; break;
     case 3: at = 1.0 - v; break;
     case 4: at = (u + v) * 0.5; break;
-    case 5: at = radius; break;
     case 6: at = max(abs(d.x), abs(d.y)) * 2.0; break;
-    case 7: at = angle; break;
     case 8: at = abs(d.x) * 2.0; break;
     case 9: at = frac(v * 10.0); break;
     case 10: {
@@ -459,54 +452,6 @@ float wipe_luma(float2 uv, int pattern, float aspect)
         break;
     }
     case 11: at = wipe_hash(floor(uv * float2(180.0 * aspect, 180.0))); break;
-    case 12: at = abs(u + v - 1.0); break;
-    case 13: at = abs(d.y) * 2.0; break;
-    case 14: at = abs(u - v); break;
-    case 15: at = abs(d.x) * 2.0; break;
-    case 16: at = frac(v * 8.0); break;
-    case 17: at = max(u, 1.0 - v); break;
-    case 18: at = max(1.0 - u, 1.0 - v); break;
-    case 19: at = max(u, v); break;
-    case 20: at = max(1.0 - u, v); break;
-    case 21: at = radius * (0.55 + 0.45 * abs(sin(angle * 6.28318531 * 3.0))); break;
-    case 22: {
-        float across = round(16.0 * aspect);
-        float2 cell = floor(uv * float2(across, 16.0));
-        at = frac((cell.x + cell.y) * 0.5) + frac(u * across) * 0.5;
-        break;
-    }
-    case 23: at = length(frac(uv * float2(6.0 * aspect, 6.0)) - 0.5) * 1.41421356; break;
-    case 24: at = saturate((wipe_fbm(uv * float2(aspect, 1.0) * 3.0, 4) - 0.3) / 0.4); break;
-    case 25: at = saturate(abs(d.x) * 1.8 + 0.1 * (0.5 + 0.5 * sin(u * 50.0))); break;
-    case 26: at = frac(angle * 4.0); break;
-    case 27: at = saturate(1.0 - (wipe_ridged(uv * float2(aspect, 1.0) * 3.0, 5) - 0.4) / 0.5); break;
-    case 28: at = u; break;
-    case 29: at = (u + v) * 0.5; break;
-    case 30: at = ((1.0 - u) + v) * 0.5; break;
-    case 31: at = v; break;
-    case 32: at = saturate(u * 0.85 + 0.15 * wipe_tri(v * 8.0)); break;
-    case 33: at = saturate(v * 0.85 + 0.15 * wipe_tri(u * aspect * 8.0)); break;
-    case 34: at = saturate(u * 0.7 + 0.3 * (0.5 + 0.5 * sin(v * 9.0 * 6.28318531))); break;
-    case 35: at = frac(angle + radius * 2.0); break;
-    case 36: at = max(abs(d.x) * aspect, abs(d.y)) / (0.5 * max(aspect, 1.0)); break;
-    case 37: {
-        float2 g = frac(uv * float2(6.0 * aspect, 6.0)) - 0.5;
-        at = max(abs(g.x), abs(g.y)) * 2.0;
-        break;
-    }
-    case 38: at = fmod(floor(v * 12.0), 2.0) < 0.5 ? u : 1.0 - u; break;
-    case 39: at = fmod(floor(u * 12.0 * aspect), 2.0) < 0.5 ? v : 1.0 - v; break;
-    case 40: at = saturate((wipe_fbm(uv * float2(aspect, 1.0) * 1.5, 3) - 0.25) / 0.5); break;
-    case 41: {
-        float row = floor(v * 10.0);
-        at = (row + (fmod(row, 2.0) < 0.5 ? u : 1.0 - u)) / 10.0;
-        break;
-    }
-    case 42: {
-        float col = floor(u * 10.0);
-        at = (col + (fmod(col, 2.0) < 0.5 ? v : 1.0 - v)) / 10.0;
-        break;
-    }
     default: break;
     }
     return saturate(at);
@@ -515,6 +460,19 @@ float wipe_luma(float2 uv, int pattern, float aspect)
 float3 wipe_sample(Texture2D tex, float2 uv)
 {
     return tex.SampleLevel(linearClamp, uv, 0).rgb;
+}
+
+// OBS's smoothstep (transition-fade-to-color.c).
+float obs_smoothstep(float lo, float hi, float x)
+{
+    float t = hi != lo ? saturate((x - lo) / (hi - lo)) : (x >= hi ? 1.0 : 0.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// From a to b by t, in sRGB values when `encoded` (OBS's "nonlinear fade").
+float3 fade_mix(float3 a, float3 b, float t, bool encoded)
+{
+    return encoded ? srgb_to_linear(lerp(linear_to_srgb(a), linear_to_srgb(b), t)) : lerp(a, b, t);
 }
 
 float4 ps_crossfade(VSOut i) : SV_Target
@@ -527,7 +485,7 @@ float4 ps_crossfade(VSOut i) : SV_Target
                 : direction == 2 ? float2(0, 1) : float2(0, -1);
     if (kind == 3) {
         if (color.z > 0.5) {
-            // The new scene comes over the old one, which stays where it is.
+            // Swipe in: the new scene comes over the old one, which stays.
             float2 p = uv - step * (1.0 - amount);
             bool inside = all(p >= 0.0) && all(p <= 1.0);
             return float4(inside ? wipe_sample(tex1, p) : wipe_sample(tex0, uv), 1.0);
@@ -544,22 +502,43 @@ float4 ps_crossfade(VSOut i) : SV_Target
     }
     float3 a = wipe_sample(tex0, uv);
     float3 b = wipe_sample(tex1, uv);
+    bool encoded = color.y > 0.5;
     if (kind == 2) {
         uint packed = uint(params.x + 0.5);
         float3 through = srgb_to_linear(float3((packed >> 16) & 255u, (packed >> 8) & 255u, packed & 255u) / 255.0);
-        float point_ = clamp(params.y, 0.01, 1.0);
-        if (amount < point_)
-            return float4(lerp(a, through, amount / point_), 1.0);
-        return float4(lerp(through, b, saturate((amount - point_) / max(1.0 - point_, 0.01))), 1.0);
+        if (color.z > 0.5)
+            return float4(fade_mix(a, through, amount, encoded), 1.0);
+        float sp = params.y;
+        bool first = amount < sp;
+        float swp = first ? obs_smoothstep(0.0, sp, amount) : 1.0 - obs_smoothstep(sp, 1.0, amount);
+        return float4(fade_mix(first ? a : b, through, swp, encoded), 1.0);
+    }
+    if (kind == 6) {
+        // A stinger's track matte (OBS's stinger_matte_transition.effect):
+        // the matte's Rec. 709 brightness, of its sRGB values on an SDR
+        // canvas, takes the old scene to the new.
+        float3 m = tex2.SampleLevel(linearClamp, uv, 0).rgb;
+        if (encoded)
+            m = linear_to_srgb(m);
+        float luma = dot(m, float3(0.2126, 0.7152, 0.0722));
+        if (color.z > 0.5)
+            luma = 1.0 - luma;
+        return float4(fade_mix(a, b, luma, encoded), 1.0);
     }
     if (kind == 5) {
-        float at = wipe_luma(uv, direction, color.w);
+        // OBS's luma_wipe_transition.effect.
+        float luma = color.x < -0.5 ? tex2.SampleLevel(linearClamp, uv, 0).r : wipe_luma(uv, direction, color.w);
         if (color.z > 0.5)
-            at = 1.0 - at;
-        float soft = max(color.y, 0.001);
-        amount = saturate((amount * (1.0 + soft) - at) / soft);
+            luma = 1.0 - luma;
+        float softness = color.y;
+        float time = lerp(0.0, 1.0 + softness, amount);
+        if (luma <= time - softness)
+            return float4(b, 1.0);
+        if (luma >= time)
+            return float4(a, 1.0);
+        return float4(lerp(a, b, (time - luma) / softness), 1.0);
     }
-    return float4(lerp(a, b, amount), 1.0);
+    return float4(fade_mix(a, b, amount, encoded), 1.0);
 }
 
 // Monitors: the linear canvas as 8-bit sRGB for the interface (HDR above

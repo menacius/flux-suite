@@ -1,8 +1,10 @@
 #include "compositor.h"
 
+#include "luma-wipes.h"
 #include "sources/scene-source.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -45,23 +47,29 @@ bool transition_kind_from_id(const std::string &id, TransitionKind &kind)
 
 TransitionLevels transition_levels(const ActiveTransition &transition, double progress)
 {
+    /* As OBS's transitions mix their sound (their mix_a and mix_b). */
     if (progress >= 1.0 || transition.kind == TransitionKind::Cut)
         return {0.0f, 1.0f};
-    constexpr float kHalfPi = 1.57079633f;
-    const float mix = transition_mix(progress);
-    const auto outThenIn = [](float at, float point) {
-        point = std::clamp(point, 0.01f, 0.99f);
-        return TransitionLevels{std::max(0.0f, 1.0f - at / point), std::max(0.0f, (at - point) / (1.0f - point))};
-    };
-    if (transition.kind == TransitionKind::FadeColor)
-        return outThenIn(mix, transition.colorPoint);
-    if (transition.kind == TransitionKind::Stinger) {
-        const float at = float(std::clamp(progress, 0.0, 1.0));
-        if (!transition.audioCrossfade)
-            return outThenIn(at, transition.point);
-        return {std::cos(at * kHalfPi), std::sin(at * kHalfPi)};
+    const float t = float(std::clamp(progress, 0.0, 1.0));
+    switch (transition.kind) {
+    case TransitionKind::Swipe:
+    case TransitionKind::Slide: {
+        const float eased = cubic_ease_in_out(t);
+        return {1.0f - eased, eased};
     }
-    return {std::cos(mix * kHalfPi), std::sin(mix * kHalfPi)};
+    case TransitionKind::FadeColor: {
+        const float point = transition.colorPoint;
+        return {(1.0f - t) * (1.0f - obs_smoothstep(0.0f, point, t)), t * obs_smoothstep(point, 1.0f, t)};
+    }
+    case TransitionKind::Stinger:
+        if (!transition.audioCrossfade) {
+            /* Out until the transition point, then in. */
+            const float point = std::clamp(transition.point, 0.0001f, 0.9999f);
+            return {1.0f - std::min(t / point, 1.0f), 1.0f - std::min((1.0f - t) / (1.0f - point), 1.0f)};
+        }
+        return {1.0f - t, t};
+    default: return {1.0f - t, t};
+    }
 }
 
 namespace {
@@ -209,8 +217,12 @@ const SourcePicture *Compositor::picture(SourceFrameContext &frame, SourceId id,
         std::optional<SourcePicture> result;
         if (Source *source = sources(id)) {
             SourcePicture picture;
+            const auto start = std::chrono::steady_clock::now();
             if (source->addToGraph(frame, picture))
                 result = picture;
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            if (ms > m_slowest.ms)
+                m_slowest = {id, source->kind(), ms};
         }
         found = m_pictures.emplace(id, result).first;
     }
@@ -240,6 +252,7 @@ D3D12_RECT intersect(const D3D12_RECT &a, const D3D12_RECT &b)
 void Compositor::beginFrame(const RenderState &state)
 {
     m_pictures.clear();
+    m_slowest = {};
     m_scenePictures.clear();
     m_filtered.clear();
     m_upscaled.clear();
@@ -378,6 +391,46 @@ Compositor::Lut *Compositor::lut(SourceFrameContext &frame, const std::string &p
         frame.list->ResourceBarrier(1, &barrier);
     }
     return &entry;
+}
+
+ID3D12Resource *Compositor::lumaWipe(SourceFrameContext &frame, int pattern)
+{
+    LumaTexture &entry = m_lumaWipes[pattern];
+    if (entry.failed)
+        return nullptr;
+    if (!entry.texture) {
+        const LumaWipeImage *image = luma_wipe_image(pattern);
+        if (!image) {
+            entry.failed = true;
+            return nullptr;
+        }
+        /* Not sRGB: OBS samples the image's values as they are. */
+        entry.texture = create_texture_2d(frame.context.device(), image->width, image->height, DXGI_FORMAT_R8_UNORM,
+                                          D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
+                                          L"Flux Broadcaster luma wipe");
+        D3D12_RESOURCE_DESC desc = entry.texture->GetDesc();
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
+        UINT rows = 0;
+        UINT64 rowSize = 0, total = 0;
+        frame.context.device()->GetCopyableFootprints(&desc, 0, 1, 0, &layout, &rows, &rowSize, &total);
+        auto staging = frame.context.allocateUpload(total);
+        for (std::uint32_t y = 0; y < image->height; ++y)
+            std::memcpy(static_cast<std::uint8_t *>(staging.cpu) + layout.Offset + std::size_t(y) * layout.Footprint.RowPitch,
+                        image->luma.data() + std::size_t(y) * image->width, image->width);
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = entry.texture.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = staging.buffer;
+        src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src.PlacedFootprint = layout;
+        src.PlacedFootprint.Offset += staging.offset;
+        frame.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        auto barrier = transition_barrier(entry.texture.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                                          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        frame.list->ResourceBarrier(1, &barrier);
+    }
+    return entry.texture.Get();
 }
 
 SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePicture &input,
@@ -685,8 +738,11 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             transform = fit_to_canvas(layout, pic->width, pic->height, transform);
         LayerTransform placed = place(transform, total);
         if (progress < 1.0) {
-            const float at = transition_mix(layer->visible ? progress : 1.0 - progress);
-            apply_item_transition(layer->visible ? layer->show : layer->hide, at, targetSize, *pic, placed);
+            const ItemTransition &item = layer->visible ? layer->show : layer->hide;
+            /* OBS's timing: Fade evenly, Slide and Swipe eased in and out. */
+            const float t = float(layer->visible ? progress : 1.0 - progress);
+            const float at = item.kind == ItemTransition::Kind::Fade ? t : cubic_ease_in_out(t);
+            apply_item_transition(item, at, targetSize, *pic, placed);
             /* Moving or partly there: drawn as it is, without upscaling. */
             out.push_back({*pic, layer_constants(targetSize, placed, *pic, toneMapHdr)});
             continue;
@@ -923,18 +979,24 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
             drawPass(frame, "Downstream keyer", std::move(keyed), target, false);
     };
 
-    /* One pass from two pictures: the transition shader's shapes. */
-    const auto mixPass = [&](const char *name, RGHandle from, RGHandle to, RGHandle target, DrawConstants k) {
-        frame.graph.addPass(name, [from, to, target, k, &pipelines](PassContext &pass) {
+    /* One pass from two pictures: the transition shader's shapes; `luma`:
+     * a luma wipe's image (tex2). */
+    const auto mixPass = [&](const char *name, RGHandle from, RGHandle to, RGHandle target, DrawConstants k,
+                             ID3D12Resource *luma = nullptr, RGHandle matte = {}) {
+        frame.graph.addPass(name, [from, to, target, k, luma, matte, &pipelines](PassContext &pass) {
             ID3D12GraphicsCommandList *list = pass.list();
             bind_target(pass, target, pipelines);
             list->SetPipelineState(pipelines.get(Pipeline::Crossfade));
-            list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
-                                                 pass.srvTable({pass.srv(from), pass.srv(to)}));
+            std::vector<SrvRequest> srvs{pass.srv(from), pass.srv(to)};
+            if (luma)
+                srvs.push_back({luma, DXGI_FORMAT_R8_UNORM, 0});
+            else if (matte.valid())
+                srvs.push_back(pass.srv(matte));
+            list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter, pass.srvTable(srvs));
             list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
                                                 sizeof(DrawConstants) / 4, &k, 0);
             list->DrawInstanced(4, 1, 0, 0);
-        }).read(from).read(to).write(target);
+        }).read(from).read(to).read(matte).write(target);
     };
 
     /* Fading to black covers everything, so it is made last. */
@@ -948,29 +1010,64 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
         drawKeys(from, false, -1);
         renderScene(frame, state, state.find(state.program), canvas, to, width, height, sources, toneMapHdr);
         drawKeys(to, false, 1);
+        /* A luma wipe of OBS's draws by its image; the older patterns by formula. */
+        ID3D12Resource *luma = t.kind == TransitionKind::LumaWipe ? lumaWipe(frame, t.pattern) : nullptr;
         DrawConstants k = full_target();
         k.params[0] = float(t.color);
         k.params[1] = t.colorPoint;
-        k.params[2] = transition_mix(progress);
+        k.params[2] = transition_picture(t.kind, progress);
         k.params[3] = float(t.kind);
-        k.color[0] = t.kind == TransitionKind::LumaWipe ? float(t.pattern) : float(t.direction);
-        k.color[1] = t.softness;
+        k.color[0] = t.kind == TransitionKind::LumaWipe ? (luma ? -1.0f : float(t.pattern)) : float(t.direction);
+        /* Luma Wipe: its softness. Fade and Fade to Color: mixed as OBS does
+         * for an SDR (sRGB) canvas, in sRGB values; in linear light for HDR. */
+        k.color[1] = t.kind == TransitionKind::LumaWipe ? t.softness : (toneMapHdr ? 1.0f : 0.0f);
         k.color[2] = t.kind == TransitionKind::LumaWipe ? (t.invert ? 1.0f : 0.0f) : (t.swipeIn ? 1.0f : 0.0f);
         k.color[3] = float(width) / float(height);
-        mixPass("Transition", from, to, program, k);
+        mixPass("Transition", from, to, program, k, luma);
     } else if (moving) {
-        /* A stinger: the old scene until its point, the new one after. */
-        const bool past = progress >= t.point;
-        renderScene(frame, state, state.find(past ? state.program : t.from), canvas, program, width, height,
-                    sources, toneMapHdr);
-        drawKeys(program, false, past ? 1 : -1);
-        if (const SourcePicture *pic = shown(frame, t.media, sources, toneMapHdr)) {
-            /* The video covers the canvas, on the Transitions layer. */
-            const Canvas targetSize{width, height, 0};
-            const Placement p = cover({pic->width, pic->height, 0}, targetSize);
-            const LayerTransform full{p.dx, p.dy, float(pic->width) * p.scale, float(pic->height) * p.scale};
+        /* A stinger, as OBS's: its video stretched over the canvas. With a
+         * track matte, the part of the video the layout says (or all of it). */
+        const SourcePicture *pic = shown(frame, t.media, sources, toneMapHdr);
+        const Canvas targetSize{width, height, 0};
+        using Matte = ActiveTransition::Matte;
+        const auto part = [&](const SourcePicture &p, bool matte) {
+            LayerTransform l{0, 0, float(width), float(height)};
+            const float halfW = float(p.width) * 0.5f, halfH = float(p.height) * 0.5f;
+            if (t.matte == Matte::Horizontal)
+                (matte ? l.cropLeft : l.cropRight) = halfW;
+            else if (t.matte == Matte::Vertical)
+                (matte ? l.cropTop : l.cropBottom) = halfH;
+            return l;
+        };
+        if (t.matte != Matte::None && pic) {
+            /* The scenes mix by the matte's brightness (stinger_matte_transition.effect). */
+            const RGHandle from = frame.graph.createTexture(desc, "Transition from");
+            const RGHandle to = frame.graph.createTexture(desc, "Transition to");
+            const RGHandle matte = frame.graph.createTexture(desc, "Track matte");
+            renderScene(frame, state, state.find(t.from), canvas, from, width, height, sources, toneMapHdr);
+            drawKeys(from, false, -1);
+            renderScene(frame, state, state.find(state.program), canvas, to, width, height, sources, toneMapHdr);
+            drawKeys(to, false, 1);
+            std::vector<Draw> matteDraw;
+            matteDraw.push_back({*pic, layer_constants(targetSize, part(*pic, true), *pic, toneMapHdr)});
+            drawPass(frame, "Track matte", std::move(matteDraw), matte, true);
+            DrawConstants k = full_target();
+            k.params[3] = float(TransitionKind::Stinger);
+            k.color[1] = toneMapHdr ? 1.0f : 0.0f;
+            k.color[2] = t.invertMatte ? 1.0f : 0.0f;
+            mixPass("Track matte transition", from, to, program, k, nullptr, matte);
+        } else {
+            /* The old scene until its point, the new one after; with a matte
+             * whose video has no picture yet, likewise. */
+            const bool past = progress >= t.point;
+            renderScene(frame, state, state.find(past ? state.program : t.from), canvas, program, width, height,
+                        sources, toneMapHdr);
+            drawKeys(program, false, past ? 1 : -1);
+        }
+        if (pic && t.matte != Matte::Mask && progress < t.videoEnd) {
+            /* The video over it, on the Transitions layer. */
             std::vector<Draw> draw;
-            draw.push_back({*pic, layer_constants(targetSize, full, *pic, toneMapHdr)});
+            draw.push_back({*pic, layer_constants(targetSize, part(*pic, false), *pic, toneMapHdr)});
             drawPass(frame, "Stinger", std::move(draw), program, false);
         }
     } else {
@@ -981,9 +1078,9 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
 
     if (black > 0.0f) {
         DrawConstants k = full_target();
-        k.params[1] = 1.0f; /* FadeColor to black, all of the way at 1 */
         k.params[2] = black;
         k.params[3] = float(TransitionKind::FadeColor);
+        k.color[2] = 1.0f; /* evenly to the colour (black), not through it */
         mixPass("Fade to black", program, program, targets.program, k);
     }
 

@@ -25,6 +25,10 @@ using Microsoft::WRL::ComPtr;
 inline constexpr std::uint32_t kFramesInFlight = 2;
 
 /* A shader-visible descriptor range, valid for the frame it was allocated in. */
+/* The textures of the compositor's descriptor table (t0, t1, t2:
+ * compositor-pipelines.cpp); every table is made this size or larger. */
+inline constexpr std::uint32_t kSrvTableSize = 3;
+
 struct DescriptorRange {
     D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
     D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
@@ -115,7 +119,7 @@ private:
     std::array<FrameResources, kFramesInFlight> m_frames;
     std::uint32_t m_frameIndex = 0;
 
-    static constexpr std::uint32_t kSrvPerFrame = 2048;
+    static constexpr std::uint32_t kSrvPerFrame = 4096;
     static constexpr std::uint32_t kRtvPerFrame = 128;
     ComPtr<ID3D12DescriptorHeap> m_srvHeap;
     ComPtr<ID3D12DescriptorHeap> m_rtvHeap;

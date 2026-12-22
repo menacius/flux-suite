@@ -28,6 +28,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <condition_variable>
 #include <thread>
 #include <vector>
 
@@ -250,6 +251,22 @@ private:
     std::vector<std::shared_ptr<Source>> m_pendingDestroy;
     std::vector<std::pair<std::shared_ptr<Source>, std::uint64_t>> m_graveyard; /* render thread */
     SourceId m_nextSourceId = 1;
+    /* Sources whose frames the GPU has finished, destroyed on a thread of
+     * their own: a destructor waits for the source's threads (a camera's
+     * reader, an NDI receive of up to 100 ms, a decoder), longer than a
+     * frame lasts. */
+    void reap();
+    /* Render thread: where the last frame's time went, for the log line
+     * of a late frame. */
+    struct LateNote {
+        double onAirMs = 0, waitMs = 0, buildMs = 0, submitMs = 0;
+        Compositor::SlowestSource slowest;
+    } m_lateNote;
+    std::mutex m_reaperMutex;
+    std::condition_variable m_reaperWake;
+    std::vector<std::shared_ptr<Source>> m_reaperQueue;
+    bool m_reaperStop = false;
+    std::thread m_reaper;
 
     mutable std::mutex m_stateMutex;
     std::shared_ptr<const RenderState> m_state;

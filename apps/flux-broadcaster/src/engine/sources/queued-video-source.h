@@ -3,7 +3,7 @@
 /* A source whose pictures arrive in system memory with the media clock time
  * they are to be shown at: decoded media files and network streams, NDI.
  *
- * The producer (the source's own thread) submits frames, NV12 or BGRA,
+ * The producer (the source's own thread) submits frames, NV12, UYVY or BGRA,
  * packed at their width; at each tick the engine uploads the newest frame
  * whose time has come and drops the older ones, so the source keeps its own
  * pace whatever the canvas frame rate. Frames due later wait in the queue.
@@ -40,13 +40,16 @@ struct GpuFrame {
 };
 
 struct QueuedFrame {
-    enum class Format { Nv12, Bgra, Bgrx };
+    enum class Format { Nv12, Bgra, Bgrx, Uyvy };
     Format format = Format::Nv12;
     std::uint32_t width = 0, height = 0;
     /* Nv12: Y rows then CbCr rows, `width` bytes each (width and height
      * even). Bgra: rows of width * 4 bytes, straight alpha; Bgrx the same
-     * with the alpha ignored. */
+     * with the alpha ignored. Uyvy: rows of width * 2 bytes (Cb Y0 Cr Y1
+     * per pair of pixels, width even), limited range, BT.709 unless bt601;
+     * converted on the GPU once when it arrives. */
     std::vector<std::uint8_t> data;
+    bool bt601 = false;
     /* Instead of data: the picture on the GPU (Nv12, width x height). */
     std::shared_ptr<GpuFrame> gpu;
     double time = 0; /* media clock seconds */
@@ -106,6 +109,12 @@ private:
     std::uint32_t m_textureWidth = 0, m_textureHeight = 0;
     bool m_havePicture = false;
     std::uint64_t m_lastFrameFence = 0;
+    /* Uyvy: m_texture holds the packed pairs (RGBA8, half as wide) and this
+     * the converted picture (kSdrFormat), which is what shows. */
+    ComPtr<ID3D12Resource> m_converted;
+    /* Its handle in the graph of the frame that converted it. */
+    RGHandle m_convertedHandle;
+    std::uint64_t m_convertedFrame = 0;
     /* The GPU frame shown, instead of m_texture. */
     std::shared_ptr<GpuFrame> m_gpu;
     std::vector<std::pair<ComPtr<ID3D12Resource>, std::uint64_t>> m_retired;

@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 namespace flux::broadcaster::media {
@@ -75,8 +76,11 @@ void AudioMonitor::run()
     DWORD taskIndex = 0;
     HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &taskIndex);
     while (!m_stopping) {
-        if (!playOnce() && !m_stopping)
+        if (!playOnce() && !m_stopping) {
+            std::fprintf(stderr, "[audio] monitor on %s failed: %s; trying again\n",
+                         m_deviceId.empty() ? "the default device" : m_deviceId.c_str(), status().c_str());
             WaitForSingleObject(m_stopEvent, 2000); /* device missing or lost: try again */
+        }
     }
     if (mmcss)
         AvRevertMmThreadCharacteristics(mmcss);

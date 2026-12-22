@@ -24,6 +24,15 @@ class Compositor {
 public:
     using SourceLookup = std::function<Source *(SourceId)>;
 
+    /* The source whose addToGraph took longest this frame, for the log of
+     * a late frame. */
+    struct SlowestSource {
+        SourceId id = 0;
+        SourceKind kind = SourceKind::TestPattern;
+        double ms = 0;
+    };
+    const SlowestSource &slowestSource() const { return m_slowest; }
+
     struct Targets {
         RGHandle program;
         RGHandle preview; /* invalid: no preview */
@@ -75,6 +84,13 @@ private:
     SourcePicture applyFilters(SourceFrameContext &frame, const SourcePicture &input,
                                const std::vector<VideoFilter> &filters, bool toneMapHdr, const std::string &name);
     Lut *lut(SourceFrameContext &frame, const std::string &path);
+    struct LumaTexture {
+        ComPtr<ID3D12Resource> texture;
+        bool failed = false;
+    };
+    /* A luma wipe's image (luma-wipes.h) on the GPU, uploaded once; nullptr
+     * for the older patterns, drawn by formula. */
+    ID3D12Resource *lumaWipe(SourceFrameContext &frame, int pattern);
     /* The draws of a scene's layers, at `opacity` of their own; inset: the
      * scene inline in another (its main canvas placed so in the target). */
     std::vector<Draw> sceneDraws(SourceFrameContext &frame, const RenderState &state, const Scene &scene,
@@ -104,12 +120,14 @@ private:
                                   bool toneMapHdr);
 
     std::map<SourceId, std::optional<SourcePicture>> m_pictures;
+    SlowestSource m_slowest;
     std::map<std::tuple<SourceId, bool, std::uint32_t, std::uint32_t>, std::optional<SourcePicture>> m_scenePictures;
     std::set<SceneId> m_building; /* scenes being drawn as sources: a scene in itself is not drawn */
     std::map<std::pair<SourceId, bool>, std::optional<SourcePicture>> m_filtered;
     std::map<std::string, SourcePicture> m_upscaled;
     const RenderState *m_state = nullptr;
     std::map<std::string, Lut> m_luts;
+    std::map<int, LumaTexture> m_lumaWipes;
 };
 
 } // namespace flux::broadcaster::engine
