@@ -6,7 +6,7 @@
  * first sample. The base class keeps the samples on that time line: the
  * mixer asks for "the samples from t to t + n", and gets silence where the
  * input had none. Device clocks drift from QPC; the buffer corrects slowly
- * by adding or dropping a single sample at a time (inaudible), and only
+ * by stretching or squeezing a packet by one sample (inaudible), and only
  * jumps when the error is large (a device stall or restart). */
 
 #include <algorithm>
@@ -85,6 +85,7 @@ protected:
 
 private:
     void pushLocked(const float *samples, std::uint32_t frames, double time);
+    void appendResized(const float *samples, std::uint32_t frames, std::uint32_t wanted);
 
     mutable std::mutex m_mutex;
     std::deque<float> m_buffer; /* interleaved */
@@ -139,24 +140,42 @@ private:
 };
 
 /* Another input heard later by a delay that may change (a camera's own
- * audio, held back as long as its pictures). */
+ * audio, held back as long as its pictures).
+ *
+ * The delay asked for moves a little with every picture. Taken as it is, it
+ * would skip or repeat a few samples many times a second, heard as a
+ * hoarseness. So the sound holds its own delay while it is close enough
+ * (kHold), and otherwise glides to the new one by playing a fraction of a
+ * percent faster or slower. Only a large change (the camera has just opened,
+ * the user moved the offset) jumps, with a short fade on both sides. */
 class DelayedInput final : public AudioInput {
 public:
     DelayedInput(std::shared_ptr<AudioInput> input, std::function<double()> delay)
         : m_input(std::move(input)), m_delay(std::move(delay))
     {
     }
-    void read(double start, std::uint32_t frames, float *out) override
-    {
-        m_input->read(start - (m_delay ? m_delay() : 0.0), frames, out);
-    }
+    void read(double start, std::uint32_t frames, float *out) override;
     std::string status() const override { return m_input->status(); }
     bool monoSound() const override { return m_input->monoSound(); }
     bool hasSound() const override { return m_input->hasSound(); }
 
 private:
+    static constexpr double kHold = 0.004;      /* seconds off that are left alone */
+    static constexpr double kJump = 0.030;      /* beyond this it jumps */
+    static constexpr double kFar = 0.010;       /* beyond this it glides faster */
+    static constexpr double kGlide = 0.002;     /* speed change while gliding (3.5 cents) */
+    static constexpr double kFastGlide = 0.005; /* and when far off */
+
     std::shared_ptr<AudioInput> m_input;
     std::function<double()> m_delay;
+    /* Mixer thread only. Positions are in samples of the input's time. */
+    double m_applied = 0;      /* the delay the sound has now, seconds */
+    bool m_started = false;
+    bool m_gliding = false;
+    bool m_jumping = false;    /* the last block faded out: take the new delay */
+    double m_next = 0;         /* where the next block goes on */
+    double m_heldStart = 0;    /* position of m_held's first frame */
+    std::vector<float> m_held; /* interleaved: read from the input, still needed */
 };
 
 /* An input that can be swapped for another while the mixer reads it (a

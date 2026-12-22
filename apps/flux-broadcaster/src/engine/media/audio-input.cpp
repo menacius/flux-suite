@@ -256,19 +256,21 @@ void AudioInput::pushLocked(const float *samples, std::uint32_t frames, double t
         return;
     }
 
-    append();
     /* Drift: the device clock runs fast or slow against QPC. One sample in
-     * or out per packet corrects up to ~0.2 %, far beyond real drift. */
+     * or out per packet corrects up to ~0.2 %, far beyond real drift. The
+     * whole packet is stretched or squeezed by it: a sample repeated or left
+     * out at one point would tick. */
     m_error = m_error * 0.98 + error * 0.02;
-    if (m_error > kDriftSeconds) {
-        for (std::uint32_t c = 0; c < kAudioChannels; ++c)
-            m_buffer.push_back(m_buffer[m_buffer.size() - kAudioChannels]);
+    if (m_error > kDriftSeconds && frames > 1) {
+        appendResized(samples, frames, frames + 1);
         m_error -= 1.0 / kAudioRate;
         ++m_stats.inserted;
-    } else if (m_error < -kDriftSeconds && m_buffer.size() > kAudioChannels) {
-        m_buffer.resize(m_buffer.size() - kAudioChannels);
+    } else if (m_error < -kDriftSeconds && frames > 1) {
+        appendResized(samples, frames, frames - 1);
         m_error += 1.0 / kAudioRate;
         ++m_stats.removed;
+    } else {
+        append();
     }
 
     /* Nobody reads (no mixer yet): keep the newest seconds only. */
@@ -278,6 +280,22 @@ void AudioInput::pushLocked(const float *samples, std::uint32_t frames, double t
         const std::size_t drop = total - maxFrames;
         m_buffer.erase(m_buffer.begin(), m_buffer.begin() + std::ptrdiff_t(drop * kAudioChannels));
         m_frontTime += double(drop) / kAudioRate;
+    }
+}
+
+void AudioInput::appendResized(const float *samples, std::uint32_t frames, std::uint32_t wanted)
+{
+    const double step = double(frames) / double(wanted);
+    for (std::uint32_t i = 0; i < wanted; ++i) {
+        const double at = double(i) * step;
+        const std::uint32_t first = std::min(std::uint32_t(at), frames - 1);
+        const std::uint32_t second = std::min(first + 1, frames - 1);
+        const float share = float(at - double(first));
+        for (std::uint32_t c = 0; c < kAudioChannels; ++c) {
+            const float a = samples[std::size_t(first) * kAudioChannels + c];
+            const float b = samples[std::size_t(second) * kAudioChannels + c];
+            m_buffer.push_back(a + (b - a) * share);
+        }
     }
 }
 
@@ -306,6 +324,149 @@ void AudioInput::read(double start, std::uint32_t frames, float *out)
     std::copy_n(m_buffer.begin(), count * kAudioChannels, out + std::size_t(pad) * kAudioChannels);
     m_buffer.erase(m_buffer.begin(), m_buffer.begin() + std::ptrdiff_t(count * kAudioChannels));
     m_frontTime = start + double(pad + count) / kAudioRate;
+}
+
+/* ---- Delayed input ---- */
+
+namespace {
+
+/* Windowed-sinc interpolation between samples (Kaiser window), as a table:
+ * kTaps weights for each of kPhases positions between two samples. */
+constexpr int kTaps = 32;
+constexpr int kBefore = kTaps / 2 - 1; /* taps before the sample at or before the position */
+constexpr int kPhases = 512;
+
+const std::vector<float> &sinc_table()
+{
+    static const std::vector<float> table = [] {
+        const auto bessel = [](double x) {
+            double sum = 1, term = 1;
+            for (int k = 1; k < 40; ++k) {
+                term *= (x / (2.0 * k)) * (x / (2.0 * k));
+                sum += term;
+            }
+            return sum;
+        };
+        constexpr double kPi = 3.14159265358979323846, kBeta = 9.0;
+        std::vector<float> weights(std::size_t(kPhases + 1) * kTaps);
+        for (int phase = 0; phase <= kPhases; ++phase) {
+            double row[kTaps], sum = 0;
+            for (int tap = 0; tap < kTaps; ++tap) {
+                const double x = double(tap - kBefore) - double(phase) / kPhases;
+                const double edge = x / (kTaps / 2);
+                const double sinc = std::abs(x) < 1e-9 ? 1.0 : std::sin(kPi * x) / (kPi * x);
+                row[tap] = std::abs(edge) >= 1 ? 0.0 : sinc * bessel(kBeta * std::sqrt(1 - edge * edge)) / bessel(kBeta);
+                sum += row[tap];
+            }
+            for (int tap = 0; tap < kTaps; ++tap)
+                weights[std::size_t(phase) * kTaps + std::size_t(tap)] = float(row[tap] / sum);
+        }
+        return weights;
+    }();
+    return table;
+}
+
+} // namespace
+
+void DelayedInput::read(double start, std::uint32_t frames, float *out)
+{
+    if (frames == 0)
+        return;
+    const double target = m_delay ? m_delay() : 0.0;
+    const double duration = double(frames) / kAudioRate;
+    bool restart = false, fadeOut = false;
+    if (!m_started || m_jumping) {
+        m_applied = target;
+        m_started = restart = true;
+        m_jumping = m_gliding = false;
+    }
+    const double from = m_applied, off = target - from;
+    double to = from;
+    if (std::abs(off) > kJump) {
+        fadeOut = m_jumping = true;
+    } else {
+        if (std::abs(off) > kHold)
+            m_gliding = true;
+        if (m_gliding) {
+            const double most = (std::abs(off) > kFar ? kFastGlide : kGlide) * duration;
+            if (std::abs(off) <= most) {
+                to = target;
+                m_gliding = false;
+            } else {
+                to = from + std::copysign(most, off);
+            }
+        }
+    }
+    m_applied = to;
+
+    /* Positions of this block's first sample and of the next block's. */
+    const double first = (start - from) * kAudioRate;
+    const double next = (start + duration - to) * kAudioRate;
+    const double step = (next - first) / double(frames);
+    /* The caller's own time moved (it skipped ahead, or its offset changed). */
+    if (!restart && std::abs(first - m_next) > 0.5)
+        restart = true;
+    m_next = next;
+    if (restart) {
+        m_held.clear();
+        m_heldStart = first - kBefore;
+    }
+
+    /* Rounding must not turn "exactly on a sample" into "just before it". */
+    constexpr double kRounding = 1e-5;
+    const double begin = first - m_heldStart;
+    const std::size_t needed =
+        std::size_t(std::floor(begin + double(frames - 1) * step + kRounding)) + std::size_t(kTaps - kBefore);
+    std::size_t held = m_held.size() / kAudioChannels;
+    if (needed > held) {
+        m_held.resize(needed * kAudioChannels);
+        m_input->read((m_heldStart + double(held)) / kAudioRate, std::uint32_t(needed - held),
+                      m_held.data() + held * kAudioChannels);
+        held = needed;
+    }
+
+    const std::vector<float> &table = sinc_table();
+    for (std::uint32_t f = 0; f < frames; ++f) {
+        const double at = begin + double(f) * step;
+        const double whole = std::floor(at + kRounding);
+        const double share = std::max(0.0, at - whole);
+        const float *in = m_held.data() + (std::size_t(whole) - std::size_t(kBefore)) * kAudioChannels;
+        float *frame = out + std::size_t(f) * kAudioChannels;
+        if (share < 2 * kRounding) { /* on a sample: as it is */
+            for (std::uint32_t c = 0; c < kAudioChannels; ++c)
+                frame[c] = in[std::size_t(kBefore) * kAudioChannels + c];
+            continue;
+        }
+        const double phase = share * kPhases;
+        const int row = std::min(int(phase), kPhases - 1);
+        const float blend = float(phase - row);
+        const float *a = table.data() + std::size_t(row) * kTaps, *b = a + kTaps;
+        float sum[kAudioChannels] = {};
+        for (int tap = 0; tap < kTaps; ++tap) {
+            const float weight = a[tap] + (b[tap] - a[tap]) * blend;
+            for (std::uint32_t c = 0; c < kAudioChannels; ++c)
+                sum[c] += in[std::size_t(tap) * kAudioChannels + c] * weight;
+        }
+        for (std::uint32_t c = 0; c < kAudioChannels; ++c)
+            frame[c] = sum[c];
+    }
+
+    /* Keep what the next block's first samples still look back at. */
+    const std::size_t used = std::size_t(std::floor(next - m_heldStart + kRounding)) - std::size_t(kBefore);
+    const std::size_t drop = std::min(used, held);
+    m_held.erase(m_held.begin(), m_held.begin() + std::ptrdiff_t(drop * kAudioChannels));
+    m_heldStart += double(drop);
+
+    const std::uint32_t fade = std::min<std::uint32_t>(kAudioRate / 200, frames); /* 5 ms */
+    for (std::uint32_t f = 0; f < fade; ++f) {
+        const float gain = float(f) / float(fade);
+        for (std::uint32_t c = 0; c < kAudioChannels; ++c) {
+            if (restart)
+                out[std::size_t(f) * kAudioChannels + c] *= gain;
+            if (fadeOut)
+                out[std::size_t(frames - 1 - f) * kAudioChannels + c] *= gain;
+        }
+    }
 }
 
 /* ---- WASAPI ---- */

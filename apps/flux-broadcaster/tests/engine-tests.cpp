@@ -9,6 +9,8 @@
 #include "engine/scene.h"
 #include "engine/projector-timers.h"
 #include "engine/teleprompter.h"
+#include "engine/d3d12/d3d12-context.h"
+#include "engine/sources/camera-source.h"
 #include "engine/sources/frame-cadence.h"
 #include "engine/sources/frame-health.h"
 #include "engine/sources/image-source.h"
@@ -635,6 +637,152 @@ std::string filter_changes_do_not_click()
     }
     return error;
 }
+/* A camera's sound is held back by a delay that moves a little with every
+ * picture. It must come out whole (no skipped or repeated samples, which are
+ * heard as a hoarseness) and still follow the delay. */
+class SyntheticInput final : public media::AudioInput {
+public:
+    /* clock: how fast the device's clock runs against the media clock. */
+    SyntheticInput(std::function<float(double)> wave, double clock) : m_wave(std::move(wave)), m_clock(clock) {}
+    std::string status() const override { return {}; }
+    void upTo(double time)
+    {
+        std::vector<float> packet(480 * media::kAudioChannels);
+        for (; double(m_frames) / media::kAudioRate / m_clock < time; m_frames += 480) {
+            for (std::size_t f = 0; f < 480; ++f)
+                packet[f * 2] = packet[f * 2 + 1] = m_wave(double(m_frames + std::int64_t(f)) / media::kAudioRate);
+            push(packet.data(), 480, double(m_frames) / media::kAudioRate / m_clock);
+        }
+    }
+
+private:
+    std::function<float(double)> m_wave;
+    double m_clock;
+    std::int64_t m_frames = 0;
+};
+
+std::string camera_sound_follows_its_delay_whole()
+{
+    constexpr double kTone = 1000.0, kTwoPi = 6.28318530717958647692;
+    const auto sine = [](double t) { return float(0.5 * std::cos(kTwoPi * kTone * t)); };
+    const auto ramp = [](double t) { return float(t / 40.0); };
+    struct Case {
+        const char *name;
+        double clock;
+        double decay; /* seconds a picture */
+        double late;  /* one picture a second raises the delay by this */
+        double jumpAt, jump;
+    };
+    const Case cases[] = {
+        {"steady", 1.0, 0, 0, 0, 0},
+        {"decaying", 1.0, 0.00005, 0, 0, 0},
+        {"decaying, late pictures", 1.0, 0.00005, 0.002, 0, 0},
+        {"device clock 80 ppm fast", 1.00008, 0, 0, 0, 0},
+        {"device clock 80 ppm slow", 0.99992, 0, 0, 0, 0},
+        {"offset moved by 100 ms", 1.0, 0, 0, 10.0, 0.1},
+    };
+    constexpr double kBlock = double(media::kAudioBlock) / media::kAudioRate;
+    const double steadyCurvature = 0.5 * std::pow(kTwoPi * kTone / media::kAudioRate, 2);
+    std::string error;
+    for (const Case &c : cases) {
+        double curvature = 0, worstLag = 0;
+        std::size_t silent = 0;
+        for (const bool tone : {true, false}) {
+            auto input = std::make_shared<SyntheticInput>(tone ? std::function<float(double)>(sine) : ramp, c.clock);
+            double latency = 0.090;
+            media::DelayedInput delayed(input, [&] { return latency; });
+            std::vector<float> block(media::kAudioBlock * 2), all;
+            std::int64_t picture = 0;
+            for (int b = 10; b < 1400; ++b) { /* 30 s */
+                const double start = b * kBlock, now = start + kBlock + 0.06;
+                input->upTo(now);
+                for (; double(picture) * 0.04 < now; ++picture) {
+                    latency = std::max(0.030, latency - c.decay);
+                    if (c.late > 0 && picture % 25 == 0)
+                        latency += c.late;
+                }
+                if (c.jumpAt > 0)
+                    latency = start < c.jumpAt ? 0.090 : 0.090 + c.jump;
+                delayed.read(start, media::kAudioBlock, block.data());
+                const bool settled = b > 20 && (c.jumpAt == 0 || std::abs(start - c.jumpAt) > 0.3);
+                if (tone) {
+                    all.insert(all.end(), block.begin(), block.end());
+                } else if (settled) {
+                    const double lag = start - double(block[0]) * 40.0 / c.clock - latency;
+                    worstLag = std::max(worstLag, std::abs(lag));
+                }
+            }
+            if (!tone)
+                continue;
+            const std::size_t frames = all.size() / 2;
+            const std::size_t jump = c.jumpAt > 0 ? std::size_t((c.jumpAt / kBlock - 10) * media::kAudioBlock) : frames;
+            curvature = max_curvature(all, 10 * media::kAudioBlock, std::min(frames, jump));
+            if (jump < frames)
+                curvature = std::max(curvature, max_curvature(all, jump + 15 * media::kAudioBlock, frames));
+            for (std::size_t f = 10 * media::kAudioBlock; f < frames; ++f)
+                silent += all[f * 2] == 0.0f && all[f * 2 + 1] == 0.0f;
+        }
+        std::printf("  %s: curvature %.2f of the tone's, furthest from its delay %.1f ms, %zu silent samples\n", c.name,
+                    curvature / steadyCurvature, worstLag * 1000, silent);
+        const bool jumps = c.jumpAt > 0;
+        if (curvature > 1.05 * steadyCurvature || worstLag > 0.007 || (!jumps && silent > 0))
+            error += std::string(error.empty() ? "" : ", ") + c.name;
+    }
+    return error;
+}
+
+/* A real camera and its own sound, read as the mixer reads it: pictures at
+ * their rate, no holes in the sound. FLUX_TEST_CAMERA: the camera's name;
+ * FLUX_TEST_CAMERA_SECONDS: for how long (30). */
+std::string camera_and_its_sound_run_together()
+{
+    char name[256] = {}, text[32] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, name, sizeof name, "FLUX_TEST_CAMERA") != 0 || length == 0)
+        return {};
+    double seconds = 30;
+    if (getenv_s(&length, text, sizeof text, "FLUX_TEST_CAMERA_SECONDS") == 0 && length > 0)
+        seconds = std::atof(text);
+    engine::D3D12Context context;
+    engine::CameraSource camera(context, name);
+    const double opening = media::now_seconds();
+    while (!camera.audio()->hasSound() || camera.audio()->stats().frames < 48000) {
+        if (media::now_seconds() - opening > 15)
+            return "did not open: " + camera.status() + "; sound: " + camera.audio()->status();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    std::vector<float> block(media::kAudioBlock * 2);
+    const double begin = media::now_seconds();
+    double at = begin - 0.06, report = begin + 10;
+    std::size_t holes = 0, run = 0, silent = 0;
+    int unhealthy = 0;
+    while (media::now_seconds() - begin < seconds) {
+        while (media::now_seconds() - 0.06 < at + double(media::kAudioBlock) / media::kAudioRate)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        camera.audio()->read(at, media::kAudioBlock, block.data());
+        at += double(media::kAudioBlock) / media::kAudioRate;
+        for (std::size_t f = 0; f < media::kAudioBlock && at - begin > 1; ++f) {
+            if (block[f * 2] != 0.0f || block[f * 2 + 1] != 0.0f)
+                run = 0;
+            else if (++silent, ++run == 24)
+                ++holes;
+        }
+        if (media::now_seconds() < report)
+            continue;
+        report += 10;
+        const auto health = camera.health();
+        unhealthy += health.level != engine::HealthLevel::Ok;
+        std::printf("  %.0f s: %s, %zu holes, %.1f s silent, %llu resyncs %s\n", media::now_seconds() - begin, camera.status().c_str(),
+                    holes, double(silent) / media::kAudioRate, static_cast<unsigned long long>(camera.audio()->stats().resyncs), health.message.c_str());
+        std::fflush(stdout);
+        if (silent > 5 * media::kAudioRate) /* stalled: no need to wait for the end */
+            break;
+    }
+    if (holes)
+        return std::to_string(holes) + " holes in the sound, " + std::to_string(double(silent) / media::kAudioRate) + " s silent";
+    return unhealthy ? "the pictures did not come at their rate" : "";
+}
+
 std::string projector_timer_rules()
 {
     using namespace flux::broadcaster::timers;
@@ -942,6 +1090,8 @@ int main()
         {"noise suppression reduces noise", noise_suppression_reduces_noise},
         {"noise suppression delay is 10 ms", noise_suppression_delay_is_10ms},
         {"filter changes do not click", filter_changes_do_not_click},
+        {"camera sound follows its delay whole", camera_sound_follows_its_delay_whole},
+        {"camera and its sound run together", camera_and_its_sound_run_together},
         {"media source decodes on the GPU", media_source_decodes_on_gpu},
         {"media source waits for the transition", media_source_waits_for_the_transition},
         {"media source holds and closes", media_source_holds_and_closes},
