@@ -188,7 +188,7 @@ FluxWindow {
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: 4
-                            radius: 6
+                            radius: Theme.r(6)
                             color: card.current ? Theme.selection : cardHover.hovered ? Theme.raised : "transparent"
                             border.color: card.current ? Theme.accent : "transparent"
                         }
@@ -204,7 +204,7 @@ FluxWindow {
                             y: 8
                             width: card.width - 16
                             height: Math.round(width * 9 / 16)
-                            radius: 4
+                            radius: Theme.r(4)
                             gradient: Gradient {
                                 GradientStop { position: 0; color: "#3a4150" }
                                 GradientStop { position: 1; color: "#1c2028" }
@@ -278,7 +278,7 @@ FluxWindow {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.round(width * 9 / 16)
-                    radius: 4
+                    radius: Theme.r(4)
                     gradient: Gradient {
                         GradientStop { position: 0; color: "#3a4150" }
                         GradientStop { position: 1; color: "#1c2028" }
@@ -297,7 +297,7 @@ FluxWindow {
                     color: Theme.bright
                     wrapMode: Text.WordWrap
                     font.family: Theme.fontFamily
-                    font.pixelSize: 15
+                    font.pixelSize: Theme.titleFontSize
                     font.weight: Font.DemiBold
                 }
                 Kind {

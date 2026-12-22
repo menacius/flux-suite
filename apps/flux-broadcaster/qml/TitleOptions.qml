@@ -76,7 +76,7 @@ ColumnLayout {
                 readonly property bool current: options.setup.camera === camera.id
                 width: 104
                 height: 78
-                radius: 6
+                radius: Theme.r(6)
                 color: current ? Theme.selection : hover.hovered ? Theme.hover : Theme.input
                 border.color: current ? Theme.accent : Theme.border
                 HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
@@ -134,7 +134,7 @@ ColumnLayout {
             implicitHeight: content.implicitHeight + 16
             color: Theme.raised
             border.color: Theme.border
-            radius: 8
+            radius: Theme.r(8)
 
             ColumnLayout {
                 id: content

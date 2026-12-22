@@ -514,7 +514,7 @@ FluxWindow {
         readonly property real column: (width - 6 - 3 * 6) / 4
         width: ListView.view.width
         height: 32
-        color: index % 2 ? Qt.rgba(1, 1, 1, 0.025) : "transparent"
+        color: index % 2 ? Theme.stripe : "transparent"
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 6
@@ -813,7 +813,7 @@ FluxWindow {
         selectByMouse: true
         font.family: Theme.monoFamily
         font.pixelSize: Theme.smallFontSize
-        background: Rectangle { radius: 4; color: Theme.input; border.color: mapping.activeFocus ? Theme.accent : Theme.border }
+        background: Rectangle { radius: Theme.r(4); color: Theme.input; border.color: mapping.activeFocus ? Theme.accent : Theme.border }
         onEditingFinished: {
             const result = {}
             const cut = separator.trim()
@@ -922,7 +922,7 @@ FluxWindow {
         visible: binding !== null
         Layout.fillWidth: true
         implicitHeight: visible ? editorBody.implicitHeight + 20 : 0
-        radius: 6
+        radius: Theme.r(6)
         color: Theme.raised
         border.color: Theme.border
         function setFormat(change) {
@@ -1038,7 +1038,7 @@ FluxWindow {
                 placeholderText: "FT => Full time"
                 placeholderTextColor: Theme.disabled
                 text: (editor.format.conditional_replacements || []).map(r => r.match + " => " + r.replacement).join("\n")
-                background: Rectangle { radius: 4; color: Theme.input; border.color: replacements.activeFocus ? Theme.accent : Theme.border }
+                background: Rectangle { radius: Theme.r(4); color: Theme.input; border.color: replacements.activeFocus ? Theme.accent : Theme.border }
                 onEditingFinished: {
                     const rules = []
                     for (const line of text.split("\n")) {

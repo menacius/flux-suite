@@ -74,15 +74,15 @@ Rectangle {
             spacing: 8
             /* Enabled or not; locked while the output runs. */
             Rectangle {
-                Layout.preferredWidth: 28; Layout.preferredHeight: 16; radius: 8
+                Layout.preferredWidth: 28; Layout.preferredHeight: 16; radius: Theme.r(8)
                 color: card.usable ? Theme.accent : Theme.button
                 border.color: card.usable ? Theme.accent : Theme.borderStrong
                 opacity: card.running ? 0.45 : 1
                 Rectangle {
                     x: card.usable ? parent.width - width - 2 : 2
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 12; height: 12; radius: 6
-                    color: Theme.bright
+                    width: 12; height: 12; radius: Theme.r(6)
+                    color: Theme.knob
                 }
                 ToolTip.visible: enableMouse.containsMouse
                 ToolTip.text: card.running ? qsTr("Stop the output to disable it")
@@ -118,7 +118,7 @@ Rectangle {
             /* The encode it rides on: the same letter on two outputs means one encode. */
             Rectangle {
                 visible: (card.info.encode || "") !== ""
-                Layout.preferredHeight: 18; Layout.preferredWidth: encodeLabel.implicitWidth + 12; radius: 4
+                Layout.preferredHeight: 18; Layout.preferredWidth: encodeLabel.implicitWidth + 12; radius: Theme.r(4)
                 color: Theme.selection
                 ToolTip.visible: encodeMouse.containsMouse
                 ToolTip.text: qsTr("Encode %1").arg(card.info.encode || "") + "\n" + (card.info.encodeLabel || "")
@@ -129,7 +129,7 @@ Rectangle {
                     text: (card.info.encode || "") + (card.info.shared > 1 ? " ×" + card.info.shared : "")
                     color: Theme.accentText
                     font.family: Theme.fontFamily
-                    font.pixelSize: 9
+                    font.pixelSize: Theme.tinyFontSize
                     font.weight: Font.Bold
                 }
                 MouseArea { id: encodeMouse; anchors.fill: parent; hoverEnabled: true }
@@ -147,7 +147,7 @@ Rectangle {
                 text: qsTr("Save")
                 compact: true
                 implicitHeight: 22
-                tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.bright
+                tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.onAccent
                 onClicked: card.saveRequested()
             }
             IconToggle {
@@ -156,7 +156,7 @@ Rectangle {
                 onClicked: card.settingsRequested()
             }
             Rectangle {
-                Layout.preferredWidth: 22; Layout.preferredHeight: 22; radius: 11
+                Layout.preferredWidth: 22; Layout.preferredHeight: 22; radius: Theme.r(11)
                 color: card.running ? (card.kind === "replay" ? Theme.button : Theme.live) : startMouse.containsMouse ? Theme.hover : Theme.button
                 ToolTip.visible: startMouse.containsMouse
                 ToolTip.text: card.running ? qsTr("Stop") : card.usable ? qsTr("Start") : qsTr("Disabled")
@@ -164,8 +164,8 @@ Rectangle {
                 Rectangle {
                     anchors.centerIn: parent
                     width: card.running ? 8 : 10; height: width
-                    radius: card.running ? 1 : 5
-                    color: card.running ? Theme.bright : card.kind === "replay" ? Theme.accentText : Theme.live
+                    radius: Theme.r(card.running ? 1 : 5)
+                    color: card.running ? (card.kind === "replay" ? Theme.bright : Theme.onAccent) : card.kind === "replay" ? Theme.accentText : Theme.live
                 }
                 MouseArea { id: startMouse; anchors.fill: parent; hoverEnabled: true; onClicked: if (card.usable) card.toggled() }
             }

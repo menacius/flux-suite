@@ -109,7 +109,7 @@ Popup {
                                 height: 24
                                 color: chosen ? Theme.selection : modeHover.hovered ? Theme.hover : Theme.input
                                 border.color: chosen ? Theme.accent : Theme.border
-                                radius: 3
+                                radius: Theme.r(3)
                                 HoverHandler { id: modeHover }
                                 TapHandler { onTapped: OutputController.setChannelMonitor(channelRow.modelData.id, modeButton.modelData.id) }
                                 Text {

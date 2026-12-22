@@ -34,14 +34,14 @@ RowLayout {
     Rectangle {
         Layout.preferredWidth: 36
         Layout.preferredHeight: 20
-        radius: 10
+        radius: Theme.r(10)
         color: toggle.checked ? Theme.accent : Theme.button
         border.color: toggle.checked ? Theme.accent : Theme.borderStrong
         Rectangle {
             x: toggle.checked ? parent.width - width - 3 : 3
             anchors.verticalCenter: parent.verticalCenter
-            width: 14; height: 14; radius: 7
-            color: Theme.bright
+            width: 14; height: 14; radius: Theme.r(7)
+            color: Theme.knob
             Behavior on x { NumberAnimation { duration: 90 } }
         }
         TapHandler { onTapped: toggle.toggled(!toggle.checked) }

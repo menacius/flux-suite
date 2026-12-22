@@ -5,6 +5,7 @@
 #include "remote/remote-server.h"
 #include "ui/app-settings.h"
 #include "ui/engine-controller.h"
+#include "ui/theme-manager.h"
 #include "ui/workspace.h"
 
 #include "flux-brand-card.h"
@@ -13,7 +14,6 @@
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
 #include <QIcon>
-#include <QPalette>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickGraphicsConfiguration>
@@ -157,37 +157,6 @@ private:
     WPARAM m_button = 0;
 };
 
-/* The colours of qml/Theme.qml, for what Qt draws from the palette. */
-QPalette dark_palette()
-{
-    const QColor window(0x1e, 0x1e, 0x21), raised(0x29, 0x29, 0x2e), button(0x2a, 0x2a, 0x2f);
-    const QColor input(0x17, 0x17, 0x1a), text(0xd8, 0xd8, 0xdd), bright(0xf2, 0xf2, 0xf5);
-    const QColor muted(0x92, 0x92, 0x9b), disabled(0x6c, 0x6c, 0x74), border(0x46, 0x46, 0x4e);
-    QPalette palette;
-    palette.setColor(QPalette::Window, window);
-    palette.setColor(QPalette::WindowText, text);
-    palette.setColor(QPalette::Base, input);
-    palette.setColor(QPalette::AlternateBase, raised);
-    palette.setColor(QPalette::Text, text);
-    palette.setColor(QPalette::PlaceholderText, muted);
-    palette.setColor(QPalette::Button, button);
-    palette.setColor(QPalette::ButtonText, text);
-    palette.setColor(QPalette::BrightText, bright);
-    palette.setColor(QPalette::ToolTipBase, raised);
-    palette.setColor(QPalette::ToolTipText, text);
-    palette.setColor(QPalette::Highlight, QColor(0x2f, 0x7d, 0xf6));
-    palette.setColor(QPalette::HighlightedText, Qt::white);
-    palette.setColor(QPalette::Link, QColor(0x5a, 0xa2, 0xff));
-    palette.setColor(QPalette::Light, raised);
-    palette.setColor(QPalette::Midlight, button);
-    palette.setColor(QPalette::Mid, border);
-    palette.setColor(QPalette::Dark, border); /* the tooltip's frame */
-    palette.setColor(QPalette::Shadow, Qt::black);
-    for (const auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
-        palette.setColor(QPalette::Disabled, role, disabled);
-    return palette;
-}
-
 } // namespace
 
 int main(int argc, char *argv[])
@@ -195,19 +164,23 @@ int main(int argc, char *argv[])
     const QSGRendererInterface::GraphicsApi api = requested_graphics_api();
     QQuickWindow::setGraphicsApi(api);
 
+    /* The names first: they place the data folder, where settings.json
+     * holds the UI scale, which must be set before the application object. */
+    QGuiApplication::setApplicationName(QStringLiteral("Flux Broadcaster"));
+    QGuiApplication::setOrganizationName(QStringLiteral("Flux Suite"));
+    ThemeManager::applyStartupScale();
+
     QApplication app(argc, argv);
     MoveLoopPump moveLoopPump;
     ReleaseTextFocus releaseTextFocus;
     app.installEventFilter(&releaseTextFocus);
     app.installNativeEventFilter(&moveLoopPump);
-    QGuiApplication::setApplicationName(QStringLiteral("Flux Broadcaster"));
-    QGuiApplication::setOrganizationName(QStringLiteral("Flux Suite"));
     QGuiApplication::setApplicationVersion(QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/flux-broadcaster-icon.svg")));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
-    /* Whatever the style draws by itself (tooltips, plain popups) takes the
-     * theme's dark colours (qml/Theme.qml), not the light defaults. */
-    QGuiApplication::setPalette(dark_palette());
+    /* The theme: whatever the style draws by itself (tooltips, plain popups)
+     * takes its colours and font too. */
+    ThemeManager::instance();
 
     /* The splash, from start-up until the window has drawn its first frame.
      * Not for unattended runs that start minimised. */
@@ -261,6 +234,7 @@ int main(int argc, char *argv[])
                          [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
         qml.addImageProvider(QStringLiteral("scenes"), new SceneThumbnailProvider);
         qml.addImageProvider(QStringLiteral("transition"), new TransitionPreviewProvider);
+        qml.addImageProvider(QStringLiteral("fluxicon"), new ThemeIconProvider);
         progress(45, QStringLiteral("Loading the scene collection and the interface…"));
         qml.loadFromModule("Flux.Broadcaster", "Main");
         if (qml.rootObjects().isEmpty()) {

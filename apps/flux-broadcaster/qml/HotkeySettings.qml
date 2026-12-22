@@ -110,7 +110,7 @@ ColumnLayout {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSize
             leftPadding: 8
-            background: Rectangle { color: Theme.input; radius: 4; border.color: nameFilter.activeFocus ? Theme.accent : Theme.border }
+            background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: nameFilter.activeFocus ? Theme.accent : Theme.border }
         }
         FluxButton {
             compact: true
@@ -160,7 +160,7 @@ ColumnLayout {
             Rectangle {
                 anchors.fill: parent
                 visible: !row.header
-                color: row.index % 2 ? Qt.rgba(1, 1, 1, 0.025) : "transparent"
+                color: row.index % 2 ? Theme.stripe : "transparent"
             }
             RowLayout {
                 visible: !row.header
@@ -196,7 +196,7 @@ ColumnLayout {
                             required property string modelData
                             width: chipText.implicitWidth + 14
                             height: 22
-                            radius: 4
+                            radius: Theme.r(4)
                             color: chipHover.hovered ? Theme.hover : Theme.input
                             border.color: row.clash ? Theme.warning : Theme.border
                             Text {

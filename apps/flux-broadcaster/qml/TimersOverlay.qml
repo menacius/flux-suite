@@ -29,7 +29,7 @@ Item {
             y: position.startsWith("top") ? offset
                : position.startsWith("bottom") ? parent.height - height - offset
                : (parent.height - height) / 2
-            radius: 6
+            radius: Theme.r(6)
             color: value.warning ? value.warning
                                  : overlay.tint(overlay.settings.timersBackgroundColor,
                                                 overlay.settings.timersBackgroundOpacity)

@@ -10,7 +10,7 @@ Rectangle {
 
     implicitWidth: 84
     implicitHeight: 84
-    radius: 8
+    radius: Theme.r(8)
     color: Theme.input
     border.color: Theme.border
 
@@ -18,7 +18,7 @@ Rectangle {
     Rectangle { anchors.centerIn: parent; width: 1; height: parent.height - 14; color: Theme.border }
     Rectangle {
         id: puck
-        width: 12; height: 12; radius: 6
+        width: 12; height: 12; radius: Theme.r(6)
         color: Theme.accent
         x: drag.pressed ? Math.max(4, Math.min(pad.width - 16, drag.mouseX - 6)) : (pad.width - width) / 2
         y: drag.pressed ? Math.max(4, Math.min(pad.height - 16, drag.mouseY - 6)) : (pad.height - height) / 2

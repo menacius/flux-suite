@@ -26,20 +26,23 @@ FluxWindow {
 
     property int page: 0
     property int projectorTab: 0
+    /* In the order of the pages in the StackLayout below. */
     readonly property var pages: [
-        { icon: "settings", label: qsTr("General") },
-        { icon: "canvas-main", label: qsTr("Video") },
-        { icon: "headphones", label: qsTr("Audio") },
-        { icon: "transition", label: qsTr("Studio") },
-        { icon: "source-display", label: qsTr("Projectors") },
-        { icon: "teleprompter", label: qsTr("Teleprompter") },
-        { icon: "keyboard", label: qsTr("Hotkeys and layout") },
-        { icon: "source-title", label: qsTr("Graphics") },
-        { icon: "view-grid", label: qsTr("Guides") },
-        { icon: "api", label: qsTr("Remote control") },
-        { icon: "plugin", label: qsTr("Plugins") },
-        { icon: "output", label: qsTr("About") }
+        { key: "general", icon: "settings", label: qsTr("General") },
+        { key: "appearance", icon: "palette", label: qsTr("Appearance") },
+        { key: "video", icon: "canvas-main", label: qsTr("Video") },
+        { key: "audio", icon: "headphones", label: qsTr("Audio") },
+        { key: "studio", icon: "transition", label: qsTr("Studio") },
+        { key: "projectors", icon: "source-display", label: qsTr("Projectors") },
+        { key: "teleprompter", icon: "teleprompter", label: qsTr("Teleprompter") },
+        { key: "hotkeys", icon: "keyboard", label: qsTr("Hotkeys and layout") },
+        { key: "graphics", icon: "source-title", label: qsTr("Graphics") },
+        { key: "guides", icon: "view-grid", label: qsTr("Guides") },
+        { key: "remote", icon: "api", label: qsTr("Remote control") },
+        { key: "plugins", icon: "plugin", label: qsTr("Plugins") },
+        { key: "about", icon: "output", label: qsTr("About") }
     ]
+    function pageOf(key) { return Math.max(0, pages.findIndex(p => p.key === key)) }
     readonly property var values: AppSettings.values
 
     /* Video: edited here, applied with the button. */
@@ -65,7 +68,7 @@ FluxWindow {
     component Heading: Text {
         color: Theme.bright
         font.family: Theme.fontFamily
-        font.pixelSize: 15
+        font.pixelSize: Theme.titleFontSize
         font.weight: Font.DemiBold
         bottomPadding: 2
     }
@@ -102,7 +105,7 @@ FluxWindow {
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize
         leftPadding: 8
-        background: Rectangle { color: Theme.input; radius: 4; border.color: field.activeFocus ? Theme.accent : Theme.border }
+        background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: field.activeFocus ? Theme.accent : Theme.border }
     }
     /* A row of choices, one picked. */
     component Choices: Row {
@@ -119,7 +122,7 @@ FluxWindow {
                 readonly property bool picked: choices.current === modelData.value
                 width: choiceText.implicitWidth + 18
                 height: 26
-                radius: 4
+                radius: Theme.r(4)
                 color: picked ? Theme.selection : choiceHover.hovered ? Theme.hover : Theme.button
                 border.color: picked ? Theme.accent : Theme.border
                 HoverHandler { id: choiceHover; cursorShape: Qt.PointingHandCursor }
@@ -159,7 +162,7 @@ FluxWindow {
                     text: qsTr("Settings")
                     color: Theme.bright
                     font.family: Theme.fontFamily
-                    font.pixelSize: 15
+                    font.pixelSize: Theme.titleFontSize
                     font.weight: Font.Bold
                     Layout.leftMargin: 8
                     Layout.topMargin: 6
@@ -261,6 +264,154 @@ FluxWindow {
                     Item { Layout.fillHeight: true }
                 }
 
+                /* Appearance */
+                ColumnLayout {
+                    id: appearancePage
+                    spacing: 14
+                    readonly property var scales: [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+                    Heading { text: qsTr("Appearance") }
+                    Where { text: qsTr("Kept for the app, whatever the scene collection and profile.") }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Theme") }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            Repeater {
+                                model: Themes.themes
+                                delegate: Rectangle {
+                                    id: themeChoice
+                                    required property var modelData
+                                    readonly property bool picked: Themes.selected === modelData.id
+                                    width: themeRow.implicitWidth + 20
+                                    height: 28
+                                    radius: Theme.r(4)
+                                    color: picked ? Theme.selection : themeHover.hovered ? Theme.hover : Theme.button
+                                    border.color: picked ? Theme.accent : Theme.border
+                                    HoverHandler { id: themeHover; cursorShape: Qt.PointingHandCursor }
+                                    TapHandler { onTapped: Themes.select(themeChoice.modelData.id) }
+                                    Row {
+                                        id: themeRow
+                                        anchors.centerIn: parent
+                                        spacing: 6
+                                        FluxIcon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            visible: !themeChoice.modelData.builtin
+                                            name: "palette"
+                                            size: 14
+                                            color: themeChoice.picked ? Theme.bright : Theme.muted
+                                        }
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: themeChoice.modelData.name
+                                            color: themeChoice.picked ? Theme.bright : Theme.text
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fontSize
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Hint {
+                            visible: Themes.selected === "system"
+                            text: qsTr("System follows Windows: Light or Dark, as Settings > Personalisation > Colours has it.")
+                        }
+                        Text {
+                            visible: Themes.error !== ""
+                            Layout.fillWidth: true
+                            text: Themes.error
+                            color: Theme.warning
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.smallFontSize
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+
+                    /* The theme at work, in a few of its controls. */
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: previewRow.implicitHeight + 24
+                        radius: Theme.radius
+                        color: Theme.raised
+                        border.color: Theme.border
+                        RowLayout {
+                            id: previewRow
+                            anchors.fill: parent
+                            anchors.margins: 12
+                            spacing: 10
+                            FluxButton { text: qsTr("Button"); iconName: "settings"; compact: true }
+                            FluxButton { text: qsTr("Go Live"); iconName: "stream"; compact: true
+                                         tone: Theme.accent; toneHover: Theme.accentHover }
+                            FluxSwitch { checked: true }
+                            FluxSlider { Layout.fillWidth: true; Layout.minimumWidth: 80; from: 0; to: 1; value: 0.6 }
+                            Repeater {
+                                model: [Theme.accent, Theme.live, Theme.success, Theme.warning]
+                                delegate: Rectangle {
+                                    required property color modelData
+                                    width: 14; height: 14; radius: Theme.r(3)
+                                    color: modelData
+                                }
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            FluxButton {
+                                text: qsTr("Make a copy to edit")
+                                iconName: "copy"
+                                compact: true
+                                onClicked: {
+                                    const id = Themes.duplicate(Themes.selected)
+                                    if (id !== "") {
+                                        Themes.select(id)
+                                        Themes.openFolder()
+                                    }
+                                }
+                            }
+                            FluxButton { text: qsTr("Open the themes folder"); iconName: "folder"; compact: true
+                                         onClicked: Themes.openFolder() }
+                            Item { Layout.fillWidth: true }
+                            FluxButton { text: qsTr("Read again"); iconName: "refresh"; compact: true
+                                         onClicked: Themes.reload() }
+                        }
+                        Hint { text: qsTr("A theme of your own is a JSON file in the themes folder: its colours, fonts, the roundness of its corners and its icons (a folder of SVG files that replace those of the same name, and the width of their lines). It needs only what differs from the theme it extends; a copy has every value written out. A change shows as soon as the file is saved.") }
+                    }
+                    Divider {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Interface size") }
+                        Choices {
+                            enabled: !Themes.scaleFromEnvironment
+                            opacity: enabled ? 1 : 0.5
+                            options: appearancePage.scales.map(v => ({ value: v, label: Math.round(v * 100) + " %" }))
+                            current: appearancePage.scales.reduce((best, v) => Math.abs(v - Themes.uiScale) < Math.abs(best - Themes.uiScale) ? v : best, 1)
+                            onChosen: (value) => Themes.setUiScale(value)
+                        }
+                        Hint {
+                            text: Themes.scaleFromEnvironment
+                                  ? qsTr("QT_SCALE_FACTOR is set (%1), and it decides the size instead.").arg(Themes.startupScale)
+                                  : qsTr("Everything in the windows, on top of the display scale Windows has. Applies from the next start.")
+                        }
+                        Text {
+                            visible: !Themes.scaleFromEnvironment && Math.abs(Themes.uiScale - Themes.startupScale) > 0.001
+                            Layout.fillWidth: true
+                            text: qsTr("Close and open Flux Broadcaster again for %1 %.").arg(Math.round(Themes.uiScale * 100))
+                            color: Theme.warning
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.smallFontSize
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                    Item { Layout.fillHeight: true }
+                }
+
                 /* Video */
                 ColumnLayout {
                     spacing: 14
@@ -312,7 +463,7 @@ FluxWindow {
                             enabled: dialog.videoChanged
                             tone: enabled ? Theme.accent : Theme.button
                             toneHover: Theme.accentHover
-                            textColor: enabled ? Theme.bright : Theme.disabled
+                            textColor: enabled ? Theme.onAccent : Theme.disabled
                             onClicked: dialog.videoError = EngineController.setVideo(dialog.videoWidth, dialog.videoHeight, dialog.videoFps)
                         }
                         FluxButton { text: qsTr("Undo"); compact: true; visible: dialog.videoChanged; onClicked: dialog.loadVideo() }
@@ -440,7 +591,7 @@ FluxWindow {
                     Where { text: qsTr("Kept for the app. Pick a display and give it something to show, or open a projector with the button or a right click on the program or preview monitor, or from a scene's menu.") }
                     ScreenSettings {
                         Layout.fillWidth: true
-                        live: dialog.visible && dialog.page === 4
+                        live: dialog.visible && dialog.page === dialog.pageOf("projectors")
                     }
                     FormTabs {
                         labels: [qsTr("Timers"), qsTr("Options")]
@@ -542,7 +693,7 @@ FluxWindow {
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         TeleprompterSettings {
                             width: prompterScroll.availableWidth - 12
-                            onProjectorsRequested: dialog.page = 4
+                            onProjectorsRequested: dialog.page = dialog.pageOf("projectors")
                         }
                     }
                 }
@@ -671,7 +822,7 @@ FluxWindow {
                             required property string modelData
                             text: "ws://" + modelData + ":" + (dialog.values.remotePort || 4455)
                             color: Theme.text
-                            font.family: "Cascadia Mono, Consolas"
+                            font.family: Theme.monoFamily
                             font.pixelSize: Theme.fontSize
                         }
                     }
@@ -727,7 +878,7 @@ FluxWindow {
                             readOnly: true
                             text: pluginsPage.log
                             color: Theme.muted
-                            font.family: "Cascadia Mono, Consolas"
+                            font.family: Theme.monoFamily
                             font.pixelSize: Theme.smallFontSize
                             wrapMode: TextArea.Wrap
                             background: null

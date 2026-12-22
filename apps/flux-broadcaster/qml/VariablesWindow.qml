@@ -369,7 +369,7 @@ FluxWindow {
                             visible: win.variable && win.variable.type === "color"
                             Layout.preferredWidth: 28
                             Layout.preferredHeight: 28
-                            radius: 4
+                            radius: Theme.r(4)
                             border.color: Theme.borderStrong
                             color: win.variable && /^#?([0-9a-f]{6}|[0-9a-f]{8})$/i.test(win.variable.value)
                                    ? (win.variable.value[0] === "#" ? win.variable.value : "#" + win.variable.value) : "transparent"
@@ -388,7 +388,7 @@ FluxWindow {
                             wrapMode: TextEdit.Wrap
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSize
-                            background: Rectangle { radius: 4; color: Theme.input; border.color: valueField.activeFocus ? Theme.accent : Theme.border }
+                            background: Rectangle { radius: Theme.r(4); color: Theme.input; border.color: valueField.activeFocus ? Theme.accent : Theme.border }
                             onEditingFinished: if (win.variable && text !== win.variable.value) win.change(v => v.value = text)
                         }
                         FluxButton {

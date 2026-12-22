@@ -104,7 +104,7 @@ FluxWindow {
         Layout.fillWidth: true
         implicitHeight: holder.contentHeight + 16
         color: Theme.raised
-        radius: 6
+        radius: Theme.r(6)
         border.color: Theme.border
         RowLayout {
             anchors.fill: parent
@@ -165,7 +165,7 @@ FluxWindow {
                         readonly property bool live: SceneSwitcher.active.indexOf(modelData.id) >= 0
                         width: ListView.view.width
                         height: 52
-                        radius: 6
+                        radius: Theme.r(6)
                         color: current ? Theme.selection : rowHover.hovered ? Theme.hover : Theme.raised
                         HoverHandler { id: rowHover }
                         TapHandler { onTapped: win.choose(row.modelData.id) }
@@ -175,7 +175,7 @@ FluxWindow {
                             anchors.rightMargin: 8
                             spacing: 8
                             Rectangle {
-                                width: 10; height: 10; radius: 5
+                                width: 10; height: 10; radius: Theme.r(5)
                                 color: row.live ? Theme.accent : "transparent"
                                 border.color: row.live ? Theme.accent : Theme.borderStrong
                                 ToolTip.visible: dotHover.hovered

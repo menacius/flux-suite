@@ -12,7 +12,7 @@ Rectangle {
     signal doubleClicked()
     implicitHeight: 26
     color: header ? Theme.raised : chosen ? Theme.selection : rowHover.hovered ? Theme.hover
-         : rowIndex % 2 ? Qt.rgba(1, 1, 1, 0.025) : "transparent"
+         : rowIndex % 2 ? Theme.stripe : "transparent"
     HoverHandler { id: rowHover; enabled: !tableRow.header }
     TapHandler {
         enabled: !tableRow.header

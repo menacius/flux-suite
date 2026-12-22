@@ -99,7 +99,7 @@ ColumnLayout {
                 y: (place.y - page.desk.y) * map.scale
                 width: Math.max(0, place.width * map.scale - 3)
                 height: Math.max(0, place.height * map.scale - 3)
-                radius: 4
+                radius: Theme.r(4)
                 color: "black"
 
                 VideoMonitorItem {
@@ -129,7 +129,7 @@ ColumnLayout {
                     anchors.margins: 2
                     width: Math.min(parent.width - 4, name.implicitWidth + 10)
                     height: name.implicitHeight + 4
-                    radius: 3
+                    radius: Theme.r(3)
                     color: "#c0000000"
                     Text {
                         id: name
@@ -147,7 +147,7 @@ ColumnLayout {
                 Rectangle {
                     anchors.fill: parent
                     color: "transparent"
-                    radius: 4
+                    radius: Theme.r(4)
                     border.width: page.current === tile.index ? 2 : 1
                     border.color: page.current === tile.index ? Theme.accent : Theme.borderStrong
                 }

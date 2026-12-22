@@ -7,6 +7,7 @@
  *   recordFolder    where new recording and replay outputs save (default:
  *                   the Videos folder)
  *   startMaximized  open the window maximised (default true)
+ *   theme, uiScale  the look and the size of the interface (ThemeManager)
  *   thumbnailInterval  seconds between redraws of a scene thumbnail (default
  *                   0: whenever its turn comes; -1: once, when the app opens,
  *                   and again on "Refresh now")

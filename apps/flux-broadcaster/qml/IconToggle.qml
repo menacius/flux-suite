@@ -12,7 +12,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: 4
+        radius: Theme.r(4)
         color: mouse.containsMouse ? Theme.hover : "transparent"
     }
     FluxIcon {

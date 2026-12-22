@@ -88,9 +88,9 @@ Item {
                 x: place.endsWith("left") ? 28 : place.endsWith("right") ? frame.width - width - 28
                                                                          : (frame.width - width) / 2
                 y: place.startsWith("top") ? 28 : frame.height - height - 28
-                radius: 7
+                radius: Theme.r(7)
                 color: "#dc0b1220"
-                Rectangle { width: 5; height: parent.height; radius: 3; color: Theme.accent }
+                Rectangle { width: 5; height: parent.height; radius: Theme.r(3); color: Theme.accent }
                 Text {
                     id: badgeText
                     x: 23

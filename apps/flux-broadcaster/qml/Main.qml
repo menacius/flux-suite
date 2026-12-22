@@ -114,12 +114,12 @@ ApplicationWindow {
           run: () => Teleprompter.previousMarker() }
     ]
     function openSettings(page) {
-        settingsDialog.page = page === "projectors" ? 4 : 5
+        settingsDialog.page = settingsDialog.pageOf(page === "projectors" ? "projectors" : "teleprompter")
         settingsDialog.open()
     }
 
     function openHotkeys() {
-        settingsDialog.page = 6
+        settingsDialog.page = settingsDialog.pageOf("hotkeys")
         settingsDialog.open()
     }
 
@@ -289,7 +289,7 @@ ApplicationWindow {
                 sourceSize: Qt.size(28, 28)
                 width: 28; height: 28
             }
-            Text { text: "Flux Broadcaster"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 15; font.weight: Font.Bold }
+            Text { text: "Flux Broadcaster"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: Theme.titleFontSize; font.weight: Font.Bold }
             Item { Layout.preferredWidth: 6 }
             /* The scene collection and the profile in use, right of the name: each opens its menu. */
             Repeater {
@@ -330,7 +330,7 @@ ApplicationWindow {
                                 text: workspaceChip.modelData.caption
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 10
+                                font.pixelSize: Theme.tinyFontSize + 1
                                 font.capitalization: Font.AllUppercase
                                 font.letterSpacing: 0.6
                             }
@@ -373,7 +373,7 @@ ApplicationWindow {
                         font.pixelSize: Theme.fontSize
                     }
                     Rectangle {
-                        width: hint.implicitWidth + 10; height: 20; radius: 4
+                        width: hint.implicitWidth + 10; height: 20; radius: Theme.r(4)
                         color: Theme.raised; border.color: Theme.borderStrong
                         Text {
                             id: hint
@@ -435,7 +435,7 @@ ApplicationWindow {
                 iconName: "stream"
                 tone: OutputController.live ? Theme.live : Theme.accent
                 toneHover: OutputController.live ? Theme.liveHover : Theme.accentHover
-                textColor: Theme.bright
+                textColor: Theme.onAccent
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Starts or stops every output marked for Go Live")
                 onClicked: OutputController.toggleLive()
             }
@@ -453,7 +453,7 @@ ApplicationWindow {
             implicitWidth: 8
             Rectangle {
                 anchors.centerIn: parent
-                width: 3; height: 48; radius: 1.5
+                width: 3; height: 48; radius: Theme.r(1.5)
                 color: SplitHandle.pressed ? Theme.accent : Theme.borderStrong
                 visible: SplitHandle.hovered || SplitHandle.pressed
             }
@@ -479,7 +479,7 @@ ApplicationWindow {
                     anchors.centerIn: parent
                     width: 48
                     height: 3
-                    radius: 1.5
+                    radius: Theme.r(1.5)
                     color: SplitHandle.pressed ? Theme.accent : Theme.borderStrong
                     visible: SplitHandle.hovered || SplitHandle.pressed
                 }
@@ -511,7 +511,7 @@ ApplicationWindow {
                             readonly property bool current: index === EngineController.viewCanvasIndex
                             height: 26
                             width: tabRow.implicitWidth + 20
-                            radius: 13
+                            radius: Theme.r(13)
                             color: current ? Theme.selection : tabMouse.containsMouse ? Theme.hover : "transparent"
                             border.color: current ? Theme.accent : Theme.border
                             Row {
@@ -520,7 +520,7 @@ ApplicationWindow {
                                 spacing: 6
                                 FluxIcon { name: canvasTab.modelData.width >= canvasTab.modelData.height ? "canvas-main" : "canvas-vertical"; size: 14; color: canvasTab.current ? Theme.accentText : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
                                 Text { text: canvasTab.modelData.name; color: canvasTab.current ? Theme.bright : Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
-                                Text { text: canvasTab.modelData.label; color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: 10; anchors.verticalCenter: parent.verticalCenter }
+                                Text { text: canvasTab.modelData.label; color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.tinyFontSize + 1; anchors.verticalCenter: parent.verticalCenter }
                             }
                             MouseArea {
                                 id: tabMouse
@@ -678,7 +678,7 @@ ApplicationWindow {
                         width: parent.width
                         height: Math.min(220, width / Math.max(0.3, sourcePreview.aspect))
                         color: "#000000"
-                        radius: 4
+                        radius: Theme.r(4)
                         border.color: Theme.border
                         SourcePreviewItem {
                             id: sourcePreview
@@ -698,7 +698,7 @@ ApplicationWindow {
                             font.pixelSize: Theme.smallFontSize
                         }
                     }
-                    Text { text: props.current.name || ""; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: 14; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
+                    Text { text: props.current.name || ""; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize + 2; font.weight: Font.DemiBold; width: parent.width; elide: Text.ElideRight }
                     Text { text: (props.current.kind || "") + " · " + (props.current.status || ""); color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; width: parent.width; elide: Text.ElideRight }
                     Flow {
                         width: parent.width
@@ -1077,14 +1077,14 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         width: 380
         padding: 18
-        background: Rectangle { color: Theme.window; border.color: Theme.borderStrong; radius: 8 }
+        background: Rectangle { color: Theme.window; border.color: Theme.borderStrong; radius: Theme.r(8) }
         contentItem: ColumnLayout {
             spacing: 12
             Text {
                 text: qsTr("Close Flux Broadcaster?")
                 color: Theme.bright
                 font.family: Theme.fontFamily
-                font.pixelSize: 15
+                font.pixelSize: Theme.titleFontSize
                 font.weight: Font.DemiBold
             }
             Text {
@@ -1104,7 +1104,7 @@ ApplicationWindow {
                     compact: true
                     tone: Theme.live
                     toneHover: Theme.liveHover
-                    textColor: Theme.bright
+                    textColor: Theme.onAccent
                     onClicked: { exitConfirm.close(); window.closeConfirmed = true; window.close() }
                 }
             }

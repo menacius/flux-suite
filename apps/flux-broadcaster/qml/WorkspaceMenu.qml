@@ -157,7 +157,7 @@ Popup {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSize
                     leftPadding: 8
-                    background: Rectangle { color: Theme.input; radius: 4; border.color: nameField.activeFocus ? Theme.accent : Theme.border }
+                    background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: nameField.activeFocus ? Theme.accent : Theme.border }
                     onAccepted: menu.accept()
                     Keys.onEscapePressed: menu.action = ""
                 }

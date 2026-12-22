@@ -256,7 +256,7 @@ Panel {
         anchors.top: parent.top
         anchors.margins: 4
         height: visible ? layoutColumn.implicitHeight + 16 : 0
-        radius: 6
+        radius: Theme.r(6)
         color: Theme.selection
         Column {
             id: layoutColumn
@@ -340,7 +340,7 @@ Panel {
             readonly property bool selected: item ? dock.selection.indexOf(row.index) >= 0 : false
             width: ListView.view.width
             height: header ? 30 : 40
-            radius: 4
+            radius: Theme.r(4)
             color: selected ? Theme.selection : mouse.containsMouse ? Theme.hover : header ? Theme.gutter : "transparent"
 
             Rectangle {
@@ -348,7 +348,7 @@ Panel {
                 width: 3
                 height: parent.height - 6
                 anchors.verticalCenter: parent.verticalCenter
-                radius: 1.5
+                radius: Theme.r(1.5)
                 color: entry.item && entry.item.color !== "" ? entry.item.color : "transparent"
             }
             MouseArea {

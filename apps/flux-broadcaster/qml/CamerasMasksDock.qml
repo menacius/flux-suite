@@ -54,7 +54,7 @@ Panel {
                         Layout.fillWidth: true
                         spacing: 6
                         Rectangle {
-                            implicitWidth: 8; implicitHeight: 8; radius: 4
+                            implicitWidth: 8; implicitHeight: 8; radius: Theme.r(4)
                             color: entry.setup.inProgram ? Theme.live : entry.setup.inPreview ? Theme.accent : Theme.borderStrong
                         }
                         Text {

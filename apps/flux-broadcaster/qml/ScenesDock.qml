@@ -111,16 +111,16 @@ Panel {
                         y: sizeSlider.topPadding + sizeSlider.availableHeight / 2 - height / 2
                         width: sizeSlider.availableWidth
                         height: 3
-                        radius: 1.5
+                        radius: Theme.r(1.5)
                         color: Theme.border
-                        Rectangle { width: sizeSlider.visualPosition * parent.width; height: parent.height; radius: 1.5; color: Theme.accent }
+                        Rectangle { width: sizeSlider.visualPosition * parent.width; height: parent.height; radius: Theme.r(1.5); color: Theme.accent }
                     }
                     handle: Rectangle {
                         x: sizeSlider.leftPadding + sizeSlider.visualPosition * (sizeSlider.availableWidth - width)
                         y: sizeSlider.topPadding + sizeSlider.availableHeight / 2 - height / 2
-                        width: 12; height: 12; radius: 6
-                        color: sizeSlider.pressed ? Theme.bright : Theme.text
-                        border.color: Theme.gutter
+                        width: 12; height: 12; radius: Theme.r(6)
+                        color: sizeSlider.pressed ? Theme.handlePressed : Theme.handle
+                        border.color: Theme.handleBorder
                     }
                 }
             }
@@ -133,7 +133,7 @@ Panel {
         property string sceneId
         readonly property string serial: EngineController.thumbnails[sceneId] || ""
         color: "#0b0b0d"
-        radius: 3
+        radius: Theme.r(3)
         Image {
             anchors.fill: parent
             anchors.margins: 1
@@ -216,7 +216,7 @@ Panel {
         color: Theme.bright
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize
-        background: Rectangle { color: Theme.input; radius: 4; border.color: Theme.accent }
+        background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: Theme.accent }
         function start(name) { text = name; visible = true; forceActiveFocus(); selectAll() }
         onEditingFinished: { if (visible) EngineController.renameScene(sceneIndex, text); visible = false }
         Keys.onEscapePressed: visible = false
@@ -325,7 +325,7 @@ Panel {
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: 2
-                radius: 5
+                radius: Theme.r(5)
                 color: tile.selected ? Theme.selection : tileMouse.containsMouse ? Theme.raised : "transparent"
             }
             SceneThumb {
@@ -346,7 +346,7 @@ Panel {
                 anchors.leftMargin: 6
                 anchors.rightMargin: 6
                 spacing: 6
-                Rectangle { visible: tile.live; width: 6; height: 6; radius: 3; color: Theme.live }
+                Rectangle { visible: tile.live; width: 6; height: 6; radius: Theme.r(3); color: Theme.live }
                 Text {
                     Layout.fillWidth: true
                     text: tile.modelData.name

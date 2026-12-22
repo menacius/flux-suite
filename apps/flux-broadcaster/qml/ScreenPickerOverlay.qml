@@ -79,11 +79,11 @@ Instantiator {
                 y: Math.min(area.mouseY + 18, parent.height - height - 4)
                 width: label.implicitWidth + 36
                 height: 26
-                radius: 4
+                radius: Theme.r(4)
                 color: "#e6141417"
                 border.color: "#66ffffff"
                 Rectangle {
-                    x: 5; y: 5; width: 16; height: 16; radius: 3
+                    x: 5; y: 5; width: 16; height: 16; radius: Theme.r(3)
                     color: picker.hover
                     border.color: "#99ffffff"
                 }
@@ -94,7 +94,7 @@ Instantiator {
                     text: String(picker.hover).toUpperCase()
                     color: "white"
                     font.family: Theme.monoFamily
-                    font.pixelSize: 12
+                    font.pixelSize: Theme.fontSize
                 }
             }
         }

@@ -66,7 +66,7 @@ Panel {
 
             width: ListView.view.width - (list.ScrollBar.vertical.visible ? 10 : 0)
             height: body.implicitHeight + 12
-            radius: 6
+            radius: Theme.r(6)
             color: Theme.gutter
             border.width: modelData.onAir ? 1 : 0
             border.color: "#c0392b"
@@ -108,7 +108,7 @@ Panel {
                     }
                     Rectangle {
                         visible: card.modelData.onAir
-                        width: airText.implicitWidth + 10; height: 15; radius: 7.5
+                        width: airText.implicitWidth + 10; height: 15; radius: Theme.r(7.5)
                         color: "#c0392b"
                         Text { id: airText; anchors.centerIn: parent; text: qsTr("ON AIR"); color: "white"
                                font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize - 2; font.weight: Font.Bold }

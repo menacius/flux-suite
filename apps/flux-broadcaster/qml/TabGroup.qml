@@ -117,13 +117,13 @@ Item {
                         readonly property string name: slot.manager.dockNames[modelData] || modelData
                         width: slot.sideTabs ? strip.width - 4 : tabRow.implicitWidth + 20
                         height: 26
-                        radius: 4
+                        radius: Theme.r(4)
                         color: active ? Theme.window : tabHover.hovered ? Theme.hover : "transparent"
                         /* The active tab's mark, on the side facing the dock. */
                         Rectangle {
                             visible: tab.active
                             color: Theme.accent
-                            radius: 1
+                            radius: Theme.r(1)
                             width: slot.sideTabs ? 2 : parent.width - 8
                             height: slot.sideTabs ? parent.height - 8 : 2
                             x: slot.tabPosition === "left" ? parent.width - 2

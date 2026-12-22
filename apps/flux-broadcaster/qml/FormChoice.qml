@@ -17,7 +17,7 @@ ComboBox {
     font.pixelSize: Theme.fontSize
     hoverEnabled: true
     background: Rectangle {
-        radius: 6
+        radius: Theme.r(6)
         color: !combo.enabled ? Theme.gutter : combo.hovered || combo.popup.visible ? Theme.hover : Theme.input
         border.color: combo.activeFocus || combo.popup.visible ? Theme.accent
                     : combo.hovered ? Theme.borderStrong : Theme.border
@@ -85,7 +85,7 @@ ComboBox {
             }
         }
         background: Rectangle {
-            radius: 6
+            radius: Theme.r(6)
             color: option.highlighted || option.hovered ? Theme.hover
                  : option.index === combo.currentIndex ? Theme.selection : "transparent"
         }

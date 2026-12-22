@@ -15,7 +15,7 @@ ColumnLayout {
         text: qsTr("Guides")
         color: Theme.bright
         font.family: Theme.fontFamily
-        font.pixelSize: 15
+        font.pixelSize: Theme.titleFontSize
         font.weight: Font.DemiBold
     }
     Text {
@@ -84,7 +84,7 @@ ColumnLayout {
                             id: swatch
                             implicitWidth: 44
                             implicitHeight: 24
-                            radius: 4
+                            radius: Theme.r(4)
                             color: entry.look.color || "#ffffff"
                             border.color: Theme.borderStrong
                             HoverHandler { cursorShape: Qt.PointingHandCursor }

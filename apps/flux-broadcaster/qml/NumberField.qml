@@ -40,7 +40,7 @@ RowLayout {
         rightPadding: suffixText.implicitWidth + 8
         selectByMouse: true
         background: Rectangle {
-            radius: 4
+            radius: Theme.r(4)
             color: Theme.input
             border.color: field.activeFocus ? Theme.accent : Theme.border
         }

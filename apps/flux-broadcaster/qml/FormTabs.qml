@@ -20,7 +20,7 @@ Row {
             width: tabLabel.implicitWidth + 28
             height: 32
             color: tabHover.hovered && tabs.current !== index ? Theme.hover : "transparent"
-            radius: 4
+            radius: Theme.r(4)
             Text {
                 id: tabLabel
                 anchors.centerIn: parent

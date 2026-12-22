@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v.0.8.62-alpha.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v.0.8.70-alpha.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -320,6 +320,37 @@ Environment variables for development:
 To check sync, put the test pattern in program and add the test tone: the
 pattern flashes a white square during the first 100 ms of every second, the
 same moment the tone beeps.
+
+## Themes and interface size
+
+Settings > Appearance picks the theme (System, Dark, Light or one of your own)
+and the size of the interface (80–200 %, on top of Windows' display scale; it
+applies from the next start, through `QT_SCALE_FACTOR` unless that is already
+set).
+
+A theme of your own is a JSON file in `<data folder>/themes` (`name.json`, or
+`name/theme.json` with an icon folder beside it). It needs only what differs
+from the theme it `extends` (`dark`, `light` or `user:<file name>`);
+"Make a copy to edit" writes one with every value. The app reads it again as
+soon as it is saved.
+
+```json
+{
+    "name": "Violet",
+    "extends": "light",
+    "dark": false,
+    "colors": { "accent": "#7c3aed", "accentHover": "#6d28d9", "selection": "#ede4fd" },
+    "fonts": { "family": "Segoe UI", "mono": "Cascadia Mono", "size": 13, "small": 12 },
+    "shape": { "roundness": 0.5 },
+    "icons": { "folder": "icons", "stroke": 1.5 }
+}
+```
+
+`colors` takes the names of `qml/Theme.qml` (every one is in
+`resources/themes/dark.json`); `shape.roundness` multiplies every corner (0
+square, 1 as built in); `icons.folder` holds SVG files that replace the
+built-in icons of the same name (`resources/icons`), and `icons.stroke` is the
+width of their lines (built in: 2). See `src/ui/theme-manager.h`.
 
 ## Build (Windows)
 

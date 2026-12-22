@@ -17,7 +17,7 @@ Rectangle {
     signal doubleClicked()
 
     height: 34
-    radius: 6
+    radius: Theme.r(6)
     color: selected ? Theme.selection : mouse.containsMouse ? Theme.hover : "transparent"
 
     MouseArea {
@@ -34,7 +34,7 @@ Rectangle {
         spacing: 8
         Rectangle {
             visible: row.live
-            width: 6; height: 6; radius: 3
+            width: 6; height: 6; radius: Theme.r(3)
             color: Theme.live
         }
         Loader { active: row.leading !== null; visible: active; sourceComponent: row.leading }

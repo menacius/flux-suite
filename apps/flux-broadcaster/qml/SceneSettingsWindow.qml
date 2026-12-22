@@ -49,7 +49,7 @@ FluxWindow {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSize
                     leftPadding: 8
-                    background: Rectangle { color: Theme.input; radius: 4; border.color: nameField.activeFocus ? Theme.accent : Theme.border }
+                    background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: nameField.activeFocus ? Theme.accent : Theme.border }
                     onEditingFinished: if (text !== win.info.name) EngineController.renameScene(win.sceneIndex, text)
                 }
                 /* Not while it is being typed in: the info is read again often. */

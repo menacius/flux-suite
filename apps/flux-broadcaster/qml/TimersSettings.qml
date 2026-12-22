@@ -41,7 +41,7 @@ ColumnLayout {
         property string label
         implicitWidth: 60
         implicitHeight: 26
-        radius: 4
+        radius: Theme.r(4)
         color: AppSettings.values[key]
         border.color: Theme.borderStrong
         HoverHandler { cursorShape: Qt.PointingHandCursor }

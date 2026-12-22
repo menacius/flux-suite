@@ -120,7 +120,7 @@ Popup {
         id: swatch
         property string hex
         property string name
-        width: 20; height: 20; radius: 3
+        width: 20; height: 20; radius: Theme.r(3)
         color: hex
         border.color: swatchHover.hovered ? Theme.bright : Theme.border
         HoverHandler { id: swatchHover; cursorShape: Qt.PointingHandCursor }

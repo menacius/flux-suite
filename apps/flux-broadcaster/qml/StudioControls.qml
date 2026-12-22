@@ -33,7 +33,7 @@ Flickable {
         FluxButton { text: qsTr("Cut"); Layout.fillWidth: true; onClicked: EngineController.cut()
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Cut to preview (%1)").arg(controls.hotkeys.cut || "–") }
         FluxButton { text: qsTr("Transition"); iconName: "transition"; Layout.fillWidth: true
-                     tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.bright
+                     tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.onAccent
                      enabled: !EngineController.transitioning
                      onClicked: EngineController.transition()
                      ToolTip.visible: hovered; ToolTip.text: qsTr("%1 to preview (%2)").arg(controls.current.name || "").arg(controls.hotkeys.fade || "–") }
@@ -56,15 +56,15 @@ Flickable {
                 y: tbar.topPadding + tbar.availableHeight / 2 - height / 2
                 width: tbar.availableWidth
                 height: 4
-                radius: 2
+                radius: Theme.r(2)
                 color: Theme.border
-                Rectangle { width: tbar.visualPosition * parent.width; height: parent.height; radius: 2; color: Theme.accent }
+                Rectangle { width: tbar.visualPosition * parent.width; height: parent.height; radius: Theme.r(2); color: Theme.accent }
             }
             handle: Rectangle {
                 x: tbar.leftPadding + tbar.visualPosition * (tbar.availableWidth - width)
                 y: tbar.topPadding + tbar.availableHeight / 2 - height / 2
-                width: 12; height: 22; radius: 3
-                color: tbar.pressed ? Theme.bright : Theme.text
+                width: 12; height: 22; radius: Theme.r(3)
+                color: tbar.pressed ? Theme.handlePressed : Theme.handle; border.color: Theme.handleBorder
                 opacity: tbar.enabled ? 1 : 0.4
             }
         }

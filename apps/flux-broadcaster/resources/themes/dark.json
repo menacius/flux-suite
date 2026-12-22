@@ -1,0 +1,56 @@
+{
+    "name": "Dark",
+    "dark": true,
+    "colors": {
+        "gutter": "#121214",
+        "input": "#17171a",
+        "window": "#1e1e21",
+        "raised": "#29292e",
+        "button": "#2a2a2f",
+        "hover": "#35353c",
+        "border": "#303036",
+        "borderStrong": "#46464e",
+        "disabled": "#6c6c74",
+        "muted": "#92929b",
+        "text": "#d8d8dd",
+        "bright": "#f2f2f5",
+        "success": "#55b87a",
+        "warning": "#d6a94d",
+        "accent": "#2f7df6",
+        "accentHover": "#4a90ff",
+        "accentPressed": "#2466d1",
+        "accentText": "#9cc4ff",
+        "accentBright": "#5aa2ff",
+        "selection": "#173b6c",
+        "onAccent": "#f2f2f5",
+        "live": "#d92d20",
+        "liveHover": "#ee3b2d",
+        "liveDim": "#5c1a16",
+        "knob": "#f2f2f5",
+        "handle": "#d8d8dd",
+        "handlePressed": "#f2f2f5",
+        "handleBorder": "#121214",
+        "stripe": "#06ffffff",
+        "cueOnAir": "#d03030",
+        "cueQueued": "#28b84f",
+        "cueEnding": "#ffca4a",
+        "cueIdle": "#969696"
+    },
+    "fonts": {
+        "family": "Segoe UI Variable Text",
+        "mono": "Cascadia Mono",
+        "size": 12,
+        "small": 11,
+        "tiny": 9,
+        "title": 15
+    },
+    "shape": {
+        "roundness": 1.0,
+        "radius": 6,
+        "menuRadius": 10
+    },
+    "icons": {
+        "folder": "",
+        "stroke": 2
+    }
+}

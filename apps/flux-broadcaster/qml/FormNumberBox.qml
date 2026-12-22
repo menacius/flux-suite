@@ -22,7 +22,7 @@ TextField {
     selectByMouse: true
     validator: DoubleValidator { bottom: number.from; top: number.to; decimals: number.decimals }
     background: Rectangle {
-        radius: 4
+        radius: Theme.r(4)
         color: number.enabled ? Theme.input : Theme.gutter
         border.color: number.activeFocus ? Theme.accent : Theme.border
     }

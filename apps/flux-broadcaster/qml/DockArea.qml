@@ -14,7 +14,7 @@ SplitView {
             anchors.centerIn: parent
             width: parent.width > parent.height ? 48 : 3
             height: parent.width > parent.height ? 3 : 48
-            radius: 1.5
+            radius: Theme.r(1.5)
             color: SplitHandle.pressed ? Theme.accent : Theme.borderStrong
             visible: SplitHandle.hovered || SplitHandle.pressed
         }

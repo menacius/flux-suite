@@ -64,7 +64,7 @@ FluxWindow {
         leftPadding: 8
         selectByMouse: true
         Layout.fillWidth: true
-        background: Rectangle { radius: 4; color: Theme.input; border.color: parent.activeFocus ? Theme.accent : Theme.border }
+        background: Rectangle { radius: Theme.r(4); color: Theme.input; border.color: parent.activeFocus ? Theme.accent : Theme.border }
     }
     /* values: what is stored; model: what is shown. */
     component Choice: FormChoice {
@@ -96,7 +96,7 @@ FluxWindow {
                 FluxIcon { name: settingsPopup.s.kind === "replay" ? "replay" : settingsPopup.s.kind === "record" ? "record" : "stream"; size: 20; color: Theme.accentText }
                 Field {
                     id: outputName
-                    font.pixelSize: 15
+                    font.pixelSize: Theme.titleFontSize
                     onEditingFinished: settingsPopup.set("name", text)
                 }
                 /* Not while it is being typed in: the output is read again often. */

@@ -26,7 +26,7 @@ Item {
         return list
     }
 
-    Rectangle { anchors.fill: parent; color: Theme.gutter; radius: 3 }
+    Rectangle { anchors.fill: parent; color: Theme.gutter; radius: Theme.r(3) }
     Shape {
         anchors.fill: parent
         visible: root.points.length > 1

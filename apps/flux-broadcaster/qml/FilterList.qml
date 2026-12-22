@@ -149,7 +149,7 @@ ColumnLayout {
         Layout.fillHeight: true
         Layout.minimumHeight: 70
         color: Theme.input
-        radius: 4
+        radius: Theme.r(4)
         border.color: Theme.border
         Text {
             visible: pane.list.length === 0

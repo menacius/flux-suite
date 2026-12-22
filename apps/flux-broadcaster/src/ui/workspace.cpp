@@ -74,7 +74,7 @@ Workspace::Workspace()
     storeState();
 }
 
-QString Workspace::root() const
+QString Workspace::root()
 {
     /* FLUX_BROADCASTER_DATA: another folder for collections and profiles (tests). */
     const QString override = qEnvironmentVariable("FLUX_BROADCASTER_DATA");

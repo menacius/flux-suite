@@ -6,7 +6,8 @@ Button {
     property string iconName
     property color tone: Theme.button
     property color toneHover: Theme.hover
-    property color textColor: Theme.text
+    /* On the accent or the on air colour, the text that goes with them. */
+    property color textColor: Qt.colorEqual(tone, Theme.accent) || Qt.colorEqual(tone, Theme.live) ? Theme.onAccent : Theme.text
     property bool compact: false
 
     implicitHeight: compact ? 28 : 32

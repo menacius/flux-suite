@@ -31,7 +31,7 @@ Dialog {
         elide: Text.ElideRight
         color: Theme.bright
         font.family: Theme.fontFamily
-        font.pixelSize: 15
+        font.pixelSize: Theme.titleFontSize
         font.weight: Font.DemiBold
     }
     footer: Item {
@@ -52,7 +52,7 @@ Dialog {
                 enabled: dialog.acceptEnabled
                 tone: dialog.destructive ? Theme.live : Theme.accent
                 toneHover: dialog.destructive ? Theme.liveHover : Theme.accentHover
-                textColor: "white"
+                textColor: Theme.onAccent
                 onClicked: dialog.accept()
             }
         }

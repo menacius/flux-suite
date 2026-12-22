@@ -110,7 +110,7 @@ Panel {
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
-            Rectangle { Layout.preferredWidth: 8; Layout.preferredHeight: 8; radius: 4; color: dock.stateColor }
+            Rectangle { Layout.preferredWidth: 8; Layout.preferredHeight: 8; radius: Theme.r(4); color: dock.stateColor }
             Text {
                 text: dock.stateText
                 color: dock.stateColor
@@ -173,9 +173,9 @@ Panel {
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width
                     height: 6
-                    radius: 3
+                    radius: Theme.r(3)
                     color: Theme.input
-                    Rectangle { width: parent.width * Teleprompter.progress; height: 6; radius: 3; color: Theme.accent }
+                    Rectangle { width: parent.width * Teleprompter.progress; height: 6; radius: Theme.r(3); color: Theme.accent }
                 }
                 Repeater {
                     model: Teleprompter.markers
@@ -216,7 +216,7 @@ Panel {
                 text: Teleprompter.playing ? qsTr("Pause") : qsTr("Play")
                 tone: Theme.accent
                 toneHover: Theme.accentHover
-                textColor: Theme.bright
+                textColor: Theme.onAccent
                 hint: text
                 enabled: Teleprompter.blocks.length > 0
                 opacity: enabled ? 1 : 0.5
@@ -315,7 +315,7 @@ Panel {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    radius: 4
+                    radius: Theme.r(4)
                     color: Theme.input
                     border.color: editor.activeFocus ? Theme.accent : Theme.border
                     ScrollView {
@@ -333,7 +333,7 @@ Panel {
                             selectedTextColor: Theme.bright
                             selectionColor: Theme.selection
                             font.family: Theme.fontFamily
-                            font.pixelSize: 13
+                            font.pixelSize: Theme.fontSize + 1
                             background: null
                             onTextChanged: if (activeFocus && text !== Teleprompter.script) Teleprompter.script = text
                             Component.onCompleted: text = Teleprompter.script

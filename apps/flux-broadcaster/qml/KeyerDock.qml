@@ -216,7 +216,7 @@ Panel {
             color: "transparent"
             border.color: Theme.accent
             border.width: 2
-            radius: 4
+            radius: Theme.r(4)
             z: 5
         }
     }
@@ -245,7 +245,7 @@ Panel {
                 Component {
                     id: transitionsRow
                     Rectangle {
-                        radius: 4
+                        radius: Theme.r(4)
                         color: Theme.selection
                         border.color: Theme.accent
                         RowLayout {
@@ -328,7 +328,7 @@ Panel {
                         id: header
                         readonly property var group: entry.row.header || ({})
                         property bool renaming: false
-                        radius: 4
+                        radius: Theme.r(4)
                         color: Theme.gutter
                         RowLayout {
                             anchors.fill: parent
@@ -351,7 +351,7 @@ Panel {
                             }
                             Rectangle {
                                 visible: header.group.on === true
-                                Layout.preferredWidth: 6; Layout.preferredHeight: 6; radius: 3
+                                Layout.preferredWidth: 6; Layout.preferredHeight: 6; radius: Theme.r(3)
                                 color: Theme.live
                             }
                             Text {

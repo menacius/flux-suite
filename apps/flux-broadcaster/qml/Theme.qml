@@ -1,42 +1,72 @@
 pragma Singleton
 import QtQuick
+import Flux.Broadcaster
 
-/* The default theme: Flux Suite workspace neutrals with the Broadcaster's
- * blue accent (kBroadcasterAccent in
- * packages/flux-common/Shared/flux-theme-tokens.h, and the app icon). */
+/* The theme in use (Themes, src/ui/theme-manager.h): Dark, Light or one of
+ * the user's, chosen in Settings > Appearance. Dark is the Flux Suite
+ * workspace neutrals with the Broadcaster's blue accent (kBroadcasterAccent
+ * in packages/flux-common/Shared/flux-theme-tokens.h, and the app icon);
+ * resources/themes/dark.json has every value. */
 QtObject {
-    readonly property color gutter: "#121214"
-    readonly property color input: "#17171a"
-    readonly property color window: "#1e1e21"
-    readonly property color raised: "#29292e"
-    readonly property color button: "#2a2a2f"
-    readonly property color hover: "#35353c"
-    readonly property color border: "#303036"
-    readonly property color borderStrong: "#46464e"
-    readonly property color disabled: "#6c6c74"
-    readonly property color muted: "#92929b"
-    readonly property color text: "#d8d8dd"
-    readonly property color bright: "#f2f2f5"
-    readonly property color success: "#55b87a"
-    readonly property color warning: "#d6a94d"
+    readonly property var tokens: Themes.tokens
+    readonly property bool dark: Themes.dark
 
-    readonly property color accent: "#2f7df6"
-    readonly property color accentHover: "#4a90ff"
-    readonly property color accentPressed: "#2466d1"
-    readonly property color accentText: "#9cc4ff"
-    readonly property color accentBright: "#5aa2ff"
-    readonly property color selection: "#173b6c"
+    readonly property color gutter: tokens.gutter
+    readonly property color input: tokens.input
+    readonly property color window: tokens.window
+    readonly property color raised: tokens.raised
+    readonly property color button: tokens.button
+    readonly property color hover: tokens.hover
+    readonly property color border: tokens.border
+    readonly property color borderStrong: tokens.borderStrong
+    readonly property color disabled: tokens.disabled
+    readonly property color muted: tokens.muted
+    readonly property color text: tokens.text
+    readonly property color bright: tokens.bright /* the strongest text: white on dark, black on light */
+    readonly property color success: tokens.success
+    readonly property color warning: tokens.warning
+
+    readonly property color accent: tokens.accent
+    readonly property color accentHover: tokens.accentHover
+    readonly property color accentPressed: tokens.accentPressed
+    readonly property color accentText: tokens.accentText
+    readonly property color accentBright: tokens.accentBright
+    readonly property color selection: tokens.selection
+    /* Text and icons on the accent and on air colours. */
+    readonly property color onAccent: tokens.onAccent
 
     /* On air and recording. */
-    readonly property color live: "#d92d20"
-    readonly property color liveHover: "#ee3b2d"
-    readonly property color liveDim: "#5c1a16"
+    readonly property color live: tokens.live
+    readonly property color liveHover: tokens.liveHover
+    readonly property color liveDim: tokens.liveDim
 
-    readonly property int radius: 6
-    readonly property int menuRadius: 10 /* menus and drop-downs */
+    /* The knob of a switch, and the handle of a slider. */
+    readonly property color knob: tokens.knob
+    readonly property color handle: tokens.handle
+    readonly property color handlePressed: tokens.handlePressed
+    readonly property color handleBorder: tokens.handleBorder
+    /* Every other row of a table. */
+    readonly property color stripe: tokens.stripe
+    /* The graphics' cue states (GraphicsDock). */
+    readonly property color cueOnAir: tokens.cueOnAir
+    readonly property color cueQueued: tokens.cueQueued
+    readonly property color cueEnding: tokens.cueEnding
+    readonly property color cueIdle: tokens.cueIdle
+
+    /* Corners: roundness multiplies them all; r() for a corner of its own. */
+    readonly property real roundness: tokens.roundness
+    readonly property real radius: tokens.radius * roundness
+    readonly property real menuRadius: tokens.menuRadius * roundness /* menus and drop-downs */
+    function r(px) { return px * roundness }
+
     readonly property int spacing: 8
-    readonly property int fontSize: 12
-    readonly property int smallFontSize: 11
-    readonly property string fontFamily: "Segoe UI Variable Text"
-    readonly property string monoFamily: "Cascadia Mono"
+    readonly property int fontSize: tokens.fontSize
+    readonly property int smallFontSize: tokens.smallFontSize
+    readonly property int tinyFontSize: tokens.tinyFontSize   /* meter scales, badges */
+    readonly property int titleFontSize: tokens.titleFontSize /* page and dialog titles */
+    readonly property string fontFamily: tokens.fontFamily
+    readonly property string monoFamily: tokens.monoFamily
+
+    /* An icon's address (FluxIcon): the theme's own, else the built-in one. */
+    function iconSource(name) { return name ? "image://fluxicon/" + name + "?" + Themes.revision : "" }
 }

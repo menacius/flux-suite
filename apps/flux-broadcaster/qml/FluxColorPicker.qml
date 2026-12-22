@@ -79,10 +79,10 @@ ColumnLayout {
         onHeightChanged: requestPaint()
     }
     component Handle: Rectangle {
-        width: 14; height: 14; radius: 7
+        width: 14; height: 14; radius: Theme.r(7)
         border.width: 2
         border.color: "white"
-        Rectangle { anchors.fill: parent; anchors.margins: -1.5; radius: width / 2; color: "transparent"; border.width: 1.5; border.color: "#a0000000" }
+        Rectangle { anchors.fill: parent; anchors.margins: -1.5; radius: Theme.r(width / 2); color: "transparent"; border.width: 1.5; border.color: "#a0000000" }
     }
     /* A strip: x reports 0..1 inside the 7 px insets, as in Flux Motion. */
     component Strip: Item {
@@ -124,11 +124,11 @@ ColumnLayout {
         Layout.preferredHeight: picker.fieldHeight
         Rectangle {
             anchors.fill: parent
-            radius: 4
+            radius: Theme.r(4)
             color: Qt.hsva(Math.min(picker.h, 0.9999), 1, 1, 1)
             Rectangle {
                 anchors.fill: parent
-                radius: 4
+                radius: Theme.r(4)
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
                     GradientStop { position: 0; color: "white" }
@@ -137,7 +137,7 @@ ColumnLayout {
             }
             Rectangle {
                 anchors.fill: parent
-                radius: 4
+                radius: Theme.r(4)
                 gradient: Gradient {
                     GradientStop { position: 0; color: "#00000000" }
                     GradientStop { position: 1; color: "black" }
@@ -180,7 +180,7 @@ ColumnLayout {
                 onMoved: (x) => { picker.h = x; picker.makeVisible(); picker.changed() }
                 Rectangle {
                     anchors.fill: parent
-                    radius: 6
+                    radius: Theme.r(6)
                     gradient: Gradient {
                         orientation: Gradient.Horizontal
                         GradientStop { position: 0 / 6; color: "#ff0000" }
@@ -204,7 +204,7 @@ ColumnLayout {
                 onMoved: (x) => { picker.a = x; picker.changed() }
                 Rectangle {
                     anchors.fill: parent
-                    radius: 6
+                    radius: Theme.r(6)
                     clip: true
                     Checker { anchors.fill: parent }
                     Rectangle {
@@ -230,14 +230,14 @@ ColumnLayout {
         Rectangle {
             implicitWidth: 52
             implicitHeight: picker.showAlpha ? 38 : 20
-            radius: 4
+            radius: Theme.r(4)
             color: "transparent"
             border.color: "#8c000000"
             clip: true
             Checker { anchors.fill: parent; anchors.margins: 1 }
             Rectangle { x: 1; y: 1; width: parent.width / 2 - 1; height: parent.height - 2; color: picker.original }
             Rectangle { x: parent.width / 2; y: 1; width: parent.width / 2 - 1; height: parent.height - 2; color: picker.color }
-            Rectangle { anchors.fill: parent; radius: 4; color: "transparent"; border.color: Theme.borderStrong }
+            Rectangle { anchors.fill: parent; radius: Theme.r(4); color: "transparent"; border.color: Theme.borderStrong }
             MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
@@ -269,7 +269,7 @@ ColumnLayout {
         font.pixelSize: Theme.smallFontSize
         leftPadding: 2
         rightPadding: 2
-        background: Rectangle { color: Theme.input; radius: 3; border.color: box.activeFocus ? Theme.accent : Theme.border }
+        background: Rectangle { color: Theme.input; radius: Theme.r(3); border.color: box.activeFocus ? Theme.accent : Theme.border }
         onEditingFinished: { const n = parseInt(text); if (!isNaN(n) && n !== value) committed(Math.max(0, Math.min(maximum, n))); else text = String(value) }
         WheelHandler { onWheel: (event) => box.committed(Math.max(0, Math.min(box.maximum, box.value + (event.angleDelta.y > 0 ? 1 : -1)))) }
     }
@@ -291,7 +291,7 @@ ColumnLayout {
             font.family: Theme.monoFamily
             font.pixelSize: Theme.smallFontSize
             leftPadding: 6
-            background: Rectangle { color: Theme.input; radius: 3; border.color: hexField.activeFocus ? Theme.accent : Theme.border }
+            background: Rectangle { color: Theme.input; radius: Theme.r(3); border.color: hexField.activeFocus ? Theme.accent : Theme.border }
             ToolTip.visible: hovered && !activeFocus
             ToolTip.delay: 600
             ToolTip.text: picker.showAlpha ? qsTr("Hex: RRGGBB or RRGGBBAA") : qsTr("Hex: RRGGBB")
@@ -316,16 +316,16 @@ ColumnLayout {
                     readonly property bool picked: picker.mode === index
                     width: modeText.implicitWidth + 10
                     height: 26
-                    radius: 3
+                    radius: Theme.r(3)
                     color: picked ? Theme.accent : modeHover.hovered ? Theme.hover : Theme.button
                     border.color: picked ? Theme.accent : Theme.border
                     Text {
                         id: modeText
                         anchors.centerIn: parent
                         text: parent.modelData
-                        color: parent.picked ? Theme.bright : Theme.text
+                        color: parent.picked ? Theme.onAccent : Theme.text
                         font.family: Theme.fontFamily
-                        font.pixelSize: 10
+                        font.pixelSize: Theme.tinyFontSize + 1
                     }
                     HoverHandler { id: modeHover }
                     TapHandler { onTapped: AppSettings.setValue("colorPickerMode", parent.index) }

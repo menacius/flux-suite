@@ -121,7 +121,7 @@ FluxWindow {
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize
         leftPadding: 8
-        background: Rectangle { color: Theme.input; radius: 4; border.color: field.activeFocus ? Theme.accent : Theme.border }
+        background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: field.activeFocus ? Theme.accent : Theme.border }
     }
 
     FileDialog {
@@ -206,7 +206,7 @@ FluxWindow {
                     compact: true
                     tone: win.info.running ? Theme.button : Theme.accent
                     toneHover: win.info.running ? Theme.hover : Theme.accentHover
-                    textColor: win.info.running ? Theme.text : Theme.bright
+                    textColor: win.info.running ? Theme.text : Theme.onAccent
                     ToolTip.visible: hovered
                     ToolTip.text: win.info.running ? qsTr("Release the device; the source keeps its place in the scenes")
                                                    : qsTr("The device is free for other programs")
@@ -422,7 +422,7 @@ FluxWindow {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(230, width / Math.max(0.3, preview.aspect))
                     color: "#000000"
-                    radius: 6
+                    radius: Theme.r(6)
                     border.color: Theme.border
                     SourcePreviewItem {
                         id: preview
@@ -659,7 +659,7 @@ FluxWindow {
                     Layout.leftMargin: 130
                     Layout.preferredHeight: Math.min(win.playlistItems.length, 7) * 28 + 2
                     color: Theme.input
-                    radius: 4
+                    radius: Theme.r(4)
                     border.color: Theme.border
                     clip: true
                     ListView {
@@ -899,7 +899,7 @@ FluxWindow {
                         wrapMode: TextEdit.Wrap
                         font.family: Theme.monoFamily
                         font.pixelSize: Theme.smallFontSize
-                        background: Rectangle { color: Theme.input; radius: 4; border.color: parent.activeFocus ? Theme.accent : Theme.border }
+                        background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: parent.activeFocus ? Theme.accent : Theme.border }
                         onEditingFinished: if (text !== (win.settings.css || "")) win.set("css", text)
                     }
                 }
@@ -1019,7 +1019,7 @@ FluxWindow {
                     Layout.leftMargin: 130
                     Layout.preferredHeight: Math.min(win.slideFiles.length, 7) * 28 + 2
                     color: Theme.input
-                    radius: 4
+                    radius: Theme.r(4)
                     border.color: Theme.border
                     clip: true
                     ListView {
@@ -1122,7 +1122,7 @@ FluxWindow {
                     visible: win.tab === "general" && win.kindId === "color"
                     spacing: 8
                     Rectangle {
-                        width: 28; height: 28; radius: 4
+                        width: 28; height: 28; radius: Theme.r(4)
                         color: win.settings.color || "#202a44"
                         border.color: Theme.borderStrong
                     }

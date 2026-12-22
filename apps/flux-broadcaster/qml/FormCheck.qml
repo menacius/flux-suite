@@ -11,15 +11,15 @@ CheckBox {
         implicitHeight: 20
         x: check.leftPadding
         y: (check.height - height) / 2
-        radius: 10
+        radius: Theme.r(10)
         opacity: check.enabled ? 1 : 0.4
         color: check.checked ? Theme.accent : Theme.button
         border.color: check.checked ? Theme.accent : Theme.borderStrong
         Rectangle {
             x: check.checked ? parent.width - width - 3 : 3
             anchors.verticalCenter: parent.verticalCenter
-            width: 14; height: 14; radius: 7
-            color: Theme.bright
+            width: 14; height: 14; radius: Theme.r(7)
+            color: Theme.knob
             Behavior on x { NumberAnimation { duration: 90 } }
         }
     }

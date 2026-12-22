@@ -74,7 +74,7 @@ Popup {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSize
                 leftPadding: 8
-                background: Rectangle { color: Theme.input; radius: 4; border.color: profileName.activeFocus ? Theme.accent : Theme.border }
+                background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: profileName.activeFocus ? Theme.accent : Theme.border }
                 onAccepted: saveButton.clicked()
             }
             FluxButton {

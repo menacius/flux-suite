@@ -380,6 +380,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/layout-store.h
         src/ui/app-settings.cpp
         src/ui/app-settings.h
+        src/ui/theme-manager.cpp
+        src/ui/theme-manager.h
         src/ui/screen-picker.cpp
         src/ui/screen-picker.h
         src/ui/workspace.cpp
@@ -408,6 +410,11 @@ qt_add_resources(flux-broadcaster "flux_broadcaster_icons"
     PREFIX "/icons"
     BASE resources/icons
     FILES ${FLUX_BROADCASTER_ICONS})
+# The built-in themes (ThemeManager); the user's own are in <data>/themes.
+qt_add_resources(flux-broadcaster "flux_broadcaster_themes"
+    PREFIX "/themes"
+    BASE resources/themes
+    FILES resources/themes/dark.json resources/themes/light.json)
 # The app icon (window, taskbar, header): the Flux Suite icon in the
 # Broadcaster's blue, from apps/flux-suite-installer/tools/generate_brand_icons.py.
 qt_add_resources(flux-broadcaster "flux_broadcaster_app_icon"

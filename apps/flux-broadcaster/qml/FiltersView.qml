@@ -56,7 +56,7 @@ RowLayout {
             Layout.fillHeight: true
             Layout.minimumHeight: 120
             color: "#000000"
-            radius: 4
+            radius: Theme.r(4)
             border.color: Theme.border
             SourcePreviewItem {
                 id: preview

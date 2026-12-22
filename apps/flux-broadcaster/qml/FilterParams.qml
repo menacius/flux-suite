@@ -39,7 +39,7 @@ ColumnLayout {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSize
             leftPadding: 8
-            background: Rectangle { color: Theme.input; radius: 4; border.color: nameField.activeFocus ? Theme.accent : Theme.border }
+            background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: nameField.activeFocus ? Theme.accent : Theme.border }
             onEditingFinished: if (form.pane.selected && text !== form.pane.selected.name) form.pane.setField(form.pane.current, "name", text)
         }
     }
@@ -103,7 +103,7 @@ ColumnLayout {
                 font.family: Theme.monoFamily
                 font.pixelSize: Theme.smallFontSize
                 rightPadding: 6
-                background: Rectangle { color: Theme.input; radius: 4; border.color: valueField.activeFocus ? Theme.accent : Theme.border }
+                background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: valueField.activeFocus ? Theme.accent : Theme.border }
                 onEditingFinished: {
                     const v = parseFloat(text)
                     if (!isNaN(v))
@@ -151,7 +151,7 @@ ColumnLayout {
                     font.family: Theme.monoFamily
                     font.pixelSize: Theme.smallFontSize
                     rightPadding: 6
-                    background: Rectangle { color: Theme.input; radius: 4; border.color: rangeField.activeFocus ? Theme.accent : Theme.border }
+                    background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: rangeField.activeFocus ? Theme.accent : Theme.border }
                     onEditingFinished: {
                         const v = parseFloat(text)
                         if (isNaN(v))
@@ -175,7 +175,7 @@ ColumnLayout {
             /* color: a swatch and a picker */
             Rectangle {
                 visible: paramRow.modelData.type === "color"
-                width: 26; height: 26; radius: 4
+                width: 26; height: 26; radius: Theme.r(4)
                 color: form.pane.hex(paramRow.current)
                 border.color: Theme.borderStrong
             }

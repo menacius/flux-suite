@@ -1,6 +1,7 @@
 import QtQuick
 
-/* A Tabler icon from resources/icons in any colour: the glyph's coverage
+/* A Tabler icon from resources/icons (or the theme's own icon of that name,
+ * with the theme's line width: ThemeIconProvider) in any colour: the glyph's coverage
  * (its alpha) times the colour, in one small shader (shaders/icon.frag), so
  * the colour is exact. No layers: the Image is sampled as it is, shared by
  * every icon of the same name and size (the image cache). */
@@ -17,7 +18,7 @@ Item {
     Image {
         id: glyph
         anchors.fill: parent
-        source: root.name ? "qrc:/icons/" + root.name + ".svg" : ""
+        source: Theme.iconSource(root.name)
         sourceSize: Qt.size(Math.ceil(root.size * Screen.devicePixelRatio) * 2,
                             Math.ceil(root.size * Screen.devicePixelRatio) * 2)
         smooth: true

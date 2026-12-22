@@ -135,7 +135,7 @@ FluxWindow {
                     model: ["#000000", "#ffffff", "#c0392b", "#1f618d"]
                     delegate: Rectangle {
                         required property string modelData
-                        width: 24; height: 24; radius: 4
+                        width: 24; height: 24; radius: Theme.r(4)
                         color: modelData
                         border.width: win.get("color", "#000000") === modelData ? 2 : 1
                         border.color: win.get("color", "#000000") === modelData ? Theme.accent : Theme.borderStrong

@@ -82,7 +82,7 @@ Item {
                         required property int index
                         width: strip.oneBar ? 14 : 6
                         height: parent.height
-                        radius: 2
+                        radius: Theme.r(2)
                         color: Theme.input
                         border.color: Theme.border
                         /* The bar is a window onto a full-height gradient, so
@@ -105,7 +105,7 @@ Item {
                                 anchors.bottom: parent.bottom
                                 width: parent.width
                                 height: bar.parent.height
-                                radius: 2
+                                radius: Theme.r(2)
                                 gradient: Gradient {
                                     GradientStop { position: 0.0; color: "#e5484d" }
                                     GradientStop { position: 0.049; color: "#e5484d" }
@@ -136,7 +136,7 @@ Item {
                     width: 3
                     height: fader.availableHeight
                     y: fader.topPadding
-                    radius: 1.5
+                    radius: Theme.r(1.5)
                     color: Theme.border
                     /* 0 dB mark */
                     Rectangle {
@@ -149,9 +149,9 @@ Item {
                 handle: Rectangle {
                     x: (fader.width - width) / 2
                     y: fader.topPadding + fader.visualPosition * (fader.availableHeight - height)
-                    width: 16; height: 9; radius: 2
-                    color: fader.pressed ? Theme.bright : Theme.text
-                    border.color: Theme.gutter
+                    width: 16; height: 9; radius: Theme.r(2)
+                    color: fader.pressed ? Theme.handlePressed : Theme.handle
+                    border.color: Theme.handleBorder
                 }
                 /* Double-click: back to 0 dB. */
                 TapHandler { acceptedButtons: Qt.LeftButton; onDoubleTapped: strip.volumeMoved(0) }
@@ -163,7 +163,7 @@ Item {
             text: strip.master ? qsTr("Master") : (strip.muted ? qsTr("Muted") : (strip.volumeDb > 0 ? "+" : "") + Number(strip.volumeDb).toFixed(1) + " dB")
             color: strip.muted ? Theme.live : Theme.muted
             font.family: Theme.monoFamily
-            font.pixelSize: 9
+            font.pixelSize: Theme.tinyFontSize
         }
         /* Pan: drag; double-click for the centre. */
         Slider {
@@ -191,16 +191,16 @@ Item {
                 y: (panSlider.height - height) / 2
                 width: panSlider.width
                 height: 3
-                radius: 1.5
+                radius: Theme.r(1.5)
                 color: Theme.border
                 Rectangle { x: parent.width / 2; y: -2; width: 1; height: 7; color: Theme.muted }
             }
             handle: Rectangle {
                 x: panSlider.visualPosition * (panSlider.width - width)
                 y: (panSlider.height - height) / 2
-                width: 6; height: 10; radius: 2
-                color: panSlider.shown !== 0 ? Theme.accentText : Theme.text
-                border.color: Theme.gutter
+                width: 6; height: 10; radius: Theme.r(2)
+                color: panSlider.shown !== 0 ? Theme.accentText : Theme.handle
+                border.color: Theme.handleBorder
             }
             TapHandler { acceptedButtons: Qt.LeftButton; onDoubleTapped: panSlider.centre() }
             ToolTip.visible: panSlider.hovered || panSlider.pressed
@@ -252,14 +252,14 @@ Item {
                 text: "S " + strip.lufs(strip.loudness.shortTerm)
                 color: Theme.text
                 font.family: Theme.monoFamily
-                font.pixelSize: 9
+                font.pixelSize: Theme.tinyFontSize
             }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "I " + strip.lufs(strip.loudness.integrated)
                 color: Theme.accentText
                 font.family: Theme.monoFamily
-                font.pixelSize: 9
+                font.pixelSize: Theme.tinyFontSize
             }
             TapHandler { onTapped: strip.loudnessResetRequested() }
             HoverHandler { id: loudnessHover }
@@ -304,7 +304,7 @@ Item {
                 text: strip.name
                 color: Theme.text
                 font.family: Theme.fontFamily
-                font.pixelSize: 10
+                font.pixelSize: Theme.tinyFontSize + 1
                 elide: Text.ElideRight
                 Layout.maximumWidth: strip.width - 15
             }

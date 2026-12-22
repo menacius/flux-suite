@@ -13,7 +13,7 @@ TextField {
     leftPadding: 8
     selectByMouse: true
     background: Rectangle {
-        radius: 4
+        radius: Theme.r(4)
         color: parent.enabled ? Theme.input : Theme.gutter
         border.color: parent.activeFocus ? Theme.accent : Theme.border
     }

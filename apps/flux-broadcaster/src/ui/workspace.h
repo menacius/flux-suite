@@ -54,6 +54,8 @@ public:
 
     /* The folder of collections, profiles and the app's own settings. */
     QString dataRoot() const { return root(); }
+    /* The same, without making the workspace: before the app object exists. */
+    static QString dataRootPath() { return root(); }
     /* The files in use. */
     QString collectionPath() const;
     QString profilePath() const;
@@ -86,7 +88,7 @@ signals:
 private:
     Workspace();
 
-    QString root() const;
+    static QString root();
     QString folder(const QString &kind) const;
     QString pathFor(const QString &kind, const QString &name) const;
     QStringList names(const QString &folderName) const;

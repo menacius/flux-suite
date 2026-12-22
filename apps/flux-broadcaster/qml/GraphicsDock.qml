@@ -67,11 +67,11 @@ Panel {
     readonly property bool hasRows: columns.length > 0
     readonly property bool canCue: selected !== null && selected.inCollection
 
-    /* The Flux Motion dock's cue colours (live_cue_state_color). */
-    readonly property color onAirColor: "#d03030"
-    readonly property color queuedColor: "#28b84f"
-    readonly property color endingColor: "#ffca4a"
-    readonly property color idleColor: "#969696"
+    /* The Flux Motion dock's cue colours (live_cue_state_color), as the theme has them. */
+    readonly property color onAirColor: Theme.cueOnAir
+    readonly property color queuedColor: Theme.cueQueued
+    readonly property color endingColor: Theme.cueEnding
+    readonly property color idleColor: Theme.cueIdle
 
     function titleState(t) {
         if (!t) return ""
@@ -846,10 +846,10 @@ Panel {
         Layout.preferredHeight: 22
         Rectangle {
             anchors.centerIn: parent
-            width: 14; height: 14; radius: 3
+            width: 14; height: 14; radius: Theme.r(3)
             color: mark.checked ? Theme.accent : Theme.input
             border.color: mark.checked ? Theme.accent : Theme.borderStrong
-            FluxIcon { anchors.centerIn: parent; visible: mark.checked; name: "check"; size: 11; color: Theme.bright }
+            FluxIcon { anchors.centerIn: parent; visible: mark.checked; name: "check"; size: 11; color: Theme.onAccent }
         }
         TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: mark.toggle() }
     }
@@ -956,7 +956,7 @@ Panel {
             font.pixelSize: Theme.fontSize + 2
         }
         background: Rectangle {
-            radius: 4
+            radius: Theme.r(4)
             color: step.down ? Theme.selection : step.hovered ? Theme.hover : Theme.input
             border.color: Theme.border
         }
@@ -969,16 +969,16 @@ Panel {
             y: slider.topPadding + slider.availableHeight / 2 - height / 2
             width: slider.availableWidth
             height: 3
-            radius: 1.5
+            radius: Theme.r(1.5)
             color: Theme.border
-            Rectangle { width: slider.visualPosition * parent.width; height: parent.height; radius: 1.5; color: Theme.accent }
+            Rectangle { width: slider.visualPosition * parent.width; height: parent.height; radius: Theme.r(1.5); color: Theme.accent }
         }
         handle: Rectangle {
             x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
             y: slider.topPadding + slider.availableHeight / 2 - height / 2
-            width: 12; height: 12; radius: 6
-            color: slider.pressed ? Theme.bright : Theme.text
-            border.color: Theme.gutter
+            width: 12; height: 12; radius: Theme.r(6)
+            color: slider.pressed ? Theme.handlePressed : Theme.handle
+            border.color: Theme.handleBorder
         }
     }
     /* A title's stored screenshot; its border shows the cue state. */
@@ -987,7 +987,7 @@ Panel {
         property var graphic: ({})
         readonly property string cueState: dock.titleState(graphic)
         color: Theme.gutter
-        radius: 3
+        radius: Theme.r(3)
         Image {
             anchors.fill: parent
             anchors.margins: 1
@@ -1009,7 +1009,7 @@ Panel {
             visible: thumb.cueState !== ""
             border.width: 2
             border.color: dock.stateColor(thumb.cueState)
-            radius: 3
+            radius: Theme.r(3)
         }
     }
 
@@ -1122,7 +1122,7 @@ Panel {
         selectByMouse: true
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize
-        background: Rectangle { color: Theme.input; radius: 4; border.color: field.activeFocus ? Theme.accent : Theme.border }
+        background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: field.activeFocus ? Theme.accent : Theme.border }
     }
     component FieldLabel: Text {
         color: Theme.muted
@@ -1170,7 +1170,7 @@ Panel {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 140
                 color: Theme.gutter
-                radius: 4
+                radius: Theme.r(4)
                 Image {
                     anchors.fill: parent
                     anchors.margins: 2
@@ -1191,7 +1191,7 @@ Panel {
                 selectByMouse: true
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSize
-                background: Rectangle { color: Theme.input; radius: 4; border.color: descriptionField.activeFocus ? Theme.accent : Theme.border }
+                background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: descriptionField.activeFocus ? Theme.accent : Theme.border }
             }
             FieldLabel { text: qsTr("Creator") }
             Field { id: creatorField }
@@ -1387,7 +1387,7 @@ Panel {
                     leftPadding: 8
                     background: Rectangle {
                         color: Theme.input
-                        radius: 4
+                        radius: Theme.r(4)
                         border.color: search.activeFocus ? Theme.accent : Theme.border
                     }
                     onTextChanged: dock.filter = text.toLowerCase()
@@ -1426,7 +1426,7 @@ Panel {
                         height: dock.mode === "thumbs" ? dock.view.listSize + 8 : 34
                         color: current ? Theme.selection
                              : titleHover.hovered ? Theme.hover
-                             : index % 2 ? Qt.rgba(1, 1, 1, 0.025) : "transparent"
+                             : index % 2 ? Theme.stripe : "transparent"
                         HoverHandler { id: titleHover }
                         DragHandler {
                             id: titleRowDrag
@@ -1528,7 +1528,7 @@ Panel {
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: 2
-                            radius: 5
+                            radius: Theme.r(5)
                             color: tile.current ? Theme.selection : tileHover.hovered ? Theme.raised : "transparent"
                         }
                         HoverHandler { id: tileHover }
@@ -1816,12 +1816,12 @@ Panel {
                     readonly property var values: dock.hasRows ? (dock.cells[index] || []) : [dock.selected ? dock.selected.name : ""]
                     width: cueList.contentWidth
                     height: Math.max(30, 12 + dock.view.linesPerRow * 17)
-                    color: cueState === "onair" ? Qt.rgba(208 / 255, 48 / 255, 48 / 255, 72 / 255)
-                         : cueState === "queued" ? Qt.rgba(40 / 255, 184 / 255, 79 / 255, 72 / 255)
-                         : cueState === "ending" ? Qt.rgba(1, 202 / 255, 74 / 255, 88 / 255)
+                    color: cueState === "onair" ? Qt.alpha(dock.onAirColor, 72 / 255)
+                         : cueState === "queued" ? Qt.alpha(dock.queuedColor, 72 / 255)
+                         : cueState === "ending" ? Qt.alpha(dock.endingColor, 88 / 255)
                          : chosen ? Theme.selection
                          : cueHover.hovered ? Theme.hover
-                         : index % 2 ? Qt.rgba(1, 1, 1, 0.025) : "transparent"
+                         : index % 2 ? Theme.stripe : "transparent"
                     HoverHandler { id: cueHover }
                     TapHandler {
                         onTapped: (point) => dock.selectRow(cueRow.index, point.modifiers)
@@ -1934,7 +1934,7 @@ Panel {
                                     bottomPadding: 3
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.fontSize
-                                    background: Rectangle { color: Theme.input; radius: 3; border.color: Theme.accent }
+                                    background: Rectangle { color: Theme.input; radius: Theme.r(3); border.color: Theme.accent }
                                     property bool menuOpen: false
                                     function start() {
                                         if (visible) return
@@ -2083,7 +2083,7 @@ Panel {
                 Layout.fillHeight: true
                 Layout.margins: 6
                 Layout.topMargin: 0
-                radius: 4
+                radius: Theme.r(4)
                 color: Theme.gutter
                 Image {
                     anchors.fill: parent

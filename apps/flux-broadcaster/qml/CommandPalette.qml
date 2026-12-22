@@ -24,7 +24,7 @@ Popup {
 
     background: Rectangle {
         color: Theme.window
-        radius: 8
+        radius: Theme.r(8)
         border.color: Theme.borderStrong
     }
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.35) }
@@ -96,7 +96,7 @@ Popup {
             selectedTextColor: Theme.bright
             selectionColor: Theme.selection
             font.family: Theme.fontFamily
-            font.pixelSize: 15
+            font.pixelSize: Theme.titleFontSize
             background: Item {}
             onTextChanged: root.refilter()
             Keys.onUpPressed: root.move(-1)
@@ -167,7 +167,7 @@ Popup {
                                 required property string modelData
                                 width: Math.max(20, keyText.implicitWidth + 10)
                                 height: 20
-                                radius: 4
+                                radius: Theme.r(4)
                                 color: Theme.raised
                                 border.color: Theme.borderStrong
                                 Text {

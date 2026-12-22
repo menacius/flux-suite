@@ -113,7 +113,7 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Rectangle {
-                width: 8; height: 8; radius: 4
+                width: 8; height: 8; radius: Theme.r(4)
                 color: root.onAir ? Theme.live : Theme.disabled
             }
             Text {
@@ -341,7 +341,7 @@ Item {
                         leftPadding: 8
                         text: chooser.kind === "browser" || /^[a-z][a-z0-9+.-]*:\/\//i.test(chooser.value) && !/^file:/i.test(chooser.value)
                               ? chooser.value : chooser.value.replace(/\//g, "\\")
-                        background: Rectangle { color: Theme.input; radius: 4; border.color: pathField.activeFocus ? Theme.accent : Theme.border }
+                        background: Rectangle { color: Theme.input; radius: Theme.r(4); border.color: pathField.activeFocus ? Theme.accent : Theme.border }
                         ToolTip.visible: hovered && !activeFocus && text !== ""
                         ToolTip.delay: 600
                         ToolTip.text: text
@@ -400,7 +400,7 @@ Item {
                         compact: true
                         tone: root.selInfo.running ? Theme.button : Theme.accent
                         toneHover: root.selInfo.running ? Theme.hover : Theme.accentHover
-                        textColor: root.selInfo.running ? Theme.text : Theme.bright
+                        textColor: root.selInfo.running ? Theme.text : Theme.onAccent
                         ToolTip.visible: hovered; ToolTip.delay: 500
                         ToolTip.text: root.selInfo.running ? qsTr("Release the device; the source keeps its place in the scenes")
                                                            : qsTr("The device is free for other programs")
