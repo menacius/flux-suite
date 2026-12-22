@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import Flux.Broadcaster
 
@@ -18,8 +19,92 @@ Item {
     property bool editable: false
     property var sources
 
+    /* The guides drawn over the picture: several at once, kept for all monitors. */
+    readonly property var guides: String(AppSettings.values.previewGuides || "").split(",").filter(g => g !== "")
+    /* "preview" or "program": whether this monitor shows the guides is a setting of each. */
+    property string guideTarget: "program"
+    readonly property bool guidesShown: AppSettings.values[guideTarget === "preview" ? "guidesPreview" : "guidesProgram"] !== false
+    GuideCatalog { id: catalog }
+    function setGuide(id, on) {
+        const next = guides.filter(g => g !== id)
+        if (on)
+            next.push(id)
+        AppSettings.setValue("previewGuides", next.join(","))
+    }
+
     signal projectorRequested()
     function refresh() { video.update() }
+
+    /* The chosen source, for the bar under the picture. */
+    readonly property int selSource: sources && sources.layers && sources.current >= 0 && sources.current < sources.layers.length
+                                     ? sources.layers[sources.current].source : 0
+    property var selInfo: ({})
+    function refreshSelected() { selInfo = selSource > 0 ? EngineController.sourceInfo(selSource) : ({}) }
+    onSelSourceChanged: refreshSelected()
+    Component.onCompleted: refreshSelected()
+    Connections {
+        target: EngineController
+        function onSelectionChanged() { root.refreshSelected() }
+    }
+    FileDialog {
+        id: sourceFileDialog
+        title: chooser.kind === "image" ? qsTr("Choose an image") : qsTr("Choose a media file")
+        nameFilters: chooser.kind === "image"
+            ? [qsTr("Images (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp *.exr)")]
+            : [qsTr("Media (*.mp4 *.m4v *.mkv *.mov *.webm *.avi *.ts *.m2ts *.mts *.mxf *.flv *.wmv *.mpg *.mpeg *.ogv *.3gp *.gif *.webp *.mp3 *.wav *.flac *.ogg *.opus *.m4a *.aac *.wma *.aiff *.ac3)"),
+               qsTr("All files (*)")]
+        onAccepted: chooser.apply(decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "")))
+    }
+
+    /* Which guides to show. */
+    Popup {
+        id: guidesMenu
+        parent: guidesButton
+        x: parent ? parent.width - width : 0
+        y: parent ? parent.height + 2 : 0
+        width: 250
+        margins: 8
+        padding: 8
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
+        contentItem: Column {
+            spacing: 2
+            Repeater {
+                model: catalog.list
+                delegate: Column {
+                    required property var modelData
+                    width: guidesMenu.availableWidth
+                    FormLabel { visible: modelData.heading !== undefined; text: modelData.heading || ""; topPadding: 4; bottomPadding: 2 }
+                    FormCheck {
+                        visible: modelData.id !== undefined
+                        height: visible ? implicitHeight : 0
+                        width: parent.width
+                        text: modelData.label || ""
+                        checked: root.guides.indexOf(modelData.id) >= 0
+                        onToggled: {
+                            root.setGuide(modelData.id, checked)
+                            checked = Qt.binding(() => root.guides.indexOf(modelData.id) >= 0)
+                        }
+                    }
+                }
+            }
+            FormCheck {
+                width: guidesMenu.availableWidth
+                text: qsTr("Show on this monitor")
+                checked: root.guidesShown
+                onToggled: {
+                    AppSettings.setValue(root.guideTarget === "preview" ? "guidesPreview" : "guidesProgram", checked)
+                    checked = Qt.binding(() => root.guidesShown)
+                }
+            }
+            FluxButton {
+                text: qsTr("Hide all")
+                compact: true
+                enabled: root.guides.length > 0
+                onClicked: AppSettings.setValue("previewGuides", "")
+            }
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -56,6 +141,13 @@ Item {
                 font.pixelSize: Theme.smallFontSize
             }
             FluxButton {
+                id: guidesButton
+                iconName: "view-grid"; compact: true; tone: "transparent"
+                textColor: root.guides.length > 0 && root.guidesShown ? Theme.accentText : Theme.muted
+                ToolTip.visible: hovered && !guidesMenu.visible; ToolTip.text: qsTr("Guides: safe margins and grids")
+                onClicked: guidesMenu.visible ? guidesMenu.close() : guidesMenu.open()
+            }
+            FluxButton {
                 iconName: "maximize"; compact: true; tone: "transparent"; textColor: Theme.muted
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Screen projector")
                 onClicked: root.projectorRequested()
@@ -85,6 +177,12 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 2
                 }
+                GuidesOverlay {
+                    anchors.fill: video
+                    visible: root.guidesShown
+                    guides: root.guides
+                    styles: catalog.styles
+                }
                 PreviewEditor {
                     id: previewEditor
                     anchors.fill: video
@@ -105,47 +203,211 @@ Item {
             }
         }
 
-        /* Under the picture, for the chosen source. Its room is always there,
-         * so that the picture does not move when one is chosen. */
+        /* Under the picture, for the chosen source: the tools on the left, then
+         * what the source shows (its file, device, graphic or scene), to change
+         * without opening its settings. Its room is always there, so that the
+         * picture does not move when one is chosen. */
         Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 28
-            Row {
-                anchors.centerIn: parent
-                spacing: 4
-                visible: root.editable && previewEditor.hasSelection
-                FluxButton {
-                    compact: true; iconName: "magnet"; text: qsTr("Snapping")
-                    checked: previewEditor.snapping
-                    ToolTip.visible: hovered; ToolTip.delay: 500
-                    ToolTip.text: qsTr("Catch on the edges and the middles of the canvas (Ctrl: not this time)")
-                    onClicked: AppSettings.setValue("previewSnap", !previewEditor.snapping)
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 4
+                anchors.rightMargin: 4
+                spacing: 8
+                /* Also for a source without a picture (stopped, or sound only). */
+                visible: root.editable && root.selSource > 0
+                Row {
+                    spacing: 4
+                    /* Moving and sizing need a picture on the canvas. */
+                    enabled: previewEditor.hasSelection
+                    opacity: enabled ? 1 : 0.4
+                    FluxButton {
+                        compact: true; iconName: "magnet"
+                        checked: previewEditor.snapping
+                        ToolTip.visible: hovered; ToolTip.delay: 500
+                        ToolTip.text: qsTr("Snapping: catch on the edges and the middles of the canvas (Ctrl: not this time)")
+                        onClicked: AppSettings.setValue("previewSnap", !previewEditor.snapping)
+                    }
+                    FluxButton {
+                        compact: true; iconName: "maximize"
+                        ToolTip.visible: hovered; ToolTip.delay: 500
+                        ToolTip.text: qsTr("Fill screen: cover the whole canvas, keeping the shape")
+                        onClicked: EngineController.transformSelected("fill")
+                    }
+                    FluxButton {
+                        compact: true; iconName: "fit"
+                        ToolTip.visible: hovered; ToolTip.delay: 500
+                        ToolTip.text: qsTr("Fit screen: all of it inside the canvas, keeping the shape")
+                        onClicked: EngineController.transformSelected("fit")
+                    }
+                    FluxButton {
+                        compact: true; iconName: "lock"
+                        checked: previewEditor.lockAspect
+                        ToolTip.visible: hovered; ToolTip.delay: 500
+                        ToolTip.text: qsTr("Lock aspect: keep the shape while sizing (Shift: the other way)")
+                        onClicked: AppSettings.setValue("previewAspectLock", !previewEditor.lockAspect)
+                    }
+                    FluxButton {
+                        compact: true; iconName: "restart"
+                        ToolTip.visible: hovered; ToolTip.delay: 500
+                        ToolTip.text: qsTr("Reset: the source's own size, at the top left, without crop or rotation")
+                        onClicked: EngineController.transformSelected("reset")
+                    }
                 }
-                FluxButton {
-                    compact: true; iconName: "maximize"; text: qsTr("Fill screen")
-                    ToolTip.visible: hovered; ToolTip.delay: 500
-                    ToolTip.text: qsTr("Cover the whole canvas, keeping the shape")
-                    onClicked: EngineController.transformSelected("fill")
+                Rectangle {
+                    visible: chooser.visible
+                    Layout.preferredWidth: 1
+                    Layout.preferredHeight: 16
+                    color: Theme.border
                 }
-                FluxButton {
-                    compact: true; iconName: "fit"; text: qsTr("Fit screen")
-                    ToolTip.visible: hovered; ToolTip.delay: 500
-                    ToolTip.text: qsTr("All of it inside the canvas, keeping the shape")
-                    onClicked: EngineController.transformSelected("fit")
+                /* The chosen source's content, as in its settings. */
+                RowLayout {
+                    id: chooser
+                    visible: chooser.mode !== ""
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 760
+                    Layout.preferredHeight: 28
+                    spacing: 6
+
+                    readonly property string kind: root.selInfo.kindId || ""
+                    readonly property var settings: root.selInfo.settings || ({})
+                    /* "file": a file or address; "list": one of a list. */
+                    readonly property string mode: modeOf(kind)
+                    function modeOf(k) {
+                        return k === "media" || k === "image" || k === "browser" ? "file"
+                            : ["camera", "display", "window", "ndi", "audio_input", "audio_output", "audio_app", "title", "scene"].indexOf(k) >= 0 ? "list"
+                            : ""
+                    }
+                    /* Listed at once (windows and NDI take a moment: when asked). */
+                    function listsAtOnce(k) { return modeOf(k) === "list" && k !== "window" && k !== "ndi" }
+                    readonly property string key: kind === "camera" || kind === "ndi" || kind.startsWith("audio_") ? "device"
+                                                  : kind === "title" || kind === "scene" ? kind
+                                                  : kind === "browser" ? "url" : kind === "media" || kind === "image" ? "path" : "target"
+                    readonly property string value: String(settings[key] !== undefined ? settings[key] : "")
+                    readonly property bool lazy: kind === "window" || kind === "ndi"
+                    property var options: []
+                    property var audioInputs: []
+                    function loadOptions() {
+                        options = kind === "title" ? EngineController.motionTitles.map(t => ({ id: t.id, label: t.label }))
+                                                   : EngineController.targets(kind)
+                        if (kind === "camera")
+                            audioInputs = OutputController.audioDevices("input").slice(1)
+                    }
+                    /* Devices are listed when the source is chosen, except those
+                     * that take a moment to find (windows, NDI): when asked.
+                     * From the kind itself: `mode` and `lazy` may not have
+                     * followed it yet when this runs. */
+                    onKindChanged: {
+                        options = []
+                        if (listsAtOnce(kind))
+                            Qt.callLater(loadOptions)
+                    }
+                    /* Another source, or its device changed: list again when
+                     * the choice is not in the list (plugged in since). */
+                    onValueChanged: {
+                        if (listsAtOnce(kind) && value !== "" && !options.some(o => String(o.id) === value))
+                            Qt.callLater(loadOptions)
+                    }
+                    Component.onCompleted: if (listsAtOnce(kind)) Qt.callLater(loadOptions)
+                    /* The graphics arrive from Flux Motion after a moment. */
+                    Connections {
+                        target: EngineController
+                        function onMotionTitlesChanged() {
+                            if (chooser.kind === "title")
+                                chooser.loadOptions()
+                        }
+                    }
+                    function apply(id) { set(key, id) }
+                    function set(name, id) {
+                        const change = {}
+                        change[name] = String(id)
+                        EngineController.setSourceSettings(root.selSource, change)
+                    }
+
+                    /* A file or an address. */
+                    TextField {
+                        id: pathField
+                        visible: chooser.mode === "file"
+                        Layout.fillWidth: true
+                        implicitHeight: 28
+                        readOnly: chooser.kind === "image"
+                        color: Theme.text
+                        selectedTextColor: Theme.bright
+                        selectionColor: Theme.selection
+                        selectByMouse: true
+                        font.family: Theme.monoFamily
+                        font.pixelSize: Theme.smallFontSize
+                        leftPadding: 8
+                        text: chooser.kind === "browser" || /^[a-z][a-z0-9+.-]*:\/\//i.test(chooser.value) && !/^file:/i.test(chooser.value)
+                              ? chooser.value : chooser.value.replace(/\//g, "\\")
+                        background: Rectangle { color: Theme.input; radius: 4; border.color: pathField.activeFocus ? Theme.accent : Theme.border }
+                        ToolTip.visible: hovered && !activeFocus && text !== ""
+                        ToolTip.delay: 600
+                        ToolTip.text: text
+                        onEditingFinished: {
+                            let value = text.trim()
+                            if (value === "" || value === chooser.value || value === chooser.value.replace(/\//g, "\\"))
+                                return
+                            if (chooser.kind === "browser" && !/^[a-z][a-z0-9+.-]*:/i.test(value))
+                                value = "https://" + value
+                            chooser.apply(value)
+                        }
+                    }
+                    FluxButton {
+                        visible: chooser.mode === "file" && chooser.kind !== "browser"
+                        text: qsTr("Choose…"); compact: true
+                        onClicked: sourceFileDialog.open()
+                    }
+
+                    /* A device, a graphic or a scene. */
+                    SettingChoice {
+                        visible: chooser.mode === "list"
+                        iconName: root.selInfo.icon || "dots"
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        options: chooser.options
+                        value: chooser.value
+                        missing: chooser.options.length === 0 && chooser.value === "" ? qsTr("Nothing found")
+                                 : chooser.value !== "" ? chooser.value : qsTr("Not available (closed or unplugged)")
+                        onPressedChanged: if (pressed && chooser.lazy) chooser.loadOptions()
+                        onChosen: (id) => chooser.apply(id)
+                    }
+                    FluxButton {
+                        visible: chooser.mode === "list" && chooser.kind !== "title" && chooser.kind !== "scene"
+                        iconName: "refresh"; compact: true
+                        ToolTip.visible: hovered; ToolTip.text: qsTr("List again")
+                        onClicked: chooser.loadOptions()
+                    }
+                    /* A camera's sound. */
+                    SettingChoice {
+                        visible: chooser.kind === "camera"
+                        icons: ["audio-input", "volume-muted"]
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        options: [{id: "auto", label: qsTr("Automatic (the camera's microphone or HDMI)")}, {id: "none", label: qsTr("No sound")}]
+                                 .concat(chooser.audioInputs.map(d => ({id: d.id, label: d.name})))
+                        value: chooser.settings.audio || "auto"
+                        missing: qsTr("Device not available")
+                        ToolTip.visible: hovered; ToolTip.delay: 600; ToolTip.text: qsTr("The camera's sound")
+                        onChosen: (id) => chooser.set("audio", id)
+                    }
+                    /* Releases the device, or takes it again. */
+                    FluxButton {
+                        visible: root.selInfo.device === true
+                        text: root.selInfo.running ? qsTr("Stop") : qsTr("Start")
+                        iconName: root.selInfo.running ? "remove" : "check"
+                        compact: true
+                        tone: root.selInfo.running ? Theme.button : Theme.accent
+                        toneHover: root.selInfo.running ? Theme.hover : Theme.accentHover
+                        textColor: root.selInfo.running ? Theme.text : Theme.bright
+                        ToolTip.visible: hovered; ToolTip.delay: 500
+                        ToolTip.text: root.selInfo.running ? qsTr("Release the device; the source keeps its place in the scenes")
+                                                           : qsTr("The device is free for other programs")
+                        onClicked: { EngineController.setSourceRunning(root.selSource, !root.selInfo.running); root.refreshSelected() }
+                    }
                 }
-                FluxButton {
-                    compact: true; iconName: "lock"; text: qsTr("Lock aspect")
-                    checked: previewEditor.lockAspect
-                    ToolTip.visible: hovered; ToolTip.delay: 500
-                    ToolTip.text: qsTr("Keep the shape while sizing (Shift: the other way)")
-                    onClicked: AppSettings.setValue("previewAspectLock", !previewEditor.lockAspect)
-                }
-                FluxButton {
-                    compact: true; iconName: "restart"; text: qsTr("Reset")
-                    ToolTip.visible: hovered; ToolTip.delay: 500
-                    ToolTip.text: qsTr("The source's own size, at the top left, without crop or rotation")
-                    onClicked: EngineController.transformSelected("reset")
-                }
+                Item { Layout.fillWidth: true; visible: !chooser.visible }
             }
         }
     }

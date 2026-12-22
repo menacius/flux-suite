@@ -8,7 +8,8 @@
  *                   the Videos folder)
  *   startMaximized  open the window maximised (default true)
  *   thumbnailInterval  seconds between redraws of a scene thumbnail (default
- *                   0: whenever its turn comes)
+ *                   0: whenever its turn comes; -1: once, when the app opens,
+ *                   and again on "Refresh now")
  *   projectorResolution, projectorFps, projectorOnTop, projectorHideCursor,
  *   projectorBorderless, projectorRestore
  *                   the projectors (ProjectorManager.qml); projectorsOpen is

@@ -40,11 +40,13 @@ enum class Pipeline {
     DecodeRgbx,
     DecodeNv12,
     DecodeScRgb,
+    Unpremultiply, /* a premultiplied picture (a group of layers) to straight alpha */
     Filter,        /* one filter pass (compositor.hlsl ps_filter) */
     FsrEasu,       /* FSR 1 upscale: linear picture to perceptual, premultiplied */
     FsrRcas,       /* FSR 1 sharpen: back to a linear picture */
     TestPattern,
     Copy,
+    Downscale,     /* an opaque canvas picture to a smaller size (area mean) */
     Crossfade,
     Monitor,       /* canvas to 8-bit sRGB for the interface */
     Luma,          /* encoder input, plane 0 of NV12 (R8) */

@@ -8,7 +8,8 @@
  *     nothing),
  *   - inserts the resource barriers between passes,
  *   - takes temporary textures from a pool and gives them back when the GPU
- *     is done with them.
+ *     is done with them; within the frame, a texture whose last pass is done
+ *     serves the next one of its size and format.
  * Textures from outside the graph (source frames, the output ring) are
  * imported with their current state and the state they must be left in. */
 
@@ -26,9 +27,14 @@ struct RGTextureDesc {
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    /* Optimised clear colour of pooled render targets. */
+    /* Optimised clear colour of a pooled render target when it is created:
+     * a hint, not part of what a texture can be used for (sameTexture). */
     std::array<float, 4> clear{0, 0, 0, 1};
     bool operator==(const RGTextureDesc &) const = default;
+    bool sameTexture(const RGTextureDesc &other) const
+    {
+        return width == other.width && height == other.height && format == other.format;
+    }
 };
 
 struct RGHandle {
@@ -116,6 +122,9 @@ public:
     RGHandle createTexture(const RGTextureDesc &desc, std::string name);
     /* Keeps the passes that produce this texture (outputs of the frame). */
     void markOutput(RGHandle handle);
+    /* Before execute(): an imported texture is another one of the same
+     * description and states (a newer frame of a shared ring). */
+    void rebindImport(RGHandle handle, ID3D12Resource *texture);
 
     PassBuilder addPass(std::string name, ExecuteFn execute);
 
@@ -142,6 +151,9 @@ private:
         D3D12_RESOURCE_STATES finalState = D3D12_RESOURCE_STATE_COMMON;
         D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
         bool hasRtv = false;
+        /* Its pooled texture went back to the frame's spares after its last
+         * pass, with its state. */
+        bool released = false;
     };
     struct Write {
         RGHandle handle;
@@ -159,11 +171,14 @@ private:
     void transition(std::vector<D3D12_RESOURCE_BARRIER> &barriers, Resource &resource,
                     D3D12_RESOURCE_STATES state);
     Resource &materialize(RGHandle handle);
+    void release(RGHandle handle);
 
     D3D12Context &m_context;
     TexturePool &m_pool;
     std::vector<Resource> m_resources;
     std::vector<Pass> m_passes;
+    /* Pooled textures done with this frame, for later passes to reuse. */
+    std::vector<TexturePool::Entry *> m_spares;
     std::uint32_t m_executed = 0;
 };
 

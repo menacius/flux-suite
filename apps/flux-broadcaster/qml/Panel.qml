@@ -2,10 +2,10 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-/* A dock: title bar with optional actions (the dock's own options: view,
- * settings), the content, and, as in OBS, a toolbar along the bottom for
- * what changes the list: add, remove, properties, order, in that order,
- * from the left. A dock of the
+/* A dock: a title bar with the dock's buttons, and the content. The buttons
+ * are, from the right: add, import, up, down, remove, filters, settings,
+ * view, visibility; `actions` is the left part of them, `toolbar` the right
+ * part, each laid out from the left. A dock of the
  * window's layout (dockId set) also has a close button, and its title bar
  * drags it to another place (DockManager.qml); a locked layout has neither. */
 Rectangle {
@@ -61,6 +61,7 @@ Rectangle {
                     Layout.fillWidth: true
                 }
                 Row { id: actionRow; spacing: 2 }
+                Row { id: toolbarRow; spacing: 2 }
                 FluxButton {
                     visible: panel.dockId !== "" && !panel.locked
                     iconName: "close"
@@ -78,21 +79,6 @@ Rectangle {
             id: body
             Layout.fillWidth: true
             Layout.fillHeight: true
-        }
-        Rectangle {
-            visible: toolbarRow.children.length > 0
-            Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            color: Theme.border
-        }
-        Row {
-            id: toolbarRow
-            visible: children.length > 0
-            Layout.fillWidth: true
-            Layout.leftMargin: 6
-            Layout.topMargin: 3
-            Layout.bottomMargin: 3
-            spacing: 2
         }
     }
 }

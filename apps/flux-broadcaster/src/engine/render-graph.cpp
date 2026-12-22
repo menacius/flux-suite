@@ -11,7 +11,7 @@ TexturePool::Entry *TexturePool::acquire(const RGTextureDesc &desc)
 {
     const std::uint64_t completed = m_context.completedFrameValue();
     for (auto &entry : m_entries) {
-        if (!entry->inUse && entry->desc == desc && entry->busyUntil <= completed) {
+        if (!entry->inUse && entry->desc.sameTexture(desc) && entry->busyUntil <= completed) {
             entry->inUse = true;
             m_acquired.push_back(entry.get());
             return entry.get();
@@ -140,6 +140,12 @@ RGHandle RenderGraph::createTexture(const RGTextureDesc &desc, std::string name)
     return {static_cast<std::uint32_t>(m_resources.size() - 1)};
 }
 
+void RenderGraph::rebindImport(RGHandle handle, ID3D12Resource *texture)
+{
+    if (handle.valid() && m_resources[handle.index].imported && texture)
+        m_resources[handle.index].texture = texture;
+}
+
 void RenderGraph::markOutput(RGHandle handle)
 {
     if (handle.valid())
@@ -159,11 +165,29 @@ RenderGraph::Resource &RenderGraph::materialize(RGHandle handle)
 {
     Resource &resource = m_resources[handle.index];
     if (!resource.texture) {
-        resource.pooled = m_pool.acquire(resource.desc);
+        const auto spare = std::find_if(m_spares.begin(), m_spares.end(), [&](const TexturePool::Entry *entry) {
+            return entry->desc.sameTexture(resource.desc);
+        });
+        if (spare != m_spares.end()) {
+            resource.pooled = *spare;
+            m_spares.erase(spare);
+        } else {
+            resource.pooled = m_pool.acquire(resource.desc);
+        }
         resource.texture = resource.pooled->texture.Get();
         resource.state = resource.pooled->state;
     }
     return resource;
+}
+
+void RenderGraph::release(RGHandle handle)
+{
+    Resource &resource = m_resources[handle.index];
+    if (!resource.pooled || resource.output || resource.released)
+        return;
+    resource.pooled->state = resource.state;
+    resource.released = true;
+    m_spares.push_back(resource.pooled);
 }
 
 void RenderGraph::transition(std::vector<D3D12_RESOURCE_BARRIER> &barriers, Resource &resource,
@@ -196,9 +220,23 @@ void RenderGraph::execute(ID3D12GraphicsCommandList *list)
     context.m_context = &m_context;
     context.m_list = list;
 
+    /* The last live pass of each texture: after it, a pooled one serves the
+     * next texture of its size and format that this frame needs. */
+    std::vector<std::size_t> lastPass(m_resources.size(), 0);
+    for (std::size_t i = 0; i < m_passes.size(); ++i) {
+        if (!m_passes[i].live)
+            continue;
+        for (RGHandle read : m_passes[i].reads)
+            lastPass[read.index] = i;
+        for (const Write &write : m_passes[i].writes)
+            lastPass[write.handle.index] = i;
+    }
+
     m_executed = 0;
+    m_spares.clear();
     std::vector<D3D12_RESOURCE_BARRIER> barriers;
-    for (Pass &pass : m_passes) {
+    for (std::size_t index = 0; index < m_passes.size(); ++index) {
+        Pass &pass = m_passes[index];
         if (!pass.live)
             continue;
         barriers.clear();
@@ -215,6 +253,13 @@ void RenderGraph::execute(ID3D12GraphicsCommandList *list)
         }
         pass.execute(context);
         ++m_executed;
+
+        for (RGHandle read : pass.reads)
+            if (lastPass[read.index] == index)
+                release(read);
+        for (const Write &write : pass.writes)
+            if (lastPass[write.handle.index] == index)
+                release(write.handle);
     }
 
     /* Leave imported textures as their owners expect, and remember the
@@ -223,7 +268,7 @@ void RenderGraph::execute(ID3D12GraphicsCommandList *list)
     for (Resource &resource : m_resources) {
         if (resource.imported && resource.texture)
             transition(barriers, resource, resource.finalState);
-        else if (resource.pooled)
+        else if (resource.pooled && !resource.released)
             resource.pooled->state = resource.state;
     }
     if (!barriers.empty())

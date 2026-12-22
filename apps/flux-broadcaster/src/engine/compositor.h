@@ -12,7 +12,9 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -54,6 +56,12 @@ public:
 
 private:
     struct Draw;
+    /* A scene drawn inline in another: its canvas placed by a uniform scale
+     * and offset into the target, its layers clipped to where it is. */
+    struct Inset {
+        float scale = 1, dx = 0, dy = 0;
+        D3D12_RECT clip{};
+    };
     struct Lut {
         ComPtr<ID3D12Resource> texture;
         std::uint32_t size = 0;
@@ -67,16 +75,28 @@ private:
     SourcePicture applyFilters(SourceFrameContext &frame, const SourcePicture &input,
                                const std::vector<VideoFilter> &filters, bool toneMapHdr, const std::string &name);
     Lut *lut(SourceFrameContext &frame, const std::string &path);
-    /* The draws of a scene's layers, at `opacity` of their own. */
+    /* The draws of a scene's layers, at `opacity` of their own; inset: the
+     * scene inline in another (its main canvas placed so in the target). */
     std::vector<Draw> sceneDraws(SourceFrameContext &frame, const RenderState &state, const Scene &scene,
                                  CanvasId canvas, std::uint32_t width, std::uint32_t height,
-                                 const SourceLookup &sources, bool toneMapHdr, float opacity);
+                                 const SourceLookup &sources, bool toneMapHdr, float opacity,
+                                 const Inset *inset = nullptr);
     void renderScene(SourceFrameContext &frame, const RenderState &state, const Scene *scene, CanvasId canvas,
                      RGHandle target, std::uint32_t width, std::uint32_t height, const SourceLookup &sources,
                      bool toneMapHdr);
     void drawPass(SourceFrameContext &frame, const std::string &name, std::vector<Draw> draws, RGHandle target,
-                  bool clear = true);
-    const SourcePicture *picture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources);
+                  bool clear = true, float clearAlpha = 1.0f);
+    /* The layers of a group drawn together, filtered, as one picture. */
+    Draw groupDraw(SourceFrameContext &frame, std::vector<Draw> draws, const std::vector<VideoFilter> &filters,
+                   std::uint32_t width, std::uint32_t height, bool toneMapHdr, const std::string &name);
+    const SourcePicture *picture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources,
+                                 bool toneMapHdr = false);
+    /* A scene source: the scene's layers drawn as one picture of the canvas,
+     * into a texture of width x height (the canvas's size, or smaller where
+     * it shows smaller); the picture's size is the canvas's. Once a frame
+     * for each size. */
+    const SourcePicture *scenePicture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources,
+                                      bool toneMapHdr, std::uint32_t width, std::uint32_t height);
     /* FSR 1: the cropped picture upscaled to width x height and sharpened;
      * a picture in canvas units (PixelLayout::Linear), made once a frame. */
     const SourcePicture *upscaled(SourceFrameContext &frame, SourceId id, const SourcePicture &input,
@@ -84,6 +104,8 @@ private:
                                   bool toneMapHdr);
 
     std::map<SourceId, std::optional<SourcePicture>> m_pictures;
+    std::map<std::tuple<SourceId, bool, std::uint32_t, std::uint32_t>, std::optional<SourcePicture>> m_scenePictures;
+    std::set<SceneId> m_building; /* scenes being drawn as sources: a scene in itself is not drawn */
     std::map<std::pair<SourceId, bool>, std::optional<SourcePicture>> m_filtered;
     std::map<std::string, SourcePicture> m_upscaled;
     const RenderState *m_state = nullptr;

@@ -54,7 +54,7 @@ public:
                          "black (backend %s, Qt device %p queue %p, engine device %p queue %p)",
                          rhi->backendName(), h ? h->dev : nullptr, h ? h->commandQueue : nullptr,
                          engine ? static_cast<void *>(engine->context().device()) : nullptr,
-                         engine ? static_cast<void *>(engine->context().queue()) : nullptr);
+                         engine ? static_cast<void *>(engine->context().interfaceQueue()) : nullptr);
             }
         }
 

@@ -146,6 +146,9 @@ struct LayerGroup {
     bool visible = true;
     bool locked = false;
     bool expanded = true;
+    /* Filters on the group's layers drawn together, before they join the rest
+     * of the scene. */
+    std::vector<VideoFilter> filters;
 };
 
 struct Scene {

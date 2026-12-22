@@ -72,7 +72,7 @@ Item {
     readonly property var defaultHotkeys: {
         const keys = { palette: "Ctrl+K", settings: "Ctrl+,", fullScreen: "F11", fade: "Space", cut: "Return", studio: "Ctrl+Shift+M",
                        live: "Ctrl+Shift+L", record: "Ctrl+Shift+R", replay: "Ctrl+Shift+B",
-                       addSource: "Ctrl+N", addScene: "Ctrl+Shift+N",
+                       addSource: "Ctrl+N", addScene: "Ctrl+Shift+N", undo: "Ctrl+Z", redo: "Ctrl+Y",
                        /* The teleprompter's have none until one is set. */
                        prompterPlay: "", prompterStop: "", prompterRestart: "", prompterTop: "",
                        prompterFaster: "", prompterSlower: "", prompterNext: "", prompterPrevious: "" }

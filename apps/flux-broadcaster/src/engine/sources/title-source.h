@@ -8,15 +8,21 @@
  * it; the server only reuses a texture after that, so frames never tear.
  *
  * The server ticks 0.5 ms after each engine tick (MotionLink::setGrid), and
- * each engine frame waits up to 8 ms for the server's frame of its tick: a
- * cue sent before a tick shows in that tick's frame. If the server falls
- * behind, the frame shows its newest finished picture instead. */
+ * each engine frame that shows the title waits up to 8 ms after the tick for
+ * the server's frame of the previous tick: the program shows the title one
+ * tick behind (a cue sent before a tick shows in the next tick's frame), and
+ * its sound is delayed as much. The wait comes once the rest of the frame
+ * is built (the frame context's beforeExecute), so the server draws while
+ * the engine builds. If the server falls behind, the frame shows its newest finished
+ * picture instead. A title shown nowhere (setInUse) is not waited for, and
+ * the server is told not to draw it. */
 
 #include <atomic>
 #include "source.h"
 #include "../motion/motion-link.h"
 #include "../motion/titles-audio.h"
 
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -35,6 +41,10 @@ public:
     SourceKind kind() const override { return SourceKind::Title; }
     bool addToGraph(SourceFrameContext &frame, SourcePicture &picture) override;
     std::string status() const override;
+    /* Pictures of the title the program repeated in the last seconds
+     * because the server's frame for the tick came too late. */
+    SourceHealth health() const override;
+    void setInUse(bool inUse) override;
 
     /* Live control, any thread. row -1 takes the current cue row. */
     void cue(int row = -1, bool reload = false);
@@ -50,6 +60,36 @@ private:
     void onAttached(const MotionLink::Attachment &attachment);
     void onFailed(const std::string &message);
     void onDetached(const std::string &message);
+    /* Engine thread, in beforeExecute: waits for the tick's frame, then shows
+     * it if it came. */
+    struct Wait {
+        RGHandle texture;
+        std::size_t release = 0; /* index in afterSubmit */
+        std::uint64_t serial = 0, target = 0, current = 0;
+        ComPtr<ID3D12Fence> ready;
+        ComPtr<ID3D12Resource> textures[3];
+    };
+    void finishWait(SourceFrameContext &frame, const Wait &wait);
+    /* Which finished frame a tick shows: value (its server value, or the
+     * target when it is the frame before the newest), the texture, and the
+     * newest serial. */
+    struct Pick {
+        std::uint64_t value = 0;
+        std::uint32_t slot = 0;
+        std::uint64_t newest = 0;
+        bool previous = false;
+    };
+    /* With m_mutex held. */
+    Pick pickFrame(std::uint64_t serial, std::uint64_t target, std::uint64_t current) const;
+    /* With m_mutex held: the frame shown at this tick (cue timing). */
+    void noteShown(std::uint64_t serial, double timeSeconds);
+    /* With m_mutex held, engine thread: the tick at timeSeconds showed
+     * serial for its target. waitedMs: how long after the tick its frame
+     * came (or the wait gave up), -1 without a wait. Counts late and
+     * repeated pictures; logs each late one to
+     * %TEMP%\flux-broadcaster-title-timing.log (QPC seconds, the clock of
+     * the title server's log) with a summary every 10 s. */
+    void noteTiming(const Pick &pick, std::uint64_t target, double timeSeconds, double waitedMs, bool waited);
 
 
     D3D12Context &m_context;
@@ -69,6 +109,7 @@ private:
     double m_retryAt = 0;
     std::string m_status = "Starting Graphics";
     MotionCueStatus m_cue;
+    double m_onAirSince = 0; /* engine clock seconds, 0 while not on air */
     /* Cue timing: when the last command was sent, and the serial of the
      * first frame showing its result (0 until the server reports it). */
     double m_commandTime = 0;
@@ -78,11 +119,28 @@ private:
      * tick did not come in time, and when to wait for it again after three. */
     std::shared_ptr<TitleAudioBuffer> m_audio = std::make_shared<TitleAudioBuffer>();
     int m_lateFrames = 0;
+    /* Engine thread: the previous tick's time and the tick period, from
+     * consecutive ticks (0 until known: then the tick's own frame). */
+    double m_lastTickTime = 0;
+    double m_tickPeriod = 0;
     double m_waitAgainAt = 0.0;
     /* The frames shown lately: server value, tick time. */
     std::pair<std::uint64_t, double> m_shown[16] = {};
     std::size_t m_shownCount = 0;
+    /* Timing diagnostics (noteTiming): engine clock times of the late and
+     * the repeated pictures of the last few seconds, and totals since the
+     * last summary. */
+    std::deque<double> m_lateTimes, m_repeatTimes;
+    std::uint64_t m_lastShownSerial = 0;
+    double m_lastShownTime = 0;
+    std::uint64_t m_ticks = 0, m_lateTotal = 0, m_repeatTotal = 0;
+    double m_maxWaitMs = 0;
+    double m_summaryAt = 0;
     HANDLE m_readyEvent = nullptr;
+    /* Engine thread: shown anywhere (setInUse), and whether the server has
+     * been told; an attach makes the server's view unknown again. */
+    bool m_inUse = true;
+    std::atomic<bool> m_useUnsent{true};
     /* Replaced resources the GPU may still read; engine thread retires them. */
     std::vector<ComPtr<ID3D12Pageable>> m_stale;
     std::vector<std::pair<ComPtr<ID3D12Pageable>, std::uint64_t>> m_retired;

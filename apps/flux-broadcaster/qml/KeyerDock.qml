@@ -18,8 +18,9 @@ Panel {
         const list = keys.filter(k => k.group === 0).map(k => ({ key: k }))
         for (const group of groups) {
             list.push({ header: group })
-            for (const k of keys.filter(k => k.group === group.group))
-                list.push({ key: k })
+            if (group.expanded !== false)
+                for (const k of keys.filter(k => k.group === group.group))
+                    list.push({ key: k })
         }
         /* The Transitions layer: before the unit (a loose key, or a group) it
          * sits over. */
@@ -168,10 +169,56 @@ Panel {
         width: parent.width - 32
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
-        text: qsTr("Add a graphic, a scene or a group with +. What is switched on stays over the program.")
+        text: qsTr("Add a graphic, a scene or a group with +, or drag them here. What is switched on stays over the program.")
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize
+    }
+    /* Graphics and scenes dragged from their docks: onto a group they join it;
+     * anywhere else they become a layer of their own. */
+    DropArea {
+        id: drops
+        anchors.fill: parent
+        readonly property string graphicMime: "application/x-flux-graphic"
+        readonly property string sceneMime: "application/x-flux-scene"
+        /* The row under the pointer (-1: none) and the group it adds to (0: a new layer). */
+        property int overRow: -1
+        property int overGroup: 0
+        function accepts(drag) { return drag.formats.indexOf(graphicMime) >= 0 || drag.formats.indexOf(sceneMime) >= 0 }
+        function look(x, y) {
+            const at = list.mapFromItem(drops, x, y)
+            const item = list.itemAt(at.x + list.contentX, at.y + list.contentY)
+            const row = item ? item.row : null
+            overRow = item ? item.index : -1
+            overGroup = row ? (row.header ? row.header.group : row.key ? row.key.group : 0) : 0
+        }
+        onEntered: (drag) => { drag.accepted = accepts(drag); if (drag.accepted) look(drag.x, drag.y) }
+        onPositionChanged: (drag) => look(drag.x, drag.y)
+        onExited: { overRow = -1; overGroup = 0 }
+        onDropped: (drop) => {
+            look(drop.x, drop.y)
+            const group = overGroup
+            overRow = -1
+            overGroup = 0
+            if (drop.formats.indexOf(graphicMime) >= 0)
+                drop.getDataAsString(graphicMime).split("\n").forEach(id => { if (id !== "") EngineController.addKeyGraphic(id, group) })
+            if (drop.formats.indexOf(sceneMime) >= 0)
+                drop.getDataAsString(sceneMime).split("\n").forEach(id => { if (id !== "") EngineController.addKeyScene(Number(id), group) })
+            drop.acceptProposedAction()
+        }
+        /* Where it would go: the group's header, or the whole list for a new layer. */
+        Rectangle {
+            visible: drops.containsDrag
+            x: drops.overGroup !== 0 && list.itemAtIndex(drops.overRow) ? drops.mapFromItem(list, 0, list.itemAtIndex(drops.overRow).y - list.contentY).x : 3
+            y: drops.overGroup !== 0 && list.itemAtIndex(drops.overRow) ? drops.mapFromItem(list, 0, list.itemAtIndex(drops.overRow).y - list.contentY).y : 3
+            width: drops.overGroup !== 0 ? list.width : parent.width - 6
+            height: drops.overGroup !== 0 ? 34 : parent.height - 6
+            color: "transparent"
+            border.color: Theme.accent
+            border.width: 2
+            radius: 4
+            z: 5
+        }
     }
     ColumnLayout {
         anchors.fill: parent
@@ -288,6 +335,20 @@ Panel {
                             anchors.leftMargin: 8
                             anchors.rightMargin: 6
                             spacing: 2
+                            Item {
+                                Layout.preferredWidth: 22
+                                Layout.preferredHeight: 28
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: header.group.expanded === false ? "▸" : "▾"
+                                    color: Theme.muted
+                                    font.pixelSize: Theme.fontSize + 2
+                                }
+                                TapHandler {
+                                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                                    onTapped: EngineController.setKeyGroupExpanded(header.group.group, header.group.expanded === false)
+                                }
+                            }
                             Rectangle {
                                 visible: header.group.on === true
                                 Layout.preferredWidth: 6; Layout.preferredHeight: 6; radius: 3

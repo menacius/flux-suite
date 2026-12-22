@@ -141,6 +141,8 @@ Popup {
         font.pixelSize: Theme.smallFontSize
     }
 
+    ScreenPickerOverlay { id: dropper }
+
     contentItem: ColumnLayout {
         spacing: 6
         focus: true
@@ -160,7 +162,21 @@ Popup {
             showAlpha: popup.showAlpha
             onEdited: (c) => popup.report(c)
         }
-        Caption { text: qsTr("Recent colours") }
+        RowLayout {
+            Layout.fillWidth: true
+            Caption { text: qsTr("Recent colours"); Layout.fillWidth: true }
+            FluxButton {
+                iconName: "eyedropper"
+                compact: true
+                tone: "transparent"
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Pick a colour from the screen")
+                onClicked: dropper.pick((c) => {
+                    picker.setColor(Qt.rgba(c.r, c.g, c.b, popup.showAlpha ? picker.color.a : 1))
+                    popup.report(picker.color)
+                })
+            }
+        }
         Flow {
             Layout.fillWidth: true
             Layout.preferredHeight: 44

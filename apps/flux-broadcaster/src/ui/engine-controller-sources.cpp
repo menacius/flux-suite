@@ -318,7 +318,8 @@ QVariantList EngineController::layerGroups() const
                                     {QStringLiteral("name"), QString::fromStdString(group.name)},
                                     {QStringLiteral("visible"), group.visible},
                                     {QStringLiteral("locked"), group.locked},
-                                    {QStringLiteral("expanded"), group.expanded}});
+                                    {QStringLiteral("expanded"), group.expanded},
+                                    {QStringLiteral("filterCount"), int(group.filters.size())}});
     return list;
 }
 

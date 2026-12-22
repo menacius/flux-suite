@@ -72,6 +72,8 @@ FluxWindow {
         refresh()
         loadChoices()
         tab = page && tabs.some(t => t[0] === page) ? page : (info.audioOnly ? "audio" : "general")
+        if (kindId === "title")
+            EngineController.refreshMotionTitles()
         if (kindId === "camera")
             audioInputs = OutputController.audioDevices("input").slice(1)
         open()
@@ -125,7 +127,7 @@ FluxWindow {
     FileDialog {
         id: imageDialog
         title: qsTr("Choose an image")
-        nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp)")]
+        nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp *.exr)")]
         onAccepted: win.set("path", decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "")))
     }
     FileDialog {
@@ -142,6 +144,30 @@ FluxWindow {
         nameFilters: mediaDialog.nameFilters
         onAccepted: win.setPlaylist(win.playlistItems.concat(
             selectedFiles.map(f => decodeURIComponent(f.toString().replace(/^file:\/{3}/, "")))))
+    }
+    FileDialog {
+        id: slidesDialog
+        title: qsTr("Add images to the slideshow")
+        fileMode: FileDialog.OpenFiles
+        nameFilters: imageDialog.nameFilters
+        onAccepted: win.setSlides(win.slideFiles.concat(
+            selectedFiles.map(f => decodeURIComponent(f.toString().replace(/^file:\/{3}/, "")))))
+    }
+    FolderDialog {
+        id: slidesFolderDialog
+        title: qsTr("Choose a folder of images")
+        onAccepted: win.set("folder", decodeURIComponent(selectedFolder.toString().replace(/^file:\/{3}/, "")))
+    }
+    /* Slideshow: the images, in order. */
+    readonly property var slideFiles: (settings.files || "").split("\n").map(x => x.trim()).filter(x => x !== "")
+    function setSlides(list) {
+        EngineController.setSourceSettings(sourceId, {files: list.join("\n")})
+        refresh()
+    }
+    /* Scene: the scenes it can show (not the one being edited). */
+    readonly property var sceneChoices: {
+        EngineController.scenes
+        return EngineController.targets("scene").map(t => ({ id: t.id, label: t.label }))
     }
     Timer {
         interval: 250
@@ -770,6 +796,13 @@ FluxWindow {
                 }
                 FluxSwitch {
                     visible: win.tab === "general" && win.kindId === "media"
+                    text: qsTr("Show in Media Controls")
+                    hint: qsTr("Lists this file in the Media Controls dock.")
+                    checked: win.settings.mediaControls !== "0"
+                    onToggled: (on) => win.set("mediaControls", on ? "1" : "0")
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "media"
                     text: qsTr("Time on projectors")
                     hint: qsTr("The projector timers count this file while it is on the program or cued in the preview (Settings → Projectors → Timers).")
                     checked: win.settings.projectorTimer === "1"
@@ -947,6 +980,142 @@ FluxWindow {
                     FluxButton { text: qsTr("Choose…"); compact: true; onClicked: imageDialog.open() }
                 }
 
+                /* Scene */
+                Heading { visible: win.tab === "general" && win.kindId === "scene"; text: qsTr("Scene") }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "scene"
+                    label: qsTr("Scene")
+                    SettingChoice {
+                        Layout.fillWidth: true
+                        options: win.sceneChoices
+                        value: win.settings.scene || ""
+                        onChosen: (id) => win.set("scene", id)
+                    }
+                }
+                Hint {
+                    visible: win.tab === "general" && win.kindId === "scene"
+                    text: qsTr("The scene's sources, drawn as one picture of the canvas's size. Sources in it play while this one is on the program.")
+                }
+
+                /* Image slideshow */
+                Heading { visible: win.tab === "general" && win.kindId === "slideshow"; text: qsTr("Images") }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "slideshow"
+                    label: qsTr("Images")
+                    FluxButton { text: qsTr("Add images…"); compact: true; onClicked: slidesDialog.open() }
+                    FluxButton { text: qsTr("Clear"); compact: true; enabled: win.slideFiles.length > 0; onClicked: win.setSlides([]) }
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("%1 images").arg(win.slideFiles.length)
+                        color: Theme.muted
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.smallFontSize
+                        elide: Text.ElideRight
+                    }
+                }
+                Rectangle {
+                    visible: win.tab === "general" && win.kindId === "slideshow" && win.slideFiles.length > 0
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 130
+                    Layout.preferredHeight: Math.min(win.slideFiles.length, 7) * 28 + 2
+                    color: Theme.input
+                    radius: 4
+                    border.color: Theme.border
+                    clip: true
+                    ListView {
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        model: win.slideFiles
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: Rectangle {
+                            id: slideRow
+                            required property int index
+                            required property string modelData
+                            width: ListView.view.width
+                            height: 28
+                            color: slideHover.hovered ? Theme.hover : "transparent"
+                            HoverHandler { id: slideHover }
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 4
+                                spacing: 4
+                                Text {
+                                    text: slideRow.index + 1
+                                    Layout.preferredWidth: 22
+                                    color: Theme.muted
+                                    font.family: Theme.monoFamily
+                                    font.pixelSize: Theme.smallFontSize
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: win.fileName(slideRow.modelData)
+                                    color: Theme.text
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.fontSize
+                                    elide: Text.ElideMiddle
+                                }
+                                FluxButton {
+                                    iconName: "move-up"; compact: true; enabled: slideRow.index > 0
+                                    onClicked: {
+                                        const l = win.slideFiles.slice()
+                                        l.splice(slideRow.index - 1, 0, l.splice(slideRow.index, 1)[0])
+                                        win.setSlides(l)
+                                    }
+                                }
+                                FluxButton {
+                                    iconName: "move-down"; compact: true; enabled: slideRow.index < win.slideFiles.length - 1
+                                    onClicked: {
+                                        const l = win.slideFiles.slice()
+                                        l.splice(slideRow.index + 1, 0, l.splice(slideRow.index, 1)[0])
+                                        win.setSlides(l)
+                                    }
+                                }
+                                FluxButton {
+                                    iconName: "remove"; compact: true
+                                    onClicked: {
+                                        const l = win.slideFiles.slice()
+                                        l.splice(slideRow.index, 1)
+                                        win.setSlides(l)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "slideshow"
+                    label: qsTr("Folder")
+                    Field { Layout.fillWidth: true; readOnly: true; text: (win.settings.folder || "").replace(/\//g, "\\") }
+                    FluxButton { text: qsTr("Choose…"); compact: true; onClicked: slidesFolderDialog.open() }
+                    FluxButton { iconName: "remove"; compact: true; enabled: (win.settings.folder || "") !== ""; onClicked: win.set("folder", "") }
+                }
+                Hint {
+                    visible: win.tab === "general" && win.kindId === "slideshow"
+                    text: qsTr("The images of the folder (by name) show after the listed ones.")
+                }
+                NumberField {
+                    visible: win.tab === "general" && win.kindId === "slideshow"
+                    Layout.leftMargin: 130
+                    label: qsTr("Each image")
+                    suffix: "s"
+                    value: Number(win.settings.interval || 5)
+                    onCommitted: (v) => win.set("interval", String(Math.max(0.5, v)))
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "slideshow"
+                    text: qsTr("Loop")
+                    checked: (win.settings.loop || "1") === "1"
+                    onToggled: (on) => win.set("loop", on ? "1" : "0")
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "slideshow"
+                    text: qsTr("Shuffle")
+                    checked: (win.settings.shuffle || "0") === "1"
+                    onToggled: (on) => win.set("shuffle", on ? "1" : "0")
+                }
+
                 /* Colour */
                 Heading { visible: win.tab === "general" && win.kindId === "color"; text: qsTr("Colour") }
                 RowLayout {
@@ -968,6 +1137,17 @@ FluxWindow {
                 }
 
                 /* Flux Motion title */
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "title"
+                    label: qsTr("Graphic")
+                    SettingChoice {
+                        Layout.fillWidth: true
+                        options: EngineController.motionTitles.map(t => ({ id: t.id, label: t.label }))
+                        value: win.settings.title || ""
+                        missing: qsTr("(not found)")
+                        onChosen: (id) => win.set("title", id)
+                    }
+                }
                 FluxButton {
                     visible: win.tab === "general" && win.kindId === "title"
                     text: qsTr("Edit graphic")

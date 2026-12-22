@@ -79,7 +79,15 @@ ColumnLayout {
                 to: paramRow.modelData.max
                 stepSize: paramRow.modelData.step
                 value: paramRow.current
-                onMoved: form.pane.setValue(paramRow.modelData.key, Number(value.toFixed(paramRow.decimals)))
+                /* Dragged: live, until the release stores it. The keys move it
+                 * without a press: stored at once. */
+                property bool dragged: false
+                function send(live) {
+                    dragged = live
+                    form.pane.setValue(paramRow.modelData.key, Number(value.toFixed(paramRow.decimals)), live)
+                }
+                onMoved: send(pressed)
+                onPressedChanged: if (!pressed && dragged) send(false)
                 /* Double-click: the default. */
                 TapHandler { onDoubleTapped: form.pane.setValue(paramRow.modelData.key, paramRow.modelData.value) }
             }
@@ -112,12 +120,16 @@ ColumnLayout {
                 stepSize: paramRow.modelData.step
                 first.value: paramRow.current
                 second.value: paramRow.currentHigh
-                function commit() {
+                property bool dragged: false
+                function commit(live) {
+                    dragged = live
                     form.pane.setRange(paramRow.modelData.key, Number(first.value.toFixed(paramRow.decimals)),
-                                       paramRow.modelData.keyHigh, Number(second.value.toFixed(paramRow.decimals)))
+                                       paramRow.modelData.keyHigh, Number(second.value.toFixed(paramRow.decimals)), live)
                 }
-                first.onMoved: commit()
-                second.onMoved: commit()
+                first.onMoved: commit(first.pressed || second.pressed)
+                second.onMoved: commit(first.pressed || second.pressed)
+                first.onPressedChanged: if (!first.pressed && dragged) commit(false)
+                second.onPressedChanged: if (!second.pressed && dragged) commit(false)
                 /* Double-click: the defaults. */
                 TapHandler {
                     onDoubleTapped: form.pane.setRange(paramRow.modelData.key, paramRow.modelData.value,

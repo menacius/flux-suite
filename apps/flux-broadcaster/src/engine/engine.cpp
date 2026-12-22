@@ -8,6 +8,8 @@
 #include "sources/generator-sources.h"
 #include "sources/graphics-capture-source.h"
 #include "sources/image-source.h"
+#include "sources/scene-source.h"
+#include "sources/slideshow-source.h"
 #include "sources/media-source.h"
 #include "sources/ndi-source.h"
 #include "plugins/plugin-manager.h"
@@ -227,6 +229,47 @@ void Engine::addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monito
     graph.markOutput(monitor);
 }
 
+RGHandle Engine::addScalePass(RenderGraph &graph, RGHandle picture, std::uint32_t width, std::uint32_t height)
+{
+    const RGHandle scaled = graph.createTexture({width, height, kCanvasFormat}, "Scaled canvas");
+    const CompositorPipelines &pipelines = *m_pipelines;
+    graph.addPass("Scale", [picture, scaled, width, height, &pipelines](PassContext &pass) {
+        ID3D12GraphicsCommandList *list = pass.list();
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = pass.rtv(scaled);
+        const D3D12_VIEWPORT viewport{0.0f, 0.0f, float(width), float(height), 0.0f, 1.0f};
+        const D3D12_RECT scissor{0, 0, LONG(width), LONG(height)};
+        list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        list->RSSetViewports(1, &viewport);
+        list->RSSetScissorRects(1, &scissor);
+        list->SetGraphicsRootSignature(pipelines.rootSignature());
+        list->SetPipelineState(pipelines.get(Pipeline::Downscale));
+        list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                             pass.srvTable({pass.srv(picture), pass.srv(picture)}));
+        DrawConstants constants = full_target_constants();
+        constants.params[0] = float(width);
+        constants.params[1] = float(height);
+        list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(constants) / 4,
+                                            &constants, 0);
+        list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        list->DrawInstanced(4, 1, 0, 0);
+    }).read(picture).write(scaled);
+    return scaled;
+}
+
+namespace {
+
+/* An output of width x height can be scaled from the canvas composited at
+ * its own size: the same shape (within the rounding to even sizes). */
+bool same_shape(const Canvas &canvas, std::uint32_t width, std::uint32_t height)
+{
+    if (!canvas.width || !canvas.height || !width || !height)
+        return false;
+    return std::abs(double(width) / height - double(canvas.width) / canvas.height) <
+           2.0 / std::min(height, canvas.height);
+}
+
+} // namespace
+
 std::pair<std::uint32_t, std::uint32_t> Engine::feedSize(const media::VideoFeed &feed) const
 {
     if (feed.kind == media::VideoFeed::Kind::Source)
@@ -272,7 +315,7 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
             source = std::make_shared<AudioSource>(kind, setting(settings, "device"), setting(settings, "asioChannels", "1-2"));
             break;
         case SourceKind::Media: {
-            source = std::make_shared<MediaSource>(media_settings(settings));
+            source = std::make_shared<MediaSource>(media_settings(settings), m_context.get());
             break;
         }
         case SourceKind::Ndi:
@@ -302,6 +345,12 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
         }
         case SourceKind::Image:
             source = std::make_shared<ImageSource>(setting(settings, "path"));
+            break;
+        case SourceKind::Scene:
+            source = std::make_shared<SceneSource>(SceneId(std::strtoull(setting(settings, "scene", "0").c_str(), nullptr, 10)));
+            break;
+        case SourceKind::Slideshow:
+            source = std::make_shared<SlideshowSource>(slideshow_settings(settings));
             break;
         case SourceKind::Plugin:
             source = std::make_shared<PluginSource>(setting(settings, "plugin"), settings);
@@ -419,17 +468,38 @@ std::shared_ptr<MotionLink> Engine::motion()
  * in the preview when the scenes are to swap after the transition. */
 void Engine::updateOnAir(const RenderState &state, double time)
 {
-    const auto shown = [&](SceneId id) {
+    /* The scenes that scene sources show: what a scene source's scene holds
+     * is where the scene source is. */
+    std::map<SourceId, SceneId> sceneSources;
+    {
+        std::lock_guard lock(m_sourceMutex);
+        for (const auto &[id, source] : m_sources)
+            if (const auto *scene = dynamic_cast<const SceneSource *>(source.get()))
+                sceneSources[id] = scene->scene();
+    }
+    const auto shown = [&](SceneId root) {
         std::set<SourceId> sources;
-        const auto add = [&](const std::vector<Layer> &layers) {
-            for (const Layer &layer : layers)
-                if (layer.drawn(time))
+        std::set<SceneId> visited;
+        std::vector<SceneId> pending{root};
+        while (!pending.empty()) {
+            const SceneId id = pending.back();
+            pending.pop_back();
+            if (!visited.insert(id).second)
+                continue;
+            const auto add = [&](const std::vector<Layer> &layers) {
+                for (const Layer &layer : layers) {
+                    if (!layer.drawn(time))
+                        continue;
                     sources.insert(layer.source);
-        };
-        if (const Scene *scene = state.find(id)) {
-            add(scene->layers);
-            for (const auto &[canvas, layers] : scene->canvasLayers)
-                add(layers);
+                    if (const auto nested = sceneSources.find(layer.source); nested != sceneSources.end())
+                        pending.push_back(nested->second);
+                }
+            };
+            if (const Scene *scene = state.find(id)) {
+                add(scene->layers);
+                for (const auto &[canvas, layers] : scene->canvasLayers)
+                    add(layers);
+            }
         }
         return sources;
     };
@@ -479,6 +549,17 @@ void Engine::updateOnAir(const RenderState &state, double time)
             keyed[id] = std::max(keyed[id], shows);
     }
 
+    /* A title in a source preview (the source settings, the sources dock)
+     * is shown too: the title server draws only titles in use. */
+    std::vector<SourceId> previewed;
+    {
+        std::lock_guard lock(m_previewMutex);
+        previewed = m_previewIds;
+    }
+    const auto isPreviewed = [&](SourceId id) {
+        return std::find(previewed.begin(), previewed.end(), id) != previewed.end();
+    };
+
     std::lock_guard lock(m_sourceMutex);
     for (const auto &[scene, users] : feeds) {
         bool onProgram = false, onPreview = false;
@@ -520,7 +601,9 @@ void Engine::updateOnAir(const RenderState &state, double time)
         source->presence()->preview.set(time, level(preview.count(id) > 0, previewNext.count(id) > 0));
         source->setOnAir(held || (in && (!moving || out)) ? OnAir::On
                          : in ? OnAir::Entering : out ? OnAir::On : OnAir::Off, time);
-        source->setInUse(held || in || out || preview.count(id) > 0 || previewNext.count(id) > 0 || projected.count(id) > 0);
+        source->setInUse(held || in || out || preview.count(id) > 0 || previewNext.count(id) > 0 ||
+                         projected.count(id) > 0 ||
+                         (source->kind() == SourceKind::Title && isPreviewed(id)));
     }
 }
 
@@ -534,6 +617,12 @@ std::uint64_t Engine::motionStoreChanges()
 {
     std::lock_guard lock(m_motionMutex);
     return m_motion ? m_motion->storeChanges() : 0;
+}
+
+std::vector<MotionTitle> Engine::motionRowUpdates()
+{
+    std::lock_guard lock(m_motionMutex);
+    return m_motion ? m_motion->takeRowUpdates() : std::vector<MotionTitle>{};
 }
 
 std::vector<MotionTitle> Engine::motionTitles(std::string *error)
@@ -617,7 +706,7 @@ void Engine::ensureOutputs(const Canvas &canvas)
     for (Ring &ring : m_rings) {
         for (auto &texture : ring.textures) {
             if (texture)
-                m_retiredOutputs.emplace_back(texture, retireAt);
+                m_retiredOutputs.push_back({texture, retireAt, interfaceReadsDoneLocked()});
             D3D12_CLEAR_VALUE clear{};
             clear.Format = kSdrFormat;
             clear.Color[3] = 1.0f;
@@ -674,6 +763,14 @@ void Engine::beginInterfaceRead(int slot, int projector)
         m_slotStates[slot].interfacePending = true;
     else if (const auto found = m_projectors.find(projector); found != m_projectors.end())
         found->second->states[slot].interfacePending = true;
+}
+
+std::uint64_t Engine::interfaceReadsDoneLocked() const
+{
+    /* A read may have begun and not been signalled yet: the interface's next
+     * signal, on its queue after that read, covers it. Nothing read yet (an
+     * interface not on this device): nothing to wait for. */
+    return m_interfaceValue ? m_interfaceValue + 1 : 0;
 }
 
 void Engine::completeInterfaceReads(int projector, ID3D12CommandQueue *queue)
@@ -741,7 +838,7 @@ std::vector<Engine::ProjectorDraw> Engine::dueProjectors(const RenderState &stat
     const auto retire = [&](Projector &p) {
         for (auto &texture : p.ring.textures)
             if (texture)
-                m_retiredOutputs.emplace_back(std::move(texture), retireAt);
+                m_retiredOutputs.push_back({std::move(texture), retireAt, interfaceReadsDoneLocked()});
     };
     for (const auto &projector : m_removedProjectors)
         retire(*projector);
@@ -794,7 +891,7 @@ std::vector<Engine::ProjectorDraw> Engine::dueProjectors(const RenderState &stat
 
 void Engine::addProjectorPasses(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state, CanvasId view,
                                 const Compositor::Targets &targets, const Compositor::SourceLookup &lookup,
-                                const std::vector<ProjectorDraw> &draws)
+                                const CanvasPicture &canvasPicture, const std::vector<ProjectorDraw> &draws)
 {
     for (const ProjectorDraw &draw : draws) {
         const ProjectorSpec &spec = draw.spec;
@@ -802,19 +899,30 @@ void Engine::addProjectorPasses(RenderGraph &graph, SourceFrameContext &frame, c
         const RGTextureDesc desc{draw.width, draw.height, kCanvasFormat};
         /* Without studio mode the preview is the program. */
         const bool preview = spec.kind == ProjectorSpec::Kind::Preview && state.previewEnabled;
+        const Canvas size = state.canvasSize(canvas);
         RGHandle picture;
         if (spec.kind == ProjectorSpec::Kind::Scene) {
             picture = graph.createTexture(desc, "Projector scene");
             m_compositor.buildScene(frame, state, spec.scene, canvas, picture, draw.width, draw.height, lookup, true);
-        } else if (canvas == view && draw.width == m_ringWidth && draw.height == m_ringHeight) {
-            picture = preview ? targets.preview : targets.program;
         } else {
-            Compositor::Targets own;
-            own.program = graph.createTexture(desc, "Projector program");
-            if (preview)
-                own.preview = graph.createTexture(desc, "Projector preview");
-            m_compositor.buildCanvas(frame, state, canvas, own, draw.width, draw.height, lookup, true);
-            picture = preview ? own.preview : own.program;
+            /* The canvas as composited once this frame: scaled down to a
+             * smaller projector, or up by the monitor pass's sampling. A
+             * preview of another canvas is composited for the projector. */
+            if ((canvas == view || !preview) && same_shape(size, draw.width, draw.height))
+                picture = canvas == view && preview
+                              ? targets.preview
+                              : canvasPicture(canvas, true, true, draw.width, draw.height);
+            if (picture.valid()) {
+                if (draw.width < size.width && draw.height < size.height)
+                    picture = addScalePass(graph, picture, draw.width, draw.height);
+            } else {
+                Compositor::Targets own;
+                own.program = graph.createTexture(desc, "Projector program");
+                if (preview)
+                    own.preview = graph.createTexture(desc, "Projector preview");
+                m_compositor.buildCanvas(frame, state, canvas, own, draw.width, draw.height, lookup, true);
+                picture = preview ? own.preview : own.program;
+            }
         }
         const RGHandle target = graph.importTexture(draw.texture, {draw.width, draw.height, kSdrFormat},
                                                     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
@@ -859,7 +967,7 @@ void Engine::addSceneFeedPasses(RenderGraph &graph, SourceFrameContext &frame, c
         std::lock_guard lock(m_ringMutex);
         for (auto &texture : ring.textures)
             if (texture)
-                m_retiredOutputs.emplace_back(std::move(texture), retireAt);
+                m_retiredOutputs.push_back({std::move(texture), retireAt, interfaceReadsDoneLocked()});
     };
     /* Another title server (another scene collection): it has none of them. */
     if (m_feedLink.lock() != link) {
@@ -1094,7 +1202,7 @@ void Engine::copyToReadback(ID3D12GraphicsCommandList *list, const ThumbSlot &sl
 
 void Engine::setThumbnailInterval(double seconds)
 {
-    m_thumbInterval = std::max(0.0, seconds);
+    m_thumbInterval = seconds < 0.0 ? -1.0 : seconds;
 }
 
 void Engine::refreshThumbnails()
@@ -1183,13 +1291,14 @@ Engine::ThumbSlot *Engine::addThumbnailPass(RenderGraph &graph, SourceFrameConte
     const double scale = double(kThumbnailSize) / double(std::max(canvas.width, canvas.height));
     const std::uint32_t width = std::max<std::uint32_t>(2, std::uint32_t(canvas.width * scale + 0.5)) & ~1u;
     const std::uint32_t height = std::max<std::uint32_t>(2, std::uint32_t(canvas.height * scale + 0.5)) & ~1u;
-    /* The next scene in turn that is due: not drawn within the interval. */
+    /* The next scene in turn that is due: not drawn within the interval
+     * (negative: not drawn yet, or since a refresh). */
     const double interval = m_thumbInterval.load();
     SceneId scene = 0;
     for (std::size_t tried = 0; tried < state.scenes.size() && !scene; ++tried) {
         const SceneId candidate = state.scenes[m_thumbNext++ % state.scenes.size()].id;
         const auto drawn = m_thumbDrawn.find(candidate);
-        if (drawn == m_thumbDrawn.end() || frame.timeSeconds - drawn->second >= interval)
+        if (drawn == m_thumbDrawn.end() || (interval >= 0.0 && frame.timeSeconds - drawn->second >= interval))
             scene = candidate;
     }
     if (!scene)
@@ -1224,8 +1333,10 @@ void Engine::renderFrame(const RenderState &state, double time)
     collectThumbnails(state);
     {
         std::lock_guard lock(m_ringMutex);
-        std::erase_if(m_retiredOutputs,
-                      [&](const auto &entry) { return entry.second <= m_context->completedFrameValue(); });
+        const std::uint64_t interfaceDone = m_interfaceFence->GetCompletedValue();
+        std::erase_if(m_retiredOutputs, [&](const RetiredOutput &entry) {
+            return entry.frame <= m_context->completedFrameValue() && entry.interfaceReads <= interfaceDone;
+        });
     }
 
     /* Hold the sources used this frame even if the interface removes them
@@ -1281,12 +1392,9 @@ void Engine::renderFrame(const RenderState &state, double time)
     ThumbSlot *thumbSlot = addThumbnailPass(graph, frame, state, view, lookup);
     ThumbSlot *previewSlot = addSourcePreviewPass(graph, frame, sources, lookup);
     const std::vector<ProjectorDraw> projected = dueProjectors(state, time);
-    addProjectorPasses(graph, frame, state, view, targets, lookup, projected);
-    addSceneFeedPasses(graph, frame, state, lookup);
 
     /* Encoders: each feed (canvas or source, at a size) is rendered once and
-     * converted to the colour format of every sink that takes it. The viewed canvas at
-     * monitor size reuses the program monitor's frame. */
+     * converted to the colour format of every sink that takes it. */
     std::vector<std::shared_ptr<media::VideoFrameSink>> sinks;
     {
         std::lock_guard lock(m_sinkMutex);
@@ -1300,27 +1408,85 @@ void Engine::renderFrame(const RenderState &state, double time)
         bool sdr;
         auto operator<=>(const FeedKey &) const = default;
     };
-    std::map<FeedKey, RGHandle> feeds;
-    std::vector<media::VideoFrameSink *> drawnSinks;
+    struct SinkDraw {
+        media::VideoFrameSink *sink;
+        ID3D12Resource *texture;
+        media::VideoColor color;
+        FeedKey key;
+    };
+    std::vector<SinkDraw> sinkDraws;
     for (const auto &sink : sinks) {
         ID3D12Resource *texture = sink->beginFrame(time);
         if (!texture)
             continue;
         const D3D12_RESOURCE_DESC desc = texture->GetDesc();
         const media::VideoColor color = sink->color();
-        const FeedKey key{sink->feed(), std::uint32_t(desc.Width), std::uint32_t(desc.Height),
-                          !media::is_hdr(color)};
+        sinkDraws.push_back({sink.get(), texture, color,
+                             FeedKey{sink->feed(), std::uint32_t(desc.Width), std::uint32_t(desc.Height),
+                                     !media::is_hdr(color)}});
+    }
+
+    /* A canvas is composited once a frame at its own size for the outputs
+     * of its shape that show it at that size or smaller, which scale it down:
+     * when that pays, with an output at its size or two or more smaller sizes
+     * (else the one is composited at its own size). The viewed canvas is the
+     * program monitor's, composited anyway. The keys are in all but a clean
+     * feed. */
+    using PictureKey = std::tuple<CanvasId, bool, bool>;
+    std::map<PictureKey, RGHandle> pictures{{{view, true, true}, targets.program}};
+    std::map<PictureKey, std::set<std::pair<std::uint32_t, std::uint32_t>>> sizes;
+    for (const SinkDraw &draw : sinkDraws) {
+        const FeedKey &key = draw.key;
+        if (key.feed.kind != media::VideoFeed::Kind::Canvas)
+            continue;
+        const Canvas size = state.canvasSize(CanvasId(key.feed.id));
+        if (key.width <= size.width && key.height <= size.height && same_shape(size, key.width, key.height))
+            sizes[{CanvasId(key.feed.id), key.sdr, !key.feed.clean}].insert({key.width, key.height});
+    }
+    for (const ProjectorDraw &draw : projected) {
+        const CanvasId canvas = state.hasCanvas(draw.spec.canvas) ? draw.spec.canvas : kMainCanvas;
+        const bool preview = draw.spec.kind == ProjectorSpec::Kind::Preview && state.previewEnabled;
+        if (draw.spec.kind != ProjectorSpec::Kind::Scene && (canvas == view || !preview) &&
+            same_shape(state.canvasSize(canvas), draw.width, draw.height))
+            sizes[{canvas, true, true}].insert({draw.width, draw.height});
+    }
+    const CanvasPicture canvasPicture = [&](CanvasId canvas, bool toneMapHdr, bool keys, std::uint32_t width,
+                                            std::uint32_t height) -> RGHandle {
+        const PictureKey key{canvas, toneMapHdr, keys};
+        if (const auto found = pictures.find(key); found != pictures.end())
+            return found->second;
+        const Canvas size = state.canvasSize(canvas);
+        const auto wanted = sizes.find(key);
+        if ((width != size.width || height != size.height) && (wanted == sizes.end() || wanted->second.size() < 2))
+            return {};
+        const RGHandle picture = graph.createTexture({size.width, size.height, kCanvasFormat}, "Canvas");
+        m_compositor.buildCanvas(frame, state, canvas, {picture, {}}, size.width, size.height, lookup, toneMapHdr,
+                                 keys);
+        pictures.emplace(key, picture);
+        return picture;
+    };
+
+    addProjectorPasses(graph, frame, state, view, targets, lookup, canvasPicture, projected);
+    addSceneFeedPasses(graph, frame, state, lookup);
+
+    std::map<FeedKey, RGHandle> feeds;
+    std::vector<media::VideoFrameSink *> drawnSinks;
+    for (const SinkDraw &draw : sinkDraws) {
+        const FeedKey &key = draw.key;
         auto found = feeds.find(key);
         if (found == feeds.end()) {
             RGHandle handle;
-            /* The program monitor's frame carries the keys: not for a clean feed. */
-            if (key.sdr && !key.feed.clean && key.feed.kind == media::VideoFeed::Kind::Canvas &&
-                CanvasId(key.feed.id) == view &&
-                key.width == m_ringWidth && key.height == m_ringHeight) {
-                handle = targets.program;
+            const bool canvasFeed = key.feed.kind == media::VideoFeed::Kind::Canvas;
+            const Canvas size = canvasFeed ? state.canvasSize(CanvasId(key.feed.id)) : Canvas{};
+            if (canvasFeed && key.width <= size.width && key.height <= size.height &&
+                same_shape(size, key.width, key.height))
+                handle = canvasPicture(CanvasId(key.feed.id), key.sdr, !key.feed.clean, key.width, key.height);
+            if (handle.valid()) {
+                if (key.width != size.width || key.height != size.height)
+                    handle = addScalePass(graph, handle, key.width, key.height);
             } else {
                 handle = graph.createTexture({key.width, key.height, kCanvasFormat}, "Feed");
-                if (key.feed.kind == media::VideoFeed::Kind::Canvas)
+                if (canvasFeed)
                     m_compositor.buildCanvas(frame, state, CanvasId(key.feed.id), {handle, {}}, key.width,
                                              key.height, lookup, key.sdr, !key.feed.clean);
                 else
@@ -1330,11 +1496,14 @@ void Engine::renderFrame(const RenderState &state, double time)
             found = feeds.emplace(key, handle).first;
         }
         const RGHandle input = graph.importTexture(
-            texture, {key.width, key.height, media::is_10bit(color) ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12},
+            draw.texture,
+            {key.width, key.height, media::is_10bit(draw.color) ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12},
             D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON, "Encoder input");
-        addConversionPass(graph, found->second, input, color, key.width, key.height);
-        drawnSinks.push_back(sink.get());
+        addConversionPass(graph, found->second, input, draw.color, key.width, key.height);
+        drawnSinks.push_back(draw.sink);
     }
+    for (const auto &finish : frame.beforeExecute)
+        finish();
     graph.execute(list);
     if (thumbSlot)
         copyToReadback(list, *thumbSlot);

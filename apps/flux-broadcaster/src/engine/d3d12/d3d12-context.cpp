@@ -160,6 +160,10 @@ D3D12Context::D3D12Context()
         throw_if_failed(m_device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_queue)), "CreateCommandQueue");
     }
     m_queue->SetName(L"Flux Broadcaster direct queue");
+    queueDesc.Priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
+    throw_if_failed(m_device->CreateCommandQueue(&queueDesc, IID_PPV_ARGS(&m_interfaceQueue)),
+                    "CreateCommandQueue (interface)");
+    m_interfaceQueue->SetName(L"Flux Broadcaster interface queue");
     m_queue->GetTimestampFrequency(&m_timestampFrequency);
 
     for (FrameResources &frame : m_frames) {

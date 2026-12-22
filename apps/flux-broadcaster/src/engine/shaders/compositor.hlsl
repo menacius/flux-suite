@@ -205,6 +205,14 @@ float4 ps_linear(VSOut i) : SV_Target
     return float4(c.rgb, c.a * params.x);
 }
 
+// A picture that layers added up on a transparent target (colour premultiplied
+// by its alpha) into straight alpha, for the filters.
+float4 ps_unpremultiply(VSOut i) : SV_Target
+{
+    float4 c = tex0.Sample(linearClamp, i.local);
+    return float4(c.a > 1e-5 ? c.rgb / c.a : 0.0.xxx, c.a);
+}
+
 // ---- Filters ----
 // Each filter pass reads the picture so far (tex0, canvas units, straight
 // alpha) whole and writes the next one. Its values are in uvRect (p0-p3),
@@ -364,6 +372,25 @@ float4 ps_test_pattern(VSOut i) : SV_Target
 float4 ps_copy(VSOut i) : SV_Target
 {
     return float4(tex0.Sample(linearClamp, i.local).rgb, 1.0);
+}
+
+// Downscale of an opaque canvas picture to params.xy (the target's size):
+// the mean of the source area under each target pixel, from n x n bilinear
+// taps spread over it, each the mean of 2x2 texels (exact for 2x and 4x).
+float4 ps_downscale(VSOut i) : SV_Target
+{
+    float w0, h0;
+    tex0.GetDimensions(w0, h0);
+    float2 ratio = max(float2(w0, h0) / max(params.xy, 1.0), 1.0);
+    int2 n = int2(min(ceil(ratio * 0.5), 8.0));
+    float2 footprint = ratio / float2(w0, h0);
+    float3 sum = 0.0;
+    for (int y = 0; y < n.y; ++y)
+        for (int x = 0; x < n.x; ++x) {
+            float2 offset = ((float2(x, y) + 0.5) / float2(n) - 0.5) * footprint;
+            sum += tex0.SampleLevel(linearClamp, i.local + offset, 0).rgb;
+        }
+    return float4(sum / float(n.x * n.y), 1.0);
 }
 
 // Transition: from tex0 to tex1 by params.z, in the kind params.w

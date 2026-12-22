@@ -9,11 +9,32 @@ import Flux.Broadcaster
 Panel {
     id: dock
     title: qsTr("Media Controls")
+    property var manager
 
-    /* Read again when the layers or the sources change. */
-    readonly property var sources: {
-        EngineController.layers
-        return EngineController.mediaSources()
+    /* The view is kept in layouts.json ("views.media"). */
+    readonly property var view: Object.assign({ visibleOnly: false, remaining: false }, (manager && manager.views && manager.views.media) || {})
+    function setView(change) {
+        if (manager)
+            manager.setView("media", Object.assign({}, view, change))
+    }
+    actions: FluxButton {
+        iconName: "visible"; compact: true; tone: "transparent"
+        checked: dock.view.visibleOnly === true
+        ToolTip.visible: hovered
+        ToolTip.text: qsTr("Show only media controls of currently visible or active sources and scenes")
+        onClicked: dock.setView({ visibleOnly: !dock.view.visibleOnly })
+    }
+
+    /* Read again whenever the collection, the scenes or the layers change. */
+    property var sources: []
+    function refresh() { sources = EngineController.mediaSources() }
+    readonly property var shownSources: view.visibleOnly ? sources.filter(m => m.shown) : sources
+    Component.onCompleted: refresh()
+    Connections {
+        target: EngineController
+        function onLayersChanged() { dock.refresh() }
+        function onScenesChanged() { dock.refresh() }
+        function onSelectionChanged() { dock.refresh() }
     }
 
     function clock(seconds) {
@@ -26,10 +47,10 @@ Panel {
         id: list
         anchors.fill: parent
         anchors.margins: 6
-        spacing: 6
+        spacing: 4
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        model: dock.sources
+        model: dock.shownSources
         ScrollBar.vertical: ScrollBar {}
 
         delegate: Rectangle {
@@ -44,7 +65,7 @@ Panel {
                 : media.waiting ? qsTr("Loading…") : media.ended ? qsTr("Ended") : media.paused ? qsTr("Paused") : qsTr("Playing")
 
             width: ListView.view.width - (list.ScrollBar.vertical.visible ? 10 : 0)
-            height: body.implicitHeight + 20
+            height: body.implicitHeight + 12
             radius: 6
             color: Theme.gutter
             border.width: modelData.onAir ? 1 : 0
@@ -61,21 +82,21 @@ Panel {
 
             ColumnLayout {
                 id: body
-                x: 10; y: 10
-                width: parent.width - 20
-                spacing: 8
+                x: 8; y: 6
+                width: parent.width - 16
+                spacing: 4
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 8
-                    FluxIcon { name: card.modelData.icon; size: 16; color: Theme.muted }
+                    spacing: 6
+                    FluxIcon { name: card.modelData.icon; size: 14; color: Theme.muted }
                     Text {
                         Layout.fillWidth: true
                         text: card.modelData.name
                         elide: Text.ElideRight
                         color: Theme.bright
                         font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSize
+                        font.pixelSize: Theme.smallFontSize + 1
                         font.weight: Font.DemiBold
                     }
                     Text {
@@ -87,10 +108,10 @@ Panel {
                     }
                     Rectangle {
                         visible: card.modelData.onAir
-                        width: airText.implicitWidth + 12; height: 18; radius: 9
+                        width: airText.implicitWidth + 10; height: 15; radius: 7.5
                         color: "#c0392b"
                         Text { id: airText; anchors.centerIn: parent; text: qsTr("ON AIR"); color: "white"
-                               font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize - 1; font.weight: Font.Bold }
+                               font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize - 2; font.weight: Font.Bold }
                     }
                     Text {
                         text: card.stateText
@@ -102,7 +123,7 @@ Panel {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: 2
                     FluxButton {
                         iconName: "previous"; compact: true; tone: "transparent"
                         visible: (card.media.count || 0) > 1
@@ -111,9 +132,9 @@ Panel {
                     }
                     FluxButton {
                         visible: !card.live
+                        compact: true
                         iconName: card.playing ? "pause" : "play"
-                        text: card.playing ? qsTr("Pause") : card.media.ended ? qsTr("Play again") : qsTr("Play")
-                        ToolTip.visible: hovered; ToolTip.text: card.playing ? qsTr("Pause") : qsTr("Play")
+                        ToolTip.visible: hovered; ToolTip.text: card.playing ? qsTr("Pause") : card.media.ended ? qsTr("Play again") : qsTr("Play")
                         onClicked: card.control(card.playing ? "pause" : "play")
                     }
                     FluxButton {
@@ -128,44 +149,43 @@ Panel {
                         ToolTip.text: card.live ? qsTr("Connect again") : qsTr("From the start")
                         onClicked: card.control("restart")
                     }
-                    Item { Layout.fillWidth: true }
+                    FluxSlider {
+                        id: seek
+                        visible: card.seekable
+                        Layout.fillWidth: true
+                        from: 0
+                        to: Math.max(0.001, card.media.duration || 0)
+                        value: pressed ? value : (card.media.position || 0)
+                        onMoved: card.control("seek", value)
+                    }
+                    Item { visible: !card.seekable; Layout.fillWidth: true }
+                    /* Elapsed or remaining time: click to change. */
                     Text {
                         visible: card.seekable
-                        text: dock.clock(card.media.position) + " / " + dock.clock(card.media.duration)
+                        text: (dock.view.remaining ? "-" + dock.clock((card.media.duration || 0) - (card.media.position || 0))
+                                                   : dock.clock(card.media.position)) + " / " + dock.clock(card.media.duration)
                         color: Theme.text
                         font.family: Theme.monoFamily
                         font.pixelSize: Theme.smallFontSize
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: dock.setView({ remaining: !dock.view.remaining }) }
+                        ToolTip.visible: timeHover.hovered
+                        ToolTip.text: dock.view.remaining ? qsTr("Remaining time: click for elapsed time") : qsTr("Elapsed time: click for remaining time")
+                        HoverHandler { id: timeHover }
                     }
-                }
-
-                FluxSlider {
-                    id: seek
-                    visible: card.seekable
-                    Layout.fillWidth: true
-                    from: 0
-                    to: Math.max(0.001, card.media.duration || 0)
-                    value: pressed ? value : (card.media.position || 0)
-                    onMoved: card.control("seek", value)
-                }
-                Text {
-                    visible: card.seekable
-                    Layout.alignment: Qt.AlignRight
-                    text: qsTr("-%1 left").arg(dock.clock((card.media.duration || 0) - (card.media.position || 0)))
-                    color: Theme.muted
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.smallFontSize
                 }
             }
         }
     }
 
     Text {
-        visible: dock.sources.length === 0
+        visible: dock.shownSources.length === 0
         anchors.centerIn: parent
         width: parent.width - 32
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
-        text: qsTr("No media sources yet.\nDrop video or audio files on the Sources list to add them.")
+        text: dock.sources.length > 0 ? qsTr("No visible or active media sources.")
+            : qsTr("No media sources yet.\nDrop video or audio files on the Sources list to add them.")
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize

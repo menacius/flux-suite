@@ -1,8 +1,9 @@
 import QtQuick
-import QtQuick.Effects
 
-/* A Tabler icon from resources/icons in any colour: the glyph's alpha masks
- * a solid fill, so the colour is exact. */
+/* A Tabler icon from resources/icons in any colour: the glyph's coverage
+ * (its alpha) times the colour, in one small shader (shaders/icon.frag), so
+ * the colour is exact. No layers: the Image is sampled as it is, shared by
+ * every icon of the same name and size (the image cache). */
 Item {
     id: root
     property string name
@@ -11,8 +12,8 @@ Item {
     implicitWidth: size
     implicitHeight: size
 
-    /* The glyph's coverage as a texture at the screen's pixel density, so
-     * the anti-aliased edges of the SVG survive. */
+    /* Rasterised at twice the screen's pixel density and mipmapped, so the
+     * anti-aliased edges of the SVG survive at any scale. */
     Image {
         id: glyph
         anchors.fill: parent
@@ -22,27 +23,12 @@ Item {
         smooth: true
         mipmap: true
         visible: false
-        layer.enabled: true
-        layer.smooth: true
-        layer.textureSize: Qt.size(Math.ceil(root.size * Screen.devicePixelRatio),
-                                   Math.ceil(root.size * Screen.devicePixelRatio))
     }
-    Rectangle {
-        id: fill
+    ShaderEffect {
         anchors.fill: parent
-        color: root.color
-        visible: false
-        layer.enabled: true
-    }
-    /* MultiEffect's mask is a hard threshold by default, which made the
-     * edges jagged. Its lower edge is smoothstep(t(1 + s) - s, t(1 + s), alpha):
-     * t = 0.5 and s = 1 give smoothstep(0, 1, alpha), the glyph's own coverage. */
-    MultiEffect {
-        anchors.fill: parent
-        source: fill
-        maskEnabled: true
-        maskSource: glyph
-        maskThresholdMin: 0.5
-        maskSpreadAtMin: 1.0
+        visible: glyph.status === Image.Ready
+        property var source: glyph
+        property color color: root.color
+        fragmentShader: "qrc:/shaders/icon.frag.qsb"
     }
 }

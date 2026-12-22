@@ -36,19 +36,45 @@ std::string value(const SourceSettings &settings, const char *key)
 
 } // namespace
 
+/* The visible sources of a scene; a scene source also brings those of the
+ * scene it shows (and so on). */
 std::set<SourceId> EngineController::sceneSources(SceneId id) const
 {
     std::set<SourceId> sources;
-    if (const Scene *scene = findScene(id)) {
-        for (const Layer &layer : scene->layers)
-            if (layer.visible)
+    std::set<SceneId> visited;
+    std::vector<SceneId> pending{id};
+    while (!pending.empty()) {
+        const SceneId current = pending.back();
+        pending.pop_back();
+        if (!visited.insert(current).second)
+            continue;
+        const Scene *scene = findScene(current);
+        if (!scene)
+            continue;
+        const auto add = [&](const std::vector<Layer> &layers) {
+            for (const Layer &layer : layers) {
+                if (!layer.visible)
+                    continue;
                 sources.insert(layer.source);
+                if (const SceneId nested = shownScene(layer.source))
+                    pending.push_back(nested);
+            }
+        };
+        add(scene->layers);
         for (const auto &[canvas, layers] : scene->canvasLayers)
-            for (const Layer &layer : layers)
-                if (layer.visible)
-                    sources.insert(layer.source);
+            add(layers);
     }
     return sources;
+}
+
+/* The scene a scene source shows, 0 for any other source. */
+SceneId EngineController::shownScene(SourceId source) const
+{
+    const SourceRecord *record = findSource(source);
+    if (!record || record->kind != SourceKind::Scene)
+        return 0;
+    const auto found = record->settings.find("scene");
+    return found == record->settings.end() ? 0 : SceneId(QString::fromStdString(found->second).toULongLong());
 }
 
 /* The keys are the OBS title source's (PROP_CAMERA_OVERRIDE, scene_mask_*),

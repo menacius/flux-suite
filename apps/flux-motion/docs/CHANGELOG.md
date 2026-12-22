@@ -1,3 +1,11 @@
+# 2027 - v.0.8.60-alpha — Development Version 594
+
+- Extruded 3D Clock text builds the walls of every digit ahead, starting with
+  its first picture: the first second changes after a cue no longer hold up a
+  frame while a new digit's geometry is built.
+- The renderer serving Flux Broadcaster sends rows changed on air on their
+  own, draws only the graphics shown, and logs frames it submits late.
+
 # 2027 - v.0.8.60-alpha — Development Version 589
 
 - Flux Flare: a lens flare designer with a stack of lens objects, presets, 2D, 3D

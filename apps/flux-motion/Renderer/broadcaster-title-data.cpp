@@ -632,19 +632,19 @@ void BroadcasterTitleData::external_update(const std::string &sourceId, bool tab
     linkedDirty_ = true;
     if (!tableChanged)
         return;
-    bool changed = false;
+    std::vector<std::string> changed;
     for (const auto &title : TitleDataStore::instance().titles()) {
         if (!title || title->live_text_table_bindings.empty() || !synchronize_tables(title, sourceId))
             continue;
         refresh_active_row(title);
         CacheManager::instance().refreshLiveCueStructureAsync(title);
-        changed = true;
+        changed.push_back(title->id);
     }
-    if (!changed)
+    if (changed.empty())
         return;
     TitleDataStore::instance().touch_runtime_change();
     if (hooks_.changed)
-        hooks_.changed();
+        hooks_.changed(changed);
 }
 
 /* Whatever changed a variable (this window, its data source or the Flux
@@ -690,7 +690,7 @@ void BroadcasterTitleData::tick()
 void BroadcasterTitleData::apply_variables_on_air(const std::vector<std::string> &names)
 {
     auto &store = fxm::variables::Store::instance();
-    bool changed = false;
+    std::vector<std::string> changed;
     for (const auto &title : TitleDataStore::instance().titles()) {
         if (!title || title->live_text_rows.empty())
             continue;
@@ -700,7 +700,7 @@ void BroadcasterTitleData::apply_variables_on_air(const std::vector<std::string>
         if (!references)
             continue;
         CacheManager::instance().refreshLiveCueStructureAsync(title);
-        changed = true;
+        changed.push_back(title->id);
         const int row = title->current_cue_row;
         if (row < 0 || row >= int(title->live_text_rows.size()))
             continue;
@@ -729,11 +729,11 @@ void BroadcasterTitleData::apply_variables_on_air(const std::vector<std::string>
             fxm::variables::OnAirRequests::instance().post(title->id, immediate);
         }
     }
-    if (!changed)
+    if (changed.empty())
         return;
     TitleDataStore::instance().touch_runtime_change();
     if (hooks_.changed)
-        hooks_.changed();
+        hooks_.changed(changed);
 }
 
 /* Cues a title again once the outro of an automatic uncue has finished. */

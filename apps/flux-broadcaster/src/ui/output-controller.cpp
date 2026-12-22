@@ -1315,11 +1315,16 @@ QVariantList OutputController::channels() const
     return channelList(false);
 }
 
-QVariantList OutputController::channelList(bool all) const
+QVariantList OutputController::channelsFor(bool visibleOnly) const
+{
+    return channelList(false, visibleOnly);
+}
+
+QVariantList OutputController::channelList(bool all, bool visibleOnly) const
 {
     QVariantList list;
     for (const Channel &channel : m_channels) {
-        if (!all && !channel.global && !channel.inProgram && !channel.inPreview)
+        if (!all && visibleOnly && !channel.global && !channel.inProgram && !channel.inPreview)
             continue;
         if (!all && channel.input && !channel.input->hasSound())
             continue;
@@ -1443,8 +1448,11 @@ void OutputController::setChannelPan(const QString &id, double pan)
         m_manager->mixer().setPan(id.toStdString(), float(pan / 100.0));
         if (EngineController *engine = EngineController::instance())
             engine->setSourceAudio(id.toULongLong(), QStringLiteral("pan"), QString::number(pan));
+        /* No channelsChanged, as for the volume: it rebuilds the mixer's
+         * strips, which would destroy the pan control being dragged. The
+         * control holds its own value. */
+        return;
     }
-    emit channelsChanged();
 }
 
 void OutputController::setChannelOffset(const QString &id, double ms)

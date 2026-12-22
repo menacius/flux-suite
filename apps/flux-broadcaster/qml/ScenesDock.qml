@@ -32,24 +32,31 @@ Panel {
         ToolTip.visible: hovered && !viewMenu.visible; ToolTip.text: qsTr("View")
         onClicked: viewMenu.visible ? viewMenu.close() : viewMenu.open()
     }
+    /* From the right: Add, Up, Down, Remove, Filters, then View. */
     toolbar: [
-        FluxButton { iconName: "add"; compact: true; tone: "transparent"
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("Add scene")
-                     onClicked: EngineController.addScene() },
-        FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: EngineController.scenes.length > 1
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("Remove scene")
-                     onClicked: EngineController.removeScene(EngineController.editIndex) },
         FluxButton { iconName: "filter"; compact: true; tone: "transparent"; enabled: EngineController.editIndex >= 0
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Scene filters")
                      onClicked: sceneSettings.edit(EngineController.editIndex) },
-        FluxButton { iconName: "move-up"; compact: true; tone: "transparent"; enabled: EngineController.editIndex > 0
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("Move scene up")
-                     onClicked: EngineController.moveScene(EngineController.editIndex, -1) },
+        FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: EngineController.scenes.length > 1
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Remove scene")
+                     onClicked: EngineController.removeScene(EngineController.editIndex) },
         FluxButton { iconName: "move-down"; compact: true; tone: "transparent"
                      enabled: EngineController.editIndex >= 0 && EngineController.editIndex < EngineController.scenes.length - 1
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Move scene down")
-                     onClicked: EngineController.moveScene(EngineController.editIndex, 1) }
+                     onClicked: EngineController.moveScene(EngineController.editIndex, 1) },
+        FluxButton { iconName: "move-up"; compact: true; tone: "transparent"; enabled: EngineController.editIndex > 0
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Move scene up")
+                     onClicked: EngineController.moveScene(EngineController.editIndex, -1) },
+        FluxButton { iconName: "add"; compact: true; tone: "transparent"
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Add scene")
+                     onClicked: EngineController.addScene() }
     ]
+
+    /* Right-click on the empty part of the list or grid. */
+    FluxMenu {
+        id: emptyMenu
+        FluxMenuItem { iconName: "add"; text: qsTr("Add scene"); onTriggered: EngineController.addScene() }
+    }
 
     /* View options, under the view button. */
     Popup {
@@ -226,6 +233,13 @@ Panel {
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         onContentHeightChanged: Qt.callLater(() => list.positionViewAtIndex(Math.max(0, EngineController.editIndex), ListView.Contain))
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: (point) => {
+                if (!list.itemAt(point.position.x + list.contentX, point.position.y + list.contentY))
+                    emptyMenu.popup()
+            }
+        }
         delegate: SelectableRow {
             id: sceneRow
             required property int index
@@ -255,6 +269,16 @@ Panel {
                 acceptedButtons: Qt.LeftButton
                 onDoubleTapped: rowRename.start(sceneRow.modelData.name)
             }
+            /* To the Downstream Keyer. */
+            DragHandler {
+                id: rowDrag
+                target: null
+                acceptedButtons: Qt.LeftButton
+            }
+            Drag.active: rowDrag.active
+            Drag.dragType: Drag.Automatic
+            Drag.supportedActions: Qt.CopyAction
+            Drag.mimeData: ({ "application/x-flux-scene": String(sceneRow.modelData.id) })
             TapHandler {
                 acceptedButtons: Qt.RightButton
                 onTapped: dock.openMenu(sceneRow.index, () => rowRename.start(sceneRow.modelData.name))
@@ -282,6 +306,13 @@ Panel {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: (point) => {
+                if (!grid.itemAt(point.position.x + grid.contentX, point.position.y + grid.contentY))
+                    emptyMenu.popup()
+            }
+        }
         delegate: Item {
             id: tile
             required property int index
@@ -331,6 +362,16 @@ Panel {
                     font.pixelSize: Theme.smallFontSize
                 }
             }
+            /* To the Downstream Keyer. */
+            DragHandler {
+                id: tileDrag
+                target: null
+                acceptedButtons: Qt.LeftButton
+            }
+            Drag.active: tileDrag.active
+            Drag.dragType: Drag.Automatic
+            Drag.supportedActions: Qt.CopyAction
+            Drag.mimeData: ({ "application/x-flux-scene": String(tile.modelData.id) })
             MouseArea {
                 id: tileMouse
                 anchors.fill: parent

@@ -23,6 +23,8 @@ const char *source_kind_id(SourceKind kind)
     case SourceKind::Browser: return "browser";
     case SourceKind::WhipInput: return "whip";
     case SourceKind::Plugin: return "plugin";
+    case SourceKind::Scene: return "scene";
+    case SourceKind::Slideshow: return "slideshow";
     }
     return "unknown";
 }
@@ -32,7 +34,8 @@ bool source_kind_from_id(const std::string &id, SourceKind &kind)
     for (SourceKind candidate : {SourceKind::TestPattern, SourceKind::Color, SourceKind::Display,
                                  SourceKind::Window, SourceKind::Camera, SourceKind::Image, SourceKind::Title,
                                  SourceKind::AudioInput, SourceKind::AudioOutput, SourceKind::AudioApplication,
-                                 SourceKind::Media, SourceKind::Ndi, SourceKind::Browser, SourceKind::WhipInput, SourceKind::Plugin}) {
+                                 SourceKind::Media, SourceKind::Ndi, SourceKind::Browser, SourceKind::WhipInput, SourceKind::Plugin,
+                                 SourceKind::Scene, SourceKind::Slideshow}) {
         if (id == source_kind_id(candidate)) {
             kind = candidate;
             return true;

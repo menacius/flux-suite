@@ -667,33 +667,34 @@ Panel {
         onClosed: dock.detachLiveText(false)
     }
 
+    /* From the right: Add, Remove, View, Visibility. */
     actions: [
-        FluxButton {
-            id: viewButton
-            iconName: dock.mode === "grid" ? "view-grid" : dock.mode === "thumbs" ? "view-thumbs" : "view-list"
-            compact: true; tone: "transparent"
-            ToolTip.visible: hovered && !viewMenu.visible; ToolTip.text: qsTr("View")
-            onClicked: viewMenu.visible ? viewMenu.close() : viewMenu.open()
-        },
         FluxButton {
             iconName: "visible"; compact: true; tone: "transparent"
             checked: dock.view.visibleOnly === true
             ToolTip.visible: hovered
             ToolTip.text: qsTr("Show only titles and graphics used by currently visible or active sources")
             onClicked: dock.setView({ visibleOnly: !dock.view.visibleOnly })
+        },
+        FluxButton {
+            id: viewButton
+            iconName: dock.mode === "grid" ? "view-grid" : dock.mode === "thumbs" ? "view-thumbs" : "view-list"
+            compact: true; tone: "transparent"
+            ToolTip.visible: hovered && !viewMenu.visible; ToolTip.text: qsTr("View")
+            onClicked: viewMenu.visible ? viewMenu.close() : viewMenu.open()
         }
     ]
     toolbar: [
+        FluxButton {
+            iconName: "remove"; compact: true; tone: "transparent"; enabled: dock.selected !== null
+            ToolTip.visible: hovered; ToolTip.text: qsTr("Delete")
+            onClicked: dock.deleteTitles()
+        },
         FluxButton {
             id: addTitleButton
             iconName: "add"; compact: true; tone: "transparent"
             ToolTip.visible: hovered; ToolTip.text: qsTr("Add a blank title or create one from a template")
             onClicked: dock.openMenu(addTitleButton, dock.addItems())
-        },
-        FluxButton {
-            iconName: "remove"; compact: true; tone: "transparent"; enabled: dock.selected !== null
-            ToolTip.visible: hovered; ToolTip.text: qsTr("Delete")
-            onClicked: dock.deleteTitles()
         }
     ]
 
@@ -753,20 +754,6 @@ Panel {
         id: cueTools
         spacing: 2
         visible: parent !== dock.bodyItem
-        DockButton { iconName: "move-up"; tip: qsTr("Move cue up")
-                     enabled: dock.hasRows && dock.actionRows.length > 0 && dock.actionRows[0] > 0
-                     onTapped: dock.moveRow(-1) }
-        DockButton { iconName: "move-down"; tip: qsTr("Move cue down")
-                     enabled: dock.hasRows && dock.actionRows.length > 0 && dock.actionRows[0] < dock.rowCount - 1
-                     onTapped: dock.moveRow(1) }
-        DockButton {
-            iconName: "file-import"
-            tip: qsTr("Import: data and external data")
-            enabled: dock.hasData
-            textColor: dock.dataEnabled(dock.selected) ? dock.queuedColor : Theme.text
-            instantMenu: true
-            menuItems: () => dock.dataSourcesItems()
-        }
         DockButton {
             iconName: "settings"
             tip: qsTr("Configure live text cue table display settings")
@@ -776,6 +763,20 @@ Panel {
         }
         DockButton { iconName: "remove"; tip: qsTr("Delete the selected cue rows")
                      enabled: dock.hasRows && dock.actionRows.length > 0; onTapped: dock.deleteRows() }
+        DockButton { iconName: "move-down"; tip: qsTr("Move cue down")
+                     enabled: dock.hasRows && dock.actionRows.length > 0 && dock.actionRows[0] < dock.rowCount - 1
+                     onTapped: dock.moveRow(1) }
+        DockButton { iconName: "move-up"; tip: qsTr("Move cue up")
+                     enabled: dock.hasRows && dock.actionRows.length > 0 && dock.actionRows[0] > 0
+                     onTapped: dock.moveRow(-1) }
+        DockButton {
+            iconName: "file-import"
+            tip: qsTr("Import: data and external data")
+            enabled: dock.hasData
+            textColor: dock.dataEnabled(dock.selected) ? dock.queuedColor : Theme.text
+            instantMenu: true
+            menuItems: () => dock.dataSourcesItems()
+        }
         DockButton { iconName: "add"; tip: qsTr("Add a cue row"); enabled: dock.hasRows; onTapped: dock.addRow() }
     }
 
@@ -1408,6 +1409,13 @@ Panel {
                     Keys.onDeletePressed: dock.deleteTitles()
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {}
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: (point) => {
+                            if (!titleList.itemAt(point.position.x + titleList.contentX, point.position.y + titleList.contentY))
+                                dock.openMenu(titleList, dock.addItems(), point.position.x, point.position.y)
+                        }
+                    }
                     delegate: Rectangle {
                         id: titleRow
                         required property int index
@@ -1502,6 +1510,13 @@ Panel {
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {}
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: (point) => {
+                            if (!titleGrid.itemAt(point.position.x + titleGrid.contentX, point.position.y + titleGrid.contentY))
+                                dock.openMenu(titleGrid, dock.addItems(), point.position.x, point.position.y)
+                        }
+                    }
                     delegate: Item {
                         id: tile
                         required property int index
@@ -1773,6 +1788,13 @@ Panel {
                 flickableDirection: Flickable.HorizontalAndVerticalFlick
                 contentWidth: dock.tableWidth(width)
                 ScrollBar.vertical: ScrollBar {}
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: (point) => {
+                        if (!cueList.itemAt(point.position.x + cueList.contentX, point.position.y + cueList.contentY))
+                            dock.openEmptyRowMenu(cueList, point.position.x, point.position.y)
+                    }
+                }
                 ScrollBar.horizontal: ScrollBar { policy: cueList.contentWidth > cueList.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
                 /* Shift and the wheel: across the columns. */
                 WheelHandler {
@@ -2073,6 +2095,13 @@ Panel {
         }
     }
 
+    function openEmptyRowMenu(item, x, y) {
+        openMenu(item, [
+            { icon: "fxm-add", label: qsTr("Add row"), enabled: hasRows, run: () => dock.addRow() },
+            "-",
+            { icon: "none", label: qsTr("Clear all live text cues"), enabled: hasRows && rowCount > 0, run: () => clearPopup.open() }
+        ], x, y)
+    }
     function openRowMenu(row, item, x, y) {
         if (highlighted.indexOf(row) < 0)
             selectRow(row, 0)

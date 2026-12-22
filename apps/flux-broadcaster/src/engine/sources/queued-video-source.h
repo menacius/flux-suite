@@ -6,17 +6,36 @@
  * The producer (the source's own thread) submits frames, NV12 or BGRA,
  * packed at their width; at each tick the engine uploads the newest frame
  * whose time has come and drops the older ones, so the source keeps its own
- * pace whatever the canvas frame rate. Frames due later wait in the queue. */
+ * pace whatever the canvas frame rate. Frames due later wait in the queue.
+ *
+ * A frame may instead be on the GPU already (GpuFrame): a texture shared
+ * with the producer's D3D11 device, shown as it is, without a copy. */
 
 #include "frame-cadence.h"
 #include "frame-health.h"
 #include "source.h"
 
+#include <atomic>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <vector>
 
 namespace flux::broadcaster::engine {
+
+/* A picture on the GPU: NV12, BT.709 limited range, in a texture the engine
+ * opened from the producer's device. It may be read once the engine's queue
+ * has waited for `ready` to reach readyValue; the engine notes in readUntil
+ * the frame fence value of its last read, and the producer writes the
+ * texture again only when nothing holds the frame and, on the GPU, after
+ * that value. */
+struct GpuFrame {
+    ComPtr<ID3D12Resource> texture;
+    std::uint32_t width = 0, height = 0;
+    ComPtr<ID3D12Fence> ready;
+    std::uint64_t readyValue = 0;
+    std::atomic<std::uint64_t> readUntil{0};
+};
 
 struct QueuedFrame {
     enum class Format { Nv12, Bgra, Bgrx };
@@ -26,6 +45,8 @@ struct QueuedFrame {
      * even). Bgra: rows of width * 4 bytes, straight alpha; Bgrx the same
      * with the alpha ignored. */
     std::vector<std::uint8_t> data;
+    /* Instead of data: the picture on the GPU (Nv12, width x height). */
+    std::shared_ptr<GpuFrame> gpu;
     double time = 0; /* media clock seconds */
 };
 
@@ -36,8 +57,10 @@ public:
      * arrive; files are always ok. */
     SourceHealth health() const override;
 
-    /* Frames waiting, for producers that pace themselves. */
+    /* Frames waiting, for producers that pace themselves; of them, those on
+     * the GPU. */
     std::size_t queued() const;
+    std::size_t queuedOnGpu() const;
 
 protected:
     /* Any thread. Frames are expected in time order; one earlier than the
@@ -62,6 +85,10 @@ protected:
 
 private:
     bool upload(SourceFrameContext &frame, const QueuedFrame &queued);
+    /* A frame's memory back to the spares (with m_mutex held). */
+    void recycleLocked(std::vector<std::uint8_t> &&data);
+    /* Stops showing the GPU frame; its texture lives until the GPU is done. */
+    void dropGpuPicture(std::uint64_t frameFence);
 
     mutable std::mutex m_mutex;
     std::deque<QueuedFrame> m_queue;
@@ -77,6 +104,8 @@ private:
     std::uint32_t m_textureWidth = 0, m_textureHeight = 0;
     bool m_havePicture = false;
     std::uint64_t m_lastFrameFence = 0;
+    /* The GPU frame shown, instead of m_texture. */
+    std::shared_ptr<GpuFrame> m_gpu;
     std::vector<std::pair<ComPtr<ID3D12Resource>, std::uint64_t>> m_retired;
 };
 

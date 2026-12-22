@@ -283,7 +283,7 @@ int main(int argc, char *argv[])
             }
             if (api == QSGRendererInterface::Direct3D12) {
                 window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceAndContext(
-                    engine->context().device(), engine->context().queue()));
+                    engine->context().device(), engine->context().interfaceQueue()));
             }
             QQuickGraphicsConfiguration config = window->graphicsConfiguration();
             config.setTimestamps(true);

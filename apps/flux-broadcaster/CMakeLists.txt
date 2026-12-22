@@ -13,8 +13,8 @@ flux_extract_numeric_version("${FLUX_BROADCASTER_VERSION_LABEL}"
 project(flux-broadcaster VERSION ${FLUX_BROADCASTER_NUMERIC_VERSION} LANGUAGES CXX)
 flux_extract_semver("${FLUX_BROADCASTER_VERSION_LABEL}"
                     FLUX_BROADCASTER_SEMANTIC_VERSION)
-flux_read_development_version("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
-                              FLUX_BROADCASTER_DEVELOPMENT_VERSION)
+flux_read_optional_development_version("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
+                                       FLUX_BROADCASTER_DEVELOPMENT_VERSION)
 flux_generate_rc_version_header("${CMAKE_CURRENT_SOURCE_DIR}/VERSION.txt"
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
@@ -61,6 +61,7 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/sources/camera-source.cpp
     src/engine/sources/camera-source.h
     src/engine/sources/image-source.cpp
+    src/engine/sources/slideshow-source.cpp
     src/engine/sources/image-source.h
     src/engine/sources/title-source.cpp
     src/engine/sources/title-source.h
@@ -193,7 +194,7 @@ find_program(FLUX_FXC fxc
 set(FLUX_BROADCASTER_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/compositor.hlsl")
 set(FLUX_BROADCASTER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
 set(FLUX_BROADCASTER_SHADER_HEADERS)
-foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_linear ps_filter ps_test_pattern ps_copy ps_crossfade ps_monitor ps_luma ps_chroma ps_fsr_easu ps_fsr_rcas)
+foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_linear ps_unpremultiply ps_filter ps_test_pattern ps_copy ps_downscale ps_crossfade ps_monitor ps_luma ps_chroma ps_fsr_easu ps_fsr_rcas)
     if(entry MATCHES "^vs_")
         set(profile vs_5_1)
     else()
@@ -300,6 +301,11 @@ set(FLUX_BROADCASTER_QML
     qml/FluxSwitch.qml
     qml/SourceSettingsWindow.qml
     qml/SceneSettingsWindow.qml
+    qml/GroupSettingsWindow.qml
+    qml/GuidesOverlay.qml
+    qml/ScreenPickerOverlay.qml
+    qml/GuideCatalog.qml
+    qml/GuidesSettings.qml
     qml/FormCheck.qml
     qml/FormChoice.qml
     qml/FormField.qml
@@ -374,6 +380,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/layout-store.h
         src/ui/app-settings.cpp
         src/ui/app-settings.h
+        src/ui/screen-picker.cpp
+        src/ui/screen-picker.h
         src/ui/workspace.cpp
         src/ui/workspace.h
         src/ui/title-store.cpp
@@ -413,11 +421,11 @@ qt_add_resources(flux-broadcaster "flux_broadcaster_app_icon"
 if(TARGET Qt6::ShaderTools)
     qt_add_shaders(flux-broadcaster "flux_broadcaster_shaders"
         PREFIX "/"
-        FILES shaders/monitor.vert shaders/monitor.frag)
+        FILES shaders/monitor.vert shaders/monitor.frag shaders/icon.frag)
 else()
     qt_add_resources(flux-broadcaster "flux_broadcaster_shaders"
         PREFIX "/"
-        FILES shaders/monitor.vert.qsb shaders/monitor.frag.qsb)
+        FILES shaders/monitor.vert.qsb shaders/monitor.frag.qsb shaders/icon.frag.qsb)
 endif()
 
 # Run from the build tree: copy the Qt runtime next to the executable.

@@ -62,25 +62,23 @@ Panel {
         return true
     }
 
+    /* From the right: Add, Up, Down, Remove, Settings. */
     toolbar: [
-        FluxButton { id: addButton; iconName: "add"; compact: true; tone: "transparent"
-                     ToolTip.visible: hovered && !addSource.adding; ToolTip.text: qsTr("Add source")
-                     onClicked: addSource.open(addButton) },
-        FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: dock.selection.length > 0
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("Remove source")
-                     onClicked: dock.confirmRemove() },
-        FluxButton { iconName: "filter"; compact: true; tone: "transparent"; enabled: dock.current >= 0
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("Source filters")
-                     onClicked: dock.editSettings("filters") },
         FluxButton { iconName: "settings"; compact: true; tone: "transparent"; enabled: dock.current >= 0
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Source properties")
                      onClicked: dock.editSettings() },
+        FluxButton { iconName: "remove"; compact: true; tone: "transparent"; enabled: dock.selection.length > 0
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Remove source")
+                     onClicked: dock.confirmRemove() },
+        FluxButton { iconName: "move-down"; compact: true; tone: "transparent"; enabled: dock.selection.length > 0
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Move down")
+                     onClicked: EngineController.orderSelected("down") },
         FluxButton { iconName: "move-up"; compact: true; tone: "transparent"; enabled: dock.selection.length > 0
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Move up")
                      onClicked: EngineController.orderSelected("up") },
-        FluxButton { iconName: "move-down"; compact: true; tone: "transparent"; enabled: dock.selection.length > 0
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("Move down")
-                     onClicked: EngineController.orderSelected("down") }
+        FluxButton { id: addButton; iconName: "add"; compact: true; tone: "transparent"
+                     ToolTip.visible: hovered && !addSource.adding; ToolTip.text: qsTr("Add source")
+                     onClicked: addSource.open(addButton) }
     ]
 
     AddSourceMenu {
@@ -99,6 +97,8 @@ Panel {
         onAccepted: group ? EngineController.removeGroup(group) : EngineController.removeSelected()
         Text { width: confirm.availableWidth; wrapMode: Text.WordWrap; text: confirm.text; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
     }
+
+    GroupSettingsWindow { id: groupSettings }
 
     /* A new name for a source or a group. */
     FluxDialog {
@@ -223,10 +223,20 @@ Panel {
         FluxMenuItem { iconName: "settings"; text: qsTr("Settings…"); onTriggered: dock.editSettings() }
     }
 
+    /* Right-click on the empty part of the list. */
+    FluxMenu {
+        id: emptyMenu
+        FluxMenuItem { iconName: "add"; text: qsTr("Add source…"); onTriggered: addSource.open(null) }
+        FluxMenuItem { iconName: "link"; text: qsTr("Paste reference"); enabled: EngineController.canPaste; onTriggered: EngineController.pasteLayers(true) }
+        FluxMenuItem { iconName: "clipboard"; text: qsTr("Paste duplicate"); enabled: EngineController.canPaste; onTriggered: EngineController.pasteLayers(false) }
+        FluxMenuItem { iconName: "clipboard"; text: qsTr("Paste filters"); enabled: EngineController.canPasteFilters && dock.current >= 0; onTriggered: EngineController.pasteFilters() }
+    }
+
     FluxMenu {
         id: groupMenu
         property var group: ({})
         FluxMenuItem { iconName: "rename"; text: qsTr("Rename"); onTriggered: renamer.start(0, groupMenu.group.name, groupMenu.group.group) }
+        FluxMenuItem { iconName: "filter"; text: qsTr("Filters…"); onTriggered: groupSettings.edit(groupMenu.group.group, groupMenu.group.name) }
         FluxMenuItem { iconName: "folder"; text: qsTr("Ungroup"); onTriggered: EngineController.ungroup(groupMenu.group.group) }
         FluxMenuItem { iconName: "remove"; text: qsTr("Remove group and its sources")
                    onTriggered: { confirm.group = groupMenu.group.group
@@ -284,6 +294,13 @@ Panel {
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
         Keys.onPressed: (event) => event.accepted = dock.handleKey(event)
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: (point) => {
+                if (!list.itemAt(point.position.x + list.contentX, point.position.y + list.contentY))
+                    emptyMenu.popup()
+            }
+        }
 
         /* Where a dragged row would go: the y of the line, -1 while none. */
         property real dropY: -1
@@ -398,6 +415,10 @@ Panel {
                     text: entry.header && entry.header.expanded ? "▾" : "▸"
                     color: Theme.muted
                     font.pixelSize: Theme.fontSize + 2
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    Layout.preferredWidth: 20
+                    Layout.preferredHeight: parent.height
                     TapHandler {
                         gesturePolicy: TapHandler.ReleaseWithinBounds
                         onTapped: EngineController.setGroupFlag(entry.header.group, "expanded", !entry.header.expanded)
@@ -448,10 +469,21 @@ Panel {
         anchors.fill: parent
         enabled: dock.editable
         readonly property string graphicMime: "application/x-flux-graphic"
+        /* A scene dragged from the Scenes dock becomes a scene source. */
+        readonly property string sceneMime: "application/x-flux-scene"
+        function otherScenes() { return EngineController.targets("scene").map(t => t.id) }
         onEntered: (drag) => drag.accepted = drag.formats.indexOf(graphicMime) >= 0
+                                             || drag.formats.indexOf(sceneMime) >= 0
                                              || (drag.hasUrls && EngineController.acceptsFiles(drag.urls, "sources"))
         onDropped: (drop) => {
-            if (drop.formats.indexOf(graphicMime) >= 0) {
+            if (drop.formats.indexOf(sceneMime) >= 0) {
+                const allowed = otherScenes()
+                drop.getDataAsString(sceneMime).split("\n").forEach(id => {
+                    if (id !== "" && allowed.indexOf(id) >= 0)
+                        EngineController.addSource("scene", id, "", "", true)
+                })
+                drop.acceptProposedAction()
+            } else if (drop.formats.indexOf(graphicMime) >= 0) {
                 drop.getDataAsString(graphicMime).split("\n").forEach(id => { if (id !== "") EngineController.addGraphicToScene(id) })
                 drop.acceptProposedAction()
             } else

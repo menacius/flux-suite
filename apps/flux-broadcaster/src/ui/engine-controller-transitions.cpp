@@ -184,7 +184,7 @@ int EngineController::addTransition(const QString &kind, const QString &name)
     m_currentTransition = record.id;
     emit transitionsChanged();
     emit transitionChanged();
-    m_saveTimer.start();
+    touched();
     return record.id;
 }
 
@@ -224,7 +224,7 @@ void EngineController::renameTransition(int id, const QString &name)
             emit transitionsChanged();
             emit transitionChanged();
             emit audioSourcesChanged();
-            m_saveTimer.start();
+            touched();
             return;
         }
 }
@@ -311,7 +311,7 @@ void EngineController::setCurrentTransition(int id)
         return;
     m_currentTransition = id;
     emit transitionChanged();
-    m_saveTimer.start();
+    touched();
 }
 
 /* ---- quick transitions ---- */
@@ -342,7 +342,7 @@ void EngineController::addQuickTransition(int transition, int ms)
         return;
     m_quick.push_back({m_nextQuickId++, transition, std::clamp(ms, 0, 10000), false});
     emit transitionsChanged();
-    m_saveTimer.start();
+    touched();
 }
 
 void EngineController::setQuickTransition(int id, int transition, int ms, bool black)
@@ -356,7 +356,7 @@ void EngineController::setQuickTransition(int id, int transition, int ms, bool b
         quick.ms = std::clamp(ms, 0, 10000);
         quick.black = black;
         emit transitionsChanged();
-        m_saveTimer.start();
+        touched();
         return;
     }
 }
@@ -369,7 +369,7 @@ void EngineController::removeQuickTransition(int id)
             m_hotkeys.remove(hotkey);
     emit collectionHotkeysChanged();
     emit transitionsChanged();
-    m_saveTimer.start();
+    touched();
 }
 
 void EngineController::quickTransition(int id)
@@ -425,7 +425,7 @@ void EngineController::setSceneTransition(int index, int transition, int ms)
     else
         m_sceneTransitions.insert(id, {transition, std::clamp(ms, 0, 10000)});
     emit transitionsChanged();
-    m_saveTimer.start();
+    touched();
 }
 
 /* ---- running one ---- */

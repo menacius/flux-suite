@@ -23,14 +23,14 @@ Button {
             visible: control.iconName !== ""
             name: control.iconName
             size: control.compact ? 16 : 18
-            color: control.textColor
+            color: control.enabled ? control.textColor : Theme.disabled
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
             visible: control.text !== ""
             text: control.text
             font: control.font
-            color: control.textColor
+            color: control.enabled ? control.textColor : Theme.disabled
             anchors.verticalCenter: parent.verticalCenter
         }
     }

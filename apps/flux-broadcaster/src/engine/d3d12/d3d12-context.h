@@ -42,6 +42,10 @@ public:
 
     ID3D12Device *device() const { return m_device.Get(); }
     ID3D12CommandQueue *queue() const { return m_queue.Get(); }
+    /* The interface's (Qt Quick's) own queue on the device, at normal
+     * priority: its frames never wait behind the engine's, nor the engine's
+     * behind them. They meet through fences only. */
+    ID3D12CommandQueue *interfaceQueue() const { return m_interfaceQueue.Get(); }
     IDXGIAdapter1 *adapter() const { return m_adapter.Get(); }
     LUID adapterLuid() const { return m_adapterLuid; }
     const std::string &adapterName() const { return m_adapterName; }
@@ -103,6 +107,7 @@ private:
     ComPtr<IDXGIAdapter1> m_adapter;
     ComPtr<ID3D12Device> m_device;
     ComPtr<ID3D12CommandQueue> m_queue;
+    ComPtr<ID3D12CommandQueue> m_interfaceQueue;
     ComPtr<ID3D12GraphicsCommandList> m_list;
     ComPtr<ID3D12Fence> m_frameFence;
     HANDLE m_fenceEvent = nullptr;

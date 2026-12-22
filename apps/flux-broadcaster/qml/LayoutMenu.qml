@@ -113,7 +113,7 @@ Popup {
         SelectableRow {
             width: menu.width - 12
             iconName: "transition"
-            label: qsTr("Scene Switcher…")
+            label: qsTr("Scene Automations…")
             onClicked: { menu.close(); menu.switcherRequested() }
         }
     }

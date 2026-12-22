@@ -2773,6 +2773,62 @@ static fxm::extrusion::BevelProfile gpu_extrusion_bevel(
     return bevel;
 }
 
+/* A glyph's outline with its outward stroke, as its walls are built. */
+static QPainterPath gpu_glyph_solid_outline(const QPainterPath &path,
+                                            double stroke_pen)
+{
+    QPainterPath result = path.simplified();
+    if (stroke_pen > 0.0) {
+        QPainterPathStroker stroker;
+        stroker.setWidth(stroke_pen);
+        stroker.setJoinStyle(Qt::RoundJoin);
+        result = result.united(stroker.createStroke(result));
+    }
+    return result;
+}
+
+/* Walls of one glyph; any thread. 1 unit inside the outline: thin strokes
+ * are only a few pixels wide. */
+static fxm::extrusion::IndexedMesh gpu_glyph_walls(
+    const QPainterPath &solid, double depth,
+    const fxm::extrusion::BevelProfile &bevel)
+{
+    constexpr double kSampleInset = 1.0;
+    return fxm::extrusion::index_mesh(
+        fxm::extrusion::build_side_walls(solid, depth, kSampleInset, bevel));
+}
+
+/* The glyph_wall_cache key of a whole glyph, its path relative to its own
+ * corner. */
+static std::string gpu_glyph_wall_key(const QPainterPath &relative,
+                                      double depth,
+                                      const fxm::extrusion::BevelProfile &bevel,
+                                      double stroke_pen)
+{
+    std::ostringstream key_stream;
+    key_stream << std::fixed << std::setprecision(3) << depth << '|'
+               << bevel.key() << '|' << stroke_pen;
+    for (int i = 0; i < relative.elementCount(); ++i) {
+        const QPainterPath::Element element = relative.elementAt(i);
+        key_stream << '|' << static_cast<int>(element.type) << ','
+                   << element.x << ',' << element.y;
+    }
+    return key_stream.str();
+}
+
+/* Glyph walls a clock prebuild finished off the graphics thread join the
+ * cache. Graphics thread. */
+static void gpu_adopt_prebuilt_glyph_walls(TitleGpuRenderSession *session)
+{
+    std::vector<std::pair<std::string, fxm::extrusion::IndexedMesh>> ready;
+    {
+        std::lock_guard lock(session->prebuilt_glyph_walls->mutex);
+        ready.swap(session->prebuilt_glyph_walls->ready);
+    }
+    for (auto &[key, walls] : ready)
+        session->glyph_wall_cache.emplace(key, std::move(walls));
+}
+
 /* Walls of one captured text raster. Whole glyphs are cached relative to their
  * own corner; only glyphs cut by the text box are rebuilt. */
 static fxm::extrusion::IndexedMesh gpu_text_extrusion_walls(
@@ -2780,18 +2836,6 @@ static fxm::extrusion::IndexedMesh gpu_text_extrusion_walls(
     const QRectF &raster_rect, double depth,
     const fxm::extrusion::BevelProfile &bevel)
 {
-    /* 1 unit inside the outline: thin strokes are only a few pixels wide. */
-    constexpr double kSampleInset = 1.0;
-    auto solid_outline = [](const QPainterPath &path, double stroke_pen) {
-        QPainterPath result = path.simplified();
-        if (stroke_pen > 0.0) {
-            QPainterPathStroker stroker;
-            stroker.setWidth(stroke_pen);
-            stroker.setJoinStyle(Qt::RoundJoin);
-            result = result.united(stroker.createStroke(result));
-        }
-        return result;
-    };
 
     /* The face shows only what is inside both the text box and the raster, so
      * the walls end there too. One unit allows for antialiased edges. */
@@ -2816,8 +2860,13 @@ static fxm::extrusion::IndexedMesh gpu_text_extrusion_walls(
     std::size_t cached = 0;
     for (const auto &entry : session->glyph_wall_cache)
         cached += entry.second.vertices.size();
-    if (cached > kCachedVertices || session->glyph_wall_cache.size() > 2048)
+    if (cached > kCachedVertices || session->glyph_wall_cache.size() > 2048) {
         session->glyph_wall_cache.clear();
+        /* What was built ahead went with it: build it again. */
+        session->clock_glyph_prebuild_step.clear();
+        session->clock_glyph_prebuild_queued.clear();
+    }
+    gpu_adopt_prebuilt_glyph_walls(session);
 
     std::vector<Placed> placed;
     std::vector<std::size_t> jobs;
@@ -2837,15 +2886,8 @@ static fxm::extrusion::IndexedMesh gpu_text_extrusion_walls(
         } else {
             item.corner = bounds.topLeft();
             const QPainterPath relative = glyph.path.translated(-item.corner);
-            std::ostringstream key_stream;
-            key_stream << std::fixed << std::setprecision(3) << depth << '|'
-                       << bevel.key() << '|' << glyph.stroke_pen;
-            for (int i = 0; i < relative.elementCount(); ++i) {
-                const QPainterPath::Element element = relative.elementAt(i);
-                key_stream << '|' << static_cast<int>(element.type) << ','
-                           << element.x << ',' << element.y;
-            }
-            item.key = key_stream.str();
+            item.key = gpu_glyph_wall_key(relative, depth, bevel,
+                                          glyph.stroke_pen);
             if (!session->glyph_wall_cache.count(item.key) &&
                 queued.insert(item.key).second) {
                 item.path = relative;
@@ -2859,15 +2901,14 @@ static fxm::extrusion::IndexedMesh gpu_text_extrusion_walls(
     auto work = [&]() {
         for (std::size_t job = next++; job < jobs.size(); job = next++) {
             Placed &item = placed[jobs[job]];
-            QPainterPath solid = solid_outline(item.path, item.stroke_pen);
+            QPainterPath solid = gpu_glyph_solid_outline(item.path,
+                                                         item.stroke_pen);
             if (item.cut) {
                 QPainterPath clip;
                 clip.addRect(visible);
                 solid = solid.intersected(clip);
             }
-            item.built = fxm::extrusion::index_mesh(
-                fxm::extrusion::build_side_walls(
-                    solid, depth, kSampleInset, bevel));
+            item.built = gpu_glyph_walls(solid, depth, bevel);
         }
     };
     {
@@ -2913,6 +2954,80 @@ static fxm::extrusion::IndexedMesh gpu_text_extrusion_walls(
             walls.indices.push_back(base + index);
     }
     return walls;
+}
+
+/* A Clock shows digits it has not shown before as time goes on, and each new
+ * glyph's walls took tens of milliseconds the moment it first appeared (a
+ * picture late on air, mostly at the first second changes after a cue).
+ * Starting with the first walls a Clock builds, lay it out once per frame at
+ * ten other times (hh:mm:ss = kk:kk:kk for k = 0..9, so every digit appears)
+ * on the graphics thread, and build the walls of its glyphs not cached yet
+ * off it; gpu_text_extrusion_walls() adopts them. Laying out is a fraction
+ * of a millisecond; nothing waits for the walls. */
+static void prebuild_clock_glyph_walls(
+    TitleGpuRenderSession *session, const Layer &layer,
+    const QRectF &raster_rect, double depth,
+    const fxm::extrusion::BevelProfile &bevel, double local_time)
+{
+    constexpr int kTimes = 10;
+    std::ostringstream solid_key;
+    solid_key << layer.id << '|' << std::fixed << std::setprecision(3)
+              << depth << '|' << bevel.key();
+    int &step = session->clock_glyph_prebuild_step[solid_key.str()];
+    if (step >= kTimes)
+        return;
+    const int k = step++;
+    const QDateTime when(QDate::currentDate(), QTime(k, k, k));
+    const QDateTime *const previous = t_clock_time_override;
+    t_clock_time_override = &when;
+    MotionBaseRaster laid_out;
+    try {
+        laid_out = render_gpu_layer_base_raster(session->title, layer,
+                                                local_time + layer.in_time);
+    } catch (...) {
+        t_clock_time_override = previous;
+        return;
+    }
+    t_clock_time_override = previous;
+    if (!laid_out.solid_text)
+        return;
+
+    const SolidTextOutline &outline = *laid_out.solid_text;
+    const QRectF visible = outline.clip.intersected(
+        raster_rect.adjusted(-1.0, -1.0, 1.0, 1.0));
+    struct Job {
+        std::string key;
+        QPainterPath path;
+        double stroke_pen = 0.0;
+    };
+    std::vector<Job> jobs;
+    for (const SolidTextGlyph &glyph : outline.glyphs) {
+        const double reach = glyph.stroke_pen * 0.5;
+        const QRectF bounds = glyph.path.controlPointRect().adjusted(
+            -reach, -reach, reach, reach);
+        /* Only whole glyphs are cached. */
+        if (visible.isEmpty() || !visible.contains(bounds))
+            continue;
+        const QPainterPath relative = glyph.path.translated(-bounds.topLeft());
+        std::string key = gpu_glyph_wall_key(relative, depth, bevel,
+                                             glyph.stroke_pen);
+        if (session->glyph_wall_cache.count(key) ||
+            !session->clock_glyph_prebuild_queued.insert(key).second)
+            continue;
+        jobs.push_back({std::move(key), relative, glyph.stroke_pen});
+    }
+    if (jobs.empty())
+        return;
+    std::thread([jobs = std::move(jobs), depth, bevel,
+                 ready = session->prebuilt_glyph_walls]() mutable {
+        for (Job &job : jobs) {
+            fxm::extrusion::IndexedMesh walls = gpu_glyph_walls(
+                gpu_glyph_solid_outline(job.path, job.stroke_pen), depth,
+                bevel);
+            std::lock_guard lock(ready->mutex);
+            ready->ready.emplace_back(std::move(job.key), std::move(walls));
+        }
+    }).detach();
 }
 
 /* ---- Prebuilt chart solids (see ChartMeshPrebuild) ---- */
@@ -3533,6 +3648,9 @@ static bool ensure_gpu_extrusion_mesh(
         }
     } else {
         key_stream << "text|" << raster.solid_text->content;
+        if (layer.type == LayerType::Clock)
+            prebuild_clock_glyph_walls(session, layer, raster_rect, depth,
+                                       bevel, local_time);
     }
     if (layer.baked_ambient_occlusion && layer.baked_ambient_occlusion->valid())
         key_stream << "|ao" << layer.baked_ambient_occlusion->signature;

@@ -8,7 +8,7 @@ import Flux.Broadcaster
  * chosen. Every change is kept at once. */
 FluxWindow {
     id: win
-    title: qsTr("Scene Switcher")
+    title: qsTr("Scene Automations")
     width: 1020
     height: 700
     minimumWidth: 800
@@ -142,7 +142,7 @@ FluxWindow {
                 anchors.margins: 10
                 spacing: 8
                 FluxSwitch {
-                    text: qsTr("Scene Switcher on")
+                    text: qsTr("Scene Automations on")
                     hint: SceneSwitcher.enabled ? (SceneSwitcher.lastRun ? qsTr("Last: %1").arg(SceneSwitcher.lastRun)
                                                                         : qsTr("Watching the macros."))
                                                 : qsTr("No macro acts while it is off.")

@@ -178,7 +178,15 @@ Item {
             stepSize: 1
             value: strip.pan
             /* The centre holds a little, as on a desk. */
-            onMoved: strip.panMoved(Math.abs(value) < 6 ? 0 : value)
+            readonly property real shown: Math.abs(value) < 6 ? 0 : Math.round(value)
+            onMoved: strip.panMoved(shown)
+            /* The strip is not rebuilt while the pan changes (see
+             * OutputController::setChannelPan): the control shows its own
+             * value, and a reset moves it too. */
+            function centre() {
+                value = 0
+                strip.panMoved(0)
+            }
             background: Rectangle {
                 y: (panSlider.height - height) / 2
                 width: panSlider.width
@@ -191,14 +199,14 @@ Item {
                 x: panSlider.visualPosition * (panSlider.width - width)
                 y: (panSlider.height - height) / 2
                 width: 6; height: 10; radius: 2
-                color: strip.pan !== 0 ? Theme.accentText : Theme.text
+                color: panSlider.shown !== 0 ? Theme.accentText : Theme.text
                 border.color: Theme.gutter
             }
-            TapHandler { acceptedButtons: Qt.LeftButton; onDoubleTapped: strip.panMoved(0) }
+            TapHandler { acceptedButtons: Qt.LeftButton; onDoubleTapped: panSlider.centre() }
             ToolTip.visible: panSlider.hovered || panSlider.pressed
             ToolTip.delay: panSlider.pressed ? 0 : 500
-            ToolTip.text: (strip.pan === 0 ? qsTr("Pan: centre")
-                          : strip.pan < 0 ? qsTr("Pan: %1% left").arg(Math.round(-strip.pan)) : qsTr("Pan: %1% right").arg(Math.round(strip.pan)))
+            ToolTip.text: (panSlider.shown === 0 ? qsTr("Pan: centre")
+                          : panSlider.shown < 0 ? qsTr("Pan: %1% left").arg(-panSlider.shown) : qsTr("Pan: %1% right").arg(panSlider.shown))
                           + (strip.oneBar ? " · " + qsTr("mono") : "")
         }
         Row {
@@ -317,7 +325,7 @@ Item {
         id: menu
         FluxMenuItem { iconName: "settings"; text: qsTr("Audio settings and filters…"); onTriggered: strip.settingsRequested() }
         FluxMenuItem { iconName: "audio-input"; text: qsTr("Mono"); checkable: true; checked: strip.mono; onTriggered: strip.monoClicked() }
-        FluxMenuItem { iconName: "center-h"; text: qsTr("Pan to the centre"); enabled: strip.pan !== 0; onTriggered: strip.panMoved(0) }
+        FluxMenuItem { iconName: "center-h"; text: qsTr("Pan to the centre"); enabled: panSlider.shown !== 0; onTriggered: panSlider.centre() }
         FluxMenuItem { visible: strip.global; height: visible ? implicitHeight : 0; iconName: "remove"; text: qsTr("Remove %1").arg(strip.name); onTriggered: strip.removeRequested() }
     }
     FluxMenu {

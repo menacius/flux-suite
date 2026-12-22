@@ -2,6 +2,7 @@
 
 #include "../media/media-clock.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace flux::broadcaster::engine {
@@ -26,9 +27,29 @@ std::size_t QueuedVideoSource::queued() const
     return m_queue.size();
 }
 
+std::size_t QueuedVideoSource::queuedOnGpu() const
+{
+    std::lock_guard lock(m_mutex);
+    return std::size_t(std::count_if(m_queue.begin(), m_queue.end(), [](const QueuedFrame &f) { return f.gpu != nullptr; }));
+}
+
+void QueuedVideoSource::recycleLocked(std::vector<std::uint8_t> &&data)
+{
+    if (data.capacity() > 0 && m_spare.size() < 4)
+        m_spare.push_back(std::move(data));
+}
+
+void QueuedVideoSource::dropGpuPicture(std::uint64_t frameFence)
+{
+    if (!m_gpu)
+        return;
+    m_retired.emplace_back(m_gpu->texture, frameFence);
+    m_gpu.reset();
+}
+
 void QueuedVideoSource::submitFrame(QueuedFrame frame)
 {
-    if (frame.width == 0 || frame.height == 0 || frame.data.size() < frame_bytes(frame))
+    if (frame.width == 0 || frame.height == 0 || (!frame.gpu && frame.data.size() < frame_bytes(frame)))
         return;
     setSize(frame.width, frame.height);
     std::lock_guard lock(m_mutex);
@@ -38,14 +59,12 @@ void QueuedVideoSource::submitFrame(QueuedFrame frame)
     }
     if (!m_queue.empty() && frame.time < m_queue.back().time) {
         for (QueuedFrame &old : m_queue)
-            if (m_spare.size() < 4)
-                m_spare.push_back(std::move(old.data));
+            recycleLocked(std::move(old.data));
         m_queue.clear();
     }
     m_queue.push_back(std::move(frame));
     while (m_queue.size() > kMaxQueued) {
-        if (m_spare.size() < 4)
-            m_spare.push_back(std::move(m_queue.front().data));
+        recycleLocked(std::move(m_queue.front().data));
         m_queue.pop_front();
     }
 }
@@ -91,8 +110,7 @@ void QueuedVideoSource::clearFrames()
 {
     std::lock_guard lock(m_mutex);
     for (QueuedFrame &old : m_queue)
-        if (m_spare.size() < 4)
-            m_spare.push_back(std::move(old.data));
+        recycleLocked(std::move(old.data));
     m_queue.clear();
     m_cadence.reset();
     m_health.reset();
@@ -122,26 +140,52 @@ bool QueuedVideoSource::addToGraph(SourceFrameContext &frame, SourcePicture &pic
         m_lastFrameFence = frame.frameFenceValue;
         QueuedFrame due;
         bool found = false;
+        bool clear = false;
         {
             std::lock_guard lock(m_mutex);
             if (m_clearPicture) {
                 m_clearPicture = false;
                 m_havePicture = false;
+                clear = true;
             }
             while (!m_queue.empty() && m_queue.front().time <= frame.timeSeconds) {
-                if (found && m_spare.size() < 4)
-                    m_spare.push_back(std::move(due.data));
+                if (found)
+                    recycleLocked(std::move(due.data));
                 due = std::move(m_queue.front());
                 m_queue.pop_front();
                 found = true;
             }
         }
-        if (found) {
-            m_havePicture = upload(frame, due) || m_havePicture;
+        if (clear)
+            dropGpuPicture(frame.frameFenceValue);
+        if (found && due.gpu) {
+            /* On the GPU already: the queue waits there for the producer's
+             * copy, once. */
+            dropGpuPicture(frame.frameFenceValue);
+            m_gpu = std::move(due.gpu);
+            frame.context.queue()->Wait(m_gpu->ready.Get(), m_gpu->readyValue);
+            m_havePicture = true;
+        } else if (found) {
+            if (upload(frame, due)) {
+                dropGpuPicture(frame.frameFenceValue);
+                m_havePicture = true;
+            }
             std::lock_guard lock(m_mutex);
-            if (m_spare.size() < 4)
-                m_spare.push_back(std::move(due.data));
+            recycleLocked(std::move(due.data));
         }
+    }
+    if (m_havePicture && m_gpu) {
+        m_gpu->readUntil = frame.frameFenceValue;
+        /* Shared textures decay to COMMON between uses on different devices. */
+        picture.texture = frame.graph.importTexture(m_gpu->texture.Get(),
+                                                    {m_gpu->width, m_gpu->height, DXGI_FORMAT_NV12},
+                                                    D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON,
+                                                    "Queued GPU frame");
+        picture.layout = PixelLayout::Nv12;
+        picture.format = DXGI_FORMAT_NV12;
+        picture.width = m_gpu->width;
+        picture.height = m_gpu->height;
+        return true;
     }
     if (!m_havePicture || !m_texture)
         return false;

@@ -23,8 +23,8 @@ public:
     struct Hooks {
         /* Saves an edit made here and tells the broadcaster. */
         std::function<void()> saved;
-        /* Something on air changed without a save. */
-        std::function<void()> changed;
+        /* Something on air changed without a save: these titles' rows. */
+        std::function<void(const std::vector<std::string> &titleIds)> changed;
         std::function<void(const std::string &titleId, int row)> cue;
         std::function<void(const std::string &titleId)> uncue;
     };

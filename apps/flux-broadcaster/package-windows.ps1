@@ -29,8 +29,9 @@ if (-not $PackageDir) { $PackageDir = Join-Path $RepositoryRoot 'out\dist\window
 $BuildDir = [IO.Path]::GetFullPath($BuildDir)
 $PackageDir = [IO.Path]::GetFullPath($PackageDir)
 
-# VERSION.txt: the release label, then the development version.
-$versionLines = Get-Content -LiteralPath (Join-Path $SourceDir 'VERSION.txt')
+# VERSION.txt: the release label, then the development version if any (a
+# one-line file reads as a string: keep it an array).
+$versionLines = @(Get-Content -LiteralPath (Join-Path $SourceDir 'VERSION.txt'))
 $ReleaseLabel = $versionLines[0].Trim()
 if (-not $ReleaseLabel) { throw 'VERSION.txt has no release label on its first line.' }
 

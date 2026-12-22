@@ -35,6 +35,7 @@ FluxWindow {
         { icon: "teleprompter", label: qsTr("Teleprompter") },
         { icon: "keyboard", label: qsTr("Hotkeys and layout") },
         { icon: "source-title", label: qsTr("Graphics") },
+        { icon: "view-grid", label: qsTr("Guides") },
         { icon: "api", label: qsTr("Remote control") },
         { icon: "plugin", label: qsTr("Plugins") },
         { icon: "output", label: qsTr("About") }
@@ -221,7 +222,8 @@ FluxWindow {
                                     { value: 0, label: qsTr("Live") },
                                     { value: 1, label: qsTr("Every second") },
                                     { value: 5, label: qsTr("Every 5 s") },
-                                    { value: 30, label: qsTr("Every 30 s") }
+                                    { value: 30, label: qsTr("Every 30 s") },
+                                    { value: -1, label: qsTr("Once, at start") }
                                 ]
                                 current: Number(dialog.values.thumbnailInterval || 0)
                                 onChosen: (value) => AppSettings.setValue("thumbnailInterval", value)
@@ -230,7 +232,7 @@ FluxWindow {
                             FluxButton { text: qsTr("Refresh now"); iconName: "refresh"; compact: true
                                          onClicked: EngineController.refreshThumbnails() }
                         }
-                        Hint { text: qsTr("Live draws each scene in turn, a few times a second; less often costs the GPU less with many scenes.") }
+                        Hint { text: qsTr("Live draws each scene in turn, a few times a second; less often costs the GPU less with many scenes. Once draws each scene when the app opens (and a new scene when it is made); Refresh now draws them all again.") }
                     }
                     Divider {}
                     ColumnLayout {
@@ -583,6 +585,9 @@ FluxWindow {
                     Item { Layout.fillHeight: true }
                 }
 
+                /* Guides */
+                GuidesSettings {}
+
                 /* Remote control */
                 ColumnLayout {
                     id: remotePage
@@ -735,7 +740,8 @@ FluxWindow {
                 ColumnLayout {
                     spacing: 10
                     Heading { text: "Flux Broadcaster" }
-                    Label { text: qsTr("Version %1 · Development Version %2").arg(fluxVersion).arg(fluxDevelopmentVersion) }
+                    Label { text: fluxDevelopmentVersion ? qsTr("Version %1 · Development Version %2").arg(fluxVersion).arg(fluxDevelopmentVersion)
+                                                         : qsTr("Version %1").arg(fluxVersion) }
                     Hint { text: (EngineController.stats.adapter || "") + (EngineController.stats.debugLayer ? " · D3D12 debug layer" : "") }
                     Divider {}
                     Label { text: qsTr("Data folder") }

@@ -22,6 +22,8 @@
 #include <map>
 #include <mutex>
 #include <condition_variable>
+#include <deque>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -89,6 +91,10 @@ public:
      * in that tick's frame. Sent to a running server too. */
     void setGrid(std::pair<std::int64_t, std::uint32_t> grid);
     void uncue(const std::string &key);
+    /* Whether the title under key is shown anywhere (protocol 5): the server
+     * does not draw one that is not. Never blocks: any thread, the engine's
+     * too. Dropped before the server is ready. */
+    void use(const std::string &key, bool inUse);
     /* The title source's settings for key (JSON with the OBS source's keys:
      * camera override, Scene Masks); protocol 4. */
     void options(const std::string &key, const std::string &json);
@@ -122,10 +128,19 @@ public:
     /* Counts the editor's saves of the title store the server saw: when it
      * changes, list the titles again. */
     std::uint64_t storeChanges() const { return m_storeChanges.load(); }
+    /* Titles whose rows changed on air since the last call (protocol 6):
+     * id, columns, kinds, rows, cells and meta; the rest is left out. */
+    std::vector<MotionTitle> takeRowUpdates();
 
 private:
     bool ensureRunning(std::string *error);
+    /* Queues a line for the writer thread: never blocks on the pipe. */
     void send(const std::string &line);
+    /* With m_mutex held: the title the "columns", "kinds", "row" and "meta"
+     * lines being read belong to (the list's last, or a "rows" block). */
+    MotionTitle *listedLocked(const std::string &id);
+    void enqueue(std::string data);
+    void writeLoop(HANDLE output);
     void readLoop();
     void handleLine(const std::string &line);
     void stopProcess();
@@ -139,6 +154,8 @@ private:
     LUID m_adapter;
     std::uint32_t m_fps;
     std::int64_t m_gridOrigin = 0;
+    std::int64_t m_launchedOrigin = 0; /* the grid the running server was started with */
+    std::uint32_t m_launchedFps = 0;
 
     std::mutex m_startMutex;
     mutable std::mutex m_mutex;
@@ -148,12 +165,26 @@ private:
     HANDLE m_stdinWrite = nullptr;
     HANDLE m_stdoutRead = nullptr;
     std::thread m_reader;
+    /* Lines to the server, written by m_writer so that no caller waits on
+     * the pipe (the engine thread sends too). Under m_outMutex, which is
+     * taken after m_mutex, never before. */
+    std::mutex m_outMutex;
+    std::condition_variable m_outWake;
+    std::deque<std::string> m_out;
+    bool m_outOpen = false;
+    bool m_outClosing = false;
+    std::thread m_writer;
+    /* The ready server's protocol, 0 while none is: read without m_mutex. */
+    std::atomic<int> m_readyProtocol{0};
     bool m_ready = false;
     bool m_exited = false;
     std::uint64_t m_generation = 0;
 
     std::vector<MotionTitle> m_titles;
     std::vector<MotionTitle> m_incoming;
+    /* A "rows" block being read, and those read since takeRowUpdates(). */
+    std::optional<MotionTitle> m_rowsBlock;
+    std::vector<MotionTitle> m_rowUpdates;
     std::uint64_t m_titlesSerial = 0;
     std::atomic<std::uint64_t> m_storeChanges{0};
 

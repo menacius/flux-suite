@@ -47,10 +47,12 @@ ColumnLayout {
     /* Our own change: the list is already right, and reading it back would
      * rebuild the controls under a dragged slider. */
     property bool storing: false
-    function store(next) {
+    /* live: a slider being dragged. The engine shows each step; the release
+     * stores the change for good (one undo step, saved). */
+    function store(next, live) {
         list = next
         storing = true
-        EngineController.setFilters(target, next)
+        EngineController.setFilters(target, next, live === true)
         storing = false
     }
     function copy() { return JSON.parse(JSON.stringify(list)) }
@@ -73,20 +75,20 @@ ColumnLayout {
         current = next.length - 1
         picked()
     }
-    function setValue(key, value) {
+    function setValue(key, value, live) {
         const next = copy()
         next[current].values[key] = value
-        store(next)
+        store(next, live)
     }
     /* A range changes both its ends at once (one stored change). */
-    function setRange(keyLow, low, keyHigh, high) {
+    function setRange(keyLow, low, keyHigh, high, live) {
         /* From never goes past to. */
         if (low > high)
             low = high
         const next = copy()
         next[current].values[keyLow] = low
         next[current].values[keyHigh] = high
-        store(next)
+        store(next, live)
     }
     function setField(index, key, value) {
         const next = copy()

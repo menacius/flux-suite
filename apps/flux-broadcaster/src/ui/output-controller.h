@@ -146,6 +146,9 @@ public:
     /* Every channel, whether or not a scene on air shows it (the mixer
      * lists only those): as `channels`. */
     Q_INVOKABLE QVariantList allChannels() const;
+    /* The mixer's strips: those with sound, and with visibleOnly those of
+     * the sources on the program or in the preview (and the global ones). */
+    Q_INVOKABLE QVariantList channelsFor(bool visibleOnly) const;
 
     /* Keys as in `outputs`. Encoder settings apply the next time the output starts. */
     Q_INVOKABLE void setOutputSetting(const QString &id, const QString &key, const QVariant &value);
@@ -264,7 +267,7 @@ private:
     const Output *find(const QString &id) const;
     Output makeOutput(const QString &kind);
     bool startOutput(Output &output);
-    QVariantList channelList(bool all) const;
+    QVariantList channelList(bool all, bool visibleOnly = true) const;
     QString stateName(const flux::broadcaster::media::OutputStatus &status) const;
     QString targetText(const Output &output) const;
 

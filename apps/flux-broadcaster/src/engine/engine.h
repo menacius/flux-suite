@@ -23,6 +23,7 @@
 #include "sources/source.h"
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -111,6 +112,8 @@ public:
     std::vector<MotionTitle> motionTitles(std::string *error);
     /* MotionLink::storeChanges() of a running link; 0 before one starts. */
     std::uint64_t motionStoreChanges();
+    /* MotionLink::takeRowUpdates() of a running link. */
+    std::vector<MotionTitle> motionRowUpdates();
     /* Render thread: which sources are in the program and the preview at this
      * frame, for their sound (Source::presence) and for media that starts
      * with the program (Source::setOnAir). */
@@ -177,8 +180,8 @@ public:
     bool sceneThumbnail(SceneId id, SceneThumbnail &out) const;
     std::map<SceneId, std::uint64_t> thumbnailSerials() const;
     /* Each scene is drawn again at most every `seconds` (0: whenever its
-     * turn comes, a few times a second). refreshThumbnails() draws every
-     * scene again now. */
+     * turn comes, a few times a second; negative: once, and not again).
+     * refreshThumbnails() draws every scene again now. */
     void setThumbnailInterval(double seconds);
     void refreshThumbnails();
 
@@ -197,6 +200,13 @@ private:
     void addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle target, media::VideoColor color,
                            std::uint32_t width, std::uint32_t height);
     void addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor);
+    /* An opaque canvas picture at a smaller size: a new canvas texture. */
+    RGHandle addScalePass(RenderGraph &graph, RGHandle picture, std::uint32_t width, std::uint32_t height);
+    /* A canvas composited once a frame at its own size (toneMapHdr, keys),
+     * for an output of width x height to scale from; invalid where it does
+     * not pay (renderFrame), and the output composites it at its size. */
+    using CanvasPicture = std::function<RGHandle(CanvasId canvas, bool toneMapHdr, bool keys, std::uint32_t width,
+                                                 std::uint32_t height)>;
     void addSceneFeedPasses(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state,
                             const Compositor::SourceLookup &lookup);
     void ensureOutputs(const Canvas &canvas);
@@ -262,7 +272,17 @@ private:
     std::uint64_t m_interfaceValue = 0;
     std::atomic<std::uint64_t> m_serial{0};
     mutable std::mutex m_ringMutex;
-    std::vector<std::pair<ComPtr<ID3D12Resource>, std::uint64_t>> m_retiredOutputs;
+    /* Textures replaced (a new size), kept until the engine's frame and the
+     * interface's reads (on its own queue) that may use them are done. */
+    struct RetiredOutput {
+        ComPtr<ID3D12Resource> texture;
+        std::uint64_t frame = 0;     /* engine frame fence value */
+        std::uint64_t interfaceReads = 0; /* interface fence value */
+    };
+    std::vector<RetiredOutput> m_retiredOutputs;
+    /* With m_ringMutex held: the interface fence value after which no read
+     * begun so far is still running. */
+    std::uint64_t interfaceReadsDoneLocked() const;
 
     /* Guarded by m_ringMutex. */
     struct Projector {
@@ -287,7 +307,7 @@ private:
     std::vector<ProjectorDraw> dueProjectors(const RenderState &state, double time);
     void addProjectorPasses(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state, CanvasId view,
                             const Compositor::Targets &targets, const Compositor::SourceLookup &lookup,
-                            const std::vector<ProjectorDraw> &draws);
+                            const CanvasPicture &canvasPicture, const std::vector<ProjectorDraw> &draws);
 
     /* Scene feeds: the wanted ones, and the render thread's textures. */
     std::mutex m_feedMutex;

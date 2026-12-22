@@ -11,6 +11,7 @@
 #include "engine/teleprompter.h"
 #include "engine/sources/frame-cadence.h"
 #include "engine/sources/frame-health.h"
+#include "engine/sources/image-source.h"
 #include "engine/sources/media-source.h"
 #include "engine/plugins/plugin-manager.h"
 
@@ -85,8 +86,9 @@ std::string noise_suppression_delay_is_10ms()
     return {};
 }
 
-/* FLUX_TEST_MEDIA names a video file: it decodes on the GPU and queues
- * pictures. Skipped without it. */
+/* FLUX_TEST_MEDIA names a video file (H.264 or HEVC, 8-bit BT.709): it
+ * decodes on the GPU and queues pictures, which stay on the GPU when the
+ * source has the engine's device. Skipped without it. */
 std::string media_source_decodes_on_gpu()
 {
     char path[1024] = {};
@@ -95,14 +97,26 @@ std::string media_source_decodes_on_gpu()
         return {};
     engine::MediaSettings settings;
     settings.path = path;
-    engine::MediaSource source(settings);
+    {
+        engine::MediaSource source(settings);
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        const std::string status = source.status();
+        std::printf("  status: %s, %zu queued\n", status.c_str(), source.queued());
+        if (status.find("(GPU)") == std::string::npos)
+            return "not decoded on the GPU: " + status;
+        if (source.queued() == 0)
+            return "no pictures queued";
+        if (source.queuedOnGpu() != 0)
+            return "pictures on the GPU without the engine's device";
+    }
+    engine::D3D12Context context;
+    engine::MediaSource source(settings, &context);
     std::this_thread::sleep_for(std::chrono::milliseconds(800));
-    const std::string status = source.status();
-    std::printf("  status: %s, %zu queued\n", status.c_str(), source.queued());
-    if (status.find("(GPU)") == std::string::npos)
-        return "not decoded on the GPU: " + status;
+    std::printf("  with the engine's device: %zu queued, %zu on the GPU\n", source.queued(), source.queuedOnGpu());
     if (source.queued() == 0)
-        return "no pictures queued";
+        return "no pictures queued with the engine's device";
+    if (source.queuedOnGpu() != source.queued())
+        return "pictures read back with the engine's device";
     return {};
 }
 
@@ -849,6 +863,79 @@ std::string frame_health_judges_delivery()
     return {};
 }
 
+/* An OpenEXR file (uncompressed floats, no alpha) decodes to sRGB. */
+std::string exr_image_decodes()
+{
+    const int w = 4, h = 2;
+    std::string file("\x76\x2f\x31\x01", 4);
+    const auto put = [&](const void *data, std::size_t size) { file.append(static_cast<const char *>(data), size); };
+    const auto put_int = [&](std::int32_t v) { put(&v, 4); };
+    const auto attribute = [&](const char *name, const char *type, const std::string &data) {
+        file.append(name).push_back('\0');
+        file.append(type).push_back('\0');
+        put_int(std::int32_t(data.size()));
+        file += data;
+    };
+    put_int(2);
+    std::string channels;
+    for (const char *name : {"B", "G", "R"}) {
+        channels.append(name).push_back('\0');
+        const std::int32_t type = 2; /* float */
+        channels.append(reinterpret_cast<const char *>(&type), 4);
+        channels.append("\0\0\0\0", 4);
+        const std::int32_t sampling[2] = {1, 1};
+        channels.append(reinterpret_cast<const char *>(sampling), 8);
+    }
+    channels.push_back('\0');
+    attribute("channels", "chlist", channels);
+    attribute("compression", "compression", std::string(1, '\0'));
+    const std::int32_t box[4] = {0, 0, w - 1, h - 1};
+    const std::string window(reinterpret_cast<const char *>(box), 16);
+    attribute("dataWindow", "box2i", window);
+    attribute("displayWindow", "box2i", window);
+    attribute("lineOrder", "lineOrder", std::string(1, '\0'));
+    const float one = 1.0f, zero[2] = {0, 0};
+    attribute("pixelAspectRatio", "float", std::string(reinterpret_cast<const char *>(&one), 4));
+    attribute("screenWindowCenter", "v2f", std::string(reinterpret_cast<const char *>(zero), 8));
+    attribute("screenWindowWidth", "float", std::string(reinterpret_cast<const char *>(&one), 4));
+    file.push_back('\0');
+    const std::int64_t rowBytes = 8 + 3 * 4 * w;
+    std::int64_t offset = std::int64_t(file.size()) + 8 * h;
+    for (int y = 0; y < h; ++y) {
+        put(&offset, 8);
+        offset += rowBytes;
+    }
+    for (int y = 0; y < h; ++y) {
+        put_int(y);
+        put_int(3 * 4 * w);
+        /* Linear: red 1.0, green 0.25, blue 0.5 (channels B, G, R). */
+        for (const float value : {0.5f, 0.25f, 1.0f})
+            for (int x = 0; x < w; ++x)
+                put(&value, 4);
+    }
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "flux-broadcaster-test.exr";
+    {
+        FILE *out = std::fopen(path.string().c_str(), "wb");
+        if (!out)
+            return "cannot write the test file";
+        std::fwrite(file.data(), 1, file.size(), out);
+        std::fclose(out);
+    }
+    std::vector<std::uint8_t> pixels;
+    std::uint32_t width = 0, height = 0;
+    std::string error;
+    const bool ok = engine::decode_image_file(path.string(), pixels, width, height, error);
+    std::filesystem::remove(path);
+    if (!ok)
+        return "not decoded: " + error;
+    if (width != 4 || height != 2 || pixels.size() != 32)
+        return "wrong size";
+    /* sRGB of 0.5, 0.25 and 1.0: 188, 137 and 255 (BGRA). */
+    if (std::abs(int(pixels[0]) - 188) > 2 || std::abs(int(pixels[1]) - 137) > 2 || pixels[2] != 255 || pixels[3] != 255)
+        return "wrong colour " + std::to_string(pixels[0]) + "," + std::to_string(pixels[1]) + "," + std::to_string(pixels[2]);
+    return {};
+}
+
 int main()
 {
     const std::vector<std::pair<const char *, std::function<std::string()>>> tests = {
@@ -873,6 +960,7 @@ int main()
         {"plugin audio filter runs", plugin_audio_filter_runs},
         {"plugin source pushes pictures", plugin_source_pushes_pictures},
         {"plugin vendor requests", plugin_vendor_requests},
+        {"OpenEXR image decodes", exr_image_decodes},
     };
     int failed = 0;
     for (const auto &[name, test] : tests) {

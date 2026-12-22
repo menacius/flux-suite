@@ -5,6 +5,7 @@
 #include <functional>
 #include <deque>
 
+#include "../d3d12/d3d11-bridge.h"
 #include "../media/media-clock.h"
 
 extern "C" {
@@ -12,6 +13,7 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_d3d11va.h>
 #include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
@@ -292,7 +294,108 @@ bool MediaSource::isNetwork(const std::string &path)
     return scheme != std::string::npos && scheme > 1 && path.compare(0, 7, "file://") != 0;
 }
 
-MediaSource::MediaSource(MediaSettings settings) : m_settings(std::move(settings)), m_network(isNetwork(m_settings.path))
+/* Decoded pictures copied on the GPU, from the decoder's texture into shared
+ * textures the engine shows: a few are in use at a time (the one shown and
+ * those queued ahead); more than the ring holds go the CPU way. */
+struct MediaSource::GpuShare {
+    struct Slot : GpuFrame {
+        ComPtr<ID3D11Texture2D> d3d11;
+    };
+
+    explicit GpuShare(D3D12Context &context) : bridge(context, true), fence(bridge.createSharedFence()) {}
+
+    /* The picture of decoded frame f (an NV12 texture of this device), or
+     * null: none free, or it failed. */
+    std::shared_ptr<GpuFrame> copy(const AVFrame *f, std::uint32_t width, std::uint32_t height)
+    {
+        auto *texture = reinterpret_cast<ID3D11Texture2D *>(f->data[0]);
+        const UINT index = UINT(reinterpret_cast<intptr_t>(f->data[1]));
+        D3D11_TEXTURE2D_DESC desc{};
+        texture->GetDesc(&desc);
+        if (desc.Format != DXGI_FORMAT_NV12)
+            return nullptr;
+        if (width != slotWidth || height != slotHeight) {
+            slots.clear(); /* those in use live on in their frames */
+            slotWidth = width;
+            slotHeight = height;
+        }
+        /* Free: held by nothing but the ring. */
+        std::shared_ptr<Slot> slot;
+        for (const auto &candidate : slots)
+            if (candidate.use_count() == 1) {
+                slot = candidate;
+                break;
+            }
+        if (!slot) {
+            const std::size_t frameBytes = std::size_t(width) * height * 3 / 2;
+            const std::size_t limit = std::clamp<std::size_t>(kRingBytes / std::max<std::size_t>(1, frameBytes), 8, 32);
+            if (slots.size() >= limit)
+                return nullptr;
+            D3D11Bridge::SharedTexture shared = bridge.createSharedTexture(
+                width, height, DXGI_FORMAT_NV12, L"Flux Broadcaster media frame", D3D11_BIND_SHADER_RESOURCE);
+            slot = std::make_shared<Slot>();
+            slot->d3d11 = shared.d3d11;
+            slot->texture = shared.d3d12;
+            slot->width = width;
+            slot->height = height;
+            slot->ready = fence.d3d12;
+            slots.push_back(slot);
+        }
+
+        const auto *frames = reinterpret_cast<const AVHWFramesContext *>(f->hw_frames_ctx->data);
+        const auto *device = static_cast<const AVD3D11VADeviceContext *>(frames->device_ctx->hwctx);
+        ID3D11DeviceContext4 *context = bridge.context();
+        device->lock(device->lock_ctx);
+        /* After the engine's last read of the slot, on the GPU. */
+        if (const std::uint64_t read = slot->readUntil.load())
+            context->Wait(bridge.engineFrameFence(), read);
+        const D3D11_BOX box{0, 0, 0, width, height, 1};
+        context->CopySubresourceRegion(slot->d3d11.Get(), 0, 0, 0, 0, texture, index, &box);
+        slot->readyValue = ++value;
+        context->Signal(fence.d3d11.Get(), slot->readyValue);
+        context->Flush();
+        device->unlock(device->lock_ctx);
+        return slot;
+    }
+
+    static constexpr std::size_t kRingBytes = 256u << 20;
+    D3D11Bridge bridge;
+    D3D11Bridge::SharedFence fence;
+    std::uint64_t value = 0;
+    std::vector<std::shared_ptr<Slot>> slots;
+    std::uint32_t slotWidth = 0, slotHeight = 0;
+};
+
+AVBufferRef *MediaSource::hardwareDevice()
+{
+    if (m_d3d12 && !m_share && !m_shareFailed) {
+        try {
+            m_share = std::make_unique<GpuShare>(*m_d3d12);
+        } catch (const std::exception &e) {
+            m_shareFailed = true;
+            std::fprintf(stderr, "Flux Broadcaster: media decoding on the engine's GPU is not available: %s\n",
+                         e.what());
+        }
+    }
+    if (m_share) {
+        AVBufferRef *ref = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA);
+        if (ref) {
+            auto *device = static_cast<AVD3D11VADeviceContext *>(reinterpret_cast<AVHWDeviceContext *>(ref->data)->hwctx);
+            device->device = m_share->bridge.device();
+            device->device->AddRef(); /* FFmpeg releases it */
+            if (av_hwdevice_ctx_init(ref) >= 0)
+                return ref;
+            av_buffer_unref(&ref);
+        }
+    }
+    AVBufferRef *ref = nullptr;
+    if (av_hwdevice_ctx_create(&ref, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0) < 0)
+        return nullptr;
+    return ref;
+}
+
+MediaSource::MediaSource(MediaSettings settings, D3D12Context *gpu)
+    : m_settings(std::move(settings)), m_network(isNetwork(m_settings.path)), m_d3d12(gpu)
 {
     /* Not in the mixer until the file shows it has sound. */
     m_audio->setHasSound(false);
@@ -460,6 +563,7 @@ void MediaSource::play()
 {
     {
         std::lock_guard lock(m_mutex);
+        m_keepPaused = false;
         if (m_waiting)
             startLocked(media::now_seconds());
         else if (m_paused)
@@ -563,21 +667,23 @@ void MediaSource::pause()
     m_wake.notify_all();
 }
 
-void MediaSource::restart()
+void MediaSource::restart(bool keepPaused)
 {
     {
         std::lock_guard lock(m_mutex);
+        m_keepPaused = keepPaused && m_paused && !m_network;
         m_command = Command::Restart;
     }
     m_wake.notify_all();
 }
 
-void MediaSource::seek(double seconds)
+void MediaSource::seek(double seconds, bool keepPaused)
 {
     {
         std::lock_guard lock(m_mutex);
         if (m_network)
             return;
+        m_keepPaused = keepPaused && m_paused;
         m_command = Command::Seek;
         m_seekTo = std::max(0.0, seconds);
     }
@@ -691,7 +797,8 @@ void MediaSource::run()
                 avcodec_parameters_to_context(ctx, stream->codecpar);
                 ctx->pkt_timebase = stream->time_base;
                 if (hardware) {
-                    if (av_hwdevice_ctx_create(&decoder.hw, AV_HWDEVICE_TYPE_D3D11VA, nullptr, nullptr, 0) < 0) {
+                    decoder.hw = hardwareDevice();
+                    if (!decoder.hw) {
                         avcodec_free_context(&ctx);
                         continue;
                     }
@@ -874,6 +981,17 @@ bool MediaSource::playOnce(Decoder &d)
         m_ended = false;
         m_paused = false;
     };
+    /* A restart or seek of a paused file leaves it paused. */
+    double pauseAt = -1;       /* the time the picture of the new place has been shown */
+    double pausePosition = -1; /* where the pause is, seconds into the file */
+    const auto keepPausedAfterSeek = [&](double position) {
+        std::lock_guard lock(m_mutex);
+        if (m_keepPaused) {
+            pauseAt = media::now_seconds() + kPreroll + 0.25;
+            pausePosition = position;
+        }
+        m_keepPaused = false;
+    };
     /* Waits until `lead` seconds before a time stamp plays; false when a
      * command or stop comes first. */
     const auto waitUntil = [&](double pts, double lead) {
@@ -908,7 +1026,48 @@ bool MediaSource::playOnce(Decoder &d)
      * picture or sound queued with it, in one go. */
     const auto fileTime = [&](double pts) { return m_base + pts - startPts; };
 
+    /* Queues a picture; a file's time is taken here (see fileTime). */
+    const auto submitPicture = [&](QueuedFrame q, double pts) {
+        std::lock_guard lock(m_mutex);
+        if (!m_network) {
+            q.time = fileTime(pts);
+            if (m_waiting && showFirst) {
+                QueuedFrame first = q;
+                first.time = 0;
+                submitFrame(std::move(first));
+            }
+            showFirst = false;
+        }
+        submitFrame(std::move(q));
+    };
+
     const auto deliverVideo = [&](AVFrame *f, double time, double pts) {
+        /* NV12 BT.709 limited range, what the compositor reads, decoded on
+         * our device: copied on the GPU, no read-back. */
+        if (f->format == AV_PIX_FMT_D3D11 && m_share && f->hw_frames_ctx) {
+            const auto *frames = reinterpret_cast<const AVHWFramesContext *>(f->hw_frames_ctx->data);
+            const auto *device = static_cast<const AVD3D11VADeviceContext *>(frames->device_ctx->hwctx);
+            const std::uint32_t w = std::uint32_t(f->width) & ~1u, h = std::uint32_t(f->height) & ~1u;
+            if (frames->sw_format == AV_PIX_FMT_NV12 && device->device == m_share->bridge.device() && w && h &&
+                sws_space(f->colorspace, f->height) == SWS_CS_ITU709 && f->color_range != AVCOL_RANGE_JPEG) {
+                std::shared_ptr<GpuFrame> gpu;
+                try {
+                    gpu = m_share->copy(f, w, h);
+                } catch (const std::exception &e) {
+                    std::fprintf(stderr, "Flux Broadcaster: media frame on the GPU failed: %s\n", e.what());
+                }
+                if (gpu) {
+                    QueuedFrame q;
+                    q.format = QueuedFrame::Format::Nv12;
+                    q.width = w;
+                    q.height = h;
+                    q.time = time;
+                    q.gpu = std::move(gpu);
+                    submitPicture(std::move(q), pts);
+                    return;
+                }
+            }
+        }
         AVFrame *src = f;
         if (f->format == AV_PIX_FMT_D3D11) {
             /* Into the same memory every time: a new 4K buffer per picture
@@ -960,17 +1119,7 @@ bool MediaSource::playOnce(Decoder &d)
             int strides[4] = {alpha ? int(w) * 4 : int(w), alpha ? 0 : int(w), 0, 0};
             sws_scale(d.sws, src->data, src->linesize, 0, src->height, planes, strides);
         }
-        std::lock_guard lock(m_mutex);
-        if (!m_network) {
-            q.time = fileTime(pts);
-            if (m_waiting && showFirst) {
-                QueuedFrame first = q;
-                first.time = 0;
-                submitFrame(std::move(first));
-            }
-            showFirst = false;
-        }
-        submitFrame(std::move(q));
+        submitPicture(std::move(q), pts);
     };
 
     /* A looping file with a picture ends where the picture ends: the sound
@@ -1102,10 +1251,19 @@ bool MediaSource::playOnce(Decoder &d)
             command = m_command;
             m_command = Command::None;
         }
+        if (command == Command::None && pauseAt > 0 && media::now_seconds() >= pauseAt) {
+            pauseAt = -1;
+            command = Command::Pause;
+        } else if (command != Command::None) {
+            /* Another command: the pause waits for the new place's picture. */
+            if (command != Command::Pause)
+                pauseAt = -1;
+        }
         if (command == Command::Restart) {
             if (m_network)
                 return false;
             seekTo(0);
+            keepPausedAfterSeek(0);
         } else if (command == Command::Seek) {
             double to;
             {
@@ -1113,6 +1271,7 @@ bool MediaSource::playOnce(Decoder &d)
                 to = m_seekTo;
             }
             seekTo(to);
+            keepPausedAfterSeek(to);
         } else if (command == Command::Item) {
             std::lock_guard lock(m_mutex);
             if (m_target < 0 || m_target >= int(m_settings.playlist.size()))
@@ -1126,7 +1285,8 @@ bool MediaSource::playOnce(Decoder &d)
             m_resume = !m_network;
             return false;
         } else if (command == Command::Pause) {
-            const double position = std::max(0.0, media::now_seconds() - base());
+            const double position = pausePosition >= 0 ? pausePosition : std::max(0.0, media::now_seconds() - base());
+            pausePosition = -1;
             {
                 std::lock_guard lock(m_mutex);
                 if (!m_paused)

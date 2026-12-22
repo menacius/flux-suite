@@ -13,7 +13,7 @@ ApplicationWindow {
     minimumHeight: 640
     visible: false   /* main.cpp hands Qt the engine's device, then shows it */
     color: Theme.gutter
-    title: "Flux Broadcaster " + fluxVersion + " — Development Version " + fluxDevelopmentVersion
+    title: "Flux Broadcaster " + fluxVersion + (fluxDevelopmentVersion ? " — Development Version " + fluxDevelopmentVersion : "")
 
     readonly property var stats: EngineController.stats
     readonly property bool anyLive: OutputController.streaming || OutputController.recording
@@ -43,8 +43,25 @@ ApplicationWindow {
         { id: "settings", label: qsTr("Settings"), run: () => settingsDialog.open() },
         { id: "fullScreen", label: qsTr("Full screen"), run: () => window.toggleFullScreen() },
         { id: "addSource", label: qsTr("Add source"), run: () => sourcesDock.openAdd() },
-        { id: "addScene", label: qsTr("Add scene"), run: () => EngineController.addScene() }
+        { id: "addScene", label: qsTr("Add scene"), run: () => EngineController.addScene() },
+        { id: "undo", label: qsTr("Undo"), run: () => window.undoRedo(false) },
+        { id: "redo", label: qsTr("Redo"), run: () => window.undoRedo(true) }
     ]
+    /* In a text field Ctrl+Z belongs to the text. */
+    function undoRedo(again) {
+        const item = window.activeFocusItem
+        if (item && typeof item.selectAll === "function")
+            return
+        if (again)
+            EngineController.redo()
+        else
+            EngineController.undo()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+Z"
+        enabled: !Hotkeys.capturing && ((hotkeyActions.byId["redo"] || {}).keys || []).length > 0
+        onActivated: window.undoRedo(true)
+    }
     Instantiator {
         model: window.interfaceCommands
         delegate: Shortcut {
@@ -207,8 +224,8 @@ ApplicationWindow {
             add(layoutGroup, "layout", qsTr("Use the layout %1").arg(name), () => dockManager.applyProfile(name))
         add(layoutGroup, "refresh", qsTr("Reset to the default layout"), () => dockManager.resetLayout())
         add(layoutGroup, "keyboard", qsTr("Hotkeys…"), () => window.openHotkeys())
-        add(layoutGroup, "transition", qsTr("Scene Switcher…"), () => switcherWindow.open())
-        add(layoutGroup, "transition", SceneSwitcher.enabled ? qsTr("Pause the Scene Switcher") : qsTr("Resume the Scene Switcher"),
+        add(layoutGroup, "transition", qsTr("Scene Automations…"), () => switcherWindow.open())
+        add(layoutGroup, "transition", SceneSwitcher.enabled ? qsTr("Pause Scene Automations") : qsTr("Resume Scene Automations"),
             () => SceneSwitcher.enabled = !SceneSwitcher.enabled)
         add(layoutGroup, "settings", qsTr("Settings…"), () => settingsDialog.open(), hotkeys.settings)
         add(layoutGroup, fullScreen ? "minimize" : "maximize", fullScreen ? qsTr("Leave full screen") : qsTr("Full screen"),
@@ -553,6 +570,7 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         Layout.preferredWidth: 1
                         label: qsTr("Preview")
+                        guideTarget: "preview"
                         sceneName: (EngineController.scenes[EngineController.previewIndex] || {}).name || ""
                         output: VideoMonitorItem.Preview
                         onProjectorRequested: projectorManager.choose("preview", 0)
@@ -574,6 +592,7 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         Layout.preferredWidth: 1
                         label: qsTr("Program")
+                        guideTarget: "program"
                         sceneName: (EngineController.scenes[EngineController.programIndex] || {}).name || ""
                         onAir: window.anyLive
                         output: VideoMonitorItem.Program
@@ -788,7 +807,22 @@ ApplicationWindow {
             id: mixerDock
             dockId: "mixer"
             title: qsTr("Audio mixer")
+            /* The view is kept in layouts.json ("views.mixer"): only the audio of
+             * what is visible or active (on, or about to be on, the program), as
+             * the mixer has always shown it, or of every source with sound. */
+            readonly property var view: Object.assign({ visibleOnly: true }, (dockManager.views && dockManager.views.mixer) || {})
+            readonly property var strips: {
+                OutputController.channels
+                return OutputController.channelsFor(view.visibleOnly === true)
+            }
             actions: [
+                FluxButton {
+                    iconName: "visible"; compact: true; tone: "transparent"
+                    checked: mixerDock.view.visibleOnly === true
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Show only the audio of currently visible or active sources and scenes")
+                    onClicked: dockManager.setView("mixer", Object.assign({}, mixerDock.view, { visibleOnly: !mixerDock.view.visibleOnly }))
+                },
                 FluxButton {
                     iconName: "headphones"; compact: true; tone: "transparent"
                     textColor: OutputController.monitorStatus === "" ? Theme.text
@@ -820,7 +854,7 @@ ApplicationWindow {
                     height: parent.height
                     spacing: 4
                     Repeater {
-                        model: OutputController.channels
+                        model: mixerDock.strips
                         delegate: AudioStrip {
                             required property var modelData
                             height: mixerRow.height
@@ -901,6 +935,7 @@ ApplicationWindow {
         MediaControlsDock {
             id: mediaDock
             dockId: "media"
+            manager: dockManager
         }
         TeleprompterDock {
             id: teleprompterDock
@@ -918,8 +953,8 @@ ApplicationWindow {
             }
             Popup {
                 id: addOutputMenu
-                x: 8
-                y: outputsPanel.height - height - 44
+                x: outputsPanel.width - width - 8
+                y: 4
                 padding: 4
                 background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
                 contentItem: Column {
@@ -948,6 +983,14 @@ ApplicationWindow {
                 anchors.margins: 10
                 contentHeight: outputFlow.implicitHeight
                 clip: true
+                /* Right-click on the empty part: add an output. */
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: (point) => {
+                        if (!outputFlow.childAt(point.position.x, point.position.y + parent.contentY))
+                            addOutputMenu.open()
+                    }
+                }
                 Column {
                     id: outputFlow
                     width: parent.width
@@ -1112,7 +1155,7 @@ ApplicationWindow {
                 color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
             }
             Item { Layout.fillWidth: true }
-            Text { text: "Development Version " + fluxDevelopmentVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+            Text { text: fluxDevelopmentVersion ? "Development Version " + fluxDevelopmentVersion : "v." + fluxVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
         }
     }
 }

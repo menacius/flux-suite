@@ -29,14 +29,18 @@ class TitleAudioBuffer final : public media::AudioInput {
 public:
     void add(const float *samples, std::uint32_t frames, double time) {
         setHasSound(true);
-        push(samples, frames, time);
+        push(samples, frames, time + m_delay.load());
     }
+    /* Seconds the sound is held back, as the title's pictures are (one
+     * tick; see title-source.h). Any thread. */
+    void setDelay(double seconds) { m_delay.store(seconds); }
     TitleAudioBuffer() { setHasSound(false); }
     std::string status() const override { return m_attached.load() ? "Title audio" : "No title audio"; }
     void setAttached(bool on) { m_attached.store(on); }
 
 private:
     std::atomic<bool> m_attached{false};
+    std::atomic<double> m_delay{0.0};
 };
 
 class TitlesAudioHub {

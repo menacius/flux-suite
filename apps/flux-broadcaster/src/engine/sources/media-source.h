@@ -3,8 +3,10 @@
 /* Media files and network streams through FFmpeg: a file (MP4, MKV, MOV,
  * WebM, ...) or a URL (srt://, rtmp://, rtsp://, udp://, http(s) and HLS).
  *
- * A thread demuxes and decodes, on the GPU when it can (D3D11VA; the
- * decoded picture is read back and uploaded by QueuedVideoSource), and
+ * A thread demuxes and decodes, on the GPU when it can (D3D11VA, on a D3D11
+ * device of the engine's adapter: an NV12 BT.709 picture is copied on the
+ * GPU into a texture the engine shows as it is; another is read back and
+ * uploaded by QueuedVideoSource), and
  * stamps every picture and sound with the media clock time it plays at:
  * a file plays from when it opens (or is restarted), a network stream a
  * buffer's length after it arrives. A file loops or stops at its end, can
@@ -21,6 +23,8 @@
 
 #include <atomic>
 #include <condition_variable>
+
+struct AVBufferRef;
 #include <memory>
 #include <mutex>
 #include <string>
@@ -69,7 +73,9 @@ public:
 
 class MediaSource final : public QueuedVideoSource {
 public:
-    explicit MediaSource(MediaSettings settings);
+    /* gpu: the engine's device, for decoded pictures to stay on the GPU;
+     * null: they are read back. */
+    explicit MediaSource(MediaSettings settings, D3D12Context *gpu = nullptr);
     ~MediaSource() override;
 
     SourceKind kind() const override { return SourceKind::Media; }
@@ -85,8 +91,10 @@ public:
     /* Playback (files; a network stream only restarts). Any thread. */
     void play();
     void pause();
-    void restart();
-    void seek(double seconds);
+    /* keepPaused: a paused file goes to the start (or the place) and stays
+     * paused. */
+    void restart(bool keepPaused = false);
+    void seek(double seconds, bool keepPaused = false);
     /* Playlist: the next or previous item, or item `index`. Any thread. */
     void next();
     void previous();
@@ -113,6 +121,9 @@ private:
     enum class Command { None, Restart, Seek, Pause, Play, Wait, Close, Reload, Item };
     struct Decoder;
     class FileInMemory;
+    struct GpuShare;
+    /* Decoder thread: a D3D11VA device for FFmpeg, ours when it can be. */
+    AVBufferRef *hardwareDevice();
 
     void run();
     /* Opens, plays to the end or until a command or stop; returns whether
@@ -163,8 +174,13 @@ private:
     bool m_hasVideo = true, m_hasAudio = true;
     bool m_resume = false; /* opened again where it was */
     double m_audioEnd = 0;  /* seconds from the file's start, of the sound handed over */
+    bool m_keepPaused = false; /* pause again after the restart or seek asked for */
     bool m_held = false; /* paused for being out of the program, not by the user */
     std::shared_ptr<FileInMemory> m_memory;
+    /* Decoder thread: the D3D11 device decoded pictures are copied on. */
+    D3D12Context *m_d3d12 = nullptr;
+    std::unique_ptr<GpuShare> m_share;
+    bool m_shareFailed = false;
 };
 
 } // namespace flux::broadcaster::engine

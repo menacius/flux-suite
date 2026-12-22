@@ -12,6 +12,7 @@
 #include "../scene.h"
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -28,6 +29,8 @@ enum class SourceKind {
     Browser,          /* a web page (Edge WebView2) */
     WhipInput,        /* a WebRTC publisher, by WHIP (this program is the server) */
     Plugin,           /* made by a plugin (sdk/include/flux-broadcaster-plugin.h) */
+    Scene,            /* another scene, drawn as one picture (the compositor draws it) */
+    Slideshow,        /* images shown one after the other */
 };
 
 /* Sources that only make sound (no picture). */
@@ -72,6 +75,11 @@ struct SourceFrameContext {
     /* Fences to signal on the queue once the frame is submitted, with the
      * value; the GPU sets them when the frame's work is done. */
     std::vector<std::pair<ComPtr<ID3D12Fence>, std::uint64_t>> afterSubmit = {};
+    /* Run after every pass is added, just before the graph executes: work
+     * that waits (for another process's frame) waits once the rest of the
+     * frame is built. They may rebind imported textures and change the
+     * values in afterSubmit. */
+    std::vector<std::function<void()>> beforeExecute = {};
 };
 
 /* Settings are plain strings so they round-trip through the saved scene

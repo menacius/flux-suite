@@ -24,6 +24,10 @@ QVariantMap defaults()
         {QStringLiteral("recordFolder"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation)},
         {QStringLiteral("startMaximized"), true},
         {QStringLiteral("previewSnap"), true},        /* PreviewEditor: snap to the canvas */
+        {QStringLiteral("previewGuides"), QString()},  /* Monitor: the guides drawn over the picture, comma separated (GuidesOverlay) */
+        {QStringLiteral("guideStyles"), QStringLiteral("{}")}, /* GuideCatalog: how each guide is drawn */
+        {QStringLiteral("guidesPreview"), true},      /* guides on the Preview monitor */
+        {QStringLiteral("guidesProgram"), true},      /* and on the Program monitor */
         {QStringLiteral("previewAspectLock"), true},  /* and keep a source's shape */
         {QStringLiteral("thumbnailInterval"), 0.0},
         {QStringLiteral("hotkeyFocus"), QStringLiteral("always")}, /* always, background, focused */

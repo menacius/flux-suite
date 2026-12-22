@@ -91,6 +91,16 @@ ComboBox {
         }
     }
     popup.padding: 6
+    /* The style's list draws a frame of the palette's mid colour over its
+     * entries (light where a window has no palette of ours): ours has none. */
+    popup.contentItem: ListView {
+        clip: true
+        implicitHeight: contentHeight
+        model: combo.delegateModel
+        currentIndex: combo.highlightedIndex
+        highlightMoveDuration: 0
+        ScrollIndicator.vertical: ScrollIndicator {}
+    }
     /* The style's own height leaves the padding out. */
     popup.height: Math.min(popup.contentItem.implicitHeight + 12, 320)
     popup.background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }

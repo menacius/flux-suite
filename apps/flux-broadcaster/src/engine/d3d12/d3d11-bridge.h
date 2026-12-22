@@ -15,7 +15,8 @@ namespace flux::broadcaster::engine {
 
 class D3D11Bridge {
 public:
-    explicit D3D11Bridge(D3D12Context &context);
+    /* video: a device that also decodes (D3D11VA, for FFmpeg). */
+    explicit D3D11Bridge(D3D12Context &context, bool video = false);
 
     ID3D11Device5 *device() const { return m_device.Get(); }
     /* Immediate context; multithread-protected, so capture callbacks on
@@ -40,7 +41,8 @@ public:
         ComPtr<ID3D11Texture2D> d3d11;
     };
     SharedTexture createSharedTexture(std::uint32_t width, std::uint32_t height, DXGI_FORMAT format,
-                                      const wchar_t *name);
+                                      const wchar_t *name,
+                                      UINT bindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET);
 
 private:
     D3D12Context &m_d3d12;

@@ -1,5 +1,7 @@
 #include "compositor.h"
 
+#include "sources/scene-source.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -196,8 +198,12 @@ void bind_target(PassContext &pass, RGHandle target, const CompositorPipelines &
 
 } // namespace
 
-const SourcePicture *Compositor::picture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources)
+const SourcePicture *Compositor::picture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources,
+                                         bool toneMapHdr)
 {
+    if (Source *source = sources(id); source && source->kind() == SourceKind::Scene)
+        return m_state ? scenePicture(frame, id, sources, toneMapHdr, m_state->canvas.width, m_state->canvas.height)
+                       : nullptr;
     auto found = m_pictures.find(id);
     if (found == m_pictures.end()) {
         std::optional<SourcePicture> result;
@@ -214,11 +220,27 @@ const SourcePicture *Compositor::picture(SourceFrameContext &frame, SourceId id,
 struct Compositor::Draw {
     SourcePicture picture;
     DrawConstants constants;
+    /* Drawn only inside this rectangle of the target (a scene inline in
+     * another); not clipped: the whole target. */
+    bool clipped = false;
+    D3D12_RECT clip{};
 };
+
+namespace {
+
+/* Where two clip rectangles overlap (possibly nowhere). */
+D3D12_RECT intersect(const D3D12_RECT &a, const D3D12_RECT &b)
+{
+    return {std::max(a.left, b.left), std::max(a.top, b.top), std::min(a.right, b.right),
+            std::min(a.bottom, b.bottom)};
+}
+
+} // namespace
 
 void Compositor::beginFrame(const RenderState &state)
 {
     m_pictures.clear();
+    m_scenePictures.clear();
     m_filtered.clear();
     m_upscaled.clear();
     m_state = &state;
@@ -367,7 +389,9 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
     desc.clear = {0, 0, 0, 0};
     RGHandle current = input.texture;
 
-    /* Into canvas units with alpha, unless it is already (a scene). */
+    /* Into canvas units with alpha, unless it is already (a scene). This
+     * pass and the filters' (and FSR's, and a group's straight alpha) cover
+     * the whole target without blending: nothing to clear. */
     if (input.layout != PixelLayout::Linear) {
         const RGHandle decoded = frame.graph.createTexture(desc, name + " decoded");
         DrawConstants k = full_target();
@@ -397,7 +421,7 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
             list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4,
                                                 &k, 0);
             list->DrawInstanced(4, 1, 0, 0);
-        }).read(input.texture).write(decoded, true, {0, 0, 0, 0});
+        }).read(input.texture).write(decoded);
         current = decoded;
     }
 
@@ -435,7 +459,7 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
                 list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
                                                     sizeof(DrawConstants) / 4, &k, 0);
                 list->DrawInstanced(4, 1, 0, 0);
-            }).read(from).write(next, true, {0, 0, 0, 0});
+            }).read(from).write(next);
             current = next;
         }
     }
@@ -452,7 +476,7 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
 const SourcePicture *Compositor::shown(SourceFrameContext &frame, SourceId id, const SourceLookup &sources,
                                        bool toneMapHdr)
 {
-    const SourcePicture *raw = picture(frame, id, sources);
+    const SourcePicture *raw = picture(frame, id, sources, toneMapHdr);
     if (!raw || !m_state)
         return raw;
     const auto filters = m_state->sourceFilters.find(id);
@@ -511,7 +535,7 @@ const SourcePicture *Compositor::upscaled(SourceFrameContext &frame, SourceId id
                                              pass.srvTable({{source, format, 0}, {source, format, 0}}));
         list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4, &e, 0);
         list->DrawInstanced(4, 1, 0, 0);
-    }).read(from).write(easu, true, {0, 0, 0, 0});
+    }).read(from).write(easu);
 
     DrawConstants r = full_target();
     r.uvRect[0] = sharpness;
@@ -524,7 +548,7 @@ const SourcePicture *Compositor::upscaled(SourceFrameContext &frame, SourceId id
                                              pass.srvTable({{source, kCanvasFormat, 0}, {source, kCanvasFormat, 0}}));
         list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4, &r, 0);
         list->DrawInstanced(4, 1, 0, 0);
-    }).read(easu).write(rcas, true, {0, 0, 0, 0});
+    }).read(easu).write(rcas);
 
     SourcePicture result;
     result.texture = rcas;
@@ -538,7 +562,7 @@ const SourcePicture *Compositor::upscaled(SourceFrameContext &frame, SourceId id
 std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, const RenderState &state,
                                                     const Scene &scene, CanvasId canvasId, std::uint32_t width,
                                                     std::uint32_t height, const SourceLookup &sources,
-                                                    bool toneMapHdr, float opacity)
+                                                    bool toneMapHdr, float opacity, const Inset *inset)
 {
     std::vector<Draw> draws;
     const Canvas canvas = state.canvasSize(canvasId);
@@ -549,23 +573,122 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
     const Canvas layout = own ? canvas : state.canvas;
     const Placement toCanvas = own ? Placement{} : cover(state.canvas, canvas);
     const Canvas targetSize{width, height, canvas.fps};
-    const Placement total = then(toCanvas, contain(canvas, targetSize));
+    const Placement total =
+        then(toCanvas, inset ? Placement{inset->scale, inset->dx, inset->dy} : contain(canvas, targetSize));
+    /* Inline in another scene: everything of this one stays inside it. */
+    const auto clipAll = [&](std::vector<Draw> &list) {
+        if (!inset)
+            return;
+        for (Draw &draw : list) {
+            draw.clip = draw.clipped ? intersect(draw.clip, inset->clip) : inset->clip;
+            draw.clipped = true;
+        }
+    };
+    /* The layers of a group with filters are drawn together, filtered, then
+     * onto the scene: `out` is where the layer being drawn goes. */
+    std::vector<Draw> grouped;
+    const LayerGroup *open = nullptr;
+    const auto closeGroup = [&] {
+        if (!open)
+            return;
+        clipAll(grouped);
+        if (!grouped.empty())
+            draws.push_back(groupDraw(frame, std::move(grouped), open->filters, width, height, toneMapHdr,
+                                      "Group " + open->name));
+        grouped.clear();
+        open = nullptr;
+    };
     for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
         if (!layer->drawn(frame.timeSeconds) || layer->transform.opacity <= 0.0f)
             continue;
-        const SourcePicture *pic = shown(frame, layer->source, sources, toneMapHdr);
+        const LayerGroup *group = nullptr;
+        if (layer->group)
+            for (const LayerGroup &candidate : scene.groups)
+                if (candidate.id == layer->group && has_enabled(candidate.filters))
+                    group = &candidate;
+        const double progress = layer->itemProgress(frame.timeSeconds);
+
+        /* A scene as a source: a picture of the main canvas. Without filters
+         * of its own it needs no picture: drawn where it shows, scaled
+         * evenly and whole, its layers go straight into this scene, clipped
+         * to it; else the picture is made no larger than it shows. */
+        Source *source = sources(layer->source);
+        const Scene *nested = nullptr;
+        if (source && source->kind() == SourceKind::Scene && state.canvas.width && state.canvas.height) {
+            nested = state.find(static_cast<SceneSource *>(source)->scene());
+            const auto filters = state.sourceFilters.find(layer->source);
+            if (nested && (m_building.count(nested->id) || has_enabled(nested->filters) ||
+                           (filters != state.sourceFilters.end() && has_enabled(filters->second))))
+                nested = nullptr;
+        }
+        const SourcePicture *pic = nullptr;
+        if (nested) {
+            const float W = float(state.canvas.width), H = float(state.canvas.height);
+            LayerTransform transform = layer->transform;
+            transform.opacity *= opacity;
+            if (transform.fit)
+                transform = fit_to_canvas(layout, state.canvas.width, state.canvas.height, transform);
+            const LayerTransform placed = place(transform, total);
+            const bool whole = transform.cropLeft == 0 && transform.cropTop == 0 && transform.cropRight == 0 &&
+                               transform.cropBottom == 0;
+            const float sx = placed.width / W, sy = placed.height / H;
+            if (progress >= 1.0 && transform.opacity >= 0.999f && whole && !transform.flipH && !transform.flipV &&
+                std::fmod(transform.rotation, 360.0f) == 0.0f && transform.scaling != LayerScaling::Fsr &&
+                sx > 0 && sy > 0 && std::abs(sx - sy) <= 0.001f * std::max(sx, sy)) {
+                if (group != open)
+                    closeGroup();
+                open = group;
+                Inset into;
+                into.scale = sx;
+                into.dx = placed.x;
+                into.dy = placed.y;
+                into.clip = {LONG(std::floor(placed.x)), LONG(std::floor(placed.y)),
+                             LONG(std::ceil(placed.x + placed.width)), LONG(std::ceil(placed.y + placed.height))};
+                if (inset)
+                    into.clip = intersect(into.clip, inset->clip);
+                static_cast<SceneSource *>(source)->setPictureSize(state.canvas.width, state.canvas.height);
+                m_building.insert(nested->id);
+                std::vector<Draw> inner = sceneDraws(frame, state, *nested, kMainCanvas, width, height, sources,
+                                                     toneMapHdr, 1.0f, &into);
+                m_building.erase(nested->id);
+                std::vector<Draw> &out = group ? grouped : draws;
+                for (Draw &draw : inner)
+                    out.push_back(std::move(draw));
+                continue;
+            }
+            /* The texture at the size the canvas shows at (whole, the crop
+             * left out shows larger), in steps of 16 pixels; the full size
+             * while it moves, or for FSR, which reads it by the pixel. */
+            float shows = 1.0f;
+            if (progress >= 1.0 && transform.scaling != LayerScaling::Fsr) {
+                const float cropW = std::max(1.0f, W - transform.cropLeft - transform.cropRight);
+                const float cropH = std::max(1.0f, H - transform.cropTop - transform.cropBottom);
+                shows = std::min(1.0f, std::max(std::abs(placed.width) / cropW, std::abs(placed.height) / cropH));
+            }
+            const auto step = [](float v, std::uint32_t full) {
+                return std::clamp<std::uint32_t>((std::uint32_t(std::ceil(v)) + 15u) & ~15u, 16u, full);
+            };
+            pic = scenePicture(frame, layer->source, sources, toneMapHdr, step(W * shows, state.canvas.width),
+                               step(H * shows, state.canvas.height));
+        } else {
+            pic = shown(frame, layer->source, sources, toneMapHdr);
+        }
         if (!pic)
             continue;
+        if (group != open)
+            closeGroup();
+        open = group;
+        std::vector<Draw> &out = group ? grouped : draws;
         LayerTransform transform = layer->transform;
         transform.opacity *= opacity;
         if (transform.fit)
             transform = fit_to_canvas(layout, pic->width, pic->height, transform);
         LayerTransform placed = place(transform, total);
-        if (const double progress = layer->itemProgress(frame.timeSeconds); progress < 1.0) {
+        if (progress < 1.0) {
             const float at = transition_mix(layer->visible ? progress : 1.0 - progress);
             apply_item_transition(layer->visible ? layer->show : layer->hide, at, targetSize, *pic, placed);
             /* Moving or partly there: drawn as it is, without upscaling. */
-            draws.push_back({*pic, layer_constants(targetSize, placed, *pic, toneMapHdr)});
+            out.push_back({*pic, layer_constants(targetSize, placed, *pic, toneMapHdr)});
             continue;
         }
         /* FSR 1 where the layer is drawn larger than its (cropped) picture. */
@@ -578,13 +701,15 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
                 (float(w) > cropW * 1.01f || float(h) > cropH * 1.01f)) {
                 if (const SourcePicture *up = upscaled(frame, layer->source, *pic, transform, w, h, toneMapHdr)) {
                     placed.cropLeft = placed.cropTop = placed.cropRight = placed.cropBottom = 0;
-                    draws.push_back({*up, layer_constants(targetSize, placed, *up, toneMapHdr)});
+                    out.push_back({*up, layer_constants(targetSize, placed, *up, toneMapHdr)});
                     continue;
                 }
             }
         }
-        draws.push_back({*pic, layer_constants(targetSize, placed, *pic, toneMapHdr)});
+        out.push_back({*pic, layer_constants(targetSize, placed, *pic, toneMapHdr)});
     }
+    closeGroup();
+    clipAll(draws);
     return draws;
 }
 
@@ -625,7 +750,7 @@ void Compositor::buildScene(SourceFrameContext &frame, const RenderState &state,
 }
 
 void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, std::vector<Draw> draws,
-                          RGHandle target, bool clear)
+                          RGHandle target, bool clear, float clearAlpha)
 {
     const CompositorPipelines &pipelines = frame.pipelines;
     auto builder = frame.graph.addPass(name, [draws, target, &pipelines](PassContext &pass) {
@@ -633,7 +758,20 @@ void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, st
             return;
         ID3D12GraphicsCommandList *list = pass.list();
         bind_target(pass, target, pipelines);
+        const RGTextureDesc &desc = pass.desc(target);
+        const D3D12_RECT whole{0, 0, LONG(desc.width), LONG(desc.height)};
+        bool scissored = false;
         for (const Draw &draw : draws) {
+            if (draw.clipped) {
+                const D3D12_RECT clip = intersect(draw.clip, whole);
+                if (clip.right <= clip.left || clip.bottom <= clip.top)
+                    continue;
+                list->RSSetScissorRects(1, &clip);
+                scissored = true;
+            } else if (scissored) {
+                list->RSSetScissorRects(1, &whole);
+                scissored = false;
+            }
             std::vector<SrvRequest> srvs;
             Pipeline pipeline = Pipeline::LayerRgba;
             ID3D12Resource *texture = pass.resource(draw.picture.texture);
@@ -669,9 +807,77 @@ void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, st
             list->DrawInstanced(4, 1, 0, 0);
         }
     });
-    builder.write(target, clear, {0.0f, 0.0f, 0.0f, 1.0f});
+    builder.write(target, clear, {0.0f, 0.0f, 0.0f, clearAlpha});
     for (const Draw &draw : draws)
         builder.read(draw.picture.texture);
+}
+
+/* The layers of a group on a transparent picture of their own (their alpha
+ * adds up, colour premultiplied), back to straight alpha, filtered, and ready
+ * to be drawn over the rest of the scene. */
+Compositor::Draw Compositor::groupDraw(SourceFrameContext &frame, std::vector<Draw> draws,
+                                       const std::vector<VideoFilter> &filters, std::uint32_t width,
+                                       std::uint32_t height, bool toneMapHdr, const std::string &name)
+{
+    const CompositorPipelines &pipelines = frame.pipelines;
+    RGTextureDesc desc{width, height, kCanvasFormat};
+    desc.clear = {0, 0, 0, 0};
+    const RGHandle layers = frame.graph.createTexture(desc, name + " layers");
+    drawPass(frame, name, std::move(draws), layers, true, 0.0f);
+
+    const RGHandle straight = frame.graph.createTexture(desc, name + " straight");
+    DrawConstants k = full_target();
+    frame.graph.addPass(name + " straight", [layers, straight, k, &pipelines](PassContext &pass) {
+        ID3D12GraphicsCommandList *list = pass.list();
+        bind_target(pass, straight, pipelines);
+        list->SetPipelineState(pipelines.get(Pipeline::Unpremultiply));
+        ID3D12Resource *source = pass.resource(layers);
+        const DXGI_FORMAT format = pass.desc(layers).format;
+        list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                             pass.srvTable({{source, format, 0}, {source, format, 0}}));
+        list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4, &k, 0);
+        list->DrawInstanced(4, 1, 0, 0);
+    }).read(layers).write(straight);
+
+    SourcePicture composed;
+    composed.texture = straight;
+    composed.layout = PixelLayout::Linear;
+    composed.format = kCanvasFormat;
+    composed.width = width;
+    composed.height = height;
+    const SourcePicture filtered = applyFilters(frame, composed, filters, toneMapHdr, name);
+    return {filtered, layer_constants({width, height, 0}, LayerTransform{0, 0, float(width), float(height)}, filtered,
+                                      toneMapHdr)};
+}
+
+const SourcePicture *Compositor::scenePicture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources,
+                                              bool toneMapHdr, std::uint32_t width, std::uint32_t height)
+{
+    const auto key = std::tuple{id, toneMapHdr, width, height};
+    auto found = m_scenePictures.find(key);
+    if (found == m_scenePictures.end()) {
+        std::optional<SourcePicture> result;
+        Source *source = sources(id);
+        auto *scene = source && source->kind() == SourceKind::Scene ? static_cast<SceneSource *>(source) : nullptr;
+        const Scene *shown = scene && m_state ? m_state->find(scene->scene()) : nullptr;
+        const Canvas canvas = m_state ? m_state->canvas : Canvas{};
+        if (shown && !m_building.count(shown->id) && canvas.width && canvas.height && width && height) {
+            scene->setPictureSize(canvas.width, canvas.height);
+            m_building.insert(shown->id);
+            std::vector<Draw> draws =
+                sceneDraws(frame, *m_state, *shown, kMainCanvas, width, height, sources, toneMapHdr, 1.0f);
+            m_building.erase(shown->id);
+            result = groupDraw(frame, std::move(draws), shown->filters, width, height, toneMapHdr,
+                               "Scene source " + shown->name)
+                         .picture;
+            /* Laid out (fit, crop) as a picture of the canvas, whatever the
+             * size of its texture: it is sampled by its uv. */
+            result->width = canvas.width;
+            result->height = canvas.height;
+        }
+        found = m_scenePictures.emplace(key, result).first;
+    }
+    return found->second ? &*found->second : nullptr;
 }
 
 void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state, CanvasId canvas,

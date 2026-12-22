@@ -18,13 +18,14 @@ struct HandleCloser {
 
 } // namespace
 
-D3D11Bridge::D3D11Bridge(D3D12Context &context) : m_d3d12(context)
+D3D11Bridge::D3D11Bridge(D3D12Context &context, bool video) : m_d3d12(context)
 {
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> immediate;
     throw_if_failed(D3D11CreateDevice(context.adapter(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
-                                      D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, 2, D3D11_SDK_VERSION, &device,
+                                      D3D11_CREATE_DEVICE_BGRA_SUPPORT | (video ? D3D11_CREATE_DEVICE_VIDEO_SUPPORT : 0u),
+                                      levels, 2, D3D11_SDK_VERSION, &device,
                                       nullptr, &immediate),
                     "D3D11CreateDevice");
     throw_if_failed(device.As(&m_device), "ID3D11Device5");
@@ -63,7 +64,7 @@ D3D11Bridge::SharedFence D3D11Bridge::createSharedFence()
 }
 
 D3D11Bridge::SharedTexture D3D11Bridge::createSharedTexture(std::uint32_t width, std::uint32_t height,
-                                                            DXGI_FORMAT format, const wchar_t *name)
+                                                            DXGI_FORMAT format, const wchar_t *name, UINT bindFlags)
 {
     /* Created on the D3D11 side with an NT handle and opened in D3D12: D3D11
      * cannot open every D3D12 texture, the other direction always works. */
@@ -76,7 +77,7 @@ D3D11Bridge::SharedTexture D3D11Bridge::createSharedTexture(std::uint32_t width,
     desc.Format = format;
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_DEFAULT;
-    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    desc.BindFlags = bindFlags;
     desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
     throw_if_failed(m_device->CreateTexture2D(&desc, nullptr, &texture.d3d11), "CreateTexture2D (shared)");
 

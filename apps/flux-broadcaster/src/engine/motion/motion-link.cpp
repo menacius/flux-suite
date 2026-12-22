@@ -197,6 +197,10 @@ bool MotionLink::ensureRunning(std::string *error)
 
     wchar_t luid[64];
     swprintf_s(luid, L"%lx:%lx", static_cast<unsigned long>(m_adapter.HighPart), m_adapter.LowPart);
+    /* The grid the server starts with (m_mutex is held): setGrid() while it
+     * starts only updates ours, so "ready" sends it if it changed meanwhile. */
+    m_launchedOrigin = m_gridOrigin;
+    m_launchedFps = m_fps;
     std::wstring command = L"\"" + renderer + L"\" --broadcaster-title-server --adapter-luid " + luid +
                            L" --render-frame-rate " + std::to_wstring(m_fps) + L" --tick-origin-ns " +
                            std::to_wstring(m_gridOrigin);
@@ -244,6 +248,13 @@ bool MotionLink::ensureRunning(std::string *error)
     m_ready = false;
     m_exited = false;
     ++m_generation;
+    {
+        std::lock_guard out(m_outMutex);
+        m_out.clear();
+        m_outOpen = true;
+        m_outClosing = false;
+    }
+    m_writer = std::thread([this, stdinWrite] { writeLoop(stdinWrite); });
     m_reader = std::thread([this] { readLoop(); });
 
     /* libobs, fonts and the effect catalog take a few seconds to load. */
@@ -262,7 +273,7 @@ bool MotionLink::ensureRunning(std::string *error)
 void MotionLink::stopProcess()
 {
     HANDLE process = nullptr, job = nullptr, input = nullptr, output = nullptr;
-    std::thread reader;
+    std::thread reader, writer;
     {
         std::lock_guard lock(m_mutex);
         process = std::exchange(m_process, nullptr);
@@ -270,19 +281,34 @@ void MotionLink::stopProcess()
         input = std::exchange(m_stdinWrite, nullptr);
         output = std::exchange(m_stdoutRead, nullptr);
         reader = std::move(m_reader);
+        writer = std::move(m_writer);
         m_ready = false;
+        m_readyProtocol = 0;
     }
-    if (input) {
-        const char quit[] = "quit\n";
-        DWORD written = 0;
-        WriteFile(input, quit, DWORD(sizeof(quit) - 1), &written, nullptr);
-        CloseHandle(input);
+    /* The writer sends what is queued, then quit, and stops. */
+    {
+        std::lock_guard out(m_outMutex);
+        if (m_outOpen)
+            m_out.push_back("quit\n");
+        m_outOpen = false;
+        m_outClosing = true;
     }
+    m_outWake.notify_all();
     if (process) {
         if (WaitForSingleObject(process, 3000) != WAIT_OBJECT_0)
             TerminateProcess(process, 1);
         CloseHandle(process);
     }
+    /* A write the server never read fails once it is gone. */
+    if (writer.joinable())
+        writer.join();
+    {
+        std::lock_guard out(m_outMutex);
+        m_out.clear();
+        m_outClosing = false;
+    }
+    if (input)
+        CloseHandle(input);
     if (reader.joinable())
         reader.join();
     if (output)
@@ -293,12 +319,51 @@ void MotionLink::stopProcess()
 
 void MotionLink::send(const std::string &line)
 {
-    std::lock_guard lock(m_mutex);
-    if (!m_stdinWrite)
+    enqueue(line + "\n");
+}
+
+void MotionLink::enqueue(std::string data)
+{
+    {
+        std::lock_guard out(m_outMutex);
+        if (!m_outOpen)
+            return;
+        m_out.push_back(std::move(data));
+    }
+    m_outWake.notify_one();
+}
+
+void MotionLink::writeLoop(HANDLE output)
+{
+    std::unique_lock lock(m_outMutex);
+    for (;;) {
+        m_outWake.wait(lock, [this] { return !m_out.empty() || m_outClosing; });
+        if (m_out.empty())
+            return; /* closing, and all of it sent */
+        std::string batch;
+        while (!m_out.empty()) {
+            batch += m_out.front();
+            m_out.pop_front();
+        }
+        lock.unlock();
+        DWORD written = 0;
+        const bool ok = WriteFile(output, batch.data(), DWORD(batch.size()), &written, nullptr);
+        lock.lock();
+        /* The server is gone: what is left has nowhere to go. */
+        if (!ok) {
+            m_out.clear();
+            m_outOpen = false;
+            if (m_outClosing)
+                return;
+        }
+    }
+}
+
+void MotionLink::use(const std::string &key, bool inUse)
+{
+    if (m_readyProtocol.load() < 5)
         return;
-    const std::string data = line + "\n";
-    DWORD written = 0;
-    WriteFile(m_stdinWrite, data.data(), DWORD(data.size()), &written, nullptr);
+    send("use\t" + clean(key) + "\t" + (inUse ? "1" : "0"));
 }
 
 void MotionLink::options(const std::string &key, const std::string &json)
@@ -318,8 +383,7 @@ void MotionLink::sendFeed(const std::string &name, const Feed &feed)
         line += "\t" + std::to_string(reinterpret_cast<std::uintptr_t>(theirs));
     }
     line += "\n";
-    DWORD written = 0;
-    WriteFile(m_stdinWrite, line.data(), DWORD(line.size()), &written, nullptr);
+    enqueue(std::move(line));
 }
 
 void MotionLink::setSceneFeed(const std::string &name, std::uint32_t width, std::uint32_t height,
@@ -385,6 +449,7 @@ void MotionLink::readLoop()
         std::lock_guard lock(m_mutex);
         m_exited = true;
         m_ready = false;
+        m_readyProtocol = 0;
         listeners.swap(m_listeners);
         requests.swap(m_requests);
     }
@@ -406,6 +471,21 @@ HANDLE MotionLink::duplicateFromServer(std::uint64_t value) const
     return result;
 }
 
+MotionTitle *MotionLink::listedLocked(const std::string &id)
+{
+    if (m_rowsBlock && m_rowsBlock->id == id)
+        return &*m_rowsBlock;
+    if (!m_incoming.empty() && m_incoming.back().id == id)
+        return &m_incoming.back();
+    return nullptr;
+}
+
+std::vector<MotionTitle> MotionLink::takeRowUpdates()
+{
+    std::lock_guard lock(m_mutex);
+    return std::exchange(m_rowUpdates, {});
+}
+
 void MotionLink::handleLine(const std::string &line)
 {
     const auto fields = split_tabs(line);
@@ -413,11 +493,22 @@ void MotionLink::handleLine(const std::string &line)
         return;
     const std::string &type = fields[0];
     if (type == "ready") {
+        std::pair<std::int64_t, std::uint32_t> grid{0, 0};
         {
             std::lock_guard lock(m_mutex);
             m_ready = true;
             m_protocol = fields.size() >= 2 ? std::atoi(fields[1].c_str()) : 1;
+            m_readyProtocol = m_protocol;
+            if (m_gridOrigin != m_launchedOrigin || m_fps != m_launchedFps)
+                grid = {m_gridOrigin, m_fps};
         }
+        /* The engine's grid changed while the server started (the canvas
+         * frame rate was not known when it was launched). */
+        if (grid.second)
+            send("grid\t" + std::to_string(grid.first) + "\t" + std::to_string(grid.second));
+        /* Rows changed on air come alone, not as a whole new list. */
+        if (m_readyProtocol >= 6)
+            send("incremental\t1");
         m_changed.notify_all();
     } else if (type == "title" && fields.size() >= 6) {
         std::lock_guard lock(m_mutex);
@@ -426,22 +517,43 @@ void MotionLink::handleLine(const std::string &line)
                               std::atof(fields[5].c_str())});
     } else if (type == "row" && fields.size() >= 4) {
         std::lock_guard lock(m_mutex);
-        if (!m_incoming.empty() && m_incoming.back().id == fields[1]) {
-            m_incoming.back().rows.push_back(fields[3]);
+        if (MotionTitle *title = listedLocked(fields[1])) {
+            title->rows.push_back(fields[3]);
             std::vector<std::string> cells(fields.begin() + 4, fields.end());
             if (m_protocol >= 2)
                 for (std::string &cell : cells)
                     cell = unescape(cell);
-            m_incoming.back().cells.push_back(std::move(cells));
+            title->cells.push_back(std::move(cells));
         }
     } else if (type == "kinds" && fields.size() >= 2) {
         std::lock_guard lock(m_mutex);
-        if (!m_incoming.empty() && m_incoming.back().id == fields[1]) {
+        if (MotionTitle *title = listedLocked(fields[1])) {
             std::string kinds;
             for (std::size_t i = 2; i < fields.size(); ++i)
                 kinds += fields[i].empty() ? 't' : fields[i][0];
-            m_incoming.back().kinds = kinds;
+            title->kinds = kinds;
         }
+    } else if (type == "rows" && fields.size() >= 2) {
+        /* Protocol 6: one title's rows changed on air. */
+        std::lock_guard lock(m_mutex);
+        m_rowsBlock = MotionTitle{};
+        m_rowsBlock->id = fields[1];
+    } else if (type == "rows-end" && fields.size() >= 2) {
+        std::lock_guard lock(m_mutex);
+        if (m_rowsBlock && m_rowsBlock->id == fields[1]) {
+            for (MotionTitle &title : m_titles)
+                if (title.id == m_rowsBlock->id) {
+                    title.columns = m_rowsBlock->columns;
+                    title.kinds = m_rowsBlock->kinds;
+                    title.rows = m_rowsBlock->rows;
+                    title.cells = m_rowsBlock->cells;
+                    if (!m_rowsBlock->meta.empty())
+                        title.meta = m_rowsBlock->meta;
+                }
+            std::erase_if(m_rowUpdates, [&](const MotionTitle &old) { return old.id == m_rowsBlock->id; });
+            m_rowUpdates.push_back(std::move(*m_rowsBlock));
+        }
+        m_rowsBlock.reset();
     } else if (type == "done" && fields.size() >= 3) {
         Done done;
         {
@@ -456,16 +568,16 @@ void MotionLink::handleLine(const std::string &line)
             done(fields[2] == "1", fields.size() >= 4 ? fields[3] : std::string());
     } else if (type == "columns" && fields.size() >= 2) {
         std::lock_guard lock(m_mutex);
-        if (!m_incoming.empty() && m_incoming.back().id == fields[1])
-            m_incoming.back().columns.assign(fields.begin() + 2, fields.end());
+        if (MotionTitle *title = listedLocked(fields[1]))
+            title->columns.assign(fields.begin() + 2, fields.end());
     } else if (type == "thumb" && fields.size() >= 3) {
         std::lock_guard lock(m_mutex);
         if (!m_incoming.empty() && m_incoming.back().id == fields[1])
             m_incoming.back().thumbnail = fields[2];
     } else if (type == "meta" && fields.size() >= 3) {
         std::lock_guard lock(m_mutex);
-        if (!m_incoming.empty() && m_incoming.back().id == fields[1])
-            m_incoming.back().meta = fields[2];
+        if (MotionTitle *title = listedLocked(fields[1]))
+            title->meta = fields[2];
     } else if (type == "titles-end") {
         {
             std::lock_guard lock(m_mutex);

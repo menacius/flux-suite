@@ -1,6 +1,6 @@
 #pragma once
 
-/* Scene Switcher: macros that act on their own, in the manner of OBS's
+/* Scene Automations (formerly Scene Switcher): macros that act on their own, in the manner of OBS's
  * Advanced Scene Switcher. A macro has conditions (the window in front, the
  * time of day, how long the computer has been idle, the scene on the program
  * or in the preview, an output running, a media file's state) and actions

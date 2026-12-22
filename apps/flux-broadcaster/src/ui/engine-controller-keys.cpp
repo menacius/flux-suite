@@ -52,6 +52,7 @@ QVariantList EngineController::keyGroups() const
             {QStringLiteral("group"), group.id},
             {QStringLiteral("name"), group.name},
             {QStringLiteral("on"), group.on},
+            {QStringLiteral("expanded"), group.expanded},
             {QStringLiteral("scenes"), scenes},
         });
     }
@@ -81,8 +82,11 @@ std::set<SourceId> EngineController::keyedSources() const
             continue;
         if (record.key.scene)
             sources.merge(sceneSources(record.key.scene));
-        else
+        else {
             sources.insert(record.key.source);
+            if (const SceneId nested = shownScene(record.key.source))
+                sources.merge(sceneSources(nested));
+        }
     }
     return sources;
 }
@@ -168,7 +172,7 @@ void EngineController::setKeyFadeMs(int ms)
         return;
     m_keyFadeMs = ms;
     emit keysChanged();
-    m_saveTimer.start();
+    touched();
 }
 
 void EngineController::addKeyScene(int scene, int group)
@@ -347,6 +351,16 @@ void EngineController::setKeyGroupOn(int group, bool on)
     commit(false);
 }
 
+void EngineController::setKeyGroupExpanded(int group, bool expanded)
+{
+    KeyGroup *found = findKeyGroup(group);
+    if (!found || found->expanded == expanded)
+        return;
+    found->expanded = expanded;
+    emit keysChanged();
+    commit(false);
+}
+
 void EngineController::setKeyGroupScene(int group, int scene, bool assigned)
 {
     KeyGroup *found = findKeyGroup(group);
@@ -501,6 +515,7 @@ QJsonArray EngineController::saveKeyGroups() const
             scenes.append(qint64(scene));
         saved.append(QJsonObject{{QStringLiteral("id"), group.id},
                                  {QStringLiteral("name"), group.name},
+                                 {QStringLiteral("expanded"), group.expanded},
                                  {QStringLiteral("scenes"), scenes}});
     }
     return saved;
@@ -516,6 +531,7 @@ void EngineController::loadKeys(const QJsonArray &saved, const QJsonArray &group
         if (group.id <= 0 || findKeyGroup(group.id))
             continue;
         group.name = object.value(QStringLiteral("name")).toString();
+        group.expanded = object.value(QStringLiteral("expanded")).toBool(true);
         for (const QJsonValue &scene : object.value(QStringLiteral("scenes")).toArray())
             if (findScene(SceneId(scene.toInteger())))
                 group.scenes.insert(SceneId(scene.toInteger()));

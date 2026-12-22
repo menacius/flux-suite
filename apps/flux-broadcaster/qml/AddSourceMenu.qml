@@ -17,8 +17,9 @@ Item {
     property var existing: []
     signal added()
 
-    /* Alphabetical, as OBS lists them. */
-    readonly property var kinds: [
+    /* Alphabetical by the name shown, as OBS lists them. */
+    readonly property var kinds: kindList.slice().sort((a, b) => a.label.localeCompare(b.label))
+    readonly property var kindList: [
         { k: "audio_app", icon: "audio-app", label: qsTr("Application Audio Capture"), name: qsTr("Application Audio") },
         { k: "audio_input", icon: "audio-input", label: qsTr("Audio Input Capture"), name: qsTr("Audio Input Capture") },
         { k: "audio_output", icon: "audio-desktop", label: qsTr("Audio Output Capture"), name: qsTr("Audio Output Capture") },
@@ -30,6 +31,8 @@ Item {
         { k: "media", icon: "source-media", label: qsTr("Media Source"), name: qsTr("Media Source") },
         { k: "ndi", icon: "source-ndi", label: qsTr("NDI Source"), name: qsTr("NDI Source") },
         { k: "plugin", icon: "plugin", label: qsTr("Plugin Source"), name: qsTr("Plugin Source") },
+        { k: "scene", icon: "scene", label: qsTr("Scene"), name: qsTr("Scene") },
+        { k: "slideshow", icon: "source-slideshow", label: qsTr("Image Slideshow"), name: qsTr("Image Slideshow") },
         { k: "test_pattern", icon: "source-test-pattern", label: qsTr("Test Pattern"), name: qsTr("Test Pattern") },
         { k: "camera", icon: "source-camera", label: qsTr("Video Capture Device"), name: qsTr("Video Capture Device") },
         { k: "whip", icon: "source-whip", label: qsTr("WHIP Input"), name: qsTr("WHIP Input") },
@@ -39,7 +42,7 @@ Item {
     /* A kind that is given a file or an address in the dialog. */
     readonly property bool pathKind: kind === "image" || kind === "media" || kind === "browser"
     /* A kind that is given one of a list. */
-    readonly property bool listKind: !pathKind && kind !== "color" && kind !== "test_pattern" && kind !== "whip"
+    readonly property bool listKind: !pathKind && kind !== "color" && kind !== "test_pattern" && kind !== "whip" && kind !== "slideshow"
     readonly property bool adding: dialog.visible && tabs.current === 0
 
     function open(anchor) {
@@ -111,7 +114,7 @@ Item {
     FileDialog {
         id: fileDialog
         title: root.kind === "image" ? qsTr("Choose an image") : root.kind === "browser" ? qsTr("Choose a page") : qsTr("Choose a media file")
-        nameFilters: root.kind === "image" ? [qsTr("Images (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp)")]
+        nameFilters: root.kind === "image" ? [qsTr("Images (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp *.exr)")]
                    : root.kind === "browser" ? [qsTr("Web pages (*.html *.htm)"), qsTr("All files (*)")]
                    : [qsTr("Media (*.mp4 *.m4v *.mkv *.mov *.webm *.avi *.ts *.m2ts *.mts *.mxf *.flv *.wmv *.mpg *.mpeg *.ogv *.3gp *.gif *.webp *.mp3 *.wav *.flac *.ogg *.opus *.m4a *.aac *.wma *.aiff *.ac3)"),
                       qsTr("All files (*)")]

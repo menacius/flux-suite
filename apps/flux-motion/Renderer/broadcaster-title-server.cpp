@@ -57,6 +57,9 @@
 #include <memory>
 #include <mutex>
 #include <sstream>
+#include <set>
+#include <unordered_map>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -71,8 +74,13 @@ namespace {
  * 3: data sources, table mappings, variables, templates, persistence and cue
  *    previews (BroadcasterTitleData); "meta" lines in the title list.
  * 4: title source options, broadcaster scenes for Scene Masks, camera
- *    previews; cameras and masks in "meta". */
-constexpr int kProtocolVersion = 4;
+ *    previews; cameras and masks in "meta".
+ * 5: "use" (whether a title is shown anywhere in the broadcaster; one that
+ *    is not is not drawn).
+ * 6: "incremental": rows changed on air come as "rows <id>" ... "rows-end
+ *    <id>" for those titles alone, not as "titles-changed" (a whole new
+ *    list); thumbnails are made once per screenshot. */
+constexpr int kProtocolVersion = 6;
 constexpr int kTextures = 3;
 
 std::vector<std::string> split_tabs(const std::string &line)
@@ -295,6 +303,10 @@ struct Attached {
     std::uint64_t lastTickUs = 0;
     std::string lastStatus;
     int lastState = 0; /* 0 off, 1 on air, 2 outro */
+    /* Shown somewhere in the broadcaster (program, preview, a projector, a
+     * source preview). One that is not keeps its last frame and is not
+     * drawn; it still plays, takes cues and sounds. Under mutex_. */
+    bool inUse = true;
     /* The store was reloaded: renew the source once the title is off air. */
     bool stale = false;
 };
@@ -303,19 +315,22 @@ class TitleServer {
 public:
     TitleServer(std::uint32_t fps, std::int64_t tick_origin_ns, QString graphics_module)
         : fps_(fps), origin_(tick_origin_ns), module_(std::move(graphics_module)),
-          data_(BroadcasterTitleData::Hooks{[this] { store_saved(); }, [this] { rows_changed(); },
+          data_(BroadcasterTitleData::Hooks{[this] { store_saved(); },
+                                            [this](const std::vector<std::string> &ids) { rows_changed(ids); },
                                             [this](const std::string &id, int row) { cue_title(id, row); },
                                             [this](const std::string &id) { uncue_title(id); }})
     {
         changed_.setSingleShot(true);
         changed_.setInterval(250);
-        QObject::connect(&changed_, &QTimer::timeout, [] { send_line("titles-changed"); });
+        QObject::connect(&changed_, &QTimer::timeout, [this] { send_changed_rows(); });
     }
 
     /* Something the broadcaster lists changed on air (mapped rows, variables):
-     * at most four list reloads a second. */
-    void rows_changed()
+     * at most four times a second, the rows of those titles (or, to a
+     * broadcaster before protocol 6, a reload of the whole list). */
+    void rows_changed(const std::vector<std::string> &ids)
     {
+        dirty_.insert(ids.begin(), ids.end());
         if (!changed_.isActive())
             changed_.start();
     }
@@ -479,10 +494,21 @@ public:
             QMetaObject::invokeMethod(QCoreApplication::instance(), [this, fields] { store_request(fields); },
                                       Qt::QueuedConnection);
         }
+        else if (command == "use" && fields.size() >= 3)
+            set_in_use(fields[1], fields[2] == "1");
+        else if (command == "incremental" && fields.size() >= 2)
+            incremental_ = fields[1] == "1";
         else if (command == "grid" && fields.size() >= 3)
             set_grid(std::strtoll(fields[1].c_str(), nullptr, 10), std::uint32_t(std::strtoul(fields[2].c_str(), nullptr, 10)));
         else if (command == "quit")
             QCoreApplication::quit();
+    }
+
+    void set_in_use(const std::string &key, bool inUse)
+    {
+        std::lock_guard lock(mutex_);
+        if (const auto found = attached_.find(key); found != attached_.end())
+            found->second->inUse = inUse;
     }
 
     /* Main thread, every 50 ms: cue state of every title, when it changed. */
@@ -1328,22 +1354,50 @@ private:
     }
 
     /* The title's stored screenshot, as the dock's thumbnail: a small PNG
-     * in base64 on a "thumb" line. Nothing when the title has none. */
+     * in base64 on a "thumb" line. Nothing when the title has none. Made
+     * once per screenshot (decoding a full-size PNG and encoding the small
+     * one is the slow part of listing). */
     void send_thumbnail(const std::shared_ptr<Title> &title)
     {
-        if (title->preview_screenshot_png_base64.empty())
+        const std::string &screenshot = title->preview_screenshot_png_base64;
+        if (screenshot.empty())
             return;
-        QImage image;
-        if (!image.loadFromData(QByteArray::fromBase64(QByteArray::fromStdString(title->preview_screenshot_png_base64)),
-                                "PNG"))
+        const std::size_t hash = std::hash<std::string>{}(screenshot);
+        Thumbnail &cached = thumbnails_[title->id];
+        if (cached.hash != hash || cached.png.empty()) {
+            cached.hash = hash;
+            cached.png.clear();
+            QImage image;
+            if (image.loadFromData(QByteArray::fromBase64(QByteArray::fromStdString(screenshot)), "PNG")) {
+                image = image.scaled(QSize(192, 108), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                QByteArray png;
+                QBuffer buffer(&png);
+                buffer.open(QIODevice::WriteOnly);
+                if (image.save(&buffer, "PNG"))
+                    cached.png = png.toBase64().toStdString();
+            }
+        }
+        if (!cached.png.empty())
+            send_line("thumb\t" + clean(title->id) + "\t" + cached.png);
+    }
+
+    /* The changed titles' rows, alone (protocol 6), or a reload. */
+    void send_changed_rows()
+    {
+        std::set<std::string> ids;
+        ids.swap(dirty_);
+        if (!incremental_) {
+            send_line("titles-changed");
             return;
-        image = image.scaled(QSize(192, 108), Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        QByteArray png;
-        QBuffer buffer(&png);
-        buffer.open(QIODevice::WriteOnly);
-        if (!image.save(&buffer, "PNG"))
-            return;
-        send_line("thumb\t" + clean(title->id) + "\t" + png.toBase64().toStdString());
+        }
+        for (const auto &title : TitleDataStore::instance().titles()) {
+            if (!title || !ids.count(title->id))
+                continue;
+            send_line("rows\t" + clean(title->id));
+            send_rows(title);
+            send_line("meta\t" + clean(title->id) + "\t" + BroadcasterTitleData::title_meta(*title));
+            send_line("rows-end\t" + clean(title->id));
+        }
     }
 
     void list()
@@ -1526,14 +1580,55 @@ private:
             tick = origin_ + std::int64_t(std::llround(k * period));
         }
         const std::uint64_t tick_us = std::uint64_t(std::max<std::int64_t>(tick / 1000, 1));
-        bool submitted = false;
+        /* Timing diagnostics: libobs skipped ticks (its video thread ran
+         * late), on the clock of this log (QPC seconds). */
+        if (origin_ && fps_ && last_frame_time_) {
+            const double period = 1e9 / double(fps_);
+            const double gap = double(frameTime - last_frame_time_);
+            if (gap > 1.5 * period)
+                std::fprintf(stderr, "[title server] %.6f timing: video thread skipped %d tick(s) (%.1f ms gap)\n",
+                             os_gettime_ns() / 1e9, int(std::lround(gap / period)) - 1, gap / 1e6);
+        }
+        last_frame_time_ = frameTime;
+        /* The broadcaster waits for the titles it shows: those on air (or
+         * cued, or ending) first, each submitted on its own, so one is not
+         * held back by the titles drawn after it. A title the broadcaster
+         * shows nowhere is not drawn once it has a first frame. */
+        struct Due {
+            const std::string *key;
+            Attached *entry;
+            int state; /* 0 off, 1 on air, 2 outro */
+            bool live; /* on air, cued or ending */
+        };
+        std::vector<Due> due;
+        due.reserve(attached_.size());
         for (auto &[key, entry] : attached_) {
+            const TitleSourceCueStatus cue = title_source_cue_status(entry->source);
+            const int state = !cue.active ? 0 : cue.ending ? 2 : 1;
+            if (!entry->inUse && entry->writes > 0) {
+                /* No frame shows the change: nothing to report. */
+                entry->lastState = state;
+                continue;
+            }
+            due.push_back({&key, entry.get(), state, cue.active || cue.pending || cue.ending});
+        }
+        std::stable_partition(due.begin(), due.end(), [](const Due &d) { return d.live; });
+        for (const Due &d : due) {
+            const std::string &key = *d.key;
+            Attached *entry = d.entry;
             /* Frame n goes in texture n % 3, which held frame n - 3: only once
              * the broadcaster has finished with frame n - 2 can none of its
              * frames still read it. */
             const std::uint64_t slot = entry->writes % kTextures;
-            if (entry->writes >= 2 && entry->release->GetCompletedValue() < entry->values[1])
+            if (entry->writes >= 2 && entry->release->GetCompletedValue() < entry->values[1]) {
+                /* The broadcaster still reads the texture: this tick gets
+                 * no picture of ours (it repeats the last one). */
+                if (d.live)
+                    std::fprintf(stderr, "[title server] %.6f timing: %s not drawn, texture still in use by the broadcaster\n",
+                                 os_gettime_ns() / 1e9, key.c_str());
                 continue;
+            }
+            const std::uint64_t draw_start = os_gettime_ns();
             gs_texrender_reset(entry->texrender);
             if (!gs_texrender_begin(entry->texrender, entry->width, entry->height))
                 continue;
@@ -1555,22 +1650,29 @@ private:
             const std::uint64_t next = tickUs * 4 + slot;
             context_->CopyResource(entry->textures[slot].Get(), source);
             context4_->Signal(entry->ready.Get(), next);
+            context_->Flush();
+            /* Submitted later than the broadcaster waits (8 ms after the
+             * tick): it shows the previous picture. CPU time only; the GPU
+             * finishes later still. */
+            if (d.live && origin_ && fps_) {
+                const std::uint64_t now = os_gettime_ns();
+                const double after_tick_ms = double(std::int64_t(now) - tick) / 1e6;
+                if (after_tick_ms > 6.0)
+                    std::fprintf(stderr,
+                                 "[title server] %.6f timing: %s submitted %.1f ms after the tick (drawing %.1f ms)\n",
+                                 now / 1e9, key.c_str(), after_tick_ms, double(now - draw_start) / 1e6);
+            }
             entry->lastTickUs = tickUs;
             entry->values[1] = entry->values[0];
             entry->values[0] = next;
             ++entry->writes;
-            submitted = true;
             /* The first frame drawn in a new cue state (on air, outro, off):
              * the broadcaster measures when it reaches the program. */
-            const TitleSourceCueStatus cue = title_source_cue_status(entry->source);
-            const int state = !cue.active ? 0 : cue.ending ? 2 : 1;
-            if (state != entry->lastState) {
-                entry->lastState = state;
-                send_line("cue-frame\t" + key + "\t" + std::to_string(next) + "\t" + std::to_string(state));
+            if (d.state != entry->lastState) {
+                entry->lastState = d.state;
+                send_line("cue-frame\t" + key + "\t" + std::to_string(next) + "\t" + std::to_string(d.state));
             }
         }
-        if (submitted)
-            context_->Flush();
     }
 
     /* How far the current libobs frame is from 0.5 ms after the nearest
@@ -1587,6 +1689,7 @@ private:
         return error;
     }
 
+    std::int64_t last_frame_time_ = 0; /* render(): libobs' previous frame time */
     static constexpr double kPhaseOffsetNs = 500000.0;
     std::atomic<bool> aligning_{false};
     std::uint32_t fps_;
@@ -1602,6 +1705,15 @@ private:
     std::map<std::string, std::unique_ptr<SceneFeed>> feeds_; /* main thread */
     QTimer store_poll_;
     QTimer changed_;
+    /* Titles whose rows changed since they were last sent. */
+    std::set<std::string> dirty_;
+    /* The broadcaster takes rows alone (protocol 6). */
+    bool incremental_ = false;
+    struct Thumbnail {
+        std::size_t hash = 0;
+        std::string png; /* base64 */
+    };
+    std::unordered_map<std::string, Thumbnail> thumbnails_;
     BroadcasterTitleData data_;
     QString store_path_;
     QString store_stamp_;

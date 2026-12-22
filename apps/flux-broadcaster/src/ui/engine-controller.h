@@ -45,11 +45,14 @@ class EngineController : public QObject {
     /* The chosen layers (indices); selectedLayer is the one of them that the
      * Properties show. */
     Q_PROPERTY(QVariantList selection READ selection NOTIFY selectionChanged)
-    /* The edited scene's groups: [{group, name, visible, locked, expanded}]. */
+    /* The edited scene's groups: [{group, name, visible, locked, expanded,
+     * filterCount}]. */
     Q_PROPERTY(QVariantList layerGroups READ layerGroups NOTIFY layersChanged)
     Q_PROPERTY(bool canPaste READ canPaste NOTIFY selectionChanged)
     Q_PROPERTY(bool canPasteTransform READ canPasteTransform NOTIFY selectionChanged)
     Q_PROPERTY(bool canPasteFilters READ canPasteFilters NOTIFY selectionChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY historyChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY historyChanged)
     Q_PROPERTY(bool studioMode READ studioMode WRITE setStudioMode NOTIFY studioModeChanged)
     /* The Graphics dock's "Uncue before scene transition": off, no source's
      * own setting applies. Kept in the collection. */
@@ -224,6 +227,13 @@ public:
 
     /* Scenes */
     Q_INVOKABLE void addScene();
+    /* Undo and redo of the scene collection's edits: scenes, layers, groups
+     * and sources (not the downstream keyer, the sound levels, or which scene
+     * is on the program). */
+    bool canUndo() const { return !m_history.empty(); }
+    bool canRedo() const { return !m_redoHistory.empty(); }
+    Q_INVOKABLE void undo();
+    Q_INVOKABLE void redo();
     Q_INVOKABLE void renameScene(int index, const QString &name);
     Q_INVOKABLE void removeScene(int index);
     /* Studio mode: puts the scene in preview. Otherwise: cuts to it. */
@@ -266,6 +276,7 @@ public:
     Q_INVOKABLE void removeKeyGroup(int group);
     Q_INVOKABLE void moveKeyGroup(int group, int delta);
     Q_INVOKABLE void setKeyGroupOn(int group, bool on);
+    Q_INVOKABLE void setKeyGroupExpanded(int group, bool expanded);
     Q_INVOKABLE void setKeyGroupScene(int group, int scene, bool assigned);
     Q_INVOKABLE void addImage(const QUrl &file);
     /* A media file, or a URL (srt://, rtmp://, rtsp://, udp://, http(s)). */
@@ -356,12 +367,16 @@ public:
     Q_INVOKABLE void refreshThumbnails();
 
     /* Filters. target: "video:<source id>", "audio:<source id>" or
-     * "scene:<scene index>". Each filter: {kind, name, enabled, values {key:
+     * "scene:<scene index>" or "group:<scene index>:<group>" (the filters of
+     * a folder of the Sources list). Each filter: {kind, name, enabled, values {key:
      * number}, file}. setFilters replaces the whole list. filterKinds("video"
      * | "audio"): [{kind, label, params: [{key, label, type (number, color,
-     * file), min, max, step, value (default), unit}]}]. */
+     * file), min, max, step, value (default), unit}]}]. live: a slider
+     * being dragged; the engine shows it at once, and the change is kept (an
+     * undo step, saved, told to the other views) by the call without live
+     * that ends the drag. */
     Q_INVOKABLE QVariantList filters(const QString &target) const;
-    Q_INVOKABLE void setFilters(const QString &target, const QVariantList &filters);
+    Q_INVOKABLE void setFilters(const QString &target, const QVariantList &filters, bool live = false);
     Q_INVOKABLE QVariantList filterKinds(const QString &type) const;
     /* The scene at index: {id, name, filterCount}. */
     Q_INVOKABLE QVariantMap sceneInfo(int index) const;
@@ -508,6 +523,7 @@ public:
     Q_INVOKABLE int graphicsCall(const QString &command, const QVariantList &args = {});
 
 signals:
+    void historyChanged();
     /* Another collection was opened: its teleprompter text. */
     void prompterTextLoaded();
     void switcherLoaded();
@@ -650,6 +666,7 @@ private:
     void syncTitleSources();
     /* The visible layers' sources of a scene, on any canvas. */
     std::set<flux::broadcaster::engine::SourceId> sceneSources(flux::broadcaster::engine::SceneId id) const;
+    flux::broadcaster::engine::SceneId shownScene(flux::broadcaster::engine::SourceId source) const;
     /* Titles leaving the program that ask to play out first: uncues them and
      * runs again() once they have, returning true. */
     bool deferForUncue(flux::broadcaster::engine::SceneId next, std::function<void()> again);
@@ -662,6 +679,22 @@ private:
 
     /* Pushes a snapshot to the engine and schedules a save. */
     void commit(bool layersToo = true);
+    QJsonObject contentJson(bool forHistory) const;
+    /* The edit history (see undo()): called after every change. */
+    struct HistoryState {
+        std::vector<flux::broadcaster::engine::Scene> scenes;
+        std::vector<SourceRecord> sources;
+        QByteArray key; /* contentJson(true), to tell whether anything changed */
+    };
+    void captureUndo();
+    void resetHistory();
+    void restoreHistory(const HistoryState &state);
+    void touched(); /* a change that is saved later */
+    std::vector<HistoryState> m_history, m_redoHistory;
+    HistoryState m_historyNow;
+    bool m_historyReady = false;
+    bool m_restoring = false;
+    qint64 m_lastChange = 0;
     void pollStats();
 
     void load();
@@ -691,6 +724,7 @@ private:
         int id = 0;
         QString name;
         bool on = false;
+        bool expanded = true; /* its keys are listed */
         std::set<flux::broadcaster::engine::SceneId> scenes;
     };
     std::vector<KeyRecord> m_keys; /* bottom first within a group */
@@ -708,6 +742,7 @@ private:
     std::set<flux::broadcaster::engine::SourceId> programSources() const;
     std::set<flux::broadcaster::engine::SourceId> keyedSources() const;
     std::vector<flux::broadcaster::engine::DownstreamKey> renderKeys() const;
+    const flux::broadcaster::engine::LayerGroup *groupByTarget(const QString &target) const;
     KeyRecord *findKey(int id);
     KeyGroup *findKeyGroup(int id);
     void syncKeys();

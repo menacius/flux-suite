@@ -366,6 +366,18 @@
      * Clock changes some of its digits. */
     std::unordered_map<std::string,
         fxm::extrusion::IndexedMesh> glyph_wall_cache;
+    /* A Clock's glyphs built ahead (prebuild_clock_glyph_walls): per layer and
+     * solid, the next of the times to lay it out at; the glyphs queued; and
+     * walls built off the graphics thread, joining glyph_wall_cache when the
+     * next text walls are built. */
+    std::unordered_map<std::string, int> clock_glyph_prebuild_step;
+    std::unordered_set<std::string> clock_glyph_prebuild_queued;
+    struct PrebuiltGlyphWalls {
+        std::mutex mutex;
+        std::vector<std::pair<std::string, fxm::extrusion::IndexedMesh>> ready;
+    };
+    std::shared_ptr<PrebuiltGlyphWalls> prebuilt_glyph_walls =
+        std::make_shared<PrebuiltGlyphWalls>();
     gs_effect_t *shadow_effect = nullptr;
     gs_effect_t *motion_composite_effect = nullptr;
     gs_effect_t *motion_integrate_effect = nullptr;
