@@ -97,7 +97,9 @@ FluxWindow {
     component Entry: Rectangle {
         id: entry
         property alias content: holder.data
-        property int index
+        /* Declared here only: declared again in a delegate it is another
+         * property, and the buttons below would always act on the first row. */
+        required property int index
         property string list
         property string title
         property bool movable: true
@@ -336,7 +338,6 @@ FluxWindow {
                     delegate: Entry {
                         id: cond
                         required property var modelData
-                        required property int index
                         list: "conditions"
                         Layout.leftMargin: 14
                         Layout.rightMargin: 14
@@ -504,7 +505,6 @@ FluxWindow {
                     delegate: Entry {
                         id: act
                         required property var modelData
-                        required property int index
                         list: "actions"
                         Layout.leftMargin: 14
                         Layout.rightMargin: 14
