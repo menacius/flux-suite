@@ -724,6 +724,47 @@ void EngineController::setSelectedColor(const QString &color)
     commit();
 }
 
+/* ---- blending ---- */
+
+void EngineController::setSelectedBlend(const QString &blend)
+{
+    std::vector<Layer> *layers = editLayers();
+    if (!layers)
+        return;
+    for (const int index : selectedIndices())
+        if (Layer &layer = (*layers)[std::size_t(index)]; !isLocked(layer))
+            layer.blend = layer_blend_from_id(blend.toStdString());
+    emit selectionChanged();
+    commit();
+}
+
+Layer *EngineController::layerOfSource(int source)
+{
+    if (Layer *layer = selected(); layer && layer->source == SourceId(source))
+        return layer;
+    if (std::vector<Layer> *layers = editLayers())
+        for (Layer &layer : *layers)
+            if (layer.source == SourceId(source))
+                return &layer;
+    return nullptr;
+}
+
+QString EngineController::sourceBlend(int source) const
+{
+    const Layer *layer = const_cast<EngineController *>(this)->layerOfSource(source);
+    return layer ? QString::fromLatin1(layer_blend_id(layer->blend)) : QString();
+}
+
+void EngineController::setSourceBlend(int source, const QString &blend)
+{
+    Layer *layer = layerOfSource(source);
+    if (!layer || isLocked(*layer))
+        return;
+    layer->blend = layer_blend_from_id(blend.toStdString());
+    emit selectionChanged();
+    commit();
+}
+
 /* show: the show transition, else the hide one. kind: none, fade, slide or
  * swipe; direction: left, right, up or down. */
 void EngineController::setItemTransition(bool show, const QString &kind, const QString &direction, int ms)

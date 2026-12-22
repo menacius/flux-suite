@@ -42,6 +42,22 @@ struct CanvasInfo {
 
 enum class LayerScaling { Bilinear, Fsr };
 
+/* How a layer is mixed with what is under it, OBS's blending modes, in linear
+ * light (as the canvas is). */
+enum class LayerBlend { Normal, Additive, Subtract, Screen, Multiply, Lighten, Darken, Count };
+
+/* Stable ids, for saved files and the interface; unknown ones are Normal. */
+inline constexpr const char *kLayerBlendIds[] = {"normal", "additive", "subtract", "screen",
+                                                 "multiply", "lighten", "darken"};
+inline const char *layer_blend_id(LayerBlend blend) { return kLayerBlendIds[static_cast<int>(blend)]; }
+inline LayerBlend layer_blend_from_id(const std::string &id)
+{
+    for (int i = 0; i < static_cast<int>(LayerBlend::Count); ++i)
+        if (id == kLayerBlendIds[i])
+            return static_cast<LayerBlend>(i);
+    return LayerBlend::Normal;
+}
+
 struct LayerTransform {
     /* Canvas pixels; the rectangle the source is drawn into. */
     float x = 0, y = 0, width = 1920, height = 1080;
@@ -118,6 +134,7 @@ struct Layer {
     bool visible = true;
     bool locked = false;
     LayerTransform transform;
+    LayerBlend blend = LayerBlend::Normal;
     /* The interface's: its own eye (`visible` is that and its folder's), the
      * folder it is listed in (0: none) and its colour label ("": none). */
     bool eye = true;

@@ -367,6 +367,12 @@ public:
     Q_INVOKABLE void pasteFilters();
     Q_INVOKABLE void transformSelected(const QString &action);
     Q_INVOKABLE void setSelectedColor(const QString &color);
+    /* Blending modes (ids of scene.h kLayerBlendIds): of the chosen layers, or
+     * of one source's layer in the edited scene (the chosen one, else its
+     * first; "" when the scene has none). */
+    Q_INVOKABLE void setSelectedBlend(const QString &blend);
+    Q_INVOKABLE QString sourceBlend(int source) const;
+    Q_INVOKABLE void setSourceBlend(int source, const QString &blend);
     Q_INVOKABLE void setItemTransition(bool show, const QString &kind, const QString &direction, int ms);
     /* The preview: what can be seen of the edited scene, top first, in canvas
      * pixels: [{index, x, y, width, height, rotation, locked, selected}].
@@ -611,6 +617,8 @@ private:
     int indexOf(flux::broadcaster::engine::SceneId id) const;
     const SourceRecord *findSource(flux::broadcaster::engine::SourceId id) const;
     flux::broadcaster::engine::Layer *selected();
+    /* The edited scene's layer of a source: the chosen one, else the first. */
+    flux::broadcaster::engine::Layer *layerOfSource(int source);
     /* Layers of the edited scene on the viewed canvas; null where the
      * canvas follows the main layout (nothing to edit there). */
     std::vector<flux::broadcaster::engine::Layer> *editLayers();

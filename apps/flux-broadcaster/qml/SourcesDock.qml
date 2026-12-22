@@ -230,6 +230,20 @@ Panel {
                 }
             }
         }
+        FluxMenu {
+            title: qsTr("Blending mode"); iconName: "stack-2"
+            Repeater {
+                model: BlendModes.list
+                delegate: FluxMenuItem {
+                    required property var modelData
+                    text: modelData.label
+                    checkable: true
+                    checked: (EngineController.layer.blend || "normal") === modelData.id
+                    enabled: EngineController.layer.locked !== true
+                    onTriggered: EngineController.setSelectedBlend(modelData.id)
+                }
+            }
+        }
         TransitionMenu { title: qsTr("Show transition"); iconName: "visible"; show: true }
         TransitionMenu { title: qsTr("Hide transition"); iconName: "fxm-layer-hidden"; show: false }
         FluxMenuSeparator {}

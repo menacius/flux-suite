@@ -236,6 +236,7 @@ struct Compositor::Draw {
      * another); not clipped: the whole target. */
     bool clipped = false;
     D3D12_RECT clip{};
+    LayerBlend blend = LayerBlend::Normal;
 };
 
 namespace {
@@ -686,7 +687,7 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             const bool whole = transform.cropLeft == 0 && transform.cropTop == 0 && transform.cropRight == 0 &&
                                transform.cropBottom == 0;
             const float sx = placed.width / W, sy = placed.height / H;
-            if (progress >= 1.0 && transform.opacity >= 0.999f && whole && !transform.flipH && !transform.flipV &&
+            if (layer->blend == LayerBlend::Normal && progress >= 1.0 && transform.opacity >= 0.999f && whole && !transform.flipH && !transform.flipV &&
                 std::fmod(transform.rotation, 360.0f) == 0.0f && transform.scaling != LayerScaling::Fsr &&
                 sx > 0 && sy > 0 && std::abs(sx - sy) <= 0.001f * std::max(sx, sy)) {
                 if (group != open)
@@ -733,6 +734,12 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             closeGroup();
         open = group;
         std::vector<Draw> &out = group ? grouped : draws;
+        const auto layerDraw = [&](const SourcePicture &of, const LayerTransform &at) {
+            Draw draw{of, layer_constants(targetSize, at, of, toneMapHdr)};
+            draw.blend = layer->blend;
+            draw.constants.color[3] = CompositorPipelines::blend_output(layer->blend);
+            return draw;
+        };
         LayerTransform transform = layer->transform;
         transform.opacity *= opacity;
         if (transform.fit)
@@ -745,7 +752,7 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             const float at = item.kind == ItemTransition::Kind::Fade ? t : cubic_ease_in_out(t);
             apply_item_transition(item, at, targetSize, *pic, placed);
             /* Moving or partly there: drawn as it is, without upscaling. */
-            out.push_back({*pic, layer_constants(targetSize, placed, *pic, toneMapHdr)});
+            out.push_back(layerDraw(*pic, placed));
             continue;
         }
         /* FSR 1 where the layer is drawn larger than its (cropped) picture. */
@@ -758,12 +765,12 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
                 (float(w) > cropW * 1.01f || float(h) > cropH * 1.01f)) {
                 if (const SourcePicture *up = upscaled(frame, layer->source, *pic, transform, w, h, toneMapHdr)) {
                     placed.cropLeft = placed.cropTop = placed.cropRight = placed.cropBottom = 0;
-                    out.push_back({*up, layer_constants(targetSize, placed, *up, toneMapHdr)});
+                    out.push_back(layerDraw(*up, placed));
                     continue;
                 }
             }
         }
-        out.push_back({*pic, layer_constants(targetSize, placed, *pic, toneMapHdr)});
+        out.push_back(layerDraw(*pic, placed));
     }
     closeGroup();
     clipAll(draws);
@@ -857,11 +864,16 @@ void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, st
                 srvs = {{texture, draw.picture.format, 0}, {texture, draw.picture.format, 0}};
                 break;
             }
-            list->SetPipelineState(pipelines.get(pipeline));
+            list->SetPipelineState(pipelines.get(pipeline, draw.blend));
             list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter, pass.srvTable(srvs));
             list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
                                                 sizeof(DrawConstants) / 4, &draw.constants, 0);
             list->DrawInstanced(4, 1, 0, 0);
+            if (draw.blend == LayerBlend::Subtract) {
+                /* The same quad again, taking what went below black back to it. */
+                list->SetPipelineState(pipelines.get(Pipeline::BlendFloor));
+                list->DrawInstanced(4, 1, 0, 0);
+            }
         }
     });
     builder.write(target, clear, {0.0f, 0.0f, 0.0f, clearAlpha});

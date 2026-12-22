@@ -16,6 +16,7 @@
 #include "compositor_ps_scrgb.h"
 #include "compositor_ps_test_pattern.h"
 #include "compositor_ps_linear.h"
+#include "compositor_ps_zero.h"
 #include "compositor_ps_filter.h"
 #include "compositor_ps_unpremultiply.h"
 #include "compositor_ps_fsr_easu.h"
@@ -74,7 +75,8 @@ CompositorPipelines::CompositorPipelines(ID3D12Device *device)
                                                 IID_PPV_ARGS(&m_root)),
                     "CreateRootSignature");
 
-    auto create = [&](Pipeline pipeline, D3D12_SHADER_BYTECODE ps, bool blend, DXGI_FORMAT format) {
+    auto build = [&](D3D12_SHADER_BYTECODE ps, bool blend, DXGI_FORMAT format, LayerBlend mode,
+                     ComPtr<ID3D12PipelineState> &out) {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
         desc.pRootSignature = m_root.Get();
         desc.VS = bytecode(g_vs_quad, sizeof(g_vs_quad));
@@ -93,6 +95,23 @@ CompositorPipelines::CompositorPipelines(ID3D12Device *device)
             rt.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
             rt.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         }
+        /* The other blending modes change the colour only; the alpha adds up as
+         * above. Their colour comes with its alpha in it (layer_output). MIN
+         * and MAX take no factors. */
+        const auto mix = [&rt](D3D12_BLEND source, D3D12_BLEND dest, D3D12_BLEND_OP op) {
+            rt.SrcBlend = source;
+            rt.DestBlend = dest;
+            rt.BlendOp = op;
+        };
+        switch (mode) {
+        case LayerBlend::Additive: mix(D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_ADD); break;
+        case LayerBlend::Subtract: mix(D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_REV_SUBTRACT); break;
+        case LayerBlend::Screen: mix(D3D12_BLEND_ONE, D3D12_BLEND_INV_SRC_COLOR, D3D12_BLEND_OP_ADD); break;
+        case LayerBlend::Multiply: mix(D3D12_BLEND_ZERO, D3D12_BLEND_SRC_COLOR, D3D12_BLEND_OP_ADD); break;
+        case LayerBlend::Lighten: mix(D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_MAX); break;
+        case LayerBlend::Darken: mix(D3D12_BLEND_ONE, D3D12_BLEND_ONE, D3D12_BLEND_OP_MIN); break;
+        default: break;
+        }
         desc.SampleMask = UINT_MAX;
         desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
         desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
@@ -101,8 +120,14 @@ CompositorPipelines::CompositorPipelines(ID3D12Device *device)
         desc.NumRenderTargets = 1;
         desc.RTVFormats[0] = format;
         desc.SampleDesc.Count = 1;
-        throw_if_failed(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&m_pipelines[static_cast<int>(pipeline)])),
-                        "CreateGraphicsPipelineState");
+        throw_if_failed(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&out)), "CreateGraphicsPipelineState");
+    };
+    auto create = [&](Pipeline pipeline, D3D12_SHADER_BYTECODE ps, bool blend, DXGI_FORMAT format) {
+        const int index = static_cast<int>(pipeline);
+        build(ps, blend, format, LayerBlend::Normal, m_pipelines[index]);
+        if (blend && index < kLayerPipelines)
+            for (int mode = 1; mode < static_cast<int>(LayerBlend::Count); ++mode)
+                build(ps, blend, format, static_cast<LayerBlend>(mode), m_blended[index][mode]);
     };
 
     const DXGI_FORMAT canvas = kCanvasFormat;
@@ -113,6 +138,9 @@ CompositorPipelines::CompositorPipelines(ID3D12Device *device)
     create(Pipeline::LayerNv12, bytecode(g_ps_nv12, sizeof(g_ps_nv12)), true, canvas);
     create(Pipeline::LayerScRgb, bytecode(g_ps_scrgb, sizeof(g_ps_scrgb)), true, canvas);
     create(Pipeline::LayerLinear, bytecode(g_ps_linear, sizeof(g_ps_linear)), true, canvas);
+    /* Lighten with black: the larger of the canvas and 0. */
+    build(bytecode(g_ps_zero, sizeof(g_ps_zero)), true, canvas, LayerBlend::Lighten,
+          m_pipelines[static_cast<int>(Pipeline::BlendFloor)]);
     create(Pipeline::DecodeRgba, bytecode(g_ps_rgba, sizeof(g_ps_rgba)), false, canvas);
     create(Pipeline::DecodeRgbaPremultiplied,
            bytecode(g_ps_rgba_premultiplied, sizeof(g_ps_rgba_premultiplied)), false, canvas);

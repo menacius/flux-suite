@@ -748,6 +748,15 @@ ApplicationWindow {
                         NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("T"); suffix: "px"; value: props.current.cropTop || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropTop", v) }
                         NumberField { compact: true; Layout.fillWidth: true; Layout.preferredWidth: 1; label: qsTr("B"); suffix: "px"; value: props.current.cropBottom || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("cropBottom", v) }
                     }
+                    Text { text: qsTr("Blending mode"); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; font.weight: Font.DemiBold; topPadding: 6 }
+                    SettingChoice {
+                        width: parent.width
+                        enabled: props.editable
+                        iconName: "stack-2"
+                        options: BlendModes.list
+                        value: props.current.blend || "normal"
+                        onChosen: (id) => EngineController.setSelectedBlend(id)
+                    }
                     Text { text: qsTr("Scaling"); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; font.weight: Font.DemiBold; topPadding: 6 }
                     /* Bilinear, or FSR 1 where the layer is drawn larger than its source. */
                     Row {

@@ -165,6 +165,9 @@ Outputs (phase 2):
   page), and each recording or stream output takes one track. Outputs show
   their short-term loudness (LUFS). Noise suppression (RNNoise or Speex) is
   an audio filter.
+- Blending modes (a source's right-click menu, its Settings window, or
+  Properties): Normal, Additive, Subtract, Screen, Multiply, Lighten and
+  Darken, as OBS's, per source in each scene, mixed in linear light.
 - Scaling (Properties → Scaling): a layer drawn larger than its source can
   use FSR 1 (EASU and RCAS, with a sharpness setting) instead of bilinear.
   On a 1080p image in a 4K canvas it measured 34.6 dB PSNR against 33.0 dB

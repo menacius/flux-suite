@@ -210,7 +210,7 @@ find_program(FLUX_FXC fxc
 set(FLUX_BROADCASTER_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/compositor.hlsl")
 set(FLUX_BROADCASTER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
 set(FLUX_BROADCASTER_SHADER_HEADERS)
-foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_uyvy ps_linear ps_unpremultiply ps_filter ps_test_pattern ps_copy ps_downscale ps_crossfade ps_monitor ps_luma ps_chroma ps_fsr_easu ps_fsr_rcas)
+foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_uyvy ps_linear ps_zero ps_unpremultiply ps_filter ps_test_pattern ps_copy ps_downscale ps_crossfade ps_monitor ps_luma ps_chroma ps_fsr_easu ps_fsr_rcas)
     if(entry MATCHES "^vs_")
         set(profile vs_5_1)
     else()
@@ -272,6 +272,7 @@ target_include_directories(flux-broadcaster PRIVATE src src/ui src/remote "${CMA
 set(FLUX_BROADCASTER_QML
     qml/Main.qml
     qml/Theme.qml
+    qml/BlendModes.qml
     qml/FluxIcon.qml
     qml/FluxButton.qml
     qml/Panel.qml
@@ -364,7 +365,7 @@ foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)
     get_filename_component(qml_name "${qml_file}" NAME)
     set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_name}")
 endforeach()
-set_source_files_properties(qml/Theme.qml qml/Screens.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/Screens.qml qml/BlendModes.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 file(GLOB FLUX_BROADCASTER_ICONS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
      CONFIGURE_DEPENDS resources/icons/*.svg)

@@ -4,6 +4,7 @@
  * (shaders/compositor.hlsl). */
 
 #include "d3d12/d3d12-context.h"
+#include "scene.h"
 
 #include <array>
 
@@ -54,8 +55,11 @@ enum class Pipeline {
     Chroma,        /* encoder input, plane 1 of NV12 (R8G8) */
     Luma10,        /* plane 0 of P010 (R16) */
     Chroma10,      /* plane 1 of P010 (R16G16) */
+    BlendFloor,    /* negative colour back to 0, after a Subtract layer */
     Count
 };
+/* LayerRgba to LayerLinear: the first ones, which layers draw with. */
+inline constexpr int kLayerPipelines = static_cast<int>(Pipeline::LayerLinear) + 1;
 
 class CompositorPipelines {
 public:
@@ -66,6 +70,27 @@ public:
 
     ID3D12RootSignature *rootSignature() const { return m_root.Get(); }
     ID3D12PipelineState *get(Pipeline pipeline) const { return m_pipelines[static_cast<int>(pipeline)].Get(); }
+    /* A layer pipeline in a blending mode other than Normal; the shader is told
+     * the same mode (blend_output). */
+    ID3D12PipelineState *get(Pipeline layer, LayerBlend blend) const
+    {
+        return blend == LayerBlend::Normal
+                   ? get(layer)
+                   : m_blended[static_cast<int>(layer)][static_cast<int>(blend)].Get();
+    }
+    /* What compositor.hlsl's layer_output does with the colour for a mode. */
+    static float blend_output(LayerBlend blend)
+    {
+        switch (blend) {
+        case LayerBlend::Additive:
+        case LayerBlend::Subtract:
+        case LayerBlend::Lighten: return 1.0f;
+        case LayerBlend::Multiply:
+        case LayerBlend::Darken: return 2.0f;
+        case LayerBlend::Screen: return 3.0f;
+        default: return 0.0f;
+        }
+    }
 
     /* Root parameter 0: DrawConstants; 1: SRV table (t0, t1). */
     static constexpr UINT kConstantsParameter = 0;
@@ -74,6 +99,8 @@ public:
 private:
     ComPtr<ID3D12RootSignature> m_root;
     std::array<ComPtr<ID3D12PipelineState>, static_cast<int>(Pipeline::Count)> m_pipelines;
+    std::array<std::array<ComPtr<ID3D12PipelineState>, static_cast<int>(LayerBlend::Count)>, kLayerPipelines>
+        m_blended;
 };
 
 } // namespace flux::broadcaster::engine

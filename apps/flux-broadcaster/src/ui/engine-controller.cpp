@@ -536,6 +536,7 @@ QVariantMap EngineController::layer() const
         {QStringLiteral("cropBottom"), qRound(t.cropBottom)},
         {QStringLiteral("scaling"), t.scaling == LayerScaling::Fsr ? QStringLiteral("fsr") : QStringLiteral("bilinear")},
         {QStringLiteral("sharpness"), qRound(t.fsrSharpness * 100.0f)},
+        {QStringLiteral("blend"), QString::fromLatin1(layer_blend_id(layer.blend))},
         {QStringLiteral("live"), source && source->kind == SourceKind::Camera},
         {QStringLiteral("device"), source && is_device(source->kind)},
         {QStringLiteral("running"), !source || !is_stopped(source->settings)},
@@ -3548,6 +3549,7 @@ void EngineController::load()
                 layer.eye = layer.visible = l.value(QStringLiteral("visible")).toBool(true);
                 layer.group = l.value(QStringLiteral("group")).toInt();
                 layer.color = l.value(QStringLiteral("color")).toString().toStdString();
+                layer.blend = layer_blend_from_id(l.value(QStringLiteral("blend")).toString().toStdString());
                 layer.show = item_transition_from_json(l.value(QStringLiteral("show")).toObject());
                 layer.hide = item_transition_from_json(l.value(QStringLiteral("hide")).toObject());
                 layer.locked = l.value(QStringLiteral("locked")).toBool(false);
@@ -3652,6 +3654,7 @@ QJsonObject EngineController::contentJson(bool forHistory) const
                 {QStringLiteral("locked"), layer.locked},
                 {QStringLiteral("group"), layer.group},
                 {QStringLiteral("color"), QString::fromStdString(layer.color)},
+                {QStringLiteral("blend"), QString::fromLatin1(layer_blend_id(layer.blend))},
                 {QStringLiteral("show"), QJsonObject::fromVariantMap(itemTransitionMap(layer.show))},
                 {QStringLiteral("hide"), QJsonObject::fromVariantMap(itemTransitionMap(layer.hide))},
                 {QStringLiteral("flipH"), t.flipH},

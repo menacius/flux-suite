@@ -416,6 +416,25 @@ FluxWindow {
                     }
                 }
 
+                /* How its layer in the edited scene mixes with what is under it. */
+                SettingRow {
+                    id: blendRow
+                    readonly property string current: {
+                        EngineController.layers
+                        EngineController.layer
+                        return win.visible ? EngineController.sourceBlend(win.sourceId) : ""
+                    }
+                    visible: win.tab === "general" && win.hasPicture && current !== ""
+                    label: qsTr("Blending mode")
+                    SettingChoice {
+                        Layout.fillWidth: true
+                        iconName: "stack-2"
+                        options: BlendModes.list
+                        value: blendRow.current
+                        onChosen: (id) => EngineController.setSourceBlend(win.sourceId, id)
+                    }
+                }
+
                 /* The picture, as the engine draws the source alone. */
                 Rectangle {
                     visible: win.tab === "general" && win.hasPicture

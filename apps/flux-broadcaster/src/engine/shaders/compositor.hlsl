@@ -118,10 +118,27 @@ VSOut vs_quad(uint id : SV_VertexID)
     return o;
 }
 
+// A layer's colour as its blending mode needs it (color.w; 0 Normal and the
+// decode passes: straight alpha). The fixed blend of the other modes takes no
+// alpha, so it is in the colour: 1 premultiplied (add, subtract, lighten), 2
+// faded towards white, which changes nothing (multiply, darken), 3
+// premultiplied and kept in 0..1 (screen).
+float4 layer_output(float3 rgb, float a)
+{
+    int mode = int(color.w + 0.5);
+    if (mode == 1)
+        rgb *= saturate(a);
+    else if (mode == 2)
+        rgb = lerp(1.0.xxx, rgb, saturate(a));
+    else if (mode == 3)
+        rgb = saturate(rgb) * saturate(a);
+    return float4(rgb, a);
+}
+
 float4 ps_rgba(VSOut i) : SV_Target
 {
     float4 c = tex0.Sample(linearClamp, i.uv);
-    return float4(srgb_to_linear(c.rgb), c.a * params.x);
+    return layer_output(srgb_to_linear(c.rgb), c.a * params.x);
 }
 
 // Premultiplied alpha (Flux Motion titles): back to straight alpha after
@@ -130,14 +147,14 @@ float4 ps_rgba_premultiplied(VSOut i) : SV_Target
 {
     float4 c = tex0.Sample(linearClamp, i.uv);
     float3 rgb = c.a > 0.0 ? saturate(c.rgb / c.a) : 0.0.xxx;
-    return float4(srgb_to_linear(rgb), c.a * params.x);
+    return layer_output(srgb_to_linear(rgb), c.a * params.x);
 }
 
 // Same, ignoring source alpha (display/window capture has undefined alpha).
 float4 ps_rgbx(VSOut i) : SV_Target
 {
     float3 c = tex0.Sample(linearClamp, i.uv).rgb;
-    return float4(srgb_to_linear(c), params.x);
+    return layer_output(srgb_to_linear(c), params.x);
 }
 
 float pq_from_nits(float nits)
@@ -183,7 +200,7 @@ float4 ps_scrgb(VSOut i) : SV_Target
 {
     float3 c = max(tex0.Sample(linearClamp, i.uv).rgb, 0.0) * color.x;
     float3 mapped = tone_map_sdr(c, color.z);
-    return float4(color.y > 0.5 ? mapped : c, params.x);
+    return layer_output(color.y > 0.5 ? mapped : c, params.x);
 }
 
 // NV12 camera frames: Y in tex0 (R8), CbCr in tex1 (R8G8), BT.709 limited range.
@@ -196,7 +213,7 @@ float4 ps_nv12(VSOut i) : SV_Target
     float3 rgb = float3(y + 1.5748 * cbcr.y,
                         y - 0.1873 * cbcr.x - 0.4681 * cbcr.y,
                         y + 1.8556 * cbcr.x);
-    return float4(srgb_to_linear(rgb), params.x);
+    return layer_output(srgb_to_linear(rgb), params.x);
 }
 
 // UYVY (NDI) to 8-bit sRGB, drawn 1:1 into a picture as wide as the frame:
@@ -225,7 +242,7 @@ float4 ps_uyvy(VSOut i) : SV_Target
 float4 ps_linear(VSOut i) : SV_Target
 {
     float4 c = tex0.Sample(linearClamp, i.uv);
-    return float4(c.rgb, c.a * params.x);
+    return layer_output(c.rgb, c.a * params.x);
 }
 
 // A picture that layers added up on a transparent target (colour premultiplied
@@ -234,6 +251,13 @@ float4 ps_unpremultiply(VSOut i) : SV_Target
 {
     float4 c = tex0.Sample(linearClamp, i.local);
     return float4(c.a > 1e-5 ? c.rgb / c.a : 0.0.xxx, c.a);
+}
+
+// Nothing: drawn with a "largest of the two" blend over what a Subtract layer
+// covered, so the canvas does not stay below black.
+float4 ps_zero(VSOut i) : SV_Target
+{
+    return 0.0.xxxx;
 }
 
 // ---- Filters ----
