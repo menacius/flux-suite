@@ -7,6 +7,8 @@
  * packed at their width; at each tick the engine uploads the newest frame
  * whose time has come and drops the older ones, so the source keeps its own
  * pace whatever the canvas frame rate. Frames due later wait in the queue.
+ * While nothing draws the source, the producer drops the frames overtaken by
+ * newer ones, so few are held and drawing it again costs nothing extra.
  *
  * A frame may instead be on the GPU already (GpuFrame): a texture shared
  * with the producer's D3D11 device, shown as it is, without a copy. */

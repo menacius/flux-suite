@@ -783,6 +783,46 @@ std::string camera_and_its_sound_run_together()
     return unhealthy ? "the pictures did not come at their rate" : "";
 }
 
+/* A source nothing draws goes on delivering. What it queued must not pile up
+ * (4K: 12 MB a picture), nor be thrown away all at once, on the render
+ * thread, when it is drawn again: that cost missed frames. */
+std::string hidden_source_keeps_few_pictures()
+{
+    class Hidden final : public engine::QueuedVideoSource {
+    public:
+        engine::SourceKind kind() const override { return engine::SourceKind::Media; }
+        std::string status() const override { return {}; }
+        void deliver(double time)
+        {
+            engine::QueuedFrame frame;
+            frame.format = engine::QueuedFrame::Format::Nv12;
+            frame.width = 3840;
+            frame.height = 2160;
+            frame.time = time;
+            frame.data = takeBuffer(3840u * 2160 * 3 / 2);
+            submitFrame(std::move(frame));
+        }
+        void dropAll() { clearFrames(); }
+    };
+    Hidden source;
+    const double now = media::now_seconds();
+    source.deliver(0); /* a first picture shown while waiting */
+    for (int i = -100; i < 25; ++i) /* 4 s nobody drew, 1 s ahead of the clock */
+        source.deliver(now + i * 0.04);
+    const std::size_t queued = source.queued();
+    const double begin = media::now_seconds();
+    source.dropAll();
+    std::printf("  %zu of 126 pictures queued; dropping them took %.1f ms\n", queued, (media::now_seconds() - begin) * 1000);
+    if (queued < 26)
+        return "pictures still to be shown were dropped";
+    if (queued > 40)
+        return "pictures nobody will see pile up";
+    /* Only pictures ahead of the clock: all kept. */
+    for (int i = 1; i <= 50; ++i)
+        source.deliver(media::now_seconds() + 5 + i * 0.04);
+    return source.queued() == 50 ? "" : "waiting pictures were dropped";
+}
+
 std::string projector_timer_rules()
 {
     using namespace flux::broadcaster::timers;
@@ -1092,6 +1132,7 @@ int main()
         {"filter changes do not click", filter_changes_do_not_click},
         {"camera sound follows its delay whole", camera_sound_follows_its_delay_whole},
         {"camera and its sound run together", camera_and_its_sound_run_together},
+        {"hidden source keeps few pictures", hidden_source_keeps_few_pictures},
         {"media source decodes on the GPU", media_source_decodes_on_gpu},
         {"media source waits for the transition", media_source_waits_for_the_transition},
         {"media source holds and closes", media_source_holds_and_closes},

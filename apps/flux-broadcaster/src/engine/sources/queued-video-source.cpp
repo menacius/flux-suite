@@ -12,6 +12,9 @@ namespace {
 /* More than this many frames waiting means the engine is not taking them
  * (the source is in no scene, or the clock is far off): keep the newest. */
 constexpr std::size_t kMaxQueued = 180;
+/* Frames overtaken by a newer one this long ago will not be shown: the
+ * engine would have taken them by now. More than any tick runs late. */
+constexpr double kOvertakenSeconds = 0.15;
 
 std::size_t frame_bytes(const QueuedFrame &frame)
 {
@@ -35,6 +38,7 @@ std::size_t QueuedVideoSource::queuedOnGpu() const
 
 void QueuedVideoSource::recycleLocked(std::vector<std::uint8_t> &&data)
 {
+    /* Not taken when there are enough: the caller frees it. */
     if (data.capacity() > 0 && m_spare.size() < 4)
         m_spare.push_back(std::move(data));
 }
@@ -52,6 +56,9 @@ void QueuedVideoSource::submitFrame(QueuedFrame frame)
     if (frame.width == 0 || frame.height == 0 || (!frame.gpu && frame.data.size() < frame_bytes(frame)))
         return;
     setSize(frame.width, frame.height);
+    /* Freed after the lock is let go: large buffers take a while to free,
+     * and the engine takes this lock on the render thread. */
+    std::vector<QueuedFrame> dropped;
     std::lock_guard lock(m_mutex);
     if (m_regularize) {
         frame.time = m_cadence.regularize(frame.time);
@@ -63,8 +70,12 @@ void QueuedVideoSource::submitFrame(QueuedFrame frame)
         m_queue.clear();
     }
     m_queue.push_back(std::move(frame));
-    while (m_queue.size() > kMaxQueued) {
+    /* Nothing draws the source: its frames go as they are overtaken, here,
+     * not all at once on the render thread when it is drawn again. */
+    const double overtaken = media::now_seconds() - kOvertakenSeconds;
+    while (m_queue.size() > kMaxQueued || (m_queue.size() > 1 && m_queue[1].time <= overtaken)) {
         recycleLocked(std::move(m_queue.front().data));
+        dropped.push_back(std::move(m_queue.front()));
         m_queue.pop_front();
     }
 }
