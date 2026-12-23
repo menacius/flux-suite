@@ -1,4 +1,5 @@
 #include "plugin-bridge.h"
+#include "language.h"
 
 #include "engine-controller.h"
 #include "output-controller.h"
@@ -477,6 +478,13 @@ void install_plugin_services()
         if (EngineController *controller = EngineController::instance())
             emit controller->pluginSettingsRequested(QString::fromStdString("plugin:" + plugin + "/" + id));
     };
+    services.setDockBadge = [](const std::string &plugin, const std::string &dock, std::uint32_t badge,
+                               std::uint32_t alternate) {
+        if (EngineController *controller = EngineController::instance())
+            controller->setPluginDockBadge(QString::fromStdString("plugin:" + plugin + "/" + dock), int(badge),
+                                           int(alternate));
+    };
+    services.language = [] { return Languages::instance()->current().toStdString(); };
     PluginManager::instance().setAppServices(std::move(services));
 }
 

@@ -20,6 +20,7 @@
 
 #include <windows.h>
 #include <filesystem>
+#include <fstream>
 
 #include <algorithm>
 #include <cmath>
@@ -1289,6 +1290,44 @@ std::string exr_image_decodes()
     return {};
 }
 
+/* A queue wait whose signal comes late: the report names it, and the
+ * engine goes on once it comes. */
+std::string gpu_stall_names_the_missing_signal()
+{
+    wchar_t temp[MAX_PATH];
+    GetTempPathW(MAX_PATH, temp);
+    const std::filesystem::path log = std::filesystem::path(temp) / L"flux-broadcaster-gpu.log";
+    std::error_code ec;
+    const std::uintmax_t before = std::filesystem::exists(log, ec) ? std::filesystem::file_size(log, ec) : 0;
+
+    engine::D3D12Context context;
+    context.setStallReportSeconds(0.2);
+    Microsoft::WRL::ComPtr<ID3D12Fence> late;
+    if (FAILED(context.device()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&late))))
+        return "no fence";
+    context.beginFrame();
+    context.waitOnQueue(late.Get(), 1, "the test producer");
+    context.endFrame();
+    std::thread signal([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+        late->Signal(1);
+    });
+    const double begin = media::now_seconds();
+    context.waitForGpu();
+    const double waited = media::now_seconds() - begin;
+    signal.join();
+    if (waited < 0.5)
+        return "did not wait";
+
+    std::ifstream file(log, std::ios::binary);
+    file.seekg(std::streamoff(before));
+    const std::string written{std::istreambuf_iterator<char>(file), {}};
+    for (const char *part : {"GPU stall", "the test producer: value 1, signalled 0  <-- MISSING", "the GPU went on"})
+        if (written.find(part) == std::string::npos)
+            return std::string("the log lacks '") + part + "': " + written;
+    return {};
+}
+
 int main()
 {
     const std::vector<std::pair<const char *, std::function<std::string()>>> tests = {
@@ -1321,6 +1360,7 @@ int main()
         {"plugin source pushes pictures", plugin_source_pushes_pictures},
         {"plugin vendor requests", plugin_vendor_requests},
         {"OpenEXR image decodes", exr_image_decodes},
+        {"GPU stall names the missing signal", gpu_stall_names_the_missing_signal},
     };
     int failed = 0;
     for (const auto &[name, test] : tests) {

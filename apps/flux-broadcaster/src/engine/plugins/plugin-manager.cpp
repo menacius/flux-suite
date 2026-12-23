@@ -163,6 +163,25 @@ void host_show_settings_page(const FluxHost *host, const char *id)
         show(plugin_of(host)->info.name, id);
 }
 
+const char *host_language(const FluxHost *)
+{
+    /* The same for the life of the app: kept once. */
+    static const std::string language = [] {
+        const auto &ask = PluginManager::instance().appServices().language;
+        return ask ? ask() : std::string("en");
+    }();
+    return language.c_str();
+}
+
+void host_set_dock_badge(const FluxHost *host, const char *dock, uint32_t badge, uint32_t alternate)
+{
+    if (!host || !dock)
+        return;
+    const auto &set = plugin_of(host)->manager->appServices().setDockBadge;
+    if (set)
+        set(plugin_of(host)->info.name, dock, badge, alternate);
+}
+
 FluxCapture *host_capture_start(const FluxHost *host, const FluxCaptureInfo *info)
 {
     if (!host || !info || info->size < sizeof(FluxCaptureInfo))
@@ -331,6 +350,8 @@ void PluginManager::loadOne(const std::wstring &path)
     host.add_source = host_add_source;
     host.register_settings_page = host_register_settings_page;
     host.show_settings_page = host_show_settings_page;
+    host.set_dock_badge = host_set_dock_badge;
+    host.language = host_language;
 
     /* Its own folder first for its dependencies. */
     plugin->module = LoadLibraryExW(path.c_str(), nullptr,
@@ -724,6 +745,7 @@ private:
 
 PluginSource::PluginSource(const std::string &kindId, const SourceSettings &settings) : m_kindId(kindId)
 {
+    setGpuName("the plugin source " + kindId);
     m_entry = PluginManager::instance().source(kindId);
     if (!m_entry) {
         m_status = "The plugin for " + (kindId.empty() ? std::string("this source") : kindId) + " is not installed";

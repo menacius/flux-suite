@@ -1,0 +1,11552 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE TS>
+<TS version="2.1" language="el_GR" sourcelanguage="en_US">
+<context>
+    <name>AddSourceMenu</name>
+    <message>
+        <location filename="../qml/AddSourceMenu.qml" line="+23" />
+        <source>Application Audio Capture</source>
+        <translation>Λήψη ήχου εφαρμογής</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Application Audio</source>
+        <translation>Ήχος εφαρμογής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Audio Input Capture</source>
+        <translation>Λήψη εισόδου ήχου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Audio Output Capture</source>
+        <translation>Λήψη εξόδου ήχου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Browser</source>
+        <translation>Περιηγητής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Color Source</source>
+        <translation>Χρώμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Display Capture</source>
+        <translation>Λήψη οθόνης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Graphic</source>
+        <translation>Graphic</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Image</source>
+        <translation>Εικόνα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Media Source</source>
+        <translation>Αρχείο πολυμέσων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>NDI Source</source>
+        <translation>Πηγή NDI</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Plugin Source</source>
+        <translation>Πηγή plugin</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Scene</source>
+        <translation>Σκηνή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Image Slideshow</source>
+        <translation>Παρουσίαση εικόνων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Test Pattern</source>
+        <translation>Δοκιμαστική εικόνα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Video Capture Device</source>
+        <translation>Συσκευή λήψης βίντεο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>WHIP Input</source>
+        <translation>Είσοδος WHIP</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Window Capture</source>
+        <translation>Λήψη παραθύρου</translation>
+    </message>
+    <message>
+        <location line="+52" />
+        <source>Mic/Aux</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Desktop audio</source>
+        <translation>Ήχος υπολογιστή</translation>
+    </message>
+    <message>
+        <location line="+24" />
+        <source>Choose an image</source>
+        <translation>Επιλογή εικόνας</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Choose a page</source>
+        <translation>Επιλογή σελίδας</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Choose a media file</source>
+        <translation>Επιλογή αρχείου πολυμέσων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Images (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp *.exr)</source>
+        <translation>Εικόνες (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp *.exr)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Web pages (*.html *.htm)</source>
+        <translation>Ιστοσελίδες (*.html *.htm)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+2" />
+        <source>All files (*)</source>
+        <translation>Όλα τα αρχεία (*)</translation>
+    </message>
+    <message>
+        <location line="-1" />
+        <source>Media (*.mp4 *.m4v *.mkv *.mov *.webm *.avi *.ts *.m2ts *.mts *.mxf *.flv *.wmv *.mpg *.mpeg *.ogv *.3gp *.gif *.webp *.mp3 *.wav *.flac *.ogg *.opus *.m4a *.aac *.wma *.aiff *.ac3)</source>
+        <translation>Πολυμέσα (*.mp4 *.m4v *.mkv *.mov *.webm *.avi *.ts *.m2ts *.mts *.mxf *.flv *.wmv *.mpg *.mpeg *.ogv *.3gp *.gif *.webp *.mp3 *.wav *.flac *.ogg *.opus *.m4a *.aac *.wma *.aiff *.ac3)</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Create/Select Source</source>
+        <translation>Δημιουργία/επιλογή πηγής</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>OK</source>
+        <translation>OK</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <location line="+6" />
+        <source>Create new</source>
+        <translation>Δημιουργία νέας</translation>
+    </message>
+    <message>
+        <location line="-6" />
+        <source>Add existing</source>
+        <translation>Προσθήκη υπάρχουσας</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Name</source>
+        <translation>Όνομα</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>File, or srt://host:9000</source>
+        <translation>Αρχείο ή srt://host:9000</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Image file</source>
+        <translation>Αρχείο εικόνας</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Browse…</source>
+        <translation>Αναζήτηση…</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>Starting Graphics…</source>
+        <translation>Εκκίνηση Graphics…</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No graphics yet</source>
+        <translation>Δεν υπάρχουν graphics ακόμη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No cameras found</source>
+        <translation>Δεν βρέθηκαν κάμερες</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No NDI sources found yet. They appear as they answer.</source>
+        <translation>Δεν βρέθηκαν ακόμη πηγές NDI. Εμφανίζονται καθώς απαντούν.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No plugin offers a source. Plugins go in the plugins folder of the data folder (Settings → Plugins).</source>
+        <translation>Κανένα plugin δεν προσφέρει πηγή. Τα plugins μπαίνουν στον φάκελο plugins του φακέλου δεδομένων (Ρυθμίσεις → Plugins).</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Nothing to capture</source>
+        <translation>Δεν υπάρχει κάτι για λήψη</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Make source visible</source>
+        <translation>Η πηγή να είναι ορατή</translation>
+    </message>
+</context>
+<context>
+    <name>AudioStrip</name>
+    <message>
+        <location filename="../qml/AudioStrip.qml" line="+170" />
+        <source>Muted</source>
+        <translation>Σε σίγαση</translation>
+    </message>
+    <message>
+        <location line="+45" />
+        <source>Pan: centre</source>
+        <translation>Pan: κέντρο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Pan: %1% left</source>
+        <translation>Pan: %1% αριστερά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Pan: %1% right</source>
+        <translation>Pan: %1% δεξιά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>mono</source>
+        <translation>mono</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Audio settings and filters (%1)</source>
+        <translation>Ρυθμίσεις ήχου και φίλτρα (%1)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Audio settings and filters</source>
+        <translation>Ρυθμίσεις ήχου και φίλτρα</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Monitor only (not in the outputs)</source>
+        <translation>Μόνο παρακολούθηση (όχι στις εξόδους)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+94" />
+        <source>Monitor and output</source>
+        <translation>Παρακολούθηση και έξοδος</translation>
+    </message>
+    <message>
+        <location line="-94" />
+        <source>Not monitored</source>
+        <translation>Χωρίς παρακολούθηση</translation>
+    </message>
+    <message>
+        <location line="+27" />
+        <source>Loudness, LUFS
+Momentary %1 · short-term %2 · integrated %3
+Click to measure the integrated loudness again.</source>
+        <translation>Ένταση, LUFS
+Στιγμιαία %1 · βραχυπρόθεσμη %2 · ολοκληρωμένη %3
+Κλικ για νέα μέτρηση της ολοκληρωμένης έντασης.</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Monitoring the master: click to stop</source>
+        <translation>Ακούγεται το master: κλικ για διακοπή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Monitor the master (every channel, as the outputs hear them)</source>
+        <translation>Ακρόαση του master (όλα τα κανάλια, όπως τα ακούν οι έξοδοι)</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Monitoring the preview: click to stop</source>
+        <translation>Ακούγεται η προεπισκόπηση: κλικ για διακοπή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Monitor the preview (the sound of the preview scene, studio mode)</source>
+        <translation>Ακρόαση της προεπισκόπησης (ο ήχος της σκηνής προεπισκόπησης, σε λειτουργία στούντιο)</translation>
+    </message>
+    <message>
+        <location line="+29" />
+        <source>In the preview only: not in the outputs</source>
+        <translation>Μόνο στην προεπισκόπηση: όχι στις εξόδους</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Audio settings and filters…</source>
+        <translation>Ρυθμίσεις ήχου και φίλτρα…</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Mono</source>
+        <translation>Mono</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Pan to the centre</source>
+        <translation>Pan στο κέντρο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Remove %1</source>
+        <translation>Αφαίρεση «%1»</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Monitor off</source>
+        <translation>Παρακολούθηση ανενεργή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Monitor only (mute output)</source>
+        <translation>Μόνο παρακολούθηση (σίγαση εξόδου)</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>On %1</source>
+        <translation>Στο %1</translation>
+    </message>
+</context>
+<context>
+    <name>BlendModes</name>
+    <message>
+        <location filename="../qml/BlendModes.qml" line="+7" />
+        <source>Normal</source>
+        <translation>Κανονική</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Additive</source>
+        <translation>Προσθετική</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Subtract</source>
+        <translation>Αφαιρετική</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Screen</source>
+        <translation>Screen</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Multiply</source>
+        <translation>Πολλαπλασιασμός</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Lighten</source>
+        <translation>Φωτεινότερο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Darken</source>
+        <translation>Σκουρότερο</translation>
+    </message>
+</context>
+<context>
+    <name>CamerasMasksDock</name>
+    <message>
+        <location filename="../qml/CamerasMasksDock.qml" line="+11" />
+        <source>Cameras &amp; Masks</source>
+        <translation>Κάμερες και μάσκες</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>No title with cameras or Scene Masks in this collection.</source>
+        <translation>Κανένας τίτλος με κάμερες ή Scene Masks σε αυτή τη συλλογή.</translation>
+    </message>
+</context>
+<context>
+    <name>CommandPalette</name>
+    <message>
+        <location filename="../qml/CommandPalette.qml" line="+93" />
+        <source>Type a command, scene, output or title</source>
+        <translation>Πληκτρολογήστε εντολή, σκηνή, έξοδο ή τίτλο</translation>
+    </message>
+    <message>
+        <location line="+98" />
+        <source>No matching command</source>
+        <translation>Καμία εντολή δεν ταιριάζει</translation>
+    </message>
+</context>
+<context>
+    <name>DataSourcesWindow</name>
+    <message>
+        <location filename="../qml/DataSourcesWindow.qml" line="+30" />
+        <source>Data sources · %1</source>
+        <translation>Πηγές δεδομένων · %1</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>None</source>
+        <translation>Καμία</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>JSON file</source>
+        <translation>Αρχείο JSON</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>CSV file</source>
+        <translation>Αρχείο CSV</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Web address (JSON)</source>
+        <translation>Διεύθυνση web (JSON)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>WebSocket</source>
+        <translation>WebSocket</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Text file</source>
+        <translation>Αρχείο κειμένου</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+143" />
+        <location line="+62" />
+        <source>Typed values</source>
+        <translation>Τιμές με πληκτρολόγηση</translation>
+    </message>
+    <message>
+        <location line="-204" />
+        <source>Text</source>
+        <translation>Κείμενο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Whole number</source>
+        <translation>Ακέραιος αριθμός</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Number</source>
+        <translation>Αριθμός</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Yes/No</source>
+        <translation>Ναι/Όχι</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Colour</source>
+        <translation>Χρώμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Date and time</source>
+        <translation>Ημερομηνία και ώρα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>File</source>
+        <translation>Αρχείο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Web address</source>
+        <translation>Διεύθυνση web</translation>
+    </message>
+    <message>
+        <location line="+31" />
+        <source>Source</source>
+        <translation>Πηγή</translation>
+    </message>
+    <message>
+        <location line="+113" />
+        <location line="+596" />
+        <source>Value</source>
+        <translation>Τιμή</translation>
+    </message>
+    <message>
+        <location line="-595" />
+        <source>Added with one field named “value”: add fields and type their values in Advanced.</source>
+        <translation>Προστέθηκε με ένα πεδίο με όνομα «value»: προσθέστε πεδία και γράψτε τις τιμές τους στα Προχωρημένα.</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Choose a data file</source>
+        <translation>Επιλογή αρχείου δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Data files (*.json *.csv *.tsv *.txt)</source>
+        <translation>Αρχεία δεδομένων (*.json *.csv *.tsv *.txt)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>All files (*)</source>
+        <translation>Όλα τα αρχεία (*)</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Choose the file</source>
+        <translation>Επιλογή αρχείου</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Sources</source>
+        <translation>Πηγές</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Paste a web address or a file path</source>
+        <translation>Επικολλήστε διεύθυνση web ή διαδρομή αρχείου</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Choose file…</source>
+        <translation>Επιλογή αρχείου…</translation>
+    </message>
+    <message>
+        <location line="+26" />
+        <source>Sources belong to the scene collection: every title can read them.</source>
+        <translation>Οι πηγές ανήκουν στη συλλογή σκηνών: κάθε τίτλος μπορεί να τις διαβάσει.</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Overview</source>
+        <translation>Επισκόπηση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Advanced</source>
+        <translation>Προχωρημένα</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Add a source: paste a web address or a file path, choose a file, or type values.</source>
+        <translation>Προσθέστε πηγή: επικολλήστε διεύθυνση web ή διαδρομή αρχείου, επιλέξτε αρχείο ή γράψτε τιμές.</translation>
+    </message>
+    <message>
+        <location line="+18" />
+        <source>Save</source>
+        <translation>Αποθήκευση</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <location line="+455" />
+        <source>Name</source>
+        <translation>Όνομα</translation>
+    </message>
+    <message>
+        <location line="-452" />
+        <source>Refresh</source>
+        <translation>Ανανέωση</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Remove</source>
+        <translation>Αφαίρεση</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <location line="+269" />
+        <source>Update</source>
+        <translation>Ενημέρωση</translation>
+    </message>
+    <message>
+        <location line="-266" />
+        <location line="+269" />
+        <source>Automatically</source>
+        <translation>Αυτόματα</translation>
+    </message>
+    <message>
+        <location line="-269" />
+        <location line="+269" />
+        <source>When a title is cued</source>
+        <translation>Όταν ένας τίτλος μπαίνει σε cue</translation>
+    </message>
+    <message>
+        <location line="-269" />
+        <location line="+269" />
+        <source>Only when I press Refresh</source>
+        <translation>Μόνο όταν πατάω Ανανέωση</translation>
+    </message>
+    <message>
+        <location line="-263" />
+        <source>every</source>
+        <translation>κάθε</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>s</source>
+        <translation>δ</translation>
+    </message>
+    <message>
+        <location line="+18" />
+        <source>Table</source>
+        <translation>Πίνακας</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>%1 (%2 rows × %3 columns)</source>
+        <translation>%1 (%2 γραμμές × %3 στήλες)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>rows</source>
+        <translation>γραμμές</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Show the selected row</source>
+        <translation>Εμφάνιση της επιλεγμένης γραμμής</translation>
+    </message>
+    <message>
+        <location line="+48" />
+        <location line="+309" />
+        <source>Values</source>
+        <translation>Τιμές</translation>
+    </message>
+    <message>
+        <location line="-305" />
+        <source>%1 of %2</source>
+        <translation>%1 από %2</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Find a value</source>
+        <translation>Εύρεση τιμής</translation>
+    </message>
+    <message>
+        <location line="+22" />
+        <source>Layers of the title</source>
+        <translation>Layers του τίτλου</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Layer</source>
+        <translation>Layer</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Shows</source>
+        <translation>Δείχνει</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Format</source>
+        <translation>Μορφή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Shows now</source>
+        <translation>Δείχνει τώρα</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Choose a value of the selected source for each layer. Values of other sources stay as they are.</source>
+        <translation>Επιλέξτε για κάθε layer μια τιμή της επιλεγμένης πηγής. Οι τιμές άλλων πηγών μένουν ως έχουν.</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>Nothing (as designed)</source>
+        <translation>Τίποτα (όπως σχεδιάστηκε)</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+441" />
+        <source>Removed source</source>
+        <translation>Η πηγή αφαιρέθηκε</translation>
+    </message>
+    <message>
+        <location line="-392" />
+        <source>Custom (Advanced)</source>
+        <translation>Προσαρμοσμένο (Προχωρημένα)</translation>
+    </message>
+    <message>
+        <location line="+30" />
+        <source>Provider</source>
+        <translation>Πάροχος</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Kind</source>
+        <translation>Είδος</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Enabled (connects on its own)</source>
+        <translation>Ενεργή (συνδέεται μόνη της)</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Location</source>
+        <translation>Τοποθεσία</translation>
+    </message>
+    <message>
+        <location line="+20" />
+        <source>Polling (ms, 0: none)</source>
+        <translation>Περίοδος ανάγνωσης (ms, 0: ποτέ)</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>At most one update every (ms)</source>
+        <translation>Το πολύ μία ενημέρωση κάθε (ms)</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Stale after (ms, 0: never)</source>
+        <translation>Παλιά δεδομένα μετά από (ms, 0: ποτέ)</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Keep the last value when the source cannot be read</source>
+        <translation>Διατήρηση της τελευταίας τιμής όταν η πηγή δεν διαβάζεται</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>JSON root path</source>
+        <translation>Ριζική διαδρομή JSON</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>e.g. data.match</source>
+        <translation>π.χ. data.match</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Value name</source>
+        <translation>Όνομα τιμής</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>The first row has the column names</source>
+        <translation>Η πρώτη γραμμή έχει τα ονόματα των στηλών</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Row shown as values</source>
+        <translation>Γραμμή που εμφανίζεται ως τιμές</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Rename columns</source>
+        <translation>Μετονομασία στηλών</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>column = value name, one per line</source>
+        <translation>στήλη = όνομα τιμής, μία ανά γραμμή</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Headers</source>
+        <translation>Κεφαλίδες</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Name: value, one per line</source>
+        <translation>Όνομα: τιμή, μία ανά γραμμή</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Bearer token</source>
+        <translation>Bearer token</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Timeout (ms)</source>
+        <translation>Χρονικό όριο (ms)</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Retries</source>
+        <translation>Επαναλήψεις</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Wait between retries (ms)</source>
+        <translation>Αναμονή μεταξύ επαναλήψεων (ms)</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Reconnect after (ms)</source>
+        <translation>Επανασύνδεση μετά από (ms)</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>up to</source>
+        <translation>έως</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Test connection</source>
+        <translation>Δοκιμή σύνδεσης</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Connect</source>
+        <translation>Σύνδεση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Disconnect</source>
+        <translation>Αποσύνδεση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Refresh now</source>
+        <translation>Ανανέωση τώρα</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>updated %1</source>
+        <translation>ενημερώθηκε %1</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Fields kept with the source</source>
+        <translation>Πεδία αποθηκευμένα με την πηγή</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Keep a value the source has…</source>
+        <translation>Κρατήστε μια τιμή που έχει η πηγή…</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Add</source>
+        <translation>Προσθήκη</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Path</source>
+        <translation>Διαδρομή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Type</source>
+        <translation>Τύπος</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Value when missing</source>
+        <translation>Τιμή όταν λείπει</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Now</source>
+        <translation>Τώρα</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Formats</source>
+        <translation>Μορφές</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Each layer that shows a value: its format, its text when the value is missing, and replacements.</source>
+        <translation>Κάθε layer που δείχνει τιμή: η μορφή του, το κείμενο όταν η τιμή λείπει και οι αντικαταστάσεις.</translation>
+    </message>
+    <message>
+        <location line="+84" />
+        <source>(none)</source>
+        <translation>(κανένα)</translation>
+    </message>
+    <message>
+        <location line="+67" />
+        <source>%1  ←  %2 › %3</source>
+        <translation>%1  ←  %2 › %3</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>On</source>
+        <translation>Ενεργό</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Before</source>
+        <translation>Πριν</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>After</source>
+        <translation>Μετά</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Letters</source>
+        <translation>Γράμματα</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>As received</source>
+        <translation>Όπως λαμβάνεται</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Title Case</source>
+        <translation>Κεφαλαία Αρχικά</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Number with decimals</source>
+        <translation>Αριθμός με δεκαδικά</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Group thousands</source>
+        <translation>Διαχωρισμός χιλιάδων</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Date/time</source>
+        <translation>Ημερομηνία/ώρα</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>When empty</source>
+        <translation>Όταν είναι κενό</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Show nothing</source>
+        <translation>Να μη δείχνει τίποτα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Show the missing value</source>
+        <translation>Να δείχνει την τιμή όταν λείπει</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Show this text</source>
+        <translation>Να δείχνει αυτό το κείμενο</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Missing value</source>
+        <translation>Τιμή όταν λείπει</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Shown when the source has no value</source>
+        <translation>Εμφανίζεται όταν η πηγή δεν έχει τιμή</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Replace (one per line: “match =&gt; replacement”)</source>
+        <translation>Αντικατάσταση (μία ανά γραμμή: «εύρεση =&gt; αντικατάσταση»)</translation>
+    </message>
+</context>
+<context>
+    <name>DockManager</name>
+    <message>
+        <location filename="../qml/DockManager.qml" line="+36" />
+        <source>Scenes</source>
+        <translation>Σκηνές</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Sources</source>
+        <translation>Πηγές</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Properties</source>
+        <translation>Ιδιότητες</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Performance stats</source>
+        <translation>Στατιστικά απόδοσης</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Audio mixer</source>
+        <translation>Μίκτης ήχου</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Graphics</source>
+        <translation>Graphics</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Outputs</source>
+        <translation>Έξοδοι</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Cameras &amp; Masks</source>
+        <translation>Κάμερες και μάσκες</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Live Text Cues</source>
+        <translation>Cues ζωντανού κειμένου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Downstream Keyer</source>
+        <translation>Downstream Keyer</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Teleprompter</source>
+        <translation>Teleprompter</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Scene Transitions</source>
+        <translation>Μεταβάσεις σκηνών</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Media Controls</source>
+        <translation>Χειρισμός πολυμέσων</translation>
+    </message>
+</context>
+<context>
+    <name>Engine</name>
+    <message>
+        <location filename="../qml/SettingsDialog.qml" line="+549" />
+        <location filename="../src/ui/language.cpp" line="+31" />
+        <source>Capturing</source>
+        <translation>Γίνεται λήψη</translation>
+    </message>
+    <message>
+        <location filename="../qml/SourceSettingsWindow.qml" line="+614" />
+        <location filename="../src/ui/language.cpp" line="+100" />
+        <source>The plugin for %1 is not installed</source>
+        <translation>Το plugin για το %1 δεν είναι εγκατεστημένο</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/language.cpp" line="-114" />
+        <source>The ASIO driver did not load</source>
+        <translation>Ο οδηγός ASIO δεν φορτώθηκε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Four ASIO devices are open already</source>
+        <translation>Είναι ήδη ανοιχτές τέσσερις συσκευές ASIO</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The ASIO device did not open</source>
+        <translation>Η συσκευή ASIO δεν άνοιξε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The ASIO device has no inputs</source>
+        <translation>Η συσκευή ASIO δεν έχει εισόδους</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The ASIO device does not run at 48 kHz</source>
+        <translation>Η συσκευή ASIO δεν λειτουργεί στα 48 kHz</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The ASIO device gave no buffer size</source>
+        <translation>Η συσκευή ASIO δεν έδωσε μέγεθος buffer</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The ASIO device gave no buffers</source>
+        <translation>Η συσκευή ASIO δεν έδωσε buffers</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The ASIO device did not start</source>
+        <translation>Η συσκευή ASIO δεν ξεκίνησε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The ASIO device stopped</source>
+        <translation>Η συσκευή ASIO σταμάτησε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Opening the ASIO device</source>
+        <translation>Ανοίγει η συσκευή ASIO</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Audio system unavailable</source>
+        <translation>Το σύστημα ήχου δεν είναι διαθέσιμο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Device not found</source>
+        <translation>Η συσκευή δεν βρέθηκε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Device unavailable</source>
+        <translation>Η συσκευή δεν είναι διαθέσιμη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Device refused the format</source>
+        <translation>Η συσκευή απέρριψε τη μορφή</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Device lost; retrying</source>
+        <translation>Η συσκευή χάθηκε· νέα προσπάθεια</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Device lost</source>
+        <translation>Η συσκευή χάθηκε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No sound from the device; opening it again</source>
+        <translation>Κανένας ήχος από τη συσκευή· ανοίγει ξανά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No application</source>
+        <translation>Καμία εφαρμογή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Application closed</source>
+        <translation>Η εφαρμογή έκλεισε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Application audio unavailable</source>
+        <translation>Ο ήχος εφαρμογής δεν είναι διαθέσιμος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Application audio refused the format</source>
+        <translation>Ο ήχος εφαρμογής απέρριψε τη μορφή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Application audio lost; retrying</source>
+        <translation>Ο ήχος εφαρμογής χάθηκε· νέα προσπάθεια</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Starting</source>
+        <translation>Εκκίνηση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Waiting for the application</source>
+        <translation>Αναμονή για την εφαρμογή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Test tone</source>
+        <translation>Δοκιμαστικός τόνος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Monitoring</source>
+        <translation>Παρακολούθηση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The replay buffer is not running</source>
+        <translation>Η μνήμη επανάληψης δεν τρέχει</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The replay buffer is still empty</source>
+        <translation>Η μνήμη επανάληψης είναι ακόμη άδεια</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The Graphics server did not start in time</source>
+        <translation>Ο διακομιστής Graphics δεν ξεκίνησε εγκαίρως</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Graphics server stopped</source>
+        <translation>Ο διακομιστής Graphics σταμάτησε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Title detached</source>
+        <translation>Ο τίτλος αποσυνδέθηκε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Title failed</source>
+        <translation>Ο τίτλος απέτυχε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>This Graphics version is too old to edit graphics from Flux Broadcaster: update Graphics</source>
+        <translation>Αυτή η έκδοση του Graphics είναι πολύ παλιά για επεξεργασία graphics από το Flux Broadcaster: ενημερώστε το Graphics</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Title audio</source>
+        <translation>Ήχος τίτλου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No title audio</source>
+        <translation>Χωρίς ήχο τίτλου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Not a Flux Broadcaster plugin (no flux_plugin_load)</source>
+        <translation>Δεν είναι plugin του Flux Broadcaster (χωρίς flux_plugin_load)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>It failed while loading</source>
+        <translation>Απέτυχε κατά τη φόρτωση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>It declined to load</source>
+        <translation>Αρνήθηκε να φορτωθεί</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The plugin failed</source>
+        <translation>Το plugin απέτυχε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Plugin</source>
+        <translation>Plugin</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>this source</source>
+        <translation>αυτή την πηγή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The plugin could not start it</source>
+        <translation>Το plugin δεν μπόρεσε να την ξεκινήσει</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Waiting for pictures</source>
+        <translation>Αναμονή για εικόνα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No application chosen</source>
+        <translation>Δεν έχει επιλεγεί εφαρμογή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Starting the browser</source>
+        <translation>Εκκίνηση του περιηγητή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>COM is not available</source>
+        <translation>Το COM δεν είναι διαθέσιμο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The Microsoft Edge WebView2 runtime is not installed</source>
+        <translation>Το Microsoft Edge WebView2 runtime δεν είναι εγκατεστημένο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The browser did not start</source>
+        <translation>Ο περιηγητής δεν ξεκίνησε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The page could not open</source>
+        <translation>Η σελίδα δεν άνοιξε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The page cannot be drawn</source>
+        <translation>Η σελίδα δεν μπορεί να σχεδιαστεί</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Loading</source>
+        <translation>Φόρτωση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The page cannot be captured</source>
+        <translation>Η σελίδα δεν μπορεί να ληφθεί</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No sound found for the camera</source>
+        <translation>Δεν βρέθηκε ήχος για την κάμερα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No camera found</source>
+        <translation>Δεν βρέθηκε κάμερα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Camera unavailable (in use or disconnected)</source>
+        <translation>Η κάμερα δεν είναι διαθέσιμη (σε χρήση ή αποσυνδεδεμένη)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Camera could not be opened</source>
+        <translation>Η κάμερα δεν άνοιξε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Camera format not supported</source>
+        <translation>Η μορφή της κάμερας δεν υποστηρίζεται</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Camera did not start (no signal, or in use by another program)</source>
+        <translation>Η κάμερα δεν ξεκίνησε (χωρίς σήμα ή σε χρήση από άλλο πρόγραμμα)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Camera stopped</source>
+        <translation>Η κάμερα σταμάτησε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Opening</source>
+        <translation>Άνοιγμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Browser page</source>
+        <translation>Σελίδα περιηγητή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Display capture</source>
+        <translation>Λήψη οθόνης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Window capture</source>
+        <translation>Λήψη παραθύρου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Waiting for the window</source>
+        <translation>Αναμονή για το παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Waiting for the display</source>
+        <translation>Αναμονή για την οθόνη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Waiting for the first frame</source>
+        <translation>Αναμονή για το πρώτο καρέ</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Windows Graphics Capture is not supported on this system</source>
+        <translation>Το Windows Graphics Capture δεν υποστηρίζεται σε αυτό το σύστημα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Could not read the image</source>
+        <translation>Η εικόνα δεν διαβάστηκε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Could not decode the image</source>
+        <translation>Η εικόνα δεν αποκωδικοποιήθηκε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Could not convert the image</source>
+        <translation>Η εικόνα δεν μετατράπηκε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Preloading video to RAM</source>
+        <translation>Προφόρτωση βίντεο στη RAM</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Closed while inactive</source>
+        <translation>Κλειστό όσο είναι ανενεργό</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Connecting</source>
+        <translation>Γίνεται σύνδεση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No picture or sound</source>
+        <translation>Χωρίς εικόνα ή ήχο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No decoder for its picture or sound</source>
+        <translation>Δεν υπάρχει αποκωδικοποιητής για την εικόνα ή τον ήχο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Playing</source>
+        <translation>Αναπαραγωγή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Reconnecting</source>
+        <translation>Επανασύνδεση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Stream ended</source>
+        <translation>Η ροή τελείωσε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Media</source>
+        <translation>Πολυμέσα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No NDI source chosen</source>
+        <translation>Δεν έχει επιλεγεί πηγή NDI</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Could not create an NDI receiver</source>
+        <translation>Δεν δημιουργήθηκε δέκτης NDI</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Connection lost; reconnecting</source>
+        <translation>Η σύνδεση χάθηκε· επανασύνδεση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>NDI does not run on this processor</source>
+        <translation>Το NDI δεν τρέχει σε αυτόν τον επεξεργαστή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The NDI runtime is too old (NDI 6 needed)</source>
+        <translation>Το NDI runtime είναι πολύ παλιό (χρειάζεται NDI 6)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Scene</source>
+        <translation>Σκηνή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No scene chosen</source>
+        <translation>Δεν έχει επιλεγεί σκηνή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No images</source>
+        <translation>Καμία εικόνα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>None of the images can be read</source>
+        <translation>Καμία από τις εικόνες δεν διαβάζεται</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Could not create a shared fence</source>
+        <translation>Δεν δημιουργήθηκε κοινόχρηστο fence</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Could not open the title's shared textures</source>
+        <translation>Δεν άνοιξαν οι κοινόχρηστες υφές του τίτλου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Graphics unavailable</source>
+        <translation>Τα Graphics δεν είναι διαθέσιμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Ready</source>
+        <translation>Έτοιμο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Cue pending</source>
+        <translation>Cue σε αναμονή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Ending</source>
+        <translation>Τελειώνει</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Starting Graphics</source>
+        <translation>Εκκίνηση Graphics</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Connected</source>
+        <translation>Συνδεδεμένο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Missing</source>
+        <translation>Λείπει</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Capturing (ASIO, %1 inputs, %2 samples)</source>
+        <translation>Γίνεται λήψη (ASIO, %1 είσοδοι, %2 δείγματα)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The ASIO device's sample format is not supported (%1)</source>
+        <translation>Η μορφή δείγματος της συσκευής ASIO δεν υποστηρίζεται (%1)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The ASIO device has %1 inputs only</source>
+        <translation>Η συσκευή ASIO έχει μόνο %1 εισόδους</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Could not open the %1 encoder</source>
+        <translation>Δεν άνοιξε ο κωδικοποιητής %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Unsupported output: %1</source>
+        <translation>Μη υποστηριζόμενη έξοδος: %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Could not connect: %1</source>
+        <translation>Η σύνδεση απέτυχε: %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Could not create the file: %1</source>
+        <translation>Το αρχείο δεν δημιουργήθηκε: %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The server or file refused the stream: %1</source>
+        <translation>Ο διακομιστής ή το αρχείο απέρριψε τη ροή: %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Connection lost: %1</source>
+        <translation>Η σύνδεση χάθηκε: %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Write failed: %1</source>
+        <translation>Η εγγραφή απέτυχε: %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Windows could not load it (error %1)</source>
+        <translation>Τα Windows δεν μπόρεσαν να το φορτώσουν (σφάλμα %1)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>It is built for API version %1, this is %2</source>
+        <translation>Έχει φτιαχτεί για την έκδοση API %1, αυτή είναι η %2</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>The page did not load (error %1)</source>
+        <translation>Η σελίδα δεν φορτώθηκε (σφάλμα %1)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Camera stopped (%1)</source>
+        <translation>Η κάμερα σταμάτησε (%1)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No new pictures for %1 s</source>
+        <translation>Καμία νέα εικόνα εδώ και %1 δ</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Dropping pictures (%1 in %2 s)</source>
+        <translation>Χάνονται καρέ (%1 σε %2 δ)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Uneven delivery (±%1 ms)</source>
+        <translation>Άνιση παράδοση (±%1 ms)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The NDI 6 runtime is not installed (%1)</source>
+        <translation>Το NDI 6 runtime δεν είναι εγκατεστημένο (%1)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Graphics late: %1</source>
+        <translation>Καθυστέρηση Graphics: %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>On air · %1</source>
+        <translation>Στον αέρα · %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Another source has the name %1</source>
+        <translation>Άλλη πηγή έχει το όνομα %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Waiting for a publisher on port %1</source>
+        <translation>Αναμονή για εκπομπό στη θύρα %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Connecting to %1</source>
+        <translation>Σύνδεση με %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Waiting for %1</source>
+        <translation>Αναμονή για %1</translation>
+    </message>
+</context>
+<context>
+    <name>EngineController</name>
+    <message>
+        <location filename="../src/ui/engine-controller-keys.cpp" line="+315" />
+        <location filename="../src/ui/engine-controller-sources.cpp" line="+373" />
+        <source>Group %1</source>
+        <translation>Ομάδα %1</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/engine-controller-sources.cpp" line="+537" />
+        <source>%1 copy</source>
+        <translation>%1 αντίγραφο</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>%1 copy %2</source>
+        <translation>%1 αντίγραφο %2</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/engine-controller-transitions.cpp" line="+52" />
+        <source>Cut</source>
+        <translation>Cut</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Fade</source>
+        <translation>Fade</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Fade to Color</source>
+        <translation>Fade σε χρώμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Swipe</source>
+        <translation>Swipe</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Slide</source>
+        <translation>Slide</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Luma Wipe</source>
+        <translation>Luma Wipe</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Stinger</source>
+        <translation>Stinger</translation>
+    </message>
+    <message>
+        <location line="+23" />
+        <source>Barndoor Bottom Left</source>
+        <translation>Barndoor κάτω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Barndoor Horizontal</source>
+        <translation>Barndoor οριζόντια</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Barndoor Top Left</source>
+        <translation>Barndoor πάνω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Barndoor Vertical</source>
+        <translation>Barndoor κάθετα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Blinds Horizontal</source>
+        <translation>Περσίδες οριζόντιες</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Box Bottom Left</source>
+        <translation>Κουτί κάτω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Box Bottom Right</source>
+        <translation>Κουτί κάτω δεξιά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Box Top Left</source>
+        <translation>Κουτί πάνω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Box Top Right</source>
+        <translation>Κουτί πάνω δεξιά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Burst</source>
+        <translation>Έκρηξη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Checkerboard Small</source>
+        <translation>Μικρή σκακιέρα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Circles</source>
+        <translation>Κύκλοι</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Clock</source>
+        <translation>Ρολόι</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Cloud</source>
+        <translation>Σύννεφο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Curtain</source>
+        <translation>Κουρτίνα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Fan</source>
+        <translation>Βεντάλια</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Fractal</source>
+        <translation>Fractal</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Iris</source>
+        <translation>Ίριδα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Linear Horizontal</source>
+        <translation>Γραμμικό οριζόντιο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Linear Top Left</source>
+        <translation>Γραμμικό πάνω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Linear Top Right</source>
+        <translation>Γραμμικό πάνω δεξιά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Linear Vertical</source>
+        <translation>Γραμμικό κάθετο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Parallel Zigzag Horizontal</source>
+        <translation>Παράλληλο ζιγκ-ζαγκ οριζόντιο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Parallel Zigzag Vertical</source>
+        <translation>Παράλληλο ζιγκ-ζαγκ κάθετο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Sinus 9</source>
+        <translation>Ημίτονο 9</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Spiral</source>
+        <translation>Σπείρα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Square</source>
+        <translation>Τετράγωνο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Squares</source>
+        <translation>Τετράγωνα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Stripes</source>
+        <translation>Ρίγες</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Strips Horizontal</source>
+        <translation>Λωρίδες οριζόντιες</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Strips Vertical</source>
+        <translation>Λωρίδες κάθετες</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Watercolor</source>
+        <translation>Ακουαρέλα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Zigzag Horizontal</source>
+        <translation>Ζιγκ-ζαγκ οριζόντιο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Zigzag Vertical</source>
+        <translation>Ζιγκ-ζαγκ κάθετο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Left to right</source>
+        <translation>Αριστερά προς δεξιά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Right to left</source>
+        <translation>Δεξιά προς αριστερά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Top to bottom</source>
+        <translation>Πάνω προς κάτω</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Bottom to top</source>
+        <translation>Κάτω προς πάνω</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Diagonal</source>
+        <translation>Διαγώνια</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Box</source>
+        <translation>Κουτί</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Barn doors</source>
+        <translation>Πόρτες</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Blinds</source>
+        <translation>Περσίδες</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Checkers</source>
+        <translation>Σκακιέρα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Dissolve</source>
+        <translation>Διάλυση</translation>
+    </message>
+    <message>
+        <location line="+207" />
+        <location filename="../src/ui/engine-controller.cpp" line="+3323" />
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
+    </message>
+    <message>
+        <location line="+27" />
+        <source>Fade to black</source>
+        <translation>Fade σε μαύρο</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>%1 (%2 ms)</source>
+        <translation>%1 (%2 ms)</translation>
+    </message>
+    <message>
+        <location line="+140" />
+        <source>%1: its video is not ready, so this was a cut.</source>
+        <translation>%1: το βίντεό του δεν είναι έτοιμο, οπότε έγινε cut.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>%1: its video is still loading into RAM (%2%), so this was a cut.</source>
+        <translation>%1: το βίντεό του φορτώνεται ακόμη στη RAM (%2%), οπότε έγινε cut.</translation>
+    </message>
+    <message>
+        <location line="+252" />
+        <source>Stinger: %1</source>
+        <translation>Stinger: %1</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/engine-controller.cpp" line="-2830" />
+        <location line="+30" />
+        <source>Missing source</source>
+        <translation>Λείπει η πηγή</translation>
+    </message>
+    <message>
+        <location line="+54" />
+        <source>Main</source>
+        <translation>Κύριος</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>The size must be 16 to 7680 × 16 to 4320 and the frame rate 1 to 240.</source>
+        <translation>Το μέγεθος πρέπει να είναι από 16 έως 7680 × 16 έως 4320 και ο ρυθμός καρέ από 1 έως 240.</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Stop the outputs before changing the canvas.</source>
+        <translation>Σταματήστε τις εξόδους πριν αλλάξετε τον καμβά.</translation>
+    </message>
+    <message>
+        <location line="+34" />
+        <location line="+2959" />
+        <source>Vertical</source>
+        <translation>Κάθετος</translation>
+    </message>
+    <message>
+        <location line="-2828" />
+        <source>ISO: %1</source>
+        <translation>ISO: %1</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>missing source</source>
+        <translation>λείπει η πηγή</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Main canvas · %1×%2</source>
+        <translation>Κύριος καμβάς · %1×%2</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>%1 canvas · %2×%3</source>
+        <translation>Καμβάς %1 · %2×%3</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Missing canvas</source>
+        <translation>Λείπει ο καμβάς</translation>
+    </message>
+    <message>
+        <location line="+172" />
+        <source>Scene %1</source>
+        <translation>Σκηνή %1</translation>
+    </message>
+    <message>
+        <location line="+132" />
+        <source>Default</source>
+        <translation>Προεπιλογή</translation>
+    </message>
+    <message>
+        <location line="+41" />
+        <source>%1 could not be added: %2</source>
+        <translation>Το %1 δεν προστέθηκε: %2</translation>
+    </message>
+    <message>
+        <location line="+58" />
+        <source>Colour %1</source>
+        <translation>Χρώμα %1</translation>
+    </message>
+    <message>
+        <location line="+113" />
+        <source>Stopped</source>
+        <translation>Σταματημένη</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Unloaded while hidden</source>
+        <translation>Αποφορτωμένη όσο είναι κρυφή</translation>
+    </message>
+    <message>
+        <location line="+104" />
+        <location line="+1167" />
+        <source>%1 could not be opened: %2</source>
+        <translation>Το %1 δεν άνοιξε: %2</translation>
+    </message>
+    <message>
+        <location line="-1107" />
+        <source>Another source is called %1.</source>
+        <translation>Άλλη πηγή λέγεται %1.</translation>
+    </message>
+    <message>
+        <location line="+415" />
+        <source>Gain</source>
+        <translation>Ενίσχυση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Noise gate</source>
+        <translation>Πύλη θορύβου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Close threshold</source>
+        <translation>Κατώφλι κλεισίματος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Open threshold</source>
+        <translation>Κατώφλι ανοίγματος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+6" />
+        <location line="+9" />
+        <source>Attack</source>
+        <translation>Attack</translation>
+    </message>
+    <message>
+        <location line="-14" />
+        <source>Hold</source>
+        <translation>Hold</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+5" />
+        <location line="+4" />
+        <location line="+5" />
+        <source>Release</source>
+        <translation>Release</translation>
+    </message>
+    <message>
+        <location line="-13" />
+        <source>Compressor</source>
+        <translation>Συμπιεστής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+9" />
+        <source>Ratio</source>
+        <translation>Αναλογία</translation>
+    </message>
+    <message>
+        <location line="-8" />
+        <location line="+5" />
+        <location line="+4" />
+        <source>Threshold</source>
+        <translation>Κατώφλι</translation>
+    </message>
+    <message>
+        <location line="-6" />
+        <location line="+9" />
+        <source>Output gain</source>
+        <translation>Ενίσχυση εξόδου</translation>
+    </message>
+    <message>
+        <location line="-8" />
+        <source>Limiter</source>
+        <translation>Limiter</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Expander</source>
+        <translation>Expander</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>3-band equaliser</source>
+        <translation>Ισοσταθμιστής 3 ζωνών</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Low</source>
+        <translation>Χαμηλά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Mid</source>
+        <translation>Μεσαία</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>High</source>
+        <translation>Υψηλά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Invert polarity</source>
+        <translation>Αναστροφή πολικότητας</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Noise suppression (RNNoise)</source>
+        <translation>Καταστολή θορύβου (RNNoise)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+34" />
+        <source>Amount</source>
+        <translation>Ποσότητα</translation>
+    </message>
+    <message>
+        <location line="-33" />
+        <source>Noise suppression (Speex)</source>
+        <translation>Καταστολή θορύβου (Speex)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Suppression</source>
+        <translation>Καταστολή</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Colour correction</source>
+        <translation>Διόρθωση χρώματος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Gamma</source>
+        <translation>Gamma</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Contrast</source>
+        <translation>Αντίθεση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Brightness</source>
+        <translation>Φωτεινότητα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Saturation</source>
+        <translation>Κορεσμός</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Hue shift</source>
+        <translation>Μετατόπιση απόχρωσης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Opacity</source>
+        <translation>Αδιαφάνεια</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Colour multiply</source>
+        <translation>Πολλαπλασιασμός χρώματος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Chroma key</source>
+        <translation>Chroma key</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Color</source>
+        <translation>Χρώμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Key threshold</source>
+        <translation>Κατώφλι key</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+11" />
+        <source>Smoothness</source>
+        <translation>Ομαλότητα</translation>
+    </message>
+    <message>
+        <location line="-10" />
+        <source>Black clip</source>
+        <translation>Αποκοπή μαύρου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>White clip</source>
+        <translation>Αποκοπή λευκού</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Spill Suppression</source>
+        <translation>Καταστολή διάχυσης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Solidify</source>
+        <translation>Στερεοποίηση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Edge Coloring</source>
+        <translation>Χρωματισμός άκρων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Display</source>
+        <translation>Προβολή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Result</source>
+        <translation>Αποτέλεσμα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Alpha Channel : White</source>
+        <translation>Κανάλι άλφα: λευκό</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Alpha Channel : Black</source>
+        <translation>Κανάλι άλφα: μαύρο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Colour key</source>
+        <translation>Colour key</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Key colour</source>
+        <translation>Χρώμα key</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Similarity</source>
+        <translation>Ομοιότητα</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Sharpen</source>
+        <translation>Όξυνση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Sharpness</source>
+        <translation>Ευκρίνεια</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Blur</source>
+        <translation>Θόλωση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Radius</source>
+        <translation>Ακτίνα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Apply LUT</source>
+        <translation>Εφαρμογή LUT</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>LUT file (.cube)</source>
+        <translation>Αρχείο LUT (.cube)</translation>
+    </message>
+    <message>
+        <location line="+173" />
+        <source>Desktop audio</source>
+        <translation>Ήχος υπολογιστή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Mic/Aux</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+966" />
+        <location line="+189" />
+        <source>The Graphics editor was not found.</source>
+        <translation>Ο επεξεργαστής Graphics δεν βρέθηκε.</translation>
+    </message>
+    <message>
+        <location line="-183" />
+        <location line="+187" />
+        <source>The Graphics editor could not be started.</source>
+        <translation>Ο επεξεργαστής Graphics δεν ξεκίνησε.</translation>
+    </message>
+    <message>
+        <location line="-102" />
+        <source>This needs a newer Graphics version: update Graphics.</source>
+        <translation>Χρειάζεται νεότερη έκδοση του Graphics: ενημερώστε το Graphics.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>The engine is not running.</source>
+        <translation>Η μηχανή δεν τρέχει.</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Graphics is not available.</source>
+        <translation>Τα Graphics δεν είναι διαθέσιμα.</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>New Title</source>
+        <translation>Νέος τίτλος</translation>
+    </message>
+    <message>
+        <location line="+94" />
+        <source>Add the title to a scene to cue it.</source>
+        <translation>Προσθέστε τον τίτλο σε μια σκηνή για να τον βάλετε σε cue.</translation>
+    </message>
+    <message>
+        <location line="+45" />
+        <source>%1 could not be read.</source>
+        <translation>Το %1 δεν διαβάστηκε.</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>%1 has no cue rows.</source>
+        <translation>Το %1 δεν έχει γραμμές cue.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>%1: every cue row must be a list of values.</source>
+        <translation>%1: κάθε γραμμή cue πρέπει να είναι λίστα τιμών.</translation>
+    </message>
+    <message>
+        <location line="+31" />
+        <source>%1 could not be written.</source>
+        <translation>Το %1 δεν γράφτηκε.</translation>
+    </message>
+    <message>
+        <location line="+173" />
+        <source>Scene</source>
+        <translation>Σκηνή</translation>
+    </message>
+</context>
+<context>
+    <name>FilterList</name>
+    <message>
+        <location filename="../qml/FilterList.qml" line="+157" />
+        <source>No filters</source>
+        <translation>Χωρίς φίλτρα</translation>
+    </message>
+    <message>
+        <location line="+52" />
+        <source>Add a filter</source>
+        <translation>Προσθήκη φίλτρου</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Remove the filter</source>
+        <translation>Αφαίρεση του φίλτρου</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Move up</source>
+        <translation>Μετακίνηση πάνω</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Move down</source>
+        <translation>Μετακίνηση κάτω</translation>
+    </message>
+</context>
+<context>
+    <name>FilterParams</name>
+    <message>
+        <location filename="../qml/FilterParams.qml" line="+14" />
+        <source>Choose a LUT</source>
+        <translation>Επιλογή LUT</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Cube LUTs (*.cube)</source>
+        <translation>Cube LUT (*.cube)</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Name</source>
+        <translation>Όνομα</translation>
+    </message>
+    <message>
+        <location line="+22" />
+        <source>This filter has no settings.</source>
+        <translation>Αυτό το φίλτρο δεν έχει ρυθμίσεις.</translation>
+    </message>
+    <message>
+        <location line="+145" />
+        <location line="+21" />
+        <source>Choose…</source>
+        <translation>Επιλογή…</translation>
+    </message>
+    <message>
+        <location line="-8" />
+        <source>No file</source>
+        <translation>Κανένα αρχείο</translation>
+    </message>
+</context>
+<context>
+    <name>FiltersView</name>
+    <message>
+        <location filename="../qml/FiltersView.qml" line="+30" />
+        <source>Video Filters</source>
+        <translation>Φίλτρα βίντεο</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Audio Filters</source>
+        <translation>Φίλτρα ήχου</translation>
+    </message>
+    <message>
+        <location line="+31" />
+        <source>This source has no picture.</source>
+        <translation>Αυτή η πηγή δεν έχει εικόνα.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>See the result in the preview and program.</source>
+        <translation>Δείτε το αποτέλεσμα στην προεπισκόπηση και στο πρόγραμμα.</translation>
+    </message>
+    <message>
+        <location line="+21" />
+        <source>Defaults</source>
+        <translation>Προεπιλογές</translation>
+    </message>
+</context>
+<context>
+    <name>FluxColorPicker</name>
+    <message>
+        <location filename="../qml/FluxColorPicker.qml" line="+178" />
+        <location line="+167" />
+        <source>Hue</source>
+        <translation>Απόχρωση</translation>
+    </message>
+    <message>
+        <location line="-143" />
+        <source>Opacity</source>
+        <translation>Αδιαφάνεια</translation>
+    </message>
+    <message>
+        <location line="+45" />
+        <source>Previous | current colour. Click the left half to go back.</source>
+        <translation>Προηγούμενο | τρέχον χρώμα. Κλικ στο αριστερό μισό για επιστροφή.</translation>
+    </message>
+    <message>
+        <location line="+50" />
+        <source>Hex: RRGGBB or RRGGBBAA</source>
+        <translation>Hex: RRGGBB ή RRGGBBAA</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Hex: RRGGBB</source>
+        <translation>Hex: RRGGBB</translation>
+    </message>
+    <message>
+        <location line="+48" />
+        <source>Red</source>
+        <translation>Κόκκινο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Green</source>
+        <translation>Πράσινο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Blue</source>
+        <translation>Μπλε</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Saturation</source>
+        <translation>Κορεσμός</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Brightness</source>
+        <translation>Φωτεινότητα</translation>
+    </message>
+    <message>
+        <location line="+24" />
+        <source>Opacity, %</source>
+        <translation>Αδιαφάνεια, %</translation>
+    </message>
+</context>
+<context>
+    <name>FluxColorPopup</name>
+    <message>
+        <location filename="../qml/FluxColorPopup.qml" line="+167" />
+        <source>Recent colours</source>
+        <translation>Πρόσφατα χρώματα</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Pick a colour from the screen</source>
+        <translation>Επιλογή χρώματος από την οθόνη</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>None yet</source>
+        <translation>Κανένα ακόμη</translation>
+    </message>
+</context>
+<context>
+    <name>FluxDialog</name>
+    <message>
+        <location filename="../qml/FluxDialog.qml" line="+8" />
+        <source>OK</source>
+        <translation>OK</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Cancel</source>
+        <translation>Ακύρωση</translation>
+    </message>
+</context>
+<context>
+    <name>GpuStatus</name>
+    <message>
+        <location filename="../src/ui/gpu-status.cpp" line="+14" />
+        <source>No GPU found</source>
+        <translation>Δεν βρέθηκε GPU</translation>
+    </message>
+</context>
+<context>
+    <name>GraphicsDock</name>
+    <message>
+        <location filename="../qml/GraphicsDock.qml" line="+24" />
+        <source>Graphics</source>
+        <translation>Graphics</translation>
+    </message>
+    <message>
+        <location line="+57" />
+        <location line="+1111" />
+        <location line="+599" />
+        <source>Title</source>
+        <translation>Τίτλος</translation>
+    </message>
+    <message>
+        <location line="-1710" />
+        <source>Graphic</source>
+        <translation>Graphic</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Mask</source>
+        <translation>Μάσκα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Stinger</source>
+        <translation>Stinger</translation>
+    </message>
+    <message>
+        <location line="+178" />
+        <source>Not in this scene collection</source>
+        <translation>Όχι σε αυτή τη συλλογή σκηνών</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Not in the program scene</source>
+        <translation>Όχι στη σκηνή του προγράμματος</translation>
+    </message>
+    <message>
+        <location line="+41" />
+        <source>Undo</source>
+        <translation>Αναίρεση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Redo</source>
+        <translation>Επανάληψη</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Cut</source>
+        <translation>Cut</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Copy</source>
+        <translation>Αντιγραφή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Paste</source>
+        <translation>Επικόλληση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+391" />
+        <location line="+388" />
+        <location line="+1085" />
+        <source>Delete</source>
+        <translation>Διαγραφή</translation>
+    </message>
+    <message>
+        <location line="-1862" />
+        <source>Select all</source>
+        <translation>Επιλογή όλων</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Insert Variable</source>
+        <translation>Εισαγωγή μεταβλητής</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>New Variable...</source>
+        <translation>Νέα μεταβλητή...</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Choose image…</source>
+        <translation>Επιλογή εικόνας…</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Externally managed table value</source>
+        <translation>Τιμή πίνακα με εξωτερική διαχείριση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Convert to editable value</source>
+        <translation>Μετατροπή σε επεξεργάσιμη τιμή</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Bind external data…</source>
+        <translation>Σύνδεση εξωτερικών δεδομένων…</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Remove external binding</source>
+        <translation>Αφαίρεση εξωτερικής σύνδεσης</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Restore table managed value</source>
+        <translation>Επαναφορά τιμής διαχείρισης πίνακα</translation>
+    </message>
+    <message>
+        <location line="+183" />
+        <source>Background persistence</source>
+        <translation>Διατήρηση φόντου</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Text persistence</source>
+        <translation>Διατήρηση κειμένου</translation>
+    </message>
+    <message>
+        <location line="+43" />
+        <source>External data refreshed</source>
+        <translation>Τα εξωτερικά δεδομένα ανανεώθηκαν</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Import data</source>
+        <translation>Εισαγωγή δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Import and append data</source>
+        <translation>Εισαγωγή και προσάρτηση δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Export data</source>
+        <translation>Εξαγωγή δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Populate from external table</source>
+        <translation>Συμπλήρωση από εξωτερικό πίνακα</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Disable external data source</source>
+        <translation>Απενεργοποίηση εξωτερικής πηγής δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Enable external data source</source>
+        <translation>Ενεργοποίηση εξωτερικής πηγής δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>External data source settings</source>
+        <translation>Ρυθμίσεις εξωτερικής πηγής δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Refresh external data</source>
+        <translation>Ανανέωση εξωτερικών δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Variables</source>
+        <translation>Μεταβλητές</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Loop</source>
+        <translation>Επανάληψη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Reverse order</source>
+        <translation>Αντίστροφη σειρά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Restart on source active</source>
+        <translation>Επανεκκίνηση όταν ενεργοποιείται η πηγή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Stop on source inactive</source>
+        <translation>Διακοπή όταν απενεργοποιείται η πηγή</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Hold seconds</source>
+        <translation>Δευτερόλεπτα διατήρησης</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Uncue before scene transition</source>
+        <translation>Uncue πριν από τη μετάβαση σκηνής</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Live text lines per row</source>
+        <translation>Γραμμές ζωντανού κειμένου ανά σειρά</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Select row before cue</source>
+        <translation>Επιλογή σειράς πριν από το cue</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Show cue preview</source>
+        <translation>Εμφάνιση προεπισκόπησης cue</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Open Live Text columns window</source>
+        <translation>Άνοιγμα παραθύρου στηλών Live Text</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Choose an image</source>
+        <translation>Επιλογή εικόνας</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.svg *.tga)</source>
+        <translation>Εικόνες (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.svg *.tga)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>All files (*)</source>
+        <translation>Όλα τα αρχεία (*)</translation>
+    </message>
+    <message>
+        <location line="+31" />
+        <source>Live text · %1</source>
+        <translation>Ζωντανό κείμενο · %1</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Live text</source>
+        <translation>Ζωντανό κείμενο</translation>
+    </message>
+    <message>
+        <location line="+29" />
+        <source>View</source>
+        <translation>Προβολή</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Show only titles and graphics used by currently visible or active sources</source>
+        <translation>Μόνο τίτλοι και graphics που χρησιμοποιούνται από ορατές ή ενεργές πηγές</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Add a blank title or create one from a template</source>
+        <translation>Προσθήκη κενού τίτλου ή δημιουργία από πρότυπο</translation>
+    </message>
+    <message>
+        <location line="+18" />
+        <source>List</source>
+        <translation>Λίστα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>List with thumbnails</source>
+        <translation>Λίστα με μικρογραφίες</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Grid</source>
+        <translation>Πλέγμα</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Size</source>
+        <translation>Μέγεθος</translation>
+    </message>
+    <message>
+        <location line="+25" />
+        <source>Configure live text cue table display settings</source>
+        <translation>Ρυθμίσεις εμφάνισης του πίνακα cue ζωντανού κειμένου</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Delete the selected cue rows</source>
+        <translation>Διαγραφή των επιλεγμένων γραμμών cue</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Move cue down</source>
+        <translation>Cue προς τα κάτω</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Move cue up</source>
+        <translation>Cue προς τα πάνω</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Import: data and external data</source>
+        <translation>Εισαγωγή: δεδομένα και εξωτερικά δεδομένα</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Add a cue row</source>
+        <translation>Προσθήκη γραμμής cue</translation>
+    </message>
+    <message>
+        <location line="+275" />
+        <source>Add blank title</source>
+        <translation>Προσθήκη κενού τίτλου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Add from templates library</source>
+        <translation>Προσθήκη από τη βιβλιοθήκη προτύπων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Import</source>
+        <translation>Εισαγωγή</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Edit</source>
+        <translation>Επεξεργασία</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Add to scene</source>
+        <translation>Προσθήκη στη σκηνή</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Duplicate</source>
+        <translation>Διπλασιασμός</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Edit Details</source>
+        <translation>Επεξεργασία στοιχείων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Export</source>
+        <translation>Εξαγωγή</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>Import a graphic</source>
+        <translation>Εισαγωγή graphic</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Graphics and projects (*.fxm *.fxmt *.fxmp *.fxmproj)</source>
+        <translation>Graphics και projects (*.fxm *.fxmt *.fxmp *.fxmproj)</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Export the title</source>
+        <translation>Εξαγωγή του τίτλου</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Graphic (*.fxm)</source>
+        <translation>Graphic (*.fxm)</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Append live text data</source>
+        <translation>Προσάρτηση δεδομένων ζωντανού κειμένου</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Import live text data</source>
+        <translation>Εισαγωγή δεδομένων ζωντανού κειμένου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+8" />
+        <source>Live text data (*.json)</source>
+        <translation>Δεδομένα ζωντανού κειμένου (*.json)</translation>
+    </message>
+    <message>
+        <location line="-3" />
+        <source>Export live text data</source>
+        <translation>Εξαγωγή δεδομένων ζωντανού κειμένου</translation>
+    </message>
+    <message>
+        <location line="+57" />
+        <source>Export template details</source>
+        <translation>Εξαγωγή στοιχείων προτύπου</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Edit template metadata</source>
+        <translation>Επεξεργασία μεταδεδομένων προτύπου</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Description</source>
+        <translation>Περιγραφή</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Creator</source>
+        <translation>Δημιουργός</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Creation date</source>
+        <translation>Ημερομηνία δημιουργίας</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Template library category</source>
+        <translation>Κατηγορία βιβλιοθήκης προτύπων</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Save in Template Library</source>
+        <translation>Αποθήκευση στη βιβλιοθήκη προτύπων</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Saved in the template library</source>
+        <translation>Αποθηκεύτηκε στη βιβλιοθήκη προτύπων</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+102" />
+        <source>Cancel</source>
+        <translation>Ακύρωση</translation>
+    </message>
+    <message>
+        <location line="-100" />
+        <source>Save</source>
+        <translation>Αποθήκευση</translation>
+    </message>
+    <message>
+        <location line="+36" />
+        <source>Delete “%1”?</source>
+        <translation>Διαγραφή του «%1»;</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Delete %1 selected titles?</source>
+        <translation>Διαγραφή %1 επιλεγμένων τίτλων;</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Delete sources containing it (%1)</source>
+        <translation>Διαγραφή των πηγών που τον περιέχουν (%1)</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <location line="+91" />
+        <source>No</source>
+        <translation>Όχι</translation>
+    </message>
+    <message>
+        <location line="-89" />
+        <location line="+90" />
+        <source>Yes</source>
+        <translation>Ναι</translation>
+    </message>
+    <message>
+        <location line="-55" />
+        <source>Bind external data</source>
+        <translation>Σύνδεση εξωτερικών δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Source</source>
+        <translation>Πηγή</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Field</source>
+        <translation>Πεδίο</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Bind</source>
+        <translation>Σύνδεση</translation>
+    </message>
+    <message>
+        <location line="+25" />
+        <location line="+807" />
+        <location line="+12" />
+        <source>Clear all live text cues</source>
+        <translation>Καθαρισμός όλων των cue ζωντανού κειμένου</translation>
+    </message>
+    <message>
+        <location line="-816" />
+        <source>Every value of every row is emptied.</source>
+        <translation>Αδειάζουν όλες οι τιμές όλων των γραμμών.</translation>
+    </message>
+    <message>
+        <location line="+31" />
+        <source>Search titles</source>
+        <translation>Αναζήτηση τίτλων</translation>
+    </message>
+    <message>
+        <location line="+105" />
+        <location line="+120" />
+        <source>Scene windows: %1</source>
+        <translation>Παράθυρα σκηνών: %1</translation>
+    </message>
+    <message>
+        <location line="+45" />
+        <source>Loading the titles…</source>
+        <translation>Φόρτωση τίτλων…</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>No titles yet: add one with +</source>
+        <translation>Δεν υπάρχουν τίτλοι ακόμη: προσθέστε με το +</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No visible title matches</source>
+        <translation>Κανένας ορατός τίτλος δεν ταιριάζει</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No title matches</source>
+        <translation>Κανένας τίτλος δεν ταιριάζει</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>%1 titles selected</source>
+        <translation>%1 επιλεγμένοι τίτλοι</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No title selected</source>
+        <translation>Δεν έχει επιλεγεί τίτλος</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>%1 layers  ·  %2s</source>
+        <translation>%1 layers  ·  %2δ</translation>
+    </message>
+    <message>
+        <location line="+21" />
+        <source>The live text columns are in their own window.</source>
+        <translation>Οι στήλες ζωντανού κειμένου είναι σε δικό τους παράθυρο.</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Show Live Text columns window</source>
+        <translation>Εμφάνιση παραθύρου στηλών Live Text</translation>
+    </message>
+    <message>
+        <location line="+30" />
+        <source>Live Text (select a title)</source>
+        <translation>Ζωντανό κείμενο (επιλέξτε τίτλο)</translation>
+    </message>
+    <message>
+        <location line="+60" />
+        <source>every row</source>
+        <translation>κάθε γραμμή</translation>
+    </message>
+    <message>
+        <location line="+107" />
+        <source>Reload the cue with the changes</source>
+        <translation>Νέα φόρτωση του cue με τις αλλαγές</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+260" />
+        <source>Play cue</source>
+        <translation>Αναπαραγωγή cue</translation>
+    </message>
+    <message>
+        <location line="-108" />
+        <source>Select a title</source>
+        <translation>Επιλέξτε τίτλο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No cue rows: add one with +</source>
+        <translation>Δεν υπάρχουν γραμμές cue: προσθέστε με το +</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>Automatically cue live text rows as a playlist</source>
+        <translation>Αυτόματο cue των γραμμών ζωντανού κειμένου ως playlist</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>Configure live cue persistence behavior</source>
+        <translation>Συμπεριφορά διατήρησης ζωντανού cue</translation>
+    </message>
+    <message>
+        <location line="+27" />
+        <source>Cue Preview (Read-only)</source>
+        <translation>Προεπισκόπηση cue (μόνο ανάγνωση)</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Row %1</source>
+        <translation>Γραμμή %1</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Cancel Preview</source>
+        <translation>Ακύρωση προεπισκόπησης</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Cue to Program</source>
+        <translation>Cue στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+22" />
+        <location line="+11" />
+        <source>Add row</source>
+        <translation>Προσθήκη γραμμής</translation>
+    </message>
+</context>
+<context>
+    <name>GroupSettingsWindow</name>
+    <message>
+        <location filename="../qml/GroupSettingsWindow.qml" line="+14" />
+        <source>Group: %1</source>
+        <translation>Ομάδα: %1</translation>
+    </message>
+    <message>
+        <location line="+38" />
+        <source>Filters of a group apply to all its sources together, as one picture.</source>
+        <translation>Τα φίλτρα μιας ομάδας εφαρμόζονται σε όλες τις πηγές της μαζί, ως μία εικόνα.</translation>
+    </message>
+</context>
+<context>
+    <name>GuideCatalog</name>
+    <message>
+        <location filename="../qml/GuideCatalog.qml" line="+10" />
+        <source>Safe margins</source>
+        <translation>Περιθώρια ασφαλείας</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Action safe (93%)</source>
+        <translation>Ασφαλής περιοχή δράσης (93%)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Title safe (90%)</source>
+        <translation>Ασφαλής περιοχή τίτλων (90%)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Vertical safe margins (9:16)</source>
+        <translation>Περιθώρια ασφαλείας κάθετης εικόνας (9:16)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Portrait safe margins (4:5)</source>
+        <translation>Περιθώρια ασφαλείας πορτρέτου (4:5)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Square safe margins (1:1)</source>
+        <translation>Περιθώρια ασφαλείας τετραγώνου (1:1)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Classic safe margins (4:3)</source>
+        <translation>Κλασικά περιθώρια ασφαλείας (4:3)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Grids</source>
+        <translation>Πλέγματα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Rule of thirds (3x3)</source>
+        <translation>Κανόνας των τρίτων (3x3)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Grid 4x4</source>
+        <translation>Πλέγμα 4x4</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Grid 6x6</source>
+        <translation>Πλέγμα 6x6</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Grid 10x10</source>
+        <translation>Πλέγμα 10x10</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Golden ratio</source>
+        <translation>Χρυσή τομή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Centre cross</source>
+        <translation>Κεντρικός σταυρός</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Diagonals</source>
+        <translation>Διαγώνιοι</translation>
+    </message>
+</context>
+<context>
+    <name>GuidesSettings</name>
+    <message>
+        <location filename="../qml/GuidesSettings.qml" line="+15" />
+        <source>Guides</source>
+        <translation>Οδηγοί</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Kept for the app. Which guides are on is chosen with the grid button of each monitor.</source>
+        <translation>Αποθηκεύονται για την εφαρμογή. Ποιοι οδηγοί είναι ενεργοί επιλέγεται από το κουμπί πλέγματος κάθε monitor.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Show on the Preview</source>
+        <translation>Εμφάνιση στην προεπισκόπηση</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Show on the Program</source>
+        <translation>Εμφάνιση στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Only on the monitor: never in the outputs, recordings or projectors.</source>
+        <translation>Μόνο στο monitor: ποτέ στις εξόδους, τις εγγραφές ή τους προβολείς.</translation>
+    </message>
+    <message>
+        <location line="+64" />
+        <source>Opacity</source>
+        <translation>Αδιαφάνεια</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Width</source>
+        <translation>Πλάτος</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Dotted</source>
+        <translation>Διάστικτη</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Default looks</source>
+        <translation>Προεπιλεγμένη εμφάνιση</translation>
+    </message>
+</context>
+<context>
+    <name>HotkeyActions</name>
+    <message>
+        <location filename="../qml/HotkeyActions.qml" line="+108" />
+        <source>Interface (this window)</source>
+        <translation>Περιβάλλον (αυτό το παράθυρο)</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Broadcast</source>
+        <translation>Μετάδοση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Go live / end</source>
+        <translation>Έναρξη / τέλος μετάδοσης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Start streaming (Go Live)</source>
+        <translation>Έναρξη ροής (Go Live)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Stop streaming (end Go Live)</source>
+        <translation>Διακοπή ροής (τέλος Go Live)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Start / stop recording</source>
+        <translation>Έναρξη / διακοπή εγγραφής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Start recording</source>
+        <translation>Έναρξη εγγραφής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Stop recording</source>
+        <translation>Διακοπή εγγραφής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Start / stop replay buffers</source>
+        <translation>Έναρξη / διακοπή μνήμης επανάληψης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Save replay buffers</source>
+        <translation>Αποθήκευση μνήμης επανάληψης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Stop every output</source>
+        <translation>Διακοπή όλων των εξόδων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Studio mode</source>
+        <translation>Λειτουργία στούντιο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Enter studio mode</source>
+        <translation>Είσοδος σε λειτουργία στούντιο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Leave studio mode</source>
+        <translation>Έξοδος από λειτουργία στούντιο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Transition to program (studio mode)</source>
+        <translation>Μετάβαση στο πρόγραμμα (λειτουργία στούντιο)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Cut to program (studio mode)</source>
+        <translation>Cut στο πρόγραμμα (λειτουργία στούντιο)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Fade to black / back</source>
+        <translation>Fade σε μαύρο / επιστροφή</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Transition with %1</source>
+        <translation>Μετάβαση με %1</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Quick transition: %1</source>
+        <translation>Γρήγορη μετάβαση: %1</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Output: %1</source>
+        <translation>Έξοδος: %1</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Start / stop</source>
+        <translation>Έναρξη / διακοπή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Start</source>
+        <translation>Έναρξη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+96" />
+        <source>Stop</source>
+        <translation>Διακοπή</translation>
+    </message>
+    <message>
+        <location line="-94" />
+        <source>Save replay</source>
+        <translation>Αποθήκευση επανάληψης</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Scene: %1</source>
+        <translation>Σκηνή: %1</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Switch to scene</source>
+        <translation>Αλλαγή σε σκηνή</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Show “%1”</source>
+        <translation>Εμφάνιση «%1»</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Hide “%1”</source>
+        <translation>Απόκρυψη «%1»</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Audio</source>
+        <translation>Ήχος</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>%1: mute</source>
+        <translation>%1: σίγαση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1: unmute</source>
+        <translation>%1: άρση σίγασης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1: mute / unmute</source>
+        <translation>%1: σίγαση / άρση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1: push-to-talk</source>
+        <translation>%1: push-to-talk</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1: push-to-mute</source>
+        <translation>%1: push-to-mute</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Media</source>
+        <translation>Πολυμέσα</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>%1: play</source>
+        <translation>%1: αναπαραγωγή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1: pause</source>
+        <translation>%1: παύση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1: play / pause</source>
+        <translation>%1: αναπαραγωγή / παύση</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>%1: restart</source>
+        <translation>%1: επανεκκίνηση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1: stop</source>
+        <translation>%1: διακοπή</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Downstream Keyer</source>
+        <translation>Downstream Keyer</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <location line="+10" />
+        <source>%1: on / off</source>
+        <translation>%1: ενεργό / ανενεργό</translation>
+    </message>
+    <message>
+        <location line="-9" />
+        <location line="+10" />
+        <source>%1: on</source>
+        <translation>%1: ενεργοποίηση</translation>
+    </message>
+    <message>
+        <location line="-9" />
+        <location line="+10" />
+        <source>%1: off</source>
+        <translation>%1: απενεργοποίηση</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Graphics: %1</source>
+        <translation>Graphics: %1</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Cue to program</source>
+        <translation>Cue στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Uncue</source>
+        <translation>Uncue</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Next cue</source>
+        <translation>Επόμενο cue</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Previous cue</source>
+        <translation>Προηγούμενο cue</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Cue %1</source>
+        <translation>Cue %1</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Camera: follow the timeline</source>
+        <translation>Κάμερα: ακολουθεί το χρονολόγιο</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Camera: %1</source>
+        <translation>Κάμερα: %1</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Teleprompter</source>
+        <translation>Teleprompter</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Play / pause</source>
+        <translation>Αναπαραγωγή / παύση</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Start again</source>
+        <translation>Από την αρχή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>To the top</source>
+        <translation>Στην κορυφή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Faster</source>
+        <translation>Πιο γρήγορα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Slower</source>
+        <translation>Πιο αργά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Next marker</source>
+        <translation>Επόμενος δείκτης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Previous marker</source>
+        <translation>Προηγούμενος δείκτης</translation>
+    </message>
+</context>
+<context>
+    <name>HotkeySettings</name>
+    <message>
+        <location filename="../qml/HotkeySettings.qml" line="+79" />
+        <source>Hotkeys work</source>
+        <translation>Οι συντομεύσεις λειτουργούν</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Always</source>
+        <translation>Πάντα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Only while Flux Broadcaster has the focus</source>
+        <translation>Μόνο όταν το Flux Broadcaster έχει την εστίαση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Only while another program has the focus</source>
+        <translation>Μόνο όταν άλλο πρόγραμμα έχει την εστίαση</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Standard keys also work from other programs</source>
+        <translation>Τα τυπικά πλήκτρα λειτουργούν και από άλλα προγράμματα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Off: Space, Enter, Ctrl+1 to Ctrl+9 and the other standard keys act only in the main window. On: they act on the broadcast while you type or work elsewhere. The interface's own keys always stay with the window.</source>
+        <translation>Ανενεργό: τα Space, Enter, Ctrl+1 έως Ctrl+9 και τα άλλα τυπικά πλήκτρα δρουν μόνο στο κύριο παράθυρο. Ενεργό: δρουν στη μετάδοση ενώ πληκτρολογείτε ή δουλεύετε αλλού. Τα πλήκτρα του περιβάλλοντος μένουν πάντα στο παράθυρο.</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Filter by name</source>
+        <translation>Φίλτρο κατά όνομα</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <location line="+71" />
+        <source>Press keys…</source>
+        <translation>Πατήστε πλήκτρα…</translation>
+    </message>
+    <message>
+        <location line="-71" />
+        <source>Filter by key</source>
+        <translation>Φίλτρο κατά πλήκτρο</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Keys you set also work from other programs. Click a key to remove it. Scenes, sources, keys and graphics keep theirs with the scene collection, outputs with the profile.</source>
+        <translation>Τα πλήκτρα που ορίζετε λειτουργούν και από άλλα προγράμματα. Κλικ σε ένα πλήκτρο το αφαιρεί. Των σκηνών, πηγών και graphics αποθηκεύονται με τη συλλογή σκηνών, των εξόδων με το προφίλ.</translation>
+    </message>
+    <message>
+        <location line="+99" />
+        <source>Back to the standard</source>
+        <translation>Επαναφορά στα τυπικά</translation>
+    </message>
+</context>
+<context>
+    <name>KeyerDock</name>
+    <message>
+        <location filename="../qml/KeyerDock.qml" line="+12" />
+        <source>Downstream Keyer</source>
+        <translation>Downstream Keyer</translation>
+    </message>
+    <message>
+        <location line="+84" />
+        <source>Add a graphic, a scene or a group</source>
+        <translation>Προσθήκη graphic, σκηνής ή ομάδας</translation>
+    </message>
+    <message>
+        <location line="+34" />
+        <source>New group</source>
+        <translation>Νέα ομάδα</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Graphics</source>
+        <translation>Graphics</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>No graphics in this collection.</source>
+        <translation>Δεν υπάρχουν graphics σε αυτή τη συλλογή.</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Scenes</source>
+        <translation>Σκηνές</translation>
+    </message>
+    <message>
+        <location line="+43" />
+        <source>The group goes on when one of these scenes goes to the program, and off when the program leaves them.</source>
+        <translation>Η ομάδα ανοίγει όταν μία από αυτές τις σκηνές βγαίνει στο πρόγραμμα και κλείνει όταν το πρόγραμμα φεύγει από αυτές.</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Rename</source>
+        <translation>Μετονομασία</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Expand</source>
+        <translation>Ανάπτυξη</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Collapse</source>
+        <translation>Σύμπτυξη</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+59" />
+        <location line="+174" />
+        <location line="+33" />
+        <source>Move up</source>
+        <translation>Μετακίνηση πάνω</translation>
+    </message>
+    <message>
+        <location line="-265" />
+        <location line="+59" />
+        <location line="+179" />
+        <location line="+32" />
+        <source>Move down</source>
+        <translation>Μετακίνηση κάτω</translation>
+    </message>
+    <message>
+        <location line="-268" />
+        <location line="+389" />
+        <source>Remove the group</source>
+        <translation>Αφαίρεση της ομάδας</translation>
+    </message>
+    <message>
+        <location line="-384" />
+        <location line="+253" />
+        <source>Transition</source>
+        <translation>Μετάβαση</translation>
+    </message>
+    <message>
+        <location line="-245" />
+        <source>Cut</source>
+        <translation>Cut</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Fade</source>
+        <translation>Fade</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Slide</source>
+        <translation>Slide</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Swipe</source>
+        <translation>Swipe</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>To the left</source>
+        <translation>Προς τα αριστερά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>To the right</source>
+        <translation>Προς τα δεξιά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Upwards</source>
+        <translation>Προς τα πάνω</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Downwards</source>
+        <translation>Προς τα κάτω</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>Duration (0 = keyer's)</source>
+        <translation>Διάρκεια (0 = του keyer)</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Transition…</source>
+        <translation>Μετάβαση…</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <location line="+214" />
+        <source>Remove</source>
+        <translation>Αφαίρεση</translation>
+    </message>
+    <message>
+        <location line="-205" />
+        <source>Add a graphic, a scene or a group with +, or drag them here. What is switched on stays over the program.</source>
+        <translation>Προσθέστε graphic, σκηνή ή ομάδα με το +, ή σύρετέ τα εδώ. Ό,τι είναι ανοιχτό μένει πάνω από το πρόγραμμα.</translation>
+    </message>
+    <message>
+        <location line="+149" />
+        <source>Transitions</source>
+        <translation>Μεταβάσεις</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>The scene transitions. Graphics above stay over them; graphics below change with the scenes.</source>
+        <translation>Οι μεταβάσεις σκηνών. Τα graphics από πάνω τους μένουν πάνω· τα graphics από κάτω αλλάζουν μαζί με τις σκηνές.</translation>
+    </message>
+    <message>
+        <location line="+143" />
+        <source>Scenes it goes on with</source>
+        <translation>Σκηνές με τις οποίες ανοίγει</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Add to the group</source>
+        <translation>Προσθήκη στην ομάδα</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Move the group up</source>
+        <translation>Ομάδα προς τα πάνω</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Move the group down</source>
+        <translation>Ομάδα προς τα κάτω</translation>
+    </message>
+    <message>
+        <location line="+23" />
+        <source>Duration</source>
+        <translation>Διάρκεια</translation>
+    </message>
+</context>
+<context>
+    <name>Languages</name>
+    <message>
+        <location filename="../src/ui/language.cpp" line="+36" />
+        <source>System</source>
+        <translation>Σύστημα</translation>
+    </message>
+</context>
+<context>
+    <name>LayoutMenu</name>
+    <message>
+        <location filename="../qml/LayoutMenu.qml" line="+30" />
+        <source>Docks</source>
+        <translation>Πάνελ</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>Layouts</source>
+        <translation>Διατάξεις</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Delete this layout</source>
+        <translation>Διαγραφή αυτής της διάταξης</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Save this layout as…</source>
+        <translation>Αποθήκευση διάταξης ως…</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>Save</source>
+        <translation>Αποθήκευση</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Lock Layout</source>
+        <translation>Κλείδωμα διάταξης</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Reset to the default layout</source>
+        <translation>Επαναφορά στην προεπιλεγμένη διάταξη</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Hotkeys…</source>
+        <translation>Συντομεύσεις…</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Scene Automations…</source>
+        <translation>Αυτοματισμοί σκηνών…</translation>
+    </message>
+</context>
+<context>
+    <name>Main</name>
+    <message>
+        <location filename="../qml/Main.qml" line="+42" />
+        <source>Command palette</source>
+        <translation>Παλέτα εντολών</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+365" />
+        <source>Settings</source>
+        <translation>Ρυθμίσεις</translation>
+    </message>
+    <message>
+        <location line="-364" />
+        <location line="+187" />
+        <location line="+170" />
+        <source>Full screen</source>
+        <translation>Πλήρης οθόνη</translation>
+    </message>
+    <message>
+        <location line="-356" />
+        <location line="+118" />
+        <source>Add source</source>
+        <translation>Προσθήκη πηγής</translation>
+    </message>
+    <message>
+        <location line="-117" />
+        <location line="+116" />
+        <source>Add scene</source>
+        <translation>Προσθήκη σκηνής</translation>
+    </message>
+    <message>
+        <location line="-115" />
+        <source>Undo</source>
+        <translation>Αναίρεση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Redo</source>
+        <translation>Επανάληψη</translation>
+    </message>
+    <message>
+        <location line="+58" />
+        <source>Play / pause</source>
+        <translation>Αναπαραγωγή / παύση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+611" />
+        <source>Stop</source>
+        <translation>Διακοπή</translation>
+    </message>
+    <message>
+        <location line="-610" />
+        <source>Start again</source>
+        <translation>Από την αρχή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>To the top</source>
+        <translation>Στην κορυφή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Faster</source>
+        <translation>Πιο γρήγορα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Slower</source>
+        <translation>Πιο αργά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Next marker</source>
+        <translation>Επόμενος δείκτης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Previous marker</source>
+        <translation>Προηγούμενος δείκτης</translation>
+    </message>
+    <message>
+        <location line="+20" />
+        <source>Broadcast</source>
+        <translation>Μετάδοση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>End the broadcast</source>
+        <translation>Τέλος μετάδοσης</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Go live</source>
+        <translation>Έναρξη μετάδοσης</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <location line="+296" />
+        <source>Stop recording</source>
+        <translation>Διακοπή εγγραφής</translation>
+    </message>
+    <message>
+        <location line="-296" />
+        <source>Start recording</source>
+        <translation>Έναρξη εγγραφής</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Save replay buffers</source>
+        <translation>Αποθήκευση μνήμης επανάληψης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Stop every output</source>
+        <translation>Διακοπή όλων των εξόδων</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Leave studio mode</source>
+        <translation>Έξοδος από λειτουργία στούντιο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Enter studio mode</source>
+        <translation>Είσοδος σε λειτουργία στούντιο</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Transition to program (%1)</source>
+        <translation>Μετάβαση στο πρόγραμμα (%1)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Cut to program</source>
+        <translation>Cut στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Keep the preview after a transition</source>
+        <translation>Διατήρηση της προεπισκόπησης μετά τη μετάβαση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Swap preview and program after a transition</source>
+        <translation>Εναλλαγή προεπισκόπησης και προγράμματος μετά τη μετάβαση</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Use transition: %1</source>
+        <translation>Χρήση μετάβασης: %1</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Fade back from black</source>
+        <translation>Επιστροφή από μαύρο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Fade to black</source>
+        <translation>Fade σε μαύρο</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Scene</source>
+        <translation>Σκηνή</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Preview %1</source>
+        <translation>Προεπισκόπηση %1</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Switch to %1</source>
+        <translation>Αλλαγή σε %1</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <location line="+1" />
+        <source>Source</source>
+        <translation>Πηγή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Fit the selected source to the canvas</source>
+        <translation>Προσαρμογή της επιλεγμένης πηγής στον καμβά</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Audio</source>
+        <translation>Ήχος</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Add audio input</source>
+        <translation>Προσθήκη εισόδου ήχου</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Canvas</source>
+        <translation>Καμβάς</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Show the %1 canvas</source>
+        <translation>Εμφάνιση του καμβά %1</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Output</source>
+        <translation>Έξοδος</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Stop %1</source>
+        <translation>Διακοπή %1</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Start %1</source>
+        <translation>Έναρξη %1</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Settings of %1</source>
+        <translation>Ρυθμίσεις του %1</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Add stream output</source>
+        <translation>Προσθήκη εξόδου ροής</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Add recording output</source>
+        <translation>Προσθήκη εξόδου εγγραφής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Add replay buffer</source>
+        <translation>Προσθήκη μνήμης επανάληψης</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Graphics</source>
+        <translation>Graphics</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Cue %1</source>
+        <translation>Cue %1</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Cue %1, row %2: %3</source>
+        <translation>Cue %1, γραμμή %2: %3</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Uncue %1</source>
+        <translation>Uncue %1</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Edit %1 in the Graphics editor</source>
+        <translation>Επεξεργασία του %1 στον επεξεργαστή Graphics</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Reload the graphics</source>
+        <translation>Επαναφόρτωση των graphics</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Teleprompter</source>
+        <translation>Teleprompter</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <location line="+201" />
+        <source>Layout</source>
+        <translation>Διάταξη</translation>
+    </message>
+    <message>
+        <location line="-197" />
+        <source>Show the %1 dock</source>
+        <translation>Εμφάνιση του πάνελ %1</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Hide the %1 dock</source>
+        <translation>Απόκρυψη του πάνελ %1</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Move the %1 dock to the left</source>
+        <translation>Μετακίνηση του πάνελ %1 αριστερά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Move the %1 dock to the right</source>
+        <translation>Μετακίνηση του πάνελ %1 δεξιά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Move the %1 dock to the bottom</source>
+        <translation>Μετακίνηση του πάνελ %1 κάτω</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Use the layout %1</source>
+        <translation>Χρήση της διάταξης %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Reset to the default layout</source>
+        <translation>Επαναφορά στην προεπιλεγμένη διάταξη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Hotkeys…</source>
+        <translation>Συντομεύσεις…</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Scene Automations…</source>
+        <translation>Αυτοματισμοί σκηνών…</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Pause Scene Automations</source>
+        <translation>Παύση αυτοματισμών σκηνών</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Resume Scene Automations</source>
+        <translation>Συνέχιση αυτοματισμών σκηνών</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <location line="+482" />
+        <source>Settings…</source>
+        <translation>Ρυθμίσεις…</translation>
+    </message>
+    <message>
+        <location line="-481" />
+        <location line="+170" />
+        <source>Leave full screen</source>
+        <translation>Έξοδος από πλήρη οθόνη</translation>
+    </message>
+    <message numerus="yes">
+        <location line="-123" />
+        <source>%n encode(s)</source>
+        <translation>
+            <numerusform>%n κωδικοποίηση</numerusform><numerusform>%n κωδικοποιήσεις</numerusform></translation>
+    </message>
+    <message>
+        <location line="+25" />
+        <source>Scene collection</source>
+        <translation>Συλλογή σκηνών</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Scene collection: scenes, sources, media and hotkeys (saved automatically)</source>
+        <translation>Συλλογή σκηνών: σκηνές, πηγές, πολυμέσα και συντομεύσεις (αποθηκεύεται αυτόματα)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Profile</source>
+        <translation>Προφίλ</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Profile: video, outputs and audio settings</source>
+        <translation>Προφίλ: ρυθμίσεις βίντεο, εξόδων και ήχου</translation>
+    </message>
+    <message>
+        <location line="+71" />
+        <source>Commands</source>
+        <translation>Εντολές</translation>
+    </message>
+    <message>
+        <location line="+40" />
+        <source>Docks, saved layouts and hotkeys</source>
+        <translation>Πάνελ, αποθηκευμένες διατάξεις και συντομεύσεις</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Studio mode</source>
+        <translation>Λειτουργία στούντιο</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Record</source>
+        <translation>Εγγραφή</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Starts or stops every recording output</source>
+        <translation>Ξεκινά ή σταματά κάθε έξοδο εγγραφής</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>End</source>
+        <translation>Τέλος</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Go Live</source>
+        <translation>Go Live</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Starts or stops every output marked for Go Live</source>
+        <translation>Ξεκινά ή σταματά κάθε έξοδο σημειωμένη για Go Live</translation>
+    </message>
+    <message>
+        <location line="+102" />
+        <source>Vertical canvas</source>
+        <translation>Κάθετος καμβάς</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Adds a 1080×1920 canvas for Shorts, Reels and TikTok, from the same scenes</source>
+        <translation>Προσθέτει καμβά 1080×1920 για Shorts, Reels και TikTok, από τις ίδιες σκηνές</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Remove canvas</source>
+        <translation>Αφαίρεση καμβά</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>Preview</source>
+        <translation>Προεπισκόπηση</translation>
+    </message>
+    <message>
+        <location line="+22" />
+        <source>Program</source>
+        <translation>Πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+38" />
+        <source>Scenes</source>
+        <translation>Σκηνές</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Sources</source>
+        <translation>Πηγές</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Scene Transitions</source>
+        <translation>Μεταβάσεις σκηνών</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Properties</source>
+        <translation>Ιδιότητες</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Select a source to edit it</source>
+        <translation>Επιλέξτε πηγή για επεξεργασία</translation>
+    </message>
+    <message>
+        <location line="+51" />
+        <source>Filters…</source>
+        <translation>Φίλτρα…</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Start</source>
+        <translation>Έναρξη</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Locked: unlock it in Sources to edit</source>
+        <translation>Κλειδωμένη: ξεκλειδώστε τη στις Πηγές για επεξεργασία</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Position and size</source>
+        <translation>Θέση και μέγεθος</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>X</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Y</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>W</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>H</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Rot</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Op</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Fitted to canvas</source>
+        <translation>Προσαρμοσμένη στον καμβά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Fit to canvas</source>
+        <translation>Προσαρμογή στον καμβά</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Crop</source>
+        <translation>Περικοπή</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>L</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>R</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>T</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>B</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Blending mode</source>
+        <translation>Λειτουργία ανάμειξης</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Scaling</source>
+        <translation>Κλιμάκωση</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Bilinear</source>
+        <translation>Διγραμμική</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>FSR 1</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+10" />
+        <source>AMD FSR 1: sharper edges where the source is drawn larger than it is. Costs a little GPU.</source>
+        <translation>AMD FSR 1: πιο καθαρές άκρες όπου η πηγή σχεδιάζεται μεγαλύτερη από το μέγεθός της. Κοστίζει λίγη GPU.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Sharpness</source>
+        <translation>Ευκρίνεια</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Sync</source>
+        <translation>Συγχρονισμός</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Edit graphic</source>
+        <translation>Επεξεργασία graphic</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Delay</source>
+        <translation>Καθυστέρηση</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Performance stats</source>
+        <translation>Στατιστικά απόδοσης</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Reset stats</source>
+        <translation>Μηδενισμός στατιστικών</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Audio mixer</source>
+        <translation>Μίκτης ήχου</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>Show only the audio of currently visible or active sources and scenes</source>
+        <translation>Μόνο ο ήχος των ορατών ή ενεργών πηγών και σκηνών</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Audio monitoring</source>
+        <translation>Ακρόαση ήχου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Audio monitoring: %1</source>
+        <translation>Ακρόαση ήχου: %1</translation>
+    </message>
+    <message>
+        <location line="+75" />
+        <source>Master</source>
+        <translation>Master</translation>
+    </message>
+    <message>
+        <location line="+24" />
+        <source>Live Text Cues</source>
+        <translation>Cues ζωντανού κειμένου</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Outputs</source>
+        <translation>Έξοδοι</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Add output</source>
+        <translation>Προσθήκη εξόδου</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>Stream</source>
+        <translation>Ροή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Recording</source>
+        <translation>Εγγραφή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Replay buffer</source>
+        <translation>Μνήμη επανάληψης</translation>
+    </message>
+    <message>
+        <location line="+133" />
+        <source>Close Flux Broadcaster?</source>
+        <translation>Κλείσιμο του Flux Broadcaster;</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Outputs are running. Closing stops every stream, recording and replay buffer.</source>
+        <translation>Τρέχουν έξοδοι. Το κλείσιμο σταματά κάθε ροή, εγγραφή και μνήμη επανάληψης.</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Keep running</source>
+        <translation>Να μείνει ανοιχτό</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Stop and close</source>
+        <translation>Διακοπή και κλείσιμο</translation>
+    </message>
+</context>
+<context>
+    <name>MediaControlsDock</name>
+    <message>
+        <location filename="../qml/MediaControlsDock.qml" line="+11" />
+        <source>Media Controls</source>
+        <translation>Χειρισμός πολυμέσων</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Show only media controls of currently visible or active sources and scenes</source>
+        <translation>Μόνο ο χειρισμός πολυμέσων των ορατών ή ενεργών πηγών και σκηνών</translation>
+    </message>
+    <message>
+        <location line="+39" />
+        <source>Not loaded</source>
+        <translation>Δεν έχει φορτωθεί</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Connecting…</source>
+        <translation>Σύνδεση…</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Live</source>
+        <translation>Ζωντανά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Loading…</source>
+        <translation>Φόρτωση…</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Ended</source>
+        <translation>Τελείωσε</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Paused</source>
+        <translation>Σε παύση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Playing</source>
+        <translation>Αναπαραγωγή</translation>
+    </message>
+    <message>
+        <location line="+39" />
+        <source>%1 / %2</source>
+        <translation>%1 / %2</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>ON AIR</source>
+        <translation>ΣΤΟΝ ΑΕΡΑ</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>Previous item</source>
+        <translation>Προηγούμενο</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Pause</source>
+        <translation>Παύση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Play again</source>
+        <translation>Αναπαραγωγή ξανά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Play</source>
+        <translation>Αναπαραγωγή</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Next item</source>
+        <translation>Επόμενο</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Connect again</source>
+        <translation>Νέα σύνδεση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>From the start</source>
+        <translation>Από την αρχή</translation>
+    </message>
+    <message>
+        <location line="+24" />
+        <source>Remaining time: click for elapsed time</source>
+        <translation>Χρόνος που απομένει: κλικ για χρόνο που πέρασε</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Elapsed time: click for remaining time</source>
+        <translation>Χρόνος που πέρασε: κλικ για χρόνο που απομένει</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>No visible or active media sources.</source>
+        <translation>Δεν υπάρχουν ορατές ή ενεργές πηγές πολυμέσων.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No media sources yet.
+Drop video or audio files on the Sources list to add them.</source>
+        <translation>Δεν υπάρχουν πηγές πολυμέσων ακόμη.
+Σύρετε αρχεία βίντεο ή ήχου στη λίστα Πηγών για να τα προσθέσετε.</translation>
+    </message>
+</context>
+<context>
+    <name>Monitor</name>
+    <message>
+        <location filename="../qml/Monitor.qml" line="+51" />
+        <source>Choose an image</source>
+        <translation>Επιλογή εικόνας</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Choose a media file</source>
+        <translation>Επιλογή αρχείου πολυμέσων</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Images (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp *.exr)</source>
+        <translation>Εικόνες (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp *.exr)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Media (*.mp4 *.m4v *.mkv *.mov *.webm *.avi *.ts *.m2ts *.mts *.mxf *.flv *.wmv *.mpg *.mpeg *.ogv *.3gp *.gif *.webp *.mp3 *.wav *.flac *.ogg *.opus *.m4a *.aac *.wma *.aiff *.ac3)</source>
+        <translation>Πολυμέσα (*.mp4 *.m4v *.mkv *.mov *.webm *.avi *.ts *.m2ts *.mts *.mxf *.flv *.wmv *.mpg *.mpeg *.ogv *.3gp *.gif *.webp *.mp3 *.wav *.flac *.ogg *.opus *.m4a *.aac *.wma *.aiff *.ac3)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>All files (*)</source>
+        <translation>Όλα τα αρχεία (*)</translation>
+    </message>
+    <message>
+        <location line="+38" />
+        <source>Show on this monitor</source>
+        <translation>Εμφάνιση σε αυτό το monitor</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Hide all</source>
+        <translation>Απόκρυψη όλων</translation>
+    </message>
+    <message>
+        <location line="+46" />
+        <source>Guides: safe margins and grids</source>
+        <translation>Οδηγοί: περιθώρια ασφαλείας και πλέγματα</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Screen projector</source>
+        <translation>Προβολή σε οθόνη</translation>
+    </message>
+    <message>
+        <location line="+46" />
+        <source>The interface is not running on the engine's Direct3D 12 device, so the picture cannot be shown.</source>
+        <translation>Το περιβάλλον δεν τρέχει στη συσκευή Direct3D 12 της μηχανής, οπότε η εικόνα δεν μπορεί να εμφανιστεί.</translation>
+    </message>
+    <message>
+        <location line="+31" />
+        <source>Snapping: catch on the edges and the middles of the canvas (Ctrl: not this time)</source>
+        <translation>Έλξη: κολλάει στις άκρες και στα μέσα του καμβά (Ctrl: όχι αυτή τη φορά)</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Fill screen: cover the whole canvas, keeping the shape</source>
+        <translation>Γέμισμα οθόνης: καλύπτει όλο τον καμβά διατηρώντας τις αναλογίες</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Fit screen: all of it inside the canvas, keeping the shape</source>
+        <translation>Προσαρμογή στην οθόνη: ολόκληρη μέσα στον καμβά διατηρώντας τις αναλογίες</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Lock aspect: keep the shape while sizing (Shift: the other way)</source>
+        <translation>Κλείδωμα αναλογιών: διατηρεί το σχήμα κατά την αλλαγή μεγέθους (Shift: το αντίστροφο)</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Reset: the source's own size, at the top left, without crop or rotation</source>
+        <translation>Επαναφορά: το μέγεθος της ίδιας της πηγής, πάνω αριστερά, χωρίς περικοπή ή περιστροφή</translation>
+    </message>
+    <message>
+        <location line="+105" />
+        <source>Choose…</source>
+        <translation>Επιλογή…</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Nothing found</source>
+        <translation>Δεν βρέθηκε τίποτα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Not available (closed or unplugged)</source>
+        <translation>Μη διαθέσιμο (κλειστό ή αποσυνδεδεμένο)</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>List again</source>
+        <translation>Νέα λίστα</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Automatic (the camera's microphone or HDMI)</source>
+        <translation>Αυτόματο (το μικρόφωνο ή το HDMI της κάμερας)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>No sound</source>
+        <translation>Χωρίς ήχο</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Device not available</source>
+        <translation>Η συσκευή δεν είναι διαθέσιμη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The camera's sound</source>
+        <translation>Ο ήχος της κάμερας</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Stop</source>
+        <translation>Διακοπή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Start</source>
+        <translation>Έναρξη</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Release the device; the source keeps its place in the scenes</source>
+        <translation>Αποδέσμευση της συσκευής· η πηγή κρατά τη θέση της στις σκηνές</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The device is free for other programs</source>
+        <translation>Η συσκευή είναι ελεύθερη για άλλα προγράμματα</translation>
+    </message>
+</context>
+<context>
+    <name>MonitorDevices</name>
+    <message>
+        <location filename="../qml/MonitorDevices.qml" line="+41" />
+        <source>Device not found</source>
+        <translation>Η συσκευή δεν βρέθηκε</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Remove this device</source>
+        <translation>Αφαίρεση αυτής της συσκευής</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Add monitoring device</source>
+        <translation>Προσθήκη συσκευής ακρόασης</translation>
+    </message>
+</context>
+<context>
+    <name>MonitorPopup</name>
+    <message>
+        <location filename="../qml/MonitorPopup.qml" line="+18" />
+        <source>Off</source>
+        <translation>Ανενεργή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Monitor only</source>
+        <translation>Μόνο ακρόαση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Monitor and output</source>
+        <translation>Παρακολούθηση και έξοδος</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Monitoring devices</source>
+        <translation>Συσκευές ακρόασης</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Nothing is monitored.</source>
+        <translation>Δεν ακούγεται τίποτα.</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Mixes</source>
+        <translation>Μίξεις</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Master</source>
+        <translation>Master</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Every channel, as the outputs hear them</source>
+        <translation>Όλα τα κανάλια, όπως τα ακούν οι έξοδοι</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Preview</source>
+        <translation>Προεπισκόπηση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The sound of the preview scene, before it goes on air</source>
+        <translation>Ο ήχος της σκηνής προεπισκόπησης, πριν βγει στον αέρα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The sound of the preview scene (studio mode)</source>
+        <translation>Ο ήχος της σκηνής προεπισκόπησης (λειτουργία στούντιο)</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Channels</source>
+        <translation>Κανάλια</translation>
+    </message>
+    <message>
+        <location line="+58" />
+        <source>Not heard: it is captured from the monitoring device itself</source>
+        <translation>Δεν ακούγεται: λαμβάνεται από την ίδια τη συσκευή ακρόασης</translation>
+    </message>
+</context>
+<context>
+    <name>OutputCard</name>
+    <message>
+        <location filename="../qml/OutputCard.qml" line="+28" />
+        <source>Saved %1</source>
+        <translation>Αποθηκεύτηκε %1</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Connecting</source>
+        <translation>Γίνεται σύνδεση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Live</source>
+        <translation>Ζωντανά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Recording</source>
+        <translation>Εγγραφή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Buffering</source>
+        <translation>Γεμίζει η μνήμη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Reconnecting</source>
+        <translation>Επανασύνδεση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Failed</source>
+        <translation>Απέτυχε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Ready</source>
+        <translation>Έτοιμο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+120" />
+        <source>Disabled</source>
+        <translation>Απενεργοποιημένη</translation>
+    </message>
+    <message>
+        <location line="-110" />
+        <source>Track %1</source>
+        <translation>Κανάλι %1</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>%1 s buffered · %2 MB</source>
+        <translation>%1 δ στη μνήμη · %2 MB</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>dropped %1 (%2%)</source>
+        <translation>χάθηκαν %1 (%2%)</translation>
+    </message>
+    <message>
+        <location line="+30" />
+        <source>Stop the output to disable it</source>
+        <translation>Σταματήστε την έξοδο για να την απενεργοποιήσετε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Disable this output</source>
+        <translation>Απενεργοποίηση αυτής της εξόδου</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Enable this output</source>
+        <translation>Ενεργοποίηση αυτής της εξόδου</translation>
+    </message>
+    <message>
+        <location line="+22" />
+        <source>clean</source>
+        <translation>καθαρή</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Encode %1</source>
+        <translation>Κωδικοποίηση %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Shared by %1 outputs</source>
+        <translation>Κοινή για %1 εξόδους</translation>
+    </message>
+    <message>
+        <location line="+22" />
+        <source>Save</source>
+        <translation>Αποθήκευση</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>Stop</source>
+        <translation>Διακοπή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Start</source>
+        <translation>Έναρξη</translation>
+    </message>
+</context>
+<context>
+    <name>OutputController</name>
+    <message>
+        <location filename="../src/ui/output-controller.cpp" line="+82" />
+        <source>Desktop audio</source>
+        <translation>Ήχος υπολογιστή</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Test tone</source>
+        <translation>Δοκιμαστικός τόνος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Mic/Aux</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+168" />
+        <source>Recording</source>
+        <translation>Εγγραφή</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Replay buffer</source>
+        <translation>Μνήμη επανάληψης</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Stream</source>
+        <translation>Ροή</translation>
+    </message>
+    <message>
+        <location line="+209" />
+        <source>No server set</source>
+        <translation>Δεν έχει οριστεί διακομιστής</translation>
+    </message>
+    <message>
+        <location line="+115" />
+        <source> (clean)</source>
+        <translation> (καθαρή)</translation>
+    </message>
+    <message>
+        <location line="+158" />
+        <source>%1 is disabled: turn it on first.</source>
+        <translation>Το %1 είναι απενεργοποιημένο: ενεργοποιήστε το πρώτα.</translation>
+    </message>
+    <message>
+        <location line="+29" />
+        <source>%1: set the server in the output's settings first.</source>
+        <translation>%1: ορίστε πρώτα τον διακομιστή στις ρυθμίσεις της εξόδου.</translation>
+    </message>
+    <message>
+        <location line="+25" />
+        <source>%1: set the stream key in the output's settings first.</source>
+        <translation>%1: ορίστε πρώτα το κλειδί ροής στις ρυθμίσεις της εξόδου.</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Cannot create the folder %1</source>
+        <translation>Δεν δημιουργείται ο φάκελος %1</translation>
+    </message>
+    <message>
+        <location line="+28" />
+        <source>%1 could not start: %2</source>
+        <translation>Το %1 δεν ξεκίνησε: %2</translation>
+    </message>
+    <message>
+        <location line="+33" />
+        <source>No output is set to start with Go Live. Turn it on in an output's settings.</source>
+        <translation>Καμία έξοδος δεν έχει οριστεί να ξεκινά με το Go Live. Ενεργοποιήστε το στις ρυθμίσεις μιας εξόδου.</translation>
+    </message>
+    <message>
+        <location line="+42" />
+        <source>%1: %2</source>
+        <translation>%1: %2</translation>
+    </message>
+    <message>
+        <location line="+171" />
+        <source>Monitor %1</source>
+        <translation>Monitor %1</translation>
+    </message>
+    <message>
+        <location line="+260" />
+        <source>Default device</source>
+        <translation>Προεπιλεγμένη συσκευή</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>No output %1</source>
+        <translation>Δεν υπάρχει έξοδος %1</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>%1 did not start</source>
+        <translation>Το %1 δεν ξεκίνησε</translation>
+    </message>
+</context>
+<context>
+    <name>OutputSettingsPopup</name>
+    <message>
+        <location filename="../qml/OutputSettingsPopup.qml" line="+13" />
+        <source>Output: %1</source>
+        <translation>Έξοδος: %1</translation>
+    </message>
+    <message>
+        <location line="+24" />
+        <location line="+140" />
+        <source>Folder</source>
+        <translation>Φάκελος</translation>
+    </message>
+    <message>
+        <location line="-70" />
+        <source>This output is running: changes apply the next time it starts.</source>
+        <translation>Η έξοδος τρέχει: οι αλλαγές ισχύουν την επόμενη φορά που θα ξεκινήσει.</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Enabled</source>
+        <translation>Ενεργή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Stop the output to disable it.</source>
+        <translation>Σταματήστε την έξοδο για να την απενεργοποιήσετε.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>A disabled output is not started by Go Live, a hotkey or the remote control.</source>
+        <translation>Μια απενεργοποιημένη έξοδος δεν ξεκινά από το Go Live, συντόμευση ή τον απομακρυσμένο έλεγχο.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Starts and stops with Go Live</source>
+        <translation>Ξεκινά και σταματά με το Go Live</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Destination</source>
+        <translation>Προορισμός</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Protocol</source>
+        <translation>Πρωτόκολλο</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>RTMP / RTMPS</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+0" />
+        <source>SRT</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+0" />
+        <source>WHIP (WebRTC)</source>
+        <translation>WHIP (WebRTC)</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Endpoint</source>
+        <translation>Endpoint</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Server</source>
+        <translation>Διακομιστής</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Bearer token</source>
+        <translation>Bearer token</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Stream ID</source>
+        <translation>Stream ID</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Stream key</source>
+        <translation>Κλειδί ροής</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Saved (encrypted): type to replace</source>
+        <translation>Αποθηκευμένο (κρυπτογραφημένο): πληκτρολογήστε για αντικατάσταση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>From your platform's dashboard</source>
+        <translation>Από τον πίνακα ελέγχου της πλατφόρμας σας</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Optional</source>
+        <translation>Προαιρετικό</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>WebRTC carries Opus audio; the video keyframe interval is at most 2 s.</source>
+        <translation>Το WebRTC μεταφέρει ήχο Opus· το διάστημα keyframe του βίντεο είναι το πολύ 2 δ.</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Replay buffer</source>
+        <translation>Μνήμη επανάληψης</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Recording</source>
+        <translation>Εγγραφή</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <location line="+10" />
+        <source>Container</source>
+        <translation>Container</translation>
+    </message>
+    <message>
+        <location line="-6" />
+        <source>MKV (survives a crash)</source>
+        <translation>MKV (αντέχει σε κατάρρευση)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>MP4 (fragmented, survives a crash)</source>
+        <translation>MP4 (fragmented, αντέχει σε κατάρρευση)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>HLS (playlist and segments)</source>
+        <translation>HLS (playlist και τμήματα)</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Length</source>
+        <translation>Διάρκεια</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Picture</source>
+        <translation>Εικόνα</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Source</source>
+        <translation>Πηγή</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Size</source>
+        <translation>Μέγεθος</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Same as the source</source>
+        <translation>Ίδια με την πηγή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>1080×1920 (vertical)</source>
+        <translation>1080×1920 (κάθετο)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>720×1280 (vertical)</source>
+        <translation>720×1280 (κάθετο)</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Downstream keys in the picture</source>
+        <translation>Downstream keys στην εικόνα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Off: a clean feed, without what the downstream keyer holds over the program (its sound stays).</source>
+        <translation>Ανενεργό: καθαρό σήμα, χωρίς όσα κρατά το downstream keyer πάνω από το πρόγραμμα (ο ήχος τους μένει).</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Video encoder (NVENC)</source>
+        <translation>Κωδικοποιητής βίντεο (NVENC)</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Codec</source>
+        <translation>Codec</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Colour</source>
+        <translation>Χρώμα</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>SDR (Rec.709, 8-bit)</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+0" />
+        <source>SDR 10-bit</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+0" />
+        <source>HDR10 (PQ)</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+0" />
+        <source>HDR HLG</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+5" />
+        <source>10-bit and HDR use HEVC or AV1.</source>
+        <translation>Τα 10-bit και HDR χρησιμοποιούν HEVC ή AV1.</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Rate control</source>
+        <translation>Έλεγχος ρυθμού δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>CBR (streaming)</source>
+        <translation>CBR (μετάδοση)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>VBR</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Constant quality (recording)</source>
+        <translation>Σταθερή ποιότητα (εγγραφή)</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <location line="+32" />
+        <source>Bitrate</source>
+        <translation>Ρυθμός δεδομένων</translation>
+    </message>
+    <message>
+        <location line="-24" />
+        <source>Quality (CQ, lower is better)</source>
+        <translation>Ποιότητα (CQ, χαμηλότερο = καλύτερο)</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Preset</source>
+        <translation>Preset</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>P1 (fastest)</source>
+        <translation>P1 (ταχύτερο)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>P5 (default)</source>
+        <translation>P5 (προεπιλογή)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>P7 (best quality)</source>
+        <translation>P7 (καλύτερη ποιότητα)</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Keyframe interval</source>
+        <translation>Διάστημα keyframe</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Audio encoder (Opus)</source>
+        <translation>Κωδικοποιητής ήχου (Opus)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Audio encoder (AAC)</source>
+        <translation>Κωδικοποιητής ήχου (AAC)</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>160 kbps (default)</source>
+        <translation>160 kbps (προεπιλογή)</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Audio track</source>
+        <translation>Κανάλι ήχου</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Track 1 (default)</source>
+        <translation>Κανάλι 1 (προεπιλογή)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Track 2</source>
+        <translation>Κανάλι 2</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Track 3</source>
+        <translation>Κανάλι 3</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Track 4</source>
+        <translation>Κανάλι 4</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Track 5</source>
+        <translation>Κανάλι 5</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Track 6</source>
+        <translation>Κανάλι 6</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>The output carries the sources routed to this track (a source's Audio page chooses its tracks).</source>
+        <translation>Η έξοδος μεταφέρει τις πηγές που στέλνονται σε αυτό το κανάλι (η σελίδα Ήχος μιας πηγής επιλέγει τα κανάλια της).</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Remove output</source>
+        <translation>Αφαίρεση εξόδου</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Open folder</source>
+        <translation>Άνοιγμα φακέλου</translation>
+    </message>
+</context>
+<context>
+    <name>Panel</name>
+    <message>
+        <location filename="../qml/Panel.qml" line="+72" />
+        <source>Close</source>
+        <translation>Κλείσιμο</translation>
+    </message>
+</context>
+<context>
+    <name>PerformanceMonitor</name>
+    <message>
+        <location filename="../src/ui/performance-monitor.cpp" line="+453" />
+        <source>Streams: %1</source>
+        <translation>Ροές: %1</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>%1 dropped</source>
+        <translation>%1 χαμένα</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>reconnected</source>
+        <translation>επανασυνδέθηκε</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Computer upload: %1</source>
+        <translation>Αποστολή υπολογιστή: %1</translation>
+    </message>
+</context>
+<context>
+    <name>PerformanceView</name>
+    <message>
+        <location filename="../qml/PerformanceView.qml" line="+24" />
+        <source>%1 Mb/s</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1 kb/s</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+6" />
+        <source>%1 d %2 h</source>
+        <translation>%1 ημ %2 ώ</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1 h %2 min</source>
+        <translation>%1 ώ %2 λ</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>%1 min</source>
+        <translation>%1 λ</translation>
+    </message>
+    <message>
+        <location line="+32" />
+        <source>CPU usage</source>
+        <translation>Χρήση CPU</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Flux Broadcaster's share of all the processor's cores.</source>
+        <translation>Το μερίδιο του Flux Broadcaster σε όλους τους πυρήνες του επεξεργαστή.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>GPU usage</source>
+        <translation>Χρήση GPU</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>The GPU's busiest engine, all programs together (as Task Manager shows it).</source>
+        <translation>Η πιο απασχολημένη μηχανή της GPU, από όλα τα προγράμματα μαζί (όπως τη δείχνει η Διαχείριση Εργασιών).</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Memory usage</source>
+        <translation>Χρήση μνήμης</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Flux Broadcaster's memory: %1 % of the computer's.</source>
+        <translation>Η μνήμη του Flux Broadcaster: %1 % της μνήμης του υπολογιστή.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>GPU memory</source>
+        <translation>Μνήμη GPU</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>The video memory Flux Broadcaster holds on the GPU. Windows lets it use %1 MB; the card has %2 MB.</source>
+        <translation>Η μνήμη βίντεο που κρατά το Flux Broadcaster στη GPU. Τα Windows του επιτρέπουν %1 MB· η κάρτα έχει %2 MB.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>System CPU</source>
+        <translation>CPU συστήματος</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>All the programs on the computer together. A processor near 100 % delays frames and encodes.</source>
+        <translation>Όλα τα προγράμματα του υπολογιστή μαζί. Επεξεργαστής κοντά στο 100 % καθυστερεί καρέ και κωδικοποιήσεις.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>System memory</source>
+        <translation>Μνήμη συστήματος</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>All the programs on the computer together; %1 MB free.</source>
+        <translation>Όλα τα προγράμματα του υπολογιστή μαζί· %1 MB ελεύθερα.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Engine FPS</source>
+        <translation>FPS μηχανής</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Frames the engine draws a second, and the canvas's rate.</source>
+        <translation>Καρέ που σχεδιάζει η μηχανή το δευτερόλεπτο, και ο ρυθμός του καμβά.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>GPU / frame</source>
+        <translation>GPU / καρέ</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>The GPU's time to draw one frame. A frame may take %1 ms; the graph's top is that, at least.</source>
+        <translation>Ο χρόνος της GPU για ένα καρέ. Ένα καρέ μπορεί να πάρει %1 ms· η κορυφή του γραφήματος είναι τουλάχιστον τόσο.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>CPU / frame</source>
+        <translation>CPU / καρέ</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>The render thread's time to build and submit one frame (of %1 ms).</source>
+        <translation>Ο χρόνος του νήματος απόδοσης για τη δημιουργία και υποβολή ενός καρέ (από %1 ms).</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Missed frames</source>
+        <translation>Καρέ που χάθηκαν</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1 missed</source>
+        <translation>%1 χάθηκαν</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Frames the engine did not draw in time. The graph shows each second's.</source>
+        <translation>Καρέ που η μηχανή δεν σχεδίασε εγκαίρως. Το γράφημα δείχνει κάθε δευτερόλεπτο.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Skipped frames</source>
+        <translation>Καρέ που παραλείφθηκαν</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+59" />
+        <source>%1 skipped</source>
+        <translation>%1 παραλείφθηκαν</translation>
+    </message>
+    <message>
+        <location line="-55" />
+        <source>Frames an encoder could not keep up with. Lost on the network: %1.</source>
+        <translation>Καρέ που ένας κωδικοποιητής δεν πρόλαβε. Χαμένα στο δίκτυο: %1.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Network streaming</source>
+        <translation>Ροή στο δίκτυο</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>No stream output has been on since the stats were reset.</source>
+        <translation>Καμία έξοδος ροής δεν ήταν ενεργή από τον μηδενισμό των στατιστικών.</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>avg %1</source>
+        <translation>μέσος %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>peak %1</source>
+        <translation>μέγιστος %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>target %1</source>
+        <translation>στόχος %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>dropped %1 (%2 %) · reconnections %3</source>
+        <translation>χάθηκαν %1 (%2 %) · επανασυνδέσεις %3</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>The last five minutes, all the stream outputs added up.</source>
+        <translation>Τα τελευταία πέντε λεπτά, όλες οι έξοδοι ροής μαζί.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Network adapters (all programs)</source>
+        <translation>Κάρτες δικτύου (όλα τα προγράμματα)</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>What all the computer's network adapters send and receive. Other uploads compete with the stream.</source>
+        <translation>Όσα στέλνουν και λαμβάνουν όλες οι κάρτες δικτύου του υπολογιστή. Άλλες αποστολές ανταγωνίζονται τη ροή.</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Running for</source>
+        <translation>Σε λειτουργία</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Since Flux Broadcaster started.</source>
+        <translation>Από την εκκίνηση του Flux Broadcaster.</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Disk space available</source>
+        <translation>Διαθέσιμος χώρος δίσκου</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Disk full in (approx.)</source>
+        <translation>Ο δίσκος γεμίζει σε (περίπου)</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Estimated from the bit rate of the recording outputs.</source>
+        <translation>Εκτίμηση από τον ρυθμό δεδομένων των εξόδων εγγραφής.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>At the rate the running recordings write.</source>
+        <translation>Με τον ρυθμό που γράφουν οι τρέχουσες εγγραφές.</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Encode %1</source>
+        <translation>Κωδικοποίηση %1</translation>
+    </message>
+</context>
+<context>
+    <name>PluginDock</name>
+    <message>
+        <location filename="../qml/PluginDock.qml" line="+17" />
+        <source>Settings</source>
+        <translation>Ρυθμίσεις</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>This plugin's dock could not be loaded.</source>
+        <translation>Το πάνελ αυτού του plugin δεν φορτώθηκε.</translation>
+    </message>
+</context>
+<context>
+    <name>ProjectorManager</name>
+    <message>
+        <location filename="../qml/ProjectorManager.qml" line="+192" />
+        <source>Projector in a window</source>
+        <translation>Προβολή σε παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Full screen on display %1 (%2 × %3)</source>
+        <translation>Πλήρης οθόνη στην οθόνη %1 (%2 × %3)</translation>
+    </message>
+</context>
+<context>
+    <name>ProjectorWindow</name>
+    <message>
+        <location filename="../qml/ProjectorWindow.qml" line="+38" />
+        <source>Projector — %1</source>
+        <translation>Προβολή — %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Preview</source>
+        <translation>Προεπισκόπηση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Program</source>
+        <translation>Πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+70" />
+        <source>Always on top</source>
+        <translation>Πάντα πάνω</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>In a window</source>
+        <translation>Σε παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Full screen</source>
+        <translation>Πλήρης οθόνη</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Close projector</source>
+        <translation>Κλείσιμο προβολής</translation>
+    </message>
+</context>
+<context>
+    <name>PrompterView</name>
+    <message>
+        <location filename="../qml/PrompterView.qml" line="+80" />
+        <source>PLAYING</source>
+        <translation>ΑΝΑΠΑΡΑΓΩΓΗ</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>PAUSED</source>
+        <translation>ΠΑΥΣΗ</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1 px/s</source>
+        <translation type="unfinished" />
+    </message>
+</context>
+<context>
+    <name>QObject</name>
+    <message>
+        <location filename="../src/ui/engine-controller.cpp" line="-3483" />
+        <source>Test pattern</source>
+        <translation>Δοκιμαστική εικόνα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Colour</source>
+        <translation>Χρώμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Display capture</source>
+        <translation>Λήψη οθόνης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Window capture</source>
+        <translation>Λήψη παραθύρου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Camera</source>
+        <translation>Κάμερα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Image</source>
+        <translation>Εικόνα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Graphic</source>
+        <translation>Graphic</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Audio input</source>
+        <translation>Είσοδος ήχου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Audio output capture</source>
+        <translation>Λήψη εξόδου ήχου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Application audio</source>
+        <translation>Ήχος εφαρμογής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Media</source>
+        <translation>Πολυμέσα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>NDI</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Browser</source>
+        <translation>Περιηγητής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>WHIP input</source>
+        <translation>Είσοδος WHIP</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Plugin source</source>
+        <translation>Πηγή plugin</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Scene</source>
+        <translation>Σκηνή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Image slideshow</source>
+        <translation>Παρουσίαση εικόνων</translation>
+    </message>
+    <message>
+        <location filename="../src/ui/performance-monitor.cpp" line="-407" />
+        <source>%1 Mb/s</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>%1 kb/s</source>
+        <translation type="unfinished" />
+    </message>
+</context>
+<context>
+    <name>RemoteServer</name>
+    <message>
+        <location filename="../src/remote/remote-server.cpp" line="+225" />
+        <source>Port %1: %2</source>
+        <translation>Θύρα %1: %2</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>not a port</source>
+        <translation>δεν είναι θύρα</translation>
+    </message>
+</context>
+<context>
+    <name>SceneSettingsWindow</name>
+    <message>
+        <location filename="../qml/SceneSettingsWindow.qml" line="+13" />
+        <source>Scene: %1</source>
+        <translation>Σκηνή: %1</translation>
+    </message>
+    <message>
+        <location line="+48" />
+        <source>Filters of a scene apply to all of it: in the program, in the preview and where it is a source of another scene.</source>
+        <translation>Τα φίλτρα μιας σκηνής εφαρμόζονται σε όλη τη σκηνή: στο πρόγραμμα, στην προεπισκόπηση και όπου είναι πηγή άλλης σκηνής.</translation>
+    </message>
+</context>
+<context>
+    <name>SceneSwitcher</name>
+    <message>
+        <location filename="../src/ui/scene-switcher.cpp" line="+157" />
+        <source>Window in front</source>
+        <translation>Παράθυρο στο προσκήνιο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Program running</source>
+        <translation>Πρόγραμμα που τρέχει</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Time of day</source>
+        <translation>Ώρα της ημέρας</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Date</source>
+        <translation>Ημερομηνία</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Timer</source>
+        <translation>Χρονόμετρο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Computer idle</source>
+        <translation>Αδρανής υπολογιστής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Mouse</source>
+        <translation>Ποντίκι</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Displays</source>
+        <translation>Οθόνες</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Clipboard</source>
+        <translation>Πρόχειρο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>File</source>
+        <translation>Αρχείο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Folder</source>
+        <translation>Φάκελος</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Scene</source>
+        <translation>Σκηνή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Transition</source>
+        <translation>Μετάβαση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+12" />
+        <source>Studio mode</source>
+        <translation>Λειτουργία στούντιο</translation>
+    </message>
+    <message>
+        <location line="-11" />
+        <source>Source on screen</source>
+        <translation>Πηγή στην οθόνη</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Source visibility</source>
+        <translation>Ορατότητα πηγής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+11" />
+        <source>Filter</source>
+        <translation>Φίλτρο</translation>
+    </message>
+    <message>
+        <location line="-11" />
+        <location line="+12" />
+        <source>Media, slideshow or playlist</source>
+        <translation>Πολυμέσα, παρουσίαση ή playlist</translation>
+    </message>
+    <message>
+        <location line="-11" />
+        <source>Audio channel</source>
+        <translation>Κανάλι ήχου</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+13" />
+        <source>Stream, recording or replay</source>
+        <translation>Ροή, εγγραφή ή επανάληψη</translation>
+    </message>
+    <message>
+        <location line="-12" />
+        <location line="+13" />
+        <source>Downstream keyer</source>
+        <translation>Downstream keyer</translation>
+    </message>
+    <message>
+        <location line="-13" />
+        <source>Graphic on air</source>
+        <translation>Graphic στον αέρα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Performance</source>
+        <translation>Απόδοση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+16" />
+        <source>Another macro</source>
+        <translation>Άλλη μακροεντολή</translation>
+    </message>
+    <message>
+        <location line="-15" />
+        <source>Variable</source>
+        <translation>Μεταβλητή</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Switch scene</source>
+        <translation>Αλλαγή σκηνής</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Transition in use</source>
+        <translation>Μετάβαση σε χρήση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Show or hide a source</source>
+        <translation>Εμφάνιση ή απόκρυψη πηγής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Lock a source</source>
+        <translation>Κλείδωμα πηγής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Source</source>
+        <translation>Πηγή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Mute or unmute a channel</source>
+        <translation>Σίγαση ή άρση σίγασης καναλιού</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Channel volume</source>
+        <translation>Ένταση καναλιού</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Channel sync offset</source>
+        <translation>Μετατόπιση συγχρονισμού καναλιού</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Save the replay</source>
+        <translation>Αποθήκευση της επανάληψης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Graphic</source>
+        <translation>Graphic</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Run a program</source>
+        <translation>Εκτέλεση προγράμματος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Web request</source>
+        <translation>Αίτημα web</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Write a file</source>
+        <translation>Εγγραφή αρχείου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Copy to clipboard</source>
+        <translation>Αντιγραφή στο πρόχειρο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Write to the live log</source>
+        <translation>Εγγραφή στο ζωντανό ημερολόγιο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Set a variable</source>
+        <translation>Ορισμός μεταβλητής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Wait</source>
+        <translation>Αναμονή</translation>
+    </message>
+    <message>
+        <location line="+47" />
+        <source>is on</source>
+        <translation>είναι ενεργό</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>is off</source>
+        <translation>είναι ανενεργό</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>above</source>
+        <translation>πάνω από</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>below</source>
+        <translation>κάτω από</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Streaming</source>
+        <translation>Ροή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Recording</source>
+        <translation>Εγγραφή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Replay buffer</source>
+        <translation>Μνήμη επανάληψης</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+184" />
+        <location line="+91" />
+        <source>Toggle</source>
+        <translation>Εναλλαγή</translation>
+    </message>
+    <message>
+        <location line="-269" />
+        <source>Title matches</source>
+        <translation>Ο τίτλος ταιριάζει</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Program matches</source>
+        <translation>Το πρόγραμμα ταιριάζει</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>game.exe</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Part of the title (a regular expression)</source>
+        <translation>Μέρος του τίτλου (κανονική έκφραση)</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>game.exe (a regular expression)</source>
+        <translation>game.exe (κανονική έκφραση)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+75" />
+        <source>is running</source>
+        <translation>τρέχει</translation>
+    </message>
+    <message>
+        <location line="-74" />
+        <source>is in front</source>
+        <translation>είναι στο προσκήνιο</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+217" />
+        <location line="+4" />
+        <source>to</source>
+        <translation>έως</translation>
+    </message>
+    <message>
+        <location line="-216" />
+        <location line="+128" />
+        <source>is</source>
+        <translation>είναι</translation>
+    </message>
+    <message>
+        <location line="-128" />
+        <source>is before</source>
+        <translation>είναι πριν</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>is after</source>
+        <translation>είναι μετά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>is between</source>
+        <translation>είναι μεταξύ</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+2" />
+        <source>YYYY-MM-DD</source>
+        <translation>ΕΕΕΕ-ΜΜ-ΗΗ</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>and</source>
+        <translation>και</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>that year</source>
+        <translation>εκείνο το έτος</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>every year</source>
+        <translation>κάθε χρόνο</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>every</source>
+        <translation>κάθε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+248" />
+        <source>or at random up to</source>
+        <translation>ή τυχαία έως</translation>
+    </message>
+    <message>
+        <location line="-246" />
+        <source>no keyboard or mouse for</source>
+        <translation>χωρίς πληκτρολόγιο ή ποντίκι για</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>is in the area</source>
+        <translation>είναι στην περιοχή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>button is held</source>
+        <translation>κρατιέται το κουμπί</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Left</source>
+        <translation>Αριστερό</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Middle</source>
+        <translation>Μεσαίο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Right</source>
+        <translation>Δεξί</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>x</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+0" />
+        <source>y</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+1" />
+        <source>width</source>
+        <translation>πλάτος</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>height</source>
+        <translation>ύψος</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>number of displays is</source>
+        <translation>ο αριθμός οθονών είναι</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>a display is named</source>
+        <translation>μια οθόνη λέγεται</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>main display's width is</source>
+        <translation>το πλάτος της κύριας οθόνης είναι</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>main display's height is</source>
+        <translation>το ύψος της κύριας οθόνης είναι</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Part of the name (a regular expression)</source>
+        <translation>Μέρος του ονόματος (κανονική έκφραση)</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>text matches</source>
+        <translation>το κείμενο ταιριάζει</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>holds a picture</source>
+        <translation>περιέχει εικόνα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>holds a link</source>
+        <translation>περιέχει σύνδεσμο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+8" />
+        <source>changed</source>
+        <translation>άλλαξε</translation>
+    </message>
+    <message>
+        <location line="-6" />
+        <location line="+8" />
+        <source>A regular expression</source>
+        <translation>Κανονική έκφραση</translation>
+    </message>
+    <message>
+        <location line="-5" />
+        <location line="+198" />
+        <source>File path</source>
+        <translation>Διαδρομή αρχείου</translation>
+    </message>
+    <message>
+        <location line="-197" />
+        <source>exists</source>
+        <translation>υπάρχει</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+83" />
+        <source>contains</source>
+        <translation>περιέχει</translation>
+    </message>
+    <message>
+        <location line="-78" />
+        <source>Folder path</source>
+        <translation>Διαδρομή φακέλου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>gets a new file</source>
+        <translation>αποκτά νέο αρχείο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>loses a file</source>
+        <translation>χάνει αρχείο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>has a file modified</source>
+        <translation>έχει τροποποιημένο αρχείο</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Program is</source>
+        <translation>Το πρόγραμμα είναι</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Preview is</source>
+        <translation>Η προεπισκόπηση είναι</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Program before was</source>
+        <translation>Το πρόγραμμα πριν ήταν</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Program changed</source>
+        <translation>Το πρόγραμμα άλλαξε</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+82" />
+        <source>Choose a scene</source>
+        <translation>Επιλέξτε σκηνή</translation>
+    </message>
+    <message>
+        <location line="-80" />
+        <source>is not running</source>
+        <translation>δεν τρέχει</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <location line="+8" />
+        <location line="+5" />
+        <location line="+101" />
+        <location line="+7" />
+        <location line="+3" />
+        <source>Choose a source</source>
+        <translation>Επιλέξτε πηγή</translation>
+    </message>
+    <message>
+        <location line="-123" />
+        <source>is on the program</source>
+        <translation>είναι στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>is in the preview</source>
+        <translation>είναι στην προεπισκόπηση</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <location line="+89" />
+        <location line="+16" />
+        <source>in the scene…</source>
+        <translation>στη σκηνή…</translation>
+    </message>
+    <message>
+        <location line="-104" />
+        <location line="+89" />
+        <location line="+16" />
+        <source>the source…</source>
+        <translation>η πηγή…</translation>
+    </message>
+    <message>
+        <location line="-104" />
+        <source>is shown</source>
+        <translation>εμφανίζεται</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>is hidden</source>
+        <translation>είναι κρυφό</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+106" />
+        <source>the filter…</source>
+        <translation>το φίλτρο…</translation>
+    </message>
+    <message>
+        <location line="-101" />
+        <source>has ended</source>
+        <translation>τελείωσε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>is playing</source>
+        <translation>αναπαράγεται</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>is paused</source>
+        <translation>είναι σε παύση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>has less left than</source>
+        <translation>απομένει λιγότερο από</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>is past</source>
+        <translation>έχει περάσει το</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>shows item number</source>
+        <translation>δείχνει το στοιχείο αριθμός</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <location line="+112" />
+        <location line="+2" />
+        <location line="+4" />
+        <source>Choose a channel</source>
+        <translation>Επιλέξτε κανάλι</translation>
+    </message>
+    <message>
+        <location line="-117" />
+        <source>is muted</source>
+        <translation>είναι σε σίγαση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>is not muted</source>
+        <translation>δεν είναι σε σίγαση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>level is above</source>
+        <translation>η στάθμη είναι πάνω από</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>level is below</source>
+        <translation>η στάθμη είναι κάτω από</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>fader is above</source>
+        <translation>το fader είναι πάνω από</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>fader is below</source>
+        <translation>το fader είναι κάτω από</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <location line="+112" />
+        <source>Choose a layer</source>
+        <translation>Επιλέξτε layer</translation>
+    </message>
+    <message>
+        <location line="-108" />
+        <location line="+113" />
+        <source>Choose a graphic</source>
+        <translation>Επιλέξτε graphic</translation>
+    </message>
+    <message>
+        <location line="-112" />
+        <source>is on air</source>
+        <translation>είναι στον αέρα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>is off air</source>
+        <translation>είναι εκτός αέρα</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Frame rate</source>
+        <translation>Ρυθμός καρέ</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>CPU time per frame (ms)</source>
+        <translation>Χρόνος CPU ανά καρέ (ms)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>GPU time per frame (ms)</source>
+        <translation>Χρόνος GPU ανά καρέ (ms)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Late frames, new</source>
+        <translation>Νέα καθυστερημένα καρέ</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+131" />
+        <source>Choose a macro</source>
+        <translation>Επιλέξτε μακροεντολή</translation>
+    </message>
+    <message>
+        <location line="-130" />
+        <source>is true</source>
+        <translation>είναι αληθής</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>is not true</source>
+        <translation>δεν είναι αληθής</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+119" />
+        <source>Variable name</source>
+        <translation>Όνομα μεταβλητής</translation>
+    </message>
+    <message>
+        <location line="-116" />
+        <source>matches</source>
+        <translation>ταιριάζει</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>is empty</source>
+        <translation>είναι κενό</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>is less than</source>
+        <translation>είναι μικρότερο από</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>is greater than</source>
+        <translation>είναι μεγαλύτερο από</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+113" />
+        <source>Value</source>
+        <translation>Τιμή</translation>
+    </message>
+    <message>
+        <location line="-107" />
+        <source>(the one before)</source>
+        <translation>(η προηγούμενη χρονικά)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>(the next in the list)</source>
+        <translation>(η επόμενη στη λίστα)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>(the previous in the list)</source>
+        <translation>(η προηγούμενη στη λίστα)</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>to the program</source>
+        <translation>στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>to the preview</source>
+        <translation>στην προεπισκόπηση</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Usual transition</source>
+        <translation>Συνήθης μετάβαση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+19" />
+        <source>with</source>
+        <translation>με</translation>
+    </message>
+    <message>
+        <location line="-18" />
+        <source>over (0: usual)</source>
+        <translation>σε (0: συνήθης)</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Keep the one in use</source>
+        <translation>Διατήρηση της τρέχουσας</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>duration (0: keep)</source>
+        <translation>διάρκεια (0: διατήρηση)</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <location line="+95" />
+        <source>Turn on</source>
+        <translation>Άνοιγμα</translation>
+    </message>
+    <message>
+        <location line="-95" />
+        <location line="+96" />
+        <source>Turn off</source>
+        <translation>Κλείσιμο</translation>
+    </message>
+    <message>
+        <location line="-95" />
+        <source>Transition the preview to the program</source>
+        <translation>Μετάβαση της προεπισκόπησης στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Show</source>
+        <translation>Εμφάνιση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Hide</source>
+        <translation>Απόκρυψη</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>The source's own</source>
+        <translation>Της ίδιας της πηγής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Cut</source>
+        <translation>Cut</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Fade</source>
+        <translation>Fade</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Slide</source>
+        <translation>Slide</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Swipe</source>
+        <translation>Swipe</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>To the left</source>
+        <translation>Προς τα αριστερά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>To the right</source>
+        <translation>Προς τα δεξιά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Upwards</source>
+        <translation>Προς τα πάνω</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Downwards</source>
+        <translation>Προς τα κάτω</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <location line="+37" />
+        <source>over</source>
+        <translation>σε</translation>
+    </message>
+    <message>
+        <location line="-35" />
+        <source>Lock</source>
+        <translation>Κλείδωμα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Unlock</source>
+        <translation>Ξεκλείδωμα</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Enable</source>
+        <translation>Ενεργοποίηση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Disable</source>
+        <translation>Απενεργοποίηση</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <location line="+10" />
+        <source>Restart</source>
+        <translation>Επανεκκίνηση</translation>
+    </message>
+    <message>
+        <location line="-10" />
+        <location line="+31" />
+        <source>Stop</source>
+        <translation>Διακοπή</translation>
+    </message>
+    <message>
+        <location line="-30" />
+        <location line="+30" />
+        <source>Start</source>
+        <translation>Έναρξη</translation>
+    </message>
+    <message>
+        <location line="-29" />
+        <source>Reload the page (browser)</source>
+        <translation>Επαναφόρτωση σελίδας (περιηγητής)</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Play</source>
+        <translation>Αναπαραγωγή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Pause</source>
+        <translation>Παύση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Play or pause</source>
+        <translation>Αναπαραγωγή ή παύση</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Next item or slide</source>
+        <translation>Επόμενο στοιχείο ή διαφάνεια</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Previous item or slide</source>
+        <translation>Προηγούμενο στοιχείο ή διαφάνεια</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Go to item or slide</source>
+        <translation>Μετάβαση σε στοιχείο ή διαφάνεια</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Go to the second</source>
+        <translation>Μετάβαση στο δευτερόλεπτο</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Mute</source>
+        <translation>Σίγαση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Unmute</source>
+        <translation>Άρση σίγασης</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Switch on</source>
+        <translation>Άνοιγμα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Switch off</source>
+        <translation>Κλείσιμο</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Cue</source>
+        <translation>Cue</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Uncue</source>
+        <translation>Uncue</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Program path</source>
+        <translation>Διαδρομή προγράμματος</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Arguments</source>
+        <translation>Ορίσματα</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Body (JSON or text)</source>
+        <translation>Σώμα (JSON ή κείμενο)</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Add a line to</source>
+        <translation>Προσθήκη γραμμής στο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Replace the text of</source>
+        <translation>Αντικατάσταση του κειμένου του</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+2" />
+        <source>Text</source>
+        <translation>Κείμενο</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>set to</source>
+        <translation>ορισμός σε</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>add number</source>
+        <translation>πρόσθεση αριθμού</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>append text</source>
+        <translation>προσάρτηση κειμένου</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Run</source>
+        <translation>Εκτέλεση</translation>
+    </message>
+    <message>
+        <location line="+127" />
+        <source>Macro %1</source>
+        <translation>Μακροεντολή %1</translation>
+    </message>
+    <message>
+        <location line="+32" />
+        <source>%1 copy</source>
+        <translation>%1 αντίγραφο</translation>
+    </message>
+    <message>
+        <location line="+41" />
+        <source>%1 · run by hand</source>
+        <translation>%1 · εκτέλεση με το χέρι</translation>
+    </message>
+    <message>
+        <location line="+642" />
+        <source>%1 · %2</source>
+        <translation>%1 · %2</translation>
+    </message>
+    <message>
+        <location line="+54" />
+        <source>%1 · switched back</source>
+        <translation>%1 · επέστρεψε</translation>
+    </message>
+</context>
+<context>
+    <name>SceneSwitcherWindow</name>
+    <message>
+        <location filename="../qml/SceneSwitcherWindow.qml" line="+11" />
+        <source>Scene Automations</source>
+        <translation>Αυτοματισμοί σκηνών</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Mon</source>
+        <translation>Δευ</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Tue</source>
+        <translation>Τρί</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Wed</source>
+        <translation>Τετ</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Thu</source>
+        <translation>Πέμ</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Fri</source>
+        <translation>Παρ</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Sat</source>
+        <translation>Σάβ</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Sun</source>
+        <translation>Κυρ</translation>
+    </message>
+    <message>
+        <location line="+32" />
+        <source>%1 conditions · %2 actions</source>
+        <translation>%1 συνθήκες · %2 ενέργειες</translation>
+    </message>
+    <message>
+        <location line="+100" />
+        <source>Use the window in front</source>
+        <translation>Χρήση του παραθύρου στο προσκήνιο</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>In front now: %1 (%2)</source>
+        <translation>Τώρα στο προσκήνιο: %1 (%2)</translation>
+    </message>
+    <message>
+        <location line="+62" />
+        <source>Scene Automations on</source>
+        <translation>Αυτοματισμοί σκηνών ενεργοί</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Last: %1</source>
+        <translation>Τελευταία: %1</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Watching the macros.</source>
+        <translation>Παρακολούθηση των μακροεντολών.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No macro acts while it is off.</source>
+        <translation>Καμία μακροεντολή δεν δρα όσο είναι ανενεργοί.</translation>
+    </message>
+    <message>
+        <location line="+34" />
+        <source>Its conditions are true now</source>
+        <translation>Οι συνθήκες της ισχύουν τώρα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Its conditions are not true</source>
+        <translation>Οι συνθήκες της δεν ισχύουν</translation>
+    </message>
+    <message>
+        <location line="+27" />
+        <source>Macro on</source>
+        <translation>Μακροεντολή ενεργή</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>No macros yet. A macro watches its conditions and runs its actions when they come true: switch scene when a game's window is in front, start recording at a time, go to a break scene when the computer is idle.</source>
+        <translation>Δεν υπάρχουν μακροεντολές ακόμη. Μια μακροεντολή παρακολουθεί τις συνθήκες της και εκτελεί τις ενέργειές της όταν γίνουν αληθείς: αλλαγή σκηνής όταν το παράθυρο ενός παιχνιδιού είναι στο προσκήνιο, έναρξη εγγραφής σε μια ώρα, σκηνή διαλείμματος όταν ο υπολογιστής είναι αδρανής.</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Add macro</source>
+        <translation>Προσθήκη μακροεντολής</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Duplicate</source>
+        <translation>Διπλασιασμός</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Earlier in the list</source>
+        <translation>Νωρίτερα στη λίστα</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Later in the list</source>
+        <translation>Αργότερα στη λίστα</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Delete the macro</source>
+        <translation>Διαγραφή της μακροεντολής</translation>
+    </message>
+    <message>
+        <location line="+25" />
+        <source>Name</source>
+        <translation>Όνομα</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Run actions now</source>
+        <translation>Εκτέλεση ενεργειών τώρα</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Runs the actions whatever the conditions say</source>
+        <translation>Εκτελεί τις ενέργειες ό,τι κι αν λένε οι συνθήκες</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>When</source>
+        <translation>Όταν</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>all are true</source>
+        <translation>ισχύουν όλες</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>any is true</source>
+        <translation>ισχύει κάποια</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Add a condition…</source>
+        <translation>Προσθήκη συνθήκης…</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>No conditions: this macro never acts by itself.</source>
+        <translation>Χωρίς συνθήκες: η μακροεντολή δεν δρα ποτέ μόνη της.</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>not</source>
+        <translation>όχι</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>for at least</source>
+        <translation>για τουλάχιστον</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Then</source>
+        <translation>Τότε</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Add an action…</source>
+        <translation>Προσθήκη ενέργειας…</translation>
+    </message>
+    <message>
+        <location line="+26" />
+        <source>then the actions below</source>
+        <translation>και μετά οι παρακάτω ενέργειες</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>No actions yet.</source>
+        <translation>Καμία ενέργεια ακόμη.</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Options</source>
+        <translation>Επιλογές</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Switch back when the conditions stop being true</source>
+        <translation>Επιστροφή όταν οι συνθήκες πάψουν να ισχύουν</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The scene that was on the program before this macro's scene action returns, if the program is still on that scene.</source>
+        <translation>Επιστρέφει η σκηνή που ήταν στο πρόγραμμα πριν από την ενέργεια αλλαγής σκηνής αυτής της μακροεντολής, αν το πρόγραμμα είναι ακόμη σε εκείνη τη σκηνή.</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Not again within</source>
+        <translation>Όχι ξανά μέσα σε</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Choose a macro, or add one.</source>
+        <translation>Επιλέξτε μακροεντολή ή προσθέστε μία.</translation>
+    </message>
+</context>
+<context>
+    <name>ScenesDock</name>
+    <message>
+        <location filename="../qml/ScenesDock.qml" line="+51" />
+        <source>View</source>
+        <translation>Προβολή</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Leave hidden scenes out</source>
+        <translation>Να παραλείπονται οι κρυφές σκηνές</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Show all scenes, hidden ones too</source>
+        <translation>Εμφάνιση όλων των σκηνών, και των κρυφών</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Scene filters</source>
+        <translation>Φίλτρα σκηνής</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Remove scene</source>
+        <translation>Αφαίρεση σκηνής</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Move scene down</source>
+        <translation>Σκηνή προς τα κάτω</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Move scene up</source>
+        <translation>Σκηνή προς τα πάνω</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+7" />
+        <source>Add scene</source>
+        <translation>Προσθήκη σκηνής</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>List</source>
+        <translation>Λίστα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>List with thumbnails</source>
+        <translation>Λίστα με μικρογραφίες</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Grid</source>
+        <translation>Πλέγμα</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Size</source>
+        <translation>Μέγεθος</translation>
+    </message>
+    <message>
+        <location line="+61" />
+        <source>Rename</source>
+        <translation>Μετονομασία</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Filters…</source>
+        <translation>Φίλτρα…</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Projector…</source>
+        <translation>Προβολή…</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Duplicate</source>
+        <translation>Διπλασιασμός</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Move up</source>
+        <translation>Μετακίνηση πάνω</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Move down</source>
+        <translation>Μετακίνηση κάτω</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Show in the list</source>
+        <translation>Εμφάνιση στη λίστα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Hide</source>
+        <translation>Απόκρυψη</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Remove</source>
+        <translation>Αφαίρεση</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Transition override</source>
+        <translation>Δική της μετάβαση</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>None</source>
+        <translation>Καμία</translation>
+    </message>
+    <message>
+        <location line="+18" />
+        <source>Duration</source>
+        <translation>Διάρκεια</translation>
+    </message>
+</context>
+<context>
+    <name>ScreenSettings</name>
+    <message>
+        <location filename="../qml/ScreenSettings.qml" line="+38" />
+        <location line="+11" />
+        <source>Nothing</source>
+        <translation>Τίποτα</translation>
+    </message>
+    <message>
+        <location line="-10" />
+        <location line="+12" />
+        <source>Program</source>
+        <translation>Πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="-11" />
+        <location line="+12" />
+        <source>Preview</source>
+        <translation>Προεπισκόπηση</translation>
+    </message>
+    <message>
+        <location line="-11" />
+        <location line="+9" />
+        <source>Teleprompter</source>
+        <translation>Teleprompter</translation>
+    </message>
+    <message>
+        <location line="-8" />
+        <source>Scene: %1</source>
+        <translation>Σκηνή: %1</translation>
+    </message>
+    <message>
+        <location line="+121" />
+        <source>Display %1 · %2 · %3</source>
+        <translation>Οθόνη %1 · %2 · %3</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source> · this window is here</source>
+        <translation> · αυτό το παράθυρο είναι εδώ</translation>
+    </message>
+    <message>
+        <location line="+21" />
+        <source>Scene: %1 (not in this collection)</source>
+        <translation>Σκηνή: %1 (όχι σε αυτή τη συλλογή)</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Timers</source>
+        <translation>Χρονόμετρα</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsDialog</name>
+    <message>
+        <location filename="../qml/SettingsDialog.qml" line="-531" />
+        <location line="+147" />
+        <source>Settings</source>
+        <translation>Ρυθμίσεις</translation>
+    </message>
+    <message>
+        <location line="-134" />
+        <location line="+174" />
+        <source>General</source>
+        <translation>Γενικά</translation>
+    </message>
+    <message>
+        <location line="-173" />
+        <location line="+266" />
+        <source>Appearance</source>
+        <translation>Εμφάνιση</translation>
+    </message>
+    <message>
+        <location line="-265" />
+        <location line="+433" />
+        <source>Video</source>
+        <translation>Βίντεο</translation>
+    </message>
+    <message>
+        <location line="-432" />
+        <location line="+498" />
+        <source>Audio</source>
+        <translation>Ήχος</translation>
+    </message>
+    <message>
+        <location line="-497" />
+        <location line="+588" />
+        <source>Devices</source>
+        <translation>Συσκευές</translation>
+    </message>
+    <message>
+        <location line="-587" />
+        <location line="+672" />
+        <source>Studio</source>
+        <translation>Στούντιο</translation>
+    </message>
+    <message>
+        <location line="-671" />
+        <location line="+713" />
+        <source>Projectors</source>
+        <translation>Προβολείς</translation>
+    </message>
+    <message>
+        <location line="-712" />
+        <location line="+797" />
+        <source>Teleprompter</source>
+        <translation>Teleprompter</translation>
+    </message>
+    <message>
+        <location line="-796" />
+        <location line="+825" />
+        <source>Hotkeys and layout</source>
+        <translation>Συντομεύσεις και διάταξη</translation>
+    </message>
+    <message>
+        <location line="-824" />
+        <location line="+842" />
+        <source>Graphics</source>
+        <translation>Graphics</translation>
+    </message>
+    <message>
+        <location line="-841" />
+        <source>Guides</source>
+        <translation>Οδηγοί</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+866" />
+        <source>Remote control</source>
+        <translation>Απομακρυσμένος έλεγχος</translation>
+    </message>
+    <message>
+        <location line="-865" />
+        <location line="+958" />
+        <source>Plugins</source>
+        <translation>Plugins</translation>
+    </message>
+    <message>
+        <location line="-957" />
+        <source>About</source>
+        <translation>Σχετικά</translation>
+    </message>
+    <message>
+        <location line="+103" />
+        <source>Folder for new recordings</source>
+        <translation>Φάκελος για νέες εγγραφές</translation>
+    </message>
+    <message>
+        <location line="+59" />
+        <location line="+93" />
+        <source>Kept for the app, whatever the scene collection and profile.</source>
+        <translation>Αποθηκεύονται για την εφαρμογή, όποια και αν είναι η συλλογή σκηνών και το προφίλ.</translation>
+    </message>
+    <message>
+        <location line="-91" />
+        <source>Ask before closing while an output runs</source>
+        <translation>Ερώτηση πριν το κλείσιμο όσο τρέχει έξοδος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Closing stops every stream, recording and replay buffer.</source>
+        <translation>Το κλείσιμο σταματά κάθε ροή, εγγραφή και μνήμη επανάληψης.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Open the window maximised</source>
+        <translation>Άνοιγμα του παραθύρου μεγιστοποιημένου</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Language</source>
+        <translation>Γλώσσα</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Close and open Flux Broadcaster again to see it in this language.</source>
+        <translation>Κλείστε και ανοίξτε ξανά το Flux Broadcaster για να το δείτε σε αυτή τη γλώσσα.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>System follows the language of Windows. A change applies from the next start.</source>
+        <translation>Το «Σύστημα» ακολουθεί τη γλώσσα των Windows. Η αλλαγή ισχύει από την επόμενη εκκίνηση.</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Scene thumbnails are drawn again</source>
+        <translation>Οι μικρογραφίες των σκηνών σχεδιάζονται ξανά</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Live</source>
+        <translation>Ζωντανά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Every second</source>
+        <translation>Κάθε δευτερόλεπτο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Every 5 s</source>
+        <translation>Κάθε 5 δ</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Every 30 s</source>
+        <translation>Κάθε 30 δ</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Once, at start</source>
+        <translation>Μία φορά, στην εκκίνηση</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Refresh now</source>
+        <translation>Ανανέωση τώρα</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Live draws each scene in turn, a few times a second; less often costs the GPU less with many scenes. Once draws each scene when the app opens (and a new scene when it is made); Refresh now draws them all again.</source>
+        <translation>Το «Ζωντανά» σχεδιάζει κάθε σκηνή με τη σειρά, λίγες φορές το δευτερόλεπτο· πιο αραιά κοστίζει λιγότερη GPU με πολλές σκηνές. Το «Μία φορά» σχεδιάζει κάθε σκηνή όταν ανοίγει η εφαρμογή (και μια νέα σκηνή όταν δημιουργείται)· η «Ανανέωση τώρα» τις σχεδιάζει όλες ξανά.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Unload hidden sources</source>
+        <translation>Αποφόρτωση κρυφών πηγών</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>A source whose layers are all hidden (the eye off, in every scene) is closed: a camera or capture card is let go, a video or web page stops, and the CPU and GPU it took are freed. Showing it opens it again, which takes a moment (a camera up to a second or two). Graphics, nested scenes, sound sources and what the keyer or a stinger uses stay open.</source>
+        <translation>Μια πηγή με όλα τα layers κρυφά (κλειστό μάτι, σε κάθε σκηνή) κλείνει: η κάμερα ή η κάρτα λήψης αποδεσμεύεται, το βίντεο ή η ιστοσελίδα σταματά, και απελευθερώνονται η CPU και η GPU. Η εμφάνισή της την ανοίγει ξανά, που θέλει λίγο χρόνο (μια κάμερα έως ένα-δύο δευτερόλεπτα). Τα graphics, οι ένθετες σκηνές, οι πηγές ήχου και ό,τι χρησιμοποιεί το keyer ή ένα stinger μένουν ανοιχτά.</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Folder for new recordings and replay buffers</source>
+        <translation>Φάκελος για νέες εγγραφές και μνήμες επανάληψης</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Browse…</source>
+        <translation>Αναζήτηση…</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Outputs you already have keep their own folder (their settings).</source>
+        <translation>Οι έξοδοι που ήδη έχετε κρατούν τον δικό τους φάκελο (στις ρυθμίσεις τους).</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Scene collection “%1” · profile “%2”</source>
+        <translation>Συλλογή σκηνών «%1» · προφίλ «%2»</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Switch and manage them from the two selectors under the name in the header.</source>
+        <translation>Η αλλαγή και η διαχείρισή τους γίνεται από τους δύο επιλογείς κάτω από το όνομα στην κεφαλίδα.</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>Theme</source>
+        <translation>Θέμα</translation>
+    </message>
+    <message>
+        <location line="+41" />
+        <source>System follows Windows: Light or Dark, as Settings &gt; Personalisation &gt; Colours has it.</source>
+        <translation>Το «Σύστημα» ακολουθεί τα Windows: Φωτεινό ή Σκοτεινό, όπως στις Ρυθμίσεις &gt; Εξατομίκευση &gt; Χρώματα.</translation>
+    </message>
+    <message>
+        <location line="+25" />
+        <source>Button</source>
+        <translation>Κουμπί</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Go Live</source>
+        <translation>Go Live</translation>
+    </message>
+    <message>
+        <location line="+22" />
+        <source>Make a copy to edit</source>
+        <translation>Αντίγραφο για επεξεργασία</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Open the themes folder</source>
+        <translation>Άνοιγμα του φακέλου θεμάτων</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Read again</source>
+        <translation>Νέα ανάγνωση</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>A theme of your own is a JSON file in the themes folder: its colours, fonts, the roundness of its corners and its icons (a folder of SVG files that replace those of the same name, and the width of their lines). It needs only what differs from the theme it extends; a copy has every value written out. A change shows as soon as the file is saved.</source>
+        <translation>Ένα δικό σας θέμα είναι αρχείο JSON στον φάκελο θεμάτων: τα χρώματα, οι γραμματοσειρές, η στρογγυλάδα των γωνιών και τα εικονίδια (φάκελος με αρχεία SVG που αντικαθιστούν όσα έχουν το ίδιο όνομα, και το πλάτος των γραμμών τους). Χρειάζεται μόνο όσα διαφέρουν από το θέμα που επεκτείνει· ένα αντίγραφο έχει γραμμένες όλες τις τιμές. Η αλλαγή φαίνεται μόλις αποθηκευτεί το αρχείο.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Interface size</source>
+        <translation>Μέγεθος περιβάλλοντος</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>QT_SCALE_FACTOR is set (%1), and it decides the size instead.</source>
+        <translation>Έχει οριστεί QT_SCALE_FACTOR (%1), και αυτό καθορίζει το μέγεθος.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Everything in the windows, on top of the display scale Windows has. Applies from the next start.</source>
+        <translation>Όλα στα παράθυρα, επιπλέον της κλίμακας οθόνης των Windows. Ισχύει από την επόμενη εκκίνηση.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Close and open Flux Broadcaster again for %1 %.</source>
+        <translation>Κλείστε και ανοίξτε ξανά το Flux Broadcaster για %1 %.</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Badges on dock tabs</source>
+        <translation>Badges στα tabs των πάνελ</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Always</source>
+        <translation>Πάντα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Only when the dock is not in front</source>
+        <translation>Μόνο όταν το πάνελ δεν είναι μπροστά</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Corner of the icon</source>
+        <translation>Γωνία του εικονιδίου</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Top left</source>
+        <translation>Πάνω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Top right</source>
+        <translation>Πάνω δεξιά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Bottom left</source>
+        <translation>Κάτω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Bottom right</source>
+        <translation>Κάτω δεξιά</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Dots that a plugin puts on its dock's tab, such as a call in progress.</source>
+        <translation>Τελείες που βάζει ένα plugin στο tab του πάνελ του, όπως για μια κλήση σε εξέλιξη.</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>The main canvas, kept with the scene collection “%1”. Further canvases (a vertical one) are added above the monitors.</source>
+        <translation>Ο κύριος καμβάς, αποθηκευμένος με τη συλλογή σκηνών «%1». Άλλοι καμβάδες (ένας κάθετος) προστίθενται πάνω από τα monitors.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Canvas size</source>
+        <translation>Μέγεθος καμβά</translation>
+    </message>
+    <message>
+        <location line="+30" />
+        <source>pixels</source>
+        <translation>pixel</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <location line="+296" />
+        <source>Frame rate</source>
+        <translation>Ρυθμός καρέ</translation>
+    </message>
+    <message>
+        <location line="-287" />
+        <source>Apply</source>
+        <translation>Εφαρμογή</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Undo</source>
+        <translation>Αναίρεση</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Not while an output runs. Outputs set to their feed's own size follow the canvas.</source>
+        <translation>Όχι όσο τρέχει έξοδος. Οι έξοδοι με το μέγεθος της πηγής τους ακολουθούν τον καμβά.</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Global audio sources</source>
+        <translation>Καθολικές πηγές ήχου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>In every scene, kept with the scene collection “%1”. A scene's own sound is a source in the scene (Sources → Add → Audio input or output capture), or a camera's or window's.</source>
+        <translation>Σε κάθε σκηνή, αποθηκευμένες με τη συλλογή σκηνών «%1». Ο ήχος μιας συγκεκριμένης σκηνής είναι πηγή μέσα στη σκηνή (Πηγές → Προσθήκη → Λήψη εισόδου ή εξόδου ήχου), ή ο ήχος μιας κάμερας ή ενός παραθύρου.</translation>
+    </message>
+    <message>
+        <location line="+18" />
+        <source>Device, volume and filters</source>
+        <translation>Συσκευή, ένταση και φίλτρα</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Remove</source>
+        <translation>Αφαίρεση</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Add desktop audio</source>
+        <translation>Προσθήκη ήχου υπολογιστή</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Add Mic/Aux</source>
+        <translation>Προσθήκη Mic/Aux</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Monitoring devices</source>
+        <translation>Συσκευές ακρόασης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Monitoring is kept with the profile “%1”. The same list is under the headphones button of the audio mixer.</source>
+        <translation>Η ακρόαση αποθηκεύεται με το προφίλ «%1». Η ίδια λίστα βρίσκεται κάτω από το κουμπί με τα ακουστικά στον μίκτη ήχου.</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Monitor the master</source>
+        <translation>Ακρόαση του master</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Every channel, as the outputs hear them (and the monitor-only ones).</source>
+        <translation>Όλα τα κανάλια, όπως τα ακούν οι έξοδοι (και όσα είναι μόνο για ακρόαση).</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Monitor the preview</source>
+        <translation>Ακρόαση της προεπισκόπησης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>In studio mode, the sound of the preview scene's sources, before they go on air.</source>
+        <translation>Σε λειτουργία στούντιο, ο ήχος των πηγών της σκηνής προεπισκόπησης, πριν βγουν στον αέρα.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Nothing is monitored now.</source>
+        <translation>Δεν ακούγεται τίποτα τώρα.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Monitoring: %1</source>
+        <translation>Ακρόαση: %1</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Each source's monitoring and devices are under its headphones in the mixer and in its audio settings; the master and the preview play on the first device. Audio is 48 kHz stereo.</source>
+        <translation>Η ακρόαση και οι συσκευές κάθε πηγής είναι κάτω από τα ακουστικά της στον μίκτη και στις ρυθμίσεις ήχου της· το master και η προεπισκόπηση παίζουν στην πρώτη συσκευή. Ο ήχος είναι 48 kHz stereo.</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Cameras and capture cards</source>
+        <translation>Κάμερες και κάρτες λήψης</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Audio inputs</source>
+        <translation>Είσοδοι ήχου</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Audio outputs</source>
+        <translation>Έξοδοι ήχου</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Not connected</source>
+        <translation>Μη συνδεδεμένη</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>Kept for the app (settings.json): a name belongs to the device itself, whatever the scene collection.</source>
+        <translation>Αποθηκεύεται για την εφαρμογή (settings.json): το όνομα ανήκει στην ίδια τη συσκευή, όποια και αν είναι η συλλογή σκηνών.</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Give a device a name of your own to tell identical ones apart, as two Cam Links or two USB microphones. The name shows in the device lists of sources, monitoring and health messages, and on new sources; sources still called by the old name take the new one. To find which is which, unplug one and press Refresh.</source>
+        <translation>Δώστε σε μια συσκευή δικό σας όνομα για να ξεχωρίζετε ίδιες συσκευές, όπως δύο Cam Link ή δύο μικρόφωνα USB. Το όνομα εμφανίζεται στις λίστες συσκευών των πηγών, της ακρόασης και στα μηνύματα κατάστασης, και στις νέες πηγές· όσες πηγές έχουν ακόμη το παλιό όνομα παίρνουν το νέο. Για να βρείτε ποια είναι ποια, αποσυνδέστε μία και πατήστε Ανανέωση.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+379" />
+        <source>Refresh</source>
+        <translation>Ανανέωση</translation>
+    </message>
+    <message>
+        <location line="-354" />
+        <source>None connected.</source>
+        <translation>Καμία συνδεδεμένη.</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Name</source>
+        <translation>Όνομα</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Back to the device's own name</source>
+        <translation>Επαναφορά στο όνομα της συσκευής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Forget this name</source>
+        <translation>Διαγραφή αυτού του ονόματος</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Device: %1</source>
+        <translation>Συσκευή: %1</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>Kept with the scene collection “%1”.</source>
+        <translation>Αποθηκεύεται με τη συλλογή σκηνών «%1».</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Studio mode</source>
+        <translation>Λειτουργία στούντιο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Edit the preview, then cut or transition it to the program.</source>
+        <translation>Επεξεργαστείτε την προεπισκόπηση και μετά κάντε cut ή μετάβαση στο πρόγραμμα.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Swap preview and program</source>
+        <translation>Εναλλαγή προεπισκόπησης και προγράμματος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>When the transition is over, the scene that left the program goes to the preview.</source>
+        <translation>Όταν τελειώνει η μετάβαση, η σκηνή που έφυγε από το πρόγραμμα πηγαίνει στην προεπισκόπηση.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Transition</source>
+        <translation>Μετάβαση</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Transition duration</source>
+        <translation>Διάρκεια μετάβασης</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Kept for the app. Pick a display and give it something to show, or open a projector with the button or a right click on the program or preview monitor, or from a scene's menu.</source>
+        <translation>Αποθηκεύεται για την εφαρμογή. Επιλέξτε οθόνη και δώστε της κάτι να δείχνει, ή ανοίξτε προβολή με το κουμπί, με δεξί κλικ στο monitor προγράμματος ή προεπισκόπησης, ή από το μενού μιας σκηνής.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Timers</source>
+        <translation>Χρονόμετρα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Options</source>
+        <translation>Επιλογές</translation>
+    </message>
+    <message>
+        <location line="+26" />
+        <source>Resolution</source>
+        <translation>Ανάλυση</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+12" />
+        <source>Canvas</source>
+        <translation>Καμβάς</translation>
+    </message>
+    <message>
+        <location line="-3" />
+        <source>The size the picture is composited at; a vertical canvas is fitted inside it.</source>
+        <translation>Το μέγεθος στο οποίο συντίθεται η εικόνα· ένας κάθετος καμβάς χωράει μέσα του.</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Never more than the canvas's own rate.</source>
+        <translation>Ποτέ παραπάνω από τον ρυθμό του καμβά.</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Always on top</source>
+        <translation>Πάντα πάνω</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Hide the mouse pointer on a full-screen projector</source>
+        <translation>Απόκρυψη του δείκτη του ποντικιού σε προβολή πλήρους οθόνης</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Projector windows without a title bar</source>
+        <translation>Παράθυρα προβολής χωρίς γραμμή τίτλου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Drag the picture to move the window.</source>
+        <translation>Σύρετε την εικόνα για να μετακινήσετε το παράθυρο.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Open the projector windows again at the next start</source>
+        <translation>Νέο άνοιγμα των παραθύρων προβολής στην επόμενη εκκίνηση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>What a display shows full screen is kept above.</source>
+        <translation>Ό,τι δείχνει μια οθόνη σε πλήρη οθόνη ορίζεται παραπάνω.</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Kept for the app. The script is each scene collection's own.</source>
+        <translation>Αποθηκεύεται για την εφαρμογή. Το κείμενο είναι της κάθε συλλογής σκηνών.</translation>
+    </message>
+    <message>
+        <location line="+37" />
+        <source>Docks back where they started (named layouts are in the header's Layout menu)</source>
+        <translation>Τα πάνελ επιστρέφουν στην αρχική θέση (οι ονομασμένες διατάξεις είναι στο μενού Διάταξη της κεφαλίδας)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Reset the layout</source>
+        <translation>Επαναφορά της διάταξης</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Graphics come from the Graphics editor's store, through its server.</source>
+        <translation>Τα graphics έρχονται από την αποθήκη του επεξεργαστή Graphics, μέσω του διακομιστή του.</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Loading the graphics…</source>
+        <translation>Φόρτωση των graphics…</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+2" />
+        <source>%n graphic(s)</source>
+        <translation>
+            <numerusform>%n graphic</numerusform><numerusform>%n graphics</numerusform></translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Reload the graphics</source>
+        <translation>Επαναφόρτωση των graphics</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Its log is %TEMP%<byte value="xc" />lux-broadcaster-motion.log.</source>
+        <translation>Το ημερολόγιό του είναι %TEMP%</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>Kept for the app. Stream Deck, Bitfocus Companion, Touch Portal and scripts made for OBS connect as they would to obs-websocket 5.</source>
+        <translation>Αποθηκεύεται για την εφαρμογή. Το Stream Deck, το Bitfocus Companion, το Touch Portal και scripts για το OBS συνδέονται όπως στο obs-websocket 5.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>FLUX_BROADCASTER_REMOTE sets the port and password for this run; the settings below apply next time.</source>
+        <translation>Το FLUX_BROADCASTER_REMOTE ορίζει θύρα και κωδικό για αυτή την εκτέλεση· οι παρακάτω ρυθμίσεις ισχύουν την επόμενη φορά.</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Accept remote control (WebSocket)</source>
+        <translation>Αποδοχή απομακρυσμένου ελέγχου (WebSocket)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Anyone who can reach this computer on the port, and knows the password, can switch scenes and start or stop outputs.</source>
+        <translation>Όποιος φτάνει σε αυτόν τον υπολογιστή στη θύρα και ξέρει τον κωδικό μπορεί να αλλάζει σκηνές και να ξεκινά ή να σταματά εξόδους.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Port</source>
+        <translation>Θύρα</translation>
+    </message>
+    <message numerus="yes">
+        <location line="+11" />
+        <source>Listening on port %1 · %n client(s) connected</source>
+        <translation>
+            <numerusform>Ακρόαση στη θύρα %1 · %n συνδεδεμένος client</numerusform><numerusform>Ακρόαση στη θύρα %1 · %n συνδεδεμένοι clients</numerusform></translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Off</source>
+        <translation>Ανενεργή</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Require a password</source>
+        <translation>Να απαιτείται κωδικός</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Turn off only on a network you trust.</source>
+        <translation>Απενεργοποιήστε το μόνο σε δίκτυο που εμπιστεύεστε.</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Password</source>
+        <translation>Κωδικός</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Hide</source>
+        <translation>Απόκρυψη</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Show</source>
+        <translation>Εμφάνιση</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Copy</source>
+        <translation>Αντιγραφή</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>New password</source>
+        <translation>Νέος κωδικός</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>A new password takes effect for the next connection; clients already connected stay.</source>
+        <translation>Ο νέος κωδικός ισχύει από την επόμενη σύνδεση· οι ήδη συνδεδεμένοι clients μένουν.</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Connect to</source>
+        <translation>Σύνδεση σε</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>or ws://localhost:%1 on this computer. The requests are listed in the Flux Suite docs (FLUX_BROADCASTER_REMOTE_API.md).</source>
+        <translation>ή ws://localhost:%1 σε αυτόν τον υπολογιστή. Τα αιτήματα αναφέρονται στην τεκμηρίωση του Flux Suite (FLUX_BROADCASTER_REMOTE_API.md).</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>DLLs in the plugins folder of the data folder, or next to the program, load at start-up. They add sources, audio filters and remote control requests (the Flux Broadcaster plugin SDK, a C interface).</source>
+        <translation>DLL στον φάκελο plugins του φακέλου δεδομένων, ή δίπλα στο πρόγραμμα, φορτώνονται στην εκκίνηση. Προσθέτουν πηγές, φίλτρα ήχου και αιτήματα απομακρυσμένου ελέγχου (το Flux Broadcaster plugin SDK, διεπαφή C).</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Open the plugins folder</source>
+        <translation>Άνοιγμα του φακέλου plugins</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Add or remove a plugin, then restart Flux Broadcaster.</source>
+        <translation>Προσθέστε ή αφαιρέστε plugin και μετά επανεκκινήστε το Flux Broadcaster.</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>No plugins.</source>
+        <translation>Κανένα plugin.</translation>
+    </message>
+    <message>
+        <location line="+20" />
+        <source>Log</source>
+        <translation>Ημερολόγιο</translation>
+    </message>
+    <message>
+        <location line="+23" />
+        <source>Version %1 · Development Version %2</source>
+        <translation>Έκδοση %1 · Έκδοση ανάπτυξης %2</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Version %1</source>
+        <translation>Έκδοση %1</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Data folder</source>
+        <translation>Φάκελος δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Open</source>
+        <translation>Άνοιγμα</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Scene collections, profiles, layouts and these settings.</source>
+        <translation>Συλλογές σκηνών, προφίλ, διατάξεις και αυτές οι ρυθμίσεις.</translation>
+    </message>
+</context>
+<context>
+    <name>SourceSettingsWindow</name>
+    <message>
+        <location filename="../qml/SourceSettingsWindow.qml" line="-561" />
+        <source>Settings</source>
+        <translation>Ρυθμίσεις</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Audio</source>
+        <translation>Ήχος</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Filters</source>
+        <translation>Φίλτρα</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Source: %1</source>
+        <translation>Πηγή: %1</translation>
+    </message>
+    <message>
+        <location line="+66" />
+        <source>Choose an image</source>
+        <translation>Επιλογή εικόνας</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Images (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp *.exr)</source>
+        <translation>Εικόνες (*.png *.jpg *.jpeg *.jfif *.bmp *.tif *.tiff *.ico *.heic *.avif *.gif *.webp *.exr)</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Choose a media file</source>
+        <translation>Επιλογή αρχείου πολυμέσων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Media (*.mp4 *.m4v *.mkv *.mov *.webm *.avi *.ts *.m2ts *.mts *.mxf *.flv *.wmv *.mpg *.mpeg *.ogv *.3gp *.gif *.webp *.mp3 *.wav *.flac *.ogg *.opus *.m4a *.aac *.wma *.aiff *.ac3)</source>
+        <translation>Πολυμέσα (*.mp4 *.m4v *.mkv *.mov *.webm *.avi *.ts *.m2ts *.mts *.mxf *.flv *.wmv *.mpg *.mpeg *.ogv *.3gp *.gif *.webp *.mp3 *.wav *.flac *.ogg *.opus *.m4a *.aac *.wma *.aiff *.ac3)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>All files (*)</source>
+        <translation>Όλα τα αρχεία (*)</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Add files to the playlist</source>
+        <translation>Προσθήκη αρχείων στην playlist</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Add images to the slideshow</source>
+        <translation>Προσθήκη εικόνων στην παρουσίαση</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Choose a folder of images</source>
+        <translation>Επιλογή φακέλου με εικόνες</translation>
+    </message>
+    <message>
+        <location line="+46" />
+        <source>Stop</source>
+        <translation>Διακοπή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Start</source>
+        <translation>Έναρξη</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Release the device; the source keeps its place in the scenes</source>
+        <translation>Αποδέσμευση της συσκευής· η πηγή κρατά τη θέση της στις σκηνές</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The device is free for other programs</source>
+        <translation>Η συσκευή είναι ελεύθερη για άλλα προγράμματα</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Restart</source>
+        <translation>Επανεκκίνηση</translation>
+    </message>
+    <message>
+        <location line="+59" />
+        <source>Mono</source>
+        <translation>Mono</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Always heard in mono, whatever the filters do: for a microphone or a mixer heard on one side only.</source>
+        <translation>Ακούγεται πάντα σε mono, ό,τι κι αν κάνουν τα φίλτρα: για μικρόφωνο ή μίκτη που ακούγεται μόνο από τη μία πλευρά.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Volume</source>
+        <translation>Ένταση</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Unmute</source>
+        <translation>Άρση σίγασης</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Mute</source>
+        <translation>Σίγαση</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Pan</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Centre</source>
+        <translation>Κέντρο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>L %1</source>
+        <translation>Α %1</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>R %1</source>
+        <translation>Δ %1</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Monitoring</source>
+        <translation>Παρακολούθηση</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Off</source>
+        <translation>Ανενεργή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Monitor only</source>
+        <translation>Μόνο ακρόαση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Monitor and output</source>
+        <translation>Παρακολούθηση και έξοδος</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Monitored on</source>
+        <translation>Ακρόαση σε</translation>
+    </message>
+    <message>
+        <location line="+21" />
+        <source>Sync offset</source>
+        <translation>Μετατόπιση συγχρονισμού</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>A positive offset plays the sound later.</source>
+        <translation>Θετική τιμή παίζει τον ήχο αργότερα.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Tracks</source>
+        <translation>Κανάλια</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Each output carries one track; the source is heard in the tracks lit here</source>
+        <translation>Κάθε έξοδος μεταφέρει ένα κανάλι· η πηγή ακούγεται στα κανάλια που είναι αναμμένα εδώ</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Camera sound</source>
+        <translation>Ήχος κάμερας</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Automatic (the camera's microphone or HDMI)</source>
+        <translation>Αυτόματο (το μικρόφωνο ή το HDMI της κάμερας)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>No sound</source>
+        <translation>Χωρίς ήχο</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Device not available</source>
+        <translation>Η συσκευή δεν είναι διαθέσιμη</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>The sound is delayed with the picture (Settings → Delay).</source>
+        <translation>Ο ήχος καθυστερεί μαζί με την εικόνα (Ρυθμίσεις → Καθυστέρηση).</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Capture the window's sound</source>
+        <translation>Λήψη του ήχου του παραθύρου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Only the sound of the window's program, not the whole desktop.</source>
+        <translation>Μόνο ο ήχος του προγράμματος του παραθύρου, όχι όλου του υπολογιστή.</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>Blending mode</source>
+        <translation>Λειτουργία ανάμειξης</translation>
+    </message>
+    <message>
+        <location line="+46" />
+        <source>Play</source>
+        <translation>Αναπαραγωγή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Pause</source>
+        <translation>Παύση</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Previous item</source>
+        <translation>Προηγούμενο</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Next item</source>
+        <translation>Επόμενο</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Connect again</source>
+        <translation>Νέα σύνδεση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>From the start</source>
+        <translation>Από την αρχή</translation>
+    </message>
+    <message>
+        <location line="+31" />
+        <source>Camera</source>
+        <translation>Κάμερα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Application</source>
+        <translation>Εφαρμογή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Device</source>
+        <translation>Συσκευή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>NDI source</source>
+        <translation>Πηγή NDI</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Window</source>
+        <translation>Παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Display</source>
+        <translation>Προβολή</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Nothing found</source>
+        <translation>Δεν βρέθηκε τίποτα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Not available (closed or unplugged)</source>
+        <translation>Μη διαθέσιμο (κλειστό ή αποσυνδεδεμένο)</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>List again</source>
+        <translation>Νέα λίστα</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Channels</source>
+        <translation>Κανάλια</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Inputs %1 and %2 (stereo)</source>
+        <translation>Είσοδοι %1 και %2 (stereo)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Input %1 (mono)</source>
+        <translation>Είσοδος %1 (mono)</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>While an ASIO device is open here, other programs may not be able to use it. It runs at 48 kHz.</source>
+        <translation>Όσο μια συσκευή ASIO είναι ανοιχτή εδώ, άλλα προγράμματα ίσως δεν μπορούν να τη χρησιμοποιήσουν. Λειτουργεί στα 48 kHz.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Colour format</source>
+        <translation>Μορφή χρώματος</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Automatic (FP16 on an HDR display)</source>
+        <translation>Αυτόματα (FP16 σε οθόνη HDR)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>8-bit SDR</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+0" />
+        <source>FP16 HDR</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Show the cursor</source>
+        <translation>Εμφάνιση του δρομέα</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Delay</source>
+        <translation>Καθυστέρηση</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Plugin settings</source>
+        <translation>Ρυθμίσεις plugin</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>Install its plugin again and restart Flux Broadcaster to see this source.</source>
+        <translation>Εγκαταστήστε ξανά το plugin του και επανεκκινήστε το Flux Broadcaster για να δείτε αυτή την πηγή.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>A change starts the source again.</source>
+        <translation>Η αλλαγή ξεκινά ξανά την πηγή.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Reception</source>
+        <translation>Λήψη</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Low bandwidth</source>
+        <translation>Χαμηλό εύρος ζώνης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The sender's preview stream: smaller and lighter, for a monitor or a multiview.</source>
+        <translation>Η ροή προεπισκόπησης του αποστολέα: μικρότερη και ελαφρύτερη, για monitor ή multiview.</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <location line="+230" />
+        <location line="+150" />
+        <source>Buffer</source>
+        <translation>Buffer</translation>
+    </message>
+    <message>
+        <location line="-373" />
+        <source>How long after arriving a picture shows: more absorbs network jitter, less is closer to live.</source>
+        <translation>Πόσο μετά την άφιξη εμφανίζεται μια εικόνα: περισσότερο απορροφά τις διακυμάνσεις του δικτύου, λιγότερο είναι πιο κοντά στο ζωντανό.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>File or URL</source>
+        <translation>Αρχείο ή URL</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>A file, or a stream's URL: srt://, rtmp://, rtsp://, udp://, http(s)://</source>
+        <translation>Αρχείο ή URL ροής: srt://, rtmp://, rtsp://, udp://, http(s)://</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <location line="+367" />
+        <location line="+111" />
+        <location line="+43" />
+        <source>Choose…</source>
+        <translation>Επιλογή…</translation>
+    </message>
+    <message>
+        <location line="-516" />
+        <source>Playlist</source>
+        <translation>Playlist</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Add files…</source>
+        <translation>Προσθήκη αρχείων…</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>%1 items · double-click one to play it</source>
+        <translation>%1 στοιχεία · διπλό κλικ για αναπαραγωγή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Add two or more files to play them in turn.</source>
+        <translation>Προσθέστε δύο ή περισσότερα αρχεία για να παίζουν με τη σειρά.</translation>
+    </message>
+    <message>
+        <location line="+86" />
+        <source>At the end</source>
+        <translation>Στο τέλος</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Play on, and start again after the last</source>
+        <translation>Συνέχεια, και από την αρχή μετά το τελευταίο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Play on, stop after the last</source>
+        <translation>Συνέχεια, διακοπή μετά το τελευταίο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+400" />
+        <source>Shuffle</source>
+        <translation>Τυχαία σειρά</translation>
+    </message>
+    <message>
+        <location line="-399" />
+        <source>Repeat the item</source>
+        <translation>Επανάληψη του στοιχείου</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Starts playing</source>
+        <translation>Ξεκινά η αναπαραγωγή</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Immediately</source>
+        <translation>Αμέσως</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>When its scene enters the program</source>
+        <translation>Όταν η σκηνή του βγαίνει στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>At transition point</source>
+        <translation>Στο σημείο μετάβασης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>After the transition to the program</source>
+        <translation>Μετά τη μετάβαση στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <location line="+372" />
+        <source>Loop</source>
+        <translation>Επανάληψη</translation>
+    </message>
+    <message>
+        <location line="-366" />
+        <source>Restart playback when source becomes active</source>
+        <translation>Επανεκκίνηση όταν η πηγή γίνεται ενεργή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Plays from the beginning each time it enters the program.</source>
+        <translation>Παίζει από την αρχή κάθε φορά που βγαίνει στο πρόγραμμα.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Goes on from where it was.</source>
+        <translation>Συνεχίζει από εκεί που ήταν.</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Load</source>
+        <translation>Φόρτωση</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Video and audio</source>
+        <translation>Βίντεο και ήχος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Video only</source>
+        <translation>Μόνο βίντεο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Audio only</source>
+        <translation>Μόνο ήχος</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>The audio is not loaded: the source is not in the audio mixer.</source>
+        <translation>Ο ήχος δεν φορτώνεται: η πηγή δεν είναι στον μίκτη ήχου.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The video is not loaded: only the sound plays.</source>
+        <translation>Το βίντεο δεν φορτώνεται: ακούγεται μόνο ο ήχος.</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Close file when inactive</source>
+        <translation>Κλείσιμο του αρχείου όταν είναι ανενεργό</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Frees the file and its memory while neither the program nor the preview shows it.</source>
+        <translation>Αποδεσμεύει το αρχείο και τη μνήμη του όσο δεν το δείχνει ούτε το πρόγραμμα ούτε η προεπισκόπηση.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Preload into memory</source>
+        <translation>Προφόρτωση στη μνήμη</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>In memory.</source>
+        <translation>Στη μνήμη.</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Loading: %1%</source>
+        <translation>Φόρτωση: %1%</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Very large files play from the disk.</source>
+        <translation>Τα πολύ μεγάλα αρχεία παίζουν από τον δίσκο.</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Hardware decoding</source>
+        <translation>Αποκωδικοποίηση με το υλικό</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Show in Media Controls</source>
+        <translation>Εμφάνιση στον Χειρισμό πολυμέσων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Lists this file in the Media Controls dock.</source>
+        <translation>Βάζει το αρχείο στο πάνελ Χειρισμός πολυμέσων.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Time on projectors</source>
+        <translation>Χρόνος στους προβολείς</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The projector timers count this file while it is on the program or cued in the preview (Settings → Projectors → Timers).</source>
+        <translation>Τα χρονόμετρα των προβολέων μετρούν αυτό το αρχείο όσο είναι στο πρόγραμμα ή σε cue στην προεπισκόπηση (Ρυθμίσεις → Προβολείς → Χρονόμετρα).</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Page</source>
+        <translation>Σελίδα</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Load the page again</source>
+        <translation>Νέα φόρτωση της σελίδας</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Open in a window, to sign in or set the page up: the source shares its cookies and loads again when the window closes</source>
+        <translation>Άνοιγμα σε παράθυρο, για σύνδεση ή ρύθμιση της σελίδας: η πηγή μοιράζεται τα cookies του και φορτώνει ξανά όταν κλείσει το παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Size</source>
+        <translation>Μέγεθος</translation>
+    </message>
+    <message>
+        <location line="+20" />
+        <source>Sound</source>
+        <translation>Ήχος</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>In the mixer</source>
+        <translation>Στον μίκτη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Only on this computer (desktop sound)</source>
+        <translation>Μόνο σε αυτόν τον υπολογιστή (ήχος υπολογιστή)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Muted</source>
+        <translation>Σε σίγαση</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>It is heard on this computer too. With desktop sound in the mixer as well, choose only one of the two.</source>
+        <translation>Ακούγεται και σε αυτόν τον υπολογιστή. Αν ο ήχος υπολογιστή είναι επίσης στον μίκτη, επιλέξτε μόνο το ένα από τα δύο.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Load again when it enters the program</source>
+        <translation>Νέα φόρτωση όταν βγαίνει στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Custom CSS</source>
+        <translation>Προσαρμοσμένο CSS</translation>
+    </message>
+    <message>
+        <location line="+20" />
+        <source>Publish to</source>
+        <translation>Δημοσίευση σε</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <location line="+15" />
+        <source>Copy</source>
+        <translation>Αντιγραφή</translation>
+    </message>
+    <message>
+        <location line="-8" />
+        <source>Bearer token</source>
+        <translation>Bearer token</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Without a token, anyone on the network can publish here.</source>
+        <translation>Χωρίς token, οποιοσδήποτε στο δίκτυο μπορεί να εκπέμψει εδώ.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>In OBS: Settings → Stream → WHIP, with this server and bearer token. H.264 or HEVC, and Opus.</source>
+        <translation>Στο OBS: Settings → Stream → WHIP, με αυτόν τον διακομιστή και bearer token. H.264 ή HEVC, και Opus.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Name in the URL</source>
+        <translation>Όνομα στο URL</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Port (TCP)</source>
+        <translation>Θύρα (TCP)</translation>
+    </message>
+    <message>
+        <location line="+22" />
+        <source>Image</source>
+        <translation>Εικόνα</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <location line="+3" />
+        <source>Scene</source>
+        <translation>Σκηνή</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>The scene's sources, drawn as one picture of the canvas's size. Sources in it play while this one is on the program.</source>
+        <translation>Οι πηγές της σκηνής, σχεδιασμένες ως μία εικόνα στο μέγεθος του καμβά. Οι πηγές της παίζουν όσο αυτή είναι στο πρόγραμμα.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <location line="+3" />
+        <source>Images</source>
+        <translation>Εικόνες</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Add images…</source>
+        <translation>Προσθήκη εικόνων…</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Clear</source>
+        <translation>Καθαρισμός</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>%1 images</source>
+        <translation>%1 εικόνες</translation>
+    </message>
+    <message>
+        <location line="+80" />
+        <source>Folder</source>
+        <translation>Φάκελος</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>The images of the folder (by name) show after the listed ones.</source>
+        <translation>Οι εικόνες του φακέλου (κατά όνομα) εμφανίζονται μετά από τις καταχωρημένες.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Each image</source>
+        <translation>Κάθε εικόνα</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <location line="+16" />
+        <source>Colour</source>
+        <translation>Χρώμα</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Graphic</source>
+        <translation>Graphic</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>(not found)</source>
+        <translation>(δεν βρέθηκε)</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Edit graphic</source>
+        <translation>Επεξεργασία graphic</translation>
+    </message>
+</context>
+<context>
+    <name>SourcesDock</name>
+    <message>
+        <location filename="../qml/SourcesDock.qml" line="+12" />
+        <source>Sources</source>
+        <translation>Πηγές</translation>
+    </message>
+    <message>
+        <location line="+47" />
+        <source>Remove “%1” from the scene?</source>
+        <translation>Αφαίρεση του «%1» από τη σκηνή;</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Remove %1 sources from the scene?</source>
+        <translation>Αφαίρεση %1 πηγών από τη σκηνή;</translation>
+    </message>
+    <message>
+        <location line="+22" />
+        <source>Source properties</source>
+        <translation>Ιδιότητες πηγής</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Remove source</source>
+        <translation>Αφαίρεση πηγής</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+107" />
+        <location line="+88" />
+        <source>Move down</source>
+        <translation>Μετακίνηση κάτω</translation>
+    </message>
+    <message>
+        <location line="-192" />
+        <location line="+103" />
+        <location line="+88" />
+        <source>Move up</source>
+        <translation>Μετακίνηση πάνω</translation>
+    </message>
+    <message>
+        <location line="-188" />
+        <source>Add source</source>
+        <translation>Προσθήκη πηγής</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <location line="+1" />
+        <location line="+75" />
+        <source>Remove</source>
+        <translation>Αφαίρεση</translation>
+    </message>
+    <message>
+        <location line="-54" />
+        <location line="+1" />
+        <location line="+52" />
+        <location line="+83" />
+        <source>Rename</source>
+        <translation>Μετονομασία</translation>
+    </message>
+    <message>
+        <location line="-124" />
+        <location line="+78" />
+        <source>None</source>
+        <translation>Καμία</translation>
+    </message>
+    <message>
+        <location line="-78" />
+        <source>Fade</source>
+        <translation>Fade</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Slide</source>
+        <translation>Slide</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Swipe</source>
+        <translation>Swipe</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>To the left</source>
+        <translation>Προς τα αριστερά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>To the right</source>
+        <translation>Προς τα δεξιά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Upwards</source>
+        <translation>Προς τα πάνω</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Downwards</source>
+        <translation>Προς τα κάτω</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>Duration</source>
+        <translation>Διάρκεια</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <location line="+76" />
+        <source>Add source…</source>
+        <translation>Προσθήκη πηγής…</translation>
+    </message>
+    <message>
+        <location line="-75" />
+        <source>Group selected</source>
+        <translation>Ομαδοποίηση επιλεγμένων</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Copy</source>
+        <translation>Αντιγραφή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+71" />
+        <location line="+14" />
+        <source>Paste reference</source>
+        <translation>Επικόλληση αναφοράς</translation>
+    </message>
+    <message>
+        <location line="-84" />
+        <location line="+71" />
+        <location line="+14" />
+        <source>Paste duplicate</source>
+        <translation>Επικόλληση αντιγράφου</translation>
+    </message>
+    <message>
+        <location line="-84" />
+        <source>Copy filters</source>
+        <translation>Αντιγραφή φίλτρων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+70" />
+        <source>Paste filters</source>
+        <translation>Επικόλληση φίλτρων</translation>
+    </message>
+    <message>
+        <location line="-67" />
+        <source>Order</source>
+        <translation>Σειρά</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Move to top</source>
+        <translation>Στην κορυφή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Move to bottom</source>
+        <translation>Στον πάτο</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Transform</source>
+        <translation>Μετασχηματισμός</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Reset transform</source>
+        <translation>Επαναφορά μετασχηματισμού</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Copy transform</source>
+        <translation>Αντιγραφή μετασχηματισμού</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Paste transform</source>
+        <translation>Επικόλληση μετασχηματισμού</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Rotate 90° clockwise</source>
+        <translation>Περιστροφή 90° δεξιόστροφα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Rotate 90° counter-clockwise</source>
+        <translation>Περιστροφή 90° αριστερόστροφα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Rotate 180°</source>
+        <translation>Περιστροφή 180°</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Flip horizontal</source>
+        <translation>Οριζόντια αναστροφή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Flip vertical</source>
+        <translation>Κάθετη αναστροφή</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Fit to screen</source>
+        <translation>Προσαρμογή στην οθόνη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Stretch to screen</source>
+        <translation>Τέντωμα στην οθόνη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Center to screen</source>
+        <translation>Στο κέντρο της οθόνης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Center horizontally</source>
+        <translation>Οριζόντιο κεντράρισμα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Center vertically</source>
+        <translation>Κάθετο κεντράρισμα</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Colour</source>
+        <translation>Χρώμα</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Red</source>
+        <translation>Κόκκινο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Orange</source>
+        <translation>Πορτοκαλί</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Yellow</source>
+        <translation>Κίτρινο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Green</source>
+        <translation>Πράσινο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Blue</source>
+        <translation>Μπλε</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Purple</source>
+        <translation>Μοβ</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Blending mode</source>
+        <translation>Λειτουργία ανάμειξης</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Show transition</source>
+        <translation>Μετάβαση εμφάνισης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Hide transition</source>
+        <translation>Μετάβαση απόκρυψης</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <location line="+25" />
+        <source>Filters…</source>
+        <translation>Φίλτρα…</translation>
+    </message>
+    <message>
+        <location line="-24" />
+        <source>Settings…</source>
+        <translation>Ρυθμίσεις…</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>Collapse</source>
+        <translation>Σύμπτυξη</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Expand</source>
+        <translation>Ανάπτυξη</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Copy group</source>
+        <translation>Αντιγραφή ομάδας</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Ungroup</source>
+        <translation>Κατάργηση ομαδοποίησης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Remove group and its sources</source>
+        <translation>Αφαίρεση ομάδας και των πηγών της</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Remove the group “%1” and its sources?</source>
+        <translation>Αφαίρεση της ομάδας «%1» και των πηγών της;</translation>
+    </message>
+    <message>
+        <location line="+27" />
+        <source>This canvas shows the main layout, scaled to fill it. New sources go to the main layout.</source>
+        <translation>Αυτός ο καμβάς δείχνει την κύρια διάταξη, κλιμακωμένη ώστε να τον γεμίζει. Οι νέες πηγές πηγαίνουν στην κύρια διάταξη.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>This scene has its own layout on this canvas.</source>
+        <translation>Αυτή η σκηνή έχει δική της διάταξη σε αυτόν τον καμβά.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Customise for this canvas</source>
+        <translation>Προσαρμογή για αυτόν τον καμβά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Follow the main layout</source>
+        <translation>Να ακολουθεί την κύρια διάταξη</translation>
+    </message>
+    <message>
+        <location line="+297" />
+        <source>No sources. Add one with + or drop files here</source>
+        <translation>Δεν υπάρχουν πηγές. Προσθέστε με το + ή σύρετε αρχεία εδώ</translation>
+    </message>
+</context>
+<context>
+    <name>Sparkline</name>
+    <message>
+        <location filename="../qml/Sparkline.qml" line="+59" />
+        <source>Now</source>
+        <translation>Τώρα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>%1 s ago</source>
+        <translation>πριν από %1 δ</translation>
+    </message>
+</context>
+<context>
+    <name>StudioControls</name>
+    <message>
+        <location filename="../qml/StudioControls.qml" line="+24" />
+        <source>Swap</source>
+        <translation>Εναλλαγή</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>After the transition, the scene that left the program goes to the preview</source>
+        <translation>Μετά τη μετάβαση, η σκηνή που έφυγε από το πρόγραμμα πηγαίνει στην προεπισκόπηση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The preview keeps its scene after the transition</source>
+        <translation>Η προεπισκόπηση κρατά τη σκηνή της μετά τη μετάβαση</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Cut</source>
+        <translation>Cut</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Cut to preview (%1)</source>
+        <translation>Cut στην προεπισκόπηση (%1)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Transition</source>
+        <translation>Μετάβαση</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>%1 to preview (%2)</source>
+        <translation>%1 στην προεπισκόπηση (%2)</translation>
+    </message>
+    <message>
+        <location line="+37" />
+        <source>Quick</source>
+        <translation>Γρήγορες</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Add a quick transition: the one in use, with its duration</source>
+        <translation>Προσθήκη γρήγορης μετάβασης: η τρέχουσα, με τη διάρκειά της</translation>
+    </message>
+    <message>
+        <location line="+63" />
+        <source>Duration</source>
+        <translation>Διάρκεια</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Fade to Black</source>
+        <translation>Fade σε μαύρο</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Properties…</source>
+        <translation>Ιδιότητες…</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Remove button</source>
+        <translation>Αφαίρεση κουμπιού</translation>
+    </message>
+</context>
+<context>
+    <name>TabGroup</name>
+    <message>
+        <location filename="../qml/TabGroup.qml" line="+233" />
+        <source>Tab position</source>
+        <translation>Θέση των tabs</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Top</source>
+        <translation>Πάνω</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Bottom</source>
+        <translation>Κάτω</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Left</source>
+        <translation>Αριστερό</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Right</source>
+        <translation>Δεξί</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Tabs show</source>
+        <translation>Τα tabs δείχνουν</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Text</source>
+        <translation>Κείμενο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Icon</source>
+        <translation>Εικονίδιο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Text and icon</source>
+        <translation>Κείμενο και εικονίδιο</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>Detach %1</source>
+        <translation>Αποκόλληση του %1</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Out of the stack</source>
+        <translation>Έξω από τη στοίβα</translation>
+    </message>
+</context>
+<context>
+    <name>TableMappingWindow</name>
+    <message>
+        <location filename="../qml/TableMappingWindow.qml" line="+21" />
+        <source>Table mapping · %1</source>
+        <translation>Αντιστοίχιση πίνακα · %1</translation>
+    </message>
+    <message>
+        <location line="+127" />
+        <source>Mapping</source>
+        <translation>Αντιστοίχιση</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Removed source</source>
+        <translation>Η πηγή αφαιρέθηκε</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+33" />
+        <source>rows</source>
+        <translation>γραμμές</translation>
+    </message>
+    <message>
+        <location line="-32" />
+        <source>New mapping</source>
+        <translation>Νέα αντιστοίχιση</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>There are no data sources yet: add one in Data sources first.</source>
+        <translation>Δεν υπάρχουν πηγές δεδομένων ακόμη: προσθέστε μία πρώτα στις Πηγές δεδομένων.</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Source</source>
+        <translation>Πηγή</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Table</source>
+        <translation>Πίνακας</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>%1 (%2 rows × %3 columns)</source>
+        <translation>%1 (%2 γραμμές × %3 στήλες)</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Rows</source>
+        <translation>Γραμμές</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Replace the cue rows</source>
+        <translation>Αντικατάσταση των γραμμών cue</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Add to the cue rows</source>
+        <translation>Προσθήκη στις γραμμές cue</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Keep the cue rows in step</source>
+        <translation>Οι γραμμές cue να μένουν συγχρονισμένες</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Row identity</source>
+        <translation>Ταυτότητα γραμμής</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>The source's row number</source>
+        <translation>Ο αριθμός γραμμής της πηγής</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>First row</source>
+        <translation>Πρώτη γραμμή</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Most rows (0: all)</source>
+        <translation>Μέγιστες γραμμές (0: όλες)</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Leave out empty rows</source>
+        <translation>Παράλειψη κενών γραμμών</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Keep rows typed by hand</source>
+        <translation>Διατήρηση των γραμμών που γράφτηκαν με το χέρι</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Live text values</source>
+        <translation>Τιμές ζωντανού κειμένου</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Value</source>
+        <translation>Τιμή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Column</source>
+        <translation>Στήλη</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Format</source>
+        <translation>Μορφή</translation>
+    </message>
+    <message>
+        <location line="+20" />
+        <source>Nothing (typed by hand)</source>
+        <translation>Τίποτα (γράφεται με το χέρι)</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Custom</source>
+        <translation>Προσαρμοσμένο</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>The title has no live text values: expose text in the Graphics editor first.</source>
+        <translation>Ο τίτλος δεν έχει τιμές ζωντανού κειμένου: εκθέστε κείμενο πρώτα στον επεξεργαστή Graphics.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Preview</source>
+        <translation>Προεπισκόπηση</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>%1 rows available; previewing %2. Source: %3</source>
+        <translation>%1 διαθέσιμες γραμμές· προεπισκόπηση %2. Πηγή: %3</translation>
+    </message>
+    <message>
+        <location line="+26" />
+        <source>Save</source>
+        <translation>Αποθήκευση</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Remove the mapping</source>
+        <translation>Αφαίρεση της αντιστοίχισης</translation>
+    </message>
+</context>
+<context>
+    <name>Teleprompter</name>
+    <message>
+        <location filename="../src/ui/teleprompter-controller.cpp" line="+275" />
+        <source>Marker %1</source>
+        <translation>Δείκτης %1</translation>
+    </message>
+    <message>
+        <location line="+271" />
+        <source>Could not read the file.</source>
+        <translation>Το αρχείο δεν διαβάστηκε.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Imported %1</source>
+        <translation>Εισήχθη το %1</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Saved %1</source>
+        <translation>Αποθηκεύτηκε %1</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Could not save the file.</source>
+        <translation>Το αρχείο δεν αποθηκεύτηκε.</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Not a web address.</source>
+        <translation>Δεν είναι διεύθυνση web.</translation>
+    </message>
+    <message>
+        <location line="+20" />
+        <source>The address returned no text.</source>
+        <translation>Η διεύθυνση δεν επέστρεψε κείμενο.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Loaded %1 characters</source>
+        <translation>Φορτώθηκαν %1 χαρακτήρες</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Loading…</source>
+        <translation>Φόρτωση…</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <location line="+6" />
+        <source>Could not load: %1</source>
+        <translation>Δεν φορτώθηκε: %1</translation>
+    </message>
+</context>
+<context>
+    <name>TeleprompterDock</name>
+    <message>
+        <location filename="../qml/TeleprompterDock.qml" line="+13" />
+        <source>Teleprompter</source>
+        <translation>Teleprompter</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Playing</source>
+        <translation>Αναπαραγωγή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Paused: microphone off</source>
+        <translation>Σε παύση: το μικρόφωνο είναι κλειστό</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Paused</source>
+        <translation>Σε παύση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Stopped</source>
+        <translation>Σταματημένη</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Teleprompter settings</source>
+        <translation>Ρυθμίσεις teleprompter</translation>
+    </message>
+    <message>
+        <location line="+56" />
+        <source>Import a script</source>
+        <translation>Εισαγωγή κειμένου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+8" />
+        <source>Text files (*.txt)</source>
+        <translation>Αρχεία κειμένου (*.txt)</translation>
+    </message>
+    <message>
+        <location line="-8" />
+        <source>All files (*)</source>
+        <translation>Όλα τα αρχεία (*)</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Save the script</source>
+        <translation>Αποθήκευση του κειμένου</translation>
+    </message>
+    <message>
+        <location line="+29" />
+        <source>Display %1</source>
+        <translation>Οθόνη %1</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Choose a display</source>
+        <translation>Επιλογή οθόνης</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Which display shows the teleprompter</source>
+        <translation>Ποια οθόνη δείχνει το teleprompter</translation>
+    </message>
+    <message>
+        <location line="+20" />
+        <source>Write or import a script</source>
+        <translation>Γράψτε ή εισαγάγετε κείμενο</translation>
+    </message>
+    <message>
+        <location line="+62" />
+        <source>Stop</source>
+        <translation>Διακοπή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Previous marker</source>
+        <translation>Προηγούμενος δείκτης</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Pause</source>
+        <translation>Παύση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Play</source>
+        <translation>Αναπαραγωγή</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Next marker</source>
+        <translation>Επόμενος δείκτης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Start again</source>
+        <translation>Από την αρχή</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Reading</source>
+        <translation>Ανάγνωση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Script</source>
+        <translation>Κείμενο</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>Speed</source>
+        <translation>Ταχύτητα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Text size</source>
+        <translation>Μέγεθος κειμένου</translation>
+    </message>
+    <message>
+        <location line="+25" />
+        <source>A line “#marker Name” in the script makes a place to jump to.</source>
+        <translation>Μια γραμμή «#marker Όνομα» στο κείμενο δημιουργεί σημείο μετάβασης.</translation>
+    </message>
+    <message>
+        <location line="+17" />
+        <source>Title</source>
+        <translation>Τίτλος</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Import a text file</source>
+        <translation>Εισαγωγή αρχείου κειμένου</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Save as a text file</source>
+        <translation>Αποθήκευση ως αρχείο κειμένου</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Marker</source>
+        <translation>Δείκτης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>A marker before the line of the cursor</source>
+        <translation>Δείκτης πριν από τη γραμμή του δρομέα</translation>
+    </message>
+    <message>
+        <location line="+27" />
+        <source>Paste or write the script here</source>
+        <translation>Επικολλήστε ή γράψτε το κείμενο εδώ</translation>
+    </message>
+    <message>
+        <location line="+24" />
+        <source>Etherpad or text address</source>
+        <translation>Διεύθυνση Etherpad ή κειμένου</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Load</source>
+        <translation>Φόρτωση</translation>
+    </message>
+</context>
+<context>
+    <name>TeleprompterRemote</name>
+    <message>
+        <location filename="../src/remote/teleprompter-remote.cpp" line="+43" />
+        <source>Port %1 is in use (O-Prompter in OBS?)</source>
+        <translation>Η θύρα %1 χρησιμοποιείται (O-Prompter στο OBS;)</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Off</source>
+        <translation>Ανενεργή</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Listening on %1, port %2</source>
+        <translation>Ακρόαση στο %1, θύρα %2</translation>
+    </message>
+</context>
+<context>
+    <name>TeleprompterSettings</name>
+    <message>
+        <location filename="../qml/TeleprompterSettings.qml" line="+59" />
+        <source>Text</source>
+        <translation>Κείμενο</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Font</source>
+        <translation>Γραμματοσειρά</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Line spacing</source>
+        <translation>Διάστιχο</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>times the font's own</source>
+        <translation>φορές της γραμματοσειράς</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Paragraph gap</source>
+        <translation>Κενό παραγράφων</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Side margins</source>
+        <translation>Πλαϊνά περιθώρια</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Alignment</source>
+        <translation>Στοίχιση</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Left</source>
+        <translation>Αριστερό</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Centre</source>
+        <translation>Κέντρο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Right</source>
+        <translation>Δεξί</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <location line="+45" />
+        <source>Top</source>
+        <translation>Πάνω</translation>
+    </message>
+    <message>
+        <location line="-45" />
+        <source>Middle</source>
+        <translation>Μεσαίο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+46" />
+        <source>Bottom</source>
+        <translation>Κάτω</translation>
+    </message>
+    <message>
+        <location line="-42" />
+        <source>Colours</source>
+        <translation>Χρώματα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Text colour</source>
+        <translation>Χρώμα κειμένου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Background</source>
+        <translation>Φόντο</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Sizes and speed are those of a 1080p screen and grow with the display. Top, middle and bottom place a script shorter than the screen, without the reading line.</source>
+        <translation>Τα μεγέθη και η ταχύτητα αφορούν οθόνη 1080p και μεγαλώνουν με την οθόνη. Τα πάνω, μέση και κάτω τοποθετούν ένα κείμενο μικρότερο από την οθόνη, χωρίς τη γραμμή ανάγνωσης.</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Screen</source>
+        <translation>Screen</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Which display shows the teleprompter is chosen under Projectors.</source>
+        <translation>Ποια οθόνη δείχνει το teleprompter επιλέγεται στους Προβολείς.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Choose the display</source>
+        <translation>Επιλογή της οθόνης</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Mirror horizontally</source>
+        <translation>Οριζόντιος κατοπτρισμός</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>For autocue glass.</source>
+        <translation>Για γυαλί autocue.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Flip vertically</source>
+        <translation>Κάθετη αναστροφή</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Reading line in the middle</source>
+        <translation>Γραμμή ανάγνωσης στη μέση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+9" />
+        <source>Progress bar</source>
+        <translation>Γραμμή προόδου</translation>
+    </message>
+    <message>
+        <location line="-6" />
+        <source>Bar</source>
+        <translation>Μπάρα</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Left edge</source>
+        <translation>Αριστερή άκρη</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Right edge</source>
+        <translation>Δεξιά άκρη</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Information overlay</source>
+        <translation>Πληροφορίες πάνω στην εικόνα</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Overlay place</source>
+        <translation>Θέση πληροφοριών</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Top left</source>
+        <translation>Πάνω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Top right</source>
+        <translation>Πάνω δεξιά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Bottom left</source>
+        <translation>Κάτω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Bottom right</source>
+        <translation>Κάτω δεξιά</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Title</source>
+        <translation>Τίτλος</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Playing or paused</source>
+        <translation>Αναπαραγωγή ή παύση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Speed</source>
+        <translation>Ταχύτητα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Progress</source>
+        <translation>Πρόοδος</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Pause with the microphone</source>
+        <translation>Παύση με το μικρόφωνο</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Microphone</source>
+        <translation>Μικρόφωνο</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <location line="+2" />
+        <source>Off</source>
+        <translation>Ανενεργή</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>The text pauses while this audio input is muted or not in the program. Play still starts it by hand.</source>
+        <translation>Το κείμενο σταματά όσο αυτή η είσοδος ήχου είναι σε σίγαση ή εκτός προγράμματος. Η αναπαραγωγή το ξεκινά και με το χέρι.</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Go on when the microphone is back</source>
+        <translation>Συνέχεια όταν επιστρέψει το μικρόφωνο</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>After</source>
+        <translation>Μετά</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Remote control</source>
+        <translation>Απομακρυσμένος έλεγχος</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Allow remote control on the network</source>
+        <translation>Απομακρυσμένος έλεγχος από το δίκτυο</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The O-Prompter Android remote works with it. Anyone on the network with the token can control the teleprompter.</source>
+        <translation>Λειτουργεί με το O-Prompter Android remote. Όποιος στο δίκτυο έχει το token μπορεί να ελέγχει το teleprompter.</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Token</source>
+        <translation>Token</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>New token</source>
+        <translation>Νέο token</translation>
+    </message>
+</context>
+<context>
+    <name>TeleprompterWindow</name>
+    <message>
+        <location filename="../qml/TeleprompterWindow.qml" line="+15" />
+        <source>Teleprompter</source>
+        <translation>Teleprompter</translation>
+    </message>
+</context>
+<context>
+    <name>TemplateLibraryWindow</name>
+    <message>
+        <location filename="../qml/TemplateLibraryWindow.qml" line="+21" />
+        <source>Template library</source>
+        <translation>Βιβλιοθήκη προτύπων</translation>
+    </message>
+    <message>
+        <location line="+46" />
+        <source>“%1” was added to the titles.</source>
+        <translation>Το «%1» προστέθηκε στους τίτλους.</translation>
+    </message>
+    <message>
+        <location line="+43" />
+        <source>Search templates</source>
+        <translation>Αναζήτηση προτύπων</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Size</source>
+        <translation>Μέγεθος</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Open the folder</source>
+        <translation>Άνοιγμα του φακέλου</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>All templates</source>
+        <translation>Όλα τα πρότυπα</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Favourites</source>
+        <translation>Αγαπημένα</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>Series</source>
+        <translation>Σειρές</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Types</source>
+        <translation>Τύποι</translation>
+    </message>
+    <message>
+        <location line="+106" />
+        <source>Preparing the template library… The first time, the built-in templates are installed: this takes a little while.</source>
+        <translation>Ετοιμάζεται η βιβλιοθήκη προτύπων… Την πρώτη φορά εγκαθίστανται τα ενσωματωμένα πρότυπα, που θέλει λίγο χρόνο.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No favourites yet: star a template.</source>
+        <translation>Κανένα αγαπημένο ακόμη: βάλτε αστέρι σε ένα πρότυπο.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>No template matches.</source>
+        <translation>Κανένα πρότυπο δεν ταιριάζει.</translation>
+    </message>
+    <message>
+        <location line="+44" />
+        <source>Stinger</source>
+        <translation>Stinger</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Loops</source>
+        <translation>Loops</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>Live text: %1</source>
+        <translation>Ζωντανό κείμενο: %1</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Scene windows: %1</source>
+        <translation>Παράθυρα σκηνών: %1</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Add to my titles</source>
+        <translation>Προσθήκη στους τίτλους μου</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Favourite</source>
+        <translation>Αγαπημένο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Add to favourites</source>
+        <translation>Προσθήκη στα αγαπημένα</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Built-in templates stay</source>
+        <translation>Τα ενσωματωμένα πρότυπα μένουν</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Delete the template</source>
+        <translation>Διαγραφή του προτύπου</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>%1 templates</source>
+        <translation>%1 πρότυπα</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>Delete “%1”?</source>
+        <translation>Διαγραφή του «%1»;</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The template file is deleted from the library. Titles made from it stay.</source>
+        <translation>Το αρχείο του προτύπου διαγράφεται από τη βιβλιοθήκη. Οι τίτλοι που φτιάχτηκαν από αυτό μένουν.</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Cancel</source>
+        <translation>Ακύρωση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Delete</source>
+        <translation>Διαγραφή</translation>
+    </message>
+</context>
+<context>
+    <name>ThemeManager</name>
+    <message>
+        <location filename="../src/ui/theme-manager.cpp" line="+221" />
+        <source>System</source>
+        <translation>Σύστημα</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Dark</source>
+        <translation>Σκοτεινό</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Light</source>
+        <translation>Φωτεινό</translation>
+    </message>
+    <message>
+        <location line="+44" />
+        <source>There is no theme “%1”.</source>
+        <translation>Δεν υπάρχει θέμα «%1».</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>%1 cannot be read.</source>
+        <translation>Το %1 δεν διαβάζεται.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>%1: %2 (at character %3).</source>
+        <translation>%1: %2 (στον χαρακτήρα %3).</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>The themes extend one another in a circle.</source>
+        <translation>Τα θέματα επεκτείνουν το ένα το άλλο κυκλικά.</translation>
+    </message>
+    <message>
+        <location line="+28" />
+        <source>“%1” is not a colour (%2)</source>
+        <translation>Το «%1» δεν είναι χρώμα (%2)</translation>
+    </message>
+    <message>
+        <location line="+18" />
+        <source>%1.%2 is not a number</source>
+        <translation>Το %1.%2 δεν είναι αριθμός</translation>
+    </message>
+    <message>
+        <location line="+20" />
+        <source>the icon folder “%1” is not there</source>
+        <translation>ο φάκελος εικονιδίων «%1» δεν υπάρχει</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>%1: %2.</source>
+        <translation>%1: %2.</translation>
+    </message>
+    <message>
+        <location line="+148" />
+        <source>%1 copy</source>
+        <translation>%1 αντίγραφο</translation>
+    </message>
+</context>
+<context>
+    <name>TimersSettings</name>
+    <message>
+        <location filename="../qml/TimersSettings.qml" line="+14" />
+        <source>Top left</source>
+        <translation>Πάνω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Top</source>
+        <translation>Πάνω</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Top right</source>
+        <translation>Πάνω δεξιά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Left</source>
+        <translation>Αριστερό</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Centre</source>
+        <translation>Κέντρο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Right</source>
+        <translation>Δεξί</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Bottom left</source>
+        <translation>Κάτω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Bottom</source>
+        <translation>Κάτω</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Bottom right</source>
+        <translation>Κάτω δεξιά</translation>
+    </message>
+    <message>
+        <location line="+63" />
+        <source>Show timers on projectors</source>
+        <translation>Εμφάνιση χρονομέτρων στους προβολείς</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>For the crew: never on the program or in an output. Each display above has its own Timers switch.</source>
+        <translation>Για το συνεργείο: ποτέ στο πρόγραμμα ή σε έξοδο. Κάθε οθόνη παραπάνω έχει τον δικό της διακόπτη Χρονομέτρων.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Also on projector windows</source>
+        <translation>Και στα παράθυρα προβολής</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Values</source>
+        <translation>Τιμές</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Streaming time</source>
+        <translation>Χρόνος ροής</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Recording time</source>
+        <translation>Χρόνος εγγραφής</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Media elapsed time</source>
+        <translation>Χρόνος πολυμέσων που πέρασε</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Media remaining time</source>
+        <translation>Χρόνος πολυμέσων που απομένει</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Media times are of a file with “Time on projectors” on in its source settings, on the program or cued in the preview (then in italics).</source>
+        <translation>Οι χρόνοι πολυμέσων αφορούν αρχείο με ενεργό το «Χρόνος στους προβολείς» στις ρυθμίσεις της πηγής του, στο πρόγραμμα ή σε cue στην προεπισκόπηση (τότε με πλάγια).</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Media times only while the file plays on the program</source>
+        <translation>Χρόνοι πολυμέσων μόνο όσο το αρχείο παίζει στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Look</source>
+        <translation>Εμφάνιση</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Font</source>
+        <translation>Γραμματοσειρά</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <location line="+1" />
+        <source>Text colour</source>
+        <translation>Χρώμα κειμένου</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <location line="+1" />
+        <location line="+15" />
+        <location line="+27" />
+        <source>Background</source>
+        <translation>Φόντο</translation>
+    </message>
+    <message>
+        <location line="-38" />
+        <source>Padding</source>
+        <translation>Περιθώριο</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Media end warning</source>
+        <translation>Προειδοποίηση τέλους πολυμέσων</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Before the end</source>
+        <translation>Πριν από το τέλος</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>0: no warning. The media times blink.</source>
+        <translation>0: χωρίς προειδοποίηση. Οι χρόνοι πολυμέσων αναβοσβήνουν.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <location line="+27" />
+        <source>Warning background</source>
+        <translation>Φόντο προειδοποίησης</translation>
+    </message>
+    <message>
+        <location line="-23" />
+        <source>Stream and recording time warning</source>
+        <translation>Προειδοποίηση χρόνου ροής και εγγραφής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Warn on the streaming time</source>
+        <translation>Προειδοποίηση στον χρόνο ροής</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Warn on the recording time</source>
+        <translation>Προειδοποίηση στον χρόνο εγγραφής</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Every</source>
+        <translation>Κάθε</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>HH:MM:SS</source>
+        <translation>ΩΩ:ΛΛ:ΔΔ</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>For</source>
+        <translation>Για</translation>
+    </message>
+</context>
+<context>
+    <name>TitleOptions</name>
+    <message>
+        <location filename="../qml/TitleOptions.qml" line="+18" />
+        <source>None</source>
+        <translation>Καμία</translation>
+    </message>
+    <message>
+        <location line="+27" />
+        <source>Cameras and Scene Masks need a newer Graphics version: update Graphics.</source>
+        <translation>Οι Κάμερες και τα Scene Masks χρειάζονται νεότερη έκδοση του Graphics: ενημερώστε το Graphics.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Cue the first row when it comes into the program</source>
+        <translation>Cue της πρώτης γραμμής όταν βγαίνει στο πρόγραμμα</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Uncue before a scene transition: play out, then change scene</source>
+        <translation>Uncue πριν από μετάβαση σκηνής: βγαίνει πρώτα και μετά αλλάζει η σκηνή</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Camera</source>
+        <translation>Κάμερα</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Follow timeline</source>
+        <translation>Ακολουθεί το χρονολόγιο</translation>
+    </message>
+    <message>
+        <location line="+42" />
+        <source>Scene masks</source>
+        <translation>Μάσκες σκηνής</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Keep the scenes within their mask bounds</source>
+        <translation>Οι σκηνές να μένουν μέσα στα όρια της μάσκας τους</translation>
+    </message>
+    <message>
+        <location line="+57" />
+        <source>X %1   Y %2</source>
+        <translation>X %1   Y %2</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Zoom %1%</source>
+        <translation>Ζουμ %1%</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <location line="+24" />
+        <source>Center</source>
+        <translation>Κέντρο</translation>
+    </message>
+    <message>
+        <location line="-23" />
+        <source>100%</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Fit to the box</source>
+        <translation>Χωράει στο πλαίσιο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Fill horizontally</source>
+        <translation>Γέμισμα οριζόντια</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Fill vertically</source>
+        <translation>Γέμισμα κάθετα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Fit to the long side</source>
+        <translation>Προσαρμογή στη μεγάλη πλευρά</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Fit to the short side</source>
+        <translation>Προσαρμογή στη μικρή πλευρά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Stretch</source>
+        <translation>Τέντωμα</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Top left</source>
+        <translation>Πάνω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Top</source>
+        <translation>Πάνω</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Top right</source>
+        <translation>Πάνω δεξιά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Left</source>
+        <translation>Αριστερό</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Right</source>
+        <translation>Δεξί</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Bottom left</source>
+        <translation>Κάτω αριστερά</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Bottom</source>
+        <translation>Κάτω</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Bottom right</source>
+        <translation>Κάτω δεξιά</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Move the scene with the mask</source>
+        <translation>Η σκηνή να κινείται με τη μάσκα</translation>
+    </message>
+</context>
+<context>
+    <name>TransitionSettingsWindow</name>
+    <message>
+        <location filename="../qml/TransitionSettingsWindow.qml" line="+17" />
+        <source>Transition: %1</source>
+        <translation>Μετάβαση: %1</translation>
+    </message>
+    <message>
+        <location line="+99" />
+        <source>Stinger video</source>
+        <translation>Βίντεο stinger</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Video (*.mov *.webm *.mp4 *.mkv *.avi)</source>
+        <translation>Βίντεο (*.mov *.webm *.mp4 *.mkv *.avi)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>All files (*)</source>
+        <translation>Όλα τα αρχεία (*)</translation>
+    </message>
+    <message>
+        <location line="+95" />
+        <source>Choose a video file</source>
+        <translation>Επιλογή αρχείου βίντεο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Loading the video…</source>
+        <translation>Φόρτωση του βίντεο…</translation>
+    </message>
+    <message>
+        <location line="+33" />
+        <source>One frame back</source>
+        <translation>Ένα καρέ πίσω</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>One frame forward</source>
+        <translation>Ένα καρέ μπροστά</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>%1 / %2  ·  frame %3</source>
+        <translation>%1 / %2  ·  καρέ %3</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Set Transition Point Here</source>
+        <translation>Ορισμός σημείου μετάβασης εδώ</translation>
+    </message>
+    <message>
+        <location line="+21" />
+        <source>Name</source>
+        <translation>Όνομα</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <location line="+15" />
+        <source>Color</source>
+        <translation>Χρώμα</translation>
+    </message>
+    <message>
+        <location line="-2" />
+        <source>Select Color</source>
+        <translation>Επιλογή χρώματος</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Peak Color Point</source>
+        <translation>Σημείο κορύφωσης χρώματος</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Direction</source>
+        <translation>Κατεύθυνση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Left</source>
+        <translation>Αριστερό</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Right</source>
+        <translation>Δεξί</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Up</source>
+        <translation>Πάνω</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Down</source>
+        <translation>Κάτω</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Swipe In</source>
+        <translation>Swipe προς τα μέσα</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Image</source>
+        <translation>Εικόνα</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Softness</source>
+        <translation>Απαλότητα</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Invert</source>
+        <translation>Αντιστροφή</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Video File</source>
+        <translation>Αρχείο βίντεο</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Browse…</source>
+        <translation>Αναζήτηση…</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Transparency works with ProRes 4444, QuickTime Animation and PNG in a .mov. A .webm shows without it.</source>
+        <translation>Η διαφάνεια λειτουργεί με ProRes 4444, QuickTime Animation και PNG σε .mov. Ένα .webm εμφανίζεται χωρίς αυτήν.</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Audio Transition Point</source>
+        <translation>Σημείο μετάβασης ήχου</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Transition Point</source>
+        <translation>Σημείο μετάβασης</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>frame</source>
+        <translation>καρέ</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Point measured in</source>
+        <translation>Το σημείο μετράται σε</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Time</source>
+        <translation>Χρόνο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Frame</source>
+        <translation>Καρέ</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Use hardware decoding when available</source>
+        <translation>Αποκωδικοποίηση με το υλικό όταν είναι διαθέσιμη</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Preload Video to RAM</source>
+        <translation>Προφόρτωση βίντεο στη RAM</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Load the entire Stinger to RAM, avoiding real-time decoding during playback.
+Requires a lot of RAM (a typical 5 second 1080p60 video takes ~1 GB).</source>
+        <translation>Φορτώνει ολόκληρο το Stinger στη RAM, χωρίς αποκωδικοποίηση σε πραγματικό χρόνο κατά την αναπαραγωγή.
+Θέλει πολλή RAM (ένα τυπικό βίντεο 1080p60 5 δευτερολέπτων πιάνει ~1 GB).</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Use a Track Matte</source>
+        <translation>Χρήση Track Matte</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Matte Layout</source>
+        <translation>Διάταξη matte</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Same file, side-by-side (stinger on the left, track matte on the right)</source>
+        <translation>Ίδιο αρχείο, δίπλα-δίπλα (stinger αριστερά, track matte δεξιά)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Same file, stacked (stinger on top, track matte at the bottom)</source>
+        <translation>Ίδιο αρχείο, το ένα πάνω στο άλλο (stinger πάνω, track matte κάτω)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Mask only</source>
+        <translation>Μόνο μάσκα</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Invert Matte Colors</source>
+        <translation>Αντιστροφή χρωμάτων matte</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Audio Monitoring</source>
+        <translation>Ακρόαση ήχου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Monitor Off</source>
+        <translation>Ακρόαση ανενεργή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Monitor Only (mute output)</source>
+        <translation>Μόνο ακρόαση (σίγαση εξόδου)</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Monitor and Output</source>
+        <translation>Ακρόαση και έξοδος</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Audio Fade Style</source>
+        <translation>Τρόπος fade ήχου</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Fade out to transition point then fade in</source>
+        <translation>Fade out ως το σημείο μετάβασης και μετά fade in</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Crossfade</source>
+        <translation>Crossfade</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Volume</source>
+        <translation>Ένταση</translation>
+    </message>
+    <message>
+        <location line="+5" />
+        <source>Defaults</source>
+        <translation>Προεπιλογές</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Preview Transition</source>
+        <translation>Προεπισκόπηση μετάβασης</translation>
+    </message>
+</context>
+<context>
+    <name>TransitionsDock</name>
+    <message>
+        <location filename="../qml/TransitionsDock.qml" line="+10" />
+        <source>Scene Transitions</source>
+        <translation>Μεταβάσεις σκηνών</translation>
+    </message>
+    <message>
+        <location line="+18" />
+        <source>Duration</source>
+        <translation>Διάρκεια</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Add transition</source>
+        <translation>Προσθήκη μετάβασης</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Remove transition</source>
+        <translation>Αφαίρεση μετάβασης</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Transition properties</source>
+        <translation>Ιδιότητες μετάβασης</translation>
+    </message>
+</context>
+<context>
+    <name>VariablesWindow</name>
+    <message>
+        <location filename="../qml/VariablesWindow.qml" line="+23" />
+        <source>Variables</source>
+        <translation>Μεταβλητές</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Text</source>
+        <translation>Κείμενο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Image</source>
+        <translation>Εικόνα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Colour</source>
+        <translation>Χρώμα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Sound</source>
+        <translation>Ήχος</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>As set for all</source>
+        <translation>Όπως ορίστηκε για όλες</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>At the next cue</source>
+        <translation>Στο επόμενο cue</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Cue again</source>
+        <translation>Νέο cue</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Change on air</source>
+        <translation>Αλλαγή στον αέρα</translation>
+    </message>
+    <message>
+        <location line="+87" />
+        <source>There is already a variable “%1” there.</source>
+        <translation>Υπάρχει ήδη μεταβλητή «%1» εκεί.</translation>
+    </message>
+    <message>
+        <location line="+32" />
+        <source>Imported: %1 added, %2 replaced, %3 kept.</source>
+        <translation>Εισαγωγή: %1 προστέθηκαν, %2 αντικαταστάθηκαν, %3 διατηρήθηκαν.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Import variables</source>
+        <translation>Εισαγωγή μεταβλητών</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+12" />
+        <source>Variables (*.json)</source>
+        <translation>Μεταβλητές (*.json)</translation>
+    </message>
+    <message>
+        <location line="-3" />
+        <source>Export variables</source>
+        <translation>Εξαγωγή μεταβλητών</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Exported %1 variables.</source>
+        <translation>Εξήχθησαν %1 μεταβλητές.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Choose a sound</source>
+        <translation>Επιλογή ήχου</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Choose an image</source>
+        <translation>Επιλογή εικόνας</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Sounds (*.wav *.mp3 *.ogg *.flac *.m4a)</source>
+        <translation>Ήχοι (*.wav *.mp3 *.ogg *.flac *.m4a)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+1" />
+        <source>All files (*)</source>
+        <translation>Όλα τα αρχεία (*)</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.svg)</source>
+        <translation>Εικόνες (*.png *.jpg *.jpeg *.webp *.gif *.bmp *.svg)</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>Import %1 variables</source>
+        <translation>Εισαγωγή %1 μεταβλητών</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Into</source>
+        <translation>Σε</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Where the file puts them</source>
+        <translation>Όπου τις βάζει το αρχείο</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>This scene collection</source>
+        <translation>Αυτή τη συλλογή σκηνών</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+20" />
+        <location line="+48" />
+        <source>Global</source>
+        <translation>Καθολικές</translation>
+    </message>
+    <message>
+        <location line="-67" />
+        <source>A variable that already exists</source>
+        <translation>Μεταβλητή που υπάρχει ήδη</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Keep mine</source>
+        <translation>Κράτα τη δική μου</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Take the file's</source>
+        <translation>Πάρε του αρχείου</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Cancel</source>
+        <translation>Ακύρωση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Import</source>
+        <translation>Εισαγωγή</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>All</source>
+        <translation>Όλες</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Collection “%1”</source>
+        <translation>Συλλογή «%1»</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>This collection</source>
+        <translation>Αυτή η συλλογή</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Search</source>
+        <translation>Αναζήτηση</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>When a value changes on air</source>
+        <translation>Όταν μια τιμή αλλάζει στον αέρα</translation>
+    </message>
+    <message>
+        <location line="+20" />
+        <source>Name</source>
+        <translation>Όνομα</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+103" />
+        <source>Type</source>
+        <translation>Τύπος</translation>
+    </message>
+    <message>
+        <location line="-103" />
+        <location line="+118" />
+        <location line="+84" />
+        <source>Value</source>
+        <translation>Τιμή</translation>
+    </message>
+    <message>
+        <location line="-202" />
+        <source>Source</source>
+        <translation>Πηγή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <location line="+110" />
+        <source>On air</source>
+        <translation>Στον αέρα</translation>
+    </message>
+    <message>
+        <location line="-110" />
+        <source>Scope</source>
+        <translation>Εμβέλεια</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Removed source</source>
+        <translation>Η πηγή αφαιρέθηκε</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Collection</source>
+        <translation>Συλλογή</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>No variables. Add one, then type {!NAME!} in a cue to show its value.</source>
+        <translation>Δεν υπάρχουν μεταβλητές. Προσθέστε μία και γράψτε {!ΟΝΟΜΑ!} σε ένα cue για να δείξει την τιμή της.</translation>
+    </message>
+    <message>
+        <location line="+11" />
+        <source>Add</source>
+        <translation>Προσθήκη</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Duplicate</source>
+        <translation>Διπλασιασμός</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Delete</source>
+        <translation>Διαγραφή</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Move to this collection</source>
+        <translation>Μετακίνηση σε αυτή τη συλλογή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Make global</source>
+        <translation>Να γίνει καθολική</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Import…</source>
+        <translation>Εισαγωγή…</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>Export…</source>
+        <translation>Εξαγωγή…</translation>
+    </message>
+    <message>
+        <location line="+21" />
+        <source>Variable</source>
+        <translation>Μεταβλητή</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>A name cannot be empty or contain ! { or }.</source>
+        <translation>Το όνομα δεν μπορεί να είναι κενό ή να περιέχει ! { ή }.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>“%1” is taken.</source>
+        <translation>Το «%1» χρησιμοποιείται.</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Copy token</source>
+        <translation>Αντιγραφή token</translation>
+    </message>
+    <message>
+        <location line="+27" />
+        <source>Value when the source has none</source>
+        <translation>Τιμή όταν η πηγή δεν έχει</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>Variable colour</source>
+        <translation>Χρώμα μεταβλητής</translation>
+    </message>
+    <message>
+        <location line="+24" />
+        <source>Read from a data source</source>
+        <translation>Διαβάζεται από πηγή δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>Not linked (typed)</source>
+        <translation>Χωρίς σύνδεση (πληκτρολογείται)</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>One value</source>
+        <translation>Μία τιμή</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>A column of a table, on the row another variable names</source>
+        <translation>Στήλη πίνακα, στη γραμμή που ορίζει άλλη μεταβλητή</translation>
+    </message>
+    <message>
+        <location line="+22" />
+        <source>Table</source>
+        <translation>Πίνακας</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>rows</source>
+        <translation>γραμμές</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Column</source>
+        <translation>Στήλη</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Row named by</source>
+        <translation>Η γραμμή ορίζεται από</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Matched in</source>
+        <translation>Αναζήτηση στη</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Row number (1, 2, …)</source>
+        <translation>Αριθμός γραμμής (1, 2, …)</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Now: %1</source>
+        <translation>Τώρα: %1</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>(after saving)</source>
+        <translation>(μετά την αποθήκευση)</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Save</source>
+        <translation>Αποθήκευση</translation>
+    </message>
+</context>
+<context>
+    <name>WindowFooter</name>
+    <message>
+        <location filename="../qml/WindowFooter.qml" line="+16" />
+        <source>Cancel</source>
+        <translation>Ακύρωση</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Close</source>
+        <translation>Κλείσιμο</translation>
+    </message>
+</context>
+<context>
+    <name>Workspace</name>
+    <message>
+        <location filename="../src/ui/workspace.cpp" line="+72" />
+        <location line="+59" />
+        <source>Untitled</source>
+        <translation>Χωρίς τίτλο</translation>
+    </message>
+    <message>
+        <location line="+30" />
+        <source>Give it a name.</source>
+        <translation>Δώστε ένα όνομα.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>A name cannot contain %1</source>
+        <translation>Το όνομα δεν μπορεί να περιέχει %1</translation>
+    </message>
+    <message>
+        <location line="+2" />
+        <source>A name cannot end with a dot.</source>
+        <translation>Το όνομα δεν μπορεί να τελειώνει σε τελεία.</translation>
+    </message>
+    <message>
+        <location line="+3" />
+        <source>There is a scene collection with that name.</source>
+        <translation>Υπάρχει συλλογή σκηνών με αυτό το όνομα.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>There is a profile with that name.</source>
+        <translation>Υπάρχει προφίλ με αυτό το όνομα.</translation>
+    </message>
+    <message>
+        <location line="+15" />
+        <source>This one is set by an environment variable and cannot change.</source>
+        <translation>Αυτό ορίζεται από μεταβλητή περιβάλλοντος και δεν αλλάζει.</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Stop the outputs before switching the scene collection.</source>
+        <translation>Σταματήστε τις εξόδους πριν αλλάξετε συλλογή σκηνών.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Stop the outputs before switching the profile.</source>
+        <translation>Σταματήστε τις εξόδους πριν αλλάξετε προφίλ.</translation>
+    </message>
+    <message>
+        <location line="+98" />
+        <source>The copy could not be written.</source>
+        <translation>Το αντίγραφο δεν γράφτηκε.</translation>
+    </message>
+    <message>
+        <location line="+26" />
+        <source>It could not be renamed.</source>
+        <translation>Η μετονομασία δεν έγινε.</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>The last scene collection cannot be removed.</source>
+        <translation>Η τελευταία συλλογή σκηνών δεν αφαιρείται.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>The last profile cannot be removed.</source>
+        <translation>Το τελευταίο προφίλ δεν αφαιρείται.</translation>
+    </message>
+    <message>
+        <location line="+12" />
+        <source>It could not be removed.</source>
+        <translation>Η αφαίρεση δεν έγινε.</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>%1 is not a Flux Broadcaster file.</source>
+        <translation>Το %1 δεν είναι αρχείο του Flux Broadcaster.</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>It could not be imported.</source>
+        <translation>Η εισαγωγή δεν έγινε.</translation>
+    </message>
+    <message>
+        <location line="+18" />
+        <source>%1 could not be written.</source>
+        <translation>Το %1 δεν γράφτηκε.</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceMenu</name>
+    <message>
+        <location filename="../qml/WorkspaceMenu.qml" line="+32" />
+        <source>%1 copy</source>
+        <translation>%1 αντίγραφο</translation>
+    </message>
+    <message>
+        <location line="+27" />
+        <source>Import a scene collection</source>
+        <translation>Εισαγωγή συλλογής σκηνών</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Import a profile</source>
+        <translation>Εισαγωγή προφίλ</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <location line="+8" />
+        <source>Flux Broadcaster files (*.json)</source>
+        <translation>Αρχεία Flux Broadcaster (*.json)</translation>
+    </message>
+    <message>
+        <location line="-3" />
+        <source>Export the scene collection</source>
+        <translation>Εξαγωγή της συλλογής σκηνών</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Export the profile</source>
+        <translation>Εξαγωγή του προφίλ</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Scene collections</source>
+        <translation>Συλλογές σκηνών</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Profiles</source>
+        <translation>Προφίλ</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Set by FLUX_BROADCASTER_COLLECTION: it cannot be switched.</source>
+        <translation>Ορίζεται από το FLUX_BROADCASTER_COLLECTION: δεν αλλάζει.</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Set by FLUX_BROADCASTER_OUTPUTS: it cannot be switched.</source>
+        <translation>Ορίζεται από το FLUX_BROADCASTER_OUTPUTS: δεν αλλάζει.</translation>
+    </message>
+    <message>
+        <location line="+19" />
+        <source>Remove this scene collection</source>
+        <translation>Αφαίρεση αυτής της συλλογής σκηνών</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Remove this profile</source>
+        <translation>Αφαίρεση αυτού του προφίλ</translation>
+    </message>
+    <message>
+        <location line="+16" />
+        <source>Remove “%1”? The file goes to the recycle bin.</source>
+        <translation>Αφαίρεση του «%1»; Το αρχείο πάει στον Κάδο ανακύκλωσης.</translation>
+    </message>
+    <message>
+        <location line="+8" />
+        <source>Cancel</source>
+        <translation>Ακύρωση</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Remove</source>
+        <translation>Αφαίρεση</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>New scene collection</source>
+        <translation>Νέα συλλογή σκηνών</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>New profile</source>
+        <translation>Νέο προφίλ</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Duplicate “%1” as</source>
+        <translation>Διπλασιασμός του «%1» ως</translation>
+    </message>
+    <message>
+        <location line="+1" />
+        <source>Rename “%1”</source>
+        <translation>Μετονομασία του «%1»</translation>
+    </message>
+    <message>
+        <location line="+24" />
+        <source>Rename</source>
+        <translation>Μετονομασία</translation>
+    </message>
+    <message>
+        <location line="+0" />
+        <source>Create</source>
+        <translation>Δημιουργία</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Give it a name.</source>
+        <translation>Δώστε ένα όνομα.</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>New…</source>
+        <translation>Νέο…</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Duplicate…</source>
+        <translation>Διπλασιασμός…</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Rename…</source>
+        <translation>Μετονομασία…</translation>
+    </message>
+    <message>
+        <location line="+7" />
+        <source>Import…</source>
+        <translation>Εισαγωγή…</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Export…</source>
+        <translation>Εξαγωγή…</translation>
+    </message>
+    <message>
+        <location line="+9" />
+        <source>Stream keys stay encrypted for this Windows user: enter them again after importing on another computer.</source>
+        <translation>Τα κλειδιά ροής μένουν κρυπτογραφημένα για αυτόν τον χρήστη των Windows: καταχωρήστε τα ξανά αν τα εισαγάγετε σε άλλον υπολογιστή.</translation>
+    </message>
+</context>
+<context>
+    <name>main</name>
+    <message>
+        <location filename="../src/app/main.cpp" line="+80" />
+        <source>Live production and streaming</source>
+        <translation>Ζωντανή παραγωγή και μετάδοση</translation>
+    </message>
+    <message>
+        <location line="+4" />
+        <source>Development Version %1</source>
+        <translation>Έκδοση ανάπτυξης %1</translation>
+    </message>
+    <message>
+        <location line="+112" />
+        <source>Starting the GPU engine…</source>
+        <translation>Εκκίνηση της μηχανής GPU…</translation>
+    </message>
+    <message>
+        <location line="+14" />
+        <source>Flux Broadcaster needs a Direct3D 12 GPU.
+
+%1</source>
+        <translation>Το Flux Broadcaster χρειάζεται GPU με Direct3D 12.
+
+%1</translation>
+    </message>
+    <message>
+        <location line="+13" />
+        <source>Loading plugins…</source>
+        <translation>Φόρτωση plugins…</translation>
+    </message>
+    <message>
+        <location line="+20" />
+        <source>Loading the scene collection and the interface…</source>
+        <translation>Φόρτωση της συλλογής σκηνών και του περιβάλλοντος…</translation>
+    </message>
+    <message>
+        <location line="+10" />
+        <source>Opening the window…</source>
+        <translation>Άνοιγμα του παραθύρου…</translation>
+    </message>
+    <message>
+        <location line="+6" />
+        <source>Ready</source>
+        <translation>Έτοιμο</translation>
+    </message>
+</context>
+</TS>

@@ -66,6 +66,10 @@ class ThemeManager : public QObject {
      * QT_SCALE_FACTOR set it from outside (then the setting does nothing). */
     Q_PROPERTY(double uiScale READ uiScale NOTIFY uiScaleChanged)
     Q_PROPERTY(double startupScale READ startupScale CONSTANT)
+    /* The dots on dock tabs: "always" or "hidden" (only while the dock is
+     * not in front), and the corner of the tab's icon they sit in. */
+    Q_PROPERTY(QString badgeMode READ badgeMode WRITE setBadgeMode NOTIFY badgesChanged)
+    Q_PROPERTY(QString badgeCorner READ badgeCorner WRITE setBadgeCorner NOTIFY badgesChanged)
     Q_PROPERTY(bool scaleFromEnvironment READ scaleFromEnvironment CONSTANT)
 
 public:
@@ -84,6 +88,10 @@ public:
     QString folder() const;
     double uiScale() const;
     double startupScale() const;
+    QString badgeMode() const;
+    QString badgeCorner() const;
+    void setBadgeMode(const QString &mode);
+    void setBadgeCorner(const QString &corner);
     bool scaleFromEnvironment() const;
 
     /* For the icon provider (any thread). */
@@ -109,6 +117,7 @@ signals:
     void changed();
     void themesChanged();
     void uiScaleChanged();
+    void badgesChanged();
 
 private:
     ThemeManager();

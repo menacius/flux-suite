@@ -16,6 +16,29 @@ void throw_if_failed(HRESULT hr, const char *what)
     throw std::runtime_error(message);
 }
 
+namespace {
+
+/* To %TEMP%\flux-broadcaster-gpu.log and standard error, with the time. */
+void writeGpuLog(const std::string &text)
+{
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    char stamp[32];
+    std::snprintf(stamp, sizeof stamp, "%04d-%02d-%02d %02d:%02d:%02d ", now.wYear, now.wMonth, now.wDay, now.wHour,
+                  now.wMinute, now.wSecond);
+    std::fprintf(stderr, "[D3D12] %s%s", stamp, text.c_str());
+    wchar_t temp[MAX_PATH];
+    const DWORD length = GetTempPathW(MAX_PATH, temp);
+    FILE *file = nullptr;
+    if (length > 0 && length < MAX_PATH &&
+        _wfopen_s(&file, (std::wstring(temp) + L"flux-broadcaster-gpu.log").c_str(), L"a") == 0 && file) {
+        std::fprintf(file, "%s%s", stamp, text.c_str());
+        std::fclose(file);
+    }
+}
+
+} // namespace
+
 D3D12_RESOURCE_BARRIER transition_barrier(ID3D12Resource *resource, D3D12_RESOURCE_STATES before,
                                           D3D12_RESOURCE_STATES after)
 {
@@ -252,10 +275,8 @@ void D3D12Context::createUploadBuffer(FrameResources &frame, std::uint64_t capac
 ID3D12GraphicsCommandList *D3D12Context::beginFrame()
 {
     FrameResources &frame = m_frames[m_frameIndex];
-    if (frame.fenceValue && m_frameFence->GetCompletedValue() < frame.fenceValue) {
-        m_frameFence->SetEventOnCompletion(frame.fenceValue, m_fenceEvent);
-        WaitForSingleObject(m_fenceEvent, INFINITE);
-    }
+    if (frame.fenceValue)
+        waitForFrameValue(frame.fenceValue);
     if (frame.timerWritten)
         readGpuTimer(frame, m_frameIndex);
 
@@ -279,6 +300,8 @@ std::uint64_t D3D12Context::endFrame()
     FrameResources &frame = m_frames[m_frameIndex];
     frame.fenceValue = m_nextFenceValue++;
     m_queue->Signal(m_frameFence.Get(), frame.fenceValue);
+    frame.waits.swap(m_waits);
+    m_waits.clear();
     m_frameIndex = (m_frameIndex + 1) % kFramesInFlight;
     return frame.fenceValue;
 }
@@ -287,10 +310,57 @@ void D3D12Context::waitForGpu()
 {
     const std::uint64_t value = m_nextFenceValue++;
     m_queue->Signal(m_frameFence.Get(), value);
-    if (m_frameFence->GetCompletedValue() < value) {
-        m_frameFence->SetEventOnCompletion(value, m_fenceEvent);
-        WaitForSingleObject(m_fenceEvent, INFINITE);
+    waitForFrameValue(value);
+}
+
+void D3D12Context::waitOnQueue(ID3D12Fence *fence, std::uint64_t value, std::string what)
+{
+    m_queue->Wait(fence, value);
+    m_waits.push_back({fence, value, std::move(what)});
+}
+
+void D3D12Context::waitForFrameValue(std::uint64_t value)
+{
+    if (m_frameFence->GetCompletedValue() >= value)
+        return;
+    m_frameFence->SetEventOnCompletion(value, m_fenceEvent);
+    const ULONGLONG begin = GetTickCount64();
+    DWORD timeout = static_cast<DWORD>(m_stallReportSeconds * 1000.0);
+    bool reported = false;
+    while (WaitForSingleObject(m_fenceEvent, timeout) == WAIT_TIMEOUT) {
+        reportStall(value, double(GetTickCount64() - begin) / 1000.0);
+        reported = true;
+        timeout = 60000;
     }
+    if (reported)
+        writeGpuLog("the GPU went on after " + std::to_string((GetTickCount64() - begin) / 1000) + " s\n");
+}
+
+void D3D12Context::reportStall(std::uint64_t value, double seconds) const
+{
+    char line[512];
+    std::snprintf(line, sizeof line,
+                  "GPU stall: the engine has waited %.1f s for frame %llu (the GPU is at %llu); device: 0x%08lX\n",
+                  seconds, static_cast<unsigned long long>(value),
+                  static_cast<unsigned long long>(m_frameFence->GetCompletedValue()),
+                  static_cast<unsigned long>(m_device->GetDeviceRemovedReason()));
+    std::string report = line;
+    const auto list = [&](const std::vector<QueueWait> &waits, std::uint64_t frame) {
+        for (const QueueWait &wait : waits) {
+            const std::uint64_t at = wait.fence->GetCompletedValue();
+            std::snprintf(line, sizeof line, "  frame %llu waits for %s: value %llu, signalled %llu%s\n",
+                          static_cast<unsigned long long>(frame), wait.what.c_str(),
+                          static_cast<unsigned long long>(wait.value), static_cast<unsigned long long>(at),
+                          at < wait.value ? "  <-- MISSING" : "");
+            report += line;
+        }
+    };
+    for (const FrameResources &frame : m_frames)
+        list(frame.waits, frame.fenceValue);
+    list(m_waits, m_nextFenceValue);
+    if (report.find("MISSING") == std::string::npos)
+        report += "  no signal from elsewhere is missing: the GPU is held by its own work or an earlier queue\n";
+    writeGpuLog(report);
 }
 
 DescriptorRange D3D12Context::allocateShaderVisible(std::uint32_t count)

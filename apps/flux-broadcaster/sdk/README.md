@@ -15,6 +15,8 @@ The whole interface is one header, [include/flux-broadcaster-plugin.h](include/f
 The new host functions are at the end of `FluxHost`. A plugin that needs them checks `host->size` before anything else and refuses to load on an older application.
 
 - `register_dock`: the dock's content is a QML file of the plugin's (usually in its own `qrc:`), and it gets the plugin's `QObject` as the property `backend`. The dock is placed, tabbed, hidden and saved in layouts like the built-in ones. Such a plugin is C++ and must be built with the same Qt as the application; its QML may `import Flux.Broadcaster` to use the theme and controls, which are not a stable interface.
+- `set_dock_badge` (from 0.8.72; check that `host->size` covers it): a dot on the dock's tab, in one of the theme's colours, or changing between two. The user chooses its corner and whether it also shows while the dock is in front (Settings > Appearance). A dock that is not one of several tabs has no tab, so no dot.
+- `language` (from 0.8.73; check that `host->size` covers it): "en" or "el", the language of the interface (Settings > General). Ask once in `flux_plugin_load` and translate your titles and texts yourself; a Qt plugin installs a `QTranslator` with its own `.qm` there.
 - `register_settings_page` and `show_settings_page`: the plugin describes fields and the application draws them with its own controls. Never hand a stored password back as a field's value.
 - `capture_start`, `capture_stop`, `list`, `add_source`, and `FluxSourceInfo.create_with_settings` for a source that is added with values already set.
 

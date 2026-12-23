@@ -219,6 +219,22 @@ FluxWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 6
+                        Label { text: qsTr("Language") }
+                        Choices {
+                            options: Languages.available
+                            current: dialog.values.language || ""
+                            onChosen: (value) => AppSettings.setValue("language", value)
+                        }
+                        Hint {
+                            text: Languages.resolve(dialog.values.language || "") !== Languages.current
+                                  ? qsTr("Close and open Flux Broadcaster again to see it in this language.")
+                                  : qsTr("System follows the language of Windows. A change applies from the next start.")
+                        }
+                    }
+                    Divider {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
                         Label { text: qsTr("Scene thumbnails are drawn again") }
                         RowLayout {
                             Layout.fillWidth: true
@@ -419,6 +435,28 @@ FluxWindow {
                             wrapMode: Text.WordWrap
                         }
                     }
+                    Divider {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Badges on dock tabs") }
+                        Choices {
+                            options: [{ value: "always", label: qsTr("Always") },
+                                      { value: "hidden", label: qsTr("Only when the dock is not in front") }]
+                            current: Themes.badgeMode
+                            onChosen: (value) => Themes.badgeMode = value
+                        }
+                        Label { text: qsTr("Corner of the icon") }
+                        Choices {
+                            options: [{ value: "topLeft", label: qsTr("Top left") },
+                                      { value: "topRight", label: qsTr("Top right") },
+                                      { value: "bottomLeft", label: qsTr("Bottom left") },
+                                      { value: "bottomRight", label: qsTr("Bottom right") }]
+                            current: Themes.badgeCorner
+                            onChosen: (value) => Themes.badgeCorner = value
+                        }
+                        Hint { text: qsTr("Dots that a plugin puts on its dock's tab, such as a call in progress.") }
+                    }
                     Item { Layout.fillHeight: true }
                 }
 
@@ -508,7 +546,7 @@ FluxWindow {
                                 height: 32
                                 iconName: modelData.icon
                                 label: modelData.name
-                                detail: modelData.status === "Capturing" ? "" : modelData.status
+                                detail: modelData.status === qsTranslate("Engine", "Capturing") ? "" : modelData.status
                                 onDoubleClicked: dialog.sourceSettingsRequested(modelData.source)
                                 trailing: [
                                     FluxButton { iconName: "settings"; compact: true; tone: "transparent"

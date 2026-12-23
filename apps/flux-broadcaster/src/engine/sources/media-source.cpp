@@ -398,6 +398,7 @@ MediaSource::MediaSource(MediaSettings settings, D3D12Context *gpu)
 {
     /* Not in the mixer until the file shows it has sound. */
     m_audio->setHasSound(false);
+    setGpuName("the media file " + m_settings.path);
     m_thread = std::thread([this] { run(); });
 }
 

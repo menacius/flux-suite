@@ -85,6 +85,7 @@ struct WhipSource::Decoders {
 
 WhipSource::WhipSource(WhipSettings settings) : m_settings(std::move(settings))
 {
+    setGpuName("the WHIP stream " + m_settings.name);
     m_server = WhipServer::onPort(m_settings.port, m_error);
     if (m_server) {
         WhipEndpoint endpoint;

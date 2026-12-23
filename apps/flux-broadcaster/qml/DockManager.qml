@@ -23,6 +23,8 @@ Item {
 
     /* The plugins' docks ({key, title, icon}), beside our own. */
     property var pluginDocks: []
+    /* key -> [badge, alternate] (FluxBadge values), for the tabs. */
+    property var dockBadges: ({})
     function withPlugins(own, field) {
         const all = Object.assign({}, own)
         for (const d of pluginDocks) all[d.key] = d[field]

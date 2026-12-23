@@ -913,7 +913,8 @@ std::vector<Engine::ProjectorDraw> Engine::dueProjectors(const RenderState &stat
         for (int i = 0; i < kOutputSlots && p.states[slot].interfacePending; ++i)
             slot = (slot + 1) % kOutputSlots;
         if (p.states[slot].interfaceValue)
-            m_context->queue()->Wait(m_interfaceFence.Get(), p.states[slot].interfaceValue);
+            m_context->waitOnQueue(m_interfaceFence.Get(), p.states[slot].interfaceValue,
+                                   "the interface to finish reading a projector picture");
         draws.push_back({projector, p.spec, p.ring.textures[slot].Get(), width, height, slot});
     }
     return draws;
@@ -1410,7 +1411,8 @@ void Engine::renderFrame(const RenderState &state, double time)
         for (int i = 0; i < kOutputSlots && m_slotStates[slot].interfacePending; ++i)
             slot = (slot + 1) % kOutputSlots;
         if (m_slotStates[slot].interfaceValue)
-            m_context->queue()->Wait(m_interfaceFence.Get(), m_slotStates[slot].interfaceValue);
+            m_context->waitOnQueue(m_interfaceFence.Get(), m_slotStates[slot].interfaceValue,
+                                   "the interface to finish reading the preview");
     }
     /* The monitors are 8-bit sRGB views of linear canvases composited in
      * the frame. */

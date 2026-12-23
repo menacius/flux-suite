@@ -501,7 +501,7 @@ bool GraphicsCaptureSource::addToGraph(SourceFrameContext &frame, SourcePicture 
     m_reading = m_latest;
     Slot &slot = m_slots[m_latest];
     /* The engine's queue waits (on the GPU) for the D3D11 copy. */
-    frame.context.queue()->Wait(m_fence.d3d12.Get(), slot.writtenValue);
+    frame.context.waitOnQueue(m_fence.d3d12.Get(), slot.writtenValue, "the copy of a screen capture: " + m_target);
     slot.readUntil = frame.frameFenceValue;
 
     /* Shared textures decay to COMMON between uses on different devices. */

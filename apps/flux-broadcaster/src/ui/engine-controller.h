@@ -438,6 +438,11 @@ public:
      * and the object a dock's QML talks to. */
     Q_PROPERTY(QVariantList pluginDocks READ pluginDocks CONSTANT)
     QVariantList pluginDocks() const;
+    /* The badges the plugins put on their docks: key -> [badge, alternate]
+     * (FluxBadge values). */
+    Q_PROPERTY(QVariantMap pluginDockBadges READ pluginDockBadges NOTIFY pluginDockBadgesChanged)
+    QVariantMap pluginDockBadges() const { return m_pluginDockBadges; }
+    void setPluginDockBadge(const QString &key, int badge, int alternate);
     Q_INVOKABLE QObject *pluginDockBackend(const QString &plugin, const QString &id) const;
     /* Plugin pages of Settings: [{plugin, id, title}], and one page's fields. */
     Q_PROPERTY(QVariantList pluginSettingsPages READ pluginSettingsPages CONSTANT)
@@ -590,6 +595,7 @@ signals:
     void collectionHotkeysChanged();
     /* A plugin asks for its page of Settings ("plugin:<name>/<id>"). */
     void pluginSettingsRequested(const QString &key);
+    void pluginDockBadgesChanged();
     void scenesChanged();
     void layersChanged();
     void selectionChanged();
@@ -614,6 +620,7 @@ signals:
     void filtersChanged(const QString &target);
 
 private:
+    QVariantMap m_pluginDockBadges;
     friend class PluginBridge;
     explicit EngineController(QObject *parent = nullptr);
     int m_graphicsToken = 0;

@@ -25,6 +25,7 @@ QVariantMap defaults()
         {QStringLiteral("startMaximized"), true},
         {QStringLiteral("theme"), QStringLiteral("dark")}, /* ThemeManager: system, dark, light, user:<name> */
         {QStringLiteral("uiScale"), 1.0},                 /* the interface's size, from the next start */
+        {QStringLiteral("language"), QString()},          /* Languages: "en", "el", or empty for Windows' */
         {QStringLiteral("previewSnap"), true},        /* PreviewEditor: snap to the canvas */
         {QStringLiteral("previewGuides"), QString()},  /* Monitor: the guides drawn over the picture, comma separated (GuidesOverlay) */
         {QStringLiteral("guideStyles"), QStringLiteral("{}")}, /* GuideCatalog: how each guide is drawn */

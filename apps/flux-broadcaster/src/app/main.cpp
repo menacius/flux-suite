@@ -5,6 +5,7 @@
 #include "remote/remote-server.h"
 #include "ui/app-settings.h"
 #include "ui/engine-controller.h"
+#include "ui/language.h"
 #include "ui/plugin-bridge.h"
 #include "ui/theme-manager.h"
 #include "ui/workspace.h"
@@ -76,11 +77,11 @@ flux::brand::CardSpec card_spec()
 {
     flux::brand::CardSpec spec;
     spec.product = QStringLiteral("Flux Broadcaster");
-    spec.tagline = QStringLiteral("Live production and streaming");
+    spec.tagline = QCoreApplication::translate("main", "Live production and streaming");
     spec.version = QStringLiteral("v.") + QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION);
     const QString development = QStringLiteral(FLUX_BROADCASTER_DEVELOPMENT_VERSION);
     if (!development.isEmpty())
-        spec.build = QStringLiteral("Development Version ") + development;
+        spec.build = QCoreApplication::translate("main", "Development Version %1").arg(development);
     spec.copyright = QStringLiteral("© 2026 OMNIATV. All rights reserved.");
     spec.iconPath = QStringLiteral(":/flux-broadcaster-icon.svg");
     spec.accent = QColor(QLatin1String(flux::theme::kBroadcasterAccent.accent_bright));
@@ -179,6 +180,8 @@ int main(int argc, char *argv[])
     QGuiApplication::setApplicationVersion(QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/flux-broadcaster-icon.svg")));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
+    /* Before the first text is made. */
+    Languages::install();
     /* The theme: whatever the style draws by itself (tooltips, plain popups)
      * takes its colours and font too. */
     ThemeManager::instance();
@@ -190,7 +193,7 @@ int main(int argc, char *argv[])
         splash = std::make_unique<flux::brand::SplashScreen>(card_spec());
         splash->setPumpEvents(true);
         splash->show();
-        splash->setProgress(5, QStringLiteral("Starting the GPU engine…"));
+        splash->setProgress(5, QCoreApplication::translate("main", "Starting the GPU engine…"));
     }
     const auto progress = [&splash](int percent, const QString &status) {
         if (splash)
@@ -204,7 +207,7 @@ int main(int argc, char *argv[])
         engine = std::make_unique<flux::broadcaster::engine::Engine>();
     } catch (const std::exception &e) {
         splash.reset();
-        const QString message = QStringLiteral("Flux Broadcaster needs a Direct3D 12 GPU.\n\n%1")
+        const QString message = QCoreApplication::translate("main", "Flux Broadcaster needs a Direct3D 12 GPU.\n\n%1")
                                     .arg(QString::fromLocal8Bit(e.what()));
         MessageBoxW(nullptr, reinterpret_cast<const wchar_t *>(message.utf16()), L"Flux Broadcaster",
                     MB_ICONERROR | MB_OK);
@@ -217,7 +220,7 @@ int main(int argc, char *argv[])
 
     /* Plugins, before the scene collection loads: the program's own folder,
      * then the data folder's. */
-    progress(30, QStringLiteral("Loading plugins…"));
+    progress(30, QCoreApplication::translate("main", "Loading plugins…"));
     {
         auto &plugins = flux::broadcaster::engine::PluginManager::instance();
         flux::broadcaster::ui::install_plugin_services();
@@ -237,7 +240,7 @@ int main(int argc, char *argv[])
         qml.addImageProvider(QStringLiteral("scenes"), new SceneThumbnailProvider);
         qml.addImageProvider(QStringLiteral("transition"), new TransitionPreviewProvider);
         qml.addImageProvider(QStringLiteral("fluxicon"), new ThemeIconProvider);
-        progress(45, QStringLiteral("Loading the scene collection and the interface…"));
+        progress(45, QCoreApplication::translate("main", "Loading the scene collection and the interface…"));
         qml.loadFromModule("Flux.Broadcaster", "Main");
         if (qml.rootObjects().isEmpty()) {
             splash.reset();
@@ -247,13 +250,13 @@ int main(int argc, char *argv[])
 
         /* The graphics device and timestamps must be set before the window
          * is first shown. */
-        progress(90, QStringLiteral("Opening the window…"));
+        progress(90, QCoreApplication::translate("main", "Opening the window…"));
         if (auto *window = qobject_cast<QQuickWindow *>(qml.rootObjects().constFirst())) {
             /* The splash goes once the window has drawn a frame. */
             if (splash) {
                 QObject::connect(window, &QQuickWindow::frameSwapped, splash.get(),
                                  [&splash] {
-                                     splash->setProgress(100, QStringLiteral("Ready"));
+                                     splash->setProgress(100, QCoreApplication::translate("main", "Ready"));
                                      splash->close();
                                  }, Qt::SingleShotConnection);
             }

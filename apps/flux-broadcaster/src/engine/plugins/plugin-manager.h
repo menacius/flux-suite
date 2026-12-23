@@ -65,6 +65,9 @@ struct PluginAppServices {
                        const SourceSettings &settings)>
         addSource;
     std::function<void(const std::string &plugin, const std::string &id)> showSettings;
+    std::function<void(const std::string &plugin, const std::string &dock, std::uint32_t badge, std::uint32_t alternate)>
+        setDockBadge;
+    std::function<std::string()> language;
 };
 
 struct PluginSourceKind {

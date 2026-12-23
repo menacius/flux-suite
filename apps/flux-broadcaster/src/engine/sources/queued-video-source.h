@@ -79,6 +79,9 @@ protected:
     /* A live source's name for the log, the rate it announces (0: not
      * known) and what to check when it falls short. */
     void describeLive(std::string label, double nominalFps, std::string hint);
+    /* What this source is called in the report of a GPU stall; set it in the
+     * constructor. */
+    void setGpuName(std::string name) { m_gpuName = std::move(name); }
     /* Memory for a frame of this size, reused from frames already shown. */
     std::vector<std::uint8_t> takeBuffer(std::size_t bytes);
     /* Drops the frames not shown yet; the current picture stays. */
@@ -95,6 +98,7 @@ private:
     /* Stops showing the GPU frame; its texture lives until the GPU is done. */
     void dropGpuPicture(std::uint64_t frameFence);
 
+    std::string m_gpuName = "a video source";
     mutable std::mutex m_mutex;
     std::deque<QueuedFrame> m_queue;
     std::vector<std::vector<std::uint8_t>> m_spare;

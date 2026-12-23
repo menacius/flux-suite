@@ -17,6 +17,8 @@ Panel {
         ToolTip.text: qsTr("Settings")
         onClicked: dock.settingsRequested(dock.info.settingsKey)
     }
+    /* The plugin's own buttons, if its QML has `titleButtons`. */
+    toolbar: Loader { sourceComponent: (loader.item && loader.item.titleButtons) || null }
     Loader {
         id: loader
         anchors.fill: parent

@@ -109,6 +109,7 @@ NdiSource::NdiSource(std::string name, bool lowBandwidth, double bufferSeconds)
 {
     /* The sender's stamps carry its scheduling jitter. */
     setRegularize(true);
+    setGpuName("the NDI source " + m_name);
     m_thread = std::thread([this] { run(); });
 }
 

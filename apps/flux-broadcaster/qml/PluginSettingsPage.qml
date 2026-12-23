@@ -23,6 +23,11 @@ Flickable {
             return
         described = text
         fields = now
+        /* Rows are added and removed at the end only: the others stay. */
+        while (rows.count > now.length)
+            rows.remove(rows.count - 1)
+        while (rows.count < now.length)
+            rows.append({})
     }
     function change(key, value) {
         EngineController.setPluginSetting(info.plugin, info.id, key, value)
@@ -45,10 +50,15 @@ Flickable {
             font.weight: Font.DemiBold
         }
         Repeater {
-            model: page.fields
+            /* One row per field, kept through a change, and with it the focus
+             * and what is being typed. */
+            model: ListModel { id: rows }
             delegate: ColumnLayout {
                 id: row
-                required property var modelData
+                required property int index
+                readonly property var modelData: page.fields[index]
+                                                 || ({ type: "", key: "", label: "", value: "", placeholder: "",
+                                                       choices: [], enabled: false })
                 readonly property string type: modelData.type
                 Layout.fillWidth: true
                 spacing: 4
@@ -70,12 +80,39 @@ Flickable {
                     label: row.type === "button" || row.type === "toggle" ? "" : row.modelData.label
                     enabled: row.modelData.enabled
                     FormField {
+                        id: valueField
                         visible: row.type === "text" || row.type === "password"
                         Layout.fillWidth: true
-                        text: row.modelData.value
+                        /* Also when the window loses focus, as to press a
+                         * button elsewhere: TextInput says nothing then. */
+                        /* A password that is set shows as dots, emptied to type
+                         * a new one; left empty, nothing changes. */
+                        function commit() {
+                            if (row.type === "password" && text === "")
+                                return
+                            if (visible && text !== row.modelData.value)
+                                page.change(row.modelData.key, text)
+                        }
+                        function show() {
+                            if (!activeFocus)
+                                text = row.modelData.value
+                        }
+                        Component.onCompleted: show()
+                        Connections {
+                            target: row
+                            function onModelDataChanged() { valueField.show() }
+                        }
+                        onActiveFocusChanged: {
+                            if (!activeFocus) {
+                                commit()
+                                show()
+                            } else if (row.type === "password") {
+                                text = ""
+                            }
+                        }
+                        onAccepted: commit()
                         placeholderText: row.modelData.placeholder
                         echoMode: row.type === "password" ? TextInput.Password : TextInput.Normal
-                        onEditingFinished: if (text !== row.modelData.value) page.change(row.modelData.key, text)
                     }
                     FormChoice {
                         visible: row.type === "choice"

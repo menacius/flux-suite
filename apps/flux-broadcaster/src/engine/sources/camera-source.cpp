@@ -841,7 +841,7 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
     }
     std::erase_if(arrived, [](const Pending &pending) { return pending.data.empty(); });
     if (ready)
-        frame.context.queue()->Wait(ready, readyValue);
+        frame.context.waitOnQueue(ready, readyValue, "the copy of a camera frame: " + m_id);
     while (m_gpuRing.size() > wanted) {
         m_retired.emplace_back(m_gpuRing.front().gpu->texture, frame.frameFenceValue);
         m_gpuRing.pop_front();

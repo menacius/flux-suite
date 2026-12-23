@@ -970,6 +970,7 @@ ApplicationWindow {
             }
             Popup {
                 id: addOutputMenu
+                margins: 4
                 x: outputsPanel.width - width - 8
                 y: 4
                 padding: 4
@@ -1054,6 +1055,7 @@ ApplicationWindow {
         workspace: workspace
         holder: dockHolder
         pluginDocks: EngineController.pluginDocks
+        dockBadges: EngineController.pluginDockBadges
     }
     ProjectorManager { id: projectorManager }
     LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: window.openHotkeys(); onSwitcherRequested: switcherWindow.open() }

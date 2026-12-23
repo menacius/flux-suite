@@ -84,6 +84,7 @@ Panel {
     /* View options, under the view button. */
     Popup {
         id: viewMenu
+        margins: 4
         x: dock.width - width - 4
         y: 4
         width: 230

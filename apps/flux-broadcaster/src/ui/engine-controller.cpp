@@ -1,4 +1,5 @@
 #include "engine-controller.h"
+#include "language.h"
 
 #include "engine/media/asio-input.h"
 #include "engine/sources/audio-source.h"
@@ -800,7 +801,7 @@ void EngineController::setSwapScenes(bool on)
 
 void EngineController::setError(const QString &error)
 {
-    m_lastError = error;
+    m_lastError = flux::broadcaster::ui::engineText(error);
     emit lastErrorChanged();
 }
 
@@ -1282,7 +1283,7 @@ QString EngineController::statusOf(SourceId id) const
         return tr("Stopped");
     if (m_unloaded.count(id))
         return tr("Unloaded while hidden");
-    return g_engine ? QString::fromStdString(g_engine->sourceStatus(id)) : QString();
+    return g_engine ? flux::broadcaster::ui::engineText(QString::fromStdString(g_engine->sourceStatus(id))) : QString();
 }
 
 namespace {
@@ -2157,7 +2158,7 @@ QVariantList EngineController::plugins() const
         list.append(QVariantMap{{QStringLiteral("name"), QString::fromStdString(p.name)},
                                 {QStringLiteral("path"), QDir::toNativeSeparators(QString::fromStdString(p.path))},
                                 {QStringLiteral("loaded"), p.loaded},
-                                {QStringLiteral("error"), QString::fromStdString(p.error)},
+                                {QStringLiteral("error"), flux::broadcaster::ui::engineText(QString::fromStdString(p.error))},
                                 {QStringLiteral("offers"), offers.join(QStringLiteral(", "))}});
     }
     return list;
@@ -2182,6 +2183,19 @@ QVariantList EngineController::pluginDocks() const
             {QStringLiteral("settingsKey"), settings}});
     }
     return list;
+}
+
+void EngineController::setPluginDockBadge(const QString &key, int badge, int alternate)
+{
+    const QVariantList value{badge, alternate};
+    const bool none = badge == 0 && alternate == 0;
+    if (none ? !m_pluginDockBadges.contains(key) : m_pluginDockBadges.value(key).toList() == value)
+        return;
+    if (none)
+        m_pluginDockBadges.remove(key);
+    else
+        m_pluginDockBadges.insert(key, value);
+    emit pluginDockBadgesChanged();
 }
 
 QObject *EngineController::pluginDockBackend(const QString &plugin, const QString &id) const
@@ -2892,7 +2906,7 @@ void EngineController::updateTitleCues()
         cues.append(QVariantMap{
             {QStringLiteral("source"), int(record.id)},
             {QStringLiteral("name"), record.name},
-            {QStringLiteral("status"), QString::fromStdString(g_engine->sourceStatus(record.id))},
+            {QStringLiteral("status"), flux::broadcaster::ui::engineText(QString::fromStdString(g_engine->sourceStatus(record.id)))},
             {QStringLiteral("active"), cue.active},
             {QStringLiteral("ending"), cue.ending},
             {QStringLiteral("pending"), cue.pending},

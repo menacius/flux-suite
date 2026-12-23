@@ -193,7 +193,7 @@ bool QueuedVideoSource::addToGraph(SourceFrameContext &frame, SourcePicture &pic
              * copy, once. */
             dropGpuPicture(frame.frameFenceValue);
             m_gpu = std::move(due.gpu);
-            frame.context.queue()->Wait(m_gpu->ready.Get(), m_gpu->readyValue);
+            frame.context.waitOnQueue(m_gpu->ready.Get(), m_gpu->readyValue, "the picture of " + m_gpuName);
             m_havePicture = true;
         } else if (found) {
             if (upload(frame, due)) {

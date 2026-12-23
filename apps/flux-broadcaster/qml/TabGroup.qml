@@ -115,6 +115,8 @@ Item {
                         required property string modelData
                         readonly property bool active: modelData === slot.current
                         readonly property string name: slot.manager.dockNames[modelData] || modelData
+                        readonly property var badge: slot.manager.dockBadges[modelData] || null
+                        readonly property bool badged: badge !== null && (Themes.badgeMode === "always" || !active)
                         width: slot.sideTabs ? strip.width - 4 : tabRow.implicitWidth + 20
                         height: 26
                         radius: Theme.r(4)
@@ -138,6 +140,7 @@ Item {
                             x: 8
                             spacing: 6
                             FluxIcon {
+                                id: tabIcon
                                 visible: slot.tabStyle !== "text"
                                 name: slot.manager.dockIcons[tab.modelData] || "layout"
                                 size: 15
@@ -155,6 +158,22 @@ Item {
                                 font.weight: tab.active ? Font.DemiBold : Font.Normal
                                 anchors.verticalCenter: parent.verticalCenter
                             }
+                        }
+                        /* A dot in a corner of the icon; of the tab, when it
+                         * shows only its name. */
+                        DockBadge {
+                            id: dot
+                            visible: tab.badged
+                            badge: tab.badged ? tab.badge[0] : 0
+                            alternate: tab.badged ? tab.badge[1] : 0
+                            readonly property bool onIcon: slot.tabStyle !== "text"
+                            readonly property real boxX: onIcon ? tabRow.x + tabIcon.x : width / 2 + 1
+                            readonly property real boxY: onIcon ? tabRow.y + tabIcon.y : height / 2 + 1
+                            readonly property real boxWidth: onIcon ? tabIcon.width : tab.width - width - 2
+                            readonly property real boxHeight: onIcon ? tabIcon.height : tab.height - height - 2
+                            x: boxX + (Themes.badgeCorner.endsWith("Right") ? boxWidth : 0) - width / 2
+                            y: boxY + (Themes.badgeCorner.startsWith("bottom") ? boxHeight : 0) - height / 2
+                            ring: tab.active ? Theme.window : Theme.gutter
                         }
                         HoverHandler { id: tabHover }
                         ToolTip.visible: tabHover.hovered && slot.tabStyle === "icon"
@@ -196,6 +215,8 @@ Item {
             open()
         }
         padding: 4
+        /* Stays inside the window: a tab strip can sit at its bottom edge. */
+        margins: 4
         background: Rectangle { color: Theme.raised; border.color: Theme.borderStrong; radius: Theme.menuRadius }
         component Heading: Text {
             color: Theme.muted

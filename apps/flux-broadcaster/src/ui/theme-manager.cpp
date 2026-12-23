@@ -146,6 +146,37 @@ void ThemeManager::select(const QString &id)
     resolve();
 }
 
+QString ThemeManager::badgeMode() const
+{
+    return AppSettings::instance()->value(QStringLiteral("dockBadgeMode")).toString() == QLatin1String("hidden")
+               ? QStringLiteral("hidden")
+               : QStringLiteral("always");
+}
+
+QString ThemeManager::badgeCorner() const
+{
+    const QString corner = AppSettings::instance()->value(QStringLiteral("dockBadgeCorner")).toString();
+    static const QStringList corners{QStringLiteral("topLeft"), QStringLiteral("bottomLeft"),
+                                     QStringLiteral("bottomRight")};
+    return corners.contains(corner) ? corner : QStringLiteral("topRight");
+}
+
+void ThemeManager::setBadgeMode(const QString &mode)
+{
+    if (mode == badgeMode())
+        return;
+    AppSettings::instance()->setValue(QStringLiteral("dockBadgeMode"), mode);
+    emit badgesChanged();
+}
+
+void ThemeManager::setBadgeCorner(const QString &corner)
+{
+    if (corner == badgeCorner())
+        return;
+    AppSettings::instance()->setValue(QStringLiteral("dockBadgeCorner"), corner);
+    emit badgesChanged();
+}
+
 void ThemeManager::setUiScale(double scale)
 {
     scale = std::clamp(scale, kMinScale, kMaxScale);
@@ -519,15 +550,19 @@ QString ThemeManager::duplicate(const QString &id)
 
 QImage ThemeIconProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
 {
-    /* Only a plain name: the theme's folder or the built-in icons, nowhere else. */
+    /* A plain name: the theme's folder or the built-in icons. "qrc:/...": an
+     * icon a plugin carries in its resources. Nowhere else. */
     const QString name = id.section(QLatin1Char('?'), 0, 0);
     static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9_-]+$"));
-    if (!plain.match(name).hasMatch())
+    const bool resource = name.startsWith(QLatin1String("qrc:/"));
+    if (!resource && !plain.match(name).hasMatch())
         return {};
 
     const ThemeManager::IconSpec spec = ThemeManager::instance()->iconSpec();
     QString path;
-    for (const QString &folder : spec.folders) {
+    if (resource)
+        path = name.mid(3); /* ":/..." */
+    for (const QString &folder : resource ? decltype(spec.folders){} : spec.folders) {
         const QString candidate = folder + QLatin1Char('/') + name + QStringLiteral(".svg");
         if (QFileInfo::exists(candidate)) {
             path = candidate;

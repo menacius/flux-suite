@@ -611,7 +611,7 @@ FluxWindow {
                 }
                 Hint {
                     visible: win.tab === "general" && win.kindId === "plugin"
-                    text: (win.info.pluginParams || []).length === 0 && String(win.info.status || "").indexOf("not installed") >= 0
+                    text: (win.info.pluginParams || []).length === 0 && String(win.info.status || "").indexOf(qsTranslate("Engine", "The plugin for %1 is not installed").split("%1").pop()) >= 0
                           ? qsTr("Install its plugin again and restart Flux Broadcaster to see this source.")
                           : qsTr("A change starts the source again.")
                 }

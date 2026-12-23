@@ -30,7 +30,7 @@ if(MSVC)
 endif()
 
 # QQuickRhiItem needs Qt 6.7.
-find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 Widgets Svg)
+find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 Widgets Svg LinguistTools)
 find_package(Qt6 QUIET OPTIONAL_COMPONENTS ShaderTools)
 qt_standard_project_setup(REQUIRES 6.7)
 
@@ -303,6 +303,7 @@ set(FLUX_BROADCASTER_QML
     qml/MaskPad.qml
     qml/CommandPalette.qml
     qml/DockManager.qml
+    qml/DockBadge.qml
     qml/DockArea.qml
     qml/LayoutMenu.qml
     qml/HotkeyActions.qml
@@ -400,6 +401,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/layout-store.h
         src/ui/app-settings.cpp
         src/ui/app-settings.h
+        src/ui/language.cpp
+        src/ui/language.h
         src/ui/plugin-bridge.cpp
         src/ui/plugin-bridge.h
         src/ui/theme-manager.cpp
@@ -427,6 +430,31 @@ qt_add_qml_module(flux-broadcaster
         src/remote/remote-server.cpp
         src/remote/remote-server.h
 )
+
+# The translations (ui/language.h): each i18n/*.ts becomes a .qm in the
+# resources. "cmake --build <dir> --target update_translations" brings the .ts
+# files up to the sources. (Not qt_add_translations: in 6.8 it breaks on a
+# source path with spaces.)
+set(FLUX_BROADCASTER_QM)
+foreach(language IN ITEMS el)
+    set(ts "${CMAKE_CURRENT_SOURCE_DIR}/i18n/flux-broadcaster_${language}.ts")
+    set(qm "${CMAKE_CURRENT_BINARY_DIR}/i18n/flux-broadcaster_${language}.qm")
+    add_custom_command(OUTPUT "${qm}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/i18n"
+        COMMAND Qt6::lrelease "${ts}" -qm "${qm}"
+        DEPENDS "${ts}"
+        VERBATIM)
+    set_source_files_properties("${qm}" PROPERTIES QT_RESOURCE_ALIAS "flux-broadcaster_${language}.qm")
+    list(APPEND FLUX_BROADCASTER_QM "${qm}")
+endforeach()
+qt_add_resources(flux-broadcaster "flux_broadcaster_translations"
+    PREFIX "/i18n"
+    FILES ${FLUX_BROADCASTER_QM})
+add_custom_target(update_translations
+    COMMAND Qt6::lupdate qml src -extensions qml,cpp,h -locations relative
+        -ts i18n/flux-broadcaster_el.ts
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    VERBATIM)
 
 qt_add_resources(flux-broadcaster "flux_broadcaster_icons"
     PREFIX "/icons"

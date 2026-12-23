@@ -1,4 +1,5 @@
 #include "output-controller.h"
+#include "language.h"
 #include "engine/media/media-clock.h"
 
 #include "engine-controller.h"
@@ -440,7 +441,7 @@ void OutputController::setError(const QString &error)
     /* Also on stderr, so unattended test runs show why an output failed. */
     if (!error.isEmpty())
         std::fprintf(stderr, "[outputs] %s\n", error.toUtf8().constData());
-    m_lastError = error;
+    m_lastError = flux::broadcaster::ui::engineText(error);
     emit lastErrorChanged();
 }
 
@@ -543,7 +544,7 @@ QVariantMap OutputController::status() const
         map[QStringLiteral("droppedPercent")] = total > 0 ? 100.0 * double(stats.droppedFrames) / total : 0.0;
         map[QStringLiteral("reconnects")] = stats.reconnects;
         map[QStringLiteral("megabytes")] = double(stats.bytes) / (1024.0 * 1024.0);
-        map[QStringLiteral("error")] = QString::fromStdString(stats.error);
+        map[QStringLiteral("error")] = flux::broadcaster::ui::engineText(QString::fromStdString(stats.error));
         map[QStringLiteral("target")] = targetText(o);
         map[QStringLiteral("lastSaved")] = QFileInfo(QString::fromStdString(status.lastSaved)).fileName();
         /* What the output carries: its track's loudness (EBU R 128). */
@@ -687,7 +688,7 @@ void OutputController::pollStatus()
         if (!status.active)
             continue;
         /* Surface new output errors once. */
-        const QString error = QString::fromStdString(status.stats.error);
+        const QString error = flux::broadcaster::ui::engineText(QString::fromStdString(status.stats.error));
         if (!error.isEmpty() && error != o.lastError) {
             o.lastError = error;
             setError(o.name + QStringLiteral(": ") + error);
@@ -1251,7 +1252,7 @@ QString OutputController::monitorStatus() const
     for (std::size_t bus = 0; bus < m_openMonitors.size() && bus < m_monitors.size(); ++bus) {
         if (!m_openMonitors[bus])
             continue;
-        const QString status = QString::fromStdString(m_openMonitors[bus]->status());
+        const QString status = flux::broadcaster::ui::engineText(QString::fromStdString(m_openMonitors[bus]->status()));
         parts.append(m_monitors.size() == 1
                          ? status
                          : named.at(int(bus)).toMap().value(QStringLiteral("name")).toString() +
@@ -1415,7 +1416,7 @@ QVariantMap OutputController::channelStatus() const
 {
     QVariantMap map;
     for (const Channel &channel : m_channels)
-        map[channel.id] = channel.input ? QString::fromStdString(channel.input->status()) : QString();
+        map[channel.id] = channel.input ? flux::broadcaster::ui::engineText(QString::fromStdString(channel.input->status())) : QString();
     return map;
 }
 

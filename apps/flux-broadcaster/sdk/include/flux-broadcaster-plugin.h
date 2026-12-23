@@ -166,13 +166,24 @@ typedef struct FluxDockInfo {
     uint32_t size; /* sizeof(FluxDockInfo) */
     const char *id;
     const char *title;
-    const char *icon;    /* one of the application's icon names, or NULL */
+    const char *icon;    /* one of the application's icon names, the "qrc:/..." of an
+                          * SVG of the plugin's own, or NULL */
     const char *qml_url; /* e.g. "qrc:/my-plugin/Dock.qml"; its root is an
-                          * Item with a property `backend` */
+                          * Item with a property `backend`, and optionally a
+                          * Component `titleButtons` for the dock's title bar */
     /* The QObject* the QML gets as `backend`: the same one every time, owned
      * by the plugin. NULL: none. Interface thread. */
     void *(*backend)(void *plugin_data);
 } FluxDockInfo;
+
+/* A dot on a dock's tab. The colours are the theme's. */
+enum FluxBadge {
+    FLUX_BADGE_NONE = 0,
+    FLUX_BADGE_SUCCESS = 1, /* green */
+    FLUX_BADGE_LIVE = 2,    /* red */
+    FLUX_BADGE_WARNING = 3, /* yellow */
+    FLUX_BADGE_ACCENT = 4
+};
 
 /* ---- Settings pages ---- */
 
@@ -197,7 +208,8 @@ typedef struct FluxField {
     uint32_t type; /* FluxFieldType */
     const char *key;
     const char *label;
-    const char *value;       /* never a stored secret */
+    const char *value;       /* never a stored secret: for a password, any filler
+                              * means one is set (shown as dots) */
     const char *placeholder; /* text and password */
     const FluxChoice *choices;
     uint32_t choice_count;
@@ -285,6 +297,20 @@ struct FluxHost {
     int (*register_settings_page)(const FluxHost *host, const FluxSettingsPageInfo *info);
     /* Opens Settings at one of this plugin's pages. Interface thread. */
     void (*show_settings_page)(const FluxHost *host, const char *id);
+
+    /* The badge of one of this plugin's docks (a FluxBadge; NONE removes
+     * it). `alternate` other than NONE: the dot changes between the two.
+     * The user chooses its corner and whether it also shows while the dock
+     * is in front. Interface thread. Since 0.8.72: check that size covers
+     * it. */
+    void (*set_dock_badge)(const FluxHost *host, const char *dock_id, uint32_t badge, uint32_t alternate);
+
+    /* The language of the interface: "en", "el". It stays the same until the
+     * app is closed, so ask once, in flux_plugin_load, before registering
+     * anything that has a title, and install your translation then (a Qt
+     * plugin: a QTranslator on the application). The string is the host's.
+     * Since 0.8.73: check that size covers it. */
+    const char *(*language)(const FluxHost *host);
 };
 
 /* What the DLL exports. */
