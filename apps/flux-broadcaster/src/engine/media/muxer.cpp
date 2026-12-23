@@ -70,7 +70,7 @@ void Muxer::finish()
 int Muxer::interrupt(void *opaque)
 {
     const auto *muxer = static_cast<Muxer *>(opaque);
-    if (muxer->m_abort)
+    if (muxer->m_abort || muxer->m_restart)
         return 1;
     const std::int64_t deadline = muxer->m_abortAtMs.load();
     return deadline != 0 &&
@@ -78,6 +78,45 @@ int Muxer::interrupt(void *opaque)
                        std::chrono::steady_clock::now().time_since_epoch()).count() >= deadline
                ? 1
                : 0;
+}
+
+void Muxer::reconnect()
+{
+    if (!m_settings.network)
+        return;
+    {
+        /* Only a connection that is up: an attempt under way is left alone. */
+        std::lock_guard lock(m_statsMutex);
+        if (m_stats.state != MuxerState::Active)
+            return;
+        m_restart = true;
+    }
+    m_wake.notify_one();
+}
+
+bool Muxer::waitRetry()
+{
+    if (!m_settings.reconnect || (m_settings.maxRetries > 0 && m_retries >= m_settings.maxRetries)) {
+        setState(MuxerState::Failed);
+        return false;
+    }
+    ++m_retries;
+    {
+        std::lock_guard lock(m_statsMutex);
+        m_stats.state = MuxerState::Reconnecting;
+        m_stats.kbps = 0;
+        m_stats.congestion = 0;
+    }
+    m_windowStart = 0;
+    m_windowBytes = 0;
+    /* Only fresh packets are kept for the new connection. */
+    const int steps = std::max(1, int(m_settings.retrySeconds * 10));
+    for (int i = 0; i < steps && !m_stopping; ++i) {
+        Sleep(100);
+        std::lock_guard lock(m_mutex);
+        m_queue.clear();
+    }
+    return true;
 }
 
 void Muxer::setState(MuxerState state, std::string error)
@@ -116,7 +155,12 @@ void Muxer::push(const PacketPtr &packet)
                     oldest = queued.get();
                     break;
                 }
-            if (oldest && packet->time - oldest->time > kMaxQueueSeconds) {
+            const double waiting = oldest ? packet->time - oldest->time : 0.0;
+            {
+                std::lock_guard stats(m_statsMutex);
+                m_stats.congestion = std::clamp(waiting / kMaxQueueSeconds, 0.0, 1.0);
+            }
+            if (waiting > kMaxQueueSeconds) {
                 std::uint64_t dropped = 0;
                 std::erase_if(m_queue, [&](const PacketPtr &queued) {
                     const bool video = queued->type == MediaType::Video;
@@ -181,8 +225,8 @@ bool Muxer::open()
     }
 
     AVDictionary *options = nullptr;
-    if (m_settings.network)
-        av_dict_set(&options, "rw_timeout", "10000000", 0); /* 10 s, in microseconds */
+    if (m_settings.network) /* in microseconds */
+        av_dict_set_int(&options, "rw_timeout", std::int64_t(m_settings.timeoutSeconds * 1e6), 0);
     if (!(m_context->oformat->flags & AVFMT_NOFILE)) {
         result = avio_open2(&m_context->pb, m_settings.url.c_str(), AVIO_FLAG_WRITE, &m_context->interrupt_callback, &options);
         if (result < 0) {
@@ -325,18 +369,31 @@ void Muxer::run()
     if (m_requestKeyframe)
         m_requestKeyframe();
 
+    /* A connection that was up is over: count it and try again, or give up. */
+    const auto lost = [this] {
+        m_restart = false;
+        close(false);
+        if (!m_settings.network || !waitRetry())
+            return false;
+        std::lock_guard lock(m_statsMutex);
+        ++m_stats.reconnects;
+        return true;
+    };
+
     while (!m_stopping) {
+        if (m_context && m_restart) {
+            setState(MuxerState::Reconnecting, "Reconnecting: the connection stayed poor");
+            if (!lost())
+                return;
+        }
         if (!m_context) {
+            m_restart = false;
             if (!open()) {
-                if (!m_settings.network)
+                if (!m_settings.network || !waitRetry())
                     return; /* Failed; the error is in the stats */
-                /* Retry every 2 s until stopped; keep only fresh packets. */
-                for (int i = 0; i < 20 && !m_stopping; ++i)
-                    Sleep(100);
-                std::lock_guard lock(m_mutex);
-                m_queue.clear();
                 continue;
             }
+            m_retries = 0;
             m_waitKeyframe = true;
             m_heldAudio.clear();
             if (m_requestKeyframe)
@@ -352,13 +409,8 @@ void Muxer::run()
             packet = m_queue.front();
             m_queue.pop_front();
         }
-        if (!write(packet)) {
-            close(false);
-            if (!m_settings.network)
-                return;
-            std::lock_guard lock(m_statsMutex);
-            ++m_stats.reconnects;
-        }
+        if (!write(packet) && !lost())
+            return;
     }
 
     /* Stopping: a file gets everything still queued, then its index; one

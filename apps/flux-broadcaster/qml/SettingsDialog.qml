@@ -29,6 +29,7 @@ FluxWindow {
     /* In the order of the pages in the StackLayout below. */
     readonly property var pages: [
         { key: "general", icon: "settings", label: qsTr("General") },
+        { key: "connection", icon: "stream", label: qsTr("Connection") },
         { key: "appearance", icon: "palette", label: qsTr("Appearance") },
         { key: "video", icon: "canvas-main", label: qsTr("Video") },
         { key: "audio", icon: "headphones", label: qsTr("Audio") },
@@ -286,6 +287,58 @@ FluxWindow {
                         spacing: 4
                         Label { text: qsTr("Scene collection “%1” · profile “%2”").arg(Workspace.collection).arg(Workspace.profile) }
                         Hint { text: qsTr("Switch and manage them from the two selectors under the name in the header.") }
+                    }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* Connection: what a stream does when the network fails it. */
+                ColumnLayout {
+                    id: connectionPage
+                    spacing: 14
+                    readonly property bool reconnects: dialog.values.reconnect === true
+                    Heading { text: qsTr("Connection") }
+                    Where { text: qsTr("Kept for the app, for every stream output.") }
+                    Toggle {
+                        text: qsTr("Reconnect when the connection is lost")
+                        hint: qsTr("Off: the stream output stops.")
+                        checked: connectionPage.reconnects
+                        onToggled: (on) => AppSettings.setValue("reconnect", on)
+                    }
+                    NumberField {
+                        enabledEdit: connectionPage.reconnects
+                        label: qsTr("Wait before each attempt")
+                        suffix: qsTr("s"); from: 1; to: 60
+                        value: dialog.values.reconnectDelay
+                        onCommitted: (v) => AppSettings.setValue("reconnectDelay", Math.round(v))
+                    }
+                    NumberField {
+                        enabledEdit: connectionPage.reconnects
+                        label: qsTr("Attempts in a row (0: no limit)")
+                        from: 0; to: 1000
+                        value: dialog.values.reconnectAttempts
+                        onCommitted: (v) => AppSettings.setValue("reconnectAttempts", Math.round(v))
+                    }
+                    NumberField {
+                        label: qsTr("Lost after this long without an answer")
+                        suffix: qsTr("s"); from: 3; to: 60
+                        value: dialog.values.reconnectTimeout
+                        onCommitted: (v) => AppSettings.setValue("reconnectTimeout", Math.round(v))
+                    }
+                    Hint { text: qsTr("These apply the next time a stream starts.") }
+                    Divider {}
+                    Toggle {
+                        enabled: connectionPage.reconnects
+                        text: qsTr("Reconnect when the connection stays poor")
+                        hint: qsTr("Poor: frames are dropped, or much video waits to be sent. A reconnection interrupts the broadcast for a moment.")
+                        checked: dialog.values.reconnectOnPoor === true
+                        onToggled: (on) => AppSettings.setValue("reconnectOnPoor", on)
+                    }
+                    NumberField {
+                        enabledEdit: connectionPage.reconnects && dialog.values.reconnectOnPoor === true
+                        label: qsTr("After being poor for")
+                        suffix: qsTr("s"); from: 15; to: 600
+                        value: dialog.values.reconnectPoorSeconds
+                        onCommitted: (v) => AppSettings.setValue("reconnectPoorSeconds", Math.round(v))
                     }
                     Item { Layout.fillHeight: true }
                 }

@@ -424,6 +424,7 @@ QVariantList EngineController::scenes() const
             {QStringLiteral("name"), QString::fromStdString(scene.name)},
             {QStringLiteral("layerCount"), int(scene.layers.size())},
             {QStringLiteral("hidden"), scene.hidden},
+            {QStringLiteral("color"), QString::fromStdString(scene.color)},
         });
     }
     return list;
@@ -946,7 +947,9 @@ void EngineController::renameScene(int index, const QString &name)
 {
     if (index < 0 || index >= int(m_scenes.size()) || name.trimmed().isEmpty())
         return;
+    const QString from = QString::fromStdString(m_scenes[std::size_t(index)].name);
     m_scenes[std::size_t(index)].name = name.trimmed().toStdString();
+    emit sceneRenamed(from, name.trimmed());
     commit(false);
 }
 
@@ -955,6 +958,14 @@ void EngineController::setSceneHidden(int index, bool hidden)
     if (index < 0 || index >= int(m_scenes.size()) || m_scenes[std::size_t(index)].hidden == hidden)
         return;
     m_scenes[std::size_t(index)].hidden = hidden;
+    commit(false);
+}
+
+void EngineController::setSceneColor(int index, const QString &color)
+{
+    if (index < 0 || index >= int(m_scenes.size()) || m_scenes[std::size_t(index)].color == color.toStdString())
+        return;
+    m_scenes[std::size_t(index)].color = color.toStdString();
     commit(false);
 }
 
@@ -3669,6 +3680,7 @@ void EngineController::load()
         scene.layers = readLayers(object.value(QStringLiteral("layers")).toArray());
         scene.filters = video_filters_from_json(object.value(QStringLiteral("filters")).toArray());
         scene.hidden = object.value(QStringLiteral("hidden")).toBool(false);
+        scene.color = object.value(QStringLiteral("color")).toString().toStdString();
         const QJsonObject layouts = object.value(QStringLiteral("canvasLayouts")).toObject();
         for (auto it = layouts.begin(); it != layouts.end(); ++it) {
             const CanvasId canvas = it.key().toULongLong();
@@ -3777,6 +3789,8 @@ QJsonObject EngineController::contentJson(bool forHistory) const
         };
         if (!scene.filters.empty())
             object.insert(QStringLiteral("filters"), video_filters_to_json(scene.filters));
+        if (!scene.color.empty())
+            object.insert(QStringLiteral("color"), QString::fromStdString(scene.color));
         if (scene.hidden)
             object.insert(QStringLiteral("hidden"), true);
         QJsonObject layouts;

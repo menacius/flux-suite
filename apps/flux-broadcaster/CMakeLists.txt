@@ -110,6 +110,7 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/audio-encoder.h
     src/engine/media/muxer.cpp
     src/engine/media/muxer.h
+    src/engine/media/connection-quality.h
     src/engine/media/output-manager.cpp
     src/engine/media/output-manager.h
     src/engine/media/replay-buffer.cpp
@@ -341,6 +342,9 @@ set(FLUX_BROADCASTER_QML
     qml/TemplateLibraryWindow.qml
     qml/Sparkline.qml
     qml/StatTile.qml
+    qml/SignalBars.qml
+    qml/SignalIcon.qml
+    qml/ColourMenu.qml
     qml/PerformanceView.qml
     qml/ProjectorWindow.qml
     qml/ProjectorManager.qml

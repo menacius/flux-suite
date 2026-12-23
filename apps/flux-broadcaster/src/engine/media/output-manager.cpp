@@ -243,6 +243,17 @@ void OutputManager::stopAll()
         stop(id);
 }
 
+void OutputManager::reconnect(const std::string &id)
+{
+    std::lock_guard control(m_mutex);
+    for (const auto &group : m_groups) {
+        std::lock_guard lock(group->mutex);
+        const auto found = group->members.find(id);
+        if (found != group->members.end() && found->second.muxer)
+            found->second.muxer->reconnect();
+    }
+}
+
 bool OutputManager::active(const std::string &id) const
 {
     std::lock_guard control(m_mutex);

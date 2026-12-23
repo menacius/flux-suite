@@ -246,7 +246,7 @@ void EngineController::resetTransitionSettings(int id)
             continue;
         if (record.kind == TransitionKind::Stinger) {
             const bool preloaded = record.settings.value(QStringLiteral("preload")).toBool();
-            for (const char *key : {"pointType", "point", "audioFade", "monitor", "volumeDb", "preload", "trackMatte",
+            for (const char *key : {"pointType", "point", "audioFade", "monitor", "monitorOn", "volumeDb", "preload", "trackMatte",
                                     "matteLayout", "invertMatte"})
                 record.settings.remove(QLatin1String(key));
             if (preloaded) {
@@ -502,7 +502,11 @@ bool EngineController::buildTransition(SceneId scene, int forced, int forcedMs, 
     out.media = record->media;
     out.point = float(std::clamp(share, 0.001, 0.999));
     out.videoEnd = float(state.duration / duration);
-    out.audioCrossfade = text_of(s, "audioFade", "fade_out_in") == QLatin1String("crossfade");
+    const QString fade = text_of(s, "audioFade", "fade_out_in");
+    out.audioFade = fade == QLatin1String("crossfade")  ? ActiveTransition::AudioFade::Crossfade
+                    : fade == QLatin1String("fade_cut") ? ActiveTransition::AudioFade::OutThenCut
+                    : fade == QLatin1String("cut_fade") ? ActiveTransition::AudioFade::CutThenIn
+                                                        : ActiveTransition::AudioFade::OutThenIn;
     if (s.value(QStringLiteral("trackMatte")).toBool()) {
         const QString layout = text_of(s, "matteLayout", "horizontal");
         out.matte = layout == QLatin1String("vertical") ? ActiveTransition::Matte::Vertical
@@ -740,6 +744,7 @@ void EngineController::addStingerAudio(std::vector<AudioSourceInfo> &list) const
         info.presence = source->presence();
         info.volumeDb = std::clamp(number_of(record.settings, "volumeDb", 0), -96.0, 26.0);
         info.monitor = text_of(record.settings, "monitor", "off");
+        info.monitorOn = text_of(record.settings, "monitorOn", "");
         list.push_back(std::move(info));
     }
 }

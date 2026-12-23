@@ -194,6 +194,7 @@ Panel {
         }
         FluxMenuItem { iconName: "remove"; text: qsTr("Remove"); enabled: EngineController.scenes.length > 1
                    onTriggered: EngineController.removeScene(sceneMenu.sceneIndex) }
+        ColourMenu { onPicked: (color) => EngineController.setSceneColor(sceneMenu.sceneIndex, color) }
         FluxMenuSeparator {}
         /* The transition this scene comes to the program with. */
         FluxMenu {
@@ -340,6 +341,14 @@ Panel {
             label: modelData.name
             detail: modelData.layerCount
             selected: at === EngineController.editIndex
+            Rectangle {
+                visible: sceneRow.modelData.color !== ""
+                width: 3
+                height: parent.height - 6
+                anchors.verticalCenter: parent.verticalCenter
+                radius: Theme.r(1.5)
+                color: sceneRow.modelData.color || "transparent"
+            }
             live: at === EngineController.programIndex
             leading: thumbs ? thumbComponent : null
             onClicked: EngineController.activateScene(at)
@@ -420,6 +429,18 @@ Panel {
                 anchors.margins: 2
                 radius: Theme.r(5)
                 color: tile.selected ? Theme.selection : tileMouse.containsMouse ? Theme.raised : "transparent"
+            }
+            Rectangle {
+                visible: tile.modelData.color !== ""
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: 6
+                anchors.rightMargin: 6
+                anchors.bottomMargin: 2
+                height: 3
+                radius: Theme.r(1.5)
+                color: tile.modelData.color || "transparent"
             }
             SceneThumb {
                 id: tileThumb

@@ -38,6 +38,12 @@ QtObject {
         AppSettings.setValue("projectorScreens", JSON.stringify(next))
     }
 
+    function renameScene(from, to) {
+        if (!assignments.some(a => a.kind === "scene" && a.scene === from)) return
+        AppSettings.setValue("projectorScreens", JSON.stringify(assignments.map(
+            a => a.kind === "scene" && a.scene === from ? Object.assign({}, a, { scene: to }) : a)))
+    }
+
     /* Projector timers on a display (its key) or on projector windows
      * ("windows"). */
     function timersOn(target) { return hiddenTimers.indexOf(target) < 0 }

@@ -173,7 +173,7 @@ public:
     Q_INVOKABLE void renameTransition(int id, const QString &name);
     /* color, colorPoint (%), direction, swipeIn, pattern, softness (%),
      * invert; a stinger: path, point, pointType (ms, frame), audioFade
-     * (fade_out_in, crossfade), monitor (off, only, both), volumeDb. */
+     * (fade_out_in, crossfade, fade_cut, cut_fade), monitor (off, only, both), volumeDb. */
     Q_INVOKABLE void setTransitionSetting(int id, const QString &key, const QVariant &value);
     /* Back to the kind's own values (a stinger keeps its video). */
     Q_INVOKABLE void resetTransitionSettings(int id);
@@ -241,6 +241,7 @@ public:
     Q_INVOKABLE void redo();
     Q_INVOKABLE void renameScene(int index, const QString &name);
     Q_INVOKABLE void setSceneHidden(int index, bool hidden);
+    Q_INVOKABLE void setSceneColor(int index, const QString &color);
     Q_INVOKABLE void removeScene(int index);
     /* Studio mode: puts the scene in preview. Otherwise: cuts to it. */
     Q_INVOKABLE void activateScene(int index);
@@ -597,6 +598,7 @@ signals:
     void pluginSettingsRequested(const QString &key);
     void pluginDockBadgesChanged();
     void scenesChanged();
+    void sceneRenamed(const QString &from, const QString &to);
     void layersChanged();
     void selectionChanged();
     void studioModeChanged();

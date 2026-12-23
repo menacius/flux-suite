@@ -88,6 +88,8 @@ protected:
     /* Capture thread: interleaved stereo, time of the first sample. */
     void push(const float *samples, std::uint32_t frames, double time);
     void pushSilence(std::uint32_t frames, double time);
+    /* Drops everything buffered. Sound that was being heard does not stop on
+     * a sample: its next moment fades out (a hard step is a thump). */
     void reset();
     /* Moves everything buffered by this many seconds (samples prepared ahead
      * for a start whose time was not known yet). */
@@ -96,9 +98,12 @@ protected:
 private:
     void pushLocked(const float *samples, std::uint32_t frames, double time);
     void appendResized(const float *samples, std::uint32_t frames, std::uint32_t wanted);
+    void readBuffered(double start, std::uint32_t frames, float *out); /* with m_mutex held */
 
     mutable std::mutex m_mutex;
     std::deque<float> m_buffer; /* interleaved */
+    std::deque<float> m_tail;   /* fading out after reset(), mixed into the next reads */
+    double m_readEnd = -1e300;  /* where the last read() ended */
     double m_frontTime = 0;     /* time of m_buffer.front() */
     bool m_haveTime = false;
     double m_error = 0;         /* smoothed: reported time - continuous time */

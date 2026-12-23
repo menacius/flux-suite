@@ -79,6 +79,8 @@ public:
     bool start(const std::string &id, const OutputConfig &config, std::string &error);
     void stop(const std::string &id);
     void stopAll();
+    /* A stream that runs drops its connection and opens it again. */
+    void reconnect(const std::string &id);
 
     bool active(const std::string &id) const;
     OutputStatus status(const std::string &id) const;

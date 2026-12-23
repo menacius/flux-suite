@@ -457,11 +457,49 @@ FluxWindow {
                 options: [{ id: "off", label: qsTr("Monitor Off") }, { id: "only", label: qsTr("Monitor Only (mute output)") },
                           { id: "both", label: qsTr("Monitor and Output") }]
             }
+            /* With more than one monitoring device, which of them hear it.
+             * Nothing stored: the first; "-": none. */
+            RowLayout {
+                id: monitoredOn
+                visible: win.kind === "stinger" && OutputController.monitors.length > 1
+                enabled: win.get("monitor", "off") !== "off"
+                opacity: enabled ? 1 : 0.5
+                spacing: 8
+                readonly property var chosen: {
+                    const asked = String(win.get("monitorOn", "")).split(",").filter(id => id !== "")
+                    return OutputController.monitors.map(m => m.id)
+                        .filter((id, i) => asked.length ? asked.includes(id) : i === 0)
+                }
+                function choose(id, on) {
+                    const ids = chosen.filter(other => other !== id)
+                    if (on)
+                        ids.push(id)
+                    win.set("monitorOn", ids.length ? ids.join(",") : "-")
+                }
+                Label { text: qsTr("Monitored on"); Layout.alignment: Qt.AlignTop; Layout.topMargin: 4 }
+                ColumnLayout {
+                    Layout.preferredWidth: 220
+                    Layout.maximumWidth: 220
+                    spacing: 6
+                    Repeater {
+                        model: OutputController.monitors
+                        delegate: FormCheck {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            text: modelData.name
+                            checked: monitoredOn.chosen.indexOf(modelData.id) >= 0
+                            onToggled: monitoredOn.choose(modelData.id, checked)
+                        }
+                    }
+                }
+            }
             Choice {
                 visible: win.kind === "stinger"
                 iconName: "volume"
                 label: qsTr("Audio Fade Style"); key: "audioFade"; fallback: "fade_out_in"
-                options: [{ id: "fade_out_in", label: qsTr("Fade out to transition point then fade in") },
+                options: [{ id: "fade_out_in", label: qsTr("Fade out → fade in") },
+                          { id: "fade_cut", label: qsTr("Fade out → cut") },
+                          { id: "cut_fade", label: qsTr("Cut → fade in") },
                           { id: "crossfade", label: qsTr("Crossfade") }]
             }
             Number { visible: win.stinger; label: qsTr("Volume"); suffix: "dB"; key: "volumeDb"; fallback: 0 }

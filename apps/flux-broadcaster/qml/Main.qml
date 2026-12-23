@@ -437,12 +437,26 @@ ApplicationWindow {
                 onClicked: OutputController.toggleKind("record")
             }
             FluxButton {
+                id: goLiveButton
                 text: OutputController.live ? qsTr("End") + "  " + OutputController.liveTime : qsTr("Go Live")
                 iconName: "stream"
+                /* On air, the icon shows how good the connection is. */
+                leading: OutputController.live && OutputController.streaming ? connectionChip : null
                 tone: OutputController.live ? Theme.live : Theme.accent
                 toneHover: OutputController.live ? Theme.liveHover : Theme.accentHover
                 textColor: Theme.onAccent
-                ToolTip.visible: hovered; ToolTip.text: qsTr("Starts or stops every output marked for Go Live")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Starts or stops every output marked for Go Live")
+                              + (leading ? "\n" + qsTr("Connection: %1").arg(connectionNames.label) : "")
+                SignalBars { id: connectionNames; visible: false; level: OutputController.connectionQuality }
+                Component {
+                    id: connectionChip
+                    SignalIcon {
+                        size: 18
+                        color: Theme.onAccent
+                        level: OutputController.connectionQuality
+                    }
+                }
                 onClicked: OutputController.toggleLive()
             }
         }

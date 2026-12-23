@@ -9,6 +9,8 @@ Button {
     /* On the accent or the on air colour, the text that goes with them. */
     property color textColor: Qt.colorEqual(tone, Theme.accent) || Qt.colorEqual(tone, Theme.live) ? Theme.onAccent : Theme.text
     property bool compact: false
+    /* Something drawn in the icon's place. */
+    property Component leading: null
 
     implicitHeight: compact ? 28 : 32
     leftPadding: text ? 12 : 7
@@ -20,8 +22,14 @@ Button {
 
     contentItem: Row {
         spacing: 6
+        Loader {
+            active: control.leading !== null
+            visible: active
+            sourceComponent: control.leading
+            anchors.verticalCenter: parent.verticalCenter
+        }
         FluxIcon {
-            visible: control.iconName !== ""
+            visible: control.iconName !== "" && control.leading === null
             name: control.iconName
             size: control.compact ? 16 : 18
             color: control.enabled ? control.textColor : Theme.disabled

@@ -75,6 +75,12 @@ QVariantMap defaults()
         {QStringLiteral("timersTimeWarningDuration"), 5},
         {QStringLiteral("timersTimeWarningColor"), QStringLiteral("#ffaa00")},
         {QStringLiteral("timersTimeWarningOpacity"), 220},
+        {QStringLiteral("reconnect"), true},          /* streams: see Muxer and OutputController */
+        {QStringLiteral("reconnectDelay"), 2},        /* seconds */
+        {QStringLiteral("reconnectAttempts"), 0},     /* 0: no limit */
+        {QStringLiteral("reconnectTimeout"), 10},     /* seconds */
+        {QStringLiteral("reconnectOnPoor"), false},
+        {QStringLiteral("reconnectPoorSeconds"), 20},
         {QStringLiteral("remoteEnabled"), false},
         {QStringLiteral("remotePort"), 4455},
         {QStringLiteral("remoteAuth"), true},

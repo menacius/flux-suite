@@ -214,22 +214,7 @@ Panel {
             FluxMenuItem { iconName: "center-h"; text: qsTr("Center horizontally"); onTriggered: EngineController.transformSelected("center_h") }
             FluxMenuItem { iconName: "center-v"; text: qsTr("Center vertically"); onTriggered: EngineController.transformSelected("center_v") }
         }
-        FluxMenu {
-            title: qsTr("Colour"); iconName: "palette"
-            Repeater {
-                model: [{ value: "", label: qsTr("None") }, { value: "#c0392b", label: qsTr("Red") },
-                        { value: "#d68910", label: qsTr("Orange") }, { value: "#b7950b", label: qsTr("Yellow") },
-                        { value: "#1e8449", label: qsTr("Green") }, { value: "#1f618d", label: qsTr("Blue") },
-                        { value: "#7d3c98", label: qsTr("Purple") }]
-                delegate: FluxMenuItem {
-                    required property var modelData
-                    iconName: modelData.value ? "palette" : "none"
-                    iconColor: modelData.value || Theme.muted
-                    text: modelData.label
-                    onTriggered: EngineController.setSelectedColor(modelData.value)
-                }
-            }
-        }
+        ColourMenu { onPicked: (color) => EngineController.setSelectedColor(color) }
         FluxMenu {
             title: qsTr("Blending mode"); iconName: "stack-2"
             Repeater {

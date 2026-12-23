@@ -5,7 +5,9 @@
 #include "engine/media/asio-input.h"
 #include "engine/media/audio-filters.h"
 #include "engine/media/audio-mixer.h"
+#include "engine/media/connection-quality.h"
 #include "engine/media/media-clock.h"
+#include "engine/media/muxer.h"
 #include "engine/luma-wipes.h"
 #include "engine/scene.h"
 #include "engine/projector-timers.h"
@@ -122,6 +124,34 @@ std::string media_source_decodes_on_gpu()
     if (source.queuedOnGpu() != source.queued())
         return "pictures read back with the engine's device";
     return {};
+}
+
+/* Sound that is cut while it plays fades out over a moment instead of
+ * stopping on a sample. */
+std::string audio_cut_does_not_thump()
+{
+    struct Input final : media::AudioInput {
+        std::string status() const override { return {}; }
+        using media::AudioInput::push;
+        using media::AudioInput::reset;
+    } input;
+    constexpr std::uint32_t kBlock = 480;
+    const std::vector<float> level(std::size_t(kBlock) * 4 * media::kAudioChannels, 0.5f);
+    std::vector<float> out(std::size_t(kBlock) * media::kAudioChannels);
+    const double step = double(kBlock) / media::kAudioRate;
+    input.push(level.data(), kBlock * 4, 1.0);
+    input.read(1.0, kBlock, out.data());
+    input.reset();
+    float last = 0.5f;
+    for (int block = 1; block <= 3; ++block) {
+        input.read(1.0 + block * step, kBlock, out.data());
+        for (std::size_t i = 0; i < out.size(); i += media::kAudioChannels) {
+            if (std::abs(out[i] - last) > 0.002f)
+                return "a step of " + std::to_string(out[i] - last);
+            last = out[i];
+        }
+    }
+    return last == 0.0f ? std::string() : "did not fall silent";
 }
 
 /* A file that starts after the transition: ready on its first picture and
@@ -558,7 +588,18 @@ std::string transition_rules()
     if (std::abs(early.out - 0.5f) > 1e-4f || early.in != 0.0f || at.out > 1e-4f || at.in > 1e-4f ||
         late.out != 0.0f || std::abs(late.in - 0.5f) > 1e-4f)
         return "a stinger does not fade out to its point and in after it";
-    stinger.audioCrossfade = true;
+    using Fade = std::remove_reference_t<decltype(stinger.audioFade)>;
+    for (const Fade fade : {Fade::OutThenCut, Fade::CutThenIn}) {
+        stinger.audioFade = fade;
+        const double p = stinger.point;
+        const auto before = engine::transition_levels(stinger, p * 0.5);
+        const auto after = engine::transition_levels(stinger, p + (1.0 - p) * 0.5);
+        const bool cutsIn = fade == Fade::OutThenCut;
+        if (std::abs(before.out - (cutsIn ? 0.5f : 1.0f)) > 1e-4f || before.in != 0.0f || after.out != 0.0f ||
+            std::abs(after.in - (cutsIn ? 1.0f : 0.5f)) > 1e-4f)
+            return "a stinger's fade and cut are wrong";
+    }
+    stinger.audioFade = Fade::Crossfade;
     if (const auto l = engine::transition_levels(stinger, 0.25); std::abs(l.out - 0.75f) > 1e-4f || std::abs(l.in - 0.25f) > 1e-4f)
         return "a stinger's crossfade is not OBS's (even)";
 
@@ -1379,6 +1420,51 @@ std::string gpu_stall_names_the_missing_signal()
     return {};
 }
 
+std::string connection_quality_rules()
+{
+    using media::MuxerState;
+    const auto level = [](double congestion, double sinceDrop, double sinceReconnect) {
+        return media::connection_quality(MuxerState::Active, congestion, sinceDrop, sinceReconnect);
+    };
+    if (level(0.0, 1e9, 1e9) != 4 || level(0.1, 1e9, 1e9) != 3 || level(0.3, 1e9, 1e9) != 2 ||
+        level(0.6, 1e9, 1e9) != 1)
+        return "congestion";
+    if (level(0.0, 5.0, 1e9) != 1 || level(0.0, 1e9, 5.0) != 2)
+        return "recent trouble";
+    if (media::connection_quality(MuxerState::Reconnecting, 0, 1e9, 1e9) != 0 ||
+        media::connection_quality(MuxerState::Connecting, 0, 1e9, 1e9) != -1)
+        return "states";
+    return {};
+}
+
+/* Nothing listens: the output gives up as its settings say. */
+std::string stream_gives_up_as_told()
+{
+    for (const bool reconnect : {false, true}) {
+        media::MuxerSettings target;
+        target.url = "rtmp://127.0.0.1:1/live/none";
+        target.format = "flv";
+        target.network = true;
+        target.reconnect = reconnect;
+        target.maxRetries = 2;
+        target.retrySeconds = 1;
+        target.timeoutSeconds = 3;
+        media::StreamInfo video, audio;
+        video.type = media::MediaType::Video;
+        audio.type = media::MediaType::Audio;
+        const double begin = media::now_seconds();
+        media::Muxer muxer(target, video, audio, {});
+        while (muxer.stats().state != media::MuxerState::Failed && media::now_seconds() - begin < 30)
+            Sleep(50);
+        if (muxer.stats().state != media::MuxerState::Failed)
+            return reconnect ? "still trying after its attempts" : "tried again though told not to";
+        /* Two waits of a second come before giving up. */
+        if (reconnect && media::now_seconds() - begin < 2.0)
+            return "gave up without waiting";
+    }
+    return {};
+}
+
 int main()
 {
     const std::vector<std::pair<const char *, std::function<std::string()>>> tests = {
@@ -1390,6 +1476,7 @@ int main()
         {"hidden source keeps few pictures", hidden_source_keeps_few_pictures},
         {"media source decodes on the GPU", media_source_decodes_on_gpu},
         {"media source waits for the transition", media_source_waits_for_the_transition},
+        {"audio cut does not thump", audio_cut_does_not_thump},
         {"media source starts at the transition point", media_source_starts_at_the_transition_point},
         {"media source stops by its start rule", media_source_stops_by_its_start_rule},
         {"media source is held for an editor", media_source_is_held_for_an_editor},
@@ -1400,6 +1487,8 @@ int main()
         {"media settings change in place", media_settings_change_in_place},
         {"transition sound follows the picture", transition_sound_follows_the_picture},
         {"transition rules", transition_rules},
+        {"connection quality rules", connection_quality_rules},
+        {"stream gives up as told", stream_gives_up_as_told},
         {"mixer mono and pan", mixer_mono_and_pan},
         {"projector timer rules", projector_timer_rules},
         {"teleprompter rules", teleprompter_rules},

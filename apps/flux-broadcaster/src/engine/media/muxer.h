@@ -4,8 +4,8 @@
  * shared encoders' packets on its own thread.
  *
  * - It starts on a video keyframe; its timestamps count from there.
- * - A stream reconnects on its own after a network error, and continues
- *   from the next keyframe.
+ * - A stream reconnects on its own after a network error (unless told not
+ *   to), and continues from the next keyframe.
  * - When the network cannot keep up and more than kMaxQueueSeconds of video
  *   wait, queued video is dropped up to the next keyframe (audio is kept),
  *   and counted as dropped frames. */
@@ -33,6 +33,11 @@ struct MuxerSettings {
     /* Muxer options (FFmpeg names), e.g. WHIP's "authorization" or HLS's
      * "hls_time". */
     std::map<std::string, std::string> options;
+    /* Network only. */
+    bool reconnect = true;       /* off: a lost connection ends the output */
+    double retrySeconds = 2;     /* waited before each new attempt */
+    int maxRetries = 0;          /* attempts in a row; 0: no limit */
+    double timeoutSeconds = 10;  /* silence after which the connection is lost */
 };
 
 enum class MuxerState { Connecting, Active, Reconnecting, Failed, Stopped };
@@ -46,6 +51,9 @@ struct MuxerStats {
     std::uint64_t droppedFrames = 0;
     std::uint32_t reconnects = 0;
     double seconds = 0;             /* duration written */
+    /* Network only: the video waiting to be sent, as a share of
+     * kMaxQueueSeconds (0: keeping up, 1: frames are dropped). */
+    double congestion = 0;
 };
 
 class Muxer {
@@ -60,6 +68,8 @@ public:
     Muxer &operator=(const Muxer &) = delete;
 
     void push(const PacketPtr &packet);
+    /* Network only: drops the connection and opens it again. */
+    void reconnect();
     MuxerStats stats() const;
     const MuxerSettings &settings() const { return m_settings; }
 
@@ -68,6 +78,8 @@ public:
 private:
     void run();
     bool open();
+    /* Waits before the next attempt; false when there is to be none. */
+    bool waitRetry();
     void close(bool trailer);
     bool write(const PacketPtr &packet);
     bool writePacket(const EncodedPacket &packet);
@@ -85,6 +97,7 @@ private:
     bool m_dropUntilKeyframe = false;
     std::atomic<bool> m_stopping{false};
     std::atomic<bool> m_abort{false};
+    std::atomic<bool> m_restart{false}; /* reconnect() asked */
     /* steady_clock ms after which network calls give up; 0: no deadline */
     std::atomic<std::int64_t> m_abortAtMs{0};
     std::thread m_thread;
@@ -100,6 +113,7 @@ private:
     std::int64_t m_lastAudioDts = INT64_MIN;
     std::int64_t m_windowStart = 0;
     std::int64_t m_windowBytes = 0;
+    int m_retries = 0; /* attempts since the last connection */
 
     mutable std::mutex m_statsMutex;
     MuxerStats m_stats;

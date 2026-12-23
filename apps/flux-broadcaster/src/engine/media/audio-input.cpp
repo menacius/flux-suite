@@ -167,6 +167,16 @@ std::string default_audio_device(bool outputs)
 void AudioInput::reset()
 {
     std::lock_guard lock(m_mutex);
+    /* Only what is next to be heard: samples waiting for a later start are
+     * not, and an empty buffer leaves an earlier tail to finish. */
+    if (m_haveTime && !m_buffer.empty() && std::abs(m_frontTime - m_readEnd) < 0.02) {
+        constexpr std::size_t kFade = std::size_t(kAudioRate) / 50; /* 20 ms */
+        const std::size_t frames = std::min(kFade, m_buffer.size() / kAudioChannels);
+        m_tail.assign(m_buffer.begin(), m_buffer.begin() + std::ptrdiff_t(frames * kAudioChannels));
+        for (std::size_t f = 0; f < frames; ++f)
+            for (std::size_t ch = 0; ch < kAudioChannels; ++ch)
+                m_tail[f * kAudioChannels + ch] *= 1.0f - float(f + 1) / float(frames);
+    }
     m_buffer.clear();
     m_haveTime = false;
     m_error = 0;
@@ -324,6 +334,16 @@ void AudioInput::read(double start, std::uint32_t frames, float *out)
 {
     std::fill(out, out + std::size_t(frames) * kAudioChannels, 0.0f);
     std::lock_guard lock(m_mutex);
+    readBuffered(start, frames, out);
+    const std::size_t tail = std::min(m_tail.size(), std::size_t(frames) * kAudioChannels);
+    for (std::size_t i = 0; i < tail; ++i)
+        out[i] += m_tail[i];
+    m_tail.erase(m_tail.begin(), m_tail.begin() + std::ptrdiff_t(tail));
+    m_readEnd = start + double(frames) / kAudioRate;
+}
+
+void AudioInput::readBuffered(double start, std::uint32_t frames, float *out)
+{
     std::size_t buffered = m_buffer.size() / kAudioChannels;
     if (!m_haveTime || buffered == 0)
         return;

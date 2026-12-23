@@ -186,6 +186,8 @@ struct Scene {
     std::vector<VideoFilter> filters;
     /* Left out of the Scenes dock's list unless it shows all scenes. */
     bool hidden = false;
+    /* Marks the scene in the dock (#rrggbb); empty: none. */
+    std::string color;
 
     /* The layers drawn on a canvas, and whether they are in that canvas's
      * own coordinates (false: main-canvas coordinates, to be mapped). */
@@ -263,7 +265,10 @@ struct ActiveTransition {
     bool invert = false;           /* LumaWipe */
     SourceId media = 0;            /* Stinger: the video */
     float point = 0.5f;            /* Stinger: the share at which the scenes are cut */
-    bool audioCrossfade = false;   /* Stinger: crossfade instead of out, then in */
+    /* Stinger: its sound. Out to the point and then in; crossfaded; out to
+     * the point and then cut in; or cut at the point and then faded in. */
+    enum class AudioFade { OutThenIn, Crossfade, OutThenCut, CutThenIn };
+    AudioFade audioFade = AudioFade::OutThenIn;
     /* Stinger with a track matte (OBS's): the scenes mix by the matte's
      * brightness instead of cutting at the point (which is then the sound's
      * only). Horizontal: the stinger on the left of the video, the matte on

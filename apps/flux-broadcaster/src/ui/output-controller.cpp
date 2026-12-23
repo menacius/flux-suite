@@ -1,4 +1,5 @@
 #include "output-controller.h"
+#include "engine/media/connection-quality.h"
 #include "language.h"
 #include "engine/media/media-clock.h"
 
@@ -533,9 +534,11 @@ QVariantMap OutputController::status() const
         const media::MuxerStats &stats = status.stats;
         QVariantMap map;
         map[QStringLiteral("state")] = stateName(status);
-        map[QStringLiteral("time")] = clock_text(status.kind == OutputKind::Replay
-                                                     ? stats.seconds
-                                                     : (status.active ? stats.seconds : 0));
+        map[QStringLiteral("time")] = clock_text(status.active ? runningSeconds(o.id) : 0);
+        const auto run = m_runs.find(o.id);
+        const bool watched = status.active && run != m_runs.end();
+        map[QStringLiteral("quality")] = watched ? run->second.quality : -1;
+        map[QStringLiteral("congestion")] = watched ? qRound(100.0 * run->second.congestion) : 0;
         map[QStringLiteral("seconds")] = stats.seconds;
         map[QStringLiteral("kbps")] = qRound(stats.kbps);
         map[QStringLiteral("frames")] = qulonglong(stats.frames);
@@ -632,12 +635,68 @@ QString OutputController::liveTime() const
 {
     double seconds = 0;
     for (const Output &o : m_outputs)
-        if (o.goLive) {
-            const media::OutputStatus status = m_manager->status(o.id.toStdString());
-            if (status.active)
-                seconds = std::max(seconds, status.stats.seconds);
-        }
+        if (o.goLive && m_manager->active(o.id.toStdString()))
+            seconds = std::max(seconds, runningSeconds(o.id));
     return clock_text(seconds);
+}
+
+int OutputController::connectionQuality() const
+{
+    int worst = -1;
+    for (const Output &o : m_outputs) {
+        if (!o.goLive || o.kind != QLatin1String("stream") || !m_manager->active(o.id.toStdString()))
+            continue;
+        const auto run = m_runs.find(o.id);
+        if (run != m_runs.end() && run->second.quality >= 0)
+            worst = worst < 0 ? run->second.quality : std::min(worst, run->second.quality);
+    }
+    return worst;
+}
+
+double OutputController::runningSeconds(const QString &id) const
+{
+    const auto run = m_runs.find(id);
+    return run == m_runs.end() ? 0.0 : media::now_seconds() - run->second.since;
+}
+
+void OutputController::watchRun(const Output &output, const media::OutputStatus &status)
+{
+    const double now = media::now_seconds();
+    const auto [found, started] = m_runs.try_emplace(output.id);
+    Run &run = found->second;
+    if (started)
+        run.since = now;
+    if (output.kind != QLatin1String("stream"))
+        return;
+    const media::MuxerStats &stats = status.stats;
+    if (stats.droppedFrames > run.dropped)
+        run.droppedAt = now;
+    if (stats.reconnects > run.reconnects)
+        run.reconnectedAt = now;
+    run.dropped = stats.droppedFrames;
+    run.reconnects = stats.reconnects;
+    /* Up at once, down slowly: the bars do not flicker. */
+    run.congestion = std::max(stats.congestion, run.congestion * 0.9 + stats.congestion * 0.1);
+    run.quality = media::connection_quality(stats.state, run.congestion, now - run.droppedAt,
+                                            now - run.reconnectedAt);
+
+    /* A connection that stays poor is opened anew, when asked for. */
+    const QVariantMap settings = AppSettings::instance()->values();
+    if (run.quality != 1 || !settings.value(QStringLiteral("reconnect")).toBool() ||
+        !settings.value(QStringLiteral("reconnectOnPoor")).toBool()) {
+        run.poorSince = -1;
+        return;
+    }
+    if (run.poorSince < 0)
+        run.poorSince = now;
+    const double limit = std::max(15.0, settings.value(QStringLiteral("reconnectPoorSeconds")).toDouble());
+    if (now - run.poorSince >= limit) {
+        std::fprintf(stderr, "[output] %s: poor for %.0f s, reconnecting\n", qPrintable(output.name), limit);
+        m_manager->reconnect(output.id.toStdString());
+        run.poorSince = -1;
+        run.droppedAt = -1e9;
+        run.congestion = 0;
+    }
 }
 
 void OutputController::pollStatus()
@@ -685,8 +744,11 @@ void OutputController::pollStatus()
     }
     for (Output &o : m_outputs) {
         const media::OutputStatus status = m_manager->status(o.id.toStdString());
-        if (!status.active)
+        if (!status.active) {
+            m_runs.erase(o.id);
             continue;
+        }
+        watchRun(o, status);
         /* Surface new output errors once. */
         const QString error = flux::broadcaster::ui::engineText(QString::fromStdString(status.stats.error));
         if (!error.isEmpty() && error != o.lastError) {
@@ -773,6 +835,11 @@ bool OutputController::startOutput(Output &o)
         }
         media::MuxerSettings &target = config.target;
         target.network = true;
+        const QVariantMap settings = AppSettings::instance()->values();
+        target.reconnect = settings.value(QStringLiteral("reconnect")).toBool();
+        target.retrySeconds = std::clamp(settings.value(QStringLiteral("reconnectDelay")).toDouble(), 1.0, 60.0);
+        target.maxRetries = std::max(0, settings.value(QStringLiteral("reconnectAttempts")).toInt());
+        target.timeoutSeconds = std::clamp(settings.value(QStringLiteral("reconnectTimeout")).toDouble(), 3.0, 60.0);
         if (o.protocol == QLatin1String("srt")) {
             /* The key, when set, is the stream id the server expects. */
             QUrl url(server);

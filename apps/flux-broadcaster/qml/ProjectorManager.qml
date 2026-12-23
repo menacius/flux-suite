@@ -74,7 +74,15 @@ Item {
         if (screen) Screens.assign(screen, "", "", 0)
     }
 
+    /* Full screen is what the display shows (Screens, and so Settings →
+     * Projectors, which opens it); a window is kept here. */
     function open(kind, sceneId, canvas, screenIndex) {
+        const screen = Qt.application.screens[screenIndex]
+        if (screen) {
+            const scene = EngineController.scenes.find(s => Number(s.id) === sceneId)
+            Screens.assign(screen, kind, kind === "scene" && scene ? scene.name : "", canvas)
+            return
+        }
         projectors.append({ number: nextNumber++, kind: kind, sceneId: sceneId, canvas: canvas,
                             screenIndex: screenIndex })
         store()
@@ -139,6 +147,8 @@ Item {
     /* A removed scene takes its projectors. */
     Connections {
         target: EngineController
+        /* A display keeps its scene by name. */
+        function onSceneRenamed(from, to) { Screens.renameScene(from, to) }
         function onScenesChanged() {
             manager.sync()
             for (let i = projectors.count - 1; i >= 0; --i) {

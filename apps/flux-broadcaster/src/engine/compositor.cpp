@@ -72,10 +72,16 @@ TransitionLevels transition_levels(const ActiveTransition &transition, double pr
         return {(1.0f - t) * (1.0f - obs_smoothstep(0.0f, point, t)), t * obs_smoothstep(point, 1.0f, t)};
     }
     case TransitionKind::Stinger:
-        if (!transition.audioCrossfade) {
-            /* Out until the transition point, then in. */
+        if (transition.audioFade != ActiveTransition::AudioFade::Crossfade) {
             const float point = std::clamp(transition.point, 0.0001f, 0.9999f);
-            return {1.0f - std::min(t / point, 1.0f), 1.0f - std::min((1.0f - t) / (1.0f - point), 1.0f)};
+            const float fadeOut = 1.0f - std::min(t / point, 1.0f);
+            const float fadeIn = 1.0f - std::min((1.0f - t) / (1.0f - point), 1.0f);
+            const bool past = t >= point;
+            if (transition.audioFade == ActiveTransition::AudioFade::OutThenCut)
+                return {fadeOut, past ? 1.0f : 0.0f};
+            if (transition.audioFade == ActiveTransition::AudioFade::CutThenIn)
+                return {past ? 0.0f : 1.0f, fadeIn};
+            return {fadeOut, fadeIn}; /* out until the transition point, then in */
         }
         return {1.0f - t, t};
     default: return {1.0f - t, t};

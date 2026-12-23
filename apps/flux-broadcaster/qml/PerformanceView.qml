@@ -184,6 +184,38 @@ Flickable {
             }
         }
 
+        /* One row per stream that runs: how good its connection is. */
+        Repeater {
+            model: OutputController.outputs.filter(o => o.kind === "stream")
+            delegate: RowLayout {
+                id: connection
+                required property var modelData
+                readonly property var info: OutputController.status[modelData.id] || ({})
+                visible: (info.state || "off") !== "off"
+                Layout.fillWidth: true
+                spacing: 8
+                HoverHandler { id: connectionHover }
+                ToolTip.visible: connectionHover.hovered
+                ToolTip.text: qsTr("Waiting to be sent: %1 % of the limit, at which frames are dropped.").arg(info.congestion || 0)
+                              + "\n" + qsTr("dropped %1 (%2 %) · reconnections %3")
+                                    .arg(info.dropped || 0).arg(Number(info.droppedPercent || 0).toFixed(2)).arg(info.reconnects || 0)
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("Connection") + " · " + connection.modelData.name
+                    color: Theme.muted
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.smallFontSize
+                    elide: Text.ElideRight
+                }
+                Text {
+                    text: bars.label
+                    color: bars.level >= 0 && bars.level < 3 ? bars.tone : Theme.text
+                    font.family: Theme.monoFamily
+                    font.pixelSize: Theme.smallFontSize
+                }
+                SignalBars { id: bars; level: connection.info.quality === undefined ? -1 : connection.info.quality }
+            }
+        }
         Line {
             label: qsTr("Network adapters (all programs)")
             value: root.v.uploadKbps >= 0

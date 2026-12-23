@@ -135,12 +135,33 @@ Rectangle {
                 MouseArea { id: encodeMouse; anchors.fill: parent; hoverEnabled: true }
             }
             Text {
-                visible: (card.kind !== "replay" || !card.running) && (card.width >= 220 || card.running)
-                text: card.running ? (card.info.time || "00:00:00") : card.stateText()
-                color: card.running ? card.stateColor : Theme.muted
-                font.family: card.running ? Theme.monoFamily : Theme.fontFamily
+                visible: !card.running && card.width >= 220
+                text: card.stateText()
+                color: Theme.muted
+                font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
                 font.weight: Font.Bold
+            }
+            /* How long it has been running. */
+            Rectangle {
+                visible: card.running
+                Layout.preferredHeight: 22
+                Layout.preferredWidth: runningTime.implicitWidth + 14
+                radius: Theme.r(4)
+                color: Qt.rgba(card.stateColor.r, card.stateColor.g, card.stateColor.b, 0.16)
+                border.color: card.stateColor
+                ToolTip.visible: timeHover.hovered
+                ToolTip.text: qsTr("Running for")
+                HoverHandler { id: timeHover }
+                Text {
+                    id: runningTime
+                    anchors.centerIn: parent
+                    text: card.info.time || "00:00:00"
+                    color: Theme.bright
+                    font.family: Theme.monoFamily
+                    font.pixelSize: Theme.fontSize
+                    font.weight: Font.Bold
+                }
             }
             FluxButton {
                 visible: card.kind === "replay" && card.running

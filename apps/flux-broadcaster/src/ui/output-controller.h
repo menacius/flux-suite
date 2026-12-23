@@ -45,7 +45,8 @@ class OutputController : public QObject {
     /* Output id -> state (off, connecting, live, reconnecting, failed), time,
      * kbps, dropped, droppedPercent, megabytes, error, target, encode
      * ("A", "B"...), encodeLabel, shared (outputs in the same encode),
-     * lastSaved. */
+     * lastSaved, quality (streams, as connectionQuality), congestion (percent).
+     * time: how long the output has been running. */
     Q_PROPERTY(QVariantMap status READ status NOTIFY statusChanged)
     /* Running encodes: letter, label, feedLabel, outputs (names), encodeMs, skipped. */
     Q_PROPERTY(QVariantList encodes READ encodes NOTIFY statusChanged)
@@ -54,6 +55,9 @@ class OutputController : public QObject {
     /* Some output that Go Live starts is running. */
     Q_PROPERTY(bool live READ live NOTIFY statusChanged)
     Q_PROPERTY(QString liveTime READ liveTime NOTIFY statusChanged)
+    /* The worst connection of the Go Live streams that run: 4 excellent,
+     * 3 good, 2 fair, 1 poor, 0 no connection, -1 none runs or not known. */
+    Q_PROPERTY(int connectionQuality READ connectionQuality NOTIFY statusChanged)
     Q_PROPERTY(bool encoderAvailable READ encoderAvailable CONSTANT)
     Q_PROPERTY(QString encoderProblem READ encoderProblem CONSTANT)
     /* The mixer: every source with sound that is in the program or the
@@ -99,6 +103,7 @@ public:
     bool recording() const;
     bool live() const;
     QString liveTime() const;
+    int connectionQuality() const;
     bool encoderAvailable() const { return m_encoderAvailable; }
     QString encoderProblem() const { return m_encoderProblem; }
     QVariantList channels() const;
@@ -257,6 +262,18 @@ private:
         bool reported = false;
     };
     std::map<QString, InputWatch> m_inputWatch;
+    /* One run of an output, from its start to its stop. */
+    struct Run {
+        double since = 0; /* media::now_seconds() */
+        double congestion = 0, droppedAt = -1e9, reconnectedAt = -1e9;
+        std::uint64_t dropped = 0;
+        std::uint32_t reconnects = 0;
+        int quality = -1;
+        double poorSince = -1;
+    };
+    std::map<QString, Run> m_runs;
+    double runningSeconds(const QString &id) const;
+    void watchRun(const Output &output, const flux::broadcaster::media::OutputStatus &status);
     struct Monitor {
         QString id;     /* "mon1", ... */
         QString name;
