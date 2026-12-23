@@ -167,6 +167,71 @@ std::string media_source_waits_for_the_transition()
     return {};
 }
 
+/* A file that starts at the transition point: waits before it, plays from
+ * it, and goes on if the T-bar is taken back. FLUX_TEST_MEDIA. */
+std::string media_source_starts_at_the_transition_point()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    engine::MediaSettings settings;
+    settings.path = path;
+    settings.start = engine::MediaStart::AtTransitionPoint;
+    engine::MediaSource source(settings);
+    const auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    pause(1200);
+    source.setOnAir(engine::OnAir::Entering, media::now_seconds());
+    pause(300);
+    if (!source.state().waiting)
+        return "started before the transition point";
+    source.setOnAir(engine::OnAir::PastPoint, media::now_seconds());
+    pause(500);
+    if (source.state().waiting || source.state().position < 0.2)
+        return "did not start at the transition point";
+    source.setOnAir(engine::OnAir::Entering, media::now_seconds());
+    pause(300);
+    if (source.state().waiting || source.state().position < 0.5)
+        return "stopped when the transition was taken back";
+    source.setOnAir(engine::OnAir::Off, media::now_seconds());
+    pause(700);
+    if (!source.state().waiting)
+        return "did not go back to the start when it left the program";
+    return {};
+}
+
+/* A stinger's editor holds the waiting video on a picture: that place, not
+ * moving; and it still starts from the beginning on air. FLUX_TEST_MEDIA. */
+std::string media_source_is_held_for_an_editor()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    engine::MediaSettings settings;
+    settings.path = path;
+    settings.start = engine::MediaStart::WithProgram;
+    engine::MediaSource source(settings);
+    const auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    pause(1200);
+    for (const double at : {2.0, 1.0, 3.0}) {
+        source.hold(at);
+        pause(500);
+        if (!source.state().waiting || source.queued() == 0)
+            return "no picture held at " + std::to_string(at);
+    }
+    source.setOnAir(engine::OnAir::On, media::now_seconds());
+    pause(700);
+    const auto state = source.state();
+    if (state.waiting || state.position < 0.3 || state.position > 1.0)
+        return "did not start from the beginning: " + std::to_string(state.position);
+    source.hold(2.0);
+    pause(300);
+    if (source.state().waiting)
+        return "held while on air";
+    return {};
+}
+
 /* Preload Video to RAM (decodeToMemory): the whole file is decoded on
  * opening, then plays from memory at its pace, and plays again from the
  * start. FLUX_TEST_MEDIA. */
@@ -1235,6 +1300,8 @@ int main()
         {"hidden source keeps few pictures", hidden_source_keeps_few_pictures},
         {"media source decodes on the GPU", media_source_decodes_on_gpu},
         {"media source waits for the transition", media_source_waits_for_the_transition},
+        {"media source starts at the transition point", media_source_starts_at_the_transition_point},
+        {"media source is held for an editor", media_source_is_held_for_an_editor},
         {"media source plays decoded from memory", media_source_plays_decoded_from_memory},
         {"media source leaves out a stream", media_source_leaves_out_a_stream},
         {"media source holds and closes", media_source_holds_and_closes},

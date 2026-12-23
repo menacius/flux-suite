@@ -494,14 +494,23 @@ void MediaSource::setOnAir(OnAir state, double timeSeconds)
 {
     if (m_network)
         return;
-    const bool on = m_settings.start == MediaStart::AfterTransition ? state == OnAir::On : state != OnAir::Off;
     {
         std::lock_guard lock(m_mutex);
+        bool on = state != OnAir::Off;
+        if (m_settings.start == MediaStart::AfterTransition)
+            on = state == OnAir::On;
+        else if (m_settings.start == MediaStart::AtTransitionPoint)
+            /* Once started it goes on, also if the T-bar is taken back. */
+            on = state == OnAir::On || state == OnAir::PastPoint || (m_started && on);
         if (on == m_started)
             return;
         m_started = on;
         if (on) {
-            if (m_waiting)
+            m_keepPaused = false;
+            if (m_looking) {
+                m_looking = m_held = false;
+                m_command = Command::Restart;
+            } else if (m_waiting)
                 /* A little before the frame's time, so that pictures at the
                  * canvas's own rate fall clearly inside their frames. */
                 startLocked(timeSeconds - 0.002);
@@ -514,6 +523,7 @@ void MediaSource::setOnAir(OnAir state, double timeSeconds)
             m_held = false;
         } else if (m_settings.start != MediaStart::Always) {
             if (m_settings.restartOnActive) {
+                m_waitAt = 0;
                 m_command = Command::Wait;
             } else if (!m_paused && !m_ended && !m_waiting) {
                 m_command = Command::Pause;
@@ -688,6 +698,7 @@ void MediaSource::seek(double seconds, bool keepPaused)
         if (m_network)
             return;
         m_keepPaused = keepPaused && m_paused;
+        m_looking = false;
         m_command = Command::Seek;
         m_seekTo = std::max(0.0, seconds);
     }
@@ -851,6 +862,35 @@ bool MediaSource::decodeAll(Decoder &d, Decoded &out)
     std::lock_guard lock(m_mutex);
     m_decodedShare = 1;
     return true;
+}
+
+void MediaSource::hold(double seconds)
+{
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_network || m_started)
+            return;
+        /* Waiting there: the picture at that place, and no further. */
+        m_keepPaused = false;
+        m_looking = true;
+        m_waitAt = std::max(0.0, seconds);
+        m_command = Command::Wait;
+    }
+    m_wake.notify_all();
+}
+
+void MediaSource::rest()
+{
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_network || m_started || (m_waiting && !m_looking) || m_settings.start == MediaStart::Always)
+            return;
+        m_keepPaused = false;
+        m_looking = false;
+        m_waitAt = 0;
+        m_command = Command::Wait;
+    }
+    m_wake.notify_all();
 }
 
 void MediaSource::run()
@@ -1190,8 +1230,11 @@ bool MediaSource::playOnce(Decoder &d)
         std::lock_guard lock(m_mutex);
         m_waiting = false;
         m_base = media::now_seconds() + kPreroll - position;
-        if (wait)
+        if (wait) {
             waitLocked();
+            /* The picture there, not the file's first, is the one that is due. */
+            m_base -= position;
+        }
         m_ended = false;
         m_paused = false;
     };
@@ -1533,7 +1576,12 @@ bool MediaSource::playOnce(Decoder &d)
             }
             continue;
         } else if (command == Command::Wait) {
-            seekTo(0, true);
+            double at;
+            {
+                std::lock_guard lock(m_mutex);
+                at = m_waitAt;
+            }
+            seekTo(at, true);
         }
 
         /* Decoded into memory: the next frame from there. */

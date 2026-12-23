@@ -200,7 +200,7 @@ private:
     void renderFrame(const RenderState &state, double time);
     void addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle target, media::VideoColor color,
                            std::uint32_t width, std::uint32_t height);
-    void addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor);
+    void addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor, bool keepAlpha = false);
     /* An opaque canvas picture at a smaller size: a new canvas texture. */
     RGHandle addScalePass(RenderGraph &graph, RGHandle picture, std::uint32_t width, std::uint32_t height);
     /* A canvas composited once a frame at its own size (toneMapHdr, keys),

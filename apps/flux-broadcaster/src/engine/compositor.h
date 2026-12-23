@@ -56,7 +56,8 @@ public:
 
     /* One source fitted into the target (an ISO recording). */
     void buildSource(SourceFrameContext &frame, SourceId source, RGHandle target, std::uint32_t width,
-                     std::uint32_t height, const SourceLookup &sources, bool toneMapHdr);
+                     std::uint32_t height, const SourceLookup &sources, bool toneMapHdr,
+                     float clearAlpha = 1.0f);
 
     /* One scene as the canvas shows it, at width x height (a thumbnail). */
     void buildScene(SourceFrameContext &frame, const RenderState &state, SceneId scene, CanvasId canvas,

@@ -769,10 +769,11 @@ FluxWindow {
                     id: startRow
                     visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
                     label: qsTr("Starts playing")
-                    SettingChoice { icons: ["play", "scene", "transition"];
+                    SettingChoice { icons: ["play", "scene", "cue", "transition"];
                         Layout.fillWidth: true
                         options: [{id: "always", label: qsTr("Immediately")},
                                   {id: "program", label: qsTr("When its scene enters the program")},
+                                  {id: "point", label: qsTr("At transition point")},
                                   {id: "transition", label: qsTr("After the transition to the program")}]
                         value: win.settings.start || "always"
                         onChosen: (id) => win.set("start", id)

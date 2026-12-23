@@ -15,11 +15,12 @@ FluxWindow {
     readonly property string kind: info.kind || ""
 
     title: qsTr("Transition: %1").arg(info.name || "")
-    width: 460
-    height: 720
-    minimumWidth: 420
-    minimumHeight: 520
+    width: 500
+    height: 840
+    minimumWidth: 460
+    minimumHeight: 560
 
+    readonly property bool stinger: kind === "stinger"
     property real progress: 0
     readonly property string previewSource: {
         const dirs = { left: 0, right: 1, up: 2, down: 3 }
@@ -32,7 +33,57 @@ FluxWindow {
             + "&soft=" + get("softness", 3)
             + "&inv=" + (get("invert", false) === true ? 1 : 0)
     }
-    function preview() { previewAnimation.restart() }
+    /* A stinger's preview: its own video over A (before the point) or B. */
+    property var media: ({})
+    readonly property int mediaId: stinger ? (info.media || 0) : 0
+    readonly property real duration: media.duration || 0
+    readonly property real fps: media.fps > 0 ? media.fps : 30
+    readonly property bool byFrame: get("pointType", "ms") === "frame"
+    readonly property real pointSeconds: byFrame ? get("point", 500) / fps : get("point", 500) / 1000
+    /* Where the preview stands, seconds into the video. */
+    property real scrub: 0
+    property bool playing: false
+    /* The video is ready and stands where the bar says. */
+    property bool placed_: false
+    function look(seconds) {
+        playing = false
+        scrub = Math.max(0, Math.min(seconds, Math.max(0, duration - 1 / fps)))
+        if (mediaId && !EngineController.transitioning)
+            EngineController.mediaControl(mediaId, "hold", scrub)
+    }
+    function setPointHere() { set("point", Math.round(byFrame ? scrub * fps : scrub * 1000)) }
+    onMediaIdChanged: { media = {}; placed_ = false; playing = false }
+    Timer {
+        interval: 40
+        repeat: true
+        triggeredOnStart: true
+        running: win.visible && win.mediaId > 0
+        onTriggered: {
+            win.media = EngineController.mediaState(win.mediaId)
+            if (!(win.duration > 0) || EngineController.transitioning) {
+                win.placed_ = false
+                win.playing = false
+            } else if (!win.placed_) {
+                win.placed_ = true
+                win.look(win.pointSeconds)
+            } else if (win.playing) {
+                if (!win.media.waiting && !win.media.paused)
+                    win.scrub = win.media.position
+                if (win.media.ended)
+                    win.look(win.pointSeconds)
+            }
+        }
+    }
+
+    function preview() {
+        if (!stinger) {
+            previewAnimation.restart()
+        } else if (mediaId && duration > 0 && !EngineController.transitioning) {
+            scrub = 0
+            playing = true
+            EngineController.mediaControl(mediaId, "seek", 0)
+        }
+    }
     SequentialAnimation {
         id: previewAnimation
         PauseAnimation { duration: 250 }
@@ -41,13 +92,23 @@ FluxWindow {
         onStopped: win.progress = 0
     }
     onKindChanged: progress = 0
-    onVisibleChanged: if (visible) preview()
+    onVisibleChanged: {
+        if (visible) {
+            placed_ = false
+            if (!stinger)
+                preview()
+        } else if (mediaId) {
+            playing = false
+            EngineController.mediaControl(mediaId, "rest")
+        }
+    }
     function edit(id) {
         transitionId = id
         open()
     }
     function set(key, value) { EngineController.setTransitionSetting(transitionId, key, value) }
     function get(key, fallback) { return settings[key] === undefined ? fallback : settings[key] }
+    function seconds(s) { return s.toFixed(2) + " s" }
     onInfoChanged: if (visible && info.name === undefined) close()
 
     FileDialog {
@@ -58,6 +119,14 @@ FluxWindow {
     }
     FluxColorPopup { id: colorPopup }
 
+    /* Every row: its name on the left, its control in one column. */
+    component Label: Text {
+        Layout.fillWidth: true
+        color: Theme.text
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontSize
+        elide: Text.ElideRight
+    }
     component Choice: RowLayout {
         id: choice
         property string label
@@ -66,64 +135,153 @@ FluxWindow {
         property string fallback
         property string iconName: "transition"
         property var icons: []
+        /* What choosing does, if not just storing the id. */
+        property var choose: (id) => win.set(choice.key, id)
         spacing: 8
-        Text { text: choice.label; Layout.fillWidth: true; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
+        Label { text: choice.label }
         FormChoice {
-            Layout.preferredWidth: 200
+            Layout.preferredWidth: 220
             model: choice.options
             iconName: choice.iconName
             icons: choice.icons
             textRole: "label"
             currentIndex: choice.options.findIndex(o => o.id === win.get(choice.key, choice.fallback))
-            onActivated: (i) => win.set(choice.key, choice.options[i].id)
+            onActivated: (i) => choice.choose(choice.options[i].id)
         }
     }
-    component Number: NumberField {
+    component Number: RowLayout {
+        id: number
+        property string label
         property string key
         property real fallback
-        value: win.get(key, fallback)
-        onCommitted: (v) => win.set(key, v)
+        property string suffix
+        property real from: -Infinity
+        property real to: Infinity
+        spacing: 8
+        Label { text: number.label }
+        NumberField {
+            compact: true
+            Layout.preferredWidth: 220
+            suffix: number.suffix
+            from: number.from
+            to: number.to
+            value: win.get(number.key, number.fallback)
+            onCommitted: (v) => win.set(number.key, v)
+        }
     }
 
     windowContent: ColumnLayout {
         spacing: 0
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.fillHeight: true
             Layout.margins: 14
-            spacing: 10
+            Layout.bottomMargin: 8
+            spacing: 8
             /* The preview: A (blue) to B (orange) with these settings. */
             Rectangle {
-                id: previewFrame
-                Layout.fillWidth: true
-                Layout.preferredHeight: width * 9 / 16
-                Layout.maximumHeight: 240
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredHeight: 250
+                Layout.preferredWidth: 250 * 16 / 9
                 color: "#000"
                 border.color: Theme.border
-                visible: win.kind !== "stinger" && win.kind !== "cut" && win.kind !== ""
-                Image {
+                visible: win.kind !== "cut" && win.kind !== ""
+                Item {
                     anchors.fill: parent
                     anchors.margins: 1
-                    fillMode: Image.Stretch
-                    cache: false
-                    sourceSize: Qt.size(320, 180)
-                    source: win.previewSource
+                    clip: true
+                    Image {
+                        anchors.fill: parent
+                        fillMode: Image.Stretch
+                        cache: false
+                        sourceSize: Qt.size(448, 252)
+                        source: !win.stinger ? win.previewSource
+                                             : "image://transition/cut?p=" + (win.scrub < win.pointSeconds ? 0 : 1000)
+                    }
+                    /* With a track matte only the stinger's half shows. */
+                    SourcePreviewItem {
+                        readonly property bool matte: win.get("trackMatte", false) === true
+                        width: parent.width * (matte && win.get("matteLayout", "horizontal") === "horizontal" ? 2 : 1)
+                        height: parent.height * (matte && win.get("matteLayout", "horizontal") === "vertical" ? 2 : 1)
+                        visible: win.stinger
+                        source: win.visible ? win.mediaId : 0
+                    }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: win.stinger && !(win.duration > 0)
+                    text: win.get("path", "") === "" ? qsTr("Choose a video file") : qsTr("Loading the video…")
+                    color: "white"
+                    style: Text.Outline
+                    styleColor: "black"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSize
                 }
             }
-            Text {
-                visible: win.kind === "stinger"
+            /* The stinger's time line: drag to the frame where the new scene
+             * should take over, then set the point there. */
+            FluxSlider {
+                id: timeline
                 Layout.fillWidth: true
-                wrapMode: Text.WordWrap
-                text: qsTr("A stinger plays its own video, so it has no preview here: use Transition in the studio.")
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.smallFontSize
+                visible: win.stinger
+                enabled: win.duration > 0 && !EngineController.transitioning
+                from: 0
+                to: Math.max(0.001, win.duration)
+                value: win.scrub
+                onMoved: win.look(value)
+                Rectangle {
+                    visible: win.duration > 0
+                    x: timeline.leftPadding + Math.min(1, win.pointSeconds / timeline.to) * (timeline.availableWidth - 12) + 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 2; height: 18
+                    color: Theme.accentText
+                }
             }
             RowLayout {
+                visible: win.stinger
+                spacing: 6
+                FluxButton {
+                    iconName: "previous"; compact: true; enabled: timeline.enabled
+                    onClicked: win.look(win.scrub - 1 / win.fps)
+                    ToolTip.visible: hovered; ToolTip.text: qsTr("One frame back")
+                }
+                FluxButton {
+                    iconName: "next"; compact: true; enabled: timeline.enabled
+                    onClicked: win.look(win.scrub + 1 / win.fps)
+                    ToolTip.visible: hovered; ToolTip.text: qsTr("One frame forward")
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("%1 / %2  ·  frame %3").arg(win.seconds(win.scrub)).arg(win.seconds(win.duration))
+                              .arg(Math.round(win.scrub * win.fps))
+                    color: Theme.muted
+                    font.family: Theme.monoFamily
+                    font.pixelSize: Theme.smallFontSize
+                }
+                FluxButton {
+                    text: qsTr("Set Transition Point Here"); compact: true; enabled: timeline.enabled
+                    tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.onAccent
+                    onClicked: win.setPointHere()
+                }
+            }
+        }
+        Flickable {
+            id: scroller
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            contentHeight: form.implicitHeight + 16
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
+            ColumnLayout {
+            id: form
+            x: 14; y: 4
+            width: scroller.width - 28
+            spacing: 10
+            RowLayout {
                 spacing: 8
-                Text { text: qsTr("Name"); Layout.fillWidth: true; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
+                Label { text: qsTr("Name") }
                 FormField {
-                    Layout.preferredWidth: 200
+                    Layout.preferredWidth: 220
                     text: win.info.name || ""
                     onEditingFinished: if (text !== win.info.name) EngineController.renameTransition(win.transitionId, text)
                 }
@@ -133,7 +291,7 @@ FluxWindow {
             RowLayout {
                 visible: win.kind === "fade_color"
                 spacing: 8
-                Text { text: qsTr("Color"); Layout.fillWidth: true; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
+                Label { text: qsTr("Color") }
                 Rectangle {
                     width: 24; height: 24; radius: Theme.r(4)
                     color: win.get("color", "#000000")
@@ -154,7 +312,7 @@ FluxWindow {
             RowLayout {
                 visible: win.kind === "fade_color"
                 spacing: 8
-                Text { text: qsTr("Peak Color Point"); Layout.fillWidth: true; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
+                Label { text: qsTr("Peak Color Point") }
                 FluxSlider {
                     id: pointSlider
                     Layout.preferredWidth: 150
@@ -162,7 +320,8 @@ FluxWindow {
                     value: win.get("colorPoint", 50)
                     onMoved: win.set("colorPoint", Math.round(value))
                 }
-                Number { compact: true; suffix: "%"; key: "colorPoint"; fallback: 50; from: 0; to: 100 }
+                NumberField { compact: true; Layout.preferredWidth: 62; suffix: "%"; from: 0; to: 100
+                              value: win.get("colorPoint", 50); onCommitted: (v) => win.set("colorPoint", v) }
             }
 
             /* Swipe: Direction, Swipe In. Slide: Direction. */
@@ -187,12 +346,17 @@ FluxWindow {
                 label: qsTr("Image"); key: "pattern"; fallback: "linear_h"
                 options: EngineController.wipePatterns.filter(o => !o.legacy || o.id === win.get("pattern", "linear_h"))
             }
-            NumberField {
+            RowLayout {
                 visible: win.kind === "luma_wipe"
-                label: qsTr("Softness")
-                decimals: 2; step: 0.05; from: 0; to: 1
-                value: win.get("softness", 3) / 100
-                onCommitted: (v) => win.set("softness", Math.round(v * 100 * 1000) / 1000)
+                spacing: 8
+                Label { text: qsTr("Softness") }
+                NumberField {
+                    compact: true
+                    Layout.preferredWidth: 220
+                    decimals: 2; step: 0.05; from: 0; to: 1
+                    value: win.get("softness", 3) / 100
+                    onCommitted: (v) => win.set("softness", Math.round(v * 100 * 1000) / 1000)
+                }
             }
             FormCheck {
                 visible: win.kind === "luma_wipe"
@@ -222,37 +386,43 @@ FluxWindow {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
             }
-            /* OBS's order: Transition Point Type, hardware decoding, Preload
-             * Video to RAM, Transition Point, the track matte, Audio
-             * Monitoring, Audio Fade Style. */
+            /* The point, under the time line that sets it. */
+            Number {
+                visible: win.stinger
+                label: win.get("trackMatte", false) === true ? qsTr("Audio Transition Point") : qsTr("Transition Point")
+                suffix: win.byFrame ? qsTr("frame") : "ms"
+                key: "point"; fallback: 500; from: 0; to: 120000
+            }
             Choice {
-                visible: win.kind === "stinger"
+                visible: win.stinger
                 icons: ["clock", "photo"]
-                label: win.get("trackMatte", false) === true ? qsTr("Audio Transition Point Type") : qsTr("Transition Point Type")
+                label: qsTr("Point measured in")
                 key: "pointType"; fallback: "ms"
+                /* The same moment in the other unit. */
+                choose: (id) => {
+                    const at = win.pointSeconds
+                    if (id === win.get("pointType", "ms"))
+                        return
+                    win.set("pointType", id)
+                    win.set("point", Math.round(id === "frame" ? at * win.fps : at * 1000))
+                }
                 options: [{ id: "ms", label: qsTr("Time") }, { id: "frame", label: qsTr("Frame") }]
             }
             FormCheck {
-                visible: win.kind === "stinger"
+                visible: win.stinger
                 text: qsTr("Use hardware decoding when available")
                 checked: win.get("hardware", true) === true
                 onToggled: win.set("hardware", checked)
             }
             FormCheck {
                 id: preloadCheck
-                visible: win.kind === "stinger"
+                visible: win.stinger
                 text: qsTr("Preload Video to RAM")
                 checked: win.get("preload", false) === true
                 onToggled: win.set("preload", checked)
                 ToolTip.visible: hovered
                 ToolTip.delay: 500
                 ToolTip.text: qsTr("Load the entire Stinger to RAM, avoiding real-time decoding during playback.\nRequires a lot of RAM (a typical 5 second 1080p60 video takes ~1 GB).")
-            }
-            Number {
-                visible: win.kind === "stinger"
-                label: win.get("pointType", "ms") === "frame" ? qsTr("Transition Point (frame)") : qsTr("Transition Point")
-                suffix: win.get("pointType", "ms") === "frame" ? "" : "ms"
-                key: "point"; fallback: 500; from: 0; to: 120000
             }
             /* Use a Track Matte: OBS's checkable group. */
             FormCheck {
@@ -294,13 +464,13 @@ FluxWindow {
                 options: [{ id: "fade_out_in", label: qsTr("Fade out to transition point then fade in") },
                           { id: "crossfade", label: qsTr("Crossfade") }]
             }
-            Number { visible: win.kind === "stinger"; label: qsTr("Volume"); suffix: "dB"; key: "volumeDb"; fallback: 0 }
-            Item { Layout.fillHeight: true }
+            Number { visible: win.stinger; label: qsTr("Volume"); suffix: "dB"; key: "volumeDb"; fallback: 0 }
+            }
         }
         WindowFooter {
             onCloseClicked: win.close()
             FluxButton { text: qsTr("Defaults"); compact: true; onClicked: EngineController.resetTransitionSettings(win.transitionId) }
-            FluxButton { text: qsTr("Preview Transition"); compact: true; iconName: "transition"; visible: win.kind !== "stinger"; onClicked: win.preview() }
+            FluxButton { text: qsTr("Preview Transition"); compact: true; iconName: "transition"; visible: win.kind !== "cut"; onClicked: win.preview() }
         }
     }
 }

@@ -34,8 +34,9 @@ struct AVBufferRef;
 namespace flux::broadcaster::engine {
 
 /* When a file starts playing: when the source opens, when it comes into the
- * program (with the transition), or when the transition to it is over. */
-enum class MediaStart { Always, WithProgram, AfterTransition };
+ * program (with the transition), when the transition to it reaches its
+ * transition point, or when it is over. */
+enum class MediaStart { Always, WithProgram, AtTransitionPoint, AfterTransition };
 
 /* What a playlist does at the end of an item: go on and start again after
  * the last (Loop), stop after the last (Once), pick any other (Shuffle), or
@@ -103,6 +104,11 @@ public:
      * paused. */
     void restart(bool keepPaused = false);
     void seek(double seconds, bool keepPaused = false);
+    /* An editor's look at a file that waits for the program (a stinger's
+     * video): hold() stands it on the picture at `seconds`; rest() lets it
+     * wait at its start again. Neither does anything on air. Any thread. */
+    void hold(double seconds);
+    void rest();
     /* Playlist: the next or previous item, or item `index`. Any thread. */
     void next();
     void previous();
@@ -191,6 +197,8 @@ private:
     bool m_resume = false; /* opened again where it was */
     double m_audioEnd = 0;  /* seconds from the file's start, of the sound handed over */
     bool m_keepPaused = false; /* pause again after the restart or seek asked for */
+    bool m_looking = false;    /* held on a picture by hold(): not ready to start */
+    double m_waitAt = 0;       /* where Command::Wait stands it, seconds */
     bool m_held = false; /* paused for being out of the program, not by the user */
     std::shared_ptr<FileInMemory> m_memory;
     std::shared_ptr<Decoded> m_decoded; /* decodeToMemory: the file, decoded */

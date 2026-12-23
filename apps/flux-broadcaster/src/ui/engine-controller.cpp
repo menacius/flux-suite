@@ -1711,6 +1711,11 @@ void EngineController::mediaControl(int source, const QString &action, double va
     const auto media = std::dynamic_pointer_cast<MediaSource>(live);
     if (!media)
         return;
+    /* A transition's editor scrubbing: not for the log. */
+    if (action == QLatin1String("hold"))
+        return media->hold(value);
+    if (action == QLatin1String("rest"))
+        return media->rest();
     if (action == QLatin1String("play"))
         media->play();
     else if (action == QLatin1String("pause"))
@@ -1772,6 +1777,7 @@ QVariantMap EngineController::mediaState(int source) const
         return {};
     const MediaSource::State state = media->state();
     return QVariantMap{{QStringLiteral("position"), state.position}, {QStringLiteral("duration"), state.duration},
+                       {QStringLiteral("fps"), state.fps},
                        {QStringLiteral("paused"), state.paused},     {QStringLiteral("ended"), state.ended},
                        {QStringLiteral("live"), state.live},         {QStringLiteral("waiting"), state.waiting},
                        {QStringLiteral("preloaded"), state.preloaded},

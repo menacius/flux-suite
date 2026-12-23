@@ -133,6 +133,7 @@ MediaSettings media_settings(const SourceSettings &settings)
     media.closeWhenInactive = setting(settings, "closeWhenInactive", "0") == "1";
     const std::string start = setting(settings, "start", "always");
     media.start = start == "program"      ? MediaStart::WithProgram
+                  : start == "point"      ? MediaStart::AtTransitionPoint
                   : start == "transition" ? MediaStart::AfterTransition
                                           : MediaStart::Always;
     media.bufferSeconds = std::atof(setting(settings, "bufferMs", "200").c_str()) / 1000.0;
@@ -232,10 +233,10 @@ void Engine::addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle targe
     graph.markOutput(target);
 }
 
-void Engine::addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor)
+void Engine::addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor, bool keepAlpha)
 {
     const CompositorPipelines &pipelines = *m_pipelines;
-    graph.addPass("Monitor", [canvas, monitor, &pipelines](PassContext &pass) {
+    graph.addPass("Monitor", [canvas, monitor, keepAlpha, &pipelines](PassContext &pass) {
         ID3D12GraphicsCommandList *list = pass.list();
         const RGTextureDesc &desc = pass.desc(monitor);
         const D3D12_CPU_DESCRIPTOR_HANDLE rtv = pass.rtv(monitor);
@@ -245,7 +246,7 @@ void Engine::addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monito
         list->RSSetViewports(1, &viewport);
         list->RSSetScissorRects(1, &scissor);
         list->SetGraphicsRootSignature(pipelines.rootSignature());
-        list->SetPipelineState(pipelines.get(Pipeline::Monitor));
+        list->SetPipelineState(pipelines.get(keepAlpha ? Pipeline::MonitorAlpha : Pipeline::Monitor));
         list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
                                              pass.srvTable({pass.srv(canvas), pass.srv(canvas)}));
         const DrawConstants constants = full_target_constants();
@@ -534,6 +535,7 @@ void Engine::updateOnAir(const RenderState &state, double time)
     const double progress = state.transitionProgress(time);
     const bool moving = progress < 1.0;
     const TransitionLevels levels = transition_levels(state.transition, progress);
+    const OnAir entering = progress < transition_point(state.transition) ? OnAir::Entering : OnAir::PastPoint;
     std::set<SourceId> program = shown(state.program);
     const std::set<SourceId> leaving = moving ? shown(state.transition.from) : std::set<SourceId>{};
     const bool swaps = state.transitionActive && state.previewAfter && state.previewAfter != state.preview;
@@ -628,7 +630,7 @@ void Engine::updateOnAir(const RenderState &state, double time)
                                                        held ? key->second : 0.0f) * (1.0f - state.black(time)));
         source->presence()->preview.set(time, level(preview.count(id) > 0, previewNext.count(id) > 0));
         source->setOnAir(held || (in && (!moving || out)) ? OnAir::On
-                         : in ? OnAir::Entering : out ? OnAir::On : OnAir::Off, time);
+                         : in ? entering : out ? OnAir::On : OnAir::Off, time);
         source->setInUse(held || in || out || preview.count(id) > 0 || previewNext.count(id) > 0 ||
                          projected.count(id) > 0 ||
                          (source->kind() == SourceKind::Title && isPreviewed(id)));
@@ -1288,11 +1290,11 @@ Engine::ThumbSlot *Engine::addSourcePreviewPass(RenderGraph &graph, SourceFrameC
         return nullptr;
     slot.source = id;
     const RGHandle canvasTexture = graph.createTexture({width, height, kCanvasFormat}, "Source preview canvas");
-    m_compositor.buildSource(frame, id, canvasTexture, width, height, lookup, true);
+    m_compositor.buildSource(frame, id, canvasTexture, width, height, lookup, true, 0.0f);
     const RGHandle target = graph.importTexture(slot.texture.Get(), {width, height, kSdrFormat},
                                                 D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE,
                                                 "Source preview");
-    addMonitorPass(graph, canvasTexture, target);
+    addMonitorPass(graph, canvasTexture, target, true);
     return &slot;
 }
 

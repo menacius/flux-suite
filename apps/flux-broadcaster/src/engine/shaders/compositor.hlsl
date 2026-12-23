@@ -593,6 +593,15 @@ float4 ps_monitor(VSOut i) : SV_Target
     return float4(linear_to_srgb(fit_sdr(c)), 1.0);
 }
 
+// Source previews: as ps_monitor, keeping the source's own transparency (the
+// canvas is premultiplied; the interface takes straight alpha).
+float4 ps_monitor_alpha(VSOut i) : SV_Target
+{
+    float4 p = tex0.Sample(linearClamp, i.local);
+    float3 c = p.a > 0.0 ? p.rgb / p.a : 0.0;
+    return float4(linear_to_srgb(fit_sdr(c)), saturate(p.a));
+}
+
 // Encoder input: linear canvas to Y'CbCr 4:2:0, limited range, NV12 (8-bit)
 // or P010 (10-bit). Luma renders to plane 0 at full size; chroma to plane 1
 // at half size from the four pixels of each 2x2 block, each encoded first,

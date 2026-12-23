@@ -87,8 +87,9 @@ struct SourceFrameContext {
 using SourceSettings = std::map<std::string, std::string>;
 
 /* Where a source is as to the program, on any canvas: not in it; coming in
- * with a transition that still runs; or in it (also while it leaves). */
-enum class OnAir { Off, Entering, On };
+ * with a transition that still runs, before or past its transition point; or
+ * in it (also while it leaves). */
+enum class OnAir { Off, Entering, PastPoint, On };
 
 /* How well a live source delivers: ok, or something to look at (a rate below
  * what its mode claims, lost pictures), or a fault. The message is short and

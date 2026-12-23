@@ -45,6 +45,16 @@ bool transition_kind_from_id(const std::string &id, TransitionKind &kind)
     return false;
 }
 
+double transition_point(const ActiveTransition &transition)
+{
+    switch (transition.kind) {
+    case TransitionKind::Cut: return 0.0;
+    case TransitionKind::Stinger: return transition.point;
+    case TransitionKind::FadeColor: return transition.colorPoint;
+    default: return 0.5;
+    }
+}
+
 TransitionLevels transition_levels(const ActiveTransition &transition, double progress)
 {
     /* As OBS's transitions mix their sound (their mix_a and mix_b). */
@@ -1124,7 +1134,7 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
 }
 
 void Compositor::buildSource(SourceFrameContext &frame, SourceId source, RGHandle target, std::uint32_t width,
-                             std::uint32_t height, const SourceLookup &sources, bool toneMapHdr)
+                             std::uint32_t height, const SourceLookup &sources, bool toneMapHdr, float clearAlpha)
 {
     std::vector<Draw> draws;
     if (const SourcePicture *pic = shown(frame, source, sources, toneMapHdr)) {
@@ -1132,7 +1142,7 @@ void Compositor::buildSource(SourceFrameContext &frame, SourceId source, RGHandl
         draws.push_back({*pic, layer_constants(targetSize, fit_to_canvas(targetSize, pic->width, pic->height), *pic,
                                                        toneMapHdr)});
     }
-    drawPass(frame, "Source " + std::to_string(source), std::move(draws), target);
+    drawPass(frame, "Source " + std::to_string(source), std::move(draws), target, true, clearAlpha);
 }
 
 } // namespace flux::broadcaster::engine

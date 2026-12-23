@@ -118,42 +118,39 @@ Flickable {
         property int quick: 0
         readonly property var entry: EngineController.quickTransitions.find(q => q.id === quick) || ({})
         readonly property var transition: EngineController.transitions.find(t => t.id === entry.transition) || ({})
-        FluxMenuItem { iconName: "remove"; text: qsTr("Remove"); onTriggered: EngineController.removeQuickTransition(quickMenu.quick) }
-        FluxMenuItem {
-            text: qsTr("Fade to Black")
-            checkable: true
-            checked: !!quickMenu.entry.black
-            onTriggered: EngineController.setQuickTransition(quickMenu.quick, quickMenu.entry.transition, quickMenu.entry.ms, checked)
-        }
-        MenuSeparator {}
-        FluxMenuItem {
-            text: qsTr("Properties…")
-            enabled: quickMenu.transition.fixed === false
-            onTriggered: properties.edit(quickMenu.transition.id)
-        }
-        MenuSeparator {}
+        /* Which transition, how long, then what to do with the button. */
         Instantiator {
             model: EngineController.transitions
             delegate: FluxMenuItem {
                 required property var modelData
+                iconName: "transition"
                 text: modelData.name
                 checkable: true
                 checked: modelData.id === quickMenu.entry.transition
                 onTriggered: EngineController.setQuickTransition(quickMenu.quick, modelData.id, quickMenu.entry.ms, !!quickMenu.entry.black)
             }
-            onObjectAdded: (index, object) => quickMenu.addItem(object)
+            onObjectAdded: (index, object) => quickMenu.insertItem(index, object)
             onObjectRemoved: (index, object) => quickMenu.removeItem(object)
         }
-        MenuSeparator {}
+        FluxMenuSeparator {}
         MenuItem {
             id: durationItem
+            implicitHeight: 34
+            implicitWidth: 200
+            leftPadding: 8
+            rightPadding: 8
+            topPadding: 0
+            bottomPadding: 0
             hoverEnabled: false
             enabled: quickMenu.transition.hasDuration !== false
             contentItem: RowLayout {
                 spacing: 8
-                Text { text: qsTr("Duration"); Layout.fillWidth: true; color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
+                FluxIcon { name: "clock"; size: 16; color: durationItem.enabled ? Theme.muted : Theme.disabled }
+                Text { text: qsTr("Duration"); Layout.fillWidth: true; color: durationItem.enabled ? Theme.text : Theme.disabled
+                       font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize }
                 NumberField {
-                    Layout.preferredWidth: 100
+                    compact: true
+                    Layout.preferredWidth: 90
                     suffix: "ms"
                     value: quickMenu.entry.ms !== undefined ? quickMenu.entry.ms : 300
                     onCommitted: (v) => EngineController.setQuickTransition(quickMenu.quick, quickMenu.entry.transition, v, !!quickMenu.entry.black)
@@ -161,5 +158,19 @@ Flickable {
             }
             background: Item {}
         }
+        FluxMenuItem {
+            text: qsTr("Fade to Black")
+            checkable: true
+            checked: !!quickMenu.entry.black
+            onTriggered: EngineController.setQuickTransition(quickMenu.quick, quickMenu.entry.transition, quickMenu.entry.ms, checked)
+        }
+        FluxMenuSeparator {}
+        FluxMenuItem {
+            iconName: "settings"
+            text: qsTr("Properties…")
+            enabled: quickMenu.transition.fixed === false
+            onTriggered: properties.edit(quickMenu.transition.id)
+        }
+        FluxMenuItem { iconName: "remove"; text: qsTr("Remove button"); onTriggered: EngineController.removeQuickTransition(quickMenu.quick) }
     }
 }

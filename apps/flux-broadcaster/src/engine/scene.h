@@ -286,6 +286,11 @@ struct TransitionLevels {
 };
 TransitionLevels transition_levels(const ActiveTransition &transition, double progress);
 
+/* The share of a transition at which the incoming scene takes over: a
+ * stinger's transition point, a fade to colour's full colour, a cut's start,
+ * halfway for the rest. */
+double transition_point(const ActiveTransition &transition);
+
 /* The downstream keyer: a scene's layers, or one source fitted to the canvas,
  * drawn over the program after its transition. Not on the preview. */
 struct DownstreamKey {

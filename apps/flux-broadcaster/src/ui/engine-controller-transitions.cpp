@@ -138,6 +138,8 @@ QVariantList EngineController::transitions() const
             {QStringLiteral("hasDuration"),
              record.kind != TransitionKind::Cut && record.kind != TransitionKind::Stinger},
             {QStringLiteral("settings"), record.settings},
+            /* A stinger's video, as a source id, for its editor's preview. */
+            {QStringLiteral("media"), int(record.media)},
         });
     return list;
 }

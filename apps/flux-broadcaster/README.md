@@ -103,9 +103,10 @@ Outputs (phase 2):
   again when it drops), decoded on the GPU when the codec allows. NDI 6
   sources are found on the network; the NDI runtime is loaded when first
   needed (`NDI_RUNTIME_DIR_V6`).
-  A media file source starts at once, when its scene enters the program, or
-  after the transition to the program; until then it waits on its first
-  picture. Files are read into memory first (the default; can be turned off).
+  A media file source starts at once, when its scene enters the program, at
+  the transition point (a stinger's, a fade to colour's full colour, else
+  halfway), or after the transition to the program; until then it waits on its
+  first picture. Files are read into memory first (the default; can be turned off).
   As in OBS, it can restart when it becomes active (on by default; off: it
   goes on from where it was) and close its file while neither the program nor
   the preview shows it.
