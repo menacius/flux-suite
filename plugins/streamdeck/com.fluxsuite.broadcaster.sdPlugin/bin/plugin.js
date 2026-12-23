@@ -197,6 +197,9 @@ deck.addEventListener("message", (message) => {
     case "propertyInspectorDidAppear":
         inspector = { context, action };
         broadcaster.want(true);
+        /* Stream Deck 8 can lose what the page asks as it opens: answer
+         * without being asked. */
+        informInspector();
         break;
     case "propertyInspectorDidDisappear":
         if (inspector?.context === context) inspector = null;

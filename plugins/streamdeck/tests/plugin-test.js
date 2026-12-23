@@ -258,6 +258,13 @@ async function main() {
             && data.lists.sources.length >= 1 && data.lists.transitions.length >= 2;
     });
 
+    /* A page whose question was lost still gets them. */
+    const before = sent.length;
+    deck.send({ event: "propertyInspectorDidAppear", context: "scene", action: full("scene") });
+    await until("a settings page that asks nothing gets its lists", () =>
+        sent.slice(before).some((m) => m.event === "sendToPropertyInspector" && m.context === "scene"
+            && m.payload.connected && m.payload.lists.scenes.length >= 2));
+
     plugin.kill();
     app.want(false);
     deck.close();
