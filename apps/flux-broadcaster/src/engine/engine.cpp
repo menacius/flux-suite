@@ -1538,7 +1538,20 @@ void Engine::renderFrame(const RenderState &state, double time)
                 if (canvasFeed)
                     m_compositor.buildCanvas(frame, state, CanvasId(key.feed.id), {handle, {}}, key.width,
                                              key.height, lookup, key.sdr, !key.feed.clean);
-                else
+                else if (key.feed.kind == media::VideoFeed::Kind::Scene)
+                    m_compositor.buildScene(frame, state, SceneId(key.feed.id), kMainCanvas, handle, key.width,
+                                            key.height, lookup, key.sdr);
+                else if (key.feed.kind == media::VideoFeed::Kind::Preview) {
+                    /* Without studio mode the preview is the program. */
+                    Compositor::Targets own;
+                    own.program = state.previewEnabled ? graph.createTexture({key.width, key.height, kCanvasFormat},
+                                                                             "Feed program")
+                                                       : handle;
+                    if (state.previewEnabled)
+                        own.preview = handle;
+                    m_compositor.buildCanvas(frame, state, CanvasId(key.feed.id), own, key.width, key.height, lookup,
+                                             key.sdr);
+                } else
                     m_compositor.buildSource(frame, SourceId(key.feed.id), handle, key.width, key.height, lookup,
                                              key.sdr);
             }

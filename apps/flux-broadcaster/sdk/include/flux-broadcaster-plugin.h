@@ -21,6 +21,12 @@
  *     from its own thread;
  *   - requests of the remote API (obs-websocket's CallVendorRequest), and
  *     events to its clients (VendorEvent).
+ * And, from Flux Broadcaster 0.8.71 (check host->size):
+ *   - a dock of its own among the interface's docks;
+ *   - a page of settings inside the application's Settings;
+ *   - sources with text settings, added to the scene by the plugin;
+ *   - the program, preview, a scene or a source, captured for the plugin to
+ *     send somewhere.
  *
  * Every structure starts with its size, so later versions can add fields
  * at the end: set it to sizeof the structure. Strings are UTF-8 and only
@@ -82,6 +88,12 @@ typedef struct FluxAudioFilterInfo {
 
 /* ---- Sources ---- */
 
+/* A text setting of a source, saved with it. */
+typedef struct FluxSetting {
+    const char *key;
+    const char *value;
+} FluxSetting;
+
 enum FluxPixelFormat { FLUX_PIXEL_BGRA = 0, FLUX_PIXEL_BGRX = 1, FLUX_PIXEL_NV12 = 2 };
 
 typedef struct FluxVideoFrame {
@@ -108,7 +120,102 @@ typedef struct FluxSourceInfo {
     void *(*create)(void *plugin_data, FluxSourceHandle *source, const double *values);
     /* Stop pushing before returning. */
     void (*destroy)(void *instance);
+    /* Since 0.8.71, optional: used instead of create, with every text
+     * setting of the source (those given to add_source, and the numbers). */
+    void *(*create_with_settings)(void *plugin_data, FluxSourceHandle *source, const double *values,
+                                  const FluxSetting *settings, uint32_t setting_count);
 } FluxSourceInfo;
+
+/* ---- Captures ---- */
+
+typedef struct FluxCapture FluxCapture;
+
+enum FluxCaptureFrom {
+    FLUX_CAPTURE_NONE = 0,
+    FLUX_CAPTURE_PROGRAM = 1,
+    FLUX_CAPTURE_PREVIEW = 2, /* studio mode's; the program without it */
+    FLUX_CAPTURE_SCENE = 3,   /* id: from list(FLUX_LIST_SCENES) */
+    FLUX_CAPTURE_SOURCE = 4   /* id: from list(FLUX_LIST_VIDEO/AUDIO_SOURCES) */
+};
+
+typedef struct FluxCaptureInfo {
+    uint32_t size; /* sizeof(FluxCaptureInfo) */
+    uint32_t video_from, audio_from; /* FluxCaptureFrom */
+    const char *video_id, *audio_id; /* for SCENE and SOURCE */
+    /* The picture is fitted into this box (0: the canvas's or source's own
+     * size) at up to this rate (0: every frame). */
+    uint32_t max_width, max_height;
+    double fps;
+    /* 1: the sound leaves out the calling plugin's own sources (mix-minus),
+     * so what came from a far end is not sent back to it. It does not reach
+     * into a source captured by id. */
+    uint32_t exclude_own_audio;
+    void *context;
+    /* NV12, on a thread of the capture's. The frame is only valid during the
+     * call. Null: no picture. */
+    void (*video)(void *context, const FluxVideoFrame *frame);
+    /* 48 kHz stereo, on the mixer thread; must not block. Null: no sound. */
+    void (*audio)(void *context, const float *samples, uint32_t frames, double time);
+} FluxCaptureInfo;
+
+/* ---- Docks ---- */
+
+/* A dock's content is QML of the plugin's, so the plugin is built with the
+ * same Qt as the application. */
+typedef struct FluxDockInfo {
+    uint32_t size; /* sizeof(FluxDockInfo) */
+    const char *id;
+    const char *title;
+    const char *icon;    /* one of the application's icon names, or NULL */
+    const char *qml_url; /* e.g. "qrc:/my-plugin/Dock.qml"; its root is an
+                          * Item with a property `backend` */
+    /* The QObject* the QML gets as `backend`: the same one every time, owned
+     * by the plugin. NULL: none. Interface thread. */
+    void *(*backend)(void *plugin_data);
+} FluxDockInfo;
+
+/* ---- Settings pages ---- */
+
+enum FluxFieldType {
+    FLUX_FIELD_HEADING = 0, /* label only */
+    FLUX_FIELD_NOTE = 1,    /* label only */
+    FLUX_FIELD_TEXT = 2,
+    FLUX_FIELD_PASSWORD = 3,
+    FLUX_FIELD_CHOICE = 4,
+    FLUX_FIELD_TOGGLE = 5, /* value "0" or "1" */
+    FLUX_FIELD_BUTTON = 6
+};
+
+typedef struct FluxChoice {
+    const char *value;
+    const char *label;
+} FluxChoice;
+
+/* One row of a page, drawn with the application's own controls. */
+typedef struct FluxField {
+    uint32_t size; /* sizeof(FluxField) */
+    uint32_t type; /* FluxFieldType */
+    const char *key;
+    const char *label;
+    const char *value;       /* never a stored secret */
+    const char *placeholder; /* text and password */
+    const FluxChoice *choices;
+    uint32_t choice_count;
+    uint32_t disabled; /* 1: shown, not changeable */
+} FluxField;
+
+typedef struct FluxSettingsPageInfo {
+    uint32_t size; /* sizeof(FluxSettingsPageInfo) */
+    const char *id;
+    const char *title; /* in the list of Settings */
+    /* Calls add once per field, in order. Asked again while the page shows,
+     * so it must be cheap. */
+    void (*describe)(void *plugin_data, void *page, void (*add)(void *page, const FluxField *field));
+    /* A field changed, or a button was pressed (value ""). */
+    void (*change)(void *plugin_data, const char *key, const char *value);
+} FluxSettingsPageInfo;
+
+enum FluxListKind { FLUX_LIST_SCENES = 0, FLUX_LIST_VIDEO_SOURCES = 1, FLUX_LIST_AUDIO_SOURCES = 2 };
 
 /* ---- Remote API ---- */
 
@@ -149,6 +256,35 @@ struct FluxHost {
 
     /* A VendorEvent to remote clients that asked for vendor events. */
     void (*emit_vendor_event)(const FluxHost *host, const char *vendor, const char *event_type, const char *event_json);
+
+    /* ---- Since 0.8.71: check that size covers them ---- */
+
+    /* During flux_plugin_load: a dock among the application's own, placed,
+     * tabbed, hidden and saved with the layout like them. */
+    int (*register_dock)(const FluxHost *host, const FluxDockInfo *info);
+
+    /* Everything below: on the interface thread only, once the interface is
+     * up (from a dock, a timer...), not from flux_plugin_load. */
+
+    /* Null on failure. Stop every capture before the application quits. */
+    FluxCapture *(*capture_start)(const FluxHost *host, const FluxCaptureInfo *info);
+    /* No callback runs once it returns. */
+    void (*capture_stop)(const FluxHost *host, FluxCapture *capture);
+    /* The scenes, or the sources with picture or sound (never the plugin's
+     * own). */
+    void (*list)(const FluxHost *host, uint32_t kind, void *context,
+                 void (*item)(void *context, const char *id, const char *name));
+    /* Adds a source of one of the plugin's kinds to the edited scene (the
+     * preview in studio mode). One with the same kind and settings is used
+     * again. 1 when it is in the scene. */
+    int (*add_source)(const FluxHost *host, const char *source_id, const char *name, const FluxSetting *settings,
+                      uint32_t setting_count);
+
+    /* During flux_plugin_load: a page in Settings. Both callbacks run on the
+     * interface thread. */
+    int (*register_settings_page)(const FluxHost *host, const FluxSettingsPageInfo *info);
+    /* Opens Settings at one of this plugin's pages. Interface thread. */
+    void (*show_settings_page)(const FluxHost *host, const char *id);
 };
 
 /* What the DLL exports. */

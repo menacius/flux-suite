@@ -21,18 +21,26 @@ Item {
     property Item workspace             // the whole workspace, for drop zones
     property Item holder                // where docks that are not shown wait
 
+    /* The plugins' docks ({key, title, icon}), beside our own. */
+    property var pluginDocks: []
+    function withPlugins(own, field) {
+        const all = Object.assign({}, own)
+        for (const d of pluginDocks) all[d.key] = d[field]
+        return all
+    }
+
     readonly property var areaNames: ["left", "right", "bottom"]
-    readonly property var dockNames: ({
+    readonly property var dockNames: withPlugins({
         scenes: qsTr("Scenes"), sources: qsTr("Sources"), properties: qsTr("Properties"),
         performance: qsTr("Performance stats"), mixer: qsTr("Audio mixer"), titles: qsTr("Graphics"),
         outputs: qsTr("Outputs"), masks: qsTr("Cameras & Masks"), cues: qsTr("Live Text Cues"),
         keyer: qsTr("Downstream Keyer"), teleprompter: qsTr("Teleprompter"), transitions: qsTr("Scene Transitions"), media: qsTr("Media Controls")
-    })
-    readonly property var dockIcons: ({
+    }, "title")
+    readonly property var dockIcons: withPlugins({
         scenes: "scene", sources: "source-display", properties: "settings", performance: "encode",
         mixer: "volume", titles: "source-title", outputs: "output", masks: "source-camera",
         cues: "playlist", keyer: "stack-2", teleprompter: "teleprompter", transitions: "transition", media: "play"
-    })
+    }, "icon")
     /* The dock that takes the spare room of its area, in this order. */
     readonly property var fillOrder: ["sources", "properties", "outputs", "cues", "titles", "mixer", "scenes", "performance"]
 
@@ -43,9 +51,11 @@ Item {
     function defaultLayout() {
         const group = (ids, more) => Object.assign({ docks: ids, current: ids[0], tabs: "both", tabPosition: "top",
                                                      stacked: false }, more || {})
+        /* A plugin's dock starts as a tab beside Graphics. */
         return {
             areas: { left: [],
-                     right: [group(["titles", "properties", "masks", "keyer", "teleprompter"], { tabs: "icon", tabPosition: "left" }),
+                     right: [group(["titles", "properties", "masks", "keyer", "teleprompter"].concat(pluginDocks.map(d => d.key)),
+                                   { tabs: "icon", tabPosition: "left" }),
                              group(["cues"])],
                      bottom: [group(["scenes", "transitions"]), group(["sources", "media"]), group(["mixer"]), group(["outputs"]),
                               group(["performance"], { stacked: true })] },
@@ -181,7 +191,7 @@ Item {
                         }
                         return null
                     }
-                    const beside = id === "transitions" ? holding("scenes") : id === "masks" ? holding("performance") : id === "media" ? holding("sources") : id === "keyer" || id === "teleprompter" ? holding("titles") : null
+                    const beside = id === "transitions" ? holding("scenes") : id === "masks" ? holding("performance") : id === "media" ? holding("sources") : id === "keyer" || id === "teleprompter" || id.startsWith("plugin:") ? holding("titles") : null
                     const above = id === "cues" ? holding("titles") : null
                     if (beside) beside.groups[beside.at].docks.push(id)
                     else if (above) {

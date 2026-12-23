@@ -209,6 +209,27 @@ void AudioMixer::removeListener(int id)
     m_listeners.erase(id);
 }
 
+int AudioMixer::addTap(AudioTapSpec spec, BlockCallback callback)
+{
+    std::lock_guard lock(m_mutex);
+    const int id = m_nextListener++;
+    m_taps[id] = Tap{std::move(spec), std::move(callback), std::vector<float>(std::size_t(kAudioBlock) * kAudioChannels)};
+    return id;
+}
+
+void AudioMixer::setTap(int id, AudioTapSpec spec)
+{
+    std::lock_guard lock(m_mutex);
+    if (const auto found = m_taps.find(id); found != m_taps.end())
+        found->second.spec = std::move(spec);
+}
+
+void AudioMixer::removeTap(int id)
+{
+    std::lock_guard lock(m_mutex);
+    m_taps.erase(id);
+}
+
 std::map<std::string, AudioLevels> AudioMixer::takeLevels()
 {
     std::lock_guard lock(m_mutex);
@@ -235,6 +256,8 @@ void AudioMixer::mixBlock(double time)
         std::fill(track.begin(), track.end(), 0.0f);
     std::lock_guard lock(m_mutex);
     std::array<bool, kMonitorBuses> monitored{};
+    for (auto &[id, tap] : m_taps)
+        std::fill(tap.mix.begin(), tap.mix.end(), 0.0f);
     for (AudioChannel &channel : m_channels) {
         /* Muted and inactive inputs are still read, so their buffers stay
          * current; the filters run too, so they never start from stale state. */
@@ -323,6 +346,18 @@ void AudioMixer::mixBlock(double time)
                 if (channel.tracks & (1u << t))
                     addTo(m_trackMix[std::size_t(t)], toOutput);
         }
+        for (auto &[id, tap] : m_taps) {
+            if (tap.spec.exclude.count(channel.id))
+                continue;
+            if (!tap.spec.listedOnly) {
+                if (anyOutput > 0.0f)
+                    addTo(tap.mix, toOutput);
+            } else if (outputs && tap.spec.only.count(channel.id)) {
+                std::array<float, kLevelSteps + 1> full;
+                full.fill(1.0f);
+                addTo(tap.mix, full);
+            }
+        }
         for (int bus = 0; bus < kMonitorBuses; ++bus) {
             const std::uint32_t bit = 1u << bus;
             if (!m_monitors[std::size_t(bus)] || !(channel.monitorAllowed & bit))
@@ -366,6 +401,8 @@ void AudioMixer::mixBlock(double time)
         scale(m_mix);
         for (auto &track : m_trackMix)
             scale(track);
+        for (auto &[id, tap] : m_taps)
+            scale(tap.mix);
     }
     m_masterApplied = to;
     for (std::size_t i = 0; i < m_mix.size(); ++i) {
@@ -377,6 +414,8 @@ void AudioMixer::mixBlock(double time)
         m_trackLoudness[std::size_t(t)].add(m_trackMix[std::size_t(t)].data(), kAudioBlock);
     for (auto &[id, listener] : m_listeners)
         listener.callback(m_trackMix[std::size_t(listener.track)].data(), kAudioBlock, time);
+    for (auto &[id, tap] : m_taps)
+        tap.callback(tap.mix.data(), kAudioBlock, time);
 }
 
 void AudioMixer::run()

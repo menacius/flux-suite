@@ -14,9 +14,9 @@
 namespace flux::broadcaster::media {
 
 struct VideoFeed {
-    enum class Kind { Canvas, Source };
+    enum class Kind { Canvas, Source, Preview, Scene };
     Kind kind = Kind::Canvas;
-    std::uint64_t id = 0; /* canvas id (0: main) or source id */
+    std::uint64_t id = 0; /* canvas id (0: main; also for Preview), source id or scene id */
     bool clean = false;   /* a canvas without the downstream keyer's pictures */
 
     bool operator==(const VideoFeed &) const = default;

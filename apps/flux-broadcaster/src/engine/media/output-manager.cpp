@@ -73,7 +73,15 @@ void OutputManager::updateSinks()
     std::vector<std::shared_ptr<VideoFrameSink>> sinks;
     for (const auto &group : m_groups)
         sinks.push_back(group->encoder);
+    sinks.insert(sinks.end(), m_extraSinks.begin(), m_extraSinks.end());
     m_engine.setVideoSinks(std::move(sinks));
+}
+
+void OutputManager::setExtraSinks(std::vector<std::shared_ptr<VideoFrameSink>> sinks)
+{
+    std::lock_guard control(m_mutex);
+    m_extraSinks = std::move(sinks);
+    updateSinks();
 }
 
 std::string OutputManager::encoderLabel(const VideoEncoderSettings &v)

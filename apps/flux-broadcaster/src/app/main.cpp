@@ -5,6 +5,7 @@
 #include "remote/remote-server.h"
 #include "ui/app-settings.h"
 #include "ui/engine-controller.h"
+#include "ui/plugin-bridge.h"
 #include "ui/theme-manager.h"
 #include "ui/workspace.h"
 
@@ -219,6 +220,7 @@ int main(int argc, char *argv[])
     progress(30, QStringLiteral("Loading plugins…"));
     {
         auto &plugins = flux::broadcaster::engine::PluginManager::instance();
+        flux::broadcaster::ui::install_plugin_services();
         plugins.loadFolder((QCoreApplication::applicationDirPath() + QStringLiteral("/plugins")).toStdString());
         plugins.loadFolder((Workspace::instance()->dataRoot() + QStringLiteral("/plugins")).toStdString());
     }

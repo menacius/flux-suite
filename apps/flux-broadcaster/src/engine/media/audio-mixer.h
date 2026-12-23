@@ -16,6 +16,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <set>
 
 namespace flux::broadcaster::media {
 
@@ -103,6 +104,15 @@ struct AudioLevels {
     std::array<float, 2> peak{}; /* linear, after gain and mute, max since the last read */
 };
 
+/* A mix of chosen channels, for plugin captures. */
+struct AudioTapSpec {
+    /* False: the program as the outputs hear it. True: the channels of
+     * `only`, at full level whether or not they are on air. */
+    bool listedOnly = false;
+    std::set<std::string> only;
+    std::set<std::string> exclude;
+};
+
 class AudioMixer {
 public:
     /* Interleaved stereo, kAudioBlock frames, media time of the first sample. */
@@ -146,6 +156,11 @@ public:
     int addListener(BlockCallback callback, int track = 0);
     void removeListener(int id);
 
+    /* As a listener (the callback must not block), with the master volume. */
+    int addTap(AudioTapSpec spec, BlockCallback callback);
+    void setTap(int id, AudioTapSpec spec);
+    void removeTap(int id);
+
     /* Peaks since the previous call, per channel id, and the master. */
     std::map<std::string, AudioLevels> takeLevels();
     AudioLevels takeMasterLevels();
@@ -161,6 +176,12 @@ private:
         BlockCallback callback;
     };
     std::map<int, Listener> m_listeners;
+    struct Tap {
+        AudioTapSpec spec;
+        BlockCallback callback;
+        std::vector<float> mix;
+    };
+    std::map<int, Tap> m_taps;
     int m_nextListener = 1;
     std::map<std::string, AudioLevels> m_levels;
     AudioLevels m_master;

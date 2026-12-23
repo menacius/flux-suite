@@ -28,8 +28,11 @@
 class QQmlEngine;
 class QJSEngine;
 
+class PluginBridge;
+
 class OutputController : public QObject {
     Q_OBJECT
+    friend class PluginBridge; /* captures: the mixer and the sinks */
     QML_ELEMENT
     QML_SINGLETON
 

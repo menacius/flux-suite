@@ -238,6 +238,12 @@ ApplicationWindow {
     Connections {
         target: EngineController
         function onLastErrorChanged() { window.toastMessage = EngineController.lastError; toast.show() }
+        function onPluginSettingsRequested(key) {
+            settingsDialog.page = settingsDialog.pageOf(key)
+            settingsDialog.open()
+            settingsDialog.raise()
+            settingsDialog.requestActivate()
+        }
     }
     Connections {
         target: OutputController
@@ -1047,6 +1053,7 @@ ApplicationWindow {
         centre: centreSplit
         workspace: workspace
         holder: dockHolder
+        pluginDocks: EngineController.pluginDocks
     }
     ProjectorManager { id: projectorManager }
     LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: window.openHotkeys(); onSwitcherRequested: switcherWindow.open() }
@@ -1058,8 +1065,21 @@ ApplicationWindow {
         onResetLayoutRequested: dockManager.resetLayout()
         onSourceSettingsRequested: (source) => sourceSettings.edit(source, "audio")
     }
+    Component {
+        id: pluginDockComponent
+        PluginDock {
+            onSettingsRequested: (key) => {
+                settingsDialog.page = settingsDialog.pageOf(key)
+                settingsDialog.open()
+            }
+        }
+    }
     Component.onCompleted: {
         SceneSwitcher.start()
+        const docks = Object.assign({}, dockManager.docks)
+        for (const info of EngineController.pluginDocks)
+            docks[info.key] = pluginDockComponent.createObject(dockHolder, { info: info })
+        dockManager.docks = docks
         for (const id in dockManager.docks) {
             const dock = dockManager.docks[id]
             dock.closeRequested.connect(() => dockManager.setHidden(id, true))

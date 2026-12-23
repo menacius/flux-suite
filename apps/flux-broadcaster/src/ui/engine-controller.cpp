@@ -16,6 +16,7 @@
 #include "output-controller.h"
 #include "workspace.h"
 
+#include <QQmlEngine>
 #include <QQuickGraphicsDevice>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
@@ -2160,6 +2161,77 @@ QVariantList EngineController::plugins() const
                                 {QStringLiteral("offers"), offers.join(QStringLiteral(", "))}});
     }
     return list;
+}
+
+QVariantList EngineController::pluginDocks() const
+{
+    const auto pages = PluginManager::instance().settingsPages();
+    QVariantList list;
+    for (const PluginDock &d : PluginManager::instance().docks()) {
+        QString settings;
+        for (const PluginPage &p : pages)
+            if (p.plugin == d.plugin && settings.isEmpty())
+                settings = QString::fromStdString("plugin:" + p.plugin + "/" + p.id);
+        list.append(QVariantMap{
+            {QStringLiteral("plugin"), QString::fromStdString(d.plugin)},
+            {QStringLiteral("id"), QString::fromStdString(d.id)},
+            {QStringLiteral("title"), QString::fromStdString(d.title)},
+            {QStringLiteral("icon"), QString::fromStdString(d.icon.empty() ? "plugin" : d.icon)},
+            {QStringLiteral("url"), QString::fromStdString(d.qmlUrl)},
+            {QStringLiteral("key"), QString::fromStdString("plugin:" + d.plugin + "/" + d.id)},
+            {QStringLiteral("settingsKey"), settings}});
+    }
+    return list;
+}
+
+QObject *EngineController::pluginDockBackend(const QString &plugin, const QString &id) const
+{
+    auto *object = static_cast<QObject *>(
+        PluginManager::instance().dockBackend(plugin.toStdString(), id.toStdString()));
+    /* The plugin's: the script engine must not collect it. */
+    if (object)
+        QQmlEngine::setObjectOwnership(object, QQmlEngine::CppOwnership);
+    return object;
+}
+
+QVariantList EngineController::pluginSettingsPages() const
+{
+    QVariantList list;
+    for (const PluginPage &p : PluginManager::instance().settingsPages())
+        list.append(QVariantMap{{QStringLiteral("plugin"), QString::fromStdString(p.plugin)},
+                                {QStringLiteral("id"), QString::fromStdString(p.id)},
+                                {QStringLiteral("title"), QString::fromStdString(p.title)}});
+    return list;
+}
+
+QVariantList EngineController::pluginSettings(const QString &plugin, const QString &id) const
+{
+    static const char *const types[] = {"heading", "note", "text", "password", "choice", "toggle", "button"};
+    QVariantList list;
+    for (const PluginSettingsField &f :
+         PluginManager::instance().describeSettings(plugin.toStdString(), id.toStdString())) {
+        if (f.type >= std::size(types))
+            continue;
+        QVariantList choices;
+        for (const auto &[value, label] : f.choices)
+            choices.append(QVariantMap{{QStringLiteral("value"), QString::fromStdString(value)},
+                                       {QStringLiteral("label"), QString::fromStdString(label)}});
+        list.append(QVariantMap{{QStringLiteral("type"), QString::fromLatin1(types[f.type])},
+                                {QStringLiteral("key"), QString::fromStdString(f.key)},
+                                {QStringLiteral("label"), QString::fromStdString(f.label)},
+                                {QStringLiteral("value"), QString::fromStdString(f.value)},
+                                {QStringLiteral("placeholder"), QString::fromStdString(f.placeholder)},
+                                {QStringLiteral("choices"), choices},
+                                {QStringLiteral("enabled"), f.enabled}});
+    }
+    return list;
+}
+
+void EngineController::setPluginSetting(const QString &plugin, const QString &id, const QString &key,
+                                        const QString &value)
+{
+    PluginManager::instance().changeSetting(plugin.toStdString(), id.toStdString(), key.toStdString(),
+                                            value.toStdString());
 }
 
 QString EngineController::pluginLog() const

@@ -40,6 +40,33 @@ struct PluginAudioFilterKind {
     std::vector<PluginParam> params;
 };
 
+struct PluginPage {
+    std::string plugin, id, title;
+};
+
+struct PluginDock {
+    std::string plugin, id, title, icon, qmlUrl;
+};
+
+struct PluginSettingsField {
+    std::uint32_t type = 0;
+    std::string key, label, value, placeholder;
+    std::vector<std::pair<std::string, std::string>> choices; /* value, label */
+    bool enabled = true;
+};
+
+/* What only the application can do for a plugin; set by the interface. Every
+ * call is on the interface thread; plugin is the DLL's name. */
+struct PluginAppServices {
+    std::function<void *(const std::string &plugin, const FluxCaptureInfo &info)> captureStart;
+    std::function<void(void *capture)> captureStop;
+    std::function<std::vector<std::pair<std::string, std::string>>(const std::string &plugin, std::uint32_t kind)> list;
+    std::function<bool(const std::string &plugin, const std::string &sourceId, const std::string &name,
+                       const SourceSettings &settings)>
+        addSource;
+    std::function<void(const std::string &plugin, const std::string &id)> showSettings;
+};
+
 struct PluginSourceKind {
     std::string id, label, plugin;
     std::vector<PluginParam> params;
@@ -59,6 +86,14 @@ public:
     std::vector<PluginAudioFilterKind> audioFilterKinds() const;
     std::vector<PluginSourceKind> sourceKinds() const;
     bool hasSourceKind(const std::string &id) const;
+    std::vector<PluginDock> docks() const;
+    void *dockBackend(const std::string &plugin, const std::string &id) const; /* a QObject* */
+    std::vector<PluginPage> settingsPages() const;
+    std::vector<PluginSettingsField> describeSettings(const std::string &plugin, const std::string &id) const;
+    void changeSetting(const std::string &plugin, const std::string &id, const std::string &key,
+                       const std::string &value);
+    void setAppServices(PluginAppServices services) { m_services = std::move(services); }
+    const PluginAppServices &appServices() const { return m_services; }
 
     /* Remote API: CallVendorRequest. found is false for an unknown vendor. */
     bool callVendor(const std::string &vendor, const std::string &requestType, const std::string &requestJson,
@@ -82,6 +117,8 @@ public:
     bool registerAudioFilter(Plugin *plugin, const FluxAudioFilterInfo *info);
     bool registerSource(Plugin *plugin, const FluxSourceInfo *info);
     bool registerVendor(Plugin *plugin, const char *vendor, FluxVendorRequestHandler handler);
+    bool registerDock(Plugin *plugin, const FluxDockInfo *info);
+    bool registerSettingsPage(Plugin *plugin, const FluxSettingsPageInfo *info);
 
 private:
     PluginManager();
@@ -98,6 +135,19 @@ private:
         FluxVendorRequestHandler handler;
     };
     std::map<std::string, Vendor> m_vendors;
+    struct DockEntry {
+        Plugin *plugin;
+        PluginDock dock;
+        void *(*backend)(void *);
+    };
+    std::vector<DockEntry> m_docks;
+    struct SettingsEntry {
+        Plugin *plugin;
+        PluginPage page;
+        FluxSettingsPageInfo info;
+    };
+    std::vector<SettingsEntry> m_settingsPages;
+    PluginAppServices m_services;
     VendorEventSink m_vendorSink;
     std::vector<std::string> m_log;
     bool m_hooked = false;

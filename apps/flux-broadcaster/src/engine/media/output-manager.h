@@ -69,6 +69,10 @@ public:
 
     AudioMixer &mixer() { return *m_mixer; }
 
+    /* Video sinks besides the encoders' (plugin captures). As
+     * Engine::setVideoSinks, returns once removed ones are no longer used. */
+    void setExtraSinks(std::vector<std::shared_ptr<VideoFrameSink>> sinks);
+
     /* Starts output `id` (any string the caller keeps stable). It joins the
      * running encode with the same settings, or starts a new one. Returns
      * false and sets error when the encoders cannot start. */
@@ -98,6 +102,7 @@ private:
 
     mutable std::mutex m_mutex; /* groups and their membership */
     std::vector<std::shared_ptr<Group>> m_groups;
+    std::vector<std::shared_ptr<VideoFrameSink>> m_extraSinks;
 };
 
 } // namespace flux::broadcaster::media

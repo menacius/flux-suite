@@ -42,7 +42,8 @@ FluxWindow {
         { key: "remote", icon: "api", label: qsTr("Remote control") },
         { key: "plugins", icon: "plugin", label: qsTr("Plugins") },
         { key: "about", icon: "output", label: qsTr("About") }
-    ]
+    ].concat(EngineController.pluginSettingsPages.map(p => ({ key: "plugin:" + p.plugin + "/" + p.id,
+                                                              icon: "plugin", label: p.title })))
     function pageOf(key) { return Math.max(0, pages.findIndex(p => p.key === key)) }
     readonly property var values: AppSettings.values
 
@@ -1025,6 +1026,15 @@ FluxWindow {
                     }
                     Hint { text: qsTr("Scene collections, profiles, layouts and these settings.") }
                     Item { Layout.fillHeight: true }
+                }
+
+                /* The plugins' own pages, last, as in `pages`. */
+                Repeater {
+                    model: EngineController.pluginSettingsPages
+                    delegate: PluginSettingsPage {
+                        required property var modelData
+                        info: modelData
+                    }
                 }
             }
 

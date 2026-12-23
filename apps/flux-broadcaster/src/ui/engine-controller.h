@@ -432,6 +432,19 @@ public:
      * their recent log lines. */
     Q_INVOKABLE QVariantList plugins() const;
     Q_INVOKABLE QString pluginLog() const;
+    /* Plugin windows: [{plugin, id, title}]; the plugins load before the
+     * interface, so the list does not change. */
+    /* The plugins' docks: [{plugin, id, title, icon, url, key, settingsKey}],
+     * and the object a dock's QML talks to. */
+    Q_PROPERTY(QVariantList pluginDocks READ pluginDocks CONSTANT)
+    QVariantList pluginDocks() const;
+    Q_INVOKABLE QObject *pluginDockBackend(const QString &plugin, const QString &id) const;
+    /* Plugin pages of Settings: [{plugin, id, title}], and one page's fields. */
+    Q_PROPERTY(QVariantList pluginSettingsPages READ pluginSettingsPages CONSTANT)
+    QVariantList pluginSettingsPages() const;
+    Q_INVOKABLE QVariantList pluginSettings(const QString &plugin, const QString &id) const;
+    Q_INVOKABLE void setPluginSetting(const QString &plugin, const QString &id, const QString &key,
+                                      const QString &value);
     /* The data folder's plugins folder, made if missing, in Explorer. */
     Q_INVOKABLE void openPluginsFolder() const;
 
@@ -575,6 +588,8 @@ signals:
     void prompterTextLoaded();
     void switcherLoaded();
     void collectionHotkeysChanged();
+    /* A plugin asks for its page of Settings ("plugin:<name>/<id>"). */
+    void pluginSettingsRequested(const QString &key);
     void scenesChanged();
     void layersChanged();
     void selectionChanged();
@@ -599,6 +614,7 @@ signals:
     void filtersChanged(const QString &target);
 
 private:
+    friend class PluginBridge;
     explicit EngineController(QObject *parent = nullptr);
     int m_graphicsToken = 0;
 

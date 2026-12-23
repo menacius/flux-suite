@@ -312,6 +312,8 @@ set(FLUX_BROADCASTER_QML
     qml/WorkspaceMenu.qml
     qml/MonitorPopup.qml
     qml/SettingsDialog.qml
+    qml/PluginSettingsPage.qml
+    qml/PluginDock.qml
     qml/FluxWindow.qml
     qml/DockStack.qml
     qml/FluxSwitch.qml
@@ -398,6 +400,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/layout-store.h
         src/ui/app-settings.cpp
         src/ui/app-settings.h
+        src/ui/plugin-bridge.cpp
+        src/ui/plugin-bridge.h
         src/ui/theme-manager.cpp
         src/ui/theme-manager.h
         src/ui/screen-picker.cpp

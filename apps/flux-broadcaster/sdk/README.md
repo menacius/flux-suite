@@ -4,9 +4,21 @@ A plugin is a Windows DLL with a plain C interface. It can add:
 
 - **audio filters**, listed in a source's Filters page next to the built-in ones;
 - **sources**: pictures (BGRA, BGRX or NV12) and sound (48 kHz stereo float) that the plugin makes or receives, pushed from its own thread;
-- **remote control requests**: obs-websocket's `CallVendorRequest`, and `VendorEvent` events back to the clients.
+- **remote control requests**: obs-websocket's `CallVendorRequest`, and `VendorEvent` events back to the clients;
+- **docks** among the application's own, and **pages in Settings** (from 0.8.71);
+- **captures** of the Program, Preview, a scene or a source (NV12 picture, 48 kHz sound), lists of scenes and sources, and new sources in the current scene (from 0.8.71).
 
 The whole interface is one header, [include/flux-broadcaster-plugin.h](include/flux-broadcaster-plugin.h). Its comments are the reference. [examples/example-plugin.c](examples/example-plugin.c) has one of each: a Tremolo filter, a Plasma source (moving colour and a beep each second), and the `example` vendor's `Ping` and `Announce` requests.
+
+## Added in 0.8.71
+
+The new host functions are at the end of `FluxHost`. A plugin that needs them checks `host->size` before anything else and refuses to load on an older application.
+
+- `register_dock`: the dock's content is a QML file of the plugin's (usually in its own `qrc:`), and it gets the plugin's `QObject` as the property `backend`. The dock is placed, tabbed, hidden and saved in layouts like the built-in ones. Such a plugin is C++ and must be built with the same Qt as the application; its QML may `import Flux.Broadcaster` to use the theme and controls, which are not a stable interface.
+- `register_settings_page` and `show_settings_page`: the plugin describes fields and the application draws them with its own controls. Never hand a stored password back as a field's value.
+- `capture_start`, `capture_stop`, `list`, `add_source`, and `FluxSourceInfo.create_with_settings` for a source that is added with values already set.
+
+These need only the C interface, except a dock's QML.
 
 ## Build a plugin
 
