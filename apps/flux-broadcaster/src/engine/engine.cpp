@@ -535,7 +535,9 @@ void Engine::updateOnAir(const RenderState &state, double time)
     const double progress = state.transitionProgress(time);
     const bool moving = progress < 1.0;
     const TransitionLevels levels = transition_levels(state.transition, progress);
-    const OnAir entering = progress < transition_point(state.transition) ? OnAir::Entering : OnAir::PastPoint;
+    const bool pastPoint = progress >= transition_point(state.transition);
+    const OnAir entering = pastPoint ? OnAir::PastPoint : OnAir::Entering;
+    const OnAir exiting = pastPoint ? OnAir::LeavingPastPoint : OnAir::Leaving;
     std::set<SourceId> program = shown(state.program);
     const std::set<SourceId> leaving = moving ? shown(state.transition.from) : std::set<SourceId>{};
     const bool swaps = state.transitionActive && state.previewAfter && state.previewAfter != state.preview;
@@ -630,7 +632,7 @@ void Engine::updateOnAir(const RenderState &state, double time)
                                                        held ? key->second : 0.0f) * (1.0f - state.black(time)));
         source->presence()->preview.set(time, level(preview.count(id) > 0, previewNext.count(id) > 0));
         source->setOnAir(held || (in && (!moving || out)) ? OnAir::On
-                         : in ? entering : out ? OnAir::On : OnAir::Off, time);
+                         : in ? entering : out ? exiting : OnAir::Off, time);
         source->setInUse(held || in || out || preview.count(id) > 0 || previewNext.count(id) > 0 ||
                          projected.count(id) > 0 ||
                          (source->kind() == SourceKind::Title && isPreviewed(id)));

@@ -497,18 +497,29 @@ void MediaSource::setOnAir(OnAir state, double timeSeconds)
         return;
     {
         std::lock_guard lock(m_mutex);
+        /* It stops by the same rule it starts by: as the transition away
+         * starts, at its transition point, or when it is over. */
+        const bool leaving = state == OnAir::Leaving || state == OnAir::LeavingPastPoint;
         bool on = state != OnAir::Off;
-        if (m_settings.start == MediaStart::AfterTransition)
-            on = state == OnAir::On;
+        if (m_settings.start == MediaStart::WithProgram)
+            on = on && !leaving;
+        else if (m_settings.start == MediaStart::AfterTransition)
+            on = state == OnAir::On || leaving;
         else if (m_settings.start == MediaStart::AtTransitionPoint)
             /* Once started it goes on, also if the T-bar is taken back. */
-            on = state == OnAir::On || state == OnAir::PastPoint || (m_started && on);
-        if (on == m_started)
+            on = state == OnAir::On || state == OnAir::PastPoint ||
+                 (m_started && (state == OnAir::Entering || state == OnAir::Leaving));
+        const bool gone = m_leaving && state == OnAir::Off;
+        if (on == m_started && !gone)
             return;
         m_started = on;
         if (on) {
             m_keepPaused = false;
-            if (m_looking) {
+            if (m_leaving) {
+                /* Taken back while still in sight: on from where it stopped. */
+                if (m_held)
+                    m_command = m_paused ? Command::Play : Command::None;
+            } else if (m_looking) {
                 m_looking = m_held = false;
                 m_command = Command::Restart;
             } else if (m_waiting)
@@ -521,9 +532,13 @@ void MediaSource::setOnAir(OnAir state, double timeSeconds)
                 m_command = Command::None; /* not paused yet: just go on */
             else if (m_settings.restartOnActive)
                 m_command = Command::Restart;
-            m_held = false;
+            m_held = m_leaving = false;
         } else if (m_settings.start != MediaStart::Always) {
-            if (m_settings.restartOnActive) {
+            /* Still in sight it stops on its picture; back to the start
+             * only once it is gone. */
+            m_leaving = state != OnAir::Off;
+            if (!m_leaving && m_settings.restartOnActive) {
+                m_held = false;
                 m_waitAt = 0;
                 m_command = Command::Wait;
             } else if (!m_paused && !m_ended && !m_waiting) {
@@ -908,7 +923,7 @@ void MediaSource::run()
                 m_status = "Closed while inactive";
                 m_resume = false;
                 m_command = Command::None;
-                m_paused = m_ended = m_waiting = m_held = false;
+                m_paused = m_ended = m_waiting = m_held = m_leaving = false;
                 lock.unlock();
                 clearPicture();
                 clearFrames();

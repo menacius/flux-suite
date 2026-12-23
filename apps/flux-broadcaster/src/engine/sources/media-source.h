@@ -15,7 +15,8 @@
  * A file can wait for the program: it stands ready on its first picture,
  * with the first moments decoded, and starts on the very frame the source
  * comes into the program or the transition to it ends; when it leaves, it
- * goes back to the start and waits again. A file is also read into memory
+ * stops by the same rule and, once out of sight, goes back to the start and
+ * waits again. A file is also read into memory
  * (unless that is off or it is too large), so playing never waits for the
  * disk. */
 
@@ -35,7 +36,8 @@ namespace flux::broadcaster::engine {
 
 /* When a file starts playing: when the source opens, when it comes into the
  * program (with the transition), when the transition to it reaches its
- * transition point, or when it is over. */
+ * transition point, or when it is over. It stops likewise when it leaves
+ * (Always: it does not stop). */
 enum class MediaStart { Always, WithProgram, AtTransitionPoint, AfterTransition };
 
 /* What a playlist does at the end of an item: go on and start again after
@@ -200,6 +202,7 @@ private:
     bool m_looking = false;    /* held on a picture by hold(): not ready to start */
     double m_waitAt = 0;       /* where Command::Wait stands it, seconds */
     bool m_held = false; /* paused for being out of the program, not by the user */
+    bool m_leaving = false; /* stopped by the program, but still in sight */
     std::shared_ptr<FileInMemory> m_memory;
     std::shared_ptr<Decoded> m_decoded; /* decodeToMemory: the file, decoded */
     double m_decodedShare = -1;

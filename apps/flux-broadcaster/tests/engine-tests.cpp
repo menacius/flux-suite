@@ -201,6 +201,57 @@ std::string media_source_starts_at_the_transition_point()
     return {};
 }
 
+/* A file that leaves the program stops by the rule it starts by: with the
+ * transition, at its transition point, or after it; it keeps its picture
+ * until it is gone. FLUX_TEST_MEDIA. */
+std::string media_source_stops_by_its_start_rule()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    const auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    for (const auto start : {engine::MediaStart::WithProgram, engine::MediaStart::AtTransitionPoint,
+                             engine::MediaStart::AfterTransition}) {
+        engine::MediaSettings settings;
+        settings.path = path;
+        settings.start = start;
+        engine::MediaSource source(settings);
+        const std::string rule = "start " + std::to_string(int(start)) + ": ";
+        const auto at = [&](engine::OnAir state) {
+            source.setOnAir(state, media::now_seconds());
+            pause(300);
+            return source.state();
+        };
+        /* Whether it stands still on a picture that is not the first. */
+        const auto stopped = [&] {
+            const auto before = source.state();
+            pause(200);
+            return before.paused && !before.waiting && before.position > 0.1 &&
+                   std::abs(source.state().position - before.position) < 0.001;
+        };
+        pause(1200);
+        at(engine::OnAir::On);
+        pause(400);
+        at(engine::OnAir::Leaving);
+        if (stopped() != (start == engine::MediaStart::WithProgram))
+            return rule + "wrong as the transition away starts";
+        at(engine::OnAir::LeavingPastPoint);
+        if (stopped() != (start != engine::MediaStart::AfterTransition))
+            return rule + "wrong past the transition point";
+        /* Taken back: on from where it was. */
+        const double was = source.state().position;
+        const auto back = at(engine::OnAir::On);
+        if (back.paused || back.position < was)
+            return rule + "did not go on when taken back";
+        at(engine::OnAir::LeavingPastPoint);
+        const auto gone = at(engine::OnAir::Off);
+        if (!gone.waiting || gone.position > 0.001)
+            return rule + "did not go back to the start once gone";
+    }
+    return {};
+}
+
 /* A stinger's editor holds the waiting video on a picture: that place, not
  * moving; and it still starts from the beginning on air. FLUX_TEST_MEDIA. */
 std::string media_source_is_held_for_an_editor()
@@ -1340,6 +1391,7 @@ int main()
         {"media source decodes on the GPU", media_source_decodes_on_gpu},
         {"media source waits for the transition", media_source_waits_for_the_transition},
         {"media source starts at the transition point", media_source_starts_at_the_transition_point},
+        {"media source stops by its start rule", media_source_stops_by_its_start_rule},
         {"media source is held for an editor", media_source_is_held_for_an_editor},
         {"media source plays decoded from memory", media_source_plays_decoded_from_memory},
         {"media source leaves out a stream", media_source_leaves_out_a_stream},
