@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "suiteVersion": "2027 - v.0.8.60-alpha",
+  "suiteVersion": "2027 - v0.8.80-alpha",
   "channel": "Alpha",
   "products": [
     {
@@ -38,14 +38,14 @@
       "name": "Flux Motion",
       "tagline": "Motion graphics editor",
       "description": "Editor for broadcast graphics, titles and animated scenes.",
-      "version": "2027 - v.0.8.60-alpha",
+      "version": "2027 - v0.8.80-alpha",
       "accent": "#ff416c",
       "glyph": "FM",
       "icon": ":/flux/icons/flux-motion.svg",
-      "package": "../Flux Motion/Flux_Motion_2027_-_v.0.8.60-alpha_windows-x64.zip",
+      "package": "../Flux Motion/Flux_Motion_2027_-_v0.8.80-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "e635b16dc95bac46f75aa0ba0894ca623c9cf3203619f6154b204fcd1104528b",
-      "size": 89149229,
+      "sha256": "557b640c6e77721f5f976565a50568aaa6c9e2bd6450c1912c91e5d4aa6cc885",
+      "size": 109678267,
       "installFolder": "Flux Motion",
       "executable": "Flux Motion.exe",
       "linuxExecutable": "flux-motion",
@@ -53,18 +53,16 @@
       "kind": "application",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2027 - v.0.8.50-alpha",
-        "version": "2027 - v.0.8.60-alpha",
+        "fromVersion": "2027 - v.0.8.60-alpha",
+        "version": "2027 - v0.8.80-alpha",
         "entries": [
-          "3D Object layers: primitives and custom models, including Blender scenes (.blend) with modifiers, lights, cameras and full material reading.",
-          "Flux Flare, a lens flare designer with presets, 3D light sources and occlusion.",
-          "Bake Ambient Occlusion for 3D shapes and text, and virtual sets with 3D lounge and news-studio models.",
-          "Full set of layer and effect blending modes, Alpha Shadows, Material Alpha and IOR, and emission above 1 for glare effects.",
-          "Faster editing and playback: only affected cached frames are re-rendered, and layer dragging is much faster in 3D scenes with Motion Blur.",
-          "Clock layers have a Language setting.",
-          "Cuer live-cue log, safe file reading, and the renderer can now serve Flux Broadcaster graphics.",
-          "Development Version 594: extruded 3D Clock text builds the glyphs of every digit ahead, so the first second changes after a cue no longer hold up a frame.",
-          "The renderer sends Flux Broadcaster rows changed on air, draws only the graphics that are shown, and logs late frames."
+          "Ray traced virtual sets, rebuilt with realistic rooms and materials, and the new Virtual News Studio; FSR 3.1 upscaling.",
+          "Live scenes on the surfaces of 3D models and on the new Curved Screen, with or without ray tracing.",
+          "Lights, cameras and the gizmo are drawn in 3D as in Blender; navigating in the Active Camera view moves the camera, with the Navigate tool, Fly and Walk.",
+          "A model's materials can be edited one by one.",
+          ".fxmp packages keep the materials, textures and fonts of their models; Blender scenes follow sharp edges and Smooth by Angle.",
+          "A mask no longer keeps a frozen picture after its scene is removed, and an emptied text no longer switches off ray tracing.",
+          "Update together with Flux Broadcaster."
         ]
       }
     },
@@ -73,14 +71,14 @@
       "name": "Flux Motion Plugin for OBS",
       "tagline": "OBS plugin",
       "description": "Plays Flux Motion projects inside OBS Studio.",
-      "version": "2027 - v.0.8.60-alpha",
+      "version": "2027 - v0.8.80-alpha",
       "accent": "#14c9b3",
       "glyph": "FX",
       "icon": ":/flux/icons/flux-motion-obs.svg",
-      "package": "../Flux Motion Plugin for OBS/Flux_Motion_Plugin_for_OBS_2027_-_v.0.8.60-alpha_windows-x64.zip",
+      "package": "../Flux Motion Plugin for OBS/Flux_Motion_Plugin_for_OBS_2027_-_v0.8.80-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "ea3ee501704f3ce9ec51a3fcf263133f2a3fa43294a3d10f094b97e8440c3be4",
-      "size": 44728053,
+      "sha256": "b56f559e9d9559862f695bb07fe70764f07d282b35673becdeb1483f3947cc92",
+      "size": 60515644,
       "installFolder": "flux-motion",
       "executable": "flux-motion.dll",
       "linuxExecutable": "bin/64bit/flux-motion.so",
@@ -88,16 +86,13 @@
       "kind": "obs-plugin",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2027 - v.0.8.50-alpha",
-        "version": "2027 - v.0.8.60-alpha",
+        "fromVersion": "2027 - v.0.8.60-alpha",
+        "version": "2027 - v0.8.80-alpha",
         "entries": [
-          "3D Object layers: primitives and custom models, including Blender scenes (.blend) with modifiers, lights, cameras and full material reading.",
-          "Flux Flare, a lens flare designer with presets, 3D light sources and occlusion.",
-          "Bake Ambient Occlusion for 3D shapes and text, and virtual sets with 3D lounge and news-studio models.",
-          "Full set of layer and effect blending modes, Alpha Shadows, Material Alpha and IOR, and emission above 1 for glare effects.",
-          "Cameras and Masks: show the graphic through any camera, with camera hotkeys.",
-          "Live text cues that changed on air show a reload icon and re-cue with the changes; the outro plays the version that went on air.",
-          "Development Version 594: extruded 3D Clock text builds the glyphs of every digit ahead, so the first second changes after a cue no longer hold up a frame."
+          "Ray traced virtual sets, rebuilt with realistic rooms and materials, and the new Virtual News Studio; FSR 3.1 upscaling.",
+          "Live scenes on the surfaces of 3D models and on the new Curved Screen, with or without ray tracing.",
+          "The source's properties, the Cameras and Masks dock and the joystick controls list these surfaces beside the scene masks.",
+          "A mask no longer keeps a frozen picture after its scene is removed, and an emptied text no longer switches off ray tracing."
         ]
       }
     },
@@ -106,14 +101,14 @@
       "name": "Flux Broadcaster",
       "tagline": "Live production and streaming",
       "description": "Mix scenes, sources and audio, then stream and record with GPU compositing and Flux Motion titles.",
-      "version": "2027 - v.0.8.62-alpha",
+      "version": "2027 - v0.8.80-alpha",
       "accent": "#2f7df6",
       "glyph": "FB",
       "icon": ":/flux/icons/flux-broadcaster.svg",
-      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v.0.8.62-alpha_windows-x64.zip",
+      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v0.8.80-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "b10d60bd6e9a60864cfaa855e44f25ec740c908d9fcd3e56f753d9a530f45d6f",
-      "size": 65530695,
+      "sha256": "245fb99eb08c7355f52b69074bca756aef3ca951a9b45c52a23d6694395d36b9",
+      "size": 87940628,
       "installFolder": "Flux Broadcaster",
       "executable": "Flux Broadcaster.exe",
       "platforms": [
@@ -123,17 +118,18 @@
       "kind": "application",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2027 - v.0.8.61-alpha",
-        "version": "2027 - v.0.8.62-alpha",
+        "fromVersion": "2027 - v.0.8.62-alpha",
+        "version": "2027 - v0.8.80-alpha",
         "entries": [
-          "Graphics play smoothly: the renderer follows the canvas frame rate, each picture is shown one frame later so a late one no longer repeats, and the Sources dock reports graphics that arrive late.",
-          "Scenes as sources: drag a scene from the Scenes dock into another scene. Groups can have filters of their own.",
-          "Image slideshow source, OpenEXR images, and media files decoded on the GPU without a round trip through the CPU.",
-          "Safe-margin and grid guides on the Preview and Program monitors (Settings → Guides), and an eyedropper in the colour picker.",
-          "Under the monitors, the chosen source's file, device, graphic or scene can be changed without opening its settings.",
-          "Editing a graphic opens Flux Motion at the canvas format; graphics can be dragged onto the Sources dock; live text shows the values of variables; a title changed on air offers a reload.",
-          "Chroma key: spill suppression, solidify, edge colouring and a matte view, with range sliders for the black and white clip.",
-          "Cameras, NDI and network streams play without judder, and the Sources dock shows a source that delivers fewer frames than its mode."
+          "Virtual Set source: ray traced 3D studios with your scenes in them, and cameras with moves of their own. Needs a card with DXR 1.1.",
+          "About 20 new effects, a better blur, blending modes, and your own HLSL shaders.",
+          "Transitions as in OBS, a stinger editor, a transition table by scene and camera, and keyer transitions.",
+          "New Add Source window, and a Preview that works as in OBS: rotation, bounding boxes, box selection and snapping.",
+          "Many more Scene Automations conditions and actions, virtual sets included.",
+          "Connection quality and reconnection settings for streams, and a network graph.",
+          "Greek, themes, interface size, and windows that can be maximised.",
+          "Plugins with docks, settings pages, video filters and automations, each with a switch.",
+          "Update together with Flux Motion."
         ]
       }
     },
@@ -142,14 +138,14 @@
       "name": "Flux Broadcaster for Stream Deck",
       "tagline": "Keys and dials for live production",
       "description": "Switch scenes, mix audio, cue graphics, stream and record from an Elgato Stream Deck.",
-      "version": "2027 - v.0.8.60-alpha",
+      "version": "2027 - v0.8.80-alpha",
       "accent": "#2f7df6",
       "glyph": "SD",
       "icon": ":/flux/icons/flux-broadcaster-streamdeck.svg",
-      "package": "../Flux Broadcaster Stream Deck/Flux_Broadcaster_Stream_Deck_2027_-_v.0.8.60-alpha_windows-x64.zip",
+      "package": "../Flux Broadcaster Stream Deck/Flux_Broadcaster_Stream_Deck_2027_-_v0.8.80-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "5fe8dfc2a60f7d9e4145d10dc8f742afbf02eeb262568cd9639a1877a91a870e",
-      "size": 92282,
+      "sha256": "73332c91ca134651c11c14f32bfbaabfc1554c739def80af0dbbf4df5225c2ad",
+      "size": 97704,
       "installFolder": "com.fluxsuite.broadcaster.sdPlugin",
       "executable": "manifest.json",
       "platforms": [
@@ -159,11 +155,11 @@
       "kind": "streamdeck-plugin",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "",
-        "version": "2027 - v.0.8.60-alpha",
+        "fromVersion": "2027 - v.0.8.60-alpha",
+        "version": "2027 - v0.8.80-alpha",
         "entries": [
-          "First release: stream, record, replay buffer, outputs, scenes, sources, filters, audio with dials, media, Studio Mode, transitions, collections, profiles and graphics.",
-          "Needs Stream Deck 7.1 or later, and remote control turned on in Flux Broadcaster."
+          "New keys: Playlist, Slideshow, Virtual Set Camera and Virtual Set Camera Adjust (also for dials).",
+          "The settings page no longer stays on \"Connecting...\" in Stream Deck 8."
         ]
       }
     }
