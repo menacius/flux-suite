@@ -41,6 +41,18 @@ Lohmann) and Mbed TLS (copyright the Mbed TLS Contributors). The license texts a
 `LICENSES/usrsctp-BSD-3-Clause.txt`, `LICENSES/nlohmann-json-MIT.txt` and
 `LICENSES/mbedTLS-License.txt`.
 
+Ray traced virtual sets can be upscaled by AMD FSR 3.1, from the AMD FidelityFX
+SDK 1.1.4 (https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK),
+copyright (C) 2024 Advanced Micro Devices, Inc., MIT License, shipped unmodified
+as `amd_fidelityfx_dx12.dll`. Its license text is in
+`LICENSES/FidelityFX-SDK-MIT.txt`.
+
+NVIDIA DLSS (Ray Reconstruction and Super Resolution) is under NVIDIA's own
+license, which does not go together with the GPL. Flux Suite uses it only
+through a separate, optional module (`packages/flux-render/reconstruction`) that
+is built where the DLSS SDK is. Neither that module nor NVIDIA's DLLs are part
+of any package of Flux Suite.
+
 The Luma Wipe transition of Flux Broadcaster uses the wipe images of OBS
 Studio 32.1.2 (https://obsproject.com, `plugins/obs-transitions/data/luma_wipes`),
 copyright the OBS Project contributors, GPL-2.0-or-later, used here under
@@ -48,7 +60,14 @@ GPL-3.0-or-later. They are in `apps/flux-broadcaster/resources/luma_wipes`,
 unchanged, and are built into the program. Its transitions follow the shaders
 and timing of OBS Studio's obs-transitions plugin, under the same license.
 
-Its browser sources use the loader of the Microsoft WebView2 SDK, copyright
+The virtual sets of Flux Motion and Flux Broadcaster
+(`apps/flux-motion/data/virtual-sets`) use textures of ambientCG
+(https://ambientcg.com) and textures, models and the view outside the news
+studio's window of Poly Haven (https://polyhaven.com), all CC0 1.0; the map on
+the newsroom's video wall is made from NASA's Blue Marble imagery. The scripts in
+`apps/flux-motion/tools/virtual_sets` name each of them.
+
+Flux Broadcaster's browser sources use the loader of the Microsoft WebView2 SDK, copyright
 (C) Microsoft Corporation, under the license in
 `LICENSES/WebView2-SDK-License.txt`. The WebView2 runtime itself is part of
 Windows and is not distributed here.

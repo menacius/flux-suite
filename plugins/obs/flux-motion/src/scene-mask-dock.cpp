@@ -4,6 +4,7 @@
 #include "scene-mask-panel.h"
 #include "obs-dock-style.h"
 
+#include "object3d-mesh.h"
 #include "title-data.h"
 #include "title-snapshot.h"
 #include "title-source.h"
@@ -363,6 +364,21 @@ void update_source_int_setting(const QString &source_name,
     obs_source_release(source);
 }
 
+/* What a scene can be chosen for, id and name: the scene masks and the
+ * surfaces that show a scene. */
+std::vector<std::pair<std::string, std::string>> scene_target_names(const Title &title)
+{
+    std::vector<std::pair<std::string, std::string>> targets;
+    for (const auto &layer : title.layers)
+        if (layer && layer->use_as_scene_mask && layer_type_can_be_scene_mask(layer->type))
+            targets.emplace_back(layer->id, layer->name.empty() ? layer->id : layer->name);
+    for (const auto &layer : title.layers)
+        if (layer && layer_has_scene_surface(*layer))
+            for (const fxm::object3d::SceneSurface &surface : fxm::object3d::scene_surfaces(*layer))
+                targets.emplace_back(surface.id, surface.name);
+    return targets;
+}
+
 QString position_text(double x, double y)
 {
     return QStringLiteral("X %1\nY %2")
@@ -691,13 +707,9 @@ void open_scene_mask_source_controls(obs_source_t *source,
     const auto title = resolve_title(settings);
     QString layer_name = QString::fromStdString(layer_id);
     if (title) {
-        const auto found = std::find_if(
-            title->layers.begin(), title->layers.end(),
-            [&layer_id](const std::shared_ptr<Layer> &layer) {
-                return layer && layer->id == layer_id;
-            });
-        if (found != title->layers.end() && *found && !(*found)->name.empty())
-            layer_name = QString::fromStdString((*found)->name);
+        for (const auto &[id, name] : scene_target_names(*title))
+            if (id == layer_id)
+                layer_name = QString::fromStdString(name);
     }
     const QString x_key = scene_mask_key(layer_id, "x");
     const QString y_key = scene_mask_key(layer_id, "y");
@@ -1080,24 +1092,20 @@ static std::vector<SceneMaskDock::MaskEntry> collect_mask_entries()
             entries.push_back(std::move(entry));
         }
         if (title) {
-            for (const auto &layer : title->layers) {
-                if (!layer || !layer->use_as_scene_mask ||
-                    !layer_type_can_be_scene_mask(layer->type))
-                    continue;
+            for (const auto &[id, name] : scene_target_names(*title)) {
                 SceneMaskDock::MaskEntry entry;
                 entry.source_name = source_name;
                 entry.title_name = QString::fromStdString(title->name);
-                entry.layer_id = QString::fromStdString(layer->id);
-                entry.layer_name = QString::fromStdString(
-                    layer->name.empty() ? layer->id : layer->name);
+                entry.layer_id = QString::fromStdString(id);
+                entry.layer_name = QString::fromStdString(name);
                 entry.collapse_key = entry_collapse_key(
                     {}, *title, source_name, entry.layer_id);
-                const QString scene_key = scene_mask_key(layer->id, "scene");
-                const QString x_key = scene_mask_key(layer->id, "x");
-                const QString y_key = scene_mask_key(layer->id, "y");
-                const QString zoom_key = scene_mask_key(layer->id, "zoom_percent");
-                const QString smooth_key = scene_mask_key(layer->id, "smooth_motion");
-                const QString smoothness_key = scene_mask_key(layer->id, "smoothness");
+                const QString scene_key = scene_mask_key(id, "scene");
+                const QString x_key = scene_mask_key(id, "x");
+                const QString y_key = scene_mask_key(id, "y");
+                const QString zoom_key = scene_mask_key(id, "zoom_percent");
+                const QString smooth_key = scene_mask_key(id, "smooth_motion");
+                const QString smoothness_key = scene_mask_key(id, "smoothness");
                 entry.target_scene = QString::fromUtf8(
                     obs_data_get_string(settings, scene_key.toUtf8().constData()));
                 entry.x = obs_data_get_double(settings, x_key.toUtf8().constData());

@@ -8,9 +8,11 @@
 
 #include "engine/engine.h"
 #include "engine/projector-timers.h"
+#include "engine/transition-table.h"
 #include "engine/media/audio-filters.h"
 #include "engine/media/audio-mixer.h"
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <functional>
@@ -71,6 +73,14 @@ class EngineController : public QObject {
     Q_PROPERTY(int currentTransition READ currentTransition WRITE setCurrentTransition NOTIFY transitionChanged)
     Q_PROPERTY(QVariantList transitionKinds READ transitionKinds CONSTANT)
     Q_PROPERTY(QVariantList wipePatterns READ wipePatterns CONSTANT)
+    /* The transition table (engine/transition-table.h): the rules [{source
+     * (0: scenes, else the one whose cameras they are), from, to (a scene's
+     * or a camera's id, "": any), transition, ms}]. Off: only the scenes' own
+     * overrides (from any scene) hold. */
+    Q_PROPERTY(QVariantList transitionTable READ transitionTable NOTIFY transitionTableChanged)
+    Q_PROPERTY(bool transitionTableEnabled READ transitionTableEnabled WRITE setTransitionTableEnabled NOTIFY transitionTableChanged)
+    /* What the next take of the preview runs, as transitionBetween() gives it. */
+    Q_PROPERTY(QVariantMap nextTransition READ nextTransition NOTIFY nextTransitionChanged)
     /* [{id, transition, ms, black (fade to black), label}] */
     Q_PROPERTY(QVariantList quickTransitions READ quickTransitions NOTIFY transitionsChanged)
     Q_PROPERTY(double tbar READ tbar NOTIFY transitionChanged)
@@ -110,6 +120,14 @@ class EngineController : public QObject {
      * x, y, zoom, move, box, anchor}], scenes [{id, name}] (those a mask of
      * it can show)}]. */
     Q_PROPERTY(QVariantList titleSetups READ titleSetups NOTIFY titleSetupsChanged)
+    /* The cameras of the virtual sets (Virtual Set sources and graphics placed
+     * in 3D): [{source, sourceName, camera, name, length (seconds of its move, 0:
+     * it stands still), selected (the source shows it), inProgram, inPreview,
+     * mode ("" at rest or on the graphic's timeline, "once", "loop",
+     * "bounce"), reverse, speed (%), auto (starts as it comes into the
+     * program), playing, started, ended, backwards, adjusted, fields {id:
+     * value}}]. Where a move is now: cameraPosition(). */
+    Q_PROPERTY(QVariantList cameras READ cameras NOTIFY camerasChanged)
     /* The Graphics dock: every title in the Flux Motion store [{id, name,
      * width, height, thumbnail, rows, columns, cells, kinds, sources (ids of
      * the title sources showing it), inCollection, inProgram, active, ending,
@@ -141,6 +159,8 @@ public:
     static flux::broadcaster::engine::Engine *engine();
     static EngineController *create(QQmlEngine *, QJSEngine *);
     static EngineController *instance();
+    /* The scope the collection's titles are kept under (title-store.h). */
+    const QString &titleScope() const { return m_titleScope; }
 
     QVariantList scenes() const;
     bool sceneThumbnails() const { return m_sceneThumbnails; }
@@ -195,6 +215,16 @@ public:
      * 0: no override. */
     Q_INVOKABLE QVariantMap sceneTransition(int sceneIndex) const;
     Q_INVOKABLE void setSceneTransition(int sceneIndex, int transition, int ms);
+    QVariantList transitionTable() const;
+    bool transitionTableEnabled() const { return m_transitionTable.enabled; }
+    void setTransitionTableEnabled(bool on);
+    /* The same rule for every cell [{from, to}]; transition 0: none. */
+    Q_INVOKABLE void setTransitionRules(int source, const QVariantList &cells, int transition, int ms);
+    /* What runs {transition, name, ms, hasDuration, rule (false: the one in
+     * use)} from one scene or camera to another, and at the next take of the
+     * preview. */
+    Q_INVOKABLE QVariantMap transitionBetween(int source, const QString &from, const QString &to) const;
+    QVariantMap nextTransition() const;
     int transitionByName(const QString &name) const;
     static QString transitionKindLabel(flux::broadcaster::engine::TransitionKind kind);
     bool swapScenes() const { return m_swapScenes; }
@@ -228,6 +258,29 @@ public:
     /* key: camera, cueOnActive, uncueBeforeTransition, clipMasks, or
      * mask.<layer id>.{scene, x, y, zoom, move, box, anchor}. */
     Q_INVOKABLE void setTitleOption(int source, const QString &key, const QString &value);
+
+    /* Virtual set cameras (engine-controller-cameras.cpp). camera "" is the one
+     * the source shows. */
+    QVariantList cameras() const { return m_cameras; }
+    Q_INVOKABLE QVariantMap cameraState(int source, const QString &camera) const;
+    Q_INVOKABLE double cameraPosition(int source, const QString &camera) const;
+    /* What an operator adjusts: [{id, label, unit, decimals, from, to, base, step}]. */
+    Q_INVOKABLE QVariantList cameraFields() const;
+    /* play (on from where it is held), forward, reverse, turn (around, where it
+     * is), restart, pause, toggle, end, reset, seek (to value seconds). */
+    Q_INVOKABLE bool cameraControl(int source, const QString &camera, const QString &action, double value = 0);
+    /* An adjustment field, or mode, reverse, speed, auto. */
+    Q_INVOKABLE bool setCameraSetting(int source, const QString &camera, const QString &field, const QVariant &value);
+    Q_INVOKABLE bool adjustCamera(int source, const QString &camera, const QString &field, double by);
+    Q_INVOKABLE void resetCameraAdjust(int source, const QString &camera);
+    /* The source's own camera, wherever it is shown without another. In studio
+     * mode it goes into the preview, and to the program with the next take, as
+     * a scene does; target "program": straight there, "preview": only there. */
+    Q_INVOKABLE bool selectCamera(int source, const QString &camera, const QString &target = {});
+    /* The camera of one layer of the edited scene, or of a source in a scene;
+     * "" is the source's. */
+    Q_INVOKABLE void setLayerCamera(int index, const QString &camera);
+    Q_INVOKABLE bool setSceneCamera(int scene, int source, const QString &camera);
     QVariantList graphics() const { return m_graphics; }
 
     /* Scenes */
@@ -239,7 +292,9 @@ public:
     bool canRedo() const { return !m_redoHistory.empty(); }
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
-    Q_INVOKABLE void renameScene(int index, const QString &name);
+    /* Scenes and sources share their names, as in OBS: a name in use is
+     * refused (false, and lastError says so). */
+    Q_INVOKABLE bool renameScene(int index, const QString &name);
     Q_INVOKABLE void setSceneHidden(int index, bool hidden);
     Q_INVOKABLE void setSceneColor(int index, const QString &color);
     Q_INVOKABLE void removeScene(int index);
@@ -269,6 +324,8 @@ public:
     Q_INVOKABLE void cut();
     /* The chosen transition, over transitionMs; nothing while one runs. */
     Q_INVOKABLE void transition();
+    /* With another than the usual (0), or for another time (-1). */
+    void transitionWith(int transition, int ms);
 
     /* Sources: kind is test_pattern, color, display, window, camera, image.
      * For display/window/camera, targets(kind) lists what can be chosen. */
@@ -282,11 +339,18 @@ public:
      * empty: the system's name again. Sources of the device still called by
      * the old name take the new one. */
     Q_INVOKABLE void setDeviceName(const QString &id, const QString &name);
-    Q_INVOKABLE void addSource(const QString &kind, const QString &target, const QString &label,
+    /* The new source's id, 0 when it could not be made. A scene is one source
+     * however many scenes show it: adding it again adds the same one. */
+    Q_INVOKABLE int addSource(const QString &kind, const QString &target, const QString &label,
                                const QString &name = {}, bool visible = true);
-    /* "Add existing": sources of a kind (id), and one more layer of one. */
-    Q_INVOKABLE QVariantList existingSources(const QString &kind) const;
+    /* "Add existing": the sources the scenes have that can go into the edited
+     * one, newest first: [{source, name, kind (id), icon, title (a graphic's),
+     * video, scenes (names), here (already in the edited scene)}]; and one
+     * more layer of one. The layer shows the same source, not a copy. */
+    Q_INVOKABLE QVariantList existingSources() const;
     Q_INVOKABLE void addExistingSource(int source, bool visible);
+    /* The name itself when nothing else has it, else "name 2", "name 3"... */
+    Q_INVOKABLE QString freeSourceName(const QString &wanted) const { return uniqueSourceName(wanted, 0); }
     int transitionsLayer() const;
     Q_INVOKABLE void moveTransitionsLayer(int delta);
     QVariantList keys() const;
@@ -326,6 +390,9 @@ public:
      * waiting (ready, until the program starts it), preloaded (0..1 of the
      * file in memory, -1: not kept there), index and count (a playlist's)}. */
     Q_INVOKABLE void mediaControl(int source, const QString &action, double value = 0);
+    /* A source looked at in a list: a file waiting for the program plays
+     * meanwhile, and then waits at its start again. */
+    Q_INVOKABLE void lookAtSource(int source, bool on);
     Q_INVOKABLE QVariantMap mediaState(int source) const;
     /* The media sources of the project, the ones on air first: {source, name, icon, onAir}. */
     Q_INVOKABLE QVariantList mediaSources() const;
@@ -375,13 +442,24 @@ public:
     Q_INVOKABLE QString sourceBlend(int source) const;
     Q_INVOKABLE void setSourceBlend(int source, const QString &blend);
     Q_INVOKABLE void setItemTransition(bool show, const QString &kind, const QString &direction, int ms);
+    /* How the chosen layers stand in their bounding box (ids of scene.h
+     * kLayerBoundsIds); the box starts as the rectangle they have. */
+    Q_INVOKABLE void setSelectedBounds(const QString &bounds);
     /* The preview: what can be seen of the edited scene, top first, in canvas
-     * pixels: [{index, x, y, width, height, rotation, locked, selected}].
+     * pixels: [{index, x, y, width, height, rotation, locked, selected,
+     * bounds (the rectangle is a bounding box), aspect (the picture's own,
+     * cropped), flipH, flipV, cropLeft.. (source pixels), scaleX, scaleY
+     * (canvas pixels for each)}].
      * The edits below go to the engine only, until finishEdit(). */
     Q_INVOKABLE QVariantList layerRects() const;
     Q_INVOKABLE void moveSelectedBy(double dx, double dy);
-    Q_INVOKABLE void setLayerRect(int index, double x, double y, double width, double height);
-    Q_INVOKABLE void cropLayerBy(int index, double left, double top, double right, double bottom);
+    Q_INVOKABLE void setLayerRect(int index, double x, double y, double width, double height, bool flipH, bool flipV);
+    Q_INVOKABLE void setLayerRotation(int index, double degrees);
+    /* The edges cut inwards by canvas pixels, from where `start` (an entry of
+     * layerRects) had them. */
+    Q_INVOKABLE void cropLayerFrom(const QVariantMap &start, double left, double top, double right, double bottom);
+    /* Chosen together, the last one the main one. */
+    Q_INVOKABLE void selectLayers(const QVariantList &indices);
     Q_INVOKABLE void finishEdit();
     Q_INVOKABLE void duplicateScene(int index);
     Q_INVOKABLE void moveScene(int index, int delta);
@@ -391,7 +469,7 @@ public:
     Q_INVOKABLE void setLayerVisible(int index, bool visible);
     Q_INVOKABLE void setLayerLocked(int index, bool locked);
     /* x, y, width, height, rotation, opacity (0..100), cropLeft, cropTop,
-     * cropRight, cropBottom. */
+     * cropRight, cropBottom, boundsAlign (0..8), boundsCrop (0, 1). */
     Q_INVOKABLE void setLayerProperty(const QString &key, double value);
     Q_INVOKABLE void fitLayer();
     /* Delay of the selected layer's source (cameras), milliseconds, to line
@@ -405,7 +483,7 @@ public:
     Q_INVOKABLE QVariantMap sourceInfo(int source) const;
     /* Changes settings (text values) and opens the source again with them. */
     Q_INVOKABLE void setSourceSettings(int source, const QVariantMap &changes);
-    Q_INVOKABLE void renameSource(int source, const QString &name);
+    Q_INVOKABLE bool renameSource(int source, const QString &name);
     /* Stops a source (its device is released; its layers stay, empty) or
      * starts it again. Kept in the collection. */
     Q_INVOKABLE void setSourceRunning(int source, bool running);
@@ -426,12 +504,27 @@ public:
     Q_INVOKABLE QVariantList filters(const QString &target) const;
     Q_INVOKABLE void setFilters(const QString &target, const QVariantList &filters, bool live = false);
     Q_INVOKABLE QVariantList filterKinds(const QString &type) const;
+    /* Why a custom shader filter's file does not run (empty: it does). */
+    Q_INVOKABLE QString shaderError(const QString &file) const;
+    /* A plugin video filter with regions, the index-th of target: {running,
+     * status, picture (an image:// URL), regions: [{id, obscured, x, y,
+     * width, height}]}. */
+    Q_INVOKABLE QVariantMap filterState(const QString &target, int index) const;
+    Q_INVOKABLE void pickFilterRegion(const QString &target, int index, int region);
     /* The scene at index: {id, name, filterCount}. */
     Q_INVOKABLE QVariantMap sceneInfo(int index) const;
 
-    /* Plugins found at start-up: [{name, path, loaded, error, offers}], and
-     * their recent log lines. */
+    /* Plugins found at start-up: [{name (the DLL's), title, icon, version,
+     * author, description, path, loaded, enabled (the user's choice), restart
+     * (that choice waits for one), settingsKey, error, offers}], and their
+     * recent log lines. */
     Q_INVOKABLE QVariantList plugins() const;
+    /* From the next start: a plugin that is off is not loaded at all. */
+    Q_INVOKABLE void setPluginEnabled(const QString &name, bool enabled);
+    /* The plugins that offer sources: [{plugin, title, icon}]. What each
+     * offers: targets("plugin:" + plugin). */
+    Q_PROPERTY(QVariantList pluginSourceKinds READ pluginSourceKinds CONSTANT)
+    QVariantList pluginSourceKinds() const;
     Q_INVOKABLE QString pluginLog() const;
     /* Plugin windows: [{plugin, id, title}]; the plugins load before the
      * interface, so the list does not change. */
@@ -445,9 +538,16 @@ public:
     QVariantMap pluginDockBadges() const { return m_pluginDockBadges; }
     void setPluginDockBadge(const QString &key, int badge, int alternate);
     Q_INVOKABLE QObject *pluginDockBackend(const QString &plugin, const QString &id) const;
-    /* Plugin pages of Settings: [{plugin, id, title}], and one page's fields. */
+    /* Plugin pages of Settings: [{plugin, id, title, icon, url ("" without QML of its own)}], and one page's fields. */
     Q_PROPERTY(QVariantList pluginSettingsPages READ pluginSettingsPages CONSTANT)
     QVariantList pluginSettingsPages() const;
+    /* A page's own QML (url) gets this as `backend`. */
+    Q_INVOKABLE QObject *pluginSettingsBackend(const QString &plugin, const QString &id) const;
+    /* The icon it goes by. */
+    QString pluginIcon(const QString &plugin) const;
+    /* What the plugins may run: HotkeyActions keeps it up to date and acts on
+     * pluginActionRequested. [{id, group, label, state, holds, enabled}] */
+    Q_INVOKABLE void setPluginActions(const QVariantList &actions) { m_pluginActions = actions; }
     Q_INVOKABLE QVariantList pluginSettings(const QString &plugin, const QString &id) const;
     Q_INVOKABLE void setPluginSetting(const QString &plugin, const QString &id, const QString &key,
                                       const QString &value);
@@ -596,6 +696,8 @@ signals:
     void collectionHotkeysChanged();
     /* A plugin asks for its page of Settings ("plugin:<name>/<id>"). */
     void pluginSettingsRequested(const QString &key);
+    /* A plugin runs one of the hotkey actions. */
+    void pluginActionRequested(const QString &id, bool pressed);
     void pluginDockBadgesChanged();
     void scenesChanged();
     void sceneRenamed(const QString &from, const QString &to);
@@ -606,6 +708,8 @@ signals:
     void keysChanged();
     void transitionChanged();
     void transitionsChanged();
+    void transitionTableChanged();
+    void nextTransitionChanged();
     void statsChanged();
     void lastErrorChanged();
     void canvasesChanged();
@@ -613,6 +717,7 @@ signals:
     void titleSourceAdded();
     void titleCuesChanged();
     void titleSetupsChanged();
+    void camerasChanged();
     void thumbnailsChanged();
     void graphicsDone(const QString &action, bool ok, const QString &result);
     void graphicsReply(int token, bool ok, const QVariant &result);
@@ -622,7 +727,19 @@ signals:
     void filtersChanged(const QString &target);
 
 private:
+    /* The settings of the built-in effects (engine/video-effects.h). */
+    QVariantList blurParams() const;
+    QVariantList sdfEffectParams() const;
+    QVariantList shapeMaskParams() const;
+    QVariantList colorGradeParams() const;
+    QVariantList transformParams() const;
+    QVariantList sharpenParams() const;
+    QVariantList styleParams(const QString &kind) const;
+    QVariantList dynamicMaskParams() const;
+    QVariantList customShaderParams() const;
+
     QVariantMap m_pluginDockBadges;
+    QVariantList m_pluginActions;
     friend class PluginBridge;
     explicit EngineController(QObject *parent = nullptr);
     int m_graphicsToken = 0;
@@ -635,6 +752,114 @@ private:
         std::vector<flux::broadcaster::engine::VideoFilter> filters;
         std::vector<flux::broadcaster::media::AudioFilterSpec> audioFilters;
     };
+
+    /* A virtual set seen from one of its cameras, as the input of a panel
+     * graphic's window ("view:<source>:<camera>"): a hidden copy of the set's
+     * source in a hidden scene, neither listed nor saved. */
+    struct CameraView {
+        SourceRecord record; /* the copy */
+        flux::broadcaster::engine::Scene scene;
+        bool window = false; /* a graphic's window shows it */
+    };
+    std::map<QString, CameraView> m_views;
+    /* A window's "scene" value: a scene's id, or a camera view's. */
+    flux::broadcaster::engine::SceneId maskScene(const QString &value) const;
+    /* The scenes a source shows inside itself (a graphic's windows, the
+     * pictures standing in a virtual set). */
+    std::vector<flux::broadcaster::engine::SceneId> inputScenes(const SourceRecord &record) const;
+    bool isVirtualSet(const SourceRecord &record) const;
+    void syncCameraViews();
+    void closeCameraViews();
+
+    /* A camera of a source, wherever it is shown. */
+    using CameraRef = std::pair<flux::broadcaster::engine::SourceId, std::string>;
+    struct CameraInfo {
+        std::string id;
+        QString name;
+        double begin = 0;  /* title time where its move starts */
+        double length = 0; /* of its move, seconds; 0: it stands still */
+    };
+    std::vector<CameraInfo> sourceCameras(const SourceRecord &record) const;
+    /* The one the source itself shows; "" while a graphic's timeline switches. */
+    std::string sourceCamera(const SourceRecord &record) const;
+    /* The same for another value of its "camera" setting. */
+    std::string resolveCamera(const SourceRecord &record, const std::string &chosen) const;
+    /* The one a layer shows: its own, else the source's. */
+    std::string layerCamera(const SourceRecord &record, const flux::broadcaster::engine::Layer &layer) const;
+    /* Where a scene has its choice of a source's camera: 0, the source (a
+     * layer without a camera of its own shows it); else the id of the layer
+     * with its own. Nothing when the scene does not show the source. */
+    std::optional<std::uint64_t> cameraPlace(flux::broadcaster::engine::SceneId scene,
+                                             flux::broadcaster::engine::SourceId source) const;
+    /* The layers a scene shows, also in its scene sources, until one is it. */
+    bool anyLayer(flux::broadcaster::engine::SceneId scene,
+                  const std::function<bool(const flux::broadcaster::engine::Layer &)> &is) const;
+    const flux::broadcaster::engine::Layer *layerById(std::uint64_t id) const;
+    /* The camera at a place, as the "camera" setting ("": the timeline's). */
+    std::string placeCamera(const SourceRecord &record, std::uint64_t place) const;
+    void setPlaceCamera(SourceRecord &record, std::uint64_t place, const std::string &camera);
+    /* What the program shows of a source, and what the next take brings. */
+    std::string airCamera(const SourceRecord &record) const;
+    std::string nextCamera(const SourceRecord &record) const;
+    /* Cameras chosen for sources, as their "camera" setting, and for which
+     * place: the source (0) or a layer with a camera of its own. */
+    struct CameraPick {
+        std::string camera;
+        std::uint64_t layer = 0;
+    };
+    using CameraChoice = std::map<flux::broadcaster::engine::SourceId, CameraPick>;
+    static const CameraPick *pickFor(const CameraChoice &choice, const flux::broadcaster::engine::Layer &layer);
+    /* Studio mode: what the preview shows instead of the ones the sources are
+     * on; what it shows after the running transition; and what the scene that
+     * leaves the program keeps meanwhile. */
+    CameraChoice m_previewCameras, m_previewCamerasAfter, m_leavingCameras;
+    /* What a source's own picture is of, where that is not the camera it is
+     * on: a take leaves both pictures as they are, on the cameras they had. */
+    std::map<flux::broadcaster::engine::SourceId, std::string> m_drawnCameras;
+    std::string drawnCamera(const SourceRecord &record) const;
+    SourceRecord drawnRecord(const SourceRecord &record) const;
+    /* The source or the view with a camera's picture; 0: none is open. */
+    flux::broadcaster::engine::SourceId cameraSource(const SourceRecord &record, const std::string &camera) const;
+    void showCamera(flux::broadcaster::engine::SourceId source, std::uint64_t place, const std::string &camera);
+    void setShownCamera(SourceRecord &record, const std::string &camera);
+    void takePreviewCameras();
+    void settleCameras();
+    void returnCameras();
+    void pruneCameras();
+    bool cameraWaits(const SourceRecord &record, const std::string &chosen) const;
+    bool previewCamerasLoading() const;
+    flux::broadcaster::engine::SceneId cameraScene(flux::broadcaster::engine::RenderState &state,
+                                                   flux::broadcaster::engine::SceneId id, const CameraChoice &choice,
+                                                   int slot, std::set<flux::broadcaster::engine::SceneId> &open) const;
+    QTimer m_previewCameraTimer;
+    /* The source a camera view is a view of; any other source itself. */
+    flux::broadcaster::engine::SourceId baseSource(flux::broadcaster::engine::SourceId id) const;
+    /* The view a layer with a camera of its own shows, 0 without. */
+    flux::broadcaster::engine::SourceId layerView(const flux::broadcaster::engine::Layer &layer) const;
+    std::map<QString, flux::broadcaster::engine::SourceId> layerViews() const;
+    std::set<CameraRef> sceneCameras(flux::broadcaster::engine::SceneId id, const CameraChoice &choice = {}) const;
+    std::set<CameraRef> programCameras() const;
+    flux::render::CameraClock cameraClock(const SourceRecord &record, const CameraInfo &camera) const;
+    QJsonArray cameraPlays(const SourceRecord &record) const;
+    void configureSet(const SourceRecord &record);
+    void applyCameras(flux::broadcaster::engine::SourceId id);
+    void reanchorCamera(const SourceRecord &record, const std::string &camera, const std::string &field);
+    void cueViews(flux::broadcaster::engine::SourceId id, bool on, int row = -1, bool reload = false);
+    void whenViewReady(const QString &target, flux::broadcaster::engine::SourceId source, const std::string &camera,
+                       std::function<void()> change);
+    void syncCameras();
+    void updateCameras();
+    QVariantMap cameraMap(const SourceRecord &record, const CameraInfo &camera) const;
+    /* Cameras that were started, by their clocks; a held one keeps its way. */
+    std::map<CameraRef, flux::render::CameraClock> m_cameraRuns;
+    std::set<CameraRef> m_cameraBackwards;
+    std::set<CameraRef> m_programCameras;
+    std::map<QString, flux::broadcaster::engine::SourceId> m_comingViews; /* about to be shown */
+    std::map<QString, int> m_viewTickets;
+    QVariantList m_cameras;
+    QTimer m_cameraTimer;
+    bool m_syncingCameras = false;
+    void applyTitleOptions(const SourceRecord &record);
 
     flux::broadcaster::engine::SceneId editSceneId() const { return m_studioMode ? m_preview : m_program; }
     flux::broadcaster::engine::Scene *findScene(flux::broadcaster::engine::SceneId id);
@@ -671,7 +896,6 @@ private:
      * use; manual: held by the T-bar. */
     void transitionTo(flux::broadcaster::engine::SceneId scene, bool animate, int forced = 0, int forcedMs = -1,
                       bool manual = false);
-    void transitionWith(int transition, int ms);
     bool buildTransition(flux::broadcaster::engine::SceneId scene, int forced, int forcedMs,
                          flux::broadcaster::engine::ActiveTransition &out, int &ms) const;
     /* The engine's snapshot, without saving. */
@@ -692,7 +916,11 @@ private:
     };
     std::vector<TransitionRecord> m_transitions;
     std::vector<QuickTransition> m_quick;
-    QHash<quint64, QPair<int, int>> m_sceneTransitions; /* scene -> transition, ms */
+    /* With rules of scenes and sources that are gone too, for an undo; they
+     * are neither listed nor saved. */
+    flux::broadcaster::engine::TransitionTable m_transitionTable;
+    bool transitionRuleHolds(const flux::broadcaster::engine::TransitionTable::Key &key) const;
+    QVariantMap transitionMap(const flux::broadcaster::engine::TransitionRule *rule) const;
     int m_nextTransitionId = 3;
     int m_nextQuickId = 1;
     int m_currentTransition = 2;
@@ -706,7 +934,8 @@ private:
     std::vector<flux::broadcaster::engine::SourceId> stingerSources() const;
     void addStingerAudio(std::vector<AudioSourceInfo> &list) const;
     void saveTransitions(QJsonObject &root) const;
-    void loadTransitions(const QJsonObject &root);
+    void loadTransitions(const QJsonObject &root,
+                         const std::map<flux::broadcaster::engine::SourceId, flux::broadcaster::engine::SourceId> &remap);
 
     struct ClipboardLayer {
         flux::broadcaster::engine::Layer layer;
@@ -723,6 +952,7 @@ private:
     std::set<flux::broadcaster::engine::LayerId> m_selection;
     std::vector<int> selectedIndices() const;
     void setSelection(const std::vector<int> &indices, int primary);
+    std::set<flux::broadcaster::engine::SourceId> m_lookedAt; /* started by lookAtSource */
     bool isLocked(const flux::broadcaster::engine::Layer &layer) const;
     void applyVisibility(flux::broadcaster::engine::Scene &scene);
     /* Settings → General "unloadHiddenSources": a source none of whose layers
@@ -731,7 +961,13 @@ private:
      * sources and what the keyer or a stinger uses stay open. */
     void applyUnloadHidden();
     void releaseSource(flux::broadcaster::engine::SourceId source);
-    QString uniqueSourceName(const QString &wanted, flux::broadcaster::engine::SourceId except) const;
+    /* `except` and `scene` are the source and scene being named. */
+    bool sourceNameTaken(const QString &name, flux::broadcaster::engine::SourceId except,
+                         flux::broadcaster::engine::SceneId scene = 0) const;
+    QString uniqueSourceName(const QString &wanted, flux::broadcaster::engine::SourceId except,
+                             flux::broadcaster::engine::SceneId scene = 0) const;
+    SourceRecord *sourceOfScene(flux::broadcaster::engine::SceneId scene);
+    bool sceneHolds(flux::broadcaster::engine::SceneId outer, flux::broadcaster::engine::SceneId inner) const;
     flux::broadcaster::engine::LayerTransform placedTransform(const flux::broadcaster::engine::Layer &layer) const;
     /* Ends a running transition (its time is up, or something else takes
      * over), and puts the scene that left in the preview if they swap. */
@@ -754,6 +990,17 @@ private:
     /* Titles leaving the program that ask to play out first: uncues them and
      * runs again() once they have, returning true. */
     bool deferForUncue(flux::broadcaster::engine::SceneId next, std::function<void()> again);
+    /* A change to a scene with a source still loading (a virtual set) waits
+     * for it, up to a few seconds: the same contract as deferForUncue. */
+    bool deferForLoading(flux::broadcaster::engine::SceneId next, std::function<void()> again);
+    bool deferChange(flux::broadcaster::engine::SceneId next, std::function<void()> again)
+    {
+        return deferForLoading(next, again) || deferForUncue(next, std::move(again));
+    }
+    bool sceneLoading(flux::broadcaster::engine::SceneId id) const;
+    /* After a collection opens: its program and preview stay black until
+     * their sources have loaded. */
+    void holdLoadingScenes();
     /* Sends a store edit to the title server off this thread; then() runs
      * here after the answer. */
     void motionRequest(const QStringList &fields, std::function<void(bool, const QString &)> then = {});
@@ -827,6 +1074,7 @@ private:
     std::set<flux::broadcaster::engine::SourceId> keyedSources() const;
     std::vector<flux::broadcaster::engine::DownstreamKey> renderKeys() const;
     const flux::broadcaster::engine::LayerGroup *groupByTarget(const QString &target) const;
+    QString filterOwner(const QString &target) const;
     KeyRecord *findKey(int id);
     KeyGroup *findKeyGroup(int id);
     void syncKeys();
@@ -874,6 +1122,9 @@ private:
     std::function<void()> m_uncueThen;
     std::vector<flux::broadcaster::engine::SourceId> m_uncueWaiting;
     int m_uncuePolls = 0;
+    QTimer m_loadingTimer, m_holdTimer;
+    bool m_loadingRetry = false;
+    std::set<flux::broadcaster::engine::SceneId> m_held;
     QVariantList m_graphics;
     QHash<int, int> m_cuedRows; // source -> the cue row last taken from the dock
     bool m_sceneThumbnails = false;
@@ -886,6 +1137,14 @@ private:
     std::set<flux::broadcaster::engine::SourceId> m_unloaded;
     QTimer m_unloadTimer; /* again once a hide transition is over */
     QTimer m_transitionTimer;
+};
+
+/* image://filters/<owner>/<uid>?<serial>: the picture a plugin filter was last
+ * given. */
+class FilterPictureProvider : public QQuickImageProvider {
+public:
+    FilterPictureProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
+    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
 };
 
 /* image://scenes/<scene id>?<serial>: the engine's newest thumbnail of a

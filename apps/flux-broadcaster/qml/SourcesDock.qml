@@ -33,7 +33,11 @@ Panel {
         return list
     }
 
-    function openAdd() { addSource.open(null) }
+    function openAdd(kind) { addSource.start(kind) }
+    /* The chosen source's menu, at the mouse (the preview opens it too). */
+    function openItemMenu() { itemMenu.popup() }
+    /* The Add source window shows the scenes' pictures. */
+    readonly property bool showsScenes: addSource.visible && addSource.section === "scene"
     /* Rename in the list (as OBS), or in a dialog when the row is hidden in
      * a closed group. */
     function renameLayer(index) {
@@ -90,15 +94,14 @@ Panel {
         FluxButton { iconName: "move-up"; compact: true; tone: "transparent"; enabled: dock.selection.length > 0
                      ToolTip.visible: hovered; ToolTip.text: qsTr("Move up")
                      onClicked: EngineController.orderSelected("up") },
-        FluxButton { id: addButton; iconName: "add"; compact: true; tone: "transparent"
-                     ToolTip.visible: hovered && !addSource.adding; ToolTip.text: qsTr("Add source")
-                     onClicked: addSource.open(addButton) }
+        FluxButton { iconName: "add"; compact: true; tone: "transparent"
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("Add source")
+                     onClicked: addSource.start() }
     ]
 
-    AddSourceMenu {
+    AddSourceWindow {
         id: addSource
-        onAdded: if (EngineController.layers.length > 0)
-                     dock.settingsWindow.edit(EngineController.layers[Math.max(0, EngineController.selectedLayer)].source)
+        onAdded: (source) => dock.settingsWindow.edit(source)
     }
 
     FluxDialog {
@@ -178,7 +181,7 @@ Panel {
 
     FluxMenu {
         id: itemMenu
-        FluxMenuItem { iconName: "add"; text: qsTr("Add source…"); onTriggered: addSource.open(null) }
+        FluxMenuItem { iconName: "add"; text: qsTr("Add source…"); onTriggered: addSource.start() }
         FluxMenuItem { iconName: "folders"; text: qsTr("Group selected"); onTriggered: EngineController.groupSelected() }
         FluxMenuItem { iconName: "rename"; text: qsTr("Rename"); onTriggered: dock.renameLayer(dock.current) }
         FluxMenuItem { iconName: "remove"; text: qsTr("Remove"); onTriggered: dock.confirmRemove() }
@@ -214,6 +217,21 @@ Panel {
             FluxMenuItem { iconName: "center-h"; text: qsTr("Center horizontally"); onTriggered: EngineController.transformSelected("center_h") }
             FluxMenuItem { iconName: "center-v"; text: qsTr("Center vertically"); onTriggered: EngineController.transformSelected("center_v") }
         }
+        FluxMenu {
+            title: qsTr("Bounding box"); iconName: "fit"
+            Repeater {
+                model: BoundsTypes.list
+                delegate: FluxMenuItem {
+                    required property var modelData
+                    iconName: modelData.icon
+                    text: modelData.label
+                    checkable: true
+                    checked: (EngineController.layer.bounds || "none") === modelData.id
+                    enabled: EngineController.layer.locked !== true
+                    onTriggered: EngineController.setSelectedBounds(modelData.id)
+                }
+            }
+        }
         ColourMenu { onPicked: (color) => EngineController.setSelectedColor(color) }
         FluxMenu {
             title: qsTr("Blending mode"); iconName: "stack-2"
@@ -229,6 +247,22 @@ Panel {
                 }
             }
         }
+        FluxMenu {
+            id: cameraMenu
+            title: qsTr("Camera in this scene"); iconName: "source-camera"
+            readonly property var cameras: EngineController.cameras.filter(c => c.source === EngineController.layer.source)
+            enabled: cameras.length > 1
+            Repeater {
+                model: [{ camera: "", name: qsTr("The source's camera") }].concat(cameraMenu.cameras)
+                delegate: FluxMenuItem {
+                    required property var modelData
+                    text: modelData.name
+                    checkable: true
+                    checked: (EngineController.layer.camera || "") === modelData.camera
+                    onTriggered: EngineController.setLayerCamera(dock.current, modelData.camera)
+                }
+            }
+        }
         TransitionMenu { title: qsTr("Show transition"); iconName: "visible"; show: true }
         TransitionMenu { title: qsTr("Hide transition"); iconName: "fxm-layer-hidden"; show: false }
         FluxMenuSeparator {}
@@ -239,7 +273,7 @@ Panel {
     /* Right-click on the empty part of the list. */
     FluxMenu {
         id: emptyMenu
-        FluxMenuItem { iconName: "add"; text: qsTr("Add source…"); onTriggered: addSource.open(null) }
+        FluxMenuItem { iconName: "add"; text: qsTr("Add source…"); onTriggered: addSource.start() }
         FluxMenuItem { iconName: "link"; text: qsTr("Paste reference"); enabled: EngineController.canPaste; onTriggered: EngineController.pasteLayers(true) }
         FluxMenuItem { iconName: "clipboard"; text: qsTr("Paste duplicate"); enabled: EngineController.canPaste; onTriggered: EngineController.pasteLayers(false) }
         FluxMenuItem { iconName: "clipboard"; text: qsTr("Paste filters"); enabled: EngineController.canPasteFilters && dock.current >= 0; onTriggered: EngineController.pasteFilters() }

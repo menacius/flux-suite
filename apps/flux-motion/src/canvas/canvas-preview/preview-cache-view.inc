@@ -467,6 +467,7 @@ void CanvasPreview::prepare_for_shutdown()
 {
     if (shutting_down_)
         return;
+    drop_navigation();
     shutting_down_ = true;
 
     setUpdatesEnabled(false);
@@ -816,6 +817,14 @@ bool CanvasPreview::present_gpu_display_if_due()
         playback_present_pending_ = false;
         editing_present_pending_ = false;
         force_present_pending_ = false;
+        /* A still ray traced view gains its samples over further presents;
+         * transport ticks bring their own. */
+        if (!transport_playback_active_ && present_coalesce_timer_ &&
+            gpu_render_session_ &&
+            title_gpu_render_session_refining(gpu_render_session_)) {
+            editing_present_pending_ = true;
+            present_coalesce_timer_->start(std::max(1, display_refresh_interval_ms_));
+        }
     }
     return presented;
 #else
@@ -1129,6 +1138,8 @@ void CanvasPreview::set_title(std::shared_ptr<Title> t, bool preserve_view,
 {
     if (shutting_down_)
         return;
+    if (t != title_)
+        drop_navigation();
     /* A normal title switch commits the live adapter. Undo/redo, however,
      * has already replaced the canonical Title model. In that case the old
      * QTextDocument is stale and must be discarded without writing it back
@@ -1153,6 +1164,9 @@ void CanvasPreview::set_title(std::shared_ptr<Title> t, bool preserve_view,
     spatial_tangent_drag_ = SpatialTangentDragState{};
     spatial_vertex_drag_ = SpatialVertexDragState{};
     gizmo_drag_ = GizmoDragState{};
+    hovered_camera_id_.clear();
+    if (!title_camera(selected_camera_id_))
+        selected_camera_id_.clear();
     editor_projection_title_.reset();
     editor_projection_dirty_ = true;
     editor_camera_transform_only_pending_ = false;
@@ -1255,6 +1269,9 @@ CanvasPreview::ViewState CanvasPreview::view_state() const
     state.editor_3d_yaw = editor_3d_yaw_;
     state.editor_3d_pitch = editor_3d_pitch_;
     state.editor_3d_ortho_zoom = editor_3d_ortho_zoom_;
+    state.editor_3d_fov = editor_3d_fov_;
+    state.editor_3d_roll = editor_3d_roll_;
+    state.editor_3d_custom_view_used = editor_3d_custom_view_used_;
     state.editor_3d_depth_debug_visible = editor_3d_depth_debug_visible_;
     state.editor_3d_normals_visible = editor_3d_normals_visible_;
     return state;
@@ -1272,6 +1289,9 @@ void CanvasPreview::restore_view_state(const ViewState &state)
     editor_3d_yaw_ = state.editor_3d_yaw;
     editor_3d_pitch_ = std::clamp(state.editor_3d_pitch, -89.9, 89.9);
     editor_3d_ortho_zoom_ = std::clamp(state.editor_3d_ortho_zoom, 0.001, 1000.0);
+    editor_3d_fov_ = std::clamp(state.editor_3d_fov, 1.0, 170.0);
+    editor_3d_roll_ = state.editor_3d_roll;
+    editor_3d_custom_view_used_ = state.editor_3d_custom_view_used;
     editor_3d_depth_debug_visible_ = state.editor_3d_depth_debug_visible;
     editor_3d_normals_visible_ = state.editor_3d_normals_visible;
     editor_projection_dirty_ = true;
@@ -1660,6 +1680,8 @@ void CanvasPreview::set_selected_layers(const std::vector<std::string> &ids)
     if (sel_layer_id_ == next && selected_layer_ids_ == visible_ids)
         return;
 
+    if (!visible_ids.empty())
+        selected_camera_id_.clear();
     selected_layer_ids_ = std::move(visible_ids);
     sel_layer_id_ = next;
     clear_path_point_selection();

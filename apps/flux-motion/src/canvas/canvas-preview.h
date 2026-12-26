@@ -81,7 +81,7 @@ public:
         ActiveCamera = 0, Front, Back, Left, Right, Top, Bottom, CustomPerspective
     };
     enum class GizmoMode { Move = 0, Rotate = 1, Scale = 2 };
-    enum class GizmoAxis { None = 0, X, Y, Z, XY, XZ, YZ };
+    enum class GizmoAxis { None = 0, X, Y, Z, XY, XZ, YZ, View };
 
     struct ViewState {
         int zoom_percent = 100;
@@ -94,6 +94,9 @@ public:
         double editor_3d_yaw = -25.0;
         double editor_3d_pitch = -18.0;
         double editor_3d_ortho_zoom = 1.0;
+        double editor_3d_fov = 45.0;
+        double editor_3d_roll = 0.0;
+        bool editor_3d_custom_view_used = false;
         bool editor_3d_depth_debug_visible = false;
         bool editor_3d_normals_visible = false;
     };
@@ -174,6 +177,17 @@ public:
     GizmoMode gizmo_mode() const { return gizmo_mode_; }
     void set_3d_gizmo_space(TransformAxisSpace space);
     TransformAxisSpace gizmo_space() const;
+    /* Drags orbit, pan and look without Alt; the wheel moves in and out. */
+    void set_navigation_tool(bool on);
+    bool navigation_tool() const { return editor_3d_navigation_tool_; }
+    /* In "Active Camera" navigating moves that camera, not a view of its own. */
+    void set_camera_follows_view(bool on);
+    bool camera_follows_view() const { return editor_3d_camera_follows_; }
+    /* The active camera goes to where the custom view is. */
+    void set_camera_to_view();
+    void start_flying(bool walk);
+    void stop_flying(bool keep);
+    bool flying() const { return fly_.active; }
     void frame_3d_selection();
     void frame_3d_all();
     void set_3d_depth_debug_visible(bool visible);
@@ -289,6 +303,10 @@ signals:
     void set_layers_locked_requested(bool locked);
     void set_layers_visible_requested(bool visible);
     void editor_3d_view_changed(int view);
+    /* The title's camera moved with the view; done: one step to undo. */
+    void camera_navigated(bool done);
+    void navigation_tool_changed(bool on);
+    void flying_changed(bool flying);
     void gizmo_mode_changed(int mode);
     void gizmo_space_changed(int space);
 
@@ -503,7 +521,25 @@ private:
     bool begin_editor_3d_navigation(QMouseEvent *ev);
     bool update_editor_3d_navigation(QMouseEvent *ev);
     bool finish_editor_3d_navigation(QMouseEvent *ev);
+    void end_editor_3d_navigation(bool keep);
     void dolly_editor_3d_view(double delta);
+    bool navigation_in_perspective() const;
+    double navigation_units_per_pixel() const;
+    bool title_has_3d_layers() const;
+    TitleCamera *viewed_title_camera() const;
+    bool navigation_moves_camera() const;
+    void take_pose_from_camera();
+    void give_pose_to_camera(bool with_lens);
+    bool prepare_navigation(bool needs_perspective);
+    void show_custom_view();
+    void navigation_moved();
+    void finish_navigation(bool keep);
+    void settle_wheel_navigation();
+    void drop_navigation();
+    void look_around(double yaw, double pitch);
+    void fly_on();
+    bool fly_event(QEvent *ev);
+    void draw_navigation_hint(QPainter &p);
     void draw_editor_3d_view_overlay(QPainter &p);
     bool light_layer_overlay_contains(const Layer &layer, const QPointF &view_point) const;
     void draw_light_layer_overlays(QPainter &p);
@@ -526,6 +562,19 @@ private:
     bool update_3d_gizmo_drag(QMouseEvent *ev);
     bool finish_3d_gizmo_drag(QMouseEvent *ev);
     void draw_3d_gizmo(QPainter &p);
+
+    /* The title's cameras as objects of the scene, in the views that are not
+     * the camera's own: drawn, chosen with a click, moved and turned with the
+     * gizmo (scene-cameras.inc). */
+    struct CameraPose {
+        QVector3D position, forward, up;
+    };
+    TitleCamera *title_camera(const std::string &id) const;
+    bool title_camera_pose(const std::string &id, CameraPose &pose) const;
+    void set_title_camera_pose(TitleCamera &camera, const CameraPose &pose);
+    std::string camera_at_view_pos(const QPointF &view_point) const;
+    bool choose_scene_camera(QMouseEvent *ev);
+    void draw_scene_cameras(QPainter &p);
 
     bool object3d_pick_plane(const QPointF &view_point, QVector3D &world) const;
     bool object3d_view_point(const QVector3D &world, QPointF &view) const;
@@ -719,14 +768,33 @@ private:
     double editor_3d_ortho_zoom_ = 1.0;
     bool editor_3d_depth_debug_visible_ = false;
     bool editor_3d_normals_visible_ = false;
-    enum class Editor3DNavigationMode { None, Orbit, Pan, Dolly };
+    double editor_3d_fov_ = 45.0;
+    double editor_3d_roll_ = 0.0;
+    bool editor_3d_perspective_ = true; /* of the camera last taken from */
+    bool editor_3d_custom_view_used_ = false;
+    bool editor_3d_navigation_tool_ = false;
+    bool editor_3d_camera_follows_ = true;
+    enum class Editor3DNavigationMode { None, Orbit, Pan, Dolly, Look };
     Editor3DNavigationMode editor_3d_navigation_mode_ = Editor3DNavigationMode::None;
     QPointF editor_3d_navigation_start_view_;
-    QVector3D editor_3d_navigation_start_target_;
-    double editor_3d_navigation_start_distance_ = 1500.0;
-    double editor_3d_navigation_start_yaw_ = -25.0;
-    double editor_3d_navigation_start_pitch_ = -18.0;
-    double editor_3d_navigation_start_ortho_zoom_ = 1.0;
+    Qt::MouseButton editor_3d_navigation_button_ = Qt::NoButton;
+    struct NavigationPose {
+        QVector3D target;
+        double distance = 1500.0, yaw = 0.0, pitch = 0.0, roll = 0.0, ortho_zoom = 1.0;
+    } navigation_start_;
+    std::unique_ptr<TitleCamera> navigation_camera_; /* as it was; null: the view moves */
+    bool navigation_changed_ = false;
+    bool navigation_ate_button_ = false; /* no context menu after it */
+    QTimer *wheel_navigation_timer_ = nullptr;
+    struct {
+        bool active = false, walk = false;
+        double speed = 400.0;
+        QVector3D velocity;
+        std::set<int> keys;
+        QPoint cursor, seen; /* where it was before; where it was last */
+        QElapsedTimer clock;
+        QTimer *timer = nullptr;
+    } fly_;
     bool shutting_down_ = false;
     std::string sel_layer_id_;
     std::vector<std::string> selected_layer_ids_;
@@ -1004,6 +1072,10 @@ private:
         QPolygonF plane_view[3]; /* XY, XZ, YZ */
         std::vector<QPolygonF> rotation_rings;
         double world_length = 120.0;
+        double pixel_world = 1.0; /* a pixel's length there */
+        double axis_alpha[3] = {1.0, 1.0, 1.0};
+        QVector3D to_eye, view_right, view_up;
+        std::string camera_id; /* seen through */
     };
     mutable GizmoGeometry gizmo_geometry_cache_;
     mutable bool gizmo_geometry_cache_valid_ = false;
@@ -1033,9 +1105,17 @@ private:
         int rotation_scrub_axis = -1; /* 0 = horizontal, 1 = vertical */
         double world_length = 120.0;
         std::vector<GizmoLayerStart> layers;
+        QVector3D view_right, view_up, view_axis;
+        double pixel_world = 1.0;
+        double turned = 0.0;     /* degrees so far */
+        QVector3D grabbed;       /* where the ring was taken, from its middle */
+        std::string camera_id;   /* a camera's drag: no layers */
+        CameraPose camera_start;
     };
     GizmoDragState gizmo_drag_;
     GizmoAxis gizmo_hover_axis_ = GizmoAxis::None;
+    std::string selected_camera_id_, hovered_camera_id_;
+    TransformAxisSpace camera_gizmo_space_ = TransformAxisSpace::World;
 
     struct GradientDragState {
         bool active = false;

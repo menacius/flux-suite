@@ -294,8 +294,10 @@
             if (!button)
                 continue;
             const QString path = QString::fromStdString(*maps[i].second);
-            button->setChecked(!path.isEmpty());
-            button->setToolTip(path.isEmpty()
+            const bool scene = i == 5 && layer_has_scene_surface(*layer_) &&
+                layer_->material_emissive_scene;
+            button->setChecked(scene || !path.isEmpty());
+            button->setToolTip(scene ? fxm_tr("OBSTitles.EmissionSceneTooltip") : path.isEmpty()
                 ? QStringLiteral("Add %1 map").arg(QString::fromLatin1(maps[i].first))
                 : QStringLiteral("%1 map: %2").arg(QString::fromLatin1(maps[i].first), path));
         }
@@ -392,7 +394,7 @@
         spn_light_shadow_softness_->setEnabled(light.casts_shadows);
         spn_light_shadow_bias_->setEnabled(light.casts_shadows);
     }
-    if (btn_material_emissive_color_) {
+    if (btn_material_emissive_color_ && !editing_model_material()) {
         style_color_button(btn_material_emissive_color_,
                            evaluated_material_emissive_color(*layer_, lt));
         btn_material_emissive_color_->setText(QString());

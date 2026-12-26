@@ -17,5 +17,7 @@ double seconds_from_qpc(std::int64_t ticks);
 /* QPC value for seconds since the epoch. */
 std::int64_t qpc_from_seconds(double seconds);
 double now_seconds();
+/* The same moment in QPC seconds, for another process: it has its own epoch. */
+double shared_seconds(double seconds);
 
 } // namespace flux::broadcaster::media

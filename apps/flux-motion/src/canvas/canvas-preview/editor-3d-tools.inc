@@ -1,11 +1,35 @@
 namespace {
 constexpr const char *kEditorViewCameraId = "__fxm_editor_3d_view__";
+/* The gizmo's white circle, in pixels: in the middle, and around it. */
+constexpr double kGizmoCenterPixels = 9.0, kGizmoViewRingPixels = 96.0;
 
 static QVector3D normalized_or(const QVector3D &value, const QVector3D &fallback)
 {
     if (value.lengthSquared() < 1.0e-10f)
         return fallback;
     return value.normalized();
+}
+
+static QVector3D view_forward(double yaw, double pitch)
+{
+    const double y = qDegreesToRadians(yaw), p = qDegreesToRadians(pitch);
+    return QVector3D(static_cast<float>(-std::cos(p) * std::sin(y)),
+                     static_cast<float>(std::sin(p)),
+                     static_cast<float>(std::cos(p) * std::cos(y)));
+}
+
+/* The renderer's up direction for a camera without a rotation. */
+static QVector3D level_up(const QVector3D &forward)
+{
+    const QVector3D up(0.0f, -1.0f, 0.0f);
+    return std::abs(QVector3D::dotProduct(forward, up)) > 0.999f
+        ? QVector3D(0.0f, 0.0f, -1.0f) : up;
+}
+
+static QVector3D view_right(const QVector3D &forward)
+{
+    return normalized_or(QVector3D::crossProduct(forward, level_up(forward)),
+                         QVector3D(1.0f, 0.0f, 0.0f));
 }
 
 static QMatrix4x4 gizmo_euler_rotation_matrix(double x, double y, double z)
@@ -120,9 +144,9 @@ static std::pair<int, int> gizmo_plane_indices(CanvasPreview::GizmoAxis axis)
 
 static QColor gizmo_axis_color(int axis)
 {
-    if (axis == 0) return QColor(235, 72, 72);
-    if (axis == 1) return QColor(76, 205, 105);
-    return QColor(78, 135, 245);
+    if (axis == 0) return QColor(255, 51, 82);
+    if (axis == 1) return QColor(139, 220, 0);
+    return QColor(40, 144, 255);
 }
 }
 
@@ -176,6 +200,10 @@ void CanvasPreview::reset_editor_3d_navigation()
     editor_3d_yaw_ = -25.0;
     editor_3d_pitch_ = -18.0;
     editor_3d_ortho_zoom_ = 1.0;
+    editor_3d_fov_ = 45.0;
+    editor_3d_roll_ = 0.0;
+    editor_3d_perspective_ = true;
+    editor_3d_custom_view_used_ = false;
 }
 
 TitleCamera CanvasPreview::build_editor_view_camera() const
@@ -230,13 +258,18 @@ TitleCamera CanvasPreview::build_editor_view_camera() const
     camera.target_x.static_value = target.x();
     camera.target_y.static_value = target.y();
     camera.target_z.static_value = target.z();
-    camera.rotation_x.static_value = 0.0;
-    camera.rotation_y.static_value = 0.0;
-    camera.rotation_z.static_value = 0.0;
-    camera.field_of_view.static_value = 45.0;
+    const bool custom = editor_3d_view_ == Editor3DView::CustomPerspective;
+    const QVector3D rolled = custom && editor_3d_roll_ != 0.0
+        ? QQuaternion::fromAxisAndAngle(target - position,
+                                        static_cast<float>(editor_3d_roll_)).toEulerAngles()
+        : QVector3D();
+    camera.rotation_x.static_value = rolled.x();
+    camera.rotation_y.static_value = rolled.y();
+    camera.rotation_z.static_value = rolled.z();
+    camera.field_of_view.static_value = editor_3d_fov_;
     const double height = title_ ? std::max(1, title_->height) : 1080.0;
     camera.focal_length.static_value =
-        height / (2.0 * std::tan(qDegreesToRadians(45.0 * 0.5)));
+        height / (2.0 * std::tan(qDegreesToRadians(editor_3d_fov_ * 0.5)));
     camera.zoom.static_value = camera.projection == CameraProjection::Orthographic
         ? std::clamp(editor_3d_ortho_zoom_, 0.001, 1000.0)
         : 1.0;
@@ -265,8 +298,17 @@ void CanvasPreview::set_editor_3d_view(Editor3DView view)
     if (editor_3d_view_ == view)
         return;
 
+    settle_wheel_navigation();
+    end_editor_3d_navigation(true);
     if (view == Editor3DView::CustomPerspective) {
+        editor_3d_perspective_ = true;
         switch (editor_3d_view_) {
+        case Editor3DView::ActiveCamera:
+            /* The first time from where the camera is, then where it was left. */
+            if (!editor_3d_custom_view_used_)
+                take_pose_from_camera();
+            editor_3d_perspective_ = true;
+            break;
         case Editor3DView::Front: editor_3d_yaw_ = 0.0; editor_3d_pitch_ = 0.0; break;
         case Editor3DView::Back: editor_3d_yaw_ = 180.0; editor_3d_pitch_ = 0.0; break;
         case Editor3DView::Left: editor_3d_yaw_ = -90.0; editor_3d_pitch_ = 0.0; break;
@@ -275,6 +317,9 @@ void CanvasPreview::set_editor_3d_view(Editor3DView view)
         case Editor3DView::Bottom: editor_3d_yaw_ = 0.0; editor_3d_pitch_ = -89.0; break;
         default: break;
         }
+        if (editor_3d_view_ != Editor3DView::ActiveCamera)
+            editor_3d_roll_ = 0.0;
+        editor_3d_custom_view_used_ = true;
     }
 
     editor_3d_view_ = view;
@@ -297,6 +342,8 @@ void CanvasPreview::set_3d_gizmo_mode(GizmoMode mode)
 
 TransformAxisSpace CanvasPreview::gizmo_space() const
 {
+    if (!selected_camera_id_.empty())
+        return camera_gizmo_space_;
     const auto layer = selected_layer();
     return layer ? layer->transform_axis_space : TransformAxisSpace::Local;
 }
@@ -322,6 +369,11 @@ void CanvasPreview::set_3d_normals_visible(bool visible)
 void CanvasPreview::set_3d_gizmo_space(TransformAxisSpace space)
 {
     bool changed = false;
+    if (!selected_camera_id_.empty()) {
+        camera_gizmo_space_ = space;
+        invalidate_canvas_overlay_caches();
+        update();
+    }
     for (const auto &layer : selected_layers()) {
         if (!layer || layer->dimension_mode != LayerDimensionMode::ThreeD ||
             !fxm::transform3d::layer_supports_3d(*layer))
@@ -341,15 +393,24 @@ void CanvasPreview::set_3d_gizmo_space(TransformAxisSpace space)
     }
 }
 
+/* With Alt anywhere; without it while the navigation tool is on, and with the
+ * middle button in a view that is not the camera's. */
 bool CanvasPreview::begin_editor_3d_navigation(QMouseEvent *ev)
 {
-    if (!ev || !title_ || !ev->modifiers().testFlag(Qt::AltModifier))
+    if (!ev || !title_ || read_only_ ||
+        editor_3d_navigation_mode_ != Editor3DNavigationMode::None)
+        return false;
+    const Qt::KeyboardModifiers keys = ev->modifiers();
+    const bool alt = keys.testFlag(Qt::AltModifier);
+    const bool tool = editor_3d_navigation_tool_;
+    const bool own_view = editor_3d_view_ != Editor3DView::ActiveCamera;
+    if (!alt && !tool && !(own_view && ev->button() == Qt::MiddleButton))
         return false;
 
     /* Alt+Left is the canvas duplication gesture whenever it starts on an
      * object (or one of the selected transform handles). Keep orbit available
      * on empty canvas, while middle/right Alt navigation remains unchanged. */
-    if (ev->button() == Qt::LeftButton &&
+    if (alt && !tool && ev->button() == Qt::LeftButton &&
         (hit_test_selected(ev->position()) != DragMode::None ||
          layer_at_view_pos(ev->position()))) {
         return false;
@@ -359,29 +420,26 @@ bool CanvasPreview::begin_editor_3d_navigation(QMouseEvent *ev)
     if (ev->button() == Qt::LeftButton)
         mode = Editor3DNavigationMode::Orbit;
     else if (ev->button() == Qt::MiddleButton)
-        mode = Editor3DNavigationMode::Pan;
+        mode = alt || tool || keys.testFlag(Qt::ShiftModifier)
+            ? Editor3DNavigationMode::Pan
+            : keys.testFlag(Qt::ControlModifier) ? Editor3DNavigationMode::Dolly
+                                                 : Editor3DNavigationMode::Orbit;
     else if (ev->button() == Qt::RightButton)
-        mode = Editor3DNavigationMode::Dolly;
+        mode = tool && !alt ? Editor3DNavigationMode::Look : Editor3DNavigationMode::Dolly;
     if (mode == Editor3DNavigationMode::None)
         return false;
 
-    if (mode == Editor3DNavigationMode::Orbit &&
-        editor_3d_view_ != Editor3DView::CustomPerspective) {
-        set_editor_3d_view(Editor3DView::CustomPerspective);
-    } else if (editor_3d_view_ == Editor3DView::ActiveCamera) {
-        set_editor_3d_view(Editor3DView::CustomPerspective);
-    }
-
+    settle_wheel_navigation();
+    if (!prepare_navigation(mode == Editor3DNavigationMode::Orbit ||
+                            mode == Editor3DNavigationMode::Look))
+        return false;
     editor_3d_navigation_mode_ = mode;
+    editor_3d_navigation_button_ = ev->button();
     editor_3d_navigation_start_view_ = ev->position();
-    editor_3d_navigation_start_target_ = editor_3d_target_;
-    editor_3d_navigation_start_distance_ = editor_3d_distance_;
-    editor_3d_navigation_start_yaw_ = editor_3d_yaw_;
-    editor_3d_navigation_start_pitch_ = editor_3d_pitch_;
-    editor_3d_navigation_start_ortho_zoom_ = editor_3d_ortho_zoom_;
+    navigation_ate_button_ = ev->button() == Qt::RightButton;
     setCursor(mode == Editor3DNavigationMode::Orbit ? Qt::SizeAllCursor
-              : mode == Editor3DNavigationMode::Pan ? Qt::ClosedHandCursor
-                                                    : Qt::SizeVerCursor);
+              : mode == Editor3DNavigationMode::Dolly ? Qt::SizeVerCursor
+                                                      : Qt::ClosedHandCursor);
     ev->accept();
     return true;
 }
@@ -391,68 +449,95 @@ bool CanvasPreview::update_editor_3d_navigation(QMouseEvent *ev)
     if (!ev || editor_3d_navigation_mode_ == Editor3DNavigationMode::None)
         return false;
     const QPointF delta = ev->position() - editor_3d_navigation_start_view_;
+    ev->accept();
+    /* A click that only trembles leaves the camera where it is. */
+    if (!navigation_changed_ && delta.manhattanLength() < 2.0)
+        return true;
 
     if (editor_3d_navigation_mode_ == Editor3DNavigationMode::Orbit) {
-        editor_3d_yaw_ = editor_3d_navigation_start_yaw_ + delta.x() * 0.35;
+        /* The scene turns with the mouse. */
+        editor_3d_yaw_ = navigation_start_.yaw - delta.x() * 0.35;
         editor_3d_pitch_ = std::clamp(
-            editor_3d_navigation_start_pitch_ - delta.y() * 0.35,
-            -89.5, 89.5);
+            navigation_start_.pitch + delta.y() * 0.35, -89.5, 89.5);
+    } else if (editor_3d_navigation_mode_ == Editor3DNavigationMode::Look) {
+        editor_3d_target_ = navigation_start_.target;
+        editor_3d_yaw_ = navigation_start_.yaw;
+        editor_3d_pitch_ = navigation_start_.pitch;
+        look_around(navigation_start_.yaw - delta.x() * 0.15,
+                    navigation_start_.pitch + delta.y() * 0.15);
     } else if (editor_3d_navigation_mode_ == Editor3DNavigationMode::Dolly) {
-        if (editor_3d_view_ == Editor3DView::CustomPerspective) {
+        if (navigation_in_perspective()) {
+            /* The eye moves to the pivot and away from it. */
             editor_3d_distance_ = std::clamp(
-                editor_3d_navigation_start_distance_ * std::exp(delta.y() * 0.01),
+                navigation_start_.distance * std::exp(delta.y() * 0.01),
                 1.0, 10000000.0);
         } else {
             editor_3d_ortho_zoom_ = std::clamp(
-                editor_3d_navigation_start_ortho_zoom_ * std::exp(-delta.y() * 0.01),
+                navigation_start_.ortho_zoom * std::exp(-delta.y() * 0.01),
                 0.001, 1000.0);
         }
     } else if (editor_3d_navigation_mode_ == Editor3DNavigationMode::Pan) {
         const TitleCamera camera = build_editor_view_camera();
-        const QVector3D position(
-            static_cast<float>(camera.position_x.static_value),
-            static_cast<float>(camera.position_y.static_value),
-            static_cast<float>(camera.position_z.static_value));
-        QVector3D forward = normalized_or(editor_3d_navigation_start_target_ - position,
-                                          QVector3D(0.0f, 0.0f, 1.0f));
-        QVector3D up(0.0f, -1.0f, 0.0f);
-        if (std::abs(QVector3D::dotProduct(forward, up)) > 0.999f)
-            up = QVector3D(0.0f, 0.0f, -1.0f);
-        const QVector3D right = normalized_or(
-            QVector3D::crossProduct(forward, up), QVector3D(1.0f, 0.0f, 0.0f));
+        QVector3D forward = view_forward(editor_3d_yaw_, editor_3d_pitch_);
+        if (editor_3d_view_ != Editor3DView::ActiveCamera)
+            forward = normalized_or(
+                editor_3d_target_ - QVector3D(
+                    static_cast<float>(camera.position_x.static_value),
+                    static_cast<float>(camera.position_y.static_value),
+                    static_cast<float>(camera.position_z.static_value)),
+                QVector3D(0.0f, 0.0f, 1.0f));
+        const QVector3D right = view_right(forward);
         const QVector3D down = normalized_or(
             QVector3D::crossProduct(forward, right), QVector3D(0.0f, 1.0f, 0.0f));
-        double world_per_pixel = 1.0 / std::max(0.001, editor_3d_ortho_zoom_);
-        if (editor_3d_view_ == Editor3DView::CustomPerspective) {
-            const double viewport_height = std::max(1, title_->height);
-            world_per_pixel = 2.0 * editor_3d_navigation_start_distance_ *
-                std::tan(qDegreesToRadians(45.0 * 0.5)) / viewport_height;
-        }
-        editor_3d_target_ = editor_3d_navigation_start_target_
-            - right * static_cast<float>(delta.x() * world_per_pixel)
-            - down * static_cast<float>(delta.y() * world_per_pixel);
+        const double units = navigation_units_per_pixel();
+        editor_3d_target_ = navigation_start_.target
+            - right * static_cast<float>(delta.x() * units)
+            - down * static_cast<float>(delta.y() * units);
     }
 
-    invalidate_editor_projection(true);
-    ev->accept();
+    navigation_moved();
     return true;
 }
 
 bool CanvasPreview::finish_editor_3d_navigation(QMouseEvent *ev)
 {
-    if (!ev || editor_3d_navigation_mode_ == Editor3DNavigationMode::None)
+    if (!ev || editor_3d_navigation_mode_ == Editor3DNavigationMode::None ||
+        ev->button() != editor_3d_navigation_button_)
         return false;
-    editor_3d_navigation_mode_ = Editor3DNavigationMode::None;
-    unsetCursor();
+    end_editor_3d_navigation(true);
     ev->accept();
     return true;
 }
 
+void CanvasPreview::end_editor_3d_navigation(bool keep)
+{
+    if (editor_3d_navigation_mode_ == Editor3DNavigationMode::None)
+        return;
+    editor_3d_navigation_mode_ = Editor3DNavigationMode::None;
+    if (editor_3d_navigation_tool_) setCursor(Qt::OpenHandCursor); else unsetCursor();
+    finish_navigation(keep);
+}
+
+bool CanvasPreview::navigation_in_perspective() const
+{
+    return editor_3d_view_ == Editor3DView::CustomPerspective ||
+           (editor_3d_view_ == Editor3DView::ActiveCamera && editor_3d_perspective_);
+}
+
 void CanvasPreview::dolly_editor_3d_view(double delta)
 {
-    if (editor_3d_view_ == Editor3DView::ActiveCamera)
-        set_editor_3d_view(Editor3DView::CustomPerspective);
-    if (editor_3d_view_ == Editor3DView::CustomPerspective) {
+    if (editor_3d_navigation_mode_ != Editor3DNavigationMode::None)
+        return;
+    if (!wheel_navigation_timer_) {
+        wheel_navigation_timer_ = new QTimer(this);
+        wheel_navigation_timer_->setSingleShot(true);
+        connect(wheel_navigation_timer_, &QTimer::timeout, this,
+                [this]() { finish_navigation(true); });
+    }
+    if (!wheel_navigation_timer_->isActive() && !prepare_navigation(false))
+        return;
+    wheel_navigation_timer_->start(400);
+    if (navigation_in_perspective()) {
         editor_3d_distance_ = std::clamp(
             editor_3d_distance_ * std::exp(-delta / 480.0),
             1.0, 10000000.0);
@@ -461,7 +546,7 @@ void CanvasPreview::dolly_editor_3d_view(double delta)
             editor_3d_ortho_zoom_ * std::exp(delta / 480.0),
             0.001, 1000.0);
     }
-    invalidate_editor_projection(true);
+    navigation_moved();
 }
 
 bool CanvasPreview::collect_editor_3d_bounds(
@@ -563,7 +648,7 @@ void CanvasPreview::frame_3d_selection()
     editor_3d_target_ = (minimum + maximum) * 0.5f;
     const double radius = std::max(25.0, static_cast<double>((maximum - minimum).length()) * 0.5);
     editor_3d_distance_ = std::max(100.0,
-        radius / std::tan(qDegreesToRadians(45.0 * 0.5)) * 1.35);
+        radius / std::tan(qDegreesToRadians(editor_3d_fov_ * 0.5)) * 1.35);
     editor_3d_ortho_zoom_ = std::clamp(
         std::min(title_->width, title_->height) / (radius * 2.7), 0.001, 1000.0);
     invalidate_editor_projection(true);
@@ -581,7 +666,7 @@ void CanvasPreview::frame_3d_all()
     editor_3d_target_ = (minimum + maximum) * 0.5f;
     const double radius = std::max(25.0, static_cast<double>((maximum - minimum).length()) * 0.5);
     editor_3d_distance_ = std::max(100.0,
-        radius / std::tan(qDegreesToRadians(45.0 * 0.5)) * 1.35);
+        radius / std::tan(qDegreesToRadians(editor_3d_fov_ * 0.5)) * 1.35);
     editor_3d_ortho_zoom_ = std::clamp(
         std::min(title_->width, title_->height) / (radius * 2.7), 0.001, 1000.0);
     invalidate_editor_projection(true);
@@ -600,112 +685,133 @@ CanvasPreview::GizmoGeometry CanvasPreview::build_3d_gizmo_geometry() const
         gizmo_geometry_cache_valid_ = true;
         return result;
     };
-    const auto layer = selected_layer();
     const auto projection = projection_title();
-    if (!layer || !projection ||
-        layer->dimension_mode != LayerDimensionMode::ThreeD ||
-        !fxm::transform3d::layer_supports_3d(*layer))
+    if (!projection)
         return cache_result(std::move(geometry));
 
-    const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(
-        *projection, *layer, playhead_);
-    const QMatrix4x4 parent = fxm::transform3d::layer_parent_world_matrix(
-        *projection, *layer, playhead_);
-    const QMatrix4x4 parent_rotation_basis = gizmo_rotation_basis(parent);
-    const double gizmo_local_time = std::clamp(
-        playhead_ - layer->in_time, 0.0,
-        std::max(0.0, layer->out_time - layer->in_time));
-    const LayerVector3Value current_orientation =
-        evaluated_layer_orientation_3d(*layer, gizmo_local_time);
-    const LayerVector3Value current_rotation =
-        evaluated_layer_rotation_3d(*layer, gizmo_local_time);
-    const QMatrix4x4 orientation = gizmo_euler_rotation_matrix(
-        current_orientation.x, current_orientation.y, current_orientation.z);
-    const QMatrix4x4 rotation = gizmo_euler_rotation_matrix(
-        current_rotation.x, current_rotation.y, current_rotation.z);
-    geometry.origin_world = world.map(QVector3D(0.0f, 0.0f, 0.0f));
+    std::string camera_id;
+    if (!selected_camera_id_.empty()) {
+        /* A camera moves and turns; it has no size. */
+        CameraPose pose;
+        if (gizmo_mode_ == GizmoMode::Scale || !title_camera_pose(selected_camera_id_, pose))
+            return cache_result(std::move(geometry));
+        geometry.origin_world = pose.position;
+        const QVector3D own[] = {QVector3D::crossProduct(pose.forward, pose.up).normalized(),
+                                 -pose.up, pose.forward};
+        const QVector3D world[] = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+        for (int axis = 0; axis < 3; ++axis)
+            geometry.axes_world[axis] =
+                camera_gizmo_space_ == TransformAxisSpace::Local ? own[axis] : world[axis];
+    } else {
+        const auto layer = selected_layer();
+        if (!layer || layer->dimension_mode != LayerDimensionMode::ThreeD ||
+            !fxm::transform3d::layer_supports_3d(*layer))
+            return cache_result(std::move(geometry));
 
-    for (int axis = 0; axis < 3; ++axis) {
-        geometry.axes_world[axis] = gizmo_axis_world_direction(
-            layer->transform_axis_space, axis, parent_rotation_basis,
-            orientation, rotation);
+        const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(
+            *projection, *layer, playhead_);
+        const QMatrix4x4 parent = fxm::transform3d::layer_parent_world_matrix(
+            *projection, *layer, playhead_);
+        const QMatrix4x4 parent_rotation_basis = gizmo_rotation_basis(parent);
+        const double gizmo_local_time = std::clamp(
+            playhead_ - layer->in_time, 0.0,
+            std::max(0.0, layer->out_time - layer->in_time));
+        const LayerVector3Value current_orientation =
+            evaluated_layer_orientation_3d(*layer, gizmo_local_time);
+        const LayerVector3Value current_rotation =
+            evaluated_layer_rotation_3d(*layer, gizmo_local_time);
+        const QMatrix4x4 orientation = gizmo_euler_rotation_matrix(
+            current_orientation.x, current_orientation.y, current_orientation.z);
+        const QMatrix4x4 rotation = gizmo_euler_rotation_matrix(
+            current_rotation.x, current_rotation.y, current_rotation.z);
+        geometry.origin_world = world.map(QVector3D(0.0f, 0.0f, 0.0f));
+
+        for (int axis = 0; axis < 3; ++axis) {
+            geometry.axes_world[axis] = gizmo_axis_world_direction(
+                layer->transform_axis_space, axis, parent_rotation_basis,
+                orientation, rotation);
+        }
+        camera_id = fxm::transform3d::resolved_layer_camera_id(
+            *projection, *layer, playhead_);
     }
+    /* Turning keeps to the axes it began with. */
+    if (gizmo_drag_.active && gizmo_mode_ == GizmoMode::Rotate)
+        for (int axis = 0; axis < 3; ++axis)
+            geometry.axes_world[axis] = gizmo_drag_.axes_world[axis];
 
-    const std::string camera_id = fxm::transform3d::resolved_layer_camera_id(
-        *projection, *layer, playhead_);
-
-    if (editor_3d_view_ == Editor3DView::CustomPerspective)
-        geometry.world_length = std::clamp(editor_3d_distance_ * 0.095, 35.0, 5000.0);
-    else if (editor_3d_view_ != Editor3DView::ActiveCamera)
-        geometry.world_length = std::clamp(120.0 / std::max(0.001, editor_3d_ortho_zoom_),
-                                           20.0, 5000.0);
-    else if (title_)
-        geometry.world_length = std::clamp(std::max(title_->width, title_->height) / 9.0,
-                                           35.0, 500.0);
-
-    QPointF origin_canvas;
-    if (!fxm::transform3d::project_world_point(
-            *projection, geometry.origin_world, playhead_, origin_canvas,
-            nullptr, camera_id))
+    const WireView view(*projection, playhead_, camera_id, view_scale(),
+                        [this](const QPointF &point) { return canvas_to_view(point); });
+    if (!view.valid() || !view.point(geometry.origin_world, geometry.origin_view))
         return cache_result(std::move(geometry));
-    geometry.origin_view = canvas_to_view(origin_canvas);
+
+    /* As large on the screen wherever it stands, and foreshortened there. */
+    constexpr double kGizmoPixels = 88.0;
+    geometry.pixel_world = view.pixel(geometry.origin_world);
+    geometry.world_length = geometry.pixel_world * kGizmoPixels;
+    geometry.to_eye = view.to_eye(geometry.origin_world);
+    geometry.view_right = view.right();
+    geometry.view_up = view.up();
+    geometry.camera_id = camera_id;
 
     for (int axis = 0; axis < 3; ++axis) {
-        QPointF endpoint_canvas;
-        if (!fxm::transform3d::project_world_point(
-                *projection,
-                geometry.origin_world + geometry.axes_world[axis] *
-                    static_cast<float>(geometry.world_length),
-                playhead_, endpoint_canvas, nullptr, camera_id))
+        /* One that points at the eye cannot be pulled: it fades away. */
+        const double facing = std::abs(QVector3D::dotProduct(geometry.axes_world[axis],
+                                                             geometry.to_eye));
+        geometry.axis_alpha[axis] = std::clamp((0.995 - facing) / 0.03, 0.0, 1.0);
+        QPointF endpoint;
+        if (!view.point(geometry.origin_world + geometry.axes_world[axis] *
+                            static_cast<float>(geometry.world_length), endpoint))
             continue;
-        geometry.axis_end_view[axis] = canvas_to_view(endpoint_canvas);
-        geometry.axis_visible[axis] =
-            QLineF(geometry.origin_view, geometry.axis_end_view[axis]).length() > 8.0;
+        geometry.axis_end_view[axis] = endpoint;
+        geometry.axis_visible[axis] = geometry.axis_alpha[axis] > 0.05 &&
+            QLineF(geometry.origin_view, endpoint).length() > 4.0;
     }
 
     const std::pair<int, int> plane_axes[] = {{0,1}, {0,2}, {1,2}};
     for (int plane = 0; plane < 3; ++plane) {
         const auto [a, b] = plane_axes[plane];
-        if (!geometry.axis_visible[a] || !geometry.axis_visible[b])
+        /* Seen from its edge there is nothing to take hold of. */
+        const QVector3D normal = QVector3D::crossProduct(geometry.axes_world[a],
+                                                         geometry.axes_world[b]).normalized();
+        if (std::abs(QVector3D::dotProduct(normal, geometry.to_eye)) < 0.17f)
             continue;
-        const float lo = static_cast<float>(geometry.world_length * 0.16);
-        const float hi = static_cast<float>(geometry.world_length * 0.34);
-        const QVector3D points[] = {
-            geometry.origin_world + geometry.axes_world[a] * lo + geometry.axes_world[b] * lo,
-            geometry.origin_world + geometry.axes_world[a] * hi + geometry.axes_world[b] * lo,
-            geometry.origin_world + geometry.axes_world[a] * hi + geometry.axes_world[b] * hi,
-            geometry.origin_world + geometry.axes_world[a] * lo + geometry.axes_world[b] * hi,
-        };
-        bool valid = true;
-        for (const QVector3D &point : points) {
-            QPointF canvas;
-            if (!fxm::transform3d::project_world_point(
-                    *projection, point, playhead_, canvas, nullptr, camera_id)) {
-                valid = false;
+        const float lo = static_cast<float>(geometry.world_length * 0.30);
+        const float hi = static_cast<float>(geometry.world_length * 0.44);
+        for (const auto &[u, v] : {std::pair(lo, lo), std::pair(hi, lo),
+                                   std::pair(hi, hi), std::pair(lo, hi)}) {
+            QPointF corner;
+            if (!view.point(geometry.origin_world + geometry.axes_world[a] * u +
+                                geometry.axes_world[b] * v, corner)) {
+                geometry.plane_view[plane].clear();
                 break;
             }
-            geometry.plane_view[plane] << canvas_to_view(canvas);
+            geometry.plane_view[plane] << corner;
         }
-        if (!valid)
-            geometry.plane_view[plane].clear();
     }
 
     if (gizmo_mode_ == GizmoMode::Rotate) {
         geometry.rotation_rings.resize(3);
         constexpr int samples = 64;
         for (int axis = 0; axis < 3; ++axis) {
-            const int a = (axis + 1) % 3;
-            const int b = (axis + 2) % 3;
+            const QVector3D u = geometry.axes_world[(axis + 1) % 3];
+            const QVector3D v = geometry.axes_world[(axis + 2) % 3];
+            const double x = QVector3D::dotProduct(u, geometry.to_eye);
+            const double y = QVector3D::dotProduct(v, geometry.to_eye);
+            /* The half towards the eye; all of a ring seen from the front,
+             * and of the one being turned. */
+            const bool whole = std::hypot(x, y) < 0.09 ||
+                (gizmo_drag_.active && gizmo_axis_index(gizmo_drag_.axis) == axis);
+            const double middle = std::atan2(y, x);
+            const double span = whole ? M_PI : M_PI * 0.5;
             QPolygonF &ring = geometry.rotation_rings[axis];
             for (int sample = 0; sample <= samples; ++sample) {
-                const double angle = (6.28318530717958647692 * sample) / samples;
-                const QVector3D point = geometry.origin_world +
-                    geometry.axes_world[a] * static_cast<float>(std::cos(angle) * geometry.world_length * 0.78) +
-                    geometry.axes_world[b] * static_cast<float>(std::sin(angle) * geometry.world_length * 0.78);
-                QPointF canvas;
-                if (fxm::transform3d::project_world_point(
-                        *projection, point, playhead_, canvas, nullptr, camera_id))
-                    ring << canvas_to_view(canvas);
+                const double angle = middle - span + 2.0 * span * sample / samples;
+                QPointF point;
+                if (view.point(geometry.origin_world +
+                                   u * static_cast<float>(std::cos(angle) * geometry.world_length * 0.9) +
+                                   v * static_cast<float>(std::sin(angle) * geometry.world_length * 0.9),
+                               point))
+                    ring << point;
             }
         }
     }
@@ -720,6 +826,17 @@ CanvasPreview::GizmoAxis CanvasPreview::hit_test_3d_gizmo(
     const GizmoGeometry geometry = build_3d_gizmo_geometry();
     if (!geometry.valid)
         return GizmoAxis::None;
+
+    /* The white circle: with the view, not along an axis. In the middle it
+     * moves, around the gizmo it turns or scales. */
+    const double from_origin = QLineF(view_point, geometry.origin_view).length();
+    const auto on_view_circle = [&] {
+        return gizmo_mode_ == GizmoMode::Move
+            ? from_origin <= kGizmoCenterPixels + 2.0
+            : std::abs(from_origin - kGizmoViewRingPixels) <= 6.0;
+    };
+    if (on_view_circle())
+        return GizmoAxis::View;
 
     if (gizmo_mode_ == GizmoMode::Rotate) {
         for (int axis = 2; axis >= 0; --axis) {
@@ -755,8 +872,12 @@ void CanvasPreview::update_3d_gizmo_hover(const QPointF &view_point)
     if (!gizmo_drag_.active &&
         editor_3d_navigation_mode_ == Editor3DNavigationMode::None)
         next = hit_test_3d_gizmo(view_point);
-    if (next == gizmo_hover_axis_)
+    const std::string camera = next == GizmoAxis::None && !gizmo_drag_.active &&
+            editor_3d_navigation_mode_ == Editor3DNavigationMode::None
+        ? camera_at_view_pos(view_point) : std::string();
+    if (next == gizmo_hover_axis_ && camera == hovered_camera_id_)
         return;
+    hovered_camera_id_ = camera;
     gizmo_hover_axis_ = next;
     gpu_overlay_dirty_ = true;
     update();
@@ -783,6 +904,47 @@ bool CanvasPreview::begin_3d_gizmo_drag(QMouseEvent *ev)
     for (int i = 0; i < 3; ++i) {
         gizmo_drag_.axes_world[i] = geometry.axes_world[i];
         gizmo_drag_.axis_screen[i] = geometry.axis_end_view[i] - geometry.origin_view;
+    }
+
+    gizmo_drag_.view_right = geometry.view_right;
+    gizmo_drag_.view_up = geometry.view_up;
+    gizmo_drag_.view_axis = geometry.to_eye;
+    gizmo_drag_.pixel_world = geometry.pixel_world;
+    if (const int turned = gizmo_axis_index(axis);
+        gizmo_mode_ == GizmoMode::Rotate && turned >= 0) {
+        /* Where the ring was taken hold of, for the wedge of the turn. */
+        const QVector3D u = geometry.axes_world[(turned + 1) % 3];
+        const QVector3D v = geometry.axes_world[(turned + 2) % 3];
+        const QPointF at = (ev->position() - geometry.origin_view) * geometry.pixel_world;
+        double nearest = std::numeric_limits<double>::max();
+        for (int step = 0; step < 180; ++step) {
+            const double angle = M_PI * step / 90.0;
+            const QVector3D out = u * static_cast<float>(std::cos(angle)) +
+                                  v * static_cast<float>(std::sin(angle));
+            const QPointF seen(QVector3D::dotProduct(out, geometry.view_right),
+                               -QVector3D::dotProduct(out, geometry.view_up));
+            /* The front of the ring before its back. */
+            const double off = QLineF(seen * geometry.world_length * 0.9, at).length() -
+                QVector3D::dotProduct(out, geometry.to_eye) * geometry.pixel_world * 4.0;
+            if (off < nearest) {
+                nearest = off;
+                gizmo_drag_.grabbed = out;
+            }
+        }
+    }
+
+    if (!selected_camera_id_.empty()) {
+        TitleCamera *camera = title_camera(selected_camera_id_);
+        if (!camera || read_only_ || !title_camera_pose(camera->id, gizmo_drag_.camera_start)) {
+            gizmo_drag_ = GizmoDragState{};
+            return false;
+        }
+        gizmo_drag_.camera_id = camera->id;
+        begin_adaptive_interaction();
+        setCursor(gizmo_mode_ == GizmoMode::Rotate ? Qt::CrossCursor : Qt::ClosedHandCursor);
+        invalidate_canvas_overlay_caches();
+        ev->accept();
+        return true;
     }
 
     for (const auto &layer : selected_layers()) {
@@ -845,7 +1007,7 @@ bool CanvasPreview::update_3d_gizmo_drag(QMouseEvent *ev)
         if (length2 > 1.0e-8)
             components[axis_index] = QPointF::dotProduct(screen_delta, basis) /
                 length2 * gizmo_drag_.world_length;
-    } else {
+    } else if (gizmo_drag_.axis != GizmoAxis::View) {
         const auto [a, b] = gizmo_plane_indices(gizmo_drag_.axis);
         if (a >= 0 && b >= 0) {
             const QPointF va = gizmo_drag_.axis_screen[a];
@@ -860,6 +1022,17 @@ bool CanvasPreview::update_3d_gizmo_drag(QMouseEvent *ev)
         }
     }
 
+    /* With the view: across the screen, by the lengths of where it stands. */
+    double across[2] = {0.0, 0.0};
+    if (gizmo_drag_.axis == GizmoAxis::View) {
+        across[0] = screen_delta.x() * gizmo_drag_.pixel_world;
+        across[1] = -screen_delta.y() * gizmo_drag_.pixel_world;
+        if (gizmo_mode_ == GizmoMode::Move && snapping) {
+            const double step = ev->modifiers().testFlag(Qt::ShiftModifier) ? 10.0 : 1.0;
+            for (double &component : across)
+                component = std::round(component / step) * step;
+        }
+    }
     if (gizmo_mode_ == GizmoMode::Move && snapping) {
         const double step = ev->modifiers().testFlag(Qt::ShiftModifier) ? 10.0 : 1.0;
         for (double &component : components)
@@ -895,8 +1068,18 @@ bool CanvasPreview::update_3d_gizmo_drag(QMouseEvent *ev)
         ev->accept();
         return true;
     }
+    gizmo_drag_.turned = rotation_delta;
 
     double scale_factors[3] = {1.0, 1.0, 1.0};
+    if (gizmo_mode_ == GizmoMode::Scale && gizmo_drag_.axis == GizmoAxis::View) {
+        /* All three, by how much further from the middle the pointer is. */
+        const QPointF origin = build_3d_gizmo_geometry().origin_view;
+        const double factor = std::clamp(
+            QLineF(origin, ev->position()).length() /
+                std::max(1.0, QLineF(origin, gizmo_drag_.start_view).length()), 0.01, 100.0);
+        for (double &scale : scale_factors)
+            scale = factor;
+    }
     if (gizmo_mode_ == GizmoMode::Scale) {
         for (int i = 0; i < 3; ++i) {
             if (std::abs(components[i]) > 1.0e-9)
@@ -912,7 +1095,29 @@ bool CanvasPreview::update_3d_gizmo_drag(QMouseEvent *ev)
     const QVector3D world_delta =
         gizmo_drag_.axes_world[0] * static_cast<float>(components[0]) +
         gizmo_drag_.axes_world[1] * static_cast<float>(components[1]) +
-        gizmo_drag_.axes_world[2] * static_cast<float>(components[2]);
+        gizmo_drag_.axes_world[2] * static_cast<float>(components[2]) +
+        gizmo_drag_.view_right * static_cast<float>(across[0]) +
+        gizmo_drag_.view_up * static_cast<float>(across[1]);
+
+    if (!gizmo_drag_.camera_id.empty()) {
+        CameraPose pose = gizmo_drag_.camera_start;
+        if (gizmo_mode_ == GizmoMode::Rotate) {
+            const QQuaternion turn = QQuaternion::fromAxisAndAngle(
+                axis_index >= 0 ? gizmo_drag_.axes_world[axis_index] : gizmo_drag_.view_axis,
+                static_cast<float>(rotation_delta));
+            pose.forward = turn.rotatedVector(pose.forward);
+            pose.up = turn.rotatedVector(pose.up);
+        } else {
+            pose.position += world_delta;
+        }
+        if (TitleCamera *camera = title_camera(gizmo_drag_.camera_id))
+            set_title_camera_pose(*camera, pose);
+        gizmo_drag_.changed = true;
+        invalidate_editor_projection(true);
+        emit camera_navigated(false);
+        ev->accept();
+        return true;
+    }
 
     for (const GizmoLayerStart &start : gizmo_drag_.layers) {
         const auto layer = title_->find_layer(start.id);
@@ -932,7 +1137,7 @@ bool CanvasPreview::update_3d_gizmo_drag(QMouseEvent *ev)
                  start.position.y + local_delta.y(),
                  start.position_z + local_delta.z()});
             mirror_position_3d_to_legacy(*layer, local_time);
-        } else if (gizmo_mode_ == GizmoMode::Rotate && axis_index >= 0) {
+        } else if (gizmo_mode_ == GizmoMode::Rotate) {
             const QMatrix4x4 parent_basis = gizmo_rotation_basis(
                 fxm::transform3d::layer_parent_world_matrix(
                     *title_, *layer, playhead_));
@@ -941,9 +1146,11 @@ bool CanvasPreview::update_3d_gizmo_drag(QMouseEvent *ev)
                 start.orientation_z);
             const QMatrix4x4 rotation = gizmo_euler_rotation_matrix(
                 start.rotation_x, start.rotation_y, start.rotation_z);
-            const QVector3D axis_world = gizmo_axis_world_direction(
-                layer->transform_axis_space, axis_index, parent_basis,
-                orientation, rotation);
+            const QVector3D axis_world = axis_index >= 0
+                ? gizmo_axis_world_direction(
+                      layer->transform_axis_space, axis_index, parent_basis,
+                      orientation, rotation)
+                : gizmo_drag_.view_axis;
             QMatrix4x4 delta;
             delta.setToIdentity();
             delta.rotate(static_cast<float>(rotation_delta), axis_world);
@@ -997,7 +1204,19 @@ bool CanvasPreview::finish_3d_gizmo_drag(QMouseEvent *ev)
     if (!ev || !gizmo_drag_.active || ev->button() != Qt::LeftButton)
         return false;
     const bool changed = gizmo_drag_.changed;
+    if (!gizmo_drag_.camera_id.empty()) {
+        gizmo_drag_ = GizmoDragState{};
+        end_adaptive_interaction();
+        unsetCursor();
+        invalidate_editor_projection(true);
+        gizmo_hover_axis_ = hit_test_3d_gizmo(ev->position());
+        if (changed)
+            emit camera_navigated(true);
+        ev->accept();
+        return true;
+    }
     gizmo_drag_ = GizmoDragState{};
+    invalidate_canvas_overlay_caches();
     gizmo_hover_axis_ = hit_test_3d_gizmo(ev->position());
     drag_changed_ = false;
     /* The release boundary is a model-authority boundary. In particular,
@@ -1022,6 +1241,7 @@ bool CanvasPreview::finish_3d_gizmo_drag(QMouseEvent *ev)
 
 void CanvasPreview::draw_editor_3d_view_overlay(QPainter &p)
 {
+    draw_navigation_hint(p);
     if (!title_ || editor_3d_view_ == Editor3DView::ActiveCamera)
         return;
     const QRectF canvas_rect = canvas_view_rect();
@@ -1043,6 +1263,81 @@ void CanvasPreview::draw_editor_3d_view_overlay(QPainter &p)
     p.restore();
 }
 
+/* A light as Blender shows it: a mark of one size on the screen, and in the
+ * scene's own sizes the emitter, what it is aimed at, the cone of a spot and
+ * how far a point light reaches. */
+static std::vector<WireLine> light_wire(const Title &projection, const Layer &layer,
+                                        double playhead, const WireView &view,
+                                        bool selected, QVector3D &position)
+{
+    const TitleLight &light = layer.light;
+    const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(projection, layer, playhead);
+    const Vec3Value lp = light.position.evaluate(playhead);
+    const Vec3Value lt = light.target.evaluate(playhead);
+    position = world.map(QVector3D(lp.x, lp.y, lp.z));
+    const QVector3D target = world.map(QVector3D(lt.x, lt.y, lt.z));
+
+    std::vector<WireLine> lines;
+    const double pixel = view.pixel(position);
+    const QMatrix4x4 basis = gizmo_rotation_basis(world);
+    const QVector3D axes[] = {basis.column(0).toVector3D(), basis.column(1).toVector3D(),
+                              basis.column(2).toVector3D()};
+    if (light.type == TitleLightType::Ambient) {
+        /* From everywhere: a ball. */
+        wire_ball(lines, position, axes, pixel * 15.0, false);
+        return lines;
+    }
+
+    lines.push_back(wire_circle(position, view.right(), view.up(), pixel * 9.0, true));
+    if (light.type == TitleLightType::Parallel) {
+        for (int i = 0; i < 8; ++i) {
+            const double angle = M_PI * i / 4.0;
+            const QVector3D out = view.right() * static_cast<float>(std::cos(angle) * pixel) +
+                                  view.up() * static_cast<float>(std::sin(angle) * pixel);
+            lines.push_back({{position + out * 13.0f, position + out * 19.0f}});
+        }
+    } else {
+        /* A ball is a circle from anywhere: the size of the emitter. */
+        const double authored_source_size = std::max(0.1, light.source_size.evaluate(playhead));
+        lines.push_back(wire_circle(position, view.right(), view.up(), authored_source_size));
+    }
+
+    if (light.type == TitleLightType::Point) {
+        if (selected && light.falloff != TitleLightFalloff::None)
+            wire_ball(lines, position, axes,
+                      std::max(0.0, light.falloff_distance.evaluate(playhead)), true);
+        return lines;
+    }
+
+    const QVector3D aim = target - position;
+    const double length = aim.length();
+    if (length < 1.0e-3)
+        return lines;
+    const QVector3D axis = aim / static_cast<float>(length);
+    QVector3D a, b;
+    wire_basis(axis, a, b);
+    lines.push_back({{position, target}, false, light.type == TitleLightType::Spot});
+    /* The target. */
+    const float arm = static_cast<float>(view.pixel(target) * 6.0);
+    for (const QVector3D &direction : axes)
+        lines.push_back({{target - direction * arm, target + direction * arm}});
+    if (light.type == TitleLightType::Spot) {
+        const double radius = std::tan(qDegreesToRadians(
+            std::clamp(light.cone_angle.evaluate(playhead), 1.0, 170.0) * 0.5)) * length;
+        lines.push_back(wire_circle(target, a, b, radius));
+        const double inner = 1.0 - std::clamp(light.cone_feather.evaluate(playhead), 0.0, 100.0) / 100.0;
+        if (inner > 0.02 && inner < 0.98)
+            lines.push_back(wire_circle(target, a, b, radius * inner, false, 0.8));
+        wire_cone_edges(lines, view, position, axis, a, b, length, radius);
+    } else {
+        /* The sun's arrow head. */
+        const float head = static_cast<float>(view.pixel(target) * 14.0);
+        for (const QVector3D &side : {a, -a, b, -b})
+            lines.push_back({{target, target - axis * head + side * (head * 0.4f)}});
+    }
+    return lines;
+}
+
 bool CanvasPreview::light_layer_overlay_contains(
     const Layer &layer, const QPointF &view_point) const
 {
@@ -1054,20 +1349,19 @@ bool CanvasPreview::light_layer_overlay_contains(
         return false;
     const auto projected_layer = projection->find_layer(layer.id);
     const Layer &evaluated_layer = projected_layer ? *projected_layer : layer;
-    const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(
-        *projection, evaluated_layer, playhead_);
-    const Vec3Value local_position =
-        evaluated_layer.light.position.evaluate(playhead_);
-    const QVector3D world_position = world.map(QVector3D(
-        local_position.x, local_position.y, local_position.z));
-    QPointF canvas_position;
-    const std::string camera_id = fxm::transform3d::resolved_layer_camera_id(
-        *projection, evaluated_layer, playhead_);
-    if (!fxm::transform3d::project_world_point(
-            *projection, world_position, playhead_, canvas_position, nullptr,
-            camera_id))
+    const WireView view(*projection, playhead_,
+                        fxm::transform3d::resolved_layer_camera_id(
+                            *projection, evaluated_layer, playhead_),
+                        view_scale(),
+                        [this](const QPointF &point) { return canvas_to_view(point); });
+    if (!view.valid())
         return false;
-    return QLineF(view_point, canvas_to_view(canvas_position)).length() <= 18.0;
+    QVector3D position;
+    const std::vector<WireLine> lines = light_wire(
+        *projection, evaluated_layer, playhead_, view, false, position);
+    QPointF mark;
+    return (view.point(position, mark) && QLineF(view_point, mark).length() <= 18.0) ||
+           view.hit(lines, view_point, 5.0);
 }
 
 void CanvasPreview::draw_light_layer_overlays(QPainter &p)
@@ -1081,109 +1375,37 @@ void CanvasPreview::draw_light_layer_overlays(QPainter &p)
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     for (const auto &layer_ptr : projection->layers) {
-        if (!layer_ptr || layer_ptr->type != LayerType::Light || !layer_ptr->visible)
+        if (!layer_ptr || layer_ptr->type != LayerType::Light || !layer_ptr->visible ||
+            !layer_ptr->light.enabled)
             continue;
         const Layer &layer = *layer_ptr;
-        const TitleLight &light = layer.light;
-        if (!light.enabled)
+        const WireView view(*projection, playhead_,
+                            fxm::transform3d::resolved_layer_camera_id(
+                                *projection, layer, playhead_),
+                            view_scale(),
+                            [this](const QPointF &point) { return canvas_to_view(point); });
+        if (!view.valid())
             continue;
-        const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(*projection, layer, playhead_);
-        const Vec3Value lp = light.position.evaluate(playhead_);
-        const Vec3Value lt = light.target.evaluate(playhead_);
-        const QVector3D world_pos = world.map(QVector3D(lp.x, lp.y, lp.z));
-        const QVector3D world_target = world.map(QVector3D(lt.x, lt.y, lt.z));
-        QPointF canvas_pos, canvas_target;
-        double depth = 0.0;
-        const std::string camera_id = fxm::transform3d::resolved_layer_camera_id(
-            *projection, layer, playhead_);
-        if (!fxm::transform3d::project_world_point(*projection, world_pos, playhead_,
-                canvas_pos, &depth, camera_id))
-            continue;
-        const bool has_target = light.type == TitleLightType::Spot ||
-                                light.type == TitleLightType::Parallel;
-        bool target_ok = has_target && fxm::transform3d::project_world_point(
-            *projection, world_target, playhead_, canvas_target, nullptr, camera_id);
-        const QPointF view_pos = canvas_to_view(canvas_pos);
-        const QPointF view_target = target_ok ? canvas_to_view(canvas_target) : view_pos;
         const bool selected = std::find(selected_layer_ids_.begin(), selected_layer_ids_.end(),
                                         layer.id) != selected_layer_ids_.end();
-        const QColor color = selected ? QColor(255, 190, 55) : QColor(255, 225, 120, 210);
-        QPen pen(color, selected ? 2.0 : 1.25);
-        pen.setCosmetic(true);
-        p.setPen(pen);
-        p.setBrush(QColor(color.red(), color.green(), color.blue(), selected ? 90 : 45));
-
-        const bool finite_source = light.type == TitleLightType::Point ||
-                                   light.type == TitleLightType::Spot ||
-                                   light.type == TitleLightType::Parallel;
-        const double authored_source_size = std::max(
-            0.1, light.source_size.evaluate(playhead_));
-        if (selected && finite_source && authored_source_size > 0.0001) {
-            const double projection_width = std::max(
-                1.0, static_cast<double>(projection->width));
-            const double projection_height = std::max(
-                1.0, static_cast<double>(projection->height));
-            const double view_scale = std::max(
-                static_cast<double>(canvas_view_rect().width()) /
-                    projection_width,
-                static_cast<double>(canvas_view_rect().height()) /
-                    projection_height);
-            const double source_radius = std::clamp(
-                authored_source_size * view_scale, 4.0, 240.0);
-            QPen source_pen(color, 1.0, Qt::DotLine);
-            source_pen.setCosmetic(true);
-            p.setPen(source_pen);
-            p.setBrush(Qt::NoBrush);
-            p.drawEllipse(view_pos, source_radius, source_radius);
-            p.setPen(pen);
-            p.setBrush(QColor(color.red(), color.green(), color.blue(), 90));
-        }
-
-        if (light.type == TitleLightType::Ambient) {
-            p.drawEllipse(view_pos, 9.0, 9.0);
-            p.drawEllipse(view_pos, 4.0, 4.0);
-        } else if (light.type == TitleLightType::Point) {
-            p.drawEllipse(view_pos, 7.0, 7.0);
-            for (int i = 0; i < 8; ++i) {
-                const double a = i * 3.14159265358979323846 / 4.0;
-                p.drawLine(view_pos + QPointF(std::cos(a) * 10.0, std::sin(a) * 10.0),
-                           view_pos + QPointF(std::cos(a) * 16.0, std::sin(a) * 16.0));
-            }
-            if (selected && light.falloff != TitleLightFalloff::None) {
-                const double projection_width = std::max(1.0, static_cast<double>(projection->width));
-                const double projection_height = std::max(1.0, static_cast<double>(projection->height));
-                const double view_scale = std::max(
-                    static_cast<double>(canvas_view_rect().width()) / projection_width,
-                    static_cast<double>(canvas_view_rect().height()) / projection_height);
-                const double radius = std::clamp(
-                    static_cast<double>(light.falloff_distance.evaluate(playhead_)) * view_scale,
-                    20.0, 500.0);
-                QPen range_pen(color, 1.0, Qt::DashLine); range_pen.setCosmetic(true);
-                p.setPen(range_pen); p.setBrush(Qt::NoBrush); p.drawEllipse(view_pos, radius, radius);
-            }
-        } else {
-            if (target_ok) {
-                p.drawLine(view_pos, view_target);
-                p.setBrush(color);
-                p.drawEllipse(view_target, selected ? 5.0 : 3.5, selected ? 5.0 : 3.5);
-            }
-            if (light.type == TitleLightType::Spot && target_ok) {
-                const QLineF axis(view_pos, view_target);
-                const double length = std::max(24.0, axis.length());
-                const double half = std::tan(std::clamp(light.cone_angle.evaluate(playhead_), 1.0, 179.0) *
-                    0.5 * 3.14159265358979323846 / 180.0) * length;
-                const QPointF normal(-axis.dy() / length, axis.dx() / length);
-                p.drawLine(view_pos, view_target + normal * half);
-                p.drawLine(view_pos, view_target - normal * half);
-                p.drawLine(view_target + normal * half, view_target - normal * half);
-            } else {
-                p.drawRect(QRectF(view_pos.x() - 6.0, view_pos.y() - 6.0, 12.0, 12.0));
-            }
-        }
+        const QColor color = selected
+            ? (sel_layer_id_ == layer.id ? kWireActiveColor : kWireSelectedColor)
+            : hovered_layer_id_ == layer.id ? kWireHoverColor : kWireColor;
+        QVector3D position;
+        view.draw(p, light_wire(*projection, layer, playhead_, view, selected, position), color);
+        QPointF mark;
+        if (!view.point(position, mark))
+            continue;
+        /* In the middle, the light's own colour. */
+        QColor glow = QColor::fromRgb(evaluated_light_color(layer.light, playhead_));
+        glow.setAlpha(255);
+        p.setPen(QPen(color, 1.0));
+        p.setBrush(glow);
+        p.drawEllipse(mark, 3.5, 3.5);
         if (selected) {
             p.setPen(color);
-            p.drawText(QRectF(view_pos.x() + 18.0, view_pos.y() - 12.0, 220.0, 24.0),
-                       QString::fromStdString(layer.name));
+            p.drawText(QRectF(mark.x() - 110.0, mark.y() - 46.0, 220.0, 24.0),
+                       Qt::AlignHCenter | Qt::AlignVCenter, QString::fromStdString(layer.name));
         }
     }
     p.restore();
@@ -1211,6 +1433,7 @@ bool CanvasPreview::empty_layer_overlay_points(
         48.0, std::min(projection->width, projection->height) * 0.075);
 
     std::array<QPointF, 4> projected;
+    double seen[4] = {1.0, 1.0, 1.0, 1.0}; /* of an axis's length, from here */
     if (is_3d) {
         const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(
             *projection, layer, playhead_);
@@ -1235,6 +1458,14 @@ bool CanvasPreview::empty_layer_overlay_points(
             }
             projected[index] = canvas_to_view(canvas_point);
         }
+        const WireView view(*projection, playhead_, camera_id, view_scale(),
+                            [this](const QPointF &point) { return canvas_to_view(point); });
+        const QVector3D eye = view.to_eye(world.map(local_points[0]));
+        for (int index = 1; index < 4; ++index) {
+            const float facing = QVector3D::dotProduct(
+                world.mapVector(local_points[index]).normalized(), eye);
+            seen[index] = std::sqrt(std::max(0.0f, 1.0f - facing * facing));
+        }
     } else {
         projected[0] = canvas_to_view(layer_to_canvas(layer, QPointF(0.0, 0.0)));
         projected[1] = canvas_to_view(layer_to_canvas(layer, QPointF(logical_axis, 0.0)));
@@ -1251,7 +1482,7 @@ bool CanvasPreview::empty_layer_overlay_points(
             continue;
         }
         view_points[index] = projected[0] +
-            (projected[index] - projected[0]) * (axis_pixels / axis.length());
+            (projected[index] - projected[0]) * (axis_pixels * seen[index] / axis.length());
     }
     return true;
 }
@@ -1269,9 +1500,7 @@ bool CanvasPreview::empty_layer_overlay_contains(
     for (int axis = 1; axis <= axis_count; ++axis) {
         if (QLineF(points[axis], points[0]).length() < 0.5)
             continue;
-        const QPointF start = is_3d
-            ? points[0]
-            : points[0] - (points[axis] - points[0]);
+        const QPointF start = points[0] - (points[axis] - points[0]);
         if (point_segment_distance(view_point, start, points[axis]) <= 7.0)
             return true;
     }
@@ -1316,9 +1545,8 @@ void CanvasPreview::draw_empty_layer_overlays(QPainter &p)
                      Qt::SolidLine, Qt::RoundCap);
             pen.setCosmetic(true);
             p.setPen(pen);
-            const QPointF start = is_3d
-                ? points[0]
-                : points[0] - (points[axis] - points[0]);
+            /* Plain axes: through the middle, both ways. */
+            const QPointF start = points[0] - (points[axis] - points[0]);
             p.drawLine(start, points[axis]);
         }
         const QColor center_color = selected
@@ -1490,81 +1718,137 @@ void CanvasPreview::draw_3d_gizmo(QPainter &p)
     const GizmoGeometry geometry = build_3d_gizmo_geometry();
     if (!geometry.valid || editor_3d_navigation_mode_ != Editor3DNavigationMode::None)
         return;
+    const auto projection = projection_title();
+    const WireView view(*projection, playhead_, geometry.camera_id, view_scale(),
+                        [this](const QPointF &point) { return canvas_to_view(point); });
+    if (!view.valid())
+        return;
 
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
-    const QColor active_color(255, 214, 64);
+    const QColor white(255, 255, 255, 215);
+    const double unit = geometry.world_length;
+    const auto drawn = [this](GizmoAxis axis) {
+        return !gizmo_drag_.active || gizmo_drag_.axis == axis;
+    };
+    /* As it is, lit under the pointer or while it is held, faded end-on. */
+    const auto tone = [this](GizmoAxis axis, QColor color, double alpha) {
+        const bool lit = gizmo_drag_.active ? gizmo_drag_.axis == axis : gizmo_hover_axis_ == axis;
+        if (lit)
+            color = QColor((color.red() + 255) / 2, (color.green() + 255) / 2, (color.blue() + 255) / 2);
+        color.setAlphaF(static_cast<float>(alpha * (lit ? 1.0 : 0.9)));
+        return color;
+    };
+    static constexpr GizmoAxis kAxes[] = {GizmoAxis::X, GizmoAxis::Y, GizmoAxis::Z};
 
-    if (gizmo_mode_ != GizmoMode::Rotate) {
-        const GizmoAxis planes[] = {GizmoAxis::XY, GizmoAxis::XZ, GizmoAxis::YZ};
-        const std::pair<int,int> indices[] = {{0,1}, {0,2}, {1,2}};
-        for (int plane = 0; plane < 3; ++plane) {
-            if (geometry.plane_view[plane].size() < 3)
-                continue;
-            QColor fill = gizmo_axis_color(indices[plane].first);
-            fill = QColor((fill.red() + gizmo_axis_color(indices[plane].second).red()) / 2,
-                          (fill.green() + gizmo_axis_color(indices[plane].second).green()) / 2,
-                          (fill.blue() + gizmo_axis_color(indices[plane].second).blue()) / 2,
-                          70);
-            const bool active = gizmo_drag_.active && gizmo_drag_.axis == planes[plane];
-            const bool hovered = !gizmo_drag_.active && gizmo_hover_axis_ == planes[plane];
-            const QColor plane_outline = active ? active_color
-                : hovered ? fill.lighter(190) : fill.lighter(145);
-            const QColor plane_fill = active ? QColor(255, 214, 64, 100)
-                : hovered ? QColor(fill.red(), fill.green(), fill.blue(), 135) : fill;
-            p.setPen(QPen(plane_outline, hovered || active ? 2.0 : 1.0));
-            p.setBrush(plane_fill);
-            p.drawPolygon(geometry.plane_view[plane]);
-        }
-
+    /* What is held moves along this. */
+    if (gizmo_drag_.active && gizmo_mode_ != GizmoMode::Rotate) {
+        const auto [first, second] = gizmo_plane_indices(gizmo_drag_.axis);
         for (int axis = 0; axis < 3; ++axis) {
-            if (!geometry.axis_visible[axis])
+            if (gizmo_axis_index(gizmo_drag_.axis) != axis && first != axis && second != axis)
                 continue;
-            const GizmoAxis axis_id = axis == 0 ? GizmoAxis::X
-                : axis == 1 ? GizmoAxis::Y : GizmoAxis::Z;
-            const bool active = gizmo_drag_.active && gizmo_drag_.axis == axis_id;
-            const bool hovered = !gizmo_drag_.active && gizmo_hover_axis_ == axis_id;
-            const QColor base_color = gizmo_axis_color(axis);
-            const QColor color = active ? active_color
-                : hovered ? base_color.lighter(165) : base_color;
-            QPen pen(color, active ? 3.5 : hovered ? 3.4 : 2.5);
-            pen.setCosmetic(true);
-            p.setPen(pen);
-            p.setBrush(color);
-            p.drawLine(geometry.origin_view, geometry.axis_end_view[axis]);
-            if (gizmo_mode_ == GizmoMode::Move) {
-                const QPointF line = geometry.axis_end_view[axis] - geometry.origin_view;
-                const double length = std::max(1.0, std::hypot(line.x(), line.y()));
-                const QPointF direction = line / length;
-                const QPointF normal(-direction.y(), direction.x());
-                QPolygonF arrow;
-                arrow << geometry.axis_end_view[axis]
-                      << geometry.axis_end_view[axis] - direction * 11.0 + normal * 5.0
-                      << geometry.axis_end_view[axis] - direction * 11.0 - normal * 5.0;
-                p.drawPolygon(arrow);
-            } else {
-                p.drawRect(QRectF(geometry.axis_end_view[axis] - QPointF(4.0, 4.0),
-                                  QSizeF(8.0, 8.0)));
-            }
+            QLineF line;
+            const QVector3D reach = geometry.axes_world[axis] * static_cast<float>(unit * 400.0);
+            if (!view.line(geometry.origin_world - reach, geometry.origin_world + reach, line))
+                continue;
+            QColor color = gizmo_axis_color(axis);
+            color.setAlpha(150);
+            p.setPen(QPen(color, 1.0));
+            p.drawLine(line);
         }
-    } else {
+    }
+
+    if (gizmo_mode_ == GizmoMode::Rotate) {
+        /* The wedge of the turn so far. */
+        const int turned = gizmo_drag_.active ? gizmo_axis_index(gizmo_drag_.axis) : -1;
+        if (turned >= 0 && std::abs(gizmo_drag_.turned) > 0.01) {
+            const double degrees = std::clamp(gizmo_drag_.turned, -360.0, 360.0);
+            const int steps = std::max(2, static_cast<int>(std::abs(degrees) / 4.0));
+            QPolygonF wedge{geometry.origin_view};
+            for (int step = 0; step <= steps; ++step) {
+                const QQuaternion turn = QQuaternion::fromAxisAndAngle(
+                    geometry.axes_world[turned], static_cast<float>(degrees * step / steps));
+                QPointF point;
+                if (view.point(geometry.origin_world + turn.rotatedVector(gizmo_drag_.grabbed) *
+                                   static_cast<float>(unit * 0.9), point))
+                    wedge << point;
+            }
+            QColor fill = gizmo_axis_color(turned);
+            fill.setAlpha(70);
+            p.setPen(QPen(QColor(255, 255, 255, 190), 1.0));
+            p.setBrush(fill);
+            p.drawPolygon(wedge);
+        }
         for (int axis = 0; axis < 3 && axis < static_cast<int>(geometry.rotation_rings.size()); ++axis) {
-            const GizmoAxis axis_id = axis == 0 ? GizmoAxis::X
-                : axis == 1 ? GizmoAxis::Y : GizmoAxis::Z;
-            const bool active = gizmo_drag_.active && gizmo_drag_.axis == axis_id;
-            const bool hovered = !gizmo_drag_.active && gizmo_hover_axis_ == axis_id;
-            const QColor base_color = gizmo_axis_color(axis);
-            QPen pen(active ? active_color : hovered ? base_color.lighter(165) : base_color,
-                     active ? 3.5 : hovered ? 3.2 : 2.0);
-            pen.setCosmetic(true);
+            if (!drawn(kAxes[axis]))
+                continue;
+            QPen pen(tone(kAxes[axis], gizmo_axis_color(axis), 1.0), 2.6,
+                     Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
             p.setPen(pen);
             p.setBrush(Qt::NoBrush);
             p.drawPolyline(geometry.rotation_rings[axis]);
         }
+    } else {
+        /* From the back to the front, the planes among the axes. */
+        struct Part { double depth; int index; bool plane; };
+        std::vector<Part> parts;
+        const auto depth = [&](const QVector3D &offset) {
+            return view.depth(geometry.origin_world + offset * static_cast<float>(unit));
+        };
+        static constexpr GizmoAxis kPlanes[] = {GizmoAxis::XY, GizmoAxis::XZ, GizmoAxis::YZ};
+        static constexpr int kNormals[] = {2, 1, 0};
+        for (int index = 0; index < 3; ++index) {
+            if (geometry.axis_visible[index] && drawn(kAxes[index]))
+                parts.push_back({depth(geometry.axes_world[index]), index, false});
+            const auto [a, b] = gizmo_plane_indices(kPlanes[index]);
+            if (geometry.plane_view[index].size() >= 3 && drawn(kPlanes[index]))
+                parts.push_back({depth((geometry.axes_world[a] + geometry.axes_world[b]) * 0.37f),
+                                 index, true});
+        }
+        std::sort(parts.begin(), parts.end(),
+                  [](const Part &a, const Part &b) { return a.depth > b.depth; });
+        for (const Part &part : parts) {
+            if (part.plane) {
+                /* In the colour of the axis it leaves alone. */
+                const QColor color = tone(kPlanes[part.index], gizmo_axis_color(kNormals[part.index]), 1.0);
+                QColor fill = color;
+                fill.setAlphaF(color.alphaF() * 0.45f);
+                p.setPen(QPen(color, 1.2));
+                p.setBrush(fill);
+                p.drawPolygon(geometry.plane_view[part.index]);
+                continue;
+            }
+            const QVector3D axis = geometry.axes_world[part.index];
+            const QColor color = tone(kAxes[part.index], gizmo_axis_color(part.index),
+                                      geometry.axis_alpha[part.index]);
+            const bool move = gizmo_mode_ == GizmoMode::Move;
+            QLineF stem;
+            if (view.line(geometry.origin_world + axis * static_cast<float>(geometry.pixel_world *
+                                                       (move ? kGizmoCenterPixels + 3.0 : 0.0)),
+                          geometry.origin_world + axis * static_cast<float>(unit * (move ? 0.80 : 0.88)),
+                          stem)) {
+                p.setPen(QPen(color, 2.6, Qt::SolidLine, Qt::FlatCap));
+                p.drawLine(stem);
+            }
+            if (move)
+                draw_solid_cone(p, view, geometry.origin_world + axis * static_cast<float>(unit * 0.78),
+                                axis, unit * 0.22, unit * 0.068, color);
+            else
+                draw_solid_cube(p, view, geometry.origin_world + axis * static_cast<float>(unit * 0.94),
+                                geometry.axes_world, unit * 0.055, color);
+        }
     }
 
+    if (drawn(GizmoAxis::View)) {
+        const double radius = gizmo_mode_ == GizmoMode::Move ? kGizmoCenterPixels : kGizmoViewRingPixels;
+        p.setPen(QPen(tone(GizmoAxis::View, white, 0.85),
+                      gizmo_hover_axis_ == GizmoAxis::View ? 2.6 : 1.6));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(geometry.origin_view, radius, radius);
+    }
+    /* The origin of the object. */
     p.setPen(QPen(QColor(20, 20, 20), 1.0));
-    p.setBrush(QColor(250, 250, 250));
-    p.drawEllipse(geometry.origin_view, 4.0, 4.0);
+    p.setBrush(kWireActiveColor);
+    p.drawEllipse(geometry.origin_view, 2.8, 2.8);
     p.restore();
 }

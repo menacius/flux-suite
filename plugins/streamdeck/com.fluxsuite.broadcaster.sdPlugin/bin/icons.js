@@ -30,6 +30,8 @@ const GLYPHS = {
     "scene-transition": stroke("M3 18L21 6M3 6h6M3 12h3M15 18h6M18 12h3"),
     collection: stroke("M7 7h13v10H7zM4 4h13M4 4v10"),
     profile: circle(12, 8, 4) + stroke("M4 21a8 8 0 0 1 16 0"),
+    camera: stroke("M3 7h11v10H3zM14 11l7-4v10l-7-4z"),
+    "camera-adjust": stroke("M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M12 7v10M7 12h10"),
     graphic: stroke("M3 4h18v16H3zM6 14h12M6 17h8"),
 };
 

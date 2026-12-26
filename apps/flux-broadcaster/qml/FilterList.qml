@@ -60,11 +60,17 @@ ColumnLayout {
         const k = kindOf(kind)
         const values = {}
         for (const p of k.params)
-            if (p.type !== "file") {
+            if (p.type !== "file" && p.type !== "heading") {
                 values[p.key] = p.value
                 if (p.keyHigh)
                     values[p.keyHigh] = p.valueHigh
             }
+        /* A plugin filter keeps its state by this number. */
+        if (k.plugin) {
+            values["_uid"] = 1 + Math.floor(Math.random() * 2147483646)
+            if (k.private)
+                values["_private"] = 1
+        }
         /* The name is the kind's, numbered when there is one already. */
         let name = k.label, n = 2
         while (list.some(f => f.name === name))
@@ -116,7 +122,7 @@ ColumnLayout {
             return
         const next = copy()
         for (const p of selectedKind.params)
-            if (p.type !== "file") {
+            if (p.type !== "file" && p.type !== "heading") {
                 next[current].values[p.key] = p.value
                 if (p.keyHigh)
                     next[current].values[p.keyHigh] = p.valueHigh
@@ -229,14 +235,42 @@ ColumnLayout {
         }
         FluxMenu {
             id: addMenu
+            /* Video filters come in groups, each a submenu; audio ones do not. */
+            readonly property var groups: {
+                const names = []
+                for (const k of pane.kinds)
+                    if (k.group && names.indexOf(k.group) < 0)
+                        names.push(k.group)
+                return names
+            }
             Repeater {
-                model: pane.kinds
+                model: pane.kinds.filter(k => !k.group)
                 delegate: FluxMenuItem {
                     required property var modelData
                     iconName: "filter"
                     text: modelData.label
                     onTriggered: pane.add(modelData.kind)
                 }
+            }
+            Instantiator {
+                model: addMenu.groups
+                delegate: FluxMenu {
+                    id: groupMenu
+                    required property string modelData
+                    title: modelData
+                    iconName: "filter"
+                    Repeater {
+                        model: pane.kinds.filter(k => k.group === groupMenu.modelData)
+                        delegate: FluxMenuItem {
+                            required property var modelData
+                            iconName: "filter"
+                            text: modelData.label
+                            onTriggered: pane.add(modelData.kind)
+                        }
+                    }
+                }
+                onObjectAdded: (index, object) => addMenu.insertMenu(index, object)
+                onObjectRemoved: (index, object) => addMenu.removeMenu(object)
             }
         }
     }

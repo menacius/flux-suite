@@ -221,7 +221,7 @@ FluxWindow {
                 SplitView.preferredWidth: 280
                 SplitView.minimumWidth: 220
                 spacing: 6
-                FormHeading { text: qsTr("Sources"); Layout.margins: 12; Layout.bottomMargin: 0 }
+                FormHeading { text: Theme.capitals(qsTr("Sources")); Layout.margins: 12; Layout.bottomMargin: 0 }
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.leftMargin: 10
@@ -378,7 +378,7 @@ FluxWindow {
             Layout.leftMargin: 12
             Layout.rightMargin: 12
             spacing: 6
-            FormHeading { text: qsTr("Table") }
+            FormHeading { text: Theme.capitals(qsTr("Table")) }
             FormChoice { iconName: "table";
                 Layout.fillWidth: true
                 readonly property var tables: win.view.tables || []
@@ -436,7 +436,7 @@ FluxWindow {
                 Layout.fillHeight: true
                 spacing: 4
                 RowLayout {
-                    FormHeading { text: qsTr("Values") }
+                    FormHeading { text: Theme.capitals(qsTr("Values")) }
                     Item { Layout.fillWidth: true }
                     FormHint {
                         text: win.view.totalFields > (win.view.fields || []).length
@@ -467,7 +467,7 @@ FluxWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 4
-                FormHeading { text: qsTr("Layers of the title") }
+                FormHeading { text: Theme.capitals(qsTr("Layers of the title")) }
                 FormTableRow {
                     Layout.fillWidth: true
                     header: true
@@ -579,7 +579,7 @@ FluxWindow {
             width: parent.width - 28
             spacing: 8
 
-            FormHeading { text: qsTr("Provider") }
+            FormHeading { text: Theme.capitals(qsTr("Provider")) }
             GridLayout {
                 Layout.fillWidth: true
                 columns: 4
@@ -745,7 +745,7 @@ FluxWindow {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.topMargin: 10
-                FormHeading { text: type === 6 ? qsTr("Values") : qsTr("Fields kept with the source") }
+                FormHeading { text: Theme.capitals(type === 6 ? qsTr("Values") : qsTr("Fields kept with the source")) }
                 Item { Layout.fillWidth: true }
                 FormChoice { iconName: "database";
                     id: discovered
@@ -786,7 +786,7 @@ FluxWindow {
             }
 
             /* Bindings */
-            FormHeading { text: qsTr("Formats"); Layout.topMargin: 10 }
+            FormHeading { text: Theme.capitals(qsTr("Formats")); Layout.topMargin: 10 }
             FormHint {
                 Layout.fillWidth: true
                 text: qsTr("Each layer that shows a value: its format, its text when the value is missing, and replacements.")

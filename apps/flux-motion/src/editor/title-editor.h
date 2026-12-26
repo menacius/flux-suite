@@ -365,6 +365,11 @@ private:
     void finish_canvas_created_shape(bool keep_layer);
     void push_undo_snapshot();
     void restore_undo_snapshot(int index);
+    /* What the Undo and Redo commands do, wherever the focus is. */
+    void undo_title_change();
+    void redo_title_change();
+    void settle_focused_field();
+    void note_live_change();
     void update_undo_redo_actions();
     void begin_text_property_transaction(const std::string &layer_id);
     void commit_text_property_transaction(const std::string &layer_id);
@@ -633,6 +638,8 @@ private:
     std::vector<std::shared_ptr<Title>> undo_stack_;
     int              undo_index_ = -1;
     bool             restoring_undo_ = false;
+    /* A panel changed the title live and has not recorded the step yet. */
+    bool             live_change_since_undo_snapshot_ = false;
     /* Inline typing uses QTextDocument's local history until commit. This flag
      * records that the canonical title has advanced beyond the most recent
      * title-wide snapshot, allowing a property edit to insert its true

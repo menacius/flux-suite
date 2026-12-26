@@ -14,6 +14,7 @@
 #include "effects/effect-runtime.h"
 #include "title-logger.h"
 #include "packed-title-format.h"
+#include "model-package.h"
 #include "ticker-runtime.h"
 #include "asset-runtime.h"
 #include "linked-asset.h"
@@ -367,6 +368,81 @@ static double json_double(const json &j, const char *key, double fallback)
 
 /* Baked ambient occlusion of a solid: an 8-bit grey PNG plus the signature of
  * the mesh it belongs to. */
+/* The map keys are those of the layer's own maps, so packed titles find their
+ * files here too (packed_resource_path_key). */
+template<typename Edit, typename Color, typename Number, typename Map>
+static void visit_material_edit(Edit &edit, Color &&color, Number &&number, Map &&map)
+{
+    color("color", edit.color);
+    color("emission_color", edit.emission_color);
+    number("specular", edit.specular, 0.0, 1.0);
+    number("metallic", edit.metallic, 0.0, 1.0);
+    number("roughness", edit.roughness, 0.0, 1.0);
+    number("alpha", edit.alpha, 0.0, 1.0);
+    number("ior", edit.ior, 1.0, 4.0);
+    number("normal_strength", edit.normal_strength, 0.0, 4.0);
+    number("emission_strength", edit.emission_strength, 0.0, 1000.0);
+    map("material_diffuse_map", edit.diffuse_map);
+    map("material_specular_map", edit.specular_map);
+    map("material_metallic_map", edit.metallic_map);
+    map("material_roughness_map", edit.roughness_map);
+    map("material_normal_map", edit.normal_map);
+    map("material_emissive_map", edit.emission_map);
+}
+
+static json material_edits_to_json(const std::vector<ObjectMaterialEdit> &edits)
+{
+    json out = json::array();
+    for (const ObjectMaterialEdit &edit : edits) {
+        if (edit.empty())
+            continue;
+        json j;
+        j["name"] = edit.name;
+        const auto write = [&j](const char *key, const auto &value, auto &&...) {
+            if (value)
+                j[key] = *value;
+        };
+        visit_material_edit(edit, write, write, write);
+        if (edit.emission_scene)
+            j["emission_scene"] = true;
+        out.push_back(std::move(j));
+    }
+    return out;
+}
+
+static std::vector<ObjectMaterialEdit> material_edits_from_json(const json &j)
+{
+    constexpr size_t kMaxEdits = 1024;
+    std::vector<ObjectMaterialEdit> out;
+    if (!j.is_array())
+        return out;
+    for (const json &entry : j) {
+        if (!entry.is_object() || out.size() >= kMaxEdits)
+            continue;
+        ObjectMaterialEdit edit;
+        edit.name = bounded_string(entry, "name", "", kMaxTextLength);
+        visit_material_edit(
+            edit,
+            [&entry](const char *key, std::optional<uint32_t> &value) {
+                if (entry.contains(key) && entry[key].is_number_unsigned())
+                    value = entry[key].get<uint32_t>();
+            },
+            [&entry](const char *key, std::optional<double> &value, double low, double high) {
+                if (entry.contains(key) && entry[key].is_number() &&
+                    std::isfinite(entry[key].get<double>()))
+                    value = std::clamp(entry[key].get<double>(), low, high);
+            },
+            [&entry](const char *key, std::optional<std::string> &value) {
+                if (entry.contains(key) && entry[key].is_string())
+                    value = bounded_string(entry, key, "", kMaxPathLength);
+            });
+        edit.emission_scene = json_bool(entry, "emission_scene", false);
+        if (!edit.empty())
+            out.push_back(std::move(edit));
+    }
+    return out;
+}
+
 static json baked_ao_to_json(const BakedAmbientOcclusion &baked)
 {
     if (!baked.valid())
@@ -4399,6 +4475,8 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
     j["material_normal_map"] = l.material_normal_map;
     j["material_emissive_map"] = l.material_emissive_map;
     j["material_emissive_strength_map"] = l.material_emissive_strength_map;
+    if (l.material_emissive_scene)
+        j["material_emissive_scene"] = true;
     j["material_normal_strength"] = l.material_normal_strength;
     j["geometry_extrusion_enabled"] = l.geometry_extrusion_enabled;
     j["geometry_extrusion_depth"] = aprop_to_json(l.geometry_extrusion_depth);
@@ -4434,9 +4512,13 @@ static json layer_to_json(const Layer &l, bool include_embedded_assets = true,
         j["object3d_segments"] = l.object3d_segments;
         j["object3d_torus_thickness"] = l.object3d_torus_thickness;
         j["object3d_axis"] = l.object3d_axis;
+        if (l.object3d_primitive == Object3DPrimitive::CurvedScreen)
+            j["object3d_arc_angle"] = l.object3d_arc_angle;
         j["object3d_model_path"] = l.object3d_model_path;
         if (!l.object3d_model_object.empty())
             j["object3d_model_object"] = l.object3d_model_object;
+        if (!l.object3d_material_edits.empty())
+            j["object3d_material_edits"] = material_edits_to_json(l.object3d_material_edits);
     }
     if (l.type == LayerType::Light) j["light"] = light_to_json(l.light);
 
@@ -4987,6 +5069,10 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
                                     "material_appears_in_reflections",
                                     "geometry_faceted"})
             layer_passthrough.erase(retired);
+        /* Not written when unset: what was read must not come back. */
+        for (const char *optional : {"object3d_model_object", "object3d_material_edits",
+                                     "object3d_arc_angle", "material_emissive_scene"})
+            layer_passthrough.erase(optional);
         l->serialization_passthrough_json = layer_passthrough.dump();
     }
     l->id       = bounded_string(j, "id", "", kMaxNameLength);
@@ -5961,6 +6047,7 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
         j, "material_emissive_map", "", kMaxPathLength);
     l->material_emissive_strength_map = bounded_string(
         j, "material_emissive_strength_map", "", kMaxPathLength);
+    l->material_emissive_scene = json_bool(j, "material_emissive_scene", false);
     l->material_normal_strength = std::clamp(
         finite_or(json_double(j, "material_normal_strength", 1.0), 1.0),
         0.0, 4.0);
@@ -6021,10 +6108,16 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
             finite_or(json_double(j, "object3d_torus_thickness", 35.0), 35.0),
             5.0, 95.0);
         l->object3d_axis = std::clamp(json_int(j, "object3d_axis", 1), 0, 2);
+        l->object3d_arc_angle = std::clamp(
+            finite_or(json_double(j, "object3d_arc_angle", 90.0), 90.0),
+            kMinObject3DArcAngle, kMaxObject3DArcAngle);
         l->object3d_model_path = bounded_string(
             j, "object3d_model_path", "", kMaxPathLength);
         l->object3d_model_object = bounded_string(
             j, "object3d_model_object", "", kMaxTextLength);
+        if (j.contains("object3d_material_edits"))
+            l->object3d_material_edits =
+                material_edits_from_json(j["object3d_material_edits"]);
         /* A 3D Object is a centred solid that exists only in 3D. */
         l->dimension_mode = LayerDimensionMode::ThreeD;
         l->geometry_extrusion_enabled = true;
@@ -6841,6 +6934,7 @@ static void copy_object_surface_fields(Layer &to, const Layer &from)
     to.material_normal_map = from.material_normal_map;
     to.material_emissive_map = from.material_emissive_map;
     to.material_emissive_strength_map = from.material_emissive_strength_map;
+    to.material_emissive_scene = from.material_emissive_scene;
     to.material_normal_strength = from.material_normal_strength;
     to.material_shade_type = from.material_shade_type;
     to.geometry_facet_angle = from.geometry_facet_angle;
@@ -9040,7 +9134,7 @@ static bool resolve_packed_uri_json(json &value, const QString &root,
     const QString absolute_root = QDir(root).absolutePath();
     const QString absolute = QFileInfo(QDir(absolute_root).filePath(clean_relative)).absoluteFilePath();
     if (absolute != absolute_root &&
-        !absolute.startsWith(absolute_root + QDir::separator())) {
+        !absolute.startsWith(absolute_root + QLatin1Char('/'))) {
         if (error) *error = "Packed title resource escaped its extraction directory.";
         return false;
     }
@@ -9192,6 +9286,68 @@ bool TitleDataStore::export_packed_title(
         return true;
     };
 
+    /* A model goes in a folder of its own with the files it reads: the
+     * materials and textures it had here. */
+    auto pack_model = [&](std::string &authored_path) -> bool {
+        const QFileInfo info(QString::fromStdString(authored_path));
+        QString source_path = info.canonicalFilePath();
+        if (source_path.isEmpty())
+            source_path = info.absoluteFilePath();
+        if (authored_path.empty() || !info.isFile() || !info.isReadable() ||
+            source_to_archive.contains(source_path))
+            return pack_path(authored_path, QStringLiteral("model"),
+                             QStringLiteral("models"), media_index);
+        bool packed = true;
+        const auto place = [&](const QString &texture) -> QString {
+            if (!options.pack_images)
+                return QFileInfo(texture).absoluteFilePath();
+            std::string path = texture.toStdString();
+            if (!pack_path(path, QStringLiteral("image"),
+                           QStringLiteral("images"), image_index)) {
+                packed = false;
+                return {};
+            }
+            QString canonical = QFileInfo(texture).canonicalFilePath();
+            if (canonical.isEmpty())
+                canonical = QFileInfo(texture).absoluteFilePath();
+            /* From assets/models/<folder> to assets/images. */
+            return QStringLiteral("../../") +
+                source_to_archive.value(canonical).mid(QStringLiteral("assets/").size());
+        };
+        fxm::model_package::Files files = fxm::model_package::files_of(
+            source_path, options.pack_images, place);
+        if (!packed)
+            return false;
+        if (files.beside.isEmpty())
+            return pack_path(authored_path, QStringLiteral("model"),
+                             QStringLiteral("models"), media_index);
+        const QString file_name = QString::fromStdString(
+            sanitize_asset_file_name(info.fileName().toStdString()));
+        const QString folder = QStringLiteral("assets/models/%1-%2/")
+            .arg(++media_index, 4, 10, QLatin1Char('0'))
+            .arg(QFileInfo(file_name).completeBaseName());
+        fxm::packed_title::SourceEntry model;
+        model.archive_path = folder + file_name;
+        model.kind = QStringLiteral("model");
+        if (files.model.isEmpty())
+            model.source_path = source_path;
+        else
+            model.data = std::move(files.model);
+        source_to_archive.insert(source_path, model.archive_path);
+        authored_path = packed_resource_uri(model.archive_path).toStdString();
+        sources.push_back(std::move(model));
+        for (fxm::model_package::File &file : files.beside) {
+            fxm::packed_title::SourceEntry entry;
+            entry.archive_path = folder + file.name;
+            entry.kind = file.source_path.isEmpty() ? QStringLiteral("material")
+                                                    : QStringLiteral("image");
+            entry.source_path = file.source_path;
+            entry.data = std::move(file.data);
+            sources.push_back(std::move(entry));
+        }
+        return true;
+    };
+
     if (options.pack_images) {
         if (!pack_path(copy.environment_path, QStringLiteral("image"),
                        QStringLiteral("images"), image_index))
@@ -9221,6 +9377,17 @@ bool TitleDataStore::export_packed_title(
                                QStringLiteral("images"), image_index))
                     return false;
             }
+            for (ObjectMaterialEdit &edit : layer->object3d_material_edits) {
+                for (const auto *map : edit.maps()) {
+                    /* A map that was taken away has nothing to pack. */
+                    if (!*map || (*map)->empty())
+                        continue;
+                    if (!pack_path(const_cast<std::string &>(**map),
+                                   QStringLiteral("image"),
+                                   QStringLiteral("images"), image_index))
+                        return false;
+                }
+            }
             for (LayerTransition &transition : layer->transitions) {
                 if (!pack_path(transition.image_path, QStringLiteral("image"),
                                QStringLiteral("images"), image_index))
@@ -9244,8 +9411,7 @@ bool TitleDataStore::export_packed_title(
         }
         if (options.pack_media && layer->type == LayerType::Object3D &&
             layer->object3d_primitive == Object3DPrimitive::Custom &&
-            !pack_path(layer->object3d_model_path, QStringLiteral("model"),
-                       QStringLiteral("models"), media_index))
+            !pack_model(layer->object3d_model_path))
             return false;
         if (options.pack_media && layer->type == LayerType::Audio &&
             !pack_path(layer->audio_source, QStringLiteral("media"),

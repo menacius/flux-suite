@@ -460,32 +460,128 @@ void EngineController::setGroupFlag(int group, const QString &key, bool value)
 
 /* ---- adding ---- */
 
-QString EngineController::uniqueSourceName(const QString &wanted, SourceId except) const
+namespace {
+
+/* The scene a scene source shows; 0 for the other kinds. */
+SceneId scene_of(SourceKind kind, const SourceSettings &settings)
 {
-    const auto taken = [this, except](const QString &name) {
-        return std::any_of(m_sources.begin(), m_sources.end(),
-                           [&](const SourceRecord &r) { return r.id != except && r.name == name; });
-    };
+    const auto scene = settings.find("scene");
+    return kind == SourceKind::Scene && scene != settings.end()
+               ? SceneId(QString::fromStdString(scene->second).toULongLong())
+               : 0;
+}
+
+} // namespace
+
+/* Scenes and sources share one set of names, as in OBS. A scene and the
+ * source that shows it are the same thing there, so they may share theirs. */
+bool EngineController::sourceNameTaken(const QString &name, SourceId except, SceneId scene) const
+{
+    return std::any_of(m_sources.begin(), m_sources.end(),
+                       [&](const SourceRecord &r) {
+                           return r.id != except && r.name == name &&
+                                  !(scene && !except && scene_of(r.kind, r.settings) == scene);
+                       }) ||
+           std::any_of(m_scenes.begin(), m_scenes.end(), [&](const Scene &s) {
+               return s.id != scene && QString::fromStdString(s.name) == name;
+           });
+}
+
+QString EngineController::uniqueSourceName(const QString &wanted, SourceId except, SceneId scene) const
+{
     QString name = wanted;
-    for (int n = 2; taken(name); ++n)
+    for (int n = 2; sourceNameTaken(name, except, scene); ++n)
         name = QStringLiteral("%1 %2").arg(wanted).arg(n);
     return name;
 }
 
-QVariantList EngineController::existingSources(const QString &kind) const
+EngineController::SourceRecord *EngineController::sourceOfScene(SceneId scene)
 {
+    for (SourceRecord &record : m_sources)
+        if (scene && scene_of(record.kind, record.settings) == scene)
+            return &record;
+    return nullptr;
+}
+
+/* `outer` is `inner`, or shows it at some depth: it cannot go into it. */
+bool EngineController::sceneHolds(SceneId outer, SceneId inner) const
+{
+    std::set<SceneId> visited;
+    std::vector<SceneId> pending{outer};
+    while (!pending.empty()) {
+        const SceneId current = pending.back();
+        pending.pop_back();
+        if (current == inner)
+            return true;
+        const Scene *scene = findScene(current);
+        if (!scene || !visited.insert(current).second)
+            continue;
+        const auto add = [&](const std::vector<Layer> &layers) {
+            for (const Layer &layer : layers)
+                if (const SourceRecord *record = findSource(layer.source))
+                    if (const SceneId nested = scene_of(record->kind, record->settings))
+                        pending.push_back(nested);
+        };
+        add(scene->layers);
+        for (const auto &[canvas, layers] : scene->canvasLayers)
+            add(layers);
+    }
+    return false;
+}
+
+QVariantList EngineController::existingSources() const
+{
+    std::map<SourceId, QStringList> scenes;
+    std::set<SourceId> here;
+    for (const Scene &scene : m_scenes) {
+        std::set<SourceId> inScene;
+        for (const Layer &layer : scene.layers)
+            inScene.insert(layer.source);
+        for (const auto &[canvas, layers] : scene.canvasLayers)
+            for (const Layer &layer : layers)
+                inScene.insert(layer.source);
+        for (const SourceId source : inScene)
+            scenes[source].append(QString::fromStdString(scene.name));
+        if (scene.id == editSceneId())
+            here = std::move(inScene);
+    }
+    std::vector<const SourceRecord *> records;
+    for (const SourceRecord &record : m_sources) {
+        const SceneId shown = scene_of(record.kind, record.settings);
+        /* Not the keyer's own graphics, which are in no scene. */
+        if (!record.settings.count("global") && (scenes.count(record.id) || !sourceUsed(record.id)) &&
+            !(shown && sceneHolds(shown, editSceneId())))
+            records.push_back(&record);
+    }
+    std::sort(records.begin(), records.end(), [](const auto *a, const auto *b) { return a->id > b->id; });
     QVariantList list;
-    for (const SourceRecord &record : m_sources)
-        if (kind == QLatin1String(source_kind_id(record.kind)) && !record.settings.count("global"))
-            list.append(QVariantMap{{QStringLiteral("source"), int(record.id)},
-                                    {QStringLiteral("name"), record.name}});
+    for (const SourceRecord *record : records) {
+        const QVariantMap info = sourceInfo(int(record->id));
+        list.append(QVariantMap{
+            {QStringLiteral("source"), int(record->id)},
+            {QStringLiteral("name"), record->name},
+            {QStringLiteral("kind"), info.value(QStringLiteral("kindId"))},
+            {QStringLiteral("plugin"), info.value(QStringLiteral("plugin"))},
+            {QStringLiteral("icon"), info.value(QStringLiteral("icon"))},
+            {QStringLiteral("video"), info.value(QStringLiteral("video"))},
+            {QStringLiteral("title"), info.value(QStringLiteral("settings")).toMap().value(QStringLiteral("title"))},
+            {QStringLiteral("scenes"), scenes[record->id]},
+            {QStringLiteral("here"), here.count(record->id) > 0},
+        });
+    }
     return list;
 }
 
 void EngineController::addExistingSource(int source, bool visible)
 {
-    if (findSource(SourceId(source)))
-        addLayer(SourceId(source), visible);
+    const SourceRecord *record = findSource(SourceId(source));
+    if (!record)
+        return;
+    if (const SceneId shown = scene_of(record->kind, record->settings); shown && sceneHolds(shown, editSceneId())) {
+        setError(tr("A scene cannot be inside itself."));
+        return;
+    }
+    addLayer(SourceId(source), visible);
 }
 
 /* ---- copy and paste ---- */
@@ -542,6 +638,8 @@ void EngineController::pasteLayers(bool reference)
         regrouped[group.id] = copy.id;
     }
     std::vector<Layer> pasted;
+    /* Sources removed since the copy, made again once each. */
+    std::map<SourceId, SourceId> remade;
     for (const ClipboardLayer &item : m_clipboard) {
         Layer layer = item.layer;
         layer.id = m_nextLayerId++;
@@ -549,15 +647,30 @@ void EngineController::pasteLayers(bool reference)
         layer.group = group != regrouped.end() ? group->second : 0;
         layer.changed = 0;
         layer.visible = layer.eye;
+        const SourceRecord &copy = item.source;
+        const SceneId shown = scene_of(copy.kind, copy.settings);
+        if (shown && (!findScene(shown) || sceneHolds(shown, scene->id))) {
+            setError(tr("%1 cannot be shown in this scene.").arg(copy.name));
+            continue;
+        }
         const SourceRecord *original = findSource(layer.source);
-        /* A camera is one device: a second source of it would not open. */
-        const bool shared = original && (reference || original->kind == SourceKind::Camera);
-        if (!shared) {
-            const SourceRecord &copy = item.source;
-            const SourceId created = createSource(copy.kind, copy.settings,
-                                                  reference ? copy.name : uniqueSourceName(copy.name, 0));
+        if (!original && shown)
+            original = sourceOfScene(shown);
+        /* A device, a scene or a WHIP address is one thing: no copies of its
+         * source (OBS's "do not duplicate"). */
+        const bool single = shown || copy.kind == SourceKind::Camera || copy.kind == SourceKind::AudioInput ||
+                            copy.kind == SourceKind::AudioOutput || copy.kind == SourceKind::AudioApplication ||
+                            copy.kind == SourceKind::WhipInput;
+        if (original && (reference || single)) {
+            layer.source = original->id;
+        } else if (const auto again = remade.find(layer.source);
+                   (reference || single) && again != remade.end()) {
+            layer.source = again->second;
+        } else {
+            const SourceId created = createSource(copy.kind, copy.settings, uniqueSourceName(copy.name, 0, shown));
             if (!created)
                 continue;
+            remade[layer.source] = created;
             if (SourceRecord *record = findSourceRecord(created)) {
                 record->filters = copy.filters;
                 record->audioFilters = copy.audioFilters;
@@ -628,15 +741,15 @@ void EngineController::pasteFilters()
 
 /* ---- transform ---- */
 
-/* Where a layer is drawn: a fitted one resolved on the viewed canvas. */
+/* A layer's rectangle (or bounding box) on the viewed canvas as it is now. */
 LayerTransform EngineController::placedTransform(const Layer &layer) const
 {
     LayerTransform t = layer.transform;
-    if (t.fit && engine()) {
+    if (engine()) {
         const auto [w, h] = engine()->sourceSize(layer.source);
-        t = fit_to_canvas(viewSize(), w, h, t);
-        t.fit = false;
+        t = settled_transform(viewSize(), w, h, t);
     }
+    t.fit = false;
     return t;
 }
 
@@ -662,6 +775,8 @@ void EngineController::transformSelected(const QString &action)
             t.width = sw ? float(sw) : W;
             t.height = sh ? float(sh) : H;
             t.fit = false;
+            t.forWidth = float(sw);
+            t.forHeight = float(sh);
             t.scaling = old.scaling;
             t.fsrSharpness = old.fsrSharpness;
         } else if (action == QLatin1String("rotate_cw")) {
@@ -674,28 +789,18 @@ void EngineController::transformSelected(const QString &action)
             t.flipH = !t.flipH;
         } else if (action == QLatin1String("flip_v")) {
             t.flipV = !t.flipV;
-        } else if (action == QLatin1String("fit") || action == QLatin1String("fill")) {
-            /* Keeping the shape of what the crop leaves: all of it inside the
-             * canvas, or the canvas all covered. */
-            const float cw = float(sw) - t.cropLeft - t.cropRight, ch = float(sh) - t.cropTop - t.cropBottom;
-            const bool cropped = t.cropLeft + t.cropTop + t.cropRight + t.cropBottom > 0.0f;
+        } else if (action == QLatin1String("fit")) {
             t.rotation = 0;
-            if (action == QLatin1String("fit") && !cropped) {
-                t.fit = true;
-            } else {
-                if (cw <= 0.0f || ch <= 0.0f)
-                    continue;
-                const float scale = action == QLatin1String("fit") ? std::min(W / cw, H / ch) : std::max(W / cw, H / ch);
-                t.width = cw * scale;
-                t.height = ch * scale;
-                t.x = (W - t.width) * 0.5f;
-                t.y = (H - t.height) * 0.5f;
-                t.fit = false;
-            }
-        } else if (action == QLatin1String("stretch")) {
+            t.fit = true;
+            t.bounds = LayerBounds::None;
+        } else if (action == QLatin1String("fill") || action == QLatin1String("stretch")) {
+            /* The canvas as a bounding box, as OBS does it: covered, or
+             * filled whatever the shape, also when the source changes size. */
             t.x = t.y = t.rotation = 0;
             t.width = W;
             t.height = H;
+            t.bounds = action == QLatin1String("fill") ? LayerBounds::ScaleOuter : LayerBounds::Stretch;
+            t.boundsAlign = 4;
         } else if (action == QLatin1String("center") || action == QLatin1String("center_h") ||
                    action == QLatin1String("center_v")) {
             if (action != QLatin1String("center_v"))
@@ -705,6 +810,30 @@ void EngineController::transformSelected(const QString &action)
         } else {
             return;
         }
+        layer.transform = t;
+    }
+    emit selectionChanged();
+    commit(false);
+}
+
+void EngineController::setSelectedBounds(const QString &bounds)
+{
+    std::vector<Layer> *layers = editLayers();
+    if (!layers || !engine())
+        return;
+    const LayerBounds wanted = layer_bounds_from_id(bounds.toStdString());
+    for (const int index : selectedIndices()) {
+        Layer &layer = (*layers)[std::size_t(index)];
+        if (isLocked(layer))
+            continue;
+        LayerTransform t = placedTransform(layer);
+        if (wanted == LayerBounds::None && t.bounds != LayerBounds::None) {
+            /* As it shows in the box, without the box. */
+            const auto [w, h] = engine()->sourceSize(layer.source);
+            t.boundsCrop = false;
+            t = content_transform(viewSize(), w, h, t);
+        }
+        t.bounds = wanted;
         layer.transform = t;
     }
     emit selectionChanged();
@@ -803,6 +932,10 @@ QVariantList EngineController::layerRects() const
         if (!layer.visible || !w || !h) /* nothing to see: sound, or no picture yet */
             continue;
         const LayerTransform t = placedTransform(layer);
+        LayerTransform inside = t;
+        inside.boundsCrop = false;
+        inside = content_transform(viewSize(), w, h, inside);
+        const double cw = cropped_width(t, w), ch = cropped_height(t, h);
         list.append(QVariantMap{
             {QStringLiteral("index"), i},
             {QStringLiteral("x"), double(t.x)},
@@ -810,6 +943,16 @@ QVariantList EngineController::layerRects() const
             {QStringLiteral("width"), double(t.width)},
             {QStringLiteral("height"), double(t.height)},
             {QStringLiteral("rotation"), double(t.rotation)},
+            {QStringLiteral("bounds"), t.bounds != LayerBounds::None},
+            {QStringLiteral("aspect"), cw / ch},
+            {QStringLiteral("flipH"), t.flipH},
+            {QStringLiteral("flipV"), t.flipV},
+            {QStringLiteral("cropLeft"), double(t.cropLeft)},
+            {QStringLiteral("cropTop"), double(t.cropTop)},
+            {QStringLiteral("cropRight"), double(t.cropRight)},
+            {QStringLiteral("cropBottom"), double(t.cropBottom)},
+            {QStringLiteral("scaleX"), inside.width / cw},
+            {QStringLiteral("scaleY"), inside.height / ch},
             {QStringLiteral("locked"), isLocked(layer)},
             {QStringLiteral("selected"), std::find(chosen.begin(), chosen.end(), i) != chosen.end()},
         });
@@ -836,7 +979,8 @@ void EngineController::moveSelectedBy(double dx, double dy)
     emit selectionChanged();
 }
 
-void EngineController::setLayerRect(int index, double x, double y, double width, double height)
+void EngineController::setLayerRect(int index, double x, double y, double width, double height, bool flipH,
+                                    bool flipV)
 {
     std::vector<Layer> *layers = editLayers();
     if (!layers || index < 0 || index >= int(layers->size()) || isLocked((*layers)[std::size_t(index)]))
@@ -847,48 +991,80 @@ void EngineController::setLayerRect(int index, double x, double y, double width,
     t.y = float(y);
     t.width = std::max(1.0f, float(width));
     t.height = std::max(1.0f, float(height));
+    t.flipH = flipH;
+    t.flipV = flipV;
     layer.transform = t;
     pushState();
     emit selectionChanged();
 }
 
-/* Alt while resizing: the edges move by cutting into the source. The amounts
- * are canvas pixels, positive inwards. */
-void EngineController::cropLayerBy(int index, double left, double top, double right, double bottom)
+void EngineController::setLayerRotation(int index, double degrees)
 {
     std::vector<Layer> *layers = editLayers();
+    if (!layers || index < 0 || index >= int(layers->size()) || isLocked((*layers)[std::size_t(index)]))
+        return;
+    Layer &layer = (*layers)[std::size_t(index)];
+    LayerTransform t = placedTransform(layer);
+    t.rotation = float(std::fmod(std::fmod(degrees, 360.0) + 360.0, 360.0));
+    layer.transform = t;
+    pushState();
+    emit selectionChanged();
+}
+
+/* Alt while resizing: the edges move by cutting into the source, the
+ * opposite ones staying where they are. In a bounding box the source is
+ * placed in it again, and the box stays. */
+void EngineController::cropLayerFrom(const QVariantMap &start, double left, double top, double right, double bottom)
+{
+    std::vector<Layer> *layers = editLayers();
+    const int index = start.value(QStringLiteral("index"), -1).toInt();
     if (!layers || !engine() || index < 0 || index >= int(layers->size()) ||
         isLocked((*layers)[std::size_t(index)]))
         return;
     Layer &layer = (*layers)[std::size_t(index)];
     const auto [sw, sh] = engine()->sourceSize(layer.source);
-    if (!sw || !sh)
+    const auto at = [&](const char *key) { return start.value(QString::fromLatin1(key)).toDouble(); };
+    const double sx = at("scaleX"), sy = at("scaleY");
+    if (!sw || !sh || sx <= 0.0 || sy <= 0.0)
         return;
     LayerTransform t = placedTransform(layer);
-    /* Canvas pixels per source pixel. */
-    const float sx = t.width / std::max(1.0f, float(sw) - t.cropLeft - t.cropRight);
-    const float sy = t.height / std::max(1.0f, float(sh) - t.cropTop - t.cropBottom);
-    if (sx <= 0.0f || sy <= 0.0f)
-        return;
-    const auto cut = [](float &crop, float opposite, float size, float amount) {
-        const float before = crop;
-        crop = std::clamp(crop + amount, 0.0f, std::max(0.0f, size - opposite - 1.0f));
-        return crop - before;
+    /* Whole source pixels; both sides of an axis are never cut at once. */
+    const auto cut = [](double crop, double opposite, double size, double amount) {
+        return amount == 0.0 ? crop : std::clamp(std::round(crop + amount), 0.0, std::max(0.0, size - opposite - 1.0));
     };
     /* A flipped picture shows the source's other side at this edge. */
-    float &atLeft = t.flipH ? t.cropRight : t.cropLeft, &atRight = t.flipH ? t.cropLeft : t.cropRight;
-    float &atTop = t.flipV ? t.cropBottom : t.cropTop, &atBottom = t.flipV ? t.cropTop : t.cropBottom;
-    const float l = cut(atLeft, atRight, float(sw), float(left) / sx) * sx;
-    const float r = cut(atRight, atLeft, float(sw), float(right) / sx) * sx;
-    const float u = cut(atTop, atBottom, float(sh), float(top) / sy) * sy;
-    const float d = cut(atBottom, atTop, float(sh), float(bottom) / sy) * sy;
-    t.x += l;
-    t.width -= l + r;
-    t.y += u;
-    t.height -= u + d;
+    const char *leftSide = t.flipH ? "cropRight" : "cropLeft", *rightSide = t.flipH ? "cropLeft" : "cropRight";
+    const char *topSide = t.flipV ? "cropBottom" : "cropTop", *bottomSide = t.flipV ? "cropTop" : "cropBottom";
+    const double l = cut(at(leftSide), at(rightSide), sw, left / sx), r = cut(at(rightSide), at(leftSide), sw, right / sx);
+    const double u = cut(at(topSide), at(bottomSide), sh, top / sy), d = cut(at(bottomSide), at(topSide), sh, bottom / sy);
+    (t.flipH ? t.cropRight : t.cropLeft) = float(l);
+    (t.flipH ? t.cropLeft : t.cropRight) = float(r);
+    (t.flipV ? t.cropBottom : t.cropTop) = float(u);
+    (t.flipV ? t.cropTop : t.cropBottom) = float(d);
+    if (t.bounds == LayerBounds::None) {
+        const double cl = (l - at(leftSide)) * sx, cr = (r - at(rightSide)) * sx;
+        const double cu = (u - at(topSide)) * sy, cd = (d - at(bottomSide)) * sy;
+        const double width = at("width") - cl - cr, height = at("height") - cu - cd;
+        /* The middle moves half as much, turned with the layer. */
+        const double a = at("rotation") * 3.14159265358979 / 180.0, dx = (cl - cr) / 2, dy = (cu - cd) / 2;
+        t.x = float(at("x") + at("width") / 2 + dx * std::cos(a) - dy * std::sin(a) - width / 2);
+        t.y = float(at("y") + at("height") / 2 + dx * std::sin(a) + dy * std::cos(a) - height / 2);
+        t.width = float(width);
+        t.height = float(height);
+    }
+    t.forWidth = cropped_width(t, sw);
+    t.forHeight = cropped_height(t, sh);
     layer.transform = t;
     pushState();
     emit selectionChanged();
+}
+
+void EngineController::selectLayers(const QVariantList &indices)
+{
+    std::vector<int> list;
+    for (const QVariant &index : indices)
+        list.push_back(index.toInt());
+    setSelection(list, list.empty() ? -1 : list.back());
 }
 
 void EngineController::finishEdit()
@@ -908,9 +1084,7 @@ void EngineController::duplicateScene(int index)
     const QString base = QString::fromStdString(scene.name);
     scene.id = m_nextSceneId++;
     QString name = tr("%1 copy").arg(base);
-    for (int n = 2; std::any_of(m_scenes.begin(), m_scenes.end(),
-                                [&](const Scene &s) { return QString::fromStdString(s.name) == name; });
-         ++n)
+    for (int n = 2; sourceNameTaken(name, 0); ++n)
         name = tr("%1 copy %2").arg(base).arg(n);
     scene.name = name.toStdString();
     scene.hidden = false;
@@ -918,9 +1092,15 @@ void EngineController::duplicateScene(int index)
         for (Layer &layer : layers)
             layer.id = m_nextLayerId++;
     });
-    if (const auto found = m_sceneTransitions.find(from); found != m_sceneTransitions.end())
-        m_sceneTransitions.insert(scene.id, *found);
+    /* The copy comes and goes with the transitions of the first. */
+    const std::string was = TransitionTable::scene_name(from), is = TransitionTable::scene_name(scene.id);
+    for (const auto &[key, rule] : std::map(m_transitionTable.rules)) {
+        const auto &[source, leaving, coming] = key;
+        if (source == TransitionTable::kScenes && (leaving == was || coming == was))
+            m_transitionTable.rules[{source, leaving == was ? is : leaving, coming == was ? is : coming}] = rule;
+    }
     m_scenes.insert(m_scenes.begin() + index + 1, std::move(scene));
+    emit transitionTableChanged();
     activateScene(index + 1);
     commit();
 }

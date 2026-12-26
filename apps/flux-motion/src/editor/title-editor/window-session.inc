@@ -2204,7 +2204,9 @@ QWidget *TitleEditor::create_effects_panel()
                 // stack changes always invalidate prerender/frame caches immediately.
                 force_next_title_visual_update();
                 on_title_modified(push_undo_snapshot);
-                if (layers_) layers_->refresh();
+                if (!push_undo_snapshot)
+                    note_live_change();
+                if (layers_) layers_->refresh_changed();
             });
     connect(effects_panel_, &EffectsPanel::keyframe_navigation_requested,
             this, &TitleEditor::on_playhead_changed);

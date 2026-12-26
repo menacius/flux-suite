@@ -58,7 +58,7 @@ void TitleSource::requestAttach()
     m_attaching = true;
 
     std::weak_ptr<TitleSource> weak = weak_from_this();
-    std::thread([weak, link = m_link, key = m_key, titleId = m_titleId, releaseHandle] {
+    std::thread([weak, link = m_link, key = m_key, titleId = m_titleId, join = m_join, releaseHandle] {
         MotionLink::Listener listener;
         listener.attached = [weak](const MotionLink::Attachment &attachment) {
             if (auto self = weak.lock())
@@ -104,7 +104,7 @@ void TitleSource::requestAttach()
             }
         };
         std::string error;
-        const bool sent = link->attach(key, titleId, releaseHandle, std::move(listener), &error);
+        const bool sent = link->attach(key, titleId, releaseHandle, join, std::move(listener), &error);
         CloseHandle(releaseHandle);
         if (sent)
             if (auto self = weak.lock()) {
@@ -165,6 +165,7 @@ void TitleSource::onAttached(const MotionLink::Attachment &attachment)
     std::fill(std::begin(m_shown), std::end(m_shown), std::pair<std::uint64_t, double>{});
     m_attached = true;
     m_attaching = false;
+    m_join.clear();
     /* A new attachment is drawn until the server hears otherwise. */
     m_useUnsent = true;
     m_status = std::to_string(m_width) + "×" + std::to_string(m_height);
@@ -282,6 +283,8 @@ bool TitleSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
     pending.target = target;
     pending.current = current;
     pending.ready = m_ready;
+    /* About half the tick: 8 ms at 60 fps. */
+    pending.limit = std::clamp(m_tickPeriod * 0.48, 0.004, 0.0195);
     for (int slot = 0; slot < 3; ++slot)
         pending.textures[slot] = m_textures[slot];
     frame.beforeExecute.emplace_back([this, &frame, pending] { finishWait(frame, pending); });
@@ -306,10 +309,9 @@ void TitleSource::finishWait(SourceFrameContext &frame, const Wait &wait)
     if (!m_readyEvent)
         m_readyEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     /* A registration left from an earlier tick that timed out can set the
-     * event later: reset it first, and recheck after every wake. Give up
-     * 8 ms after the tick. */
+     * event later: reset it first, and recheck after every wake. */
     while (m_readyEvent && serial < wait.target) {
-        const double remaining = frame.timeSeconds + 0.008 - media::now_seconds();
+        const double remaining = frame.timeSeconds + wait.limit - media::now_seconds();
         if (remaining <= 0)
             break;
         ResetEvent(m_readyEvent);
@@ -419,6 +421,14 @@ void TitleSource::noteTiming(const Pick &pick, std::uint64_t target, double time
     }
 }
 
+bool TitleSource::loading() const
+{
+    std::lock_guard lock(m_mutex);
+    if (!m_attached)
+        return m_attaching;
+    return m_ready && m_ready->GetCompletedValue() == 0;
+}
+
 SourceHealth TitleSource::health() const
 {
     std::lock_guard lock(m_mutex);
@@ -452,7 +462,9 @@ void TitleSource::noteShown(std::uint64_t serial, double timeSeconds)
     for (const auto &[value, time] : m_shown)
         if (value >= m_resultSerial && (shownAt == 0.0 || time < shownAt))
             shownAt = time;
-    if (shownAt != 0.0) {
+    if (shownAt != 0.0 && m_commandTime <= 0.0) {
+        m_resultSerial = 0; /* joined, not cued */
+    } else if (shownAt != 0.0) {
         std::fprintf(stderr, "[motion] %s on program at %.3f s: %.1f ms after the command\n",
                      m_resultState == 1 ? "cue" : "uncue", shownAt, (shownAt - m_commandTime) * 1000.0);
         m_resultSerial = 0;
@@ -508,7 +520,9 @@ void TitleSource::cue(int row, bool reload)
         m_commandTime = media::now_seconds();
         m_resultSerial = 0;
         if (!m_attached) {
-            m_pendingCue = row;
+            /* What it joins is cued already. */
+            if (m_join.empty())
+                m_pendingCue = row;
             return;
         }
     }
@@ -535,6 +549,18 @@ void TitleSource::uncue()
         m_pendingCue = -2;
     }
     m_link->uncue(m_key);
+}
+
+void TitleSource::join(const TitleSource &other, int row)
+{
+    /* An older server can only cue it, which cues the title everywhere. */
+    if (const int protocol = m_link->protocol(); protocol && protocol < 8) {
+        if (other.cueStatus().active)
+            cue(row);
+        return;
+    }
+    std::lock_guard lock(m_mutex);
+    m_join = other.m_key;
 }
 
 MotionCueStatus TitleSource::cueStatus() const

@@ -1,7 +1,7 @@
 #pragma once
 
-/* The teleprompter's remote control on the network, as O-Prompter's (its
- * Android remote works with it): one JSON object a line over TCP 4457, each
+/* The teleprompter's remote control on the network, in O-Prompter's
+ * protocol (apps/flux-teleprompter-remote is its Android remote): one JSON object a line over TCP 4457, each
  * with the token; UDP 4458 answers who is there. Off unless turned on. */
 
 #include <QObject>

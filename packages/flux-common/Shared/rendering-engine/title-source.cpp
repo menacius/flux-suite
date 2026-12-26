@@ -38,11 +38,21 @@
 #include "motion-blur-sampling.h"
 #include "title-gpu-text-renderer.h"
 #include "layer-transform-3d.h"
+#include "flux-render/camera-motion.h"
 #include "layout-engine.h"
 #include "extrusion-mesh.h"
 #include "baked-ao.h"
 #include "object3d-mesh.h"
 #include "environment-map.h"
+#ifdef FXM_HAS_FLUX_RENDER
+#include "flux-bridge.h"
+#include <dxgi1_4.h>
+#include <wrl/client.h>
+#include <thread>
+#include "flux-render/loaders.h"
+#include <cstring>
+#include <filesystem>
+#endif
 #include "chart-renderer.h"
 #include "chart-data.h"
 #include "title-preferences.h"
@@ -140,6 +150,7 @@
 #include <functional>
 #include <utility>
 #include <exception>
+#include <execution>
 #include "path-geometry.h"
 #include "stroke-path-geometry.h"
 
@@ -238,6 +249,7 @@ std::string title_source_effective_camera_override(
 #include "title-source/gpu-material-occlusion.inc"
 #include "title-source/gpu-presentation-readback.inc"
 #include "title-source/gpu-reflections.inc"
+#include "title-source/gpu-flux-raytrace.inc"
 #include "title-source/gpu-session-lifecycle.inc"
 #include "title-source/source-lifecycle-playback.inc"
 #include "title-source/source-registration.inc"

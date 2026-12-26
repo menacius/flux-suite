@@ -53,6 +53,9 @@ constexpr int kLayerAssetIconExtent = 16;
  * global field minimum after setFixedHeight(). */
 constexpr int kLayerFieldHeight = 16;
 constexpr int kLayerGroupDropTargetRole = Qt::UserRole + 8;
+/* What the row's widget was built from; see LayerListRowState. */
+constexpr int kLayerRowIdentityRole = Qt::UserRole + 9;
+constexpr int kLayerRowShownRole = Qt::UserRole + 10;
 
 enum class LayerListDropPlacement {
     Before = 0,
@@ -556,6 +559,12 @@ public:
         refresh_layer_row_contrast_widgets(this, background, theme_palette_);
     }
 
+    void reapply_contrast()
+    {
+        last_contrast_background_ = QColor();
+        refresh_contrast();
+    }
+
 protected:
     void paintEvent(QPaintEvent *) override
     {
@@ -1034,6 +1043,119 @@ static bool move_layer_within_hierarchy(const std::shared_ptr<Title> &title,
 
 } // namespace
 
+/* One row of the list as text: which row it is, and everything its widget shows
+ * apart from the values at the playhead, which update_property_rows() keeps
+ * current. refresh_changed() rebuilds a row when this text differs from the one
+ * it was built from, so whatever populate() starts to read from the model for a
+ * row has to be added here as well. */
+struct LayerListRowState {
+    QString identity;
+    QString shown;
+    bool is_layer = false;
+};
+
+static std::vector<LayerListRowState> layer_list_row_states(
+    const std::shared_ptr<Title> &title,
+    const std::vector<TimelineRow> &timeline_rows,
+    const std::vector<LayerHierarchyRow> &display_layers,
+    const std::set<std::string> &track_matte_source_ids)
+{
+    const QChar separator(0x1f);
+    const bool cache_enabled = CacheManager::instance().cacheEnabled();
+    std::vector<LayerListRowState> states;
+    states.reserve(timeline_rows.size());
+    int layer_row = 0;
+    for (const TimelineRow &row : timeline_rows) {
+        LayerListRowState state;
+        const bool title_owned = row.is_camera || row.is_camera_switch;
+        const char *kind = row.is_property_channel ? "channel"
+            : row.is_property ? "property"
+            : row.is_effect_group ? "effect"
+            : title_owned ? "camera" : "layer";
+        QStringList identity{QString::fromLatin1(kind),
+                             QString::fromStdString(row.owner_id)};
+        QStringList shown{row.owner_label};
+        auto show = [&shown](auto value) {
+            shown.push_back(QString::number(static_cast<qint64>(value)));
+        };
+
+        if (row.is_property) {
+            identity << QString::fromStdString(row.prop.name())
+                     << QString::number(row.property_channel);
+            show(row.effect_index);
+            show(row.locked);
+            show(row.prop.is_extension());
+            show(row.prop.is_discrete());
+            show(row.prop.graph_channel_count());
+            show(!row.is_property_channel &&
+                 timeline_property_channels_expanded(*title, row.owner_id,
+                                                     row.prop));
+            if (!title_owned && row.layer)
+                show(layer_color(*row.layer, 0).rgba());
+        } else if (row.is_effect_group) {
+            identity << QString::number(row.effect_index);
+        } else if (title_owned) {
+            show(timeline_owner_keyframe_sections_expanded(*title,
+                                                           row.owner_id));
+        } else if (row.layer &&
+                   layer_row < static_cast<int>(display_layers.size())) {
+            const Layer &l = *row.layer;
+            state.is_layer = true;
+            show(layer_row + 1);
+            show(display_layers[static_cast<size_t>(layer_row)].depth);
+            ++layer_row;
+            show(l.type);
+            show(l.linked_media_stream);
+            show(l.locked);
+            show(l.visible);
+            show(track_matte_source_ids.count(l.id));
+            show(l.matte_visibility_mode);
+            show(layer_media_kinds(title, l).audio);
+            show(l.audio_muted);
+            show(l.group_collapsed);
+            show(l.properties_expanded);
+            show(layer_color(l, 0).rgba());
+            show(l.custom_ui_color_enabled);
+            show(!l.effects.empty());
+            show(std::any_of(l.effects.begin(), l.effects.end(),
+                [](const LayerEffect &effect) { return effect.enabled; }));
+            show(std::any_of(l.external_bindings.begin(),
+                             l.external_bindings.end(),
+                [](const ExternalPropertyBinding &binding) {
+                    return binding.enabled;
+                }));
+            show(cache_enabled && layer_influences_backdrop(l));
+            show(l.blend_mode);
+            show(l.mask_mode);
+            show(l.dimension_mode);
+            shown << QString::fromStdString(l.mask_source_id)
+                  << QString::fromStdString(l.transform_parent_id);
+        }
+        state.identity = identity.join(separator);
+        state.shown = shown.join(separator);
+        states.push_back(std::move(state));
+    }
+    return states;
+}
+
+/* What every layer row offers in its matte and parent selectors. */
+static QString layer_list_selector_choices(const Title &title)
+{
+    const QChar separator(0x1f);
+    QStringList choices;
+    for (const auto &layer : title.layers) {
+        if (!layer) {
+            choices << QString();
+            continue;
+        }
+        choices << QString::fromStdString(layer->id) + separator +
+                       QString::fromStdString(layer->name) + separator +
+                       QString::fromStdString(layer->parent_id) + separator +
+                       QString::number(static_cast<int>(layer->type));
+    }
+    return choices.join(QChar(0x1e));
+}
+
 LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
 {
     const QPalette pal = qApp->palette();
@@ -1275,6 +1397,37 @@ LayerStack::LayerStack(QWidget *parent) : QWidget(parent)
     connect(list_, &QListWidget::customContextMenuRequested,
             this, &LayerStack::show_layer_context_menu);
     list_->viewport()->installEventFilter(this);
+
+    /* These controls change their own row before the editor accepts the edit, so
+     * the row no longer shows what it was built from. Connected first, ahead of
+     * the editor's handlers. */
+    auto forget = [this](const std::string &owner_id) { forget_row(owner_id); };
+    connect(this, &LayerStack::layer_visibility_changed, this, forget);
+    connect(this, &LayerStack::layer_matte_visibility_changed, this, forget);
+    connect(this, &LayerStack::layer_audio_mute_changed, this, forget);
+    connect(this, &LayerStack::layer_lock_changed, this, forget);
+    connect(this, &LayerStack::layer_name_changed, this, forget);
+    connect(this, &LayerStack::layer_blend_mode_changed, this, forget);
+    connect(this, &LayerStack::layer_mask_changed, this, forget);
+    connect(this, &LayerStack::layer_parent_changed, this, forget);
+    connect(this, &LayerStack::layer_effects_enabled_changed, this, forget);
+    connect(this, &LayerStack::layer_dimension_mode_changed, this, forget);
+    connect(this, &LayerStack::layer_expand_changed, this, forget);
+    connect(this, &LayerStack::group_expansion_state_changed, this, forget);
+    connect(this, &LayerStack::camera_expand_changed, this, forget);
+}
+
+void LayerStack::forget_row(const std::string &owner_id)
+{
+    const QString owner = QString::fromStdString(owner_id);
+    QSignalBlocker blocker(list_);
+    for (int row = 0; row < list_->count(); ++row) {
+        QListWidgetItem *item = list_->item(row);
+        const QString kind = item->data(Qt::UserRole + 1).toString();
+        if ((kind == QStringLiteral("layer") || kind == QStringLiteral("camera")) &&
+            item->data(Qt::UserRole).toString() == owner)
+            item->setData(kLayerRowShownRole, QVariant());
+    }
 }
 
 void LayerStack::populate_column_menu(QMenu *menu)
@@ -1369,6 +1522,8 @@ void LayerStack::set_title(std::shared_ptr<Title> t)
 }
 
 void LayerStack::refresh() { populate(); }
+
+void LayerStack::refresh_changed() { populate(true); }
 
 void LayerStack::set_layer_clipboard_available(bool available)
 {
@@ -1534,16 +1689,23 @@ void LayerStack::sync_order_from_list()
     }
 }
 
-void LayerStack::populate()
+void LayerStack::populate(bool only_changed)
 {
     QString prev_id = list_->currentItem()
         ? list_->currentItem()->data(Qt::UserRole).toString()
         : QString();
     const std::vector<std::string> prev_selection = selected_ids();
+    /* A title just opened starts on a layer. One that is only drawn anew with
+     * none chosen (a camera may be) keeps it so. */
+    const bool opened = list_->count() == 0 || listed_title_ != title_.get();
+    listed_title_ = title_.get();
 
     list_->blockSignals(true);
-    list_->clear();
-    if (!title_) { list_->blockSignals(false); return; }
+    if (!title_) {
+        list_->clear();
+        list_->blockSignals(false);
+        return;
+    }
 
     const QStringList hidden_columns = hidden_layer_columns();
     const QPalette pal = palette();
@@ -1734,9 +1896,61 @@ void LayerStack::populate()
     // Title-owned camera tracks precede layer tracks.  Both panes consume
     // this exact flattened row model, including expanded X/Y/Z children.
     const auto shared_timeline_rows = timeline_rows(title_);
-    for (const auto &timeline_row : shared_timeline_rows) {
+    const auto display_layers = visible_layer_hierarchy_rows(title_);
+    const auto row_states = layer_list_row_states(
+        title_, shared_timeline_rows, display_layers, track_matte_source_ids);
+    const int row_count = static_cast<int>(row_states.size());
+    const QString selector_choices = layer_list_selector_choices(*title_);
+
+    /* An edit that leaves the same rows in the same places replaces only the
+     * widgets that no longer show the model: building one costs tens of
+     * milliseconds, and a slider drag asks for it at every step. The items stay,
+     * and with them the selection and the scroll position. */
+    bool in_place = only_changed && list_->count() == row_count;
+    for (int i = 0; in_place && i < row_count; ++i)
+        in_place = list_->item(i)->data(kLayerRowIdentityRole).toString() ==
+            row_states[static_cast<size_t>(i)].identity;
+    if (!in_place) {
+        list_->clear();
+        for (int i = 0; i < row_count; ++i) {
+            auto *item = new QListWidgetItem();
+            item->setSizeHint(QSize(0, 28));
+            list_->addItem(item);
+        }
+    }
+    const bool choices_changed = selector_choices != selector_choices_;
+    selector_choices_ = selector_choices;
+
+    std::vector<bool> row_outdated(row_states.size(), true);
+    std::vector<size_t> layer_row_indices;
+    for (size_t i = 0; i < row_states.size(); ++i) {
+        const LayerListRowState &state = row_states[i];
+        if (state.is_layer)
+            layer_row_indices.push_back(i);
+        QListWidgetItem *item = list_->item(static_cast<int>(i));
+        const QVariant built_from = item->data(kLayerRowShownRole);
+        if (in_place && list_->itemWidget(item) && built_from.isValid() &&
+            built_from.toString() == state.shown &&
+            !(choices_changed && state.is_layer)) {
+            row_outdated[i] = false;
+            continue;
+        }
+        item->setData(kLayerRowIdentityRole, state.identity);
+        item->setData(kLayerRowShownRole, state.shown);
+    }
+    /* The item whose widget has to be built, or none when the row is right. */
+    auto outdated_item = [&](size_t index) -> QListWidgetItem * {
+        return row_outdated[index] ? list_->item(static_cast<int>(index))
+                                   : nullptr;
+    };
+
+    for (size_t index = 0; index < shared_timeline_rows.size(); ++index) {
+        const auto &timeline_row = shared_timeline_rows[index];
         if (!timeline_row.is_camera && !timeline_row.is_camera_switch)
             break;
+        QListWidgetItem *item = outdated_item(index);
+        if (!item)
+            continue;
         const bool is_property = timeline_row.is_property;
         const bool is_channel = timeline_row.is_property_channel;
         const int channel_count = is_property && !is_channel
@@ -1745,7 +1959,6 @@ void LayerStack::populate()
             timeline_property_channels_expanded(*title_, timeline_row.owner_id,
                                                  timeline_row.prop);
 
-        auto *item = new QListWidgetItem();
         item->setData(Qt::UserRole, QString::fromStdString(timeline_row.owner_id));
         item->setData(Qt::UserRole + 1,
                       is_channel ? QStringLiteral("property_channel")
@@ -1761,8 +1974,6 @@ void LayerStack::populate()
         Qt::ItemFlags item_flags = Qt::ItemIsEnabled;
         if (is_property) item_flags |= Qt::ItemIsSelectable;
         item->setFlags(item_flags);
-        item->setSizeHint(QSize(0, 28));
-        list_->addItem(item);
 
         auto *row_widget = new QWidget(list_);
         row_widget->setObjectName(is_channel
@@ -1992,12 +2203,14 @@ void LayerStack::populate()
         list_->setItemWidget(item, row_widget);
     }
 
-    const auto display_layers = visible_layer_hierarchy_rows(title_);
-
-    for (int row = 0; row < static_cast<int>(display_layers.size()); ++row) {
+    Q_ASSERT(layer_row_indices.size() == display_layers.size());
+    for (int row = 0; row < static_cast<int>(layer_row_indices.size()); ++row) {
         auto l = display_layers[static_cast<size_t>(row)].layer;
         const int hierarchy_depth = display_layers[static_cast<size_t>(row)].depth;
-        auto *item = new QListWidgetItem();
+        QListWidgetItem *item =
+            outdated_item(layer_row_indices[static_cast<size_t>(row)]);
+        if (!item)
+            continue;
         item->setData(Qt::UserRole, QString::fromStdString(l->id));
         item->setData(Qt::UserRole + 1, "layer");
         Qt::ItemFlags row_flags =
@@ -2012,8 +2225,6 @@ void LayerStack::populate()
         item->setFlags(row_flags & ~Qt::ItemIsUserCheckable);
         item->setData(kLayerGroupDropTargetRole,
                       l->type == LayerType::Group && !l->locked);
-        item->setSizeHint(QSize(0, 28));
-        list_->addItem(item);
 
         auto *row_widget = new LayerRowWidget(
             item, layer_color(*l, row), list_);
@@ -2604,30 +2815,42 @@ void LayerStack::populate()
 
         apply_layer_column_cells(row_widget, hidden_columns);
         list_->setItemWidget(item, row_widget);
-        if ((prev_id.isEmpty() && list_->currentItem() == nullptr) ||
-            prev_id == item->data(Qt::UserRole).toString())
+        /* The style polishes the controls once the row is in the list and takes
+         * back some of the colours of a selected row. A full rebuild selects the
+         * row after that point; here it is selected already. */
+        if (in_place && item->isSelected())
+            row_widget->reapply_contrast();
+        if (!in_place &&
+            ((opened && prev_id.isEmpty() && list_->currentItem() == nullptr) ||
+             prev_id == item->data(Qt::UserRole).toString()))
             list_->setCurrentItem(item);
+    }
 
+    for (int row = 0; row < static_cast<int>(layer_row_indices.size()); ++row) {
+        auto l = display_layers[static_cast<size_t>(row)].layer;
         /* Property rows are not rebuilt independently here.  They are read
          * from the same flattened model as TimelineWidget, which guarantees
          * identical row counts/order for aggregate and X/Y/Z rows. */
         if (!layer_keyframe_sections_expanded(*l)) continue;
 
-        for (const auto &timeline_row : shared_timeline_rows) {
+        for (size_t index = layer_row_indices[static_cast<size_t>(row)] + 1;
+             index < shared_timeline_rows.size(); ++index) {
+            const auto &timeline_row = shared_timeline_rows[index];
             if ((!timeline_row.is_property && !timeline_row.is_effect_group) ||
                 timeline_row.owner_id != l->id ||
                 timeline_row.layer.get() != l.get())
+                break;
+            QListWidgetItem *row_item = outdated_item(index);
+            if (!row_item)
                 continue;
 
             if (timeline_row.is_effect_group) {
-                auto *effect_item = new QListWidgetItem();
+                auto *effect_item = row_item;
                 effect_item->setData(Qt::UserRole, QString::fromStdString(l->id));
                 effect_item->setData(Qt::UserRole + 1, QStringLiteral("effect_group"));
                 effect_item->setData(Qt::UserRole + 2, timeline_row.owner_label);
                 effect_item->setData(Qt::UserRole + 5, timeline_row.effect_index);
                 effect_item->setFlags(Qt::ItemIsEnabled);
-                effect_item->setSizeHint(QSize(0, 28));
-                list_->addItem(effect_item);
 
                 auto *effect_widget = new QWidget(list_);
                 effect_widget->setObjectName(QStringLiteral("layerEffectGroupRow"));
@@ -2693,7 +2916,7 @@ void LayerStack::populate()
                          button.name(QColor::HexRgb)));
             };
 
-            auto *prop_item = new QListWidgetItem();
+            auto *prop_item = row_item;
             prop_item->setData(Qt::UserRole, QString::fromStdString(l->id));
             prop_item->setData(Qt::UserRole + 1,
                                is_channel ? QStringLiteral("property_channel")
@@ -2706,8 +2929,6 @@ void LayerStack::populate()
                                  Qt::ItemIsEnabled) &
                                 ~(Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled |
                                   Qt::ItemIsUserCheckable));
-            prop_item->setSizeHint(QSize(0, 28));
-            list_->addItem(prop_item);
 
             QWidget *prop_widget = new QWidget(list_);
             prop_widget->setObjectName(is_channel
@@ -2862,7 +3083,7 @@ void LayerStack::populate()
     /* Rebuilding the rows (after a timeline edit, for example) must not shrink
      * a multi-selection to the current item. setSelected() is explicit, unlike
      * setCurrentItem(), which toggles rows while Ctrl is held. */
-    if (prev_selection.size() > 1) {
+    if (!in_place && prev_selection.size() > 1) {
         const std::set<std::string> keep(prev_selection.begin(), prev_selection.end());
         for (int i = 0; i < list_->count(); ++i) {
             QListWidgetItem *item = list_->item(i);
@@ -2877,7 +3098,10 @@ void LayerStack::populate()
     }
     list_->blockSignals(false);
     update_property_rows();
-    on_selection_changed();
+    if (in_place)
+        update_selection_buttons();
+    else
+        on_selection_changed();
 }
 
 void LayerStack::set_selected_layer(const std::string &layer_id)
@@ -2913,6 +3137,7 @@ void LayerStack::set_selected_layers(const std::vector<std::string> &layer_ids)
     if (layer_ids.empty()) {
         list_->setCurrentItem(nullptr);
         refresh_layer_row_backgrounds();
+        update_selection_buttons();
         return;
     }
 
@@ -2931,6 +3156,7 @@ void LayerStack::set_selected_layers(const std::vector<std::string> &layer_ids)
     if (current)
         list_->setCurrentItem(current, QItemSelectionModel::NoUpdate);
     refresh_layer_row_backgrounds();
+    update_selection_buttons();
 }
 
 std::string LayerStack::selected_id() const
@@ -2971,6 +3197,23 @@ void LayerStack::on_selection_changed()
     }
     std::string id = selected_id();
     const bool has_layer = !id.empty() && title_ && title_->find_layer(id);
+    update_selection_buttons();
+    if (has_layer) {
+        const auto selected = selected_ids();
+        if (selected.size() > 1)
+            emit layers_selected(selected);
+        if (selected.size() <= 1)
+            emit layer_selected(id);
+    }
+    if (!has_layer) {
+        emit layer_selected(std::string());
+        emit layers_selected({});
+    }
+}
+
+void LayerStack::update_selection_buttons()
+{
+    const std::string id = selected_id();
     bool has_deletable_layer = false;
     if (title_) {
         for (const auto &selected_id : selected_ids()) {
@@ -2986,10 +3229,7 @@ void LayerStack::on_selection_changed()
 
     bool can_move_up = false;
     bool can_move_down = false;
-    if (has_layer) {
-        auto selected = selected_ids();
-        if (selected.size() > 1)
-            emit layers_selected(selected);
+    if (title_ && !id.empty()) {
         if (auto layer = title_->find_layer(id)) {
             std::vector<std::shared_ptr<Layer>> siblings;
             const std::string scope = hierarchy_scope_id(title_, *layer);
@@ -3005,12 +3245,6 @@ void LayerStack::on_selection_changed()
                 can_move_up = idx < static_cast<int>(siblings.size()) - 1;
             }
         }
-        if (selected.size() <= 1)
-            emit layer_selected(id);
-    }
-    if (!has_layer) {
-        emit layer_selected(std::string());
-        emit layers_selected({});
     }
 
     if (btn_move_up_) btn_move_up_->setEnabled(can_move_up);

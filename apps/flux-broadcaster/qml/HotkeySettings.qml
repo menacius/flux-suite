@@ -125,7 +125,7 @@ ColumnLayout {
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.smallFontSize
-        text: qsTr("Keys you set also work from other programs. Click a key to remove it. Scenes, sources, keys and graphics keep theirs with the scene collection, outputs with the profile.")
+        text: qsTr("Keys you set also work from other programs. Click a key to remove it. Scenes, sources, keys, graphics and transitions keep theirs with the scene collection, outputs with the profile.")
     }
     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.border }
 

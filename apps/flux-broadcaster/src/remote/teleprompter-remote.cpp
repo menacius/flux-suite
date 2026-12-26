@@ -55,7 +55,9 @@ void TeleprompterRemote::accept()
     while (QTcpSocket *socket = m_server.nextPendingConnection()) {
         socket->setSocketOption(QAbstractSocket::LowDelayOption, 1);
         socket->setSocketOption(QAbstractSocket::KeepAliveOption, 1);
-        /* Nothing is told before the token. */
+        /* O-Prompter's remote reads one line before it sends anything, so
+         * say hello. Nothing of the teleprompter is told before the token. */
+        socket->write(QByteArrayLiteral("{\"hello\":\"flux-broadcaster\",\"ok\":true}\n"));
         connect(socket, &QTcpSocket::readyRead, this, [this, socket] { read(socket); });
         connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
     }

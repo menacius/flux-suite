@@ -531,6 +531,60 @@ struct SourceVideoFrameIdentity {
     }
 };
 
+/* A camera the host plays: PROP_CAMERA_PLAYS. */
+struct SourceCameraPlay {
+    std::string id;
+    flux::render::CameraClock clock; /* on the video clock, in seconds */
+    double begin = 0.0;              /* title time where its move starts */
+    flux::render::CameraAdjust adjust;
+};
+
+static std::vector<SourceCameraPlay> read_source_camera_plays(obs_data_t *settings)
+{
+    std::vector<SourceCameraPlay> plays;
+    obs_data_array_t *array = obs_data_get_array(settings, PROP_CAMERA_PLAYS);
+    if (!array)
+        return plays;
+    for (size_t i = 0; i < obs_data_array_count(array); ++i) {
+        obs_data_t *item = obs_data_array_item(array, i);
+        const auto number = [item](const char *key, double fallback = 0.0) {
+            return obs_data_has_user_value(item, key) ? obs_data_get_double(item, key) : fallback;
+        };
+        SourceCameraPlay play;
+        play.id = obs_data_get_string(item, "id");
+        play.clock.set = obs_data_get_bool(item, "timed");
+        play.clock.mode = static_cast<flux::render::CameraClock::Mode>(
+            std::clamp(static_cast<int>(number("mode")), 0, 2));
+        play.clock.start = number("start");
+        play.clock.from = number("from");
+        play.clock.rate = number("rate");
+        play.clock.length = number("length");
+        play.begin = number("begin");
+        play.adjust = {float(number("right")), float(number("up")), float(number("forward")),
+                       float(number("pan")), float(number("tilt")), float(number("zoom", 1.0)),
+                       float(number("blur", 1.0)), float(number("focus"))};
+        if (!play.id.empty())
+            plays.push_back(std::move(play));
+        obs_data_release(item);
+    }
+    obs_data_array_release(array);
+    return plays;
+}
+
+static std::vector<fxm::transform3d::CameraPlayback> source_camera_playback(
+    const std::vector<SourceCameraPlay> &plays, double now)
+{
+    constexpr float kMetre = 200.0f; /* title units per metre, as the set templates */
+    std::vector<fxm::transform3d::CameraPlayback> cameras;
+    cameras.reserve(plays.size());
+    for (const SourceCameraPlay &play : plays)
+        cameras.push_back({play.id, play.clock.set, play.begin + play.clock.position(now),
+                           play.adjust.right * kMetre, play.adjust.up * kMetre, play.adjust.forward * kMetre,
+                           play.adjust.pan, play.adjust.tilt, play.adjust.zoom, play.adjust.blur,
+                           play.adjust.focus * kMetre});
+    return cameras;
+}
+
 struct TitleSourceData {
     obs_source_t *source  = nullptr;
     std::unique_ptr<fxm::audio::SourceAudioRuntime> audio_runtime;
@@ -545,6 +599,7 @@ struct TitleSourceData {
     uint64_t project_revision = 0;
     std::atomic<bool> output_visible {true};
     std::atomic<bool> shown_on_display {false};
+    std::atomic<bool> host_draws {true}; /* title_source_set_drawn() */
     std::atomic<int> external_cue_command {0}; // -1 uncue, -2 cue last, row+1 cue row
     std::atomic<bool> external_command_in_flight {false};
     std::atomic<bool> external_cue_active {false};
@@ -632,6 +687,8 @@ struct TitleSourceData {
     bool seen_backdrop_isolated = false;
     bool presented_frame_is_legacy = false;
     bool scene_mask_capture_ready = false;
+    SourceVideoFrameIdentity scene_surface_identity;
+    bool scene_surfaces_ready = false;
     gs_texrender_t *source_frame_texrender = nullptr;
     std::atomic<uint64_t> diagnostic_composition_count {0};
     std::atomic<uint64_t> diagnostic_frame_reuse_count {0};
@@ -641,6 +698,8 @@ struct TitleSourceData {
     std::mutex    texture_mutex;
     std::unordered_map<std::string, gs_texrender_t *>
         scene_mask_scene_texrenders;
+    /* The scenes on surfaces, whole, by name. */
+    std::unordered_map<std::string, gs_texrender_t *> scene_surface_texrenders;
     gs_texrender_t *scene_mask_matted_texrender = nullptr;
     gs_effect_t  *scene_mask_effect = nullptr;
     /* Logical source canvas used by the scene-mask GPU pass. */
@@ -673,6 +732,9 @@ struct TitleSourceData {
 
     struct SceneMaskConfig {
         std::string layer_id;
+        /* Not empty: `layer_id` names a surface of this layer
+         * (fxm::object3d::scene_surfaces), not a scene mask. */
+        std::string surface_layer_id;
         std::string scene_name;
         double zoom = 1.0;
         double x = 0.0;
@@ -688,6 +750,9 @@ struct TitleSourceData {
      * and the validated id currently pushed to the GPU session. */
     std::string camera_override_setting;
     std::string applied_camera_override;
+    /* Cameras played by the host, and where each is in this frame. */
+    std::vector<SourceCameraPlay> camera_plays;
+    std::vector<fxm::transform3d::CameraPlayback> camera_playback;
 
     struct ActiveSceneMaskScene {
         std::string name;
@@ -1327,8 +1392,15 @@ static uint64_t request_source_presentation_reset(TitleSourceData *data,
     return generation;
 }
 
+/* The Broadcaster's title server: title_source_set_live_host(). */
+static std::atomic<bool> g_live_host{false};
+
+/* `same_title`: only whether it shows changed. A live host then keeps the
+ * layers' rasters, which their content names, so that a cue's first frame does
+ * not make them all again. */
 static void apply_source_presentation_reset(TitleSourceData *data,
-                                            const char *reason)
+                                            const char *reason,
+                                            bool same_title = false)
 {
     if (!data || !data->gpu_render_session)
         return;
@@ -1340,7 +1412,8 @@ static void apply_source_presentation_reset(TitleSourceData *data,
             std::memory_order_acquire);
 
     title_gpu_render_session_invalidate_presentation(
-        data->gpu_render_session, true);
+        data->gpu_render_session,
+        !same_title || !g_live_host.load(std::memory_order_relaxed));
     /* Scene source references are collection-scoped even when their names are
      * identical. Release them at the same generation boundary; otherwise the
      * name-only configuration comparison can retain and render an outgoing
@@ -1379,7 +1452,7 @@ static void set_source_output_visible(TitleSourceData *data, bool visible,
     /* This helper is called from video_tick. Apply immediately so a transition
      * from hidden to visible cannot draw the previously hidden poster frame on
      * the display callback that follows the same tick. */
-    apply_source_presentation_reset(data, reason);
+    apply_source_presentation_reset(data, reason, true);
 }
 
 
@@ -1826,6 +1899,27 @@ static std::vector<const Layer *> scene_mask_layers(const Title &title)
     return masks;
 }
 
+/* What a scene can be chosen for: the scene masks and the surfaces that show a
+ * scene. */
+struct SceneTarget {
+    std::string id;
+    const Layer *layer = nullptr;
+    bool surface = false;
+    std::string name; /* for the user */
+};
+
+static std::vector<SceneTarget> scene_targets(const Title &title)
+{
+    std::vector<SceneTarget> targets;
+    for (const Layer *layer : scene_mask_layers(title))
+        targets.push_back({layer->id, layer, false, layer->name});
+    for (const auto &layer : title.layers)
+        if (layer && layer_has_scene_surface(*layer))
+            for (const fxm::object3d::SceneSurface &surface : fxm::object3d::scene_surfaces(*layer))
+                targets.push_back({surface.id, layer.get(), true, surface.name});
+    return targets;
+}
+
 static std::string scene_mask_key(const std::string &layer_id, const char *suffix)
 {
     QByteArray encoded = QByteArray(layer_id.c_str(), (int)layer_id.size()).toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
@@ -1890,16 +1984,16 @@ static void set_scene_mask_property_defaults(
         ? resolved_title
         : TitleDataStore::instance().get_title_snapshot(title_id);
     if (title) {
-        for (const auto &layer : scene_mask_layers(title)) {
-            obs_data_set_default_double(settings, scene_mask_key(layer->id, "zoom_percent").c_str(), 100.0);
-            obs_data_set_default_double(settings, scene_mask_key(layer->id, "x").c_str(), 0.0);
-            obs_data_set_default_double(settings, scene_mask_key(layer->id, "y").c_str(), 0.0);
-            obs_data_set_default_bool(settings, scene_mask_key(layer->id, "smooth_motion").c_str(), false);
-            obs_data_set_default_int(settings, scene_mask_key(layer->id, "smoothness").c_str(), 35);
-            obs_data_set_default_bool(settings, scene_mask_key(layer->id, "move_with_mask").c_str(), true);
-            obs_data_set_default_int(settings, scene_mask_key(layer->id, "box_mode").c_str(),
+        for (const SceneTarget &target : scene_targets(*title)) {
+            obs_data_set_default_double(settings, scene_mask_key(target.id, "zoom_percent").c_str(), 100.0);
+            obs_data_set_default_double(settings, scene_mask_key(target.id, "x").c_str(), 0.0);
+            obs_data_set_default_double(settings, scene_mask_key(target.id, "y").c_str(), 0.0);
+            obs_data_set_default_bool(settings, scene_mask_key(target.id, "smooth_motion").c_str(), false);
+            obs_data_set_default_int(settings, scene_mask_key(target.id, "smoothness").c_str(), 35);
+            obs_data_set_default_bool(settings, scene_mask_key(target.id, "move_with_mask").c_str(), true);
+            obs_data_set_default_int(settings, scene_mask_key(target.id, "box_mode").c_str(),
                                      (long long)ImageBoxMode::FitImageToBox);
-            obs_data_set_default_int(settings, scene_mask_key(layer->id, "box_anchor").c_str(), 4);
+            obs_data_set_default_int(settings, scene_mask_key(target.id, "box_anchor").c_str(), 4);
         }
     }
 }
@@ -1917,16 +2011,19 @@ static void refresh_scene_mask_configs(TitleSourceData *data, obs_data_t *settin
     const bool clip_all_masks =
         obs_data_get_bool(settings, PROP_SCENE_MASK_CLIP_TO_BOUNDS);
     if (title) {
-        for (const auto &layer : scene_mask_layers(title)) {
+        for (const SceneTarget &target : scene_targets(*title)) {
+            const Layer *layer = target.layer;
             TitleSourceData::SceneMaskConfig cfg;
-            cfg.layer_id = layer->id;
-            const std::string scene_key = scene_mask_key(layer->id, "scene");
-            const std::string zoom_key = scene_mask_key(layer->id, "zoom_percent");
-            const std::string x_key = scene_mask_key(layer->id, "x");
-            const std::string y_key = scene_mask_key(layer->id, "y");
-            const std::string move_with_mask_key = scene_mask_key(layer->id, "move_with_mask");
-            const std::string box_mode_key = scene_mask_key(layer->id, "box_mode");
-            const std::string anchor_key = scene_mask_key(layer->id, "box_anchor");
+            cfg.layer_id = target.id;
+            if (target.surface)
+                cfg.surface_layer_id = layer->id;
+            const std::string scene_key = scene_mask_key(target.id, "scene");
+            const std::string zoom_key = scene_mask_key(target.id, "zoom_percent");
+            const std::string x_key = scene_mask_key(target.id, "x");
+            const std::string y_key = scene_mask_key(target.id, "y");
+            const std::string move_with_mask_key = scene_mask_key(target.id, "move_with_mask");
+            const std::string box_mode_key = scene_mask_key(target.id, "box_mode");
+            const std::string anchor_key = scene_mask_key(target.id, "box_anchor");
             cfg.scene_name = obs_data_get_string(settings, scene_key.c_str());
             const double zoom_percent = obs_data_get_double(settings, zoom_key.c_str());
             cfg.zoom = std::clamp(zoom_percent > 0.0 ? zoom_percent : 100.0, 1.0, 800.0) / 100.0;
@@ -1954,7 +2051,8 @@ static void refresh_scene_mask_configs(TitleSourceData *data, obs_data_t *settin
                            0, 8);
             cfg.anchor_x = (double)(anchor % 3) * 0.5;
             cfg.anchor_y = (double)(anchor / 3) * 0.5;
-            if (cfg.keep_within_bounds && !cfg.scene_name.empty()) {
+            /* The size of a surface is known when it is drawn. */
+            if (cfg.keep_within_bounds && !target.surface && !cfg.scene_name.empty()) {
                 obs_source_t *scene = obs_get_source_by_name(
                     cfg.scene_name.c_str());
                 if (scene) {

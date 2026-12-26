@@ -188,11 +188,17 @@ int main(int argc, char **argv)
         QStringLiteral("Render the built-in templates to PNG files and exit."),
         QStringLiteral("folder"));
     builtin_previews_option.setFlags(QCommandLineOption::HiddenFromHelp);
+    QCommandLineOption builtin_preview_ids_option(
+        QStringLiteral("builtin-preview-ids"),
+        QStringLiteral("Only these templates, as 1801,1802."),
+        QStringLiteral("ids"));
+    builtin_preview_ids_option.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({title_option, hosted_option, config_option, scope_option,
                        data_option, preferences_option, obs_bin_option,
                        graphics_smoke_option, host_width_option,
                        host_height_option, host_fps_num_option,
-                       host_fps_den_option, builtin_previews_option});
+                       host_fps_den_option, builtin_previews_option,
+                       builtin_preview_ids_option});
     parser.addPositionalArgument(
         QStringLiteral("project-file"),
         QStringLiteral("Flux Motion project, title or packed title to open."),
@@ -455,7 +461,13 @@ int main(int argc, char **argv)
                 ++failures;
             }
         };
-        for (const auto &entry : fxm::templates::builtin_templates()) {
+        std::vector<fxm::templates::BuiltinTemplate> entries;
+        const QStringList ids = parser.value(builtin_preview_ids_option)
+                                    .split(QLatin1Char(','), Qt::SkipEmptyParts);
+        for (const auto &entry : fxm::templates::builtin_templates())
+            if (ids.isEmpty() || ids.contains(QString::number(entry.id)))
+                entries.push_back(entry);
+        for (const auto &entry : entries) {
             Title title;
             title.id = "builtin-preview-" + std::to_string(entry.id);
             title.name = entry.title;
@@ -490,7 +502,7 @@ int main(int argc, char **argv)
         }
         /* Every template through the preview renderer the library uses, in
          * the library's order, so a shared render session is exercised. */
-        for (const auto &entry : fxm::templates::builtin_templates()) {
+        for (const auto &entry : entries) {
             Title title;
             title.id = "builtin-lib-" + std::to_string(entry.id);
             fxm::templates::build_builtin_template(title, entry.id, entry.default_name);
@@ -502,7 +514,7 @@ int main(int argc, char **argv)
                 image.save(folder.filePath(QStringLiteral("lib-%1.png").arg(entry.id)));
             /* The preview the library stores, as bundled in data/template-previews. */
             if (image.isNull() ||
-                !image.scaledToWidth(std::min(image.width(), 960), Qt::SmoothTransformation)
+                !image.scaledToWidth(std::min(image.width(), 1920), Qt::SmoothTransformation)
                      .save(folder.filePath(QStringLiteral("tp-%1.png").arg(entry.id)), "PNG")) {
                 std::fprintf(stderr, "template preview failed: %d\n", entry.id);
                 ++failures;
@@ -510,7 +522,7 @@ int main(int argc, char **argv)
         }
         /* Virtual sets again through a .fxmt file, the way the template
          * library installs and the editor opens them. */
-        for (const auto &entry : fxm::templates::builtin_templates()) {
+        for (const auto &entry : entries) {
             if (entry.id < 1800 || entry.id % 100 >= 90)
                 continue;
             auto &store = TitleDataStore::instance();

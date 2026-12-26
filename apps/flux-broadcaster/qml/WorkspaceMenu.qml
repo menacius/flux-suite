@@ -8,7 +8,8 @@ import Flux.Broadcaster
  * pick one to switch to it; new, duplicate, rename, remove, import, export.
  * A scene collection is the scenes and sources, with their media, audio
  * channels and hotkeys; a profile the video (canvas size and frame rate),
- * the outputs and the monitoring device. */
+ * the outputs and the monitoring device. The collection's menu also opens
+ * what is kept with it: the transition table and Scene Automations. */
 Popup {
     id: menu
     property string kind: "collection"
@@ -20,6 +21,8 @@ Popup {
     /* "", or the name being entered: "new", "duplicate", "rename"; or "remove" to confirm. */
     property string action: ""
     property string removing: ""
+    signal transitionTableRequested()
+    signal switcherRequested()
 
     padding: 6
     width: 300
@@ -71,7 +74,7 @@ Popup {
 
     contentItem: Column {
         spacing: 0
-        Heading { text: menu.collection ? qsTr("Scene collections") : qsTr("Profiles") }
+        Heading { text: Theme.capitals(menu.collection ? qsTr("Scene collections") : qsTr("Profiles")) }
         Text {
             visible: menu.fixed
             width: menu.width - 12
@@ -218,6 +221,21 @@ Popup {
             iconName: "file-export"
             label: qsTr("Export…")
             onClicked: { menu.close(); exportDialog.open() }
+        }
+        Rectangle { visible: menu.collection; width: menu.width - 12; height: 1; color: Theme.border }
+        SelectableRow {
+            visible: menu.collection
+            width: menu.width - 12
+            iconName: "table"
+            label: qsTr("Transition Table…")
+            onClicked: { menu.close(); menu.transitionTableRequested() }
+        }
+        SelectableRow {
+            visible: menu.collection
+            width: menu.width - 12
+            iconName: "transition"
+            label: qsTr("Scene Automations…")
+            onClicked: { menu.close(); menu.switcherRequested() }
         }
         Text {
             visible: !menu.collection

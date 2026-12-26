@@ -123,7 +123,9 @@ static const TitleGpuRenderSession::MaterialAtlasGpu *ensure_gpu_material_atlas(
             ':' + std::to_string(info.size()) + '|';
     }
     if (found == session->material_atlases.end()) {
-        if (session->material_atlases.size() >= 16)
+        /* More than any virtual set has: a scene over the limit would load its
+         * textures again for every frame. */
+        if (session->material_atlases.size() >= 32)
             release_gpu_material_atlases(session);
         found = session->material_atlases.emplace(
             key, TitleGpuRenderSession::MaterialAtlasGpu {}).first;

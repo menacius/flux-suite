@@ -44,6 +44,25 @@
      * here they use the ordinary layer, Z, light and shadow pipeline. */
     std::unordered_map<std::string, RuntimeSceneMaskRaster>
         runtime_scene_mask_rasters;
+    /* The scenes chosen for surfaces (fxm::object3d::scene_surfaces) by the
+     * surface's id: the whole scene, or null while it is missing. The textures
+     * are the source's. */
+    struct SceneSurfacePicture {
+        gs_texture_t *texture = nullptr;
+        TitleSourceData::SceneMaskConfig config;
+    };
+    std::unordered_map<std::string, SceneSurfacePicture> scene_surfaces;
+    struct SurfacePlaceholder {
+        gs_texture_t *texture = nullptr;
+        std::string key;
+    };
+    std::unordered_map<std::string, SurfacePlaceholder> surface_placeholders;
+    struct SurfaceBox {
+        std::string mesh;
+        QVector3D scale;
+        QSizeF size;
+    };
+    std::unordered_map<std::string, SurfaceBox> surface_boxes; /* by the surface's id */
     gs_effect_t *runtime_scene_mask_effect = nullptr;
     uint64_t runtime_scene_mask_generation = 0;
     std::atomic<uint64_t> diagnostic_auxiliary_raster_builds {0};
@@ -328,6 +347,10 @@
      * the other cameras are drawn ahead of time while the source is idle. */
     std::vector<SplitSlot> split_slots;
     uint64_t split_clock = 0;
+    /* What a model with a live scene on a surface draws: a still picture of
+     * the rest is kept, and only the scene is drawn every frame. */
+    enum class SurfaceDraw { All, WithoutScene, SceneOnly };
+    SurfaceDraw surface_draw = SurfaceDraw::All;
     gs_texrender_t *split_dyn_color = nullptr;
     gs_texrender_t *split_dyn_depth = nullptr;
     /* Set while a camera other than the shown one is drawn ahead of time. */

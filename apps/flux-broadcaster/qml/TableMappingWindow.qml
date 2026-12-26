@@ -230,7 +230,7 @@ FluxWindow {
                     }
                 }
 
-                FormHeading { text: qsTr("Live text values"); Layout.topMargin: 8 }
+                FormHeading { text: Theme.capitals(qsTr("Live text values")); Layout.topMargin: 8 }
                 FormTableRow {
                     Layout.fillWidth: true
                     header: true
@@ -279,7 +279,7 @@ FluxWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.topMargin: 8
-                    FormHeading { text: qsTr("Preview") }
+                    FormHeading { text: Theme.capitals(qsTr("Preview")) }
                     Item { Layout.fillWidth: true }
                     FormHint {
                         text: win.result.total !== undefined

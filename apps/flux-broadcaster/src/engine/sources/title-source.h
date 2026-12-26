@@ -8,8 +8,8 @@
  * it; the server only reuses a texture after that, so frames never tear.
  *
  * The server ticks 0.5 ms after each engine tick (MotionLink::setGrid), and
- * each engine frame that shows the title waits up to 8 ms after the tick for
- * the server's frame of the previous tick: the program shows the title one
+ * each engine frame that shows the title waits up to about half a tick (8 ms at
+ * 60 fps, at most 16) for the server's frame of the previous tick: the program shows the title one
  * tick behind (a cue sent before a tick shows in the next tick's frame), and
  * its sound is delayed as much. The wait comes once the rest of the frame
  * is built (the frame context's beforeExecute), so the server draws while
@@ -44,11 +44,15 @@ public:
     /* Pictures of the title the program repeated in the last seconds
      * because the server's frame for the tick came too late. */
     SourceHealth health() const override;
+    bool loading() const override;
     void setInUse(bool inUse) override;
 
     /* Live control, any thread. row -1 takes the current cue row. */
     void cue(int row = -1, bool reload = false);
     void uncue();
+    /* Before the first frame: plays along with other, a source of the same
+     * title, from where that is. */
+    void join(const TitleSource &other, int row);
     MotionCueStatus cueStatus() const;
     /* The title source's settings (see MotionLink::options), any thread. */
     void setOptions(std::string json);
@@ -66,6 +70,7 @@ private:
         RGHandle texture;
         std::size_t release = 0; /* index in afterSubmit */
         std::uint64_t serial = 0, target = 0, current = 0;
+        double limit = 0.008; /* seconds after the tick */
         ComPtr<ID3D12Fence> ready;
         ComPtr<ID3D12Resource> textures[3];
     };
@@ -96,6 +101,7 @@ private:
     std::shared_ptr<MotionLink> m_link;
     std::string m_titleId;
     std::string m_key;
+    std::string m_join; /* the key it joins when it attaches */
     std::string m_options;
     int m_pendingCue = -2; /* a cue asked for before the title was attached; -2: none */
 

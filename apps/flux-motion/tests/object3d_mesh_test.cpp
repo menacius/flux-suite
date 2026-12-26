@@ -1,10 +1,12 @@
 /* Meshes of 3D Object layers: primitives, OBJ models and the unit-box fit. */
 #include "blend-file.h"
+#include "model-package.h"
 #include "object3d-mesh.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QGuiApplication>
 #include <QTemporaryDir>
 
@@ -282,6 +284,82 @@ int main(int argc, char **argv)
               "model with materials locks the layer material");
         check(near(fxm::object3d::model_min_alpha(multi_layer), 0.5),
               "lowest material alpha");
+
+        /* Changes made in Flux go over the file's values, by name. */
+        const auto material = [&multi_layer](const std::string &name) {
+            for (const auto &m : fxm::object3d::read_layer_model_info(multi_layer).materials)
+                if (m.material_name == name)
+                    return m;
+            return fxm::object3d::ModelMaterial {};
+        };
+        const auto before = material("after");
+        ObjectMaterialEdit paint;
+        paint.name = "paint";
+        check(paint.empty(), "an edit starts empty");
+        paint.color = 0xFF804020u;
+        paint.roughness = 0.25;
+        paint.alpha = 0.9;
+        paint.diffuse_map = "wall.png";
+        ObjectMaterialEdit gone;
+        gone.name = "not there";
+        gone.alpha = 0.1;
+        multi_layer.object3d_material_edits = {paint, gone};
+        const auto edited = material("paint");
+        check(edited.has_diffuse_color && edited.diffuse_edited &&
+                  edited.diffuse_color == 0xFF804020u && edited.has_roughness &&
+                  near(edited.roughness, 0.25) && edited.diffuse_map == "wall.png",
+              "changes replace the file's values");
+        check(near(material("after").ior, before.ior) && !material("after").diffuse_edited,
+              "other materials stay as they are");
+        check(near(fxm::object3d::model_min_alpha(multi_layer), 0.9),
+              "alpha follows the changes, and not those of missing materials");
+        check(near(fxm::object3d::read_model_info(multi.toStdString()).materials[1].alpha, 0.5),
+              "the cached file is untouched");
+
+        {
+            Layer walls = multi_layer;
+            walls.id = "m";
+            walls.name = "Set";
+            check(fxm::object3d::scene_surfaces(walls).empty(), "edits alone show no scene");
+            walls.material_emissive_scene = true; /* the model's materials are shown, not its own */
+            for (ObjectMaterialEdit &wall : walls.object3d_material_edits)
+                wall.emission_scene = true;
+            const auto found = fxm::object3d::scene_surfaces(walls);
+            check(found.size() == 1 && found[0].material == walls.object3d_material_edits[0].name &&
+                      found[0].id == "m/" + found[0].material && found[0].layer_id == "m",
+                  "a model's material as a scene surface; one it lost is not");
+            for (const auto &material : fxm::object3d::read_layer_model_info(walls).materials)
+                check(material.emission_scene == (material.material_name == found[0].material),
+                      "the scene is that material's");
+            ObjectMaterialEdit only;
+            only.name = "x";
+            check(only.empty(), "an edit without changes is empty");
+            const std::string before = only.key();
+            only.emission_scene = true;
+            check(!only.empty() && only.key() != before, "a scene is a change");
+        }
+        auto &edit = multi_layer.object3d_material_edits[0];
+        const std::string key = edit.key();
+        ObjectMaterialEdit &dark = multi_layer.object3d_material_edits[1];
+        dark = {};
+        dark.name = "after";
+        dark.emission_color = 0xFF00FF00u;
+        check(!material("after").has_emission, "a colour alone does not glow");
+        dark.emission_strength = 2.0;
+        check(material("after").has_emission && near(material("after").emission_strength, 2.0) &&
+                  material("after").emission_color == 0xFF00FF00u,
+              "a strength does");
+        check(material("paint").has_emission, "the file's emission stays");
+        edit.emission_map = "glow.png";
+        edit.emission_strength = 0.0;
+        check(!material("paint").has_emission && material("paint").emission_map.empty(),
+              "no strength, no emission");
+        edit.diffuse_map = std::string();
+        check(material("paint").diffuse_map.empty(), "an empty map takes the file's away");
+        check(edit.key() != key, "caches see the change");
+        check(fxm::object3d::shown_color(0xFF808080u, false) == 0xFFBCBCBCu &&
+                  fxm::object3d::shown_color(0xFF808080u, true) == 0xFF808080u,
+              "a file's colours are linear, chosen ones sRGB");
     }
 
     Layer layer;
@@ -430,6 +508,178 @@ int main(int argc, char **argv)
               "modifiers: extruded text");
         const auto both = fxm::object3d::read_model_info(file, "Stack\nShell");
         check(both.loaded && both.triangle_count == 1164, "modifiers: several chosen objects");
+    }
+
+    /* Sharp edges, Smooth by Angle, lamps, maps of values and a texture that
+     * is not packed. The objects stand in a row, one unit wide. */
+    {
+        const QString file = QDir(blend_dir).filePath(QStringLiteral("shading-5.3.blend"));
+        /* How the corner normals of an object lie: along their face, level
+         * (a round side) or neither. */
+        const auto count = [&](const char *object) {
+            const auto g = fxm::object3d::blend::read_geometry(file, object, 100000);
+            std::array<int, 3> out {};
+            for (std::size_t c = 0; c + 2 < g.corners.size(); c += 3) {
+                std::array<double, 3> p[3];
+                for (std::size_t i = 0; i < 3; ++i)
+                    p[i] = g.positions[static_cast<std::size_t>(g.corners[c + i].position)];
+                double u[3], v[3];
+                for (int i = 0; i < 3; ++i) {
+                    u[i] = p[1][static_cast<std::size_t>(i)] - p[0][static_cast<std::size_t>(i)];
+                    v[i] = p[2][static_cast<std::size_t>(i)] - p[0][static_cast<std::size_t>(i)];
+                }
+                const double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2],
+                                     u[0] * v[1] - u[1] * v[0]};
+                const double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                for (std::size_t i = 0; i < 3; ++i) {
+                    const auto &m = g.normals[static_cast<std::size_t>(g.corners[c + i].normal)];
+                    const double along = std::abs(n[0] * m[0] + n[1] * m[1] + n[2] * m[2]) / length;
+                    ++out[along > 0.9999 ? 0 : std::abs(m[1]) < 1e-4 ? 1 : 2];
+                }
+            }
+            return out;
+        };
+        check(count("SmoothCube") == std::array<int, 3> {0, 0, 36}, "shading: a smooth cube");
+        check(count("SharpRing") == std::array<int, 3> {12, 24, 0}, "shading: sharp edges end the smoothing");
+        check(count("SharpDivided") == std::array<int, 3> {144, 0, 0}, "shading: sharp edges of a divided mesh");
+        check(count("Every22") == std::array<int, 3> {(16 * 2 + 14 * 2) * 3, 0, 0}, "shading: smooth by 20 degrees");
+        check(count("Caps") == std::array<int, 3> {14 * 2 * 3, 16 * 2 * 3, 0}, "shading: smooth by 40 degrees");
+
+        const auto info = fxm::object3d::read_model_info(file.toStdString());
+        check(info.materials.size() == 3, "shading: three materials");
+        for (const auto &m : info.materials) {
+            check(m.srgb_colors, "shading: colours are sRGB");
+            if (m.material_name == "Lamp")
+                check(near(m.emission_strength, 4.0) && m.emission_color == 0xFFFFBC89u,
+                      "shading: a lamp keeps its strength");
+            else if (m.material_name == "Glow")
+                check(near(m.emission_strength, 2.5) && !m.emission_map.empty(),
+                      "shading: a glowing picture keeps its strength");
+            else
+                check(near(m.roughness, 1.0) && near(m.metallic, 1.0) && !m.roughness_map.empty(),
+                      "shading: maps of values are not scaled");
+        }
+        const auto listing = fxm::object3d::blend::list_objects(file);
+        for (const auto &object : listing.objects)
+            check(object.skipped_modifiers.empty(), "shading: no modifier left out of " + object.name);
+        const auto beside = fxm::model_package::files_of(file, true, {});
+        check(beside.beside.size() == 1 && beside.beside[0].name == QStringLiteral("textures/outside.png") &&
+                  QFileInfo::exists(beside.beside[0].source_path),
+              "package: a scene's own texture files");
+        check(fxm::model_package::files_of(file, false, {}).beside.isEmpty(),
+              "package: no textures when pictures are left out");
+    }
+
+    /* An OBJ in a package keeps its materials and textures. */
+    {
+        QTemporaryDir from, to;
+        const QDir dir(from.path()), packed(to.path());
+        dir.mkpath(QStringLiteral("maps"));
+        packed.mkpath(QStringLiteral("assets/images"));
+        packed.mkpath(QStringLiteral("assets/models/0001-a"));
+        const auto save = [](const QString &path, const QByteArray &data) {
+            QFile file(path);
+            check(file.open(QIODevice::WriteOnly) && file.write(data) == data.size(), "package: write");
+        };
+        QImage picture(4, 4, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        picture.save(dir.filePath(QStringLiteral("maps/red wood.png")));
+        save(dir.filePath(QStringLiteral("a.obj")),
+             "# a\r\nmtllib my set.mtl\r\nv 0 0 0\r\nv 1 0 0\r\nv 0 1 0\r\nusemtl Wood\r\nf 1 2 3\r\n");
+        save(dir.filePath(QStringLiteral("my set.mtl")),
+             "newmtl Wood\r\nKd 0.5 0.5 0.5\r\nKe 4 2 1\r\n  map_Kd -s 2 2 1 maps\\red wood.png\r\nmap_Pr missing.png\r\n");
+        const auto files = fxm::model_package::files_of(
+            dir.filePath(QStringLiteral("a.obj")), true, [&](const QString &texture) {
+                QFile::copy(texture, packed.filePath(QStringLiteral("assets/images/0001-red_wood.png")));
+                return QStringLiteral("../../images/0001-red_wood.png");
+            });
+        check(files.beside.size() == 1 && files.model.contains("mtllib materials.mtl\r\nv 0 0 0"),
+              "package: the model names its packed materials");
+        if (files.beside.size() == 1) {
+            save(packed.filePath(QStringLiteral("assets/models/0001-a/a.obj")), files.model);
+            save(packed.filePath(QStringLiteral("assets/models/0001-a/") + files.beside[0].name),
+                 files.beside[0].data);
+            check(files.beside[0].data.contains("map_Kd -s 2 2 1 ../../images/0001-red_wood.png\r\n") &&
+                      files.beside[0].data.contains("map_Pr missing.png\r\n"),
+                  "package: only the textures that exist move");
+            const auto info = fxm::object3d::read_model_info(
+                packed.filePath(QStringLiteral("assets/models/0001-a/a.obj")).toStdString());
+            check(info.loaded && info.materials.size() == 1 && info.materials[0].has_material &&
+                      near(info.materials[0].emission_strength, 4.0) &&
+                      QFileInfo::exists(QString::fromStdString(info.materials[0].diffuse_map)),
+                  "package: an unpacked OBJ has its materials and textures");
+        }
+    }
+
+    /* A curved screen: its picture is on the hollow side, towards the camera,
+     * upright and evenly along the curve; the rest has no part of it. */
+    for (const double arc : {5.0, 90.0, 180.0, 270.0, 330.0}) {
+        const std::string label = "curved screen " + std::to_string(int(arc));
+        const auto mesh = build_primitive(P::CurvedScreen, 48, 35.0, 0, 1, 30.0, arc);
+        double lo[3] = {1e9, 1e9, 1e9}, hi[3] = {-1e9, -1e9, -1e9};
+        for (const auto &v : mesh.vertices) {
+            const double p[3] = {v.x, v.y, v.z};
+            for (int i = 0; i < 3; ++i) {
+                lo[i] = std::min(lo[i], p[i]);
+                hi[i] = std::max(hi[i], p[i]);
+            }
+        }
+        for (int i = 0; i < 3; ++i)
+            check(near(lo[i], -0.5) && near(hi[i], 0.5), label + ": fills the unit box");
+        const double depth = fxm::object3d::curved_screen_depth(arc);
+        double left = 0, right = 0, longest = 0, shortest = 1e9;
+        bool faces = true, sides = true;
+        int picture = 0, plain = 0;
+        for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+            const auto &a = mesh.vertices[mesh.indices[t]], &b = mesh.vertices[mesh.indices[t + 1]],
+                       &c = mesh.vertices[mesh.indices[t + 2]];
+            const bool shows = a.u >= 0.0f && b.u >= 0.0f && c.u >= 0.0f;
+            if (!shows) {
+                plain += a.u < -100.0f && b.u < -100.0f && c.u < -100.0f;
+                continue;
+            }
+            ++picture;
+            for (const auto *v : {&a, &b, &c}) {
+                /* Looks at the middle of the circle, from -Z for the centre. */
+                if (std::abs(v->u - 0.5f) < 0.01f)
+                    faces = faces && v->nz < -0.9f;
+                sides = sides && near(v->v, v->y + 0.5, 1e-4);
+                if (v->u == 0.0f) left = v->x;
+                if (v->u == 1.0f) right = v->x;
+            }
+            const double du = std::max({a.u, b.u, c.u}) - std::min({a.u, b.u, c.u});
+            const double dx = std::max({a.x, b.x, c.x}) - std::min({a.x, b.x, c.x});
+            const double dz = (std::max({a.z, b.z, c.z}) - std::min({a.z, b.z, c.z})) * depth;
+            longest = std::max(longest, std::hypot(dx, dz) / du);
+            shortest = std::min(shortest, std::hypot(dx, dz) / du);
+        }
+        check(picture == 96 && plain == 96 * 3 + 4, label + ": picture and back");
+        check(faces && sides, label + ": faces the camera, upright");
+        check(arc > 180.0 || left < right, label + ": from left to right");
+        check(near(longest, shortest, longest * 0.01), label + ": even along the curve");
+        Layer screen;
+        screen.type = LayerType::Object3D;
+        screen.object3d_primitive = P::CurvedScreen;
+        screen.object3d_arc_angle = arc;
+        check(near(fxm::object3d::layer_mesh_depth(screen, 400.0, 100.0, 7.0), 400.0 * depth, 1e-6),
+              label + ": as deep as its curve");
+    }
+
+    /* Surfaces that show a scene. */
+    {
+        Layer screen;
+        screen.id = "a";
+        screen.name = "Wall";
+        screen.type = LayerType::Object3D;
+        screen.object3d_primitive = P::CurvedScreen;
+        check(fxm::object3d::scene_surfaces(screen).empty() && !layer_has_scene_surface(screen),
+              "no scene surface unless asked");
+        screen.material_emissive_scene = true;
+        const auto own = fxm::object3d::scene_surfaces(screen);
+        check(own.size() == 1 && own[0].id == "a" && own[0].name == "Wall" && own[0].material.empty(),
+              "the layer's own material as a scene surface");
+        screen.use_as_scene_mask = true;
+        check(fxm::object3d::scene_surfaces(screen).empty(), "a scene mask has no surfaces");
     }
 
     /* A 3D Object cannot be switched to 2D. */

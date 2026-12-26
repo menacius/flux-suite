@@ -12,7 +12,14 @@ FluxWindow {
     property string outputId
     title: qsTr("Output: %1").arg(s.name || "")
     width: 600
-    height: Math.min(body.implicitHeight + 32 + 54, 800)
+    /* As tall as its settings, unless maximised. */
+    Binding {
+        target: settingsPopup
+        property: "height"
+        value: Math.min(body.implicitHeight + 32 + 54, 800)
+        when: !settingsPopup.maximized
+        restoreMode: Binding.RestoreNone
+    }
     minimumWidth: 480
     minimumHeight: 320
     padding: 0
@@ -86,9 +93,9 @@ FluxWindow {
         boundsBehavior: Flickable.StopAtBounds
         ColumnLayout {
             id: body
-            x: 16
+            x: Math.max(16, (parent.width - width) / 2)
             y: 16
-            width: parent.width - 32
+            width: Math.min(parent.width - 32, 860)
             spacing: 8
 
             RowLayout {
@@ -125,7 +132,7 @@ FluxWindow {
             }
 
             /* Stream */
-            SectionTitle { visible: settingsPopup.s.kind === "stream"; text: qsTr("Destination") }
+            SectionTitle { visible: settingsPopup.s.kind === "stream"; text: Theme.capitals(qsTr("Destination")) }
             RowLayout {
                 visible: settingsPopup.s.kind === "stream"
                 Layout.fillWidth: true
@@ -170,7 +177,7 @@ FluxWindow {
             }
 
             /* Record and replay */
-            SectionTitle { visible: settingsPopup.s.kind !== "stream"; text: settingsPopup.s.kind === "replay" ? qsTr("Replay buffer") : qsTr("Recording") }
+            SectionTitle { visible: settingsPopup.s.kind !== "stream"; text: Theme.capitals(settingsPopup.s.kind === "replay" ? qsTr("Replay buffer") : qsTr("Recording")) }
             RowLayout {
                 visible: settingsPopup.s.kind !== "stream"
                 Layout.fillWidth: true
@@ -208,7 +215,7 @@ FluxWindow {
             }
 
             /* Feed */
-            SectionTitle { text: qsTr("Picture") }
+            SectionTitle { text: Theme.capitals(qsTr("Picture")) }
             RowLayout {
                 Layout.fillWidth: true
                 Label { text: qsTr("Source") }
@@ -237,7 +244,7 @@ FluxWindow {
                 onToggled: (on) => settingsPopup.set("downstreamKeys", on)
             }
 
-            SectionTitle { text: qsTr("Video encoder (NVENC)") }
+            SectionTitle { text: Theme.capitals(qsTr("Video encoder (NVENC)")) }
             Text {
                 visible: !OutputController.encoderAvailable
                 text: OutputController.encoderProblem
@@ -311,7 +318,7 @@ FluxWindow {
                 onCommitted: (v) => settingsPopup.set("keyframeSeconds", v)
             }
 
-            SectionTitle { text: settingsPopup.s.kind === "stream" && settingsPopup.s.protocol === "whip" ? qsTr("Audio encoder (Opus)") : qsTr("Audio encoder (AAC)") }
+            SectionTitle { text: Theme.capitals(settingsPopup.s.kind === "stream" && settingsPopup.s.protocol === "whip" ? qsTr("Audio encoder (Opus)") : qsTr("Audio encoder (AAC)")) }
             RowLayout {
                 Layout.fillWidth: true
                 Label { text: qsTr("Bitrate") }

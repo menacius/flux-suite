@@ -9,7 +9,7 @@ const path = require("node:path");
 const root = path.join(__dirname, "..", "com.fluxsuite.broadcaster.sdPlugin");
 const { svg } = require(path.join(root, "bin", "icons.js"));
 const ID = "com.fluxsuite.broadcaster";
-const VERSION = "0.8.60.0";
+const VERSION = "0.8.80.0";
 
 const OFF = "#d8d8dd";
 const RED = "#d92d20";
@@ -36,6 +36,8 @@ const actions = [
     ["collection", "Scene Collection", "Switch scene collection", "collection"],
     ["profile", "Profile", "Switch profile", "profile"],
     ["graphic", "Graphic", "Cue a Flux Motion graphic on or out", "graphic"],
+    ["camera", "Virtual Set Camera", "Show a virtual set's camera, or play its move", "camera"],
+    ["camera-adjust", "Virtual Set Camera Adjust", "Move a virtual set's camera, or change its lens", "camera-adjust"],
 ];
 
 fs.mkdirSync(path.join(root, "imgs"), { recursive: true });
@@ -75,13 +77,13 @@ const manifest = {
             DisableAutomaticStates: true,
             States: states,
         };
-        if (id === "volume") {
+        const dial = {
+            volume: { Rotate: "Adjust volume", Push: "Mute / unmute", Touch: "Mute / unmute" },
+            "camera-adjust": { Rotate: "Adjust", Push: "Reset", Touch: "Reset" },
+        }[id];
+        if (dial) {
             action.Controllers = ["Keypad", "Encoder"];
-            action.Encoder = {
-                layout: "$B1",
-                Icon: `imgs/${id}-list`,
-                TriggerDescription: { Rotate: "Adjust volume", Push: "Mute / unmute", Touch: "Mute / unmute" },
-            };
+            action.Encoder = { layout: "$B1", Icon: `imgs/${id}-list`, TriggerDescription: dial };
         }
         if (id === "replay-save") action.SupportedInMultiActions = true;
         return action;

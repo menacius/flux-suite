@@ -78,7 +78,7 @@ flux::brand::CardSpec card_spec()
     flux::brand::CardSpec spec;
     spec.product = QStringLiteral("Flux Broadcaster");
     spec.tagline = QCoreApplication::translate("main", "Live production and streaming");
-    spec.version = QStringLiteral("v.") + QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION);
+    spec.version = QStringLiteral("v") + QStringLiteral(FLUX_BROADCASTER_SEMANTIC_VERSION);
     const QString development = QStringLiteral(FLUX_BROADCASTER_DEVELOPMENT_VERSION);
     if (!development.isEmpty())
         spec.build = QCoreApplication::translate("main", "Development Version %1").arg(development);
@@ -224,6 +224,11 @@ int main(int argc, char *argv[])
     {
         auto &plugins = flux::broadcaster::engine::PluginManager::instance();
         flux::broadcaster::ui::install_plugin_services();
+        std::vector<std::string> off;
+        const QStringList disabled = AppSettings::instance()->value(QStringLiteral("pluginsDisabled")).toMap().keys();
+        for (const QString &name : disabled)
+            off.push_back(name.toStdString());
+        plugins.setDisabled(off);
         plugins.loadFolder((QCoreApplication::applicationDirPath() + QStringLiteral("/plugins")).toStdString());
         plugins.loadFolder((Workspace::instance()->dataRoot() + QStringLiteral("/plugins")).toStdString());
     }
@@ -238,6 +243,7 @@ int main(int argc, char *argv[])
         QObject::connect(&qml, &QQmlApplicationEngine::objectCreationFailed, &app,
                          [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
         qml.addImageProvider(QStringLiteral("scenes"), new SceneThumbnailProvider);
+        qml.addImageProvider(QStringLiteral("filters"), new FilterPictureProvider);
         qml.addImageProvider(QStringLiteral("transition"), new TransitionPreviewProvider);
         qml.addImageProvider(QStringLiteral("fluxicon"), new ThemeIconProvider);
         progress(45, QCoreApplication::translate("main", "Loading the scene collection and the interface…"));

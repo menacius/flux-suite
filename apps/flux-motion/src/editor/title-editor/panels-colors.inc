@@ -1275,19 +1275,13 @@ void TitleEditor::build_ui()
     edit_menu->addAction(act_undo_ = new QAction(obs_icon("undo.svg"), fxm_tr("OBSTitles.Undo"), this));
     register_editor_shortcut(act_undo_, {QKeySequence(QKeySequence::Undo)});
     connect(act_undo_, &QAction::triggered, this, [this]() {
-        if (editor_focus_accepts_text(focusWidget()))
-            return;
-        if (undo_index_ > 0)
-            restore_undo_snapshot(undo_index_ - 1);
+        undo_title_change();
     });
     edit_menu->addAction(act_redo_ = new QAction(obs_icon("redo.svg"), fxm_tr("OBSTitles.Redo"), this));
     register_editor_shortcut(act_redo_, {QKeySequence(QKeySequence::Redo),
                                             QKeySequence(QStringLiteral("Ctrl+Shift+Z"))});
     connect(act_redo_, &QAction::triggered, this, [this]() {
-        if (editor_focus_accepts_text(focusWidget()))
-            return;
-        if (undo_index_ + 1 < (int)undo_stack_.size())
-            restore_undo_snapshot(undo_index_ + 1);
+        redo_title_change();
     });
     edit_menu->addSeparator();
     QAction *copy_action = edit_menu->addAction(fxm_tr("OBSTitles.Copy"));

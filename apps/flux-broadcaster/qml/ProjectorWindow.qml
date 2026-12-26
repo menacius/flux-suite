@@ -23,10 +23,9 @@ ApplicationWindow {
         const found = EngineController.scenes.find(s => Number(s.id) === sceneId)
         return found ? found.name : ""
     }
-    readonly property real aspect: {
-        EngineController.canvases
-        return EngineController.canvasAspectOf(canvas)
-    }
+    /* `canvases` is used, not just read: the QML compiler drops a read whose
+     * value goes nowhere, and the binding would not follow the canvases. */
+    readonly property real aspect: EngineController.canvases.length > 0 ? EngineController.canvasAspectOf(canvas) : 16 / 9
     readonly property size box: {
         const parts = String(values.projectorResolution || "").split("x")
         return parts.length === 2 ? Qt.size(parseInt(parts[0]), parseInt(parts[1])) : Qt.size(0, 0)

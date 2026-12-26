@@ -117,6 +117,8 @@ An unknown request returns 204, as in OBS.
 - **Stats:** `cpuUsage` is 0 (not measured). `renderTotalFrames` and
   `renderSkippedFrames` come from the engine, `outputTotalFrames` and
   `outputSkippedFrames` from every output together.
+- `averageFrameRenderTime` of `GetStats` is the GPU's time per frame, the
+  Graphics renderer's included.
 - Not implemented: input settings and properties (`GetInputSettings` and so
   on), filters, scene item transforms, screenshots, projectors, and any
   request not listed above. They return 204.
@@ -129,7 +131,24 @@ An unknown request returns 204, as in OBS.
 | `FluxCueTitle` | `inputName` or `inputUuid`; optional `row` (number) | Cues the title, or a row of its live text. |
 | `FluxUncueTitle` | `inputName` or `inputUuid` | Plays the title's outro. |
 
+| `FluxGetCameraList` | optional `inputName` or `inputUuid` | `cameras` of the virtual sets and 3D graphics (below), and `cameraAdjustFields`: `id`, `label`, `unit`, `from`, `to`, `base`, `step` of what can be adjusted. |
+| `FluxSelectCamera` | input, camera; optional `cameraTarget` (`preview`, `program`), or `sceneName` or `sceneUuid` | The camera the input is shown through, everywhere or in that scene only. Without a scene, where the scene shown has a camera of its own for the input, it is that one that changes. In studio mode it goes to the preview, and to the program with the next `TriggerStudioModeTransition`, unless `cameraTarget` is `program`. Without a camera: the graphic's own timeline, or (with a scene) the input's camera. |
+| `FluxControlCamera` | input, camera, `cameraAction`; `cameraPosition` (seconds) for `seek` | Plays that camera's move, whichever camera is on air. Actions: `play` (on from where it is held), `forward`, `reverse`, `turn`, `restart`, `pause`, `toggle`, `end`, `reset`, `seek`. |
+| `FluxAdjustCamera` | input, camera, and any of `cameraMode` (`still`, `once`, `loop`, `bounce`), `cameraReverse`, `cameraSpeed` (percent), `cameraAutoStart`, `cameraAdjust` ({field: value}), `cameraAdjustBy` ({field: change}), `cameraAdjustReset` | Its settings. Values are kept within the field's range. |
+
 A source that is not a Flux Motion title returns 604.
+
+A camera is named by `cameraName` or `cameraId`, together with its input;
+without either, a request means the camera the input is on. A camera object
+has `inputName`, `inputUuid`, `cameraName`, `cameraId`, `cameraLength`
+(seconds of its move; 0: it stands still), `cameraPosition`, `cameraSelected`
+(the input is on it), `cameraPreviewed` (the one it goes to the program with
+at the next transition; the same without another chosen), `inProgram`, `inPreview`, `cameraPlaying`,
+`cameraBackwards`, `cameraEnded`, `cameraMode`, `cameraReverse`,
+`cameraSpeed`, `cameraAutoStart` and `cameraAdjust` with the fields `right`,
+`up`, `forward` (metres), `pan`, `tilt` (degrees), `zoom`, `blur` (the depth
+of field, percent of the camera's own) and `focus` (metres). An input without
+cameras, or a camera without a move, returns 604; an unknown camera 600.
 
 ### Vendor requests (plugins)
 
@@ -146,7 +165,7 @@ returns 702 with the plugin's comment.
 | --- | --- |
 | General (1) | ExitStarted, CustomEvent |
 | Scenes (4) | SceneCreated, SceneRemoved, SceneNameChanged, SceneListChanged, CurrentProgramSceneChanged, CurrentPreviewSceneChanged |
-| Inputs (8) | InputMuteStateChanged, InputVolumeChanged |
+| Inputs (8) | InputMuteStateChanged, InputVolumeChanged, FluxCameraStateChanged (a camera object: it started, stopped, was adjusted, or came on or off air) |
 | Transitions (16) | CurrentSceneTransitionChanged, CurrentSceneTransitionDurationChanged, SceneTransitionStarted, SceneTransitionEnded |
 | Outputs (64) | StreamStateChanged, RecordStateChanged, ReplayBufferStateChanged, ReplayBufferSaved |
 | Scene items (128) | SceneItemEnableStateChanged, SceneItemLockStateChanged |
@@ -162,7 +181,8 @@ Stream, record and replay state events use the obs-websocket output states
 ## Testing
 
 `apps/flux-broadcaster/tests/remote-api-test.py` (Python standard library
-only) connects, authenticates and runs 46 checks: requests, a batch with
+only) connects, authenticates and checks requests, virtual set cameras (when
+the collection has one), a batch with
 `Sleep`, events, errors and authentication failure.
 
 ```

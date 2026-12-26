@@ -19,6 +19,12 @@ class GpuStatus : public QObject {
     Q_PROPERTY(QString shaderModel READ shaderModel CONSTANT)
     Q_PROPERTY(QStringList capabilities READ capabilities CONSTANT)
     Q_PROPERTY(QStringList adapters READ adapters CONSTANT)
+    /* DLSS Ray Reconstruction: an RTX card, and its module beside the app. */
+    Q_PROPERTY(bool rtx READ rtx CONSTANT)
+    Q_PROPERTY(bool reconstructionInstalled READ reconstructionInstalled CONSTANT)
+    /* The upscalers of ray traced sets: their files beside the app. */
+    Q_PROPERTY(bool dlssInstalled READ dlssInstalled CONSTANT)
+    Q_PROPERTY(bool fsrInstalled READ fsrInstalled CONSTANT)
 
 public:
     explicit GpuStatus(QObject *parent = nullptr);
@@ -30,6 +36,10 @@ public:
     QString shaderModel() const { return m_shaderModel; }
     QStringList capabilities() const { return m_capabilities; }
     QStringList adapters() const { return m_adapters; }
+    bool rtx() const { return m_rtx; }
+    bool reconstructionInstalled() const;
+    bool dlssInstalled() const;
+    bool fsrInstalled() const;
 
 private:
     QString m_adapterName;
@@ -39,4 +49,5 @@ private:
     QString m_shaderModel;
     QStringList m_capabilities;
     QStringList m_adapters;
+    bool m_rtx = false;
 };

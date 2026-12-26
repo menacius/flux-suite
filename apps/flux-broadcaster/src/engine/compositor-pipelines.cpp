@@ -10,6 +10,7 @@
 #include "compositor_ps_monitor.h"
 #include "compositor_ps_monitor_alpha.h"
 #include "compositor_ps_nv12.h"
+#include "compositor_ps_scene_feed.h"
 #include "compositor_ps_uyvy.h"
 #include "compositor_ps_rgba.h"
 #include "compositor_ps_rgba_premultiplied.h"
@@ -159,6 +160,7 @@ CompositorPipelines::CompositorPipelines(ID3D12Device *device)
     create(Pipeline::Crossfade, bytecode(g_ps_crossfade, sizeof(g_ps_crossfade)), false, canvas);
     create(Pipeline::Monitor, bytecode(g_ps_monitor, sizeof(g_ps_monitor)), false, kSdrFormat);
     create(Pipeline::MonitorAlpha, bytecode(g_ps_monitor_alpha, sizeof(g_ps_monitor_alpha)), false, kSdrFormat);
+    create(Pipeline::SceneFeed, bytecode(g_ps_scene_feed, sizeof(g_ps_scene_feed)), false, kSdrFormat);
     create(Pipeline::Luma, bytecode(g_ps_luma, sizeof(g_ps_luma)), false, DXGI_FORMAT_R8_UNORM);
     create(Pipeline::Chroma, bytecode(g_ps_chroma, sizeof(g_ps_chroma)), false, DXGI_FORMAT_R8G8_UNORM);
     create(Pipeline::Luma10, bytecode(g_ps_luma, sizeof(g_ps_luma)), false, DXGI_FORMAT_R16_UNORM);

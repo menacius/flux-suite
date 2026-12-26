@@ -29,12 +29,16 @@ class PerformanceMonitor : public QObject {
     QML_SINGLETON
     /* cpu, gpu (percent; gpu -1 until known), memoryMb, memoryPercent,
      * diskFreeGb, diskPath, fullSeconds (-1: unknown), fullEstimated, fps,
-     * gpuMs, cpuMs, missed, missedPercent, skipped, skippedPercent, dropped,
+     * gpuMs (the engine's and the Graphics renderer's), gpuGraphicsMs (the
+     * latter alone), cpuMs, missed, missedPercent, skipped, skippedPercent, dropped,
      * encodeSkipped (by encode letter); systemCpu, systemMemoryPercent,
      * systemMemoryFreeMb, vramMb, vramBudgetMb, vramTotalMb (-1: unknown),
      * uploadKbps, downloadKbps (all the computer's network adapters, -1
      * until known), uptimeSeconds, streamKbps (the stream outputs added up);
-     * missedRecently, skippedRecently, systemCpuHigh (the last 5 seconds) */
+     * missedRecently, skippedRecently, systemCpuHigh (the last 5 seconds).
+     * cpu, memoryMb, memoryPercent and vramMb are the program's together
+     * with its Graphics renderer's; vramOwnMb is without it, to hold against
+     * the program's budget. */
     Q_PROPERTY(QVariantMap values READ values NOTIFY sampled)
     /* The stream outputs that are on or were since the reset: [{id, name,
      * state, kbps, targetKbps (0: unknown), avgKbps, peakKbps, dropped,
@@ -83,6 +87,7 @@ private:
     void sampleGpu();
     void sampleDisk(const QVariantList &outputs, const QVariantMap &status, bool recording);
     void sampleSystem();
+    void sampleRenderer();
     void sampleNetwork(const QVariantList &outputs, const QVariantMap &status);
     /* A count since the last reset; one that started again counts from zero. */
     std::uint64_t since(const QString &key, std::uint64_t count);
@@ -110,4 +115,9 @@ private:
     double m_gpu = -1;
     Microsoft::WRL::ComPtr<IDXGIAdapter3> m_adapter;
     double m_vramTotalMb = -1;
+    /* The Graphics renderer at the last sample. */
+    unsigned long m_rendererId = 0;
+    std::uint64_t m_rendererCpuTime = 0;
+    QElapsedTimer m_rendererClock;
+    double m_rendererCpu = 0, m_rendererMemoryMb = 0, m_rendererVramMb = 0; /* 0 while it does not run */
 };

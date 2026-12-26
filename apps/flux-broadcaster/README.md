@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v.0.8.70-alpha.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v0.8.80-alpha.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -83,7 +83,20 @@ Outputs (phase 2):
   the transition; hotkeys and layout; reloading the Flux Motion titles; version
   and the data folder. Settings, an output's settings, a source's settings
   and the hotkeys are windows of their own: the program keeps running and
-  can be used behind them.
+  can be used behind them. They can be maximised, and open again as they were
+  closed.
+- Add Source (Ctrl+N, or + in the Sources dock) is a window like the template
+  library: the kinds of source on the left, the sources there are in the middle,
+  and on the right the new source's name and file, or the
+  scenes the chosen one is in. A source is one thing in every scene that has it,
+  as in OBS: adding it again, or a graphic or scene that is a source already,
+  makes no copy. Sources and scenes share their names, and no two have the same
+  (older collections get "name 2").
+- Both windows have the docks' view button: a list, a list with thumbnails or a
+  grid, and the size. A source moves while the mouse is over it (a file that
+  waits for the program plays meanwhile, unless it is on air), and so does a
+  graphic or a template: a Flux Motion renderer of its own draws it, apart from
+  the one that draws the graphics on air.
 - Sources: Properties shows the selected source alone, live, above its
   transform. A source's settings (double-click it, its gear, or Settings in
   Properties) show it too, rename it and change what it shows: the display,
@@ -98,6 +111,49 @@ Outputs (phase 2):
   which are in use. The first run copies the old `scene-collection.json` and
   `outputs.json` in as "Untitled". Stream keys are encrypted with Windows
   DPAPI.
+- Virtual Set sources are 3D studios ray traced on the engine's device
+  (`packages/flux-render`, DXR 1.1: an RTX, RX 6000 or Arc card): soft shadows,
+  two bounces of global illumination, reflections and a studio lens (depth of
+  field, a slight glow). The source's Camera
+  setting moves between the set's presets; a still shot converges and then
+  costs little. Each presenter place and the wall screen of the set can show a
+  scene (for example a camera with its chroma key filter), with a soft shadow,
+  a floor reflection, light wrap, contact shadow and a colour match to the
+  set's lamps. There are two sets: Newsroom (dark, with an LED video wall) and News
+  Studio (daylight, with a panorama window).
+  `FLUX_BROADCASTER_VIRTUAL_SETS` names another folder for the models.
+- Settings, 3D sets how ray traced sets (the source and those of Graphics)
+  are drawn. Upscaling draws them with fewer pixels and brings them to full size
+  with AMD FSR 3.1 (any card) or NVIDIA DLSS (RTX), from Full size to Ultra
+  performance; live pictures stay at full size, and once the camera rests the
+  picture sharpens to full detail. Ray Reconstruction (RTX) leaves the noise of
+  the ray tracer to DLSS while the camera moves; without it the app's own
+  denoiser does that. FSR ships with the app. DLSS does not, because of its
+  license: it is there only in a build made beside the DLSS SDK
+  (`FLUX_DLSS_ROOT`).
+- A set's cameras are tiles with a picture, in its settings and in the Cameras &
+  Masks dock: a click shows the set through one, its gear opens its card without
+  showing it. In studio mode the click puts the camera in the preview, as a
+  scene's does, and Cut, Transition or the T-bar takes it to the program with
+  the chosen transition (also between two cameras of the scene on air); with
+  Swap on, the camera that left waits in the preview.
+- Cameras of virtual sets and 3D graphics play their own moves, each on its own
+  clock whichever camera is on air: once, in a loop or back and forth, forwards
+  or in reverse, at any speed, started by hand or when the camera comes into
+  the program. Position (left/right, up/down, forward), pan, tilt, zoom, depth
+  of field and focus are adjusted per camera on top of the move and saved with
+  the source. They are in the source's settings, the Cameras & Masks dock,
+  Hotkeys, Scene Automations (below),
+  the remote control API and the Stream Deck plugin. A scene can show a source
+  through a camera of its own ("Camera in this scene" in the Sources dock).
+  Every camera of a set draws from one copy of its models and textures; a
+  camera has only its own picture and history. Sets are loaded when the
+  collection opens, also those of scenes not shown, with at least two cameras
+  each drawn ahead (more where the card has memory to spare, none where it is
+  short), so that a camera's first opening costs no frame. A pick in a scene
+  that has a camera of its own changes that scene's camera.
+- GPU / frame in the Performance dock is the time of the Broadcaster and of the
+  Graphics renderer together; its tooltip has each.
 - Media sources play a file (MP4, MKV, MOV, WebM and others; loop, pause,
   seek) or a network stream (SRT, RTMP, RTSP, UDP, HTTP and HLS; it opens
   again when it drops), decoded on the GPU when the codec allows. NDI 6
@@ -155,13 +211,26 @@ Outputs (phase 2):
   stacked or mask only, invertible) and can be preloaded to RAM (decoded). Studio mode has
   Cut, Transition, the T-bar, quick transitions and Swap; a scene can override
   the transition (its right-click menu). Fade to black is a quick transition
-  and a hotkey. The sound follows the picture.
+  and a hotkey. The transition table (the dock's table button or the
+  scene collections' menu, as OBS's Transition Table plugin) sets the transition and its duration by the scene
+  that leaves and the one that comes, and the same between the cameras of each
+  virtual set or graphic with cameras: the exact pair first, then from it to
+  any, then from any to it (for a scene, its override), then the transition in
+  use. Between scenes, their own rule goes before the cameras'. Quick
+  transitions and Cut do not ask it. It is kept with the scene collection and
+  has hotkeys for on and off. The sound follows the picture.
 - Sources, as in OBS: create new or add an existing one; Ctrl and Shift
   selection, dragging, groups, colours, show and hide transitions, copy and
   paste (reference or duplicate, transform, filters), the Transform menu, and
-  moving, sizing and cropping (Alt) on the preview. Under the picture, for the
-  chosen source: snapping (to the edges and middles of the canvas), fill, fit,
-  lock aspect and reset. There is no undo, and no scene as a source.
+  moving, sizing, turning (the round handle) and cropping (Alt) on the preview,
+  with OBS's keys: dragging from an empty place chooses what the box touches, a
+  second click goes to the source underneath, and handles past the canvas can be
+  reached. Bounding boxes (Properties, or the source's menu) are OBS's seven,
+  with the source's place in the box and cropping to it; without one, a source
+  that changes size keeps its scale. Under the picture, for the
+  chosen source: snapping (to the canvas and to other sources; a right click
+  beside the sources chooses which, hides the distances to the edges or locks the
+  preview), fill, fit, lock aspect and reset. There is no undo, and no scene as a source.
 - Audio tracks: each source with sound goes to any of tracks 1–6 (its Audio
   page), and each recording or stream output takes one track. Outputs show
   their short-term loudness (LUFS). Noise suppression (RNNoise or Speex) is
@@ -179,10 +248,18 @@ Outputs (phase 2):
   [FLUX_BROADCASTER_REMOTE_API.md](../../docs/architecture/FLUX_BROADCASTER_REMOTE_API.md).
 - Stream Deck: the [Flux Broadcaster plugin](../../plugins/streamdeck/README.md)
   (in the Flux Suite installer) has keys and dials for all of the above.
+- Scene Automations have an action for each thing done with a virtual set (a
+  Virtual Set source or a graphic in 3D): change camera (at once, with a
+  transition, in the preview or only in one scene; also the next or previous),
+  move the camera, movement settings, framing and lens, pictures and set. A
+  line under each says what it does. Macros with the older single "Virtual set
+  camera" action are read as these.
 - Plugins: DLLs in `plugins/` next to the program or in the data folder add
-  audio filters, sources and remote-control vendor requests through a C
-  interface. See [sdk/README.md](sdk/README.md); Settings → Plugins lists
-  what loaded.
+  filters, sources, docks and remote-control vendor requests through a C
+  interface. See [sdk/README.md](sdk/README.md). Settings → Plugins lists them
+  with a switch each: one that is off is not loaded from the next start
+  (settings.json, `pluginsDisabled`). A plugin with sources is a kind of its
+  own in Add Source, with its name and icon.
 
 Interface (phase 6):
 - The Graphics and Live Text Cues docks have their buttons in the header, in
@@ -225,7 +302,8 @@ Interface (phase 6):
   an Etherpad or text address). Settings → Teleprompter has the look, mirror
   and flip for autocue glass, a progress bar and an overlay on the screen,
   the pause while a microphone is off, and a remote control on the network
-  (off by default; O-Prompter's Android remote, TCP 4457 and UDP 4458).
+  (off by default; the Remote for Flux Broadcaster Teleprompter app for
+  Android, in `apps/flux-teleprompter-remote`; TCP 4457 and UDP 4458).
   A display shows it from Settings → Projectors; hotkeys can be set for it.
   The script is each scene collection's own; the settings are the app's
   (teleprompter.json).
@@ -241,7 +319,8 @@ Interface (phase 6):
   and the scenes its Scene Masks show (position, zoom, fit, anchor, move with
   the mask, keep within bounds).
 - The Cameras & Masks dock (a tab beside Performance by default) has the
-  cameras and masks of every title source, with a frame through each camera.
+  cameras and masks of every title source, and the cameras of Virtual Set
+  sources, with a frame through each camera and its controls.
   A mask shows a Broadcaster scene: the engine composites it on the main
   canvas into textures shared with the title server, so its sources run, and
   are heard, while the title is cued on the program. It needs Flux Motion's
@@ -261,8 +340,8 @@ Interface (phase 6):
   programs" is on (off by default): Ctrl+1 to Ctrl+9 scenes, Space/Enter
   transition/cut in studio mode, Ctrl+Shift+M studio mode, Ctrl+Shift+L go
   live, Ctrl+Shift+R record, Ctrl+Shift+B save replays, Ctrl+N add source,
-  Ctrl+Shift+N add scene. Those of scenes, sources, keys and graphics are kept
-  with the scene collection, those of outputs with the profile, the rest in
+  Ctrl+Shift+N add scene. Those of scenes, sources, transitions, keys and
+  graphics are kept with the scene collection, those of outputs with the profile, the rest in
   `layouts.json`.
 - Each output can be disabled (the switch on its card): nothing starts it. A
   canvas output can leave out the downstream keys ("Downstream keys in the
@@ -374,6 +453,9 @@ and the OBS dependency package (obs-deps, Windows x64) for FFmpeg, the
 NVENC headers and libdatachannel. Browser sources need the
 Microsoft.Web.WebView2 NuGet package: in the NuGet cache, or in the folder
 `FLUX_WEBVIEW2_ROOT` names. NVENC needs an NVIDIA GPU with a driver for NVENC API 13.
+FSR upscaling needs the AMD FidelityFX SDK 1.1.4 in the folder
+`FLUX_FIDELITYFX_ROOT` names (packaging fails without it); DLSS, optional and
+never packaged, the NVIDIA DLSS SDK in `FLUX_DLSS_ROOT`.
 
 ```powershell
 cmake --preset broadcaster-windows -DCMAKE_PREFIX_PATH=C:/path/to/Qt/6.8.3/msvc2022_64 `

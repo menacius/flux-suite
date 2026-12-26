@@ -557,6 +557,7 @@ static const char *object3d_icon_name(Object3DPrimitive primitive)
     case Object3DPrimitive::Torus: return "object3d-torus.svg";
     case Object3DPrimitive::Pyramid: return "object3d-pyramid.svg";
     case Object3DPrimitive::Plane: return "object3d-plane.svg";
+    case Object3DPrimitive::CurvedScreen: return "object3d-curved-screen.svg";
     case Object3DPrimitive::Custom: return "object3d-model.svg";
     }
     return "object3d-cube.svg";
@@ -572,6 +573,7 @@ static QString object3d_display_name(Object3DPrimitive primitive)
     case Object3DPrimitive::Torus: return fxm_tr("OBSTitles.Object3DTorus");
     case Object3DPrimitive::Pyramid: return fxm_tr("OBSTitles.Object3DPyramid");
     case Object3DPrimitive::Plane: return fxm_tr("OBSTitles.Object3DPlane");
+    case Object3DPrimitive::CurvedScreen: return fxm_tr("OBSTitles.Object3DCurvedScreen");
     case Object3DPrimitive::Custom: return fxm_tr("OBSTitles.Object3DCustomModel");
     }
     return fxm_tr("OBSTitles.Object3D");
@@ -596,7 +598,7 @@ void ToolsSidebar::rebuild_object3d_menu()
          {Object3DPrimitive::Cube, Object3DPrimitive::Sphere,
           Object3DPrimitive::Cylinder, Object3DPrimitive::Cone,
           Object3DPrimitive::Torus, Object3DPrimitive::Pyramid,
-          Object3DPrimitive::Plane}) {
+          Object3DPrimitive::Plane, Object3DPrimitive::CurvedScreen}) {
         connect(object3d_menu_->addAction(fxm_icon(object3d_icon_name(primitive)),
                                           object3d_display_name(primitive)),
                 &QAction::triggered, this, [this, primitive]() {

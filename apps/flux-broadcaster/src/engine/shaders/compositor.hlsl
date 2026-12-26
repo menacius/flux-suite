@@ -294,8 +294,47 @@ float key_distance(float2 uv, float2 keyChroma)
     return length(chroma_of(e) - keyChroma);
 }
 
+// The mean of the picture over one cell of a plugin filter's region, 4 x 4 taps.
+float4 cell_mean(float2 origin, float2 cell)
+{
+    float4 sum = 0.0;
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x)
+            sum += tex0.SampleLevel(linearClamp, origin + cell * (float2(x, y) + 0.5) / 4.0, 0);
+    return sum / 16.0;
+}
+
+// A region of a plugin's video filter (kind 7), drawn inside its scissor:
+// uvRect is the region (x, y, w, h in uv), params.x the cells across its longer
+// side (0: unchanged), params.y 1 for blocks, 2 for a blur of the same cells.
+float4 region_pixel(float2 uv)
+{
+    float4 result = tex0.SampleLevel(linearClamp, uv, 0);
+    float cells = params.x;
+    if (cells > 0.0) {
+        float w0, h0;
+        tex0.GetDimensions(w0, h0);
+        float2 cell = max(max(uvRect.z * w0, uvRect.w * h0) / cells, 2.0) / float2(w0, h0);
+        float2 at = (uv - uvRect.xy) / cell;
+        if (params.y < 1.5) {
+            result = cell_mean(uvRect.xy + floor(at) * cell, cell);
+        } else {
+            float2 g = at - 0.5;
+            float2 base = floor(g);
+            float2 f = smoothstep(0.0, 1.0, g - base);
+            float2 origin = uvRect.xy + base * cell;
+            float4 top = lerp(cell_mean(origin, cell), cell_mean(origin + float2(cell.x, 0), cell), f.x);
+            float4 bottom = lerp(cell_mean(origin + float2(0, cell.y), cell), cell_mean(origin + cell, cell), f.x);
+            result = lerp(top, bottom, f.y);
+        }
+    }
+    return result;
+}
+
 float4 ps_filter(VSOut i) : SV_Target
 {
+    [branch] if (color.w > 6.5)
+        return region_pixel(i.local);
     float4 c = tex0.Sample(linearClamp, i.local);
     float w0, h0;
     tex0.GetDimensions(w0, h0);
@@ -371,25 +410,6 @@ float4 ps_filter(VSOut i) : SV_Target
         float distance = length(e - rgb_from_hex(p0.x));
         float mask = saturate((distance - p0.y) / max(p0.z, 1e-4));
         return float4(c.rgb, c.a * mask);
-    } else if (kind < 4.5) {
-        // Sharpen: unsharp mask over the four neighbours.
-        float3 around = tex0.Sample(linearClamp, i.local + float2(texel.x, 0)).rgb +
-                        tex0.Sample(linearClamp, i.local - float2(texel.x, 0)).rgb +
-                        tex0.Sample(linearClamp, i.local + float2(0, texel.y)).rgb +
-                        tex0.Sample(linearClamp, i.local - float2(0, texel.y)).rgb;
-        float3 sharp = c.rgb + (c.rgb - around * 0.25) * p0.x * 4.0;
-        return float4(max(sharp, 0.0), c.a);
-    } else if (kind < 5.5) {
-        // Blur: one direction (p0.yz) of a 13-tap Gaussian, radius p0.x pixels.
-        float2 step = p0.yz * texel * max(p0.x, 0.0) / 3.0;
-        float4 sum = c * 0.1964825501511404;
-        [unroll] for (int k = 1; k <= 3; ++k) {
-            float weight = k == 1 ? 0.2969069646728344 : k == 2 ? 0.09447039785044732 : 0.010381362401148057;
-            sum += (tex0.Sample(linearClamp, i.local + step * k) + tex0.Sample(linearClamp, i.local - step * k)) *
-                   (weight * 0.5);
-        }
-        sum /= 0.1964825501511404 + 0.2969069646728344 + 0.09447039785044732 + 0.010381362401148057;
-        return sum;
     } else {
         // LUT (.cube) in tex1: size N, laid out N*N wide (red, then blue
         // slices) by N high (green), on the non-linear values.
@@ -600,6 +620,14 @@ float4 ps_monitor_alpha(VSOut i) : SV_Target
     float4 p = tex0.Sample(linearClamp, i.local);
     float3 c = p.a > 0.0 ? p.rgb / p.a : 0.0;
     return float4(linear_to_srgb(fit_sdr(c)), saturate(p.a));
+}
+
+// Mask scene feeds: as ps_monitor_alpha, the colour premultiplied again after
+// the sRGB encoding, which is what the graphics renderer blends with.
+float4 ps_scene_feed(VSOut i) : SV_Target
+{
+    float4 p = ps_monitor_alpha(i);
+    return float4(p.rgb * p.a, p.a);
 }
 
 // Encoder input: linear canvas to Y'CbCr 4:2:0, limited range, NV12 (8-bit)

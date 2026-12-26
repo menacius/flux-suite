@@ -121,6 +121,15 @@ void MotionLink::retire()
     stopProcess();
 }
 
+HANDLE MotionLink::duplicateProcess() const
+{
+    std::lock_guard lock(m_mutex);
+    HANDLE result = nullptr;
+    if (m_process && !m_exited)
+        DuplicateHandle(GetCurrentProcess(), m_process, GetCurrentProcess(), &result, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    return result;
+}
+
 std::wstring MotionLink::rendererPath()
 {
     std::wstring path = environment(L"FLUX_BROADCASTER_MOTION_RENDERER");
@@ -284,6 +293,7 @@ void MotionLink::stopProcess()
         writer = std::move(m_writer);
         m_ready = false;
         m_readyProtocol = 0;
+        m_gpuFrameMs = 0.0;
     }
     /* The writer sends what is queued, then quit, and stops. */
     {
@@ -509,6 +519,10 @@ void MotionLink::handleLine(const std::string &line)
         /* Rows changed on air come alone, not as a whole new list. */
         if (m_readyProtocol >= 6)
             send("incremental\t1");
+        /* An older server ignores them. */
+        send(std::string("raytrace\t") + (m_rayTracing ? "1" : "0"));
+        send(std::string("reconstruct\t") + (m_rayReconstruction ? "1" : "0"));
+        send("upscale\t" + std::to_string(m_upscaling.first) + "\t" + std::to_string(m_upscaling.second));
         m_changed.notify_all();
     } else if (type == "title" && fields.size() >= 6) {
         std::lock_guard lock(m_mutex);
@@ -634,6 +648,8 @@ void MotionLink::handleLine(const std::string &line)
         }
         if (listener.failed)
             listener.failed(fields.size() >= 3 ? fields[2] : std::string("Title failed"));
+    } else if (type == "gpu" && fields.size() >= 2) {
+        m_gpuFrameMs = std::atof(fields[1].c_str());
     } else if (type == "cue-frame" && fields.size() >= 4) {
         Listener listener;
         {
@@ -681,7 +697,8 @@ std::vector<MotionTitle> MotionLink::titles(int timeoutMs, std::string *error)
     return m_titles;
 }
 
-bool MotionLink::attach(const std::string &key, const std::string &titleId, HANDLE releaseFence, Listener listener,
+bool MotionLink::attach(const std::string &key, const std::string &titleId, HANDLE releaseFence,
+                        const std::string &join, Listener listener,
                         std::string *error)
 {
     if (!ensureRunning(error))
@@ -698,7 +715,7 @@ bool MotionLink::attach(const std::string &key, const std::string &titleId, HAND
         m_listeners[key] = std::move(listener);
     }
     send("attach\t" + clean(key) + "\t" + clean(titleId) + "\t" +
-         std::to_string(reinterpret_cast<std::uintptr_t>(serverHandle)));
+         std::to_string(reinterpret_cast<std::uintptr_t>(serverHandle)) + (join.empty() ? "" : "\t" + clean(join)));
     return true;
 }
 
@@ -710,6 +727,36 @@ void MotionLink::detach(const std::string &key)
             return;
     }
     send("detach\t" + clean(key));
+}
+
+void MotionLink::setRayTracing(bool on)
+{
+    std::lock_guard lock(m_mutex);
+    if (m_rayTracing == on)
+        return;
+    m_rayTracing = on;
+    if (m_readyProtocol)
+        send(std::string("raytrace\t") + (on ? "1" : "0"));
+}
+
+void MotionLink::setRayReconstruction(bool on)
+{
+    std::lock_guard lock(m_mutex);
+    if (m_rayReconstruction == on)
+        return;
+    m_rayReconstruction = on;
+    if (m_readyProtocol)
+        send(std::string("reconstruct\t") + (on ? "1" : "0"));
+}
+
+void MotionLink::setUpscaling(int upscaler, int quality)
+{
+    std::lock_guard lock(m_mutex);
+    if (m_upscaling == std::pair{upscaler, quality})
+        return;
+    m_upscaling = {upscaler, quality};
+    if (m_readyProtocol)
+        send("upscale\t" + std::to_string(upscaler) + "\t" + std::to_string(quality));
 }
 
 void MotionLink::setGrid(std::pair<std::int64_t, std::uint32_t> grid)

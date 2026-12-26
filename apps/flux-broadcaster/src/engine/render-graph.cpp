@@ -121,6 +121,13 @@ RenderGraph::PassBuilder &RenderGraph::PassBuilder::write(RGHandle handle, bool 
     return *this;
 }
 
+RenderGraph::PassBuilder &RenderGraph::PassBuilder::writeUnordered(RGHandle handle)
+{
+    if (handle.valid())
+        m_graph.m_passes[m_pass].writes.push_back({handle, false, {}, true});
+    return *this;
+}
+
 RGHandle RenderGraph::importTexture(ID3D12Resource *texture, const RGTextureDesc &desc,
                                     D3D12_RESOURCE_STATES current, D3D12_RESOURCE_STATES final, std::string name)
 {
@@ -247,7 +254,8 @@ void RenderGraph::execute(ID3D12GraphicsCommandList *list)
         for (RGHandle read : pass.reads)
             transition(barriers, materialize(read), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         for (const Write &write : pass.writes)
-            transition(barriers, materialize(write.handle), D3D12_RESOURCE_STATE_RENDER_TARGET);
+            transition(barriers, materialize(write.handle),
+                       write.unordered ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_RENDER_TARGET);
         if (!barriers.empty())
             list->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
 

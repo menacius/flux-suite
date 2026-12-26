@@ -21,10 +21,9 @@ Item {
         const ago = Math.round((width - hover.point.position.x) / (width / (graph.capacity - 1)))
         return ago >= 0 && ago < graph.count ? ago : -1
     }
-    readonly property point hoverPoint: {
-        graph.count // again when the samples move
-        return hoverAgo >= 0 ? graph.pointAt(hoverAgo) : Qt.point(0, 0)
-    }
+    /* Compared with the count, so that it is read again when the samples move
+     * (the QML compiler drops a read whose value is not used). */
+    readonly property point hoverPoint: hoverAgo >= 0 && hoverAgo < graph.count ? graph.pointAt(hoverAgo) : Qt.point(0, 0)
 
     Rectangle { anchors.fill: parent; color: Theme.gutter; radius: Theme.r(3) }
     SparklineGraph {
@@ -54,8 +53,7 @@ Item {
     ToolTip.visible: hoverAgo >= 0
     ToolTip.delay: 0
     ToolTip.text: {
-        if (hoverAgo < 0) return ""
-        graph.count
+        if (hoverAgo < 0 || hoverAgo >= graph.count) return "" // the count: again when the samples move
         const when = hoverAgo === 0 ? qsTr("Now") : qsTr("%1 s ago").arg(hoverAgo)
         return when + "\n" + (describe ? describe(hoverAgo) : format(graph.valueAt(hoverAgo)))
     }

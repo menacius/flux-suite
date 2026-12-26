@@ -16,6 +16,7 @@
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QPointer>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
@@ -63,6 +64,8 @@ public:
     static constexpr int kFrameHeight = 1080;
 
     explicit Teleprompter(QObject *parent = nullptr);
+    /* The interface's, once it has made it; else null. */
+    static Teleprompter *instance() { return s_instance; }
     ~Teleprompter() override;
 
     QString title() const { return m_title; }
@@ -129,6 +132,7 @@ signals:
     void remoteChanged();
 
 private:
+    static QPointer<Teleprompter> s_instance;
     enum class State { Stopped, Paused, Playing };
 
     void load();

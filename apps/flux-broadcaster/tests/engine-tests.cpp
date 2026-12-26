@@ -10,6 +10,7 @@
 #include "engine/media/muxer.h"
 #include "engine/luma-wipes.h"
 #include "engine/scene.h"
+#include "engine/transition-table.h"
 #include "engine/projector-timers.h"
 #include "engine/teleprompter.h"
 #include "engine/d3d12/d3d12-context.h"
@@ -19,6 +20,7 @@
 #include "engine/sources/image-source.h"
 #include "engine/sources/media-source.h"
 #include "engine/plugins/plugin-manager.h"
+#include "flux-render/camera-motion.h"
 
 #include <windows.h>
 #include <filesystem>
@@ -314,6 +316,65 @@ std::string media_source_is_held_for_an_editor()
     return {};
 }
 
+/* A paused file sought and played straight after plays from the new place,
+ * however soon the play comes; only sought, it stays paused there, also when
+ * sought again at once (a slider dragged). FLUX_TEST_MEDIA. */
+std::string media_source_plays_after_a_paused_seek()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    engine::MediaSettings settings;
+    settings.path = path;
+    engine::MediaSource source(settings);
+    const auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    pause(1200);
+    /* At once, while the new place's picture is awaited, and once paused there. */
+    for (const int after : {0, 20, 150, 300, 600}) {
+        const std::string when = "play " + std::to_string(after) + " ms after the seek: ";
+        source.pause();
+        pause(300);
+        if (!source.state().paused)
+            return when + "not paused before it";
+        source.seek(2.0, true);
+        pause(after);
+        if (after >= 20 && (!source.state().paused || std::abs(source.state().position - 2.0) > 0.001))
+            return when + "not shown as paused at the new place";
+        source.play();
+        pause(700);
+        auto state = source.state();
+        std::printf("  %s%s, position %.3f\n", when.c_str(), state.paused ? "paused" : "playing", state.position);
+        if (state.paused)
+            return when + "stayed paused";
+        if (state.position < 2.3 || state.position > 3.0)
+            return when + "plays from the wrong place, " + std::to_string(state.position);
+        /* The place sought is forgotten: a pause now is where it plays. */
+        source.pause();
+        pause(200);
+        state = source.state();
+        if (!state.paused || state.position < 2.3)
+            return when + "a later pause went back, " + std::to_string(state.position);
+        source.play();
+        pause(200);
+    }
+    source.pause();
+    pause(300);
+    source.seek(1.0, true);
+    pause(800);
+    if (!source.state().paused || std::abs(source.state().position - 1.0) > 0.001)
+        return "only sought, it did not stay paused at the new place";
+    for (const double at : {1.5, 2.0, 2.5, 3.0}) {
+        source.seek(at, true);
+        pause(100);
+    }
+    pause(700);
+    const auto state = source.state();
+    if (!state.paused || std::abs(state.position - 3.0) > 0.001)
+        return "sought again and again, it did not stay paused at the last place, " + std::to_string(state.position);
+    return {};
+}
+
 /* Preload Video to RAM (decodeToMemory): the whole file is decoded on
  * opening, then plays from memory at its pace, and plays again from the
  * start. FLUX_TEST_MEDIA. */
@@ -578,6 +639,36 @@ std::string transition_sound_follows_the_picture()
 /* A stinger's sound goes by its transition point; the T-bar holds a
  * transition where it is; fade to black takes its time; a hidden layer is
  * drawn until its hide transition is over. */
+std::string transition_table_rules()
+{
+    engine::TransitionTable table;
+    const auto runs = [&](engine::SceneId from, engine::SceneId to, std::set<engine::TransitionTable::Camera> leaving = {},
+                          std::set<engine::TransitionTable::Camera> coming = {}) {
+        const engine::TransitionRule *rule = table.resolve(from, to, leaving, coming);
+        return rule ? rule->transition : 0;
+    };
+    table.rules = {{{0, "1", "2"}, {10}}, {{0, "1", ""}, {11}}, {{0, "", "3"}, {12}},
+                   {{7, "wide", "close"}, {20}}, {{7, "wide", ""}, {21}}, {{7, "", "wide"}, {22}}};
+    if (runs(1, 2) != 10 || runs(1, 3) != 11 || runs(2, 3) != 12 || runs(2, 1) != 0)
+        return "scenes: the exact pair, then from it to any, then from any to it";
+    if (runs(1, 1) != 0 || runs(3, 3) != 12)
+        return "a scene that stays has a rule from it to any";
+    if (runs(3, 3, {{7, "wide"}}, {{7, "close"}}) != 20 || runs(3, 3, {{7, "wide"}}, {{7, "high"}}) != 21 ||
+        runs(2, 2, {{7, "high"}}, {{7, "wide"}}) != 22 || runs(2, 2, {{7, "high"}}, {{7, "close"}}) != 0)
+        return "cameras of the scene on air";
+    if (runs(2, 2, {{7, ""}}, {{7, "wide"}}) != 22 || runs(2, 2, {{7, "wide"}}, {{7, ""}}) != 21)
+        return "a camera the timeline chooses fits only any";
+    if (runs(2, 1, {{7, "wide"}}, {{7, "close"}}) != 20 || runs(1, 2, {{7, "wide"}}, {{7, "close"}}) != 10)
+        return "between scenes, their own rule goes before the cameras'";
+    if (runs(2, 1, {{7, "wide"}}, {{8, "close"}}) != 0 || runs(2, 1, {}, {{7, "wide"}}) != 0 ||
+        runs(2, 1, {{7, "wide"}}, {{7, "wide"}, {7, "close"}}) != 0)
+        return "a camera rule without a change of camera";
+    table.enabled = false;
+    if (runs(1, 2) != 0 || runs(1, 3) != 12 || runs(2, 2, {{7, "wide"}}, {{7, "close"}}) != 0)
+        return "off, only the scenes' own overrides hold";
+    return {};
+}
+
 std::string transition_rules()
 {
     using engine::TransitionKind;
@@ -754,18 +845,28 @@ std::string plugin_loads_and_registers()
     std::error_code ec;
     std::filesystem::copy_file("C:/Windows/System32/version.dll", other / "not-a-plugin.dll",
                                std::filesystem::copy_options::overwrite_existing, ec);
+    /* One the user turned off is listed, and its DLL is left alone. */
+    std::filesystem::copy_file("C:/Windows/System32/version.dll", other / "turned-off.dll",
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    plugins.setDisabled({"Turned-Off"});
     plugins.loadFolder(other.string());
+    plugins.setDisabled({});
+    std::filesystem::remove_all(other, ec);
 
-    bool example = false, refused = false;
+    bool example = false, refused = false, off = false;
     for (const auto &p : plugins.plugins()) {
         std::printf("  %s: %s %s\n", p.name.c_str(), p.loaded ? "loaded" : "not loaded", p.error.c_str());
-        example |= p.name == "flux-example-plugin" && p.loaded && p.offers.size() == 3;
+        example |= p.name == "flux-example-plugin" && p.loaded && p.offers.size() == 5 && p.title == "Example" &&
+                   p.icon == "variable" && p.version == "1.0";
+        off |= p.name == "turned-off" && !p.loaded && p.disabled && p.error.empty();
         refused |= p.name == "not-a-plugin" && !p.loaded && p.error.find("flux_plugin_load") != std::string::npos;
     }
     if (!example)
-        return "the example did not load with its three offers";
+        return "the example did not load with its name and five offers";
     if (!refused)
         return "a DLL that is not a plugin was not refused";
+    if (!off || GetModuleHandleW(L"turned-off.dll"))
+        return "a plugin that is turned off was loaded";
     if (!media::audio_filter_kind_known("com.flux.example.tremolo"))
         return "the tremolo filter is not known";
     if (!plugins.hasSourceKind("com.flux.example.plasma"))
@@ -798,6 +899,34 @@ std::string plugin_source_pushes_pictures()
     engine::PluginSource missing("com.example.nothing", {});
     if (missing.status().find("not installed") == std::string::npos)
         return "a missing plugin's source does not say so: " + missing.status();
+    return {};
+}
+
+std::string plugin_automations()
+{
+    auto &plugins = engine::PluginManager::instance();
+    const std::string dll = "flux-example-plugin";
+    if (plugins.automations().size() != 2 || !plugins.hasAutomation(dll, "counter", false) ||
+        plugins.hasAutomation(dll, "counter", true) || plugins.hasAutomation("nobody", "counter", false))
+        return "the condition and the action are not told apart";
+    const auto fields = plugins.describeAutomation(dll, "count", true, {});
+    if (fields.size() != 1 || fields[0].key != "count" || fields[0].type != FLUX_FIELD_NUMBER || fields[0].value != "1")
+        return "the action does not describe its number";
+    int looks = 0;
+    engine::PluginAppServices services;
+    services.automationChanged = [&looks] { ++looks; };
+    plugins.setAppServices(services);
+    if (plugins.testAutomation(dll, "counter", {{"count", "3"}}))
+        return "the condition is true from the start";
+    plugins.runAutomation(dll, "count", {{"count", "2"}});
+    if (plugins.testAutomation(dll, "counter", {{"count", "3"}}))
+        return "true at 2 of 3";
+    plugins.runAutomation(dll, "count", {{"count", "1"}});
+    plugins.setAppServices({});
+    if (!plugins.testAutomation(dll, "counter", {{"count", "3"}}) || looks != 2)
+        return "not true at 3, or the host was not told";
+    if (plugins.testAutomation("nobody", "counter", {}))
+        return "a missing plugin's condition is true";
     return {};
 }
 
@@ -1417,6 +1546,14 @@ std::string gpu_stall_names_the_missing_signal()
     for (const char *part : {"GPU stall", "the test producer: value 1, signalled 0  <-- MISSING", "the GPU went on"})
         if (written.find(part) == std::string::npos)
             return std::string("the log lacks '") + part + "': " + written;
+
+    /* The interface's signal that never comes: the engine signals it itself. */
+    context.beginFrame();
+    context.waitOnQueue(late.Get(), 2, "the test interface", true);
+    context.endFrame();
+    context.waitForGpu();
+    if (late->GetCompletedValue() < 2)
+        return "a releasable wait was not released";
     return {};
 }
 
@@ -1465,6 +1602,123 @@ std::string stream_gives_up_as_told()
     return {};
 }
 
+/* A virtual set camera's clock: once, loop and bounce, forwards and
+ * backwards; and the operator's adjustment of the camera. */
+std::string camera_clock_rules()
+{
+    using flux::render::CameraClock;
+    std::string error;
+    const auto at = [&](const char *what, const CameraClock &clock, double now, double wanted, bool backwards) {
+        bool back = false;
+        const double got = clock.position(now, &back);
+        if (std::abs(got - wanted) > 1e-9 || back != backwards)
+            error += std::string(what) + " is at " + std::to_string(got) + (back ? " backwards; " : " forwards; ");
+    };
+    using Mode = CameraClock::Mode;
+    CameraClock once{true, Mode::Once, 100, 0, 1, 10};
+    at("once", once, 104, 4, false);
+    at("once, later", once, 130, 10, false);
+    if (!once.playing(104) || once.playing(130) || !once.ended(130))
+        error += "once does not end; ";
+    CameraClock reverse{true, Mode::Once, 100, 10, -2, 10};
+    at("reverse at double speed", reverse, 103, 4, true);
+    at("reverse, later", reverse, 130, 0, true);
+    if (!reverse.ended(130))
+        error += "reverse does not end; ";
+    CameraClock loop{true, Mode::Loop, 100, 8, 1, 10};
+    at("loop", loop, 105, 3, false);
+    CameraClock back{true, Mode::Loop, 100, 2, -1, 10};
+    at("loop in reverse", back, 105, 7, true);
+    if (loop.ended(1000) || !loop.playing(1000))
+        error += "loop ends; ";
+    CameraClock bounce{true, Mode::Bounce, 100, 0, 1, 10};
+    at("bounce out", bounce, 106, 6, false);
+    at("bounce back", bounce, 113, 7, true);
+    at("bounce again", bounce, 123, 3, false);
+    CameraClock held{true, Mode::Loop, 100, 6, 0, 10};
+    at("held", held, 500, 6, false);
+    if (held.playing(500))
+        error += "held plays; ";
+
+    /* As another process sees it (the Graphics renderer, on QPC): the same place. */
+    const double started = media::now_seconds();
+    CameraClock shared{true, Mode::Once, media::shared_seconds(started), 0, 1, 10};
+    const double other = double(media::qpc_now()) / double(media::qpc_frequency());
+    if (std::abs(shared.position(other + 4) - 4) > 0.05)
+        error += "another process sees it at " + std::to_string(shared.position(other + 4)) + "; ";
+
+    flux::render::Camera camera;
+    camera.eye = {0, 1.5f, 4};
+    camera.target = {0, 1.5f, 0};
+    camera.aperture = 0.05f;
+    camera.focusDistance = 4;
+    flux::render::CameraAdjust by;
+    by.right = 1;
+    by.forward = 2;
+    by.blur = 0.5f;
+    const auto moved = flux::render::adjusted(camera, by);
+    if (std::abs(moved.eye.x - 1) > 1e-4 || std::abs(moved.eye.z - 2) > 1e-4 || std::abs(moved.aperture - 0.025f) > 1e-6 ||
+        std::abs(moved.focusDistance - 2) > 1e-4)
+        error += "the camera is not moved as asked; ";
+    return error;
+}
+
+/* How a layer lies on the canvas: fitted, at its scale when the source
+ * changes size, and in each kind of bounding box. */
+std::string layer_bounds_rules()
+{
+    using namespace flux::broadcaster::engine;
+    std::string error;
+    const Canvas canvas{1920, 1080, 60};
+    const auto is = [&error](const char *what, const LayerTransform &t, float x, float y, float w, float h) {
+        if (std::abs(t.x - x) > 0.05f || std::abs(t.y - y) > 0.05f || std::abs(t.width - w) > 0.05f ||
+            std::abs(t.height - h) > 0.05f)
+            error += std::string(what) + " at " + std::to_string(t.x) + "," + std::to_string(t.y) + " " +
+                     std::to_string(t.width) + "x" + std::to_string(t.height) + "; ";
+    };
+    LayerTransform t;
+    is("fitted", content_transform(canvas, 1000, 1000, t), 420, 0, 1080, 1080);
+    t.cropLeft = 500;
+    is("fitted and cropped", content_transform(canvas, 1000, 1000, t), 690, 0, 540, 1080);
+
+    t = LayerTransform{};
+    t.fit = false;
+    t.x = 100, t.y = 50, t.width = 400, t.height = 200;
+    is("a rectangle of old", content_transform(canvas, 1000, 1000, t), 100, 50, 400, 200);
+    t.forWidth = 800, t.forHeight = 400;
+    is("at its scale", content_transform(canvas, 1600, 400, t), 100, 50, 800, 200);
+    /* Turned by 90 degrees its top left corner is at the right (400, -50). */
+    t.rotation = 90;
+    is("turned, its corner in place", content_transform(canvas, 1600, 400, t), -100, 250, 800, 200);
+
+    t = LayerTransform{};
+    t.fit = false;
+    t.x = 100, t.y = 100, t.width = 400, t.height = 400;
+    const auto in = [&](LayerBounds bounds, int align) {
+        t.bounds = bounds;
+        t.boundsAlign = align;
+        return content_transform(canvas, 800, 400, t);
+    };
+    is("stretch", in(LayerBounds::Stretch, 4), 100, 100, 400, 400);
+    is("inner", in(LayerBounds::ScaleInner, 4), 100, 200, 400, 200);
+    is("inner, top", in(LayerBounds::ScaleInner, 0), 100, 100, 400, 200);
+    is("outer", in(LayerBounds::ScaleOuter, 4), -100, 100, 800, 400);
+    is("outer, left", in(LayerBounds::ScaleOuter, 3), 100, 100, 800, 400);
+    is("to width", in(LayerBounds::ScaleToWidth, 8), 100, 300, 400, 200);
+    is("to height", in(LayerBounds::ScaleToHeight, 4), -100, 100, 800, 400);
+    is("maximum size", content_transform(canvas, 100, 50, (t.bounds = LayerBounds::MaxOnly, t)), 250, 275, 100, 50);
+    t.boundsCrop = true;
+    const LayerTransform cut = in(LayerBounds::ScaleOuter, 3);
+    is("outer, cut", cut, 100, 100, 400, 400);
+    if (cut.cropLeft != 0 || std::abs(cut.cropRight - 400) > 0.05f)
+        error += "the wrong side is cut; ";
+    /* Turned with the box: at its top becomes at its right. */
+    t.boundsCrop = false;
+    t.rotation = 90;
+    is("turned in the box", in(LayerBounds::ScaleInner, 1), 200, 200, 400, 200);
+    return error;
+}
+
 int main()
 {
     const std::vector<std::pair<const char *, std::function<std::string()>>> tests = {
@@ -1480,6 +1734,7 @@ int main()
         {"media source starts at the transition point", media_source_starts_at_the_transition_point},
         {"media source stops by its start rule", media_source_stops_by_its_start_rule},
         {"media source is held for an editor", media_source_is_held_for_an_editor},
+        {"media source plays after a paused seek", media_source_plays_after_a_paused_seek},
         {"media source plays decoded from memory", media_source_plays_decoded_from_memory},
         {"media source leaves out a stream", media_source_leaves_out_a_stream},
         {"media source holds and closes", media_source_holds_and_closes},
@@ -1487,6 +1742,7 @@ int main()
         {"media settings change in place", media_settings_change_in_place},
         {"transition sound follows the picture", transition_sound_follows_the_picture},
         {"transition rules", transition_rules},
+        {"transition table rules", transition_table_rules},
         {"connection quality rules", connection_quality_rules},
         {"stream gives up as told", stream_gives_up_as_told},
         {"mixer mono and pan", mixer_mono_and_pan},
@@ -1499,8 +1755,11 @@ int main()
         {"plugin loads and registers", plugin_loads_and_registers},
         {"plugin audio filter runs", plugin_audio_filter_runs},
         {"plugin source pushes pictures", plugin_source_pushes_pictures},
+        {"plugin automations", plugin_automations},
         {"plugin vendor requests", plugin_vendor_requests},
         {"OpenEXR image decodes", exr_image_decodes},
+        {"virtual set camera clock rules", camera_clock_rules},
+        {"layer bounds rules", layer_bounds_rules},
         {"GPU stall names the missing signal", gpu_stall_names_the_missing_signal},
     };
     int failed = 0;

@@ -8,7 +8,6 @@ import Flux.Broadcaster
 Flickable {
     id: controls
     property var hotkeys: ({})
-    readonly property var current: EngineController.transitions.find(t => t.id === EngineController.currentTransition) || ({})
 
     implicitWidth: 150
     implicitHeight: column.implicitHeight
@@ -36,7 +35,7 @@ Flickable {
                      tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.onAccent
                      enabled: !EngineController.transitioning
                      onClicked: EngineController.transition()
-                     ToolTip.visible: hovered; ToolTip.text: qsTr("%1 to preview (%2)").arg(controls.current.name || "").arg(controls.hotkeys.fade || "–") }
+                     ToolTip.visible: hovered; ToolTip.text: qsTr("%1 to preview (%2)").arg(EngineController.nextTransition.name || "").arg(controls.hotkeys.fade || "–") }
 
         /* The T-bar: a transition by hand. */
         Slider {
@@ -44,7 +43,9 @@ Flickable {
             Layout.fillWidth: true
             from: 0
             to: 1
-            enabled: EngineController.tbar > 0 || (!EngineController.transitioning && controls.current.kind !== "cut" && controls.current.kind !== "stinger")
+            /* Held, it stays on: the transition starts before the bar has a
+             * value, and a bar that goes off lets go of the pointer. */
+            enabled: pressed || EngineController.tbar > 0 || (!EngineController.transitioning && EngineController.nextTransition.hasDuration === true)
             onMoved: EngineController.setTbar(value)
             onPressedChanged: if (!pressed) { EngineController.releaseTbar(); value = EngineController.tbar }
             Connections {
@@ -73,7 +74,7 @@ Flickable {
             Layout.fillWidth: true
             Text {
                 Layout.fillWidth: true
-                text: qsTr("Quick")
+                text: Theme.capitals(qsTr("Quick"))
                 color: Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize

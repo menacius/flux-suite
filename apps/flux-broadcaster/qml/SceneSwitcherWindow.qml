@@ -9,9 +9,9 @@ import Flux.Broadcaster
 FluxWindow {
     id: win
     title: qsTr("Scene Automations")
-    width: 1020
+    width: 1180
     height: 700
-    minimumWidth: 800
+    minimumWidth: 860
     minimumHeight: 500
 
     property int macroId: 0
@@ -43,6 +43,14 @@ FluxWindow {
         draft = d
         commit()
     }
+    /* The colour is kept when the popup closes: every edit remakes the rows. */
+    property var colorKeep: null
+    property string colorNow
+    function chooseColor(item, value, keep) {
+        colorKeep = keep
+        colorNow = String(value)
+        colorPopup.choose(item, value, (c) => { win.colorNow = String(c); item.color = c })
+    }
     function setField(list, i, key, value) { mutate(d => { d[list][i][key] = value }) }
     function addTo(list, entry) { mutate(d => { d[list].push(entry) }) }
     function removeFrom(list, i) { mutate(d => { d[list].splice(i, 1) }) }
@@ -66,6 +74,7 @@ FluxWindow {
         target: EngineController
         function onScenesChanged() { if (win.visible) ++win.stamp }
         function onKeysChanged() { if (win.visible) ++win.stamp }
+        function onTitleSetupsChanged() { if (win.visible) ++win.stamp }
     }
     Timer {
         interval: 500; repeat: true; running: win.visible
@@ -98,12 +107,14 @@ FluxWindow {
             sourceComponent: fieldItem.field.kind === "choice" ? pickField
                            : fieldItem.field.kind === "number" ? numberField
                            : fieldItem.field.kind === "days" ? daysField
+                           : fieldItem.field.kind === "color" ? colorField
                            : fieldItem.field.kind === "front" ? frontField : textField
         }
         Component {
             id: pickField
             SettingChoice {
                 implicitWidth: fieldItem.field.width
+                iconName: fieldItem.field.icon || "dots"
                 options: fieldItem.field.options
                 value: String(fieldItem.now)
                 missing: fieldItem.field.missing || ""
@@ -149,6 +160,24 @@ FluxWindow {
             }
         }
         Component {
+            id: colorField
+            Rectangle {
+                id: swatch
+                implicitWidth: fieldItem.field.width
+                implicitHeight: 26
+                radius: Theme.r(4)
+                color: String(fieldItem.now) || "white"
+                border.color: swatchHover.hovered ? Theme.bright : Theme.borderStrong
+                HoverHandler { id: swatchHover; cursorShape: Qt.PointingHandCursor }
+                /* A change draws the row anew, and this swatch with it: the
+                 * popup hangs from the window. */
+                TapHandler { onTapped: win.chooseColor(swatch, fieldItem.now, (c) => win.setField(list, at, key, c))
+                             readonly property string list: fieldItem.list
+                             readonly property int at: fieldItem.at
+                             readonly property string key: fieldItem.field.key }
+            }
+        }
+        Component {
             id: frontField
             FluxButton {
                 compact: true
@@ -175,14 +204,26 @@ FluxWindow {
         property string list
         property string title
         property bool movable: true
+        /* The controls of what the row holds, and a line under them. Its width
+         * is the row's, not the controls': those are sized by what they hold. */
+        property var fields: []
+        readonly property var controls: fields.filter(f => f.kind !== "note")
+        readonly property var note: fields.find(f => f.kind === "note") || null
         Layout.fillWidth: true
-        implicitHeight: holder.contentHeight + 16
+        implicitHeight: holder.contentHeight + 16 + (note ? noteText.implicitHeight + 8 : 0)
         color: Theme.raised
         radius: Theme.r(6)
         border.color: Theme.border
+        FormHint {
+            id: noteText
+            visible: entry.note !== null
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 8 }
+            color: entry.note && entry.note.warning ? Theme.warning : Theme.muted
+            text: entry.note ? entry.note.label : ""
+        }
         RowLayout {
-            anchors.fill: parent
-            anchors.margins: 8
+            anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
+            height: holder.contentHeight
             spacing: 8
             Flow {
                 id: holder
@@ -201,6 +242,15 @@ FluxWindow {
 
     windowContent: ColumnLayout {
       spacing: 0
+      property FluxColorPopup popup: FluxColorPopup {
+          id: colorPopup
+          onClosed: {
+              const keep = win.colorKeep
+              win.colorKeep = null
+              if (keep)
+                  Qt.callLater(() => keep(win.colorNow))
+          }
+      }
       RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
@@ -209,7 +259,7 @@ FluxWindow {
         /* The macros. */
         Rectangle {
             Layout.fillHeight: true
-            Layout.preferredWidth: 300
+            Layout.preferredWidth: 370
             color: Theme.gutter
             ColumnLayout {
                 anchors.fill: parent
@@ -411,16 +461,18 @@ FluxWindow {
                         id: cond
                         required property var modelData
                         list: "conditions"
+                        fields: (win.stamp, SceneSwitcher.fields("conditions", modelData))
                         Layout.leftMargin: 14
                         Layout.rightMargin: 14
                         content: [
-                            Label { text: win.typeLabel(SceneSwitcher.conditionTypes, cond.modelData.type) + ":"; color: Theme.text; font.weight: Font.DemiBold },
+                            Label { height: 28; text: win.typeLabel(SceneSwitcher.conditionTypes, cond.modelData.type) + ":"; color: Theme.text; font.weight: Font.DemiBold },
                             FormCheck {
+                                height: 28
                                 text: qsTr("not"); checked: cond.modelData.not === true
                                 onToggled: win.setField("conditions", cond.index, "not", checked)
                             },
                             Repeater {
-                                model: (win.stamp, SceneSwitcher.fields("conditions", cond.modelData))
+                                model: cond.controls
                                 delegate: FieldItem {
                                     required property var modelData
                                     field: modelData
@@ -460,7 +512,7 @@ FluxWindow {
                     }
                     Item { Layout.fillWidth: true }
                     SettingChoice {
-                        implicitWidth: 190
+                        implicitWidth: 280
                         options: SceneSwitcher.actionTypes
                         value: ""
                         missing: qsTr("Add an action…")
@@ -473,12 +525,13 @@ FluxWindow {
                         id: act
                         required property var modelData
                         list: "actions"
+                        fields: (win.stamp, SceneSwitcher.fields("actions", modelData))
                         Layout.leftMargin: 14
                         Layout.rightMargin: 14
                         content: [
-                            Label { text: (act.index + 1) + ". " + win.typeLabel(SceneSwitcher.actionTypes, act.modelData.type) + ":"; color: Theme.text; font.weight: Font.DemiBold },
+                            Label { height: 28; text: (act.index + 1) + ". " + win.typeLabel(SceneSwitcher.actionTypes, act.modelData.type) + ":"; color: Theme.text; font.weight: Font.DemiBold },
                             Repeater {
-                                model: (win.stamp, SceneSwitcher.fields("actions", act.modelData))
+                                model: act.controls
                                 delegate: FieldItem {
                                     required property var modelData
                                     field: modelData
@@ -515,6 +568,7 @@ FluxWindow {
                 }
                 FluxSwitch {
                     Layout.leftMargin: 14
+                    Layout.rightMargin: 14
                     text: qsTr("Switch back when the conditions stop being true")
                     hint: qsTr("The scene that was on the program before this macro's scene action returns, if the program is still on that scene.")
                     checked: win.draft.revert === true

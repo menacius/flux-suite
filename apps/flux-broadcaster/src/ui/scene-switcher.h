@@ -12,7 +12,8 @@
  *    conditions: [{type, not, hold (s), ...}], actions: [{type, ...}]}
  * What else a condition or action holds, per type, is described once, by
  * fields(): the window draws its controls from it, and a new entry starts with
- * its defaults. Variables (the "variable" condition and action, and ${name}
+ * its defaults. The types of plugins (register_automation of the SDK) are
+ * "plugin:<DLL>/<id>". Variables (the "variable" condition and action, and ${name}
  * in texts) last as long as the app runs. */
 
 #include <QHash>
@@ -44,6 +45,13 @@ class SceneSwitcher : public QObject {
 
 public:
     explicit SceneSwitcher(QObject *parent = nullptr);
+    ~SceneSwitcher() override;
+    /* The interface's, once it has made it; else null. */
+    static SceneSwitcher *instance() { return s_instance; }
+
+    /* Looks at the conditions now, not at the next quarter of a second: what
+     * a plugin's condition is about has changed. */
+    void look();
 
     bool enabled() const { return m_enabled; }
     void setEnabled(bool on);
@@ -67,8 +75,8 @@ public:
     Q_INVOKABLE QVariantMap newCondition(const QString &type) const;
     Q_INVOKABLE QVariantMap newAction(const QString &type) const;
     /* The controls of a condition (list "conditions") or an action, as it is
-     * now: [{key, kind ("choice", "number", "text", "days", "front"), label,
-     * def, options [{id, label, value}], missing, placeholder, suffix, width,
+     * now: [{key, kind ("choice", "number", "text", "color", "days", "front", "note": only a text), label,
+     * def, options [{id, label, value}], missing, icon, placeholder, suffix, width,
      * from, to}]. */
     Q_INVOKABLE QVariantList fields(const QString &list, const QVariantMap &entry) const;
     /* The window in front: {title, exe}. */
@@ -97,12 +105,16 @@ private:
         qint64 start = 0, ms = 0;
     };
 
+    static SceneSwitcher *s_instance;
+
     void tick();
+    void lookAtMacros();
     bool evaluate(const QVariantMap &macro, Runtime &runtime, qint64 now);
     bool condition(const QVariantMap &condition, int index, Runtime &runtime, qint64 now);
     void fire(const QVariantMap &macro, Runtime &runtime, qint64 now);
     void runScript(Runtime &runtime, qint64 now);
     void perform(const QVariantMap &action, Runtime &runtime);
+    void performSet(const QVariantMap &action); /* the virtual set ones */
     void goToScene(int scene, Runtime *runtime, int transition = 0, int ms = 0);
     void fadeStep();
     /* ${name} replaced by the variable's value. */
@@ -129,5 +141,6 @@ private:
     QTimer m_timer;
     QString m_lastRun;
     bool m_started = false;
+    bool m_looking = false, m_lookAgain = false; /* inside tick(); look() came meanwhile */
     QVariantMap m_front; /* the window in front, this tick */
 };

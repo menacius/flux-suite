@@ -4,14 +4,22 @@ import QtQuick.Layouts
 import Flux.Broadcaster
 
 /* Scene Transitions, as OBS's dock: the one in use, its duration, and add,
- * remove and properties. A scene's own override is in its right-click menu. */
+ * remove and properties, and the transition table. A scene's own override is
+ * in its right-click menu too. */
 Panel {
     id: dock
     title: qsTr("Scene Transitions")
 
     readonly property var current: EngineController.transitions.find(t => t.id === EngineController.currentTransition) || ({})
 
+    /* What the next take runs, where the transition table (or the scene's own
+     * override) says so. */
+    readonly property var next: EngineController.studioMode ? EngineController.nextTransition : ({})
+
+    function openTable() { table.open() }
+
     TransitionSettingsWindow { id: properties }
+    TransitionTableWindow { id: table }
 
     ColumnLayout {
         anchors.fill: parent
@@ -52,6 +60,18 @@ Panel {
                 onClicked: properties.edit(EngineController.currentTransition)
             }
             Item { Layout.fillWidth: true }
+            FluxButton {
+                iconName: "table"; compact: true
+                checked: EngineController.transitionTableEnabled && EngineController.transitionTable.length > 0
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Transition table: by the scene or camera that leaves and the one that comes")
+                onClicked: dock.openTable()
+            }
+        }
+        FormHint {
+            Layout.fillWidth: true
+            visible: dock.next.rule === true
+            text: dock.next.hasDuration ? qsTr("Next, by the table: %1, %2 ms").arg(dock.next.name || "").arg(dock.next.ms || 0)
+                                        : qsTr("Next, by the table: %1").arg(dock.next.name || "")
         }
         Item { Layout.fillHeight: true }
     }

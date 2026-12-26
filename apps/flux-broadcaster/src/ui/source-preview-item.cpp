@@ -3,8 +3,9 @@
 #include "engine-controller.h"
 #include "../engine/engine.h"
 
-#include <QPainter>
+#include <QCoreApplication>
 
+#include <atomic>
 #include <map>
 
 using namespace flux::broadcaster::engine;
@@ -12,12 +13,13 @@ using namespace flux::broadcaster::engine;
 namespace {
 /* The items showing a source, each with its source. */
 std::map<SourcePreviewItem *, int> g_items;
+/* A picture arrived that the interface has not looked at yet. */
+std::atomic<bool> g_arrived{false};
 } // namespace
 
-SourcePreviewItem::SourcePreviewItem(QQuickItem *parent) : QQuickPaintedItem(parent)
+SourcePreviewItem::SourcePreviewItem(QQuickItem *parent) : PictureItem(parent)
 {
-    setAntialiasing(true);
-    m_timer.setInterval(33);
+    m_timer.setInterval(250);
     connect(&m_timer, &QTimer::timeout, this, &SourcePreviewItem::poll);
 }
 
@@ -33,31 +35,32 @@ void SourcePreviewItem::setSource(int source)
         return;
     m_source = source;
     m_serial = 0;
-    const bool had = hasPicture();
-    m_image = {};
+    setPicture({});
     updateRegistration();
-    update();
     emit sourceChanged();
-    if (had)
-        emit pictureChanged();
 }
 
-double SourcePreviewItem::aspect() const
+void SourcePreviewItem::setLive(bool live)
 {
-    return m_image.isNull() || m_image.height() == 0 ? 16.0 / 9.0 : double(m_image.width()) / m_image.height();
+    if (live == m_live)
+        return;
+    m_live = live;
+    updateRegistration();
+    emit liveChanged();
 }
 
 void SourcePreviewItem::itemChange(ItemChange change, const ItemChangeData &value)
 {
-    QQuickPaintedItem::itemChange(change, value);
+    PictureItem::itemChange(change, value);
     if (change == ItemVisibleHasChanged || change == ItemSceneChange)
         QMetaObject::invokeMethod(this, &SourcePreviewItem::updateRegistration, Qt::QueuedConnection);
 }
 
-/* Shown while visible in a window with a source. */
+/* Shown while visible in a window with a source; one that stands still, until
+ * it has its picture. */
 void SourcePreviewItem::updateRegistration()
 {
-    const bool wanted = m_source > 0 && isVisible() && window();
+    const bool wanted = m_source > 0 && isVisible() && window() && (m_live || !hasPicture());
     if (wanted) {
         auto found = g_items.find(this);
         if (found == g_items.end() || found->second != m_source) {
@@ -81,7 +84,24 @@ void SourcePreviewItem::publish()
     for (const auto &[item, source] : g_items)
         if (std::find(ids.begin(), ids.end(), SourceId(source)) == ids.end())
             ids.push_back(SourceId(source));
+    /* Each picture is shown as it arrives, not when a timer next looks:
+     * that keeps the source's own pace. */
+    engine->setSourcePreviewListener([] {
+        if (!g_arrived.exchange(true) && QCoreApplication::instance())
+            QMetaObject::invokeMethod(QCoreApplication::instance(), &SourcePreviewItem::pollAll, Qt::QueuedConnection);
+    });
     engine->setSourcePreviews(std::move(ids));
+}
+
+void SourcePreviewItem::pollAll()
+{
+    g_arrived = false;
+    std::vector<SourcePreviewItem *> items;
+    for (const auto &[item, source] : g_items)
+        items.push_back(item);
+    for (SourcePreviewItem *item : items)
+        if (g_items.count(item))
+            item->poll();
 }
 
 void SourcePreviewItem::poll()
@@ -90,37 +110,24 @@ void SourcePreviewItem::poll()
     if (!engine || m_source <= 0)
         return;
     Engine::SceneThumbnail picture;
-    /* Stopped or gone: nothing to show (not its last picture). */
-    if (!engine->source(SourceId(m_source)) || !engine->sourcePreview(SourceId(m_source), picture)) {
-        if (!m_image.isNull() && !engine->source(SourceId(m_source))) {
-            m_image = {};
+    if (!engine->sourcePreview(SourceId(m_source), picture)) {
+        /* Stopped or gone: nothing to show (not its last picture). */
+        if (hasPicture() && !engine->source(SourceId(m_source))) {
             m_serial = 0;
-            update();
-            emit pictureChanged();
+            setPicture({});
         }
         return;
     }
     if (picture.serial == m_serial)
         return;
-    m_serial = picture.serial;
-    const bool had = hasPicture();
-    const double before = aspect();
-    m_image = QImage(picture.rgba.data(), int(picture.width), int(picture.height), int(picture.width) * 4,
-                     QImage::Format_RGBA8888)
-                  .copy();
-    update();
-    if (!had || before != aspect())
-        emit pictureChanged();
-}
-
-void SourcePreviewItem::paint(QPainter *painter)
-{
-    if (m_image.isNull())
+    if (!engine->source(SourceId(m_source))) {
+        setPicture({});
         return;
-    const QSizeF area = size();
-    QSizeF fitted = QSizeF(m_image.size()).scaled(area, Qt::KeepAspectRatio);
-    const QRectF target((area.width() - fitted.width()) / 2, (area.height() - fitted.height()) / 2, fitted.width(),
-                        fitted.height());
-    painter->setRenderHint(QPainter::SmoothPixmapTransform);
-    painter->drawImage(target, m_image);
+    }
+    m_serial = picture.serial;
+    setPicture(QImage(picture.rgba.data(), int(picture.width), int(picture.height), int(picture.width) * 4,
+                      QImage::Format_RGBA8888)
+                   .copy());
+    if (!m_live)
+        updateRegistration();
 }

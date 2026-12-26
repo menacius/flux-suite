@@ -62,6 +62,8 @@ RowLayout {
                 id: preview
                 anchors.fill: parent
                 anchors.margins: 1
+                /* Room for the picker's status line below the picture. */
+                anchors.bottomMargin: regionPicker.visible ? 1 + regionPicker.statusHeight : 1
                 source: view.source
             }
             Text {
@@ -75,6 +77,16 @@ RowLayout {
                 color: Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSize
+            }
+            /* A plugin filter with regions to choose takes the picture's place. */
+            FilterPicker {
+                id: regionPicker
+                overPreview: preview.hasPicture
+                anchors.fill: parent
+                anchors.margins: 1
+                pane: view.active
+                visible: view.active !== null && view.active.selectedKind !== null
+                         && view.active.selectedKind.pickable === true && view.active.selected.enabled
             }
         }
         Flickable {

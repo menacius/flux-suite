@@ -2201,7 +2201,8 @@ static bool set_gpu_layer_lighting_params(
         ? (mm->has_roughness ? mm->roughness : 0.5)
         : layer.material_roughness.evaluate(local_time);
     const double emission_value = mm
-        ? (mm->has_emission || !mm->emission_map.empty() ? 1.0 : 0.0)
+        ? (mm->has_emission || !mm->emission_map.empty()
+               ? (mm->emission_strength_edited ? mm->emission_strength : 1.0) : 0.0)
         : layer.material_emissive_intensity.evaluate(local_time);
     double ior_scale = material_ior_reflectance_scale(layer, local_time);
     if (mm) {
@@ -3727,6 +3728,81 @@ static bool gpu_layer_receives_shadow_map(
     return false;
 }
 
+/* How a scene lies on a surface of this size, in units of the title: 0..1 of
+ * the surface shows `span` of the scene, moved by `shift` (flux::render::Card).
+ * With the scene masks' layout, in source-registration.inc. */
+static void scene_surface_fit(const TitleGpuRenderSession::SceneSurfacePicture &picture, double width, double height,
+                              float &span_x, float &span_y, float &shift_x, float &shift_y);
+
+/* What the editor shows on a surface, as on a scene mask: an opaque picture
+ * with its name. Null on failure. */
+static gs_texture_t *surface_placeholder(TitleGpuRenderSession *session, const fxm::object3d::SceneSurface &surface,
+                                         double width, double height)
+{
+    const double larger = std::max({width, height, 1.0});
+    const int w = std::max(16, int(std::lround(width / larger * 1280.0)));
+    const int h = std::max(16, int(std::lround(height / larger * 1280.0)));
+    const std::string key = surface.name + '|' + std::to_string(w) + 'x' + std::to_string(h) + '|' +
+                            std::to_string(scene_mask_placeholder_color());
+    TitleGpuRenderSession::SurfacePlaceholder &made = session->surface_placeholders[surface.id];
+    if (made.texture && made.key == key)
+        return made.texture;
+    gs_texture_destroy(made.texture);
+    made = {};
+    QImage image(w, h, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::black);
+    cairo_surface_t *target = cairo_image_surface_create_for_data(image.bits(), CAIRO_FORMAT_ARGB32, w, h,
+                                                                  int(image.bytesPerLine()));
+    cairo_t *cr = cairo_create(target);
+    Layer named;
+    named.name = surface.name;
+    paint_scene_mask_placeholder_art(cr, named, 0.0, 0.0, w, h, true);
+    cairo_destroy(cr);
+    cairo_surface_destroy(target);
+    const uint8_t *data = image.constBits();
+    made.texture = gs_texture_create(uint32_t(w), uint32_t(h), GS_BGRA, 1, &data, 0);
+    made.key = key;
+    return made.texture;
+}
+
+/* Width and height of a surface laid flat, in title units: how long 0..1 of
+ * its uv is, as Flux Render measures it (GpuScene::surfaceSize). */
+static QSizeF gpu_surface_size(TitleGpuRenderSession *session, const std::string &id, const Layer &layer,
+                               const fxm::object3d::MeshPart *part, const QVector3D &scale)
+{
+    std::string key;
+    const std::shared_ptr<const fxm::object3d::Mesh> mesh = fxm::object3d::layer_unit_mesh(layer, &key);
+    if (!mesh)
+        return {};
+    TitleGpuRenderSession::SurfaceBox &box = session->surface_boxes[id];
+    if (box.mesh == key && box.scale == scale)
+        return box.size;
+    const std::size_t first = part ? part->first_index : 0;
+    const std::size_t end = std::min(mesh->indices.size(), first + (part ? part->index_count : mesh->indices.size()));
+    double across = 0.0, down = 0.0, share = 0.0;
+    for (std::size_t i = first; i + 2 < end; i += 3) {
+        const auto &a = mesh->vertices[mesh->indices[i]], &b = mesh->vertices[mesh->indices[i + 1]],
+                   &c = mesh->vertices[mesh->indices[i + 2]];
+        const double u1 = b.u - a.u, v1 = b.v - a.v, u2 = c.u - a.u, v2 = c.v - a.v;
+        const double area = u1 * v2 - u2 * v1;
+        if (std::abs(area) < 1e-12 || a.u < -0.5)
+            continue;
+        const QVector3D e1 = QVector3D(float(b.x - a.x), float(b.y - a.y), float(b.z - a.z)) * scale;
+        const QVector3D e2 = QVector3D(float(c.x - a.x), float(c.y - a.y), float(c.z - a.z)) * scale;
+        across += std::abs(area) * ((e1 * float(v2) - e2 * float(v1)) / float(area)).length();
+        down += std::abs(area) * ((e2 * float(u1) - e1 * float(u2)) / float(area)).length();
+        share += std::abs(area);
+    }
+    box = {key, scale, share > 0.0 ? QSizeF(across / share, down / share) : QSizeF()};
+    return box.size;
+}
+
+/* The scene on a surface, for the pass that lays it on. */
+struct GpuSurfacePicture {
+    gs_texture_t *texture = nullptr; /* null: dark */
+    float span_x = 1.0f, span_y = 1.0f, shift_x = 0.0f, shift_y = 0.0f;
+};
+
 /* Returns false while the effect is still compiling. */
 static bool draw_gpu_extrusion_walls(
     TitleGpuRenderSession *session,
@@ -3768,7 +3844,7 @@ static bool draw_gpu_extrusion_walls(
     static const fxm::object3d::ModelMaterial kPlainMaterial;
     auto draw_part = [&](const fxm::object3d::ModelMaterial *material,
                          std::uint32_t first_index, std::uint32_t index_count,
-                         bool whole) -> bool {
+                         bool whole, const GpuSurfacePicture *live = nullptr) -> bool {
     gs_eparam_t *image = fxm_effect_param(effect, "image");
     gs_eparam_t *weight_param = fxm_effect_param(effect, "weight");
     gs_eparam_t *mask = fxm_effect_param(effect, "postProjectionMask");
@@ -3839,10 +3915,11 @@ static bool draw_gpu_extrusion_walls(
                                         ? std::clamp(material->alpha, 0.0, 1.0)
                                         : 1.0));
     if (gs_eparam_t *tint = fxm_effect_param(effect, "meshTint")) {
-        /* A texture shows as it is; without one the material colour. */
+        /* A texture shows as it is, but for a colour chosen in Flux;
+         * without one the material colour. */
         float r = 1.0f, g = 1.0f, b = 1.0f;
         if (material && material->has_diffuse_color &&
-            material->diffuse_map.empty()) {
+            (material->diffuse_map.empty() || material->diffuse_edited)) {
             r = static_cast<float>((material->diffuse_color >> 16) & 0xFFu) / 255.0f;
             g = static_cast<float>((material->diffuse_color >> 8) & 0xFFu) / 255.0f;
             b = static_cast<float>(material->diffuse_color & 0xFFu) / 255.0f;
@@ -3877,9 +3954,27 @@ static bool draw_gpu_extrusion_walls(
         gs_effect_set_vec3(basis_params[i], &value);
     }
 
+    if (live) {
+        gs_eparam_t *placed = fxm_effect_param(effect, "surfacePicture");
+        gs_eparam_t *dark = fxm_effect_param(effect, "surfaceDark");
+        gs_eparam_t *texels = fxm_effect_param(effect, "surfaceTexels");
+        if (!placed || !dark || !texels)
+            return false;
+        struct vec4 place;
+        vec4_set(&place, live->span_x, live->span_y, live->shift_x, live->shift_y);
+        gs_effect_set_vec4(placed, &place);
+        gs_effect_set_float(dark, live->texture ? 0.0f : 1.0f);
+        struct vec2 size;
+        vec2_set(&size, live->texture ? float(gs_texture_get_width(live->texture)) : 1.0f,
+                 live->texture ? float(gs_texture_get_height(live->texture)) : 1.0f);
+        gs_effect_set_vec2(texels, &size);
+        if (live->texture)
+            gs_effect_set_texture(image, live->texture);
+    }
+
     gs_matrix_push();
     gs_matrix_set(&model_view);
-    while (gs_effect_loop(effect, "Mesh")) {
+    while (gs_effect_loop(effect, live ? "Surface" : "Mesh")) {
         if (whole)
             raster.extrusion_mesh.draw();
         else
@@ -3889,15 +3984,55 @@ static bool draw_gpu_extrusion_walls(
     return true;
     };
     const std::vector<fxm::object3d::MeshPart> &parts = raster.mesh_placement.parts;
+    /* The surfaces that show a scene. Not in the passes that write depth. */
+    std::vector<fxm::object3d::SceneSurface> surfaces;
+    using SurfaceDraw = TitleGpuRenderSession::SurfaceDraw;
+    const bool scene_only = session->surface_draw == SurfaceDraw::SceneOnly;
+    const bool as_depth = session->depth_output[0] >= 0.5f;
+    if (layer_has_scene_surface(layer) && (scene_only || !as_depth) &&
+        session->surface_draw != SurfaceDraw::WithoutScene &&
+        (!session->scene_surfaces.empty() || session->scene_mask_placeholder_preview_enabled))
+        surfaces = fxm::object3d::scene_surfaces(layer);
+    const auto draw_surface = [&](const fxm::object3d::ModelMaterial *material,
+                                  const fxm::object3d::MeshPart *part) -> bool {
+        for (const fxm::object3d::SceneSurface &surface : surfaces) {
+            if (surface.material != (material ? material->material_name : std::string()))
+                continue;
+            const auto shown = session->scene_surfaces.find(surface.id);
+            const bool chosen = shown != session->scene_surfaces.end();
+            if (!chosen && (scene_only || !session->scene_mask_placeholder_preview_enabled))
+                return true;
+            GpuSurfacePicture live;
+            if (as_depth)
+                return draw_part(material, part ? part->first_index : 0, part ? part->index_count : 0, !part, &live);
+            const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(title, layer, transform_time);
+            const QVector3D &unit = raster.mesh_placement.scale;
+            const QSizeF size = gpu_surface_size(
+                session, surface.id, layer, part,
+                QVector3D(world.mapVector(QVector3D(unit.x(), 0.0f, 0.0f)).length(),
+                          world.mapVector(QVector3D(0.0f, unit.y(), 0.0f)).length(),
+                          world.mapVector(QVector3D(0.0f, 0.0f, unit.z())).length()));
+            if (size.isEmpty())
+                return true;
+            live.texture = chosen ? shown->second.texture
+                                  : surface_placeholder(session, surface, size.width(), size.height());
+            if (chosen && live.texture)
+                scene_surface_fit(shown->second, size.width(), size.height(), live.span_x, live.span_y,
+                                  live.shift_x, live.shift_y);
+            return draw_part(material, part ? part->first_index : 0, part ? part->index_count : 0, !part, &live);
+        }
+        return true;
+    };
     if (!model_materials || parts.empty())
-        return draw_part(nullptr, 0, 0, true);
+        return (scene_only || draw_part(nullptr, 0, 0, true)) && draw_surface(nullptr, nullptr);
     for (const fxm::object3d::MeshPart &part : parts) {
         const fxm::object3d::ModelMaterial *material =
             part.material >= 0 &&
                     part.material < static_cast<int>(model_info.materials.size())
                 ? &model_info.materials[static_cast<std::size_t>(part.material)]
                 : nullptr;
-        if (!draw_part(material, part.first_index, part.index_count, false))
+        if ((!scene_only && !draw_part(material, part.first_index, part.index_count, false)) ||
+            !draw_surface(material, &part))
             return false;
     }
     return true;

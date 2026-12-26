@@ -282,6 +282,75 @@ time.sleep(0.5)
 s = c.request("GetMediaInputStatus", {"inputName": name})["responseData"]
 check("SetMediaInputCursor and play", s["mediaState"] == "OBS_MEDIA_STATE_PLAYING" and 2000 <= s["mediaCursor"] < 4000, str(s))
 
+# ---- cameras of virtual sets ----
+cams = c.request("FluxGetCameraList")["responseData"]
+movers = [x for x in cams["cameras"] if x["cameraLength"] > 0]
+movers = [x for x in movers if x["inputUuid"] == movers[0]["inputUuid"]]
+if len(movers) >= 2:
+    def camera(which):
+        return next(x for x in c.request("FluxGetCameraList")["responseData"]["cameras"]
+                    if (x["inputUuid"], x["cameraId"]) == (which["inputUuid"], which["cameraId"]))
+    ref = [{"inputUuid": x["inputUuid"], "cameraId": x["cameraId"]} for x in movers[:2]]
+    for i in (0, 1):
+        c.request("FluxControlCamera", {**ref[i], "cameraAction": "reset"})
+    c.event("FluxCameraStateChanged", timeout=0.5)
+    c.events = []
+    r = c.request("FluxAdjustCamera", {**ref[0], "cameraMode": "loop", "cameraSpeed": 200})
+    r2 = c.request("FluxControlCamera", {**ref[0], "cameraAction": "restart"})
+    e = c.event("FluxCameraStateChanged")
+    check("FluxControlCamera plays a camera + event", ok(r) and ok(r2) and e and e["eventData"]["cameraId"] == ref[0]["cameraId"])
+    c.request("FluxControlCamera", {**ref[1], "cameraAction": "end"})
+    c.request("FluxControlCamera", {**ref[1], "cameraAction": "reverse"})
+    time.sleep(1.0)
+    one, two = camera(movers[0]), camera(movers[1])
+    check("two cameras of a set at once, one in reverse",
+          one["cameraPlaying"] and not one["cameraBackwards"] and two["cameraPlaying"] and two["cameraBackwards"],
+          f'{one["cameraPosition"]:.2f} s of {one["cameraLength"]}, {two["cameraPosition"]:.2f} s of {two["cameraLength"]}')
+    check("double speed", 1.7 < one["cameraPosition"] < 3.0, f'{one["cameraPosition"]:.2f}')
+    r = c.request("FluxControlCamera", {**ref[0], "cameraAction": "pause"})
+    held = camera(movers[0])["cameraPosition"]
+    time.sleep(0.4)
+    check("a paused camera stays", abs(camera(movers[0])["cameraPosition"] - held) < 1e-6)
+    r = c.request("FluxAdjustCamera", {**ref[1], "cameraAdjust": {"blur": 0, "right": 0.5}, "cameraAdjustBy": {"up": 0.25}})
+    a = camera(movers[1])["cameraAdjust"]
+    check("FluxAdjustCamera", ok(r) and a["blur"] == 0 and abs(a["right"] - 0.5) < 1e-6 and abs(a["up"] - 0.25) < 1e-6
+          and camera(movers[0])["cameraAdjust"]["blur"] == 100, str(a))
+    r = c.request("FluxAdjustCamera", {**ref[1], "cameraAdjust": {"nose": 1}})
+    check("an unknown field is refused", r["requestStatus"]["code"] == 400)
+    c.request("FluxAdjustCamera", {**ref[1], "cameraAdjustReset": True})
+    check("cameraAdjustReset", camera(movers[1])["cameraAdjust"]["blur"] == 100)
+    c.request("SetStudioModeEnabled", {"studioModeEnabled": False})
+    r = c.request("FluxSelectCamera", ref[1])
+    check("FluxSelectCamera", ok(r) and camera(movers[1])["cameraSelected"] and not camera(movers[0])["cameraSelected"])
+    holds = [s["sceneName"] for s in c.request("GetSceneList")["responseData"]["scenes"]
+             if any(i["sourceName"] == movers[0]["inputName"] for i in
+                    c.request("GetSceneItemList", {"sceneName": s["sceneName"]})["responseData"]["sceneItems"])]
+    if holds:
+        c.request("SetStudioModeEnabled", {"studioModeEnabled": True})
+        c.request("SetCurrentProgramScene", {"sceneName": holds[0]})
+        time.sleep(1)
+        r = c.request("FluxSelectCamera", ref[0])
+        one, two = camera(movers[0]), camera(movers[1])
+        check("studio mode: a camera goes to the preview",
+              ok(r) and one["cameraPreviewed"] and one["inPreview"] and not one["inProgram"] and not one["cameraSelected"]
+              and two["inProgram"] and two["cameraSelected"])
+        c.request("TriggerStudioModeTransition")
+        time.sleep(2)
+        one, two = camera(movers[0]), camera(movers[1])
+        check("and with the transition to the program", one["inProgram"] and one["cameraSelected"] and not two["inProgram"])
+        check("the camera that left is in the preview", two["cameraPreviewed"] and two["inPreview"])
+        r = c.request("FluxSelectCamera", {**ref[1], "cameraTarget": "program"})
+        time.sleep(1)
+        check("cameraTarget program", ok(r) and camera(movers[1])["inProgram"])
+        c.request("SetStudioModeEnabled", {"studioModeEnabled": False})
+        r = c.request("FluxSelectCamera", {**ref[0], "cameraTarget": "preview"})
+        check("cameraTarget preview needs studio mode", r["requestStatus"]["code"] == 506)
+    for i in (0, 1):
+        c.request("FluxControlCamera", {**ref[i], "cameraAction": "reset"})
+    c.request("FluxAdjustCamera", {**ref[0], "cameraMode": "once", "cameraSpeed": 100})
+else:
+    print("SKIP cameras: the collection has no virtual set")
+
 # ---- batch ----
 start = time.time()
 c.send(8, {"requestId": "b1", "executionType": 0, "requests": [

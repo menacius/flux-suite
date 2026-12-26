@@ -38,10 +38,12 @@ Panel {
         }
     }
 
+    /* Another window shows them too. */
+    property bool thumbnailsWanted: false
     Binding {
         target: EngineController
         property: "sceneThumbnails"
-        value: dock.mode !== "list" && dock.visible
+        value: (dock.mode !== "list" && dock.visible) || dock.thumbnailsWanted
     }
 
     actions: FluxButton {

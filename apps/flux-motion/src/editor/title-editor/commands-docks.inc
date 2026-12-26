@@ -391,6 +391,37 @@
         static_cast<int>(canvas_->gizmo_space())));
     gizmo_space->setMinimumWidth(82);
 
+    const auto make_navigation_button = [editor_3d_bar](const char *icon_name, const QString &name,
+                                                        const QString &tooltip, bool checkable) {
+        auto *button = new QToolButton(editor_3d_bar);
+        button->setIcon(obs_icon(icon_name));
+        button->setIconSize(QSize(16, 16));
+        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        button->setCheckable(checkable);
+        button->setAccessibleName(name);
+        button->setToolTip(tooltip);
+        button->setFixedSize(30, 26);
+        return button;
+    };
+    auto *navigate_3d = make_navigation_button("camera-navigate.svg", fxm_tr("OBSTitles.Navigate"),
+                                               fxm_tr("OBSTitles.NavigateTooltip"), true);
+    auto *fly_3d = make_navigation_button("camera-fly.svg", fxm_tr("OBSTitles.FlyWalk"),
+                                          fxm_tr("OBSTitles.FlyWalkTooltip"), false);
+    auto *fly_menu = new QMenu(fly_3d);
+    fly_menu->addAction(fxm_tr("OBSTitles.Fly"), this, [this]() { if (canvas_) canvas_->start_flying(false); });
+    fly_menu->addAction(fxm_tr("OBSTitles.Walk"), this, [this]() { if (canvas_) canvas_->start_flying(true); });
+    fly_3d->setMenu(fly_menu);
+    fly_3d->setPopupMode(QToolButton::InstantPopup);
+    fly_3d->setFixedSize(38, 26);
+    auto *camera_follows_3d = make_navigation_button(
+        "camera-follow.svg", fxm_tr("OBSTitles.CameraFollowsView"),
+        fxm_tr("OBSTitles.CameraFollowsViewTooltip"), true);
+    camera_follows_3d->setChecked(canvas_->camera_follows_view());
+    auto *camera_to_view_3d = make_navigation_button(
+        "camera-to-view.svg", fxm_tr("OBSTitles.CameraToView"),
+        fxm_tr("OBSTitles.CameraToViewTooltip"), false);
+    camera_to_view_3d->setEnabled(false);
+
     auto *frame_selected_3d = new QPushButton(editor_3d_bar);
     frame_selected_3d->setIcon(obs_icon("frame-selected.svg"));
     frame_selected_3d->setFixedSize(30, 26);
@@ -422,6 +453,10 @@
 
     editor_3d_layout->addWidget(editor_3d_view_label);
     editor_3d_layout->addWidget(editor_3d_view);
+    editor_3d_layout->addWidget(navigate_3d);
+    editor_3d_layout->addWidget(fly_3d);
+    editor_3d_layout->addWidget(camera_follows_3d);
+    editor_3d_layout->addWidget(camera_to_view_3d);
     editor_3d_layout->addSpacing(4);
     editor_3d_layout->addWidget(gizmo_move);
     editor_3d_layout->addWidget(gizmo_rotate);
@@ -445,11 +480,40 @@
             editor_3d_view->itemData(index).toInt()));
     });
     connect(canvas_, &CanvasPreview::editor_3d_view_changed, this,
-            [editor_3d_view](int view) {
+            [editor_3d_view, camera_follows_3d, camera_to_view_3d](int view) {
+        camera_follows_3d->setEnabled(view == static_cast<int>(CanvasPreview::Editor3DView::ActiveCamera));
+        camera_to_view_3d->setEnabled(view == static_cast<int>(CanvasPreview::Editor3DView::CustomPerspective));
         const int index = editor_3d_view->findData(view);
         if (index < 0 || editor_3d_view->currentIndex() == index) return;
         QSignalBlocker blocker(editor_3d_view);
         editor_3d_view->setCurrentIndex(index);
+    });
+    connect(navigate_3d, &QToolButton::toggled, canvas_, &CanvasPreview::set_navigation_tool);
+    connect(canvas_, &CanvasPreview::navigation_tool_changed, navigate_3d, &QToolButton::setChecked);
+    connect(camera_follows_3d, &QToolButton::toggled, canvas_, &CanvasPreview::set_camera_follows_view);
+    connect(camera_to_view_3d, &QToolButton::clicked, canvas_, &CanvasPreview::set_camera_to_view);
+    auto *camera_numbers = new QTimer(canvas_);
+    camera_numbers->setSingleShot(true);
+    camera_numbers->setInterval(100);
+    connect(camera_numbers, &QTimer::timeout, this, [this]() {
+        if (title_ && title_props_) title_props_->set_playhead(playhead_);
+    });
+    connect(canvas_, &CanvasPreview::camera_navigated, this,
+            [this, camera_numbers](bool done) {
+        if (!title_) return;
+        if (!done) {
+            /* On its way: the canvas draws it; its numbers follow now and then. */
+            schedule_cache_invalidation();
+            if (!camera_numbers->isActive())
+                camera_numbers->start();
+            return;
+        }
+        /* The picture has it already, the history not. */
+        force_next_title_visual_update();
+        on_title_modified(true);
+        if (layers_) layers_->refresh();
+        if (timeline_) timeline_->set_title(title_);
+        on_playhead_changed(playhead_);
     });
     connect(gizmo_group, QOverload<QAbstractButton *>::of(&QButtonGroup::buttonClicked),
             this, [this, gizmo_group](QAbstractButton *button) {
@@ -1835,8 +1899,10 @@
                 if (commit_undo) {
                     text_property_transaction_active_ = false;
                     text_property_transaction_layer_id_.clear();
+                } else {
+                    note_live_change();
                 }
-                if (layers_) layers_->refresh();
+                if (layers_) layers_->refresh_changed();
             });
     connect(props_, &PropertiesPanel::audio_property_changed,
             this, [this](bool commit_undo) {
@@ -1853,6 +1919,8 @@
                 if (commit_undo) {
                     push_undo_snapshot();
                     save_live_edit();
+                } else {
+                    note_live_change();
                 }
             });
 
@@ -1864,6 +1932,7 @@
                 sync_editor_audio_preview(false);
                 if (effects_panel_) effects_panel_->update();
                 if (commit_undo) { push_undo_snapshot(); save_live_edit(); }
+                else note_live_change();
             });
 
     connect(props_, &PropertiesPanel::live_visual_changed,
@@ -1873,6 +1942,7 @@
                 force_next_title_visual_update();
                 if (title_)
                     set_dirty(true);
+                note_live_change();
                 schedule_cache_invalidation();
                 if (canvas_)
                     canvas_->refresh_preview();

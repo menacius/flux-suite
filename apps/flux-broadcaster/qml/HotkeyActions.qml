@@ -7,8 +7,8 @@ import Flux.Broadcaster
  * runs what it reports.
  *
  * Where the combinations are kept: the app's (layouts.json, by DockManager),
- * an output's with the output (profile), and those of scenes, sources, keys
- * and graphics with the scene collection.
+ * an output's with the output (profile), and those of scenes, sources,
+ * transitions, keys and graphics with the scene collection.
  *
  * A standard combination works as a window shortcut did: only while the main
  * window is active, unless the user makes the standard ones global too
@@ -88,6 +88,47 @@ Item {
                 EngineController.setTitleOption(setup.source, "camera", camera)
     }
 
+    /* A press and a release, from Hotkeys or a plugin's control surface. */
+    function press(id) {
+        const action = byId[id]
+        if (!action || !action.press || !action.enabled)
+            return
+        if (action.release)
+            held[id] = action.release
+        action.press()
+    }
+    function release(id) {
+        /* The one kept at the press: the action may be gone by now. */
+        const held = root.held[id]
+        if (held) {
+            delete root.held[id]
+            held()
+        }
+    }
+
+    /* The state that shows an action (PluginBridge::state), "" without one. */
+    readonly property var stateOf: ({ live: "live", liveStart: "live", liveStop: "live", record: "recording",
+        recordStart: "recording", recordStop: "recording", replayToggle: "replay", replay: "replay",
+        studio: "studio", studioOn: "studio", studioOff: "studio", fade: "transitioning", cut: "transitioning",
+        fadeToBlack: "black", transitionTable: "transitionTable", transitionTableOn: "transitionTable",
+        transitionTableOff: "transitionTable", prompterPlay: "prompter", prompterStop: "prompter" })
+    function stateFor(id) {
+        if (stateOf[id])
+            return stateOf[id]
+        const parts = id.split("."), upTo = (n) => parts.slice(0, n).join(".")
+        switch (parts[0]) {
+        case "transition": case "quick": return "transitioning"
+        case "output": case "item": case "camera": return parts.slice(0, -1).join(".")
+        case "scene": return upTo(2) + ".program"
+        case "audio": return parts.slice(0, -1).join(".") + ".muted"
+        case "media": return upTo(2) + ".playing"
+        case "keygroup": case "macro": return upTo(2)
+        case "key": return upTo(3)
+        case "title": return "graphic." + parts[1]
+        }
+        return ""
+    }
+
     function build() {
         const list = []
         const collection = EngineController.collectionHotkeys
@@ -103,6 +144,14 @@ Item {
             list.push({ id: id, group: group, label: label, press: press, release: release, store: "collection",
                         keys: set !== undefined ? set : standard ? [standard] : [], stored: set !== undefined,
                         anywhere: standardGlobal || set !== undefined, enabled: true })
+        }
+        /* The transitions'. They were the app's before: what was set then
+         * holds in a collection that has not set its own. */
+        const ofTransitions = (id, label, press, enabled) => {
+            const own = collection[id], before = appKeys(id)
+            list.push({ id: id, group: qsTr("Transitions"), label: label, press: press, store: "collection",
+                        keys: own !== undefined ? own : before, stored: own !== undefined,
+                        anywhere: standardGlobal || own !== undefined || before.length > 0, enabled: enabled })
         }
 
         const interfaceGroup = qsTr("Interface (this window)")
@@ -128,16 +177,20 @@ Item {
         app("fade", general, qsTr("Transition to program (studio mode)"), () => EngineController.transition(), studio)
         app("cut", general, qsTr("Cut to program (studio mode)"), () => EngineController.cut(), studio)
         app("fadeToBlack", general, qsTr("Fade to black / back"), () => EngineController.fadeToBlack())
+        ofTransitions("transitionTable", qsTr("Transition table on / off"),
+            () => EngineController.transitionTableEnabled = !EngineController.transitionTableEnabled, true)
+        ofTransitions("transitionTableOn", qsTr("Transition table on"), () => EngineController.transitionTableEnabled = true, true)
+        ofTransitions("transitionTableOff", qsTr("Transition table off"), () => EngineController.transitionTableEnabled = false, true)
         for (const transition of EngineController.transitions) {
             const id = transition.id
-            app("transition." + id, general, qsTr("Transition with %1").arg(transition.name), () => {
+            ofTransitions("transition." + id, qsTr("Transition with %1").arg(transition.name), () => {
                 EngineController.currentTransition = id
                 EngineController.transition()
             }, studio)
         }
         for (const quick of EngineController.quickTransitions) {
             const id = quick.id
-            app("quick." + id, general, qsTr("Quick transition: %1").arg(quick.label),
+            ofTransitions("quick." + id, qsTr("Quick transition: %1").arg(quick.label),
                 () => EngineController.quickTransition(id), studio || quick.black)
         }
 
@@ -246,6 +299,26 @@ Item {
             }
         }
 
+        /* The cameras of virtual sets, by source: each on its own. */
+        for (const c of EngineController.cameras) {
+            const group = qsTr("Cameras: %1").arg(c.sourceName)
+            const id = "camera." + c.source + "." + c.camera + "."
+            const act = (action) => () => EngineController.cameraControl(c.source, c.camera, action)
+            if (EngineController.titleSetups.every(s => s.source !== c.source)) // a graphic's are above
+                scoped(id + "select", group, (studio ? qsTr("%1: preview") : qsTr("%1: show")).arg(c.name), () => EngineController.selectCamera(c.source, c.camera))
+            if (c.length <= 0)
+                continue
+            scoped(id + "toggle", group, qsTr("%1: play / pause").arg(c.name), act("toggle"))
+            scoped(id + "restart", group, qsTr("%1: play from its start").arg(c.name), act("restart"))
+            scoped(id + "reverse", group, qsTr("%1: play in reverse").arg(c.name), act("reverse"))
+            scoped(id + "reset", group, qsTr("%1: back to its start").arg(c.name), act("reset"))
+        }
+
+        const automations = qsTr("Scene Automations")
+        for (const macro of SceneSwitcher.macros)
+            scoped("macro." + macro.id + ".run", automations, qsTr("Run “%1”").arg(macro.name),
+                   () => SceneSwitcher.runMacro(macro.id))
+
         const prompter = qsTr("Teleprompter")
         app("prompterPlay", prompter, qsTr("Play / pause"), () => Teleprompter.playPause())
         app("prompterStop", prompter, qsTr("Stop"), () => Teleprompter.stop())
@@ -265,6 +338,9 @@ Item {
             ids[action.id] = action
         byId = ids
         actions = list
+        EngineController.setPluginActions(list.filter(a => !a.shortcut)
+            .map(a => ({ id: a.id, group: a.group, label: a.label, state: stateFor(a.id), holds: !!a.release,
+                         enabled: a.enabled })))
         Hotkeys.setTable(list.filter(a => a.enabled && !a.shortcut && a.keys.length)
                              .map(a => ({ id: a.id, keys: a.keys, anywhere: a.anywhere })))
     }
@@ -274,6 +350,7 @@ Item {
     readonly property string graphicsShape:
         JSON.stringify(EngineController.graphics.map(g => [g.id, g.name, g.rows.length]))
         + JSON.stringify(EngineController.titleSetups.map(s => [s.title, s.cameras]))
+        + JSON.stringify(EngineController.cameras.map(c => [c.source, c.sourceName, c.camera, c.name, c.length > 0]))
     /* The mixer signals every fader move. */
     property string audioShape
     onGraphicsShapeChanged: later()
@@ -291,6 +368,7 @@ Item {
         function onTransitionsChanged() { root.later() }
         function onKeysChanged() { root.later() }
         function onCollectionHotkeysChanged() { root.later() }
+        function onPluginActionRequested(id, pressed) { pressed ? root.press(id) : root.release(id) }
     }
     Connections {
         target: OutputController
@@ -305,21 +383,10 @@ Item {
     }
     Connections {
         target: Hotkeys
-        function onPressed(id) {
-            const action = root.byId[id]
-            if (!action)
-                return
-            if (action.release)
-                root.held[id] = action.release
-            action.press()
-        }
-        function onReleased(id) {
-            /* The one kept at the press: the action may be gone by now. */
-            const release = root.held[id]
-            if (release) {
-                delete root.held[id]
-                release()
-            }
-        }
+        function onPressed(id) { root.press(id) }
+        function onReleased(id) { root.release(id) }
     }
+    /* The macros change with every edit; the list only with their names. */
+    readonly property string macroShape: JSON.stringify(SceneSwitcher.macros.map(m => [m.id, m.name]))
+    onMacroShapeChanged: later()
 }

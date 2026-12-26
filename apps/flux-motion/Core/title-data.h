@@ -36,6 +36,8 @@ enum class TitleGraphicType : int {
     Graphic = 1,
     Mask = 2,
     Stinger = 3,
+    /* Only shown, never stored: see title_display_graphic_type(). */
+    VirtualSet = 4,
 };
 
 enum class StingerRenderMode : int {
@@ -398,14 +400,24 @@ struct TitleProject {
     std::vector<ExternalDataSourceDefinition> data_sources;
 };
 
+/* A model of the Virtual Set assets, installed or staged in a library. */
+inline bool is_virtual_set_model(const std::string &path)
+{
+    return path.find("virtual-sets") != std::string::npos;
+}
+
 /* The type shown for a title follows its current content, because graphic_type
  * only records the authored Stinger choice reliably. Precedence: Stinger, then
- * scene mask (Mask), then editable text (Title, shown with the Text icon),
+ * virtual set (a studio built from its models), then scene mask (Mask), then editable text (Title, shown with the Text icon),
  * otherwise Graphic. */
 inline TitleGraphicType title_display_graphic_type(const Title &title)
 {
     if (title.graphic_type == TitleGraphicType::Stinger)
         return TitleGraphicType::Stinger;
+    /* A set has talent masks and texts too: it is a set first. */
+    for (const auto &layer : title.layers)
+        if (layer && is_virtual_set_model(layer->object3d_model_path))
+            return TitleGraphicType::VirtualSet;
     bool has_editable_text = false;
     for (const auto &layer : title.layers) {
         if (!layer)
@@ -425,6 +437,7 @@ inline const char *title_type_icon_name(TitleGraphicType type)
     case TitleGraphicType::Graphic: return "title-type-graphic.svg";
     case TitleGraphicType::Mask: return "title-type-mask.svg";
     case TitleGraphicType::Stinger: return "title-type-stinger.svg";
+    case TitleGraphicType::VirtualSet: return "title-type-virtual-set.svg";
     case TitleGraphicType::Title: break;
     }
     return "title-type-text.svg";

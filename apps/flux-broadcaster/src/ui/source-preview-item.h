@@ -1,24 +1,23 @@
 #pragma once
 
-/* A source on its own, as the Properties dock and a source's settings window
- * show it: the engine draws each source some item shows (Engine::
- * setSourcePreviews) a few dozen times a second and reads it back; this
- * paints the newest picture, whole, centred. Only while visible. */
+/* A source on its own, as the Properties dock, a source's settings window and
+ * Add Source show it: the engine draws each source some item shows
+ * (Engine::setSourcePreviews) and reads it back; this shows each picture as
+ * it arrives. Only while visible. */
 
-#include <QImage>
-#include <QQuickPaintedItem>
+#include "picture-item.h"
+
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
-class SourcePreviewItem : public QQuickPaintedItem {
+class SourcePreviewItem : public PictureItem {
     Q_OBJECT
     QML_ELEMENT
     /* The source id (layer and sourceInfo give it); 0 shows nothing. */
     Q_PROPERTY(int source READ source WRITE setSource NOTIFY sourceChanged)
-    /* False until a picture came (a stopped or waiting source has none). */
-    Q_PROPERTY(bool hasPicture READ hasPicture NOTIFY pictureChanged)
-    /* Width / height of the picture, 16:9 before one came. */
-    Q_PROPERTY(double aspect READ aspect NOTIFY pictureChanged)
+    /* Off: the source's picture as it was when it was asked for, or when
+     * this went off, standing still. */
+    Q_PROPERTY(bool live READ live WRITE setLive NOTIFY liveChanged)
 
 public:
     explicit SourcePreviewItem(QQuickItem *parent = nullptr);
@@ -26,14 +25,12 @@ public:
 
     int source() const { return m_source; }
     void setSource(int source);
-    bool hasPicture() const { return !m_image.isNull(); }
-    double aspect() const;
-
-    void paint(QPainter *painter) override;
+    bool live() const { return m_live; }
+    void setLive(bool live);
 
 signals:
     void sourceChanged();
-    void pictureChanged();
+    void liveChanged();
 
 protected:
     void itemChange(ItemChange change, const ItemChangeData &value) override;
@@ -42,10 +39,10 @@ private:
     void poll();
     void updateRegistration();
     static void publish();
+    static void pollAll();
 
     int m_source = 0;
-    bool m_registered = false;
-    QImage m_image;
+    bool m_live = true;
     std::uint64_t m_serial = 0;
-    QTimer m_timer;
+    QTimer m_timer; /* notices a source that is gone */
 };

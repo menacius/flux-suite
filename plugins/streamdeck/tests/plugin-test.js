@@ -213,6 +213,9 @@ async function main() {
     if (title) {
         const active = async () =>
             (await ask("FluxGetTitleList")).titles.find((t) => t.inputName === title.inputName).active;
+        /* It may be on air already, by its own rule for the program. */
+        await ask("FluxUncueTitle", { inputName: title.inputName });
+        await until("the graphic starts off air", async () => !(await active()), 10000);
         appear("graphic", "graphic", { input: title.inputName });
         await key("graphic", "graphic");
         await until("a graphic key cues it", active);
@@ -221,6 +224,67 @@ async function main() {
         await until("and takes it out", async () => !(await active()), 10000);
     } else {
         console.log("SKIP graphics: the collection has no title source");
+    }
+
+    /* Virtual set cameras: two of one set, each on its own */
+    const { cameras } = await ask("FluxGetCameraList");
+    const movers = cameras.filter((c) => c.cameraLength > 0 && c.inputName === cameras[0].inputName);
+    if (movers.length >= 2) {
+        const [one, two] = movers;
+        const camera = async (which) => (await ask("FluxGetCameraList")).cameras
+            .find((c) => c.inputUuid === which.inputUuid && c.cameraId === which.cameraId);
+        const settings = (which, extra) => ({ input: which.inputName, camera: which.cameraId, ...extra });
+        appear("cam1", "camera", settings(one, { action: "loop" }));
+        await until("a camera key shows its name", () => latest("cam1", "setTitle")?.title.includes(one.cameraName));
+        await key("cam1", "camera");
+        await until("a key sets a camera to loop", async () => (await camera(one)).cameraMode === "loop");
+        appear("cam1b", "camera", settings(one, { action: "restart" }));
+        await key("cam1b", "camera");
+        await until("a key plays a camera", async () => (await camera(one)).cameraPlaying);
+        await until("and shows that it moves", () => latest("cam1b", "setTitle")?.title.startsWith("▶"));
+        check("the other camera stands still", !(await camera(two)).cameraPlaying);
+        appear("cam2", "camera", settings(two, { action: "reverse" }));
+        await key("cam2", "camera");
+        await until("another camera plays in reverse meanwhile", async () =>
+            (await camera(two)).cameraBackwards && (await camera(two)).cameraPlaying && !(await camera(one)).cameraBackwards);
+        await ask("SetStudioModeEnabled", { studioModeEnabled: false });
+        appear("cam3", "camera", settings(two, { action: "select" }));
+        await key("cam3", "camera");
+        await until("a key shows the other camera", async () => (await camera(two)).cameraSelected);
+        /* Studio Mode: the preview first, then the program. */
+        let holds;
+        for (const { sceneName } of (await ask("GetSceneList")).scenes)
+            if ((await ask("GetSceneItemList", { sceneName })).sceneItems.some((i) => i.sourceName === one.inputName)) holds = sceneName;
+        if (holds) {
+            await ask("SetCurrentProgramScene", { sceneName: holds });
+            await ask("SetStudioModeEnabled", { studioModeEnabled: true });
+            await until("the camera is on air", async () => (await camera(two)).inProgram);
+            appear("cam4", "camera", settings(one, { action: "select" }));
+            await key("cam4", "camera");
+            await until("in Studio Mode a camera key sets the preview", async () => {
+                const [a, b] = [await camera(one), await camera(two)];
+                return a.inPreview && !a.inProgram && b.inProgram && b.cameraSelected;
+            });
+            await ask("TriggerStudioModeTransition");
+            await until("the transition takes the camera to the program", async () =>
+                (await camera(one)).inProgram && (await camera(one)).cameraSelected && !(await camera(two)).inProgram);
+            appear("cam5", "camera", settings(two, { action: "select", target: "program" }));
+            await key("cam5", "camera");
+            await until("a key can go straight to the program", async () => (await camera(two)).inProgram);
+            await ask("SetStudioModeEnabled", { studioModeEnabled: false });
+        }
+        appear("dof", "camera-adjust", settings(two, { field: "blur" }), "Encoder");
+        await until("a dial shows the depth of field", () => /%/.test(latest("dof", "setFeedback")?.value || ""));
+        deck.send({ event: "dialRotate", context: "dof", action: full("camera-adjust"), payload: { ticks: 3 } });
+        await until("a dial changes the depth of field", async () => (await camera(two)).cameraAdjust.blur === 130);
+        check("of its own camera only", (await camera(one)).cameraAdjust.blur === 100);
+        deck.send({ event: "dialDown", context: "dof", action: full("camera-adjust"), payload: {} });
+        await until("pressing the dial resets it", async () => (await camera(two)).cameraAdjust.blur === 100);
+        await ask("FluxControlCamera", { inputUuid: one.inputUuid, cameraId: one.cameraId, cameraAction: "reset" });
+        await ask("FluxControlCamera", { inputUuid: two.inputUuid, cameraId: two.cameraId, cameraAction: "reset" });
+        await until("both are back", async () => !(await camera(one)).cameraPlaying && !(await camera(two)).cameraPlaying);
+    } else {
+        console.log("SKIP cameras: the collection has no virtual set");
     }
 
     /* Outputs */

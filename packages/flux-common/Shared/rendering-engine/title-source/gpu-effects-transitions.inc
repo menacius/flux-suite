@@ -65,6 +65,11 @@ static double obs_output_sample_duration()
     return 1.0 / 60.0;
 }
 
+#ifdef FXM_HAS_FLUX_RENDER
+static void release_idle_flux_view(TitleGpuRenderSession *session);
+static void keep_flux_view(TitleGpuRenderSession *session);
+#endif
+
 static void source_video_tick(void *priv, float seconds)
 {
     auto *data = static_cast<TitleSourceData *>(priv);
@@ -724,7 +729,8 @@ static void source_video_tick(void *priv, float seconds)
             request_source_presentation_reset(data,
                                               "title-visual-identity-changed");
             apply_source_presentation_reset(data,
-                                            "title-visual-identity-changed");
+                                            "title-visual-identity-changed",
+                                            true);
         }
         data->visual_identity_hash = next_visual_identity;
         data->cached_content_hash = next_visual_identity;
@@ -766,6 +772,22 @@ static void source_video_tick(void *priv, float seconds)
             data->dirty = true;
         }
     }
+
+    /* Cameras the host plays: where each is now. The rest of the tick, and the
+     * draw, see them there. */
+    {
+        std::vector<fxm::transform3d::CameraPlayback> now =
+            source_camera_playback(data->camera_plays, double(obs_get_video_frame_time()) / 1e9);
+        if (now != data->camera_playback) {
+            data->camera_playback = std::move(now);
+            title_gpu_render_session_camera_moved(data->gpu_render_session);
+            data->dirty = true;
+        }
+    }
+    const fxm::transform3d::ScopedCameraPlayback camera_scope(data->camera_playback);
+#ifdef FXM_HAS_FLUX_RENDER
+    release_idle_flux_view(data->gpu_render_session);
+#endif
 
     sync_scene_mask_scenes_for_cue(data, title);
 
@@ -814,6 +836,11 @@ static void source_video_tick(void *priv, float seconds)
     }
     if (!data->dirty && !data->first_frame_pending)
         return;
+    /* Nobody draws it: its picture waits until somebody does. */
+    if (!data->host_draws.load(std::memory_order_acquire)) {
+        data->dirty = true;
+        return;
+    }
 
     /* Live rendering stays inside one GPU session. A completed prerender frame
      * may be submitted as the session's final texture; cache misses fall back
@@ -834,6 +861,7 @@ static void source_video_tick(void *priv, float seconds)
          * show the authored camera; a selected camera renders live. */
         if (!destination_composite && cache.cacheEnabled() &&
             data->applied_camera_override.empty() &&
+            data->camera_playback.empty() &&
             cacheability != TitleCacheability::NonCacheable) {
             if (data->cached_content_hash.isEmpty() ||
                 data->cache_hash_revision != revision) {
@@ -979,7 +1007,7 @@ static void source_video_tick(void *priv, float seconds)
             std::vector<std::string> mask_layer_ids;
             mask_layer_ids.reserve(data->scene_masks.size());
             for (const auto &cfg : data->scene_masks) {
-                if (!cfg.layer_id.empty())
+                if (!cfg.layer_id.empty() && cfg.surface_layer_id.empty())
                     mask_layer_ids.push_back(cfg.layer_id);
             }
             title_gpu_render_session_prepare_auxiliary_layers(
@@ -3130,6 +3158,50 @@ float4 PSMesh(MeshDataOut v) : TARGET
     return float4(shaded.rgb * occlusion, shaded.a);
 }
 technique Mesh { pass { vertex_shader = VSMesh(v); pixel_shader = PSMesh(v); } }
+/* A live scene over the surface it was chosen for. A pass of its own, on the
+ * depth of the mesh, as Mesh has no texture unit left. It needs the vertex
+ * shader of Mesh: another one's depth could differ. */
+uniform float4 surfacePicture;     /* part of the scene 0..1 of the uv shows, and where */
+uniform float surfaceDark = 0.0;   /* the scene has no picture yet */
+uniform float2 surfaceTexels;
+float4 PSSurface(MeshDataOut v) : TARGET
+{
+    clip(dot(mirrorClip.xyz, v.worldPosition) + mirrorClip.w);
+    /* The housing of a curved screen has its uv far outside. */
+    clip(v.mapUv.x + 0.5);
+    if (depthOutput.x > 0.5)
+        return view_depth(v.clipPos);
+    float2 at = (v.mapUv - 0.5) * surfacePicture.xy + 0.5 - surfacePicture.zw;
+    float2 stepX = ddx(at);
+    float2 stepY = ddy(at);
+    float2 pixel = max(abs(stepX) + abs(stepY), float2(0.0000001, 0.0000001));
+    float2 inside = saturate(min(at, 1.0 - at) / pixel + 0.5);
+    /* A screen of its own light: dark where the scene has nothing. */
+    float4 color = float4(0.0, 0.0, 0.0, 0.0);
+    if (surfaceDark < 0.5) {
+        /* The scene has no mip levels: average what the pixel covers. */
+        float2 footprint = pixel * surfaceTexels;
+        if (max(footprint.x, footprint.y) > 1.25) {
+            for (int y = 0; y < 4; ++y) {
+                for (int x = 0; x < 4; ++x)
+                    color += image.SampleLevel(textureSampler, at +
+                        stepX * ((float(x) - 1.5) * 0.25) +
+                        stepY * ((float(y) - 1.5) * 0.25), 0.0);
+            }
+            color *= 0.0625;
+        } else {
+            color = image.SampleLevel(textureSampler, at, 0.0);
+        }
+        color *= inside.x * inside.y;
+    }
+    VertDataOut flat;
+    flat.pos = v.pos;
+    flat.uv = v.uv;
+    flat.clipPos = v.clipPos;
+    return float4(color.rgb, 1.0) *
+        (weight * transition_alpha(v.uv) * projected_mask_alpha(flat));
+}
+technique Surface { pass { vertex_shader = VSMesh(v); pixel_shader = PSSurface(v); } }
 )";
 
 static const char *gpu_extrusion_mesh_effect_source(bool with_shadows)
@@ -3714,6 +3786,14 @@ static gs_texture_t *extension_image_texture(const QString &absolute_path)
 }
 
 struct TitleGpuRenderSession {
+    /* The ray traced renderer of a virtual set (gpu-flux-raytrace.inc). */
+    std::shared_ptr<void> flux_raytrace;
+    /* Its picture still gains samples: a still graphic is drawn again. */
+    bool flux_refining = false;
+    /* The set is still loaded beside the drawing: the picture is without it. */
+    bool flux_loading = false;
+    /* Something it is drawn with (the denoiser) is still made. */
+    bool flux_unready = false;
     /* Format of the intermediate colour surfaces; see gpu_title_needs_hdr(). */
     gs_color_format color_format = GS_BGRA;
     /* 8-bit result of a floating-point destination composite. */

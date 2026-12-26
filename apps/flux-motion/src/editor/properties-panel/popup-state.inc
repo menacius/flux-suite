@@ -1270,6 +1270,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     lbl_material_from_model_->setWordWrap(true);
     lbl_material_from_model_->setVisible(false);
     material_form->addRow(lbl_material_from_model_);
+    build_model_material_controls(material_form);
 
     auto make_option_kf_row = [&](QPushButton *&button, const QString &tip,
                                   QWidget *control, QWidget *parent) {
@@ -1403,6 +1404,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     auto *appearance_slot_layout = new QVBoxLayout(material_appearance_slot_);
     appearance_slot_layout->setContentsMargins(0, 0, 0, 0);
     material_form->addRow(material_appearance_slot_);
+    add_form_row(material_form, fxm_tr("OBSTitles.Diffuse"), row_model_material_color_);
     make_map_button(0, material_options_box_)->hide();
     add_material_property(QStringLiteral("Specular"), spn_material_specular_,
                           btn_kf_material_specular_, fxm_tr("OBSTitles.ToggleSpecularKeyframe"));
@@ -1475,6 +1477,7 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
             {Object3DPrimitive::Torus, "OBSTitles.Object3DTorus"},
             {Object3DPrimitive::Pyramid, "OBSTitles.Object3DPyramid"},
             {Object3DPrimitive::Plane, "OBSTitles.Object3DPlane"},
+            {Object3DPrimitive::CurvedScreen, "OBSTitles.Object3DCurvedScreen"},
             {Object3DPrimitive::Custom, "OBSTitles.Object3DCustomModel"},
         };
         for (const auto &entry : primitives)
@@ -1530,6 +1533,13 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     spn_object3d_torus_thickness_->setToolTip(fxm_tr("OBSTitles.Object3DThicknessTooltip"));
     add_scrubbable_option_row(geometry_form, fxm_tr("OBSTitles.Object3DThickness"),
                               spn_object3d_torus_thickness_, spn_object3d_torus_thickness_);
+
+    spn_object3d_arc_angle_ = mk_dspin(kMinObject3DArcAngle, kMaxObject3DArcAngle, 5.0);
+    spn_object3d_arc_angle_->setDecimals(0);
+    spn_object3d_arc_angle_->setSuffix(QStringLiteral("°"));
+    spn_object3d_arc_angle_->setToolTip(fxm_tr("OBSTitles.Object3DArcAngleTooltip"));
+    add_scrubbable_option_row(geometry_form, fxm_tr("OBSTitles.Object3DArcAngle"),
+                              spn_object3d_arc_angle_, spn_object3d_arc_angle_);
 
     seg_object3d_axis_ = new FxmSegmentedControl(geometry_options_box_);
     seg_object3d_axis_->addOption(QStringLiteral("X"), nullptr,

@@ -176,7 +176,7 @@ ColumnLayout {
     Title { text: qsTr("Remote control") }
     Toggle {
         text: qsTr("Allow remote control on the network")
-        hint: qsTr("The O-Prompter Android remote works with it. Anyone on the network with the token can control the teleprompter.")
+        hint: qsTr("Works with the Remote for Flux Broadcaster Teleprompter app for Android. Anyone on the network with the token can control the teleprompter.")
         key: "remoteEnabled"
     }
     SettingRow {

@@ -80,8 +80,10 @@ public:
     std::vector<MotionTitle> titles(int timeoutMs, std::string *error);
 
     /* Shows a title under key: the listener hears back on the reader thread.
-     * releaseFence is our handle; the link duplicates it into the server. */
-    bool attach(const std::string &key, const std::string &titleId, HANDLE releaseFence, Listener listener,
+     * releaseFence is our handle; the link duplicates it into the server.
+     * join: the key of another source of the title, which the new one joins
+     * where it is in its cue (protocol 8). */
+    bool attach(const std::string &key, const std::string &titleId, HANDLE releaseFence, const std::string &join, Listener listener,
                 std::string *error);
     void detach(const std::string &key);
     void cue(const std::string &key, int row = -1, bool reload = false);
@@ -89,6 +91,12 @@ public:
     /* The engine's tick grid {origin in QPC nanoseconds, fps}: the server
      * ticks 0.5 ms after every engine tick, so a cue sent before a tick is
      * in that tick's frame. Sent to a running server too. */
+    /* Virtual sets of graphics are ray traced (the app's setting). */
+    void setRayTracing(bool on);
+    /* And with DLSS Ray Reconstruction where it runs. */
+    void setRayReconstruction(bool on);
+    /* And upscaled: 0 not, 1 DLSS, 2 FSR; quality 0 (full size) to 4. */
+    void setUpscaling(int upscaler, int quality);
     void setGrid(std::pair<std::int64_t, std::uint32_t> grid);
     void uncue(const std::string &key);
     /* Whether the title under key is shown anywhere (protocol 5): the server
@@ -107,6 +115,8 @@ public:
     void removeSceneFeed(const std::string &name);
     /* The running server's protocol; 0 before one is ready. */
     int protocol() const;
+    /* The server's GPU time per frame (protocol 9); 0 while none runs. */
+    double gpuFrameMs() const { return m_gpuFrameMs.load(std::memory_order_relaxed); }
 
     /* An edit of the title store (protocol 2; see broadcaster-title-server.h):
      * fields after "req <n>". done runs on the reader thread with whether it
@@ -118,6 +128,9 @@ public:
     /* Where the renderer is: FLUX_BROADCASTER_MOTION_RENDERER, else the
      * Flux Suite install. Empty when not found. */
     static std::wstring rendererPath();
+    /* A handle of the running server's process for the statistics (the
+     * caller closes it); null while none runs. */
+    HANDLE duplicateProcess() const;
 
     /* The Flux Motion project scope whose titles the server serves (the scene
      * collection's); before the server starts. */
@@ -154,6 +167,9 @@ private:
     LUID m_adapter;
     std::uint32_t m_fps;
     std::int64_t m_gridOrigin = 0;
+    bool m_rayTracing = true;
+    bool m_rayReconstruction = false;
+    std::pair<int, int> m_upscaling{0, 1};
     std::int64_t m_launchedOrigin = 0; /* the grid the running server was started with */
     std::uint32_t m_launchedFps = 0;
 
@@ -176,6 +192,7 @@ private:
     std::thread m_writer;
     /* The ready server's protocol, 0 while none is: read without m_mutex. */
     std::atomic<int> m_readyProtocol{0};
+    std::atomic<double> m_gpuFrameMs{0.0};
     bool m_ready = false;
     bool m_exited = false;
     std::uint64_t m_generation = 0;

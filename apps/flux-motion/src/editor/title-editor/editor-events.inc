@@ -1,6 +1,9 @@
         // Route history shortcuts before the focused canvas/viewport can consume
         // them. Text-entry widgets retain their own native document undo/redo.
-        if (in_editor && !editing_value && !key_event->isAutoRepeat()) {
+        // Fields without typed text of their own hand the keys to the title;
+        // for those this filter has not claimed the ShortcutOverride above.
+        if (!shortcut_override && in_editor && !field_owns_undo &&
+            !key_event->isAutoRepeat()) {
             const bool undo_shortcut = key_event->key() == Qt::Key_Z &&
                 shortcut_modifiers == Qt::ControlModifier;
             const bool redo_shortcut =
@@ -9,14 +12,12 @@
                 (key_event->key() == Qt::Key_Y &&
                  shortcut_modifiers == Qt::ControlModifier);
             if (undo_shortcut) {
-                if (undo_index_ > 0)
-                    restore_undo_snapshot(undo_index_ - 1);
+                undo_title_change();
                 key_event->accept();
                 return true;
             }
             if (redo_shortcut) {
-                if (undo_index_ + 1 < (int)undo_stack_.size())
-                    restore_undo_snapshot(undo_index_ + 1);
+                redo_title_change();
                 key_event->accept();
                 return true;
             }
@@ -190,6 +191,7 @@ void TitleEditor::keyPressEvent(QKeyEvent *ev)
     }
     QWidget *fw = focusWidget();
     bool editing_value = editor_focus_accepts_text(fw);
+    const bool field_owns_undo = editor_field_owns_undo(fw);
 
     // QKeyEvent::matches() only accepts QKeySequence::StandardKey in Qt 6.
     // Check the custom Undo/Redo bindings explicitly instead. Text-editing
@@ -197,19 +199,18 @@ void TitleEditor::keyPressEvent(QKeyEvent *ev)
     const Qt::KeyboardModifiers shortcut_modifiers =
         ev->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier |
                            Qt::AltModifier | Qt::MetaModifier);
-    if (!editing_value && ev->key() == Qt::Key_Z &&
+    if (!field_owns_undo && ev->key() == Qt::Key_Z &&
         shortcut_modifiers == Qt::ControlModifier) {
-        if (undo_index_ > 0) restore_undo_snapshot(undo_index_ - 1);
+        undo_title_change();
         ev->accept();
         return;
     }
-    if (!editing_value &&
+    if (!field_owns_undo &&
         ((ev->key() == Qt::Key_Z &&
           shortcut_modifiers == (Qt::ControlModifier | Qt::ShiftModifier)) ||
          (ev->key() == Qt::Key_Y &&
           shortcut_modifiers == Qt::ControlModifier))) {
-        if (undo_index_ + 1 < (int)undo_stack_.size())
-            restore_undo_snapshot(undo_index_ + 1);
+        redo_title_change();
         ev->accept();
         return;
     }

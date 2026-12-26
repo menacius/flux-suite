@@ -145,9 +145,11 @@ void PerformanceMonitor::sample()
             uptime = double(wall - ticks(created)) / 1e7;
     }
     m_values[QStringLiteral("uptimeSeconds")] = uptime;
+    sampleRenderer();
+    cpu = std::min(100.0, cpu + m_rendererCpu);
     PROCESS_MEMORY_COUNTERS memory{};
     GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof memory);
-    const double memoryMb = double(memory.WorkingSetSize) / (1024.0 * 1024.0);
+    const double memoryMb = double(memory.WorkingSetSize) / (1024.0 * 1024.0) + m_rendererMemoryMb;
     MEMORYSTATUSEX total{};
     total.dwLength = sizeof total;
     GlobalMemoryStatusEx(&total);
@@ -156,7 +158,7 @@ void PerformanceMonitor::sample()
     m_values[QStringLiteral("gpu")] = m_gpu;
     m_values[QStringLiteral("memoryMb")] = memoryMb;
     m_values[QStringLiteral("memoryPercent")] =
-        total.ullTotalPhys ? 100.0 * double(memory.WorkingSetSize) / double(total.ullTotalPhys) : 0.0;
+        total.ullTotalPhys ? 100.0 * memoryMb * 1024.0 * 1024.0 / double(total.ullTotalPhys) : 0.0;
     m_values[QStringLiteral("systemMemoryPercent")] = double(total.dwMemoryLoad);
     m_values[QStringLiteral("systemMemoryFreeMb")] = double(total.ullAvailPhys) / (1024.0 * 1024.0);
     add(QStringLiteral("cpu"), cpu);
@@ -164,18 +166,20 @@ void PerformanceMonitor::sample()
     add(QStringLiteral("memoryMb"), memoryMb);
     add(QStringLiteral("systemMemoryPercent"), double(total.dwMemoryLoad));
 
-    double fps = 0, gpuMs = 0, cpuMs = 0;
+    double fps = 0, gpuMs = 0, graphicsMs = 0, cpuMs = 0;
     std::uint64_t missed = 0, frames = 0;
     if (auto *engine = EngineController::engine()) {
         const auto stats = engine->stats();
         fps = stats.fps;
         gpuMs = stats.gpuFrameMs;
+        graphicsMs = stats.gpuGraphicsMs;
         cpuMs = stats.cpuFrameMs;
         missed = stats.lateFrames;
         frames = stats.frames;
     }
     m_values[QStringLiteral("fps")] = fps;
     m_values[QStringLiteral("gpuMs")] = gpuMs;
+    m_values[QStringLiteral("gpuGraphicsMs")] = graphicsMs;
     m_values[QStringLiteral("cpuMs")] = cpuMs;
     add(QStringLiteral("fps"), fps);
     add(QStringLiteral("gpuMs"), gpuMs);
@@ -323,10 +327,62 @@ void PerformanceMonitor::sampleSystem()
         vram = double(info.CurrentUsage) / (1024.0 * 1024.0);
         budget = double(info.Budget) / (1024.0 * 1024.0);
     }
+    m_values[QStringLiteral("vramOwnMb")] = vram;
+    if (vram >= 0)
+        vram += m_rendererVramMb;
     m_values[QStringLiteral("vramMb")] = vram;
     m_values[QStringLiteral("vramBudgetMb")] = budget;
     m_values[QStringLiteral("vramTotalMb")] = m_vramTotalMb;
     add(QStringLiteral("vramMb"), std::max(0.0, vram));
+}
+
+/* The Graphics renderer is a process of its own (flux-motion-renderer): its
+ * share of the cores and its memory, which the program's figures include.
+ * ("GPU usage" counts all programs already.) */
+void PerformanceMonitor::sampleRenderer()
+{
+    m_rendererCpu = m_rendererMemoryMb = m_rendererVramMb = 0;
+    auto *engine = EngineController::engine();
+    const HANDLE process = engine ? HANDLE(engine->rendererProcess()) : nullptr;
+    if (!process) {
+        m_rendererId = 0;
+        return;
+    }
+    FILETIME created, exited, kernel, user;
+    if (GetProcessTimes(process, &created, &exited, &kernel, &user)) {
+        const DWORD id = GetProcessId(process);
+        /* Another process since (started again): nothing to compare with. */
+        const bool same = id == m_rendererId && m_rendererClock.isValid();
+        const double elapsed = same ? double(m_rendererClock.nsecsElapsed()) / 100.0 : 0.0; /* 100 ns */
+        m_rendererClock.start();
+        m_rendererId = id;
+
+        const std::uint64_t used = ticks(kernel) + ticks(user);
+        SYSTEM_INFO system{};
+        GetSystemInfo(&system);
+        if (elapsed > 0)
+            m_rendererCpu = 100.0 * double(used - m_rendererCpuTime) / elapsed /
+                            double(std::max<DWORD>(1, system.dwNumberOfProcessors));
+        m_rendererCpuTime = used;
+
+        PROCESS_MEMORY_COUNTERS memory{};
+        if (GetProcessMemoryInfo(process, &memory, sizeof memory))
+            m_rendererMemoryMb = double(memory.WorkingSetSize) / (1024.0 * 1024.0);
+
+        D3DKMT_OPENADAPTERFROMLUID adapter{};
+        adapter.AdapterLuid = m_luid;
+        if (D3DKMTOpenAdapterFromLuid(&adapter) >= 0) {
+            D3DKMT_QUERYVIDEOMEMORYINFO info{};
+            info.hProcess = process;
+            info.hAdapter = adapter.hAdapter;
+            info.MemorySegmentGroup = D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL;
+            if (D3DKMTQueryVideoMemoryInfo(&info) >= 0)
+                m_rendererVramMb = double(info.CurrentUsage) / (1024.0 * 1024.0);
+            D3DKMT_CLOSEADAPTER close{adapter.hAdapter};
+            D3DKMTCloseAdapter(&close);
+        }
+    }
+    CloseHandle(process);
 }
 
 /* Each stream output's rate, the frames it dropped and its reconnections, a

@@ -107,6 +107,8 @@ public:
         /* Render target; cleared to colour at the start of the pass when
          * clear is true. */
         PassBuilder &write(RGHandle handle, bool clear = false, std::array<float, 4> color = {0, 0, 0, 1});
+        /* Written by compute work: in UNORDERED_ACCESS, no render target. */
+        PassBuilder &writeUnordered(RGHandle handle);
 
     private:
         friend class RenderGraph;
@@ -159,6 +161,7 @@ private:
         RGHandle handle;
         bool clear = false;
         std::array<float, 4> color{};
+        bool unordered = false;
     };
     struct Pass {
         std::string name;

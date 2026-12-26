@@ -230,7 +230,7 @@ Item {
         }
         contentItem: Column {
             width: 210
-            Heading { text: qsTr("Tab position") }
+            Heading { text: Theme.capitals(qsTr("Tab position")) }
             Repeater {
                 model: [["top", qsTr("Top"), "arrow-up"], ["bottom", qsTr("Bottom"), "arrow-down"],
                         ["left", qsTr("Left"), "arrow-left"], ["right", qsTr("Right"), "arrow-right"]]
@@ -243,7 +243,7 @@ Item {
                     onClicked: { tabMenu.close(); slot.manager.setGroupOption(slot.area, slot.groupIndex, "tabPosition", modelData[0]) }
                 }
             }
-            Heading { text: qsTr("Tabs show") }
+            Heading { text: Theme.capitals(qsTr("Tabs show")) }
             Repeater {
                 model: [["text", qsTr("Text"), "text"], ["icon", qsTr("Icon"), "photo"], ["both", qsTr("Text and icon"), "view-thumbs"]]
                 delegate: SelectableRow {

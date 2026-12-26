@@ -1,5 +1,7 @@
 #include "plugin-manager.h"
 
+#include "video-filters.h"
+
 #include "../media/audio-filters.h"
 #include "../media/media-clock.h"
 
@@ -161,6 +163,83 @@ void host_show_settings_page(const FluxHost *host, const char *id)
     const auto &show = plugin_of(host)->manager->appServices().showSettings;
     if (show)
         show(plugin_of(host)->info.name, id);
+}
+
+int host_register_video_filter(const FluxHost *host, const FluxVideoFilterInfo *info)
+{
+    return host && plugin_of(host)->manager->registerVideoFilter(plugin_of(host), info) ? 1 : 0;
+}
+
+int host_describe_plugin(const FluxHost *host, const FluxPluginInfo *info)
+{
+    return host && plugin_of(host)->manager->describePlugin(plugin_of(host), info) ? 1 : 0;
+}
+
+void host_list_actions(const FluxHost *host, void *context, void (*item)(void *context, const FluxAction *action))
+{
+    if (!host || !item)
+        return;
+    if (const auto &list = plugin_of(host)->manager->appServices().actions)
+        for (const PluginAction &action : list()) {
+            const FluxAction out{sizeof(FluxAction),   action.id.c_str(),    action.group.c_str(),
+                                 action.label.c_str(), action.state.c_str(), action.holds ? 1u : 0u};
+            item(context, &out);
+        }
+}
+
+int host_run_action(const FluxHost *host, const char *id, int pressed)
+{
+    if (!host || !id)
+        return 0;
+    const auto &run = plugin_of(host)->manager->appServices().runAction;
+    return run && run(id, pressed != 0) ? 1 : 0;
+}
+
+void host_list_states(const FluxHost *host, void *context,
+                      void (*item)(void *context, const char *id, const char *group, const char *label))
+{
+    if (!host || !item)
+        return;
+    if (const auto &list = plugin_of(host)->manager->appServices().states)
+        for (const PluginState &state : list())
+            item(context, state.id.c_str(), state.group.c_str(), state.label.c_str());
+}
+
+int host_state(const FluxHost *host, const char *id)
+{
+    if (!host || !id)
+        return -1;
+    const auto &state = plugin_of(host)->manager->appServices().state;
+    return state ? state(id) : -1;
+}
+
+int host_register_automation(const FluxHost *host, const FluxAutomationInfo *info)
+{
+    return host && plugin_of(host)->manager->registerAutomation(plugin_of(host), info) ? 1 : 0;
+}
+
+void host_automation_changed(const FluxHost *host)
+{
+    if (!host)
+        return;
+    if (const auto &changed = plugin_of(host)->manager->appServices().automationChanged)
+        changed();
+}
+
+const char *host_collection(const FluxHost *)
+{
+    static std::string name; /* the interface thread only */
+    const auto &ask = PluginManager::instance().appServices().collection;
+    name = ask ? ask() : std::string();
+    return name.c_str();
+}
+
+const char *host_data_folder(const FluxHost *host)
+{
+    static std::string folder; /* the interface thread only */
+    const auto &ask = PluginManager::instance().appServices().dataFolder;
+    folder = host && ask ? ask(plugin_of(host)->info.name) : std::string();
+    return folder.c_str();
 }
 
 const char *host_language(const FluxHost *)
@@ -328,6 +407,13 @@ void PluginManager::loadOne(const std::wstring &path)
                 m_failed.push_back(plugin->info);
                 return;
             }
+        if (std::any_of(m_disabled.begin(), m_disabled.end(), [&](const std::string &name) {
+                return _stricmp(name.c_str(), plugin->info.name.c_str()) == 0;
+            })) {
+            plugin->info.disabled = true;
+            m_failed.push_back(plugin->info);
+            return;
+        }
     }
 
     FluxHost &host = plugin->host;
@@ -352,6 +438,16 @@ void PluginManager::loadOne(const std::wstring &path)
     host.show_settings_page = host_show_settings_page;
     host.set_dock_badge = host_set_dock_badge;
     host.language = host_language;
+    host.register_video_filter = host_register_video_filter;
+    host.describe_plugin = host_describe_plugin;
+    host.list_actions = host_list_actions;
+    host.run_action = host_run_action;
+    host.list_states = host_list_states;
+    host.state = host_state;
+    host.register_automation = host_register_automation;
+    host.automation_changed = host_automation_changed;
+    host.collection = host_collection;
+    host.data_folder = host_data_folder;
 
     /* Its own folder first for its dependencies. */
     plugin->module = LoadLibraryExW(path.c_str(), nullptr,
@@ -392,10 +488,12 @@ void PluginManager::loadOne(const std::wstring &path)
             it = it->second->plugin == raw ? m_audioFilters.erase(it) : std::next(it);
         for (auto it = m_sources.begin(); it != m_sources.end();)
             it = it->second->plugin == raw ? m_sources.erase(it) : std::next(it);
+        std::erase_if(m_videoFilters, [raw](const auto &f) { return f.second->pluginData == &raw->data; });
         for (auto it = m_vendors.begin(); it != m_vendors.end();)
             it = it->second.plugin == raw ? m_vendors.erase(it) : std::next(it);
         std::erase_if(m_docks, [raw](const DockEntry &d) { return d.plugin == raw; });
         std::erase_if(m_settingsPages, [raw](const SettingsEntry &p) { return p.plugin == raw; });
+        std::erase_if(m_automations, [raw](const AutomationEntry &a) { return a.plugin == raw; });
         raw->info.error = version == -1 ? std::string("It failed while loading")
                           : version == 0 ? std::string("It declined to load")
                                          : "It is built for API version " + std::to_string(version) + ", this is " +
@@ -413,14 +511,17 @@ void PluginManager::loadOne(const std::wstring &path)
 
 void PluginManager::unloadAll()
 {
+    PluginVideoFilters::instance().clear();
     std::vector<std::unique_ptr<Plugin>> plugins;
     {
         std::lock_guard lock(m_mutex);
         m_audioFilters.clear();
         m_sources.clear();
+        m_videoFilters.clear();
         m_vendors.clear();
         m_docks.clear();
         m_settingsPages.clear();
+        m_automations.clear();
         plugins.swap(m_plugins);
     }
     for (auto &plugin : plugins) {
@@ -451,6 +552,58 @@ bool PluginManager::registerAudioFilter(Plugin *plugin, const FluxAudioFilterInf
     return true;
 }
 
+bool PluginManager::registerVideoFilter(Plugin *plugin, const FluxVideoFilterInfo *info)
+{
+    if (!plugin->loading || !info || info->size < sizeof(FluxVideoFilterInfo) || !info->id || !*info->id ||
+        !info->create || !info->destroy || !info->set || !info->wants_picture || !info->picture || !info->regions)
+        return false;
+    std::lock_guard lock(m_mutex);
+    if (m_videoFilters.count(info->id))
+        return false;
+    auto entry = std::make_unique<PluginVideoFilterEntry>();
+    entry->info = *info;
+    entry->pluginData = &plugin->data;
+    entry->kind.id = info->id;
+    entry->kind.label = info->label ? info->label : info->id;
+    entry->kind.plugin = plugin->info.name;
+    entry->kind.flags = info->flags;
+    for (std::uint32_t i = 0; info->params && i < info->param_count; ++i) {
+        const FluxFilterParam &from = info->params[i];
+        PluginFilterParam p;
+        p.key = text(from.key);
+        p.label = text(from.label);
+        p.unit = text(from.unit);
+        p.type = from.type;
+        p.min = from.min;
+        p.max = from.max;
+        p.step = from.step;
+        p.defaultValue = from.default_value;
+        for (std::uint32_t o = 0; from.options && o < from.option_count; ++o)
+            p.options.push_back(text(from.options[o]));
+        /* Kept even without a key: the values are in the order of params. */
+        entry->kind.params.push_back(std::move(p));
+    }
+    plugin->info.offers.push_back("video filter " + entry->kind.label);
+    m_videoFilters.emplace(info->id, std::move(entry));
+    return true;
+}
+
+std::vector<PluginVideoFilterKind> PluginManager::videoFilterKinds() const
+{
+    std::lock_guard lock(m_mutex);
+    std::vector<PluginVideoFilterKind> list;
+    for (const auto &[id, entry] : m_videoFilters)
+        list.push_back(entry->kind);
+    return list;
+}
+
+const PluginVideoFilterEntry *PluginManager::videoFilter(const std::string &id) const
+{
+    std::lock_guard lock(m_mutex);
+    const auto found = m_videoFilters.find(id);
+    return found == m_videoFilters.end() ? nullptr : found->second.get();
+}
+
 bool PluginManager::registerSource(Plugin *plugin, const FluxSourceInfo *info)
 {
     /* Plugins built against an older header pass the shorter structure. */
@@ -473,6 +626,19 @@ bool PluginManager::registerSource(Plugin *plugin, const FluxSourceInfo *info)
     entry->kind.hasAudio = info->has_audio != 0;
     plugin->info.offers.push_back("source " + entry->kind.label);
     m_sources.emplace(info->id, std::move(entry));
+    return true;
+}
+
+bool PluginManager::describePlugin(Plugin *plugin, const FluxPluginInfo *info)
+{
+    if (!plugin->loading || !info || info->size < sizeof(FluxPluginInfo))
+        return false;
+    std::lock_guard lock(m_mutex);
+    plugin->info.title = text(info->name);
+    plugin->info.icon = text(info->icon);
+    plugin->info.version = text(info->version);
+    plugin->info.author = text(info->author);
+    plugin->info.description = text(info->description);
     return true;
 }
 
@@ -530,15 +696,20 @@ void *PluginManager::dockBackend(const std::string &plugin, const std::string &i
 
 bool PluginManager::registerSettingsPage(Plugin *plugin, const FluxSettingsPageInfo *info)
 {
-    if (!plugin->loading || !info || info->size < sizeof(FluxSettingsPageInfo) || !info->id || !*info->id ||
-        !info->describe || !info->change)
+    /* Plugins built against an older header pass the shorter structure. */
+    if (!plugin->loading || !info || info->size < offsetof(FluxSettingsPageInfo, qml_url))
+        return false;
+    FluxSettingsPageInfo copy{};
+    std::memcpy(&copy, info, std::min<std::size_t>(info->size, sizeof copy));
+    const std::string url = text(copy.qml_url);
+    if (!copy.id || !*copy.id || (url.empty() && (!copy.describe || !copy.change)))
         return false;
     std::lock_guard lock(m_mutex);
     for (const SettingsEntry &entry : m_settingsPages)
         if (entry.plugin == plugin && entry.page.id == info->id)
             return false;
     const std::string title = info->title && *info->title ? info->title : info->id;
-    m_settingsPages.push_back({plugin, {plugin->info.name, info->id, title}, *info});
+    m_settingsPages.push_back({plugin, {plugin->info.name, info->id, title, url}, copy});
     plugin->info.offers.push_back("settings page " + title);
     return true;
 }
@@ -550,6 +721,124 @@ std::vector<PluginPage> PluginManager::settingsPages() const
     for (const SettingsEntry &entry : m_settingsPages)
         list.push_back(entry.page);
     return list;
+}
+
+void *PluginManager::settingsBackend(const std::string &plugin, const std::string &id) const
+{
+    void *(*backend)(void *) = nullptr;
+    void *data = nullptr;
+    {
+        std::lock_guard lock(m_mutex);
+        for (const SettingsEntry &entry : m_settingsPages)
+            if (entry.page.plugin == plugin && entry.page.id == id) {
+                backend = entry.info.backend;
+                data = entry.plugin->data;
+            }
+    }
+    return backend ? backend(data) : nullptr;
+}
+
+namespace {
+
+/* What a describe callback is given: `page` is a vector of fields. */
+void add_field(void *page, const FluxField *field)
+{
+    if (!field || field->size < sizeof(FluxField))
+        return;
+    PluginSettingsField out;
+    out.type = field->type;
+    out.key = text(field->key);
+    out.label = text(field->label);
+    out.value = text(field->value);
+    out.placeholder = text(field->placeholder);
+    for (std::uint32_t i = 0; field->choices && i < field->choice_count; ++i)
+        out.choices.emplace_back(text(field->choices[i].value), text(field->choices[i].label));
+    out.enabled = field->disabled == 0;
+    static_cast<std::vector<PluginSettingsField> *>(page)->push_back(std::move(out));
+}
+
+/* Points into `settings`. */
+std::vector<FluxSetting> setting_table(const SourceSettings &settings)
+{
+    std::vector<FluxSetting> table;
+    for (const auto &[key, value] : settings)
+        table.push_back({key.c_str(), value.c_str()});
+    return table;
+}
+
+} // namespace
+
+bool PluginManager::registerAutomation(Plugin *plugin, const FluxAutomationInfo *info)
+{
+    if (!plugin->loading || !info || info->size < sizeof(FluxAutomationInfo) || !info->id || !*info->id ||
+        info->kind > FLUX_AUTOMATION_ACTION || !info->describe)
+        return false;
+    const bool action = info->kind == FLUX_AUTOMATION_ACTION;
+    if (action ? !info->run : !info->test)
+        return false;
+    std::lock_guard lock(m_mutex);
+    for (const AutomationEntry &entry : m_automations)
+        if (entry.plugin == plugin && entry.what.id == info->id && entry.what.action == action)
+            return false;
+    const std::string label = info->label && *info->label ? info->label : info->id;
+    m_automations.push_back({plugin, {plugin->info.name, info->id, label, action}, *info});
+    plugin->info.offers.push_back((action ? "automation action " : "automation condition ") + label);
+    return true;
+}
+
+std::vector<PluginAutomation> PluginManager::automations() const
+{
+    std::lock_guard lock(m_mutex);
+    std::vector<PluginAutomation> list;
+    for (const AutomationEntry &entry : m_automations)
+        list.push_back(entry.what);
+    return list;
+}
+
+PluginManager::AutomationEntry PluginManager::automation(const std::string &plugin, const std::string &id,
+                                                         bool action) const
+{
+    std::lock_guard lock(m_mutex);
+    for (const AutomationEntry &entry : m_automations)
+        if (entry.what.plugin == plugin && entry.what.id == id && entry.what.action == action)
+            return entry;
+    return {};
+}
+
+bool PluginManager::hasAutomation(const std::string &plugin, const std::string &id, bool action) const
+{
+    return automation(plugin, id, action).plugin != nullptr;
+}
+
+std::vector<PluginSettingsField> PluginManager::describeAutomation(const std::string &plugin, const std::string &id,
+                                                                   bool action, const SourceSettings &settings) const
+{
+    std::vector<PluginSettingsField> fields;
+    if (const AutomationEntry entry = automation(plugin, id, action); entry.plugin) {
+        const std::vector<FluxSetting> table = setting_table(settings);
+        entry.info.describe(entry.plugin->data, table.data(), std::uint32_t(table.size()), &fields, add_field);
+    }
+    return fields;
+}
+
+bool PluginManager::testAutomation(const std::string &plugin, const std::string &id,
+                                   const SourceSettings &settings) const
+{
+    const AutomationEntry entry = automation(plugin, id, false);
+    if (!entry.plugin)
+        return false;
+    const std::vector<FluxSetting> table = setting_table(settings);
+    return entry.info.test(entry.plugin->data, table.data(), std::uint32_t(table.size())) != 0;
+}
+
+void PluginManager::runAutomation(const std::string &plugin, const std::string &id,
+                                  const SourceSettings &settings) const
+{
+    const AutomationEntry entry = automation(plugin, id, true);
+    if (!entry.plugin)
+        return;
+    const std::vector<FluxSetting> table = setting_table(settings);
+    entry.info.run(entry.plugin->data, table.data(), std::uint32_t(table.size()));
 }
 
 /* The callbacks run without the mutex: they may call back into the host. */
@@ -564,22 +853,8 @@ std::vector<PluginSettingsField> PluginManager::describeSettings(const std::stri
                 found = entry;
     }
     std::vector<PluginSettingsField> fields;
-    if (!found.plugin)
-        return fields;
-    found.info.describe(found.plugin->data, &fields, [](void *page, const FluxField *field) {
-        if (!field || field->size < sizeof(FluxField))
-            return;
-        PluginSettingsField out;
-        out.type = field->type;
-        out.key = text(field->key);
-        out.label = text(field->label);
-        out.value = text(field->value);
-        out.placeholder = text(field->placeholder);
-        for (std::uint32_t i = 0; field->choices && i < field->choice_count; ++i)
-            out.choices.emplace_back(text(field->choices[i].value), text(field->choices[i].label));
-        out.enabled = field->disabled == 0;
-        static_cast<std::vector<PluginSettingsField> *>(page)->push_back(std::move(out));
-    });
+    if (found.plugin && found.info.describe)
+        found.info.describe(found.plugin->data, &fields, add_field);
     return fields;
 }
 
@@ -593,7 +868,7 @@ void PluginManager::changeSetting(const std::string &plugin, const std::string &
             if (entry.page.plugin == plugin && entry.page.id == id)
                 found = entry;
     }
-    if (found.plugin)
+    if (found.plugin && found.info.change)
         found.info.change(found.plugin->data, key.c_str(), value.c_str());
 }
 
@@ -601,9 +876,40 @@ std::vector<PluginInfo> PluginManager::plugins() const
 {
     std::lock_guard lock(m_mutex);
     std::vector<PluginInfo> list;
-    for (const auto &plugin : m_plugins)
-        list.push_back(plugin->info);
-    list.insert(list.end(), m_failed.begin(), m_failed.end());
+    for (const auto &plugin : m_plugins) {
+        PluginInfo info = plugin->info;
+        /* One that does not say who it is: its first dock or settings page,
+         * or the only thing it offers. */
+        const auto take = [&info](const std::string &title, const std::string &icon) {
+            if (info.title.empty())
+                info.title = title;
+            if (info.icon.empty())
+                info.icon = icon;
+        };
+        for (const DockEntry &entry : m_docks)
+            if (entry.plugin == plugin.get())
+                take(entry.dock.title, entry.dock.icon);
+        for (const SettingsEntry &entry : m_settingsPages)
+            if (entry.plugin == plugin.get())
+                take(entry.page.title, {});
+        if (info.offers.size() == 1) {
+            for (const auto &[id, entry] : m_videoFilters)
+                if (entry->kind.plugin == info.name)
+                    take(entry->kind.label, {});
+            for (const auto &[id, entry] : m_audioFilters)
+                if (entry->kind.plugin == info.name)
+                    take(entry->kind.label, {});
+            for (const auto &[id, entry] : m_sources)
+                if (entry->kind.plugin == info.name)
+                    take(entry->kind.label, {});
+        }
+        take(info.name, {});
+        list.push_back(std::move(info));
+    }
+    for (PluginInfo info : m_failed) {
+        info.title = info.name;
+        list.push_back(std::move(info));
+    }
     return list;
 }
 
@@ -748,7 +1054,7 @@ PluginSource::PluginSource(const std::string &kindId, const SourceSettings &sett
     setGpuName("the plugin source " + kindId);
     m_entry = PluginManager::instance().source(kindId);
     if (!m_entry) {
-        m_status = "The plugin for " + (kindId.empty() ? std::string("this source") : kindId) + " is not installed";
+        m_status = "The plugin for " + (kindId.empty() ? std::string("this source") : kindId) + " is not installed or is turned off";
         return;
     }
     if (m_entry->kind.hasAudio)

@@ -22,6 +22,8 @@
 #include "scene.h"
 #include "sources/source.h"
 
+#include "flux-render/renderer.h"
+
 #include <atomic>
 #include <functional>
 #include <map>
@@ -37,14 +39,17 @@ namespace flux::broadcaster::engine {
 struct EngineStats {
     double fps = 0;            /* frames produced per second */
     double cpuFrameMs = 0;     /* render-thread time to build and submit a frame */
-    double gpuFrameMs = 0;     /* GPU time of a frame, from timestamps */
+    /* GPU time of a frame, from timestamps: ours and, included in it, the
+     * Graphics renderer's (another process, on the same GPU). */
+    double gpuFrameMs = 0;
+    double gpuGraphicsMs = 0;
     std::uint32_t passes = 0;  /* passes declared */
     std::uint32_t executedPasses = 0;
     std::uint64_t frames = 0;
     std::uint64_t lateFrames = 0; /* ticks the render thread missed */
     std::size_t pooledTextures = 0;
     /* Since start, for FLUX_BROADCASTER_ENGINE_STATS. */
-    double gpuFrameMsTotal = 0;
+    double gpuFrameMsTotal = 0; /* ours alone */
     double gpuFrameMsMax = 0;
 };
 
@@ -102,14 +107,25 @@ public:
      * (not its path, buffer or anything else). False: not a media source. */
     bool updateMediaSettings(SourceId id, const SourceSettings &settings);
     void setSourceSyncOffset(SourceId id, double seconds);
+    /* A virtual set's camera and pictures changed; the set stays loaded. */
+    void configureVirtualSet(SourceId id, const SourceSettings &settings,
+                             const render::CameraClock &clock = {});
 
     /* Flux Motion: the title server link (started on first use), its titles
      * (waits for the server), and live control of a title source. */
     std::shared_ptr<MotionLink> motion();
+    /* The Graphics renderer's process (the caller closes it), null while
+     * none runs; does not start one. */
+    void *rendererProcess();
     /* Titles come from this Flux Motion project scope (the scene
      * collection's). Call with no title sources open; a change restarts the
      * title server when it is next used. */
     void setTitleScope(const std::string &scope);
+    void setMotionRayTracing(bool on);
+    /* DLSS Ray Reconstruction for Virtual Set sources and graphics. */
+    void setRayReconstruction(bool on);
+    /* Both draw fewer pixels and upscale them (flux-render's Settings). */
+    void setUpscaling(flux::render::Upscaler upscaler, flux::render::UpscaleQuality quality);
     std::vector<MotionTitle> motionTitles(std::string *error);
     /* MotionLink::storeChanges() of a running link; 0 before one starts. */
     std::uint64_t motionStoreChanges();
@@ -187,10 +203,15 @@ public:
     void refreshThumbnails();
 
     /* Source previews (Properties, a source's settings): each source listed
-     * is drawn alone, whole, at most kSourcePreviewSize on the long side,
-     * every other frame in turn, and read back like the thumbnails.
-     * sourcePreviewSerial() changes whenever one arrives. */
-    static constexpr std::uint32_t kSourcePreviewSize = 480;
+     * is drawn alone, whole, at most kSourcePreviewSize on the long side
+     * (less while many are asked for), kSourcePreviewsAFrame of them every
+     * frame in turn, and read back like the thumbnails: one or two play at
+     * the canvas's own rate. sourcePreviewSerial() changes whenever one
+     * arrives, and the listener is told, on the engine's thread. */
+    static constexpr std::uint32_t kSourcePreviewSize = 720;
+    static constexpr std::uint32_t kManySourcePreviewsSize = 480;
+    static constexpr int kSourcePreviewsAFrame = 2;
+    void setSourcePreviewListener(std::function<void()> listener);
     void setSourcePreviews(std::vector<SourceId> ids);
     std::uint64_t sourcePreviewSerial() const { return m_previewSerial.load(); }
     bool sourcePreview(SourceId id, SceneThumbnail &out) const;
@@ -200,7 +221,8 @@ private:
     void renderFrame(const RenderState &state, double time);
     void addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle target, media::VideoColor color,
                            std::uint32_t width, std::uint32_t height);
-    void addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor, bool keepAlpha = false);
+    void addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor, bool keepAlpha = false,
+                        bool sceneFeed = false);
     /* An opaque canvas picture at a smaller size: a new canvas texture. */
     RGHandle addScalePass(RenderGraph &graph, RGHandle picture, std::uint32_t width, std::uint32_t height);
     /* A canvas composited once a frame at its own size (toneMapHdr, keys),
@@ -215,9 +237,9 @@ private:
     struct ThumbSlot;
     ThumbSlot *addThumbnailPass(RenderGraph &graph, SourceFrameContext &frame, const RenderState &state,
                                 CanvasId view, const Compositor::SourceLookup &lookup);
-    ThumbSlot *addSourcePreviewPass(RenderGraph &graph, SourceFrameContext &frame,
-                                    const std::map<SourceId, std::shared_ptr<Source>> &sources,
-                                    const Compositor::SourceLookup &lookup);
+    std::vector<ThumbSlot *> addSourcePreviewPasses(RenderGraph &graph, SourceFrameContext &frame,
+                                                    const std::map<SourceId, std::shared_ptr<Source>> &sources,
+                                                    const Compositor::SourceLookup &lookup);
     bool ensureReadback(ThumbSlot &slot, std::uint32_t width, std::uint32_t height, const wchar_t *name);
     void copyToReadback(ID3D12GraphicsCommandList *list, const ThumbSlot &slot);
     bool readBack(ThumbSlot &slot, SceneThumbnail &out);
@@ -229,8 +251,11 @@ private:
     /* Before the sources: title sources keep using it until they are gone. */
     std::shared_ptr<MotionLink> m_motion;
     std::wstring m_titleScope;                /* with m_motionMutex held */
+    bool m_motionRayTracing = true;           /* likewise */
+    bool m_rayReconstruction = false;         /* likewise */
+    std::pair<int, int> m_upscaling{0, 1};    /* likewise: upscaler, quality */
     std::weak_ptr<MotionLink> m_feedLink;     /* render thread: who has the mask scenes */
-    std::mutex m_motionMutex;
+    mutable std::mutex m_motionMutex;
     std::unique_ptr<D3D11Bridge> m_bridge;
     std::mutex m_bridgeMutex;
     Compositor m_compositor;
@@ -361,8 +386,8 @@ private:
     std::atomic<bool> m_thumbRefresh{false};
     std::map<SceneId, double> m_thumbDrawn; /* render thread: when each was last drawn */
 
-    std::array<ThumbSlot, 3> m_previewSlots;
-    std::uint64_t m_previewFrame = 0;
+    std::array<ThumbSlot, 8> m_previewSlots;
+    std::function<void()> m_previewListener; /* with m_previewMutex held */
     std::size_t m_previewNext = 0;
     mutable std::mutex m_previewMutex;
     std::vector<SourceId> m_previewIds;

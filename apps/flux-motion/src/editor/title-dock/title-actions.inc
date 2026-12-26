@@ -199,6 +199,8 @@ static QString project_import_graphic_type_name(TitleGraphicType type)
         return fxm_tr("OBSTitles.GraphicTypeMask");
     case TitleGraphicType::Stinger:
         return fxm_tr("OBSTitles.GraphicTypeStinger");
+    case TitleGraphicType::VirtualSet:
+        return fxm_tr("OBSTitles.GraphicTypeVirtualSet");
     case TitleGraphicType::Title:
     default:
         return fxm_tr("OBSTitles.Title");

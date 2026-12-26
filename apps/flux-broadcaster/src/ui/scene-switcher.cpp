@@ -3,6 +3,8 @@
 #include "engine-controller.h"
 #include "output-controller.h"
 
+#include "engine/plugins/plugin-manager.h"
+
 #include <QClipboard>
 #include <QCursor>
 #include <QDate>
@@ -13,6 +15,7 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLocale>
 #include <QMimeData>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -39,9 +42,9 @@
 
 namespace {
 
-QVariantMap option(const char *id, const QString &label)
+QVariantMap option(const char *id, const QString &label, const QString &icon = {})
 {
-    return {{QStringLiteral("id"), QLatin1String(id)}, {QStringLiteral("label"), label}};
+    return {{QStringLiteral("id"), QLatin1String(id)}, {QStringLiteral("label"), label}, {QStringLiteral("icon"), icon}};
 }
 
 int minutesOf(const QString &text, int fallback)
@@ -89,6 +92,12 @@ QVariantMap choice(const char *key, const QVariantList &options, const QVariant 
     QVariantMap f = field(key, "choice", def, width, label);
     f.insert(QStringLiteral("options"), options);
     f.insert(QStringLiteral("missing"), missing);
+    static const QHash<QString, QString> icons{{QStringLiteral("scene"), QStringLiteral("scene")},
+                                               {QStringLiteral("camera"), QStringLiteral("source-camera")},
+                                               {QStringLiteral("transition"), QStringLiteral("transition")},
+                                               {QStringLiteral("set"), QStringLiteral("source-virtual-set")},
+                                               {QStringLiteral("graphic"), QStringLiteral("source-title")}};
+    f.insert(QStringLiteral("icon"), icons.value(f.value(QStringLiteral("key")).toString()));
     return f;
 }
 
@@ -110,6 +119,88 @@ QVariantMap words(const char *key, const QString &placeholder, int width = 220, 
     return f;
 }
 
+/* A line under the controls that says what the action does, or (warning)
+ * why it would do nothing. */
+QVariantMap note(const QString &text, bool warning = false)
+{
+    QVariantMap f = field("", "note", {}, 0, text);
+    f.insert(QStringLiteral("warning"), warning);
+    return f;
+}
+
+/* Each field of a camera's framing keeps its own number, so that another one
+ * chosen does not take over a value of other units. */
+QByteArray framingKey(bool by, const QString &field)
+{
+    return (by ? "by_" : "to_") + field.toLatin1();
+}
+
+/* How a picture stands in a Virtual Set: the source's "<place><id>". */
+struct PlaceField {
+    const char *id;
+    double from, to, base;
+    const char *unit;
+};
+const PlaceField &placeField(const QString &id)
+{
+    static constexpr PlaceField fields[] = {{"Size", 40, 200, 100, "%"},
+                                            {"X", -2, 2, 0, "m"},
+                                            {"Y", -1, 1, 0, "m"},
+                                            {"Brightness", 50, 150, 100, "%"},
+                                            {"Warmth", -100, 100, 0, ""}};
+    for (const PlaceField &field : fields)
+        if (id == QLatin1String(field.id))
+            return field;
+    return fields[0];
+}
+
+/* Up to 2027 - v0.8.80 one action, "camera", did all that the "set..." ones
+ * do: a macro from then has the same effect, in their words. */
+QVariantList modernActions(QVariantMap a)
+{
+    if (a.value(QStringLiteral("type")).toString() != QLatin1String("camera"))
+        return {a};
+    QVariantList before;
+    const QString action = a.value(QStringLiteral("action"), QStringLiteral("restart")).toString();
+    const auto become = [&a](const char *type) { a.insert(QStringLiteral("type"), QLatin1String(type)); };
+    if (action == QLatin1String("select") || action == QLatin1String("scene")) {
+        become("setcamera");
+        a.insert(QStringLiteral("where"), action == QLatin1String("scene")
+                                              ? action
+                                              : a.value(QStringLiteral("target"), QStringLiteral("program")).toString());
+        a.remove(QStringLiteral("target"));
+        if (!a.contains(QStringLiteral("camera")))
+            a.insert(QStringLiteral("camera"), QString());
+    } else if (action == QLatin1String("mode") || action == QLatin1String("speed")) {
+        become("setmotion");
+        a.insert(QStringLiteral("what"), action);
+        if (action == QLatin1String("speed"))
+            a.insert(QStringLiteral("speed"), a.value(QStringLiteral("value"), 100));
+        else /* it set the direction too: an action of its own now */
+            before.append(QVariantMap{{QStringLiteral("type"), QStringLiteral("setmotion")},
+                                      {QStringLiteral("source"), a.value(QStringLiteral("source"))},
+                                      {QStringLiteral("camera"), a.value(QStringLiteral("camera"), QString())},
+                                      {QStringLiteral("what"), QStringLiteral("reverse")},
+                                      {QStringLiteral("reverse"), a.value(QStringLiteral("reverse")).toBool()
+                                                                      ? QStringLiteral("backwards")
+                                                                      : QStringLiteral("forwards")}});
+        a.remove(QStringLiteral("reverse"));
+    } else if (action == QLatin1String("set") || action == QLatin1String("add") || action == QLatin1String("unadjust")) {
+        const QString field = a.value(QStringLiteral("field"), QStringLiteral("blur")).toString();
+        become("setframing");
+        a.insert(QStringLiteral("how"), action == QLatin1String("unadjust") ? QStringLiteral("reset") : action);
+        a.insert(QStringLiteral("field"), field);
+        a.insert(QString::fromLatin1(framingKey(action == QLatin1String("add"), field)), a.value(QStringLiteral("value"), 0));
+    } else {
+        become("setmove");
+        return {a};
+    }
+    a.remove(QStringLiteral("action"));
+    a.remove(QStringLiteral("value"));
+    before.append(a);
+    return before;
+}
+
 /* [{id, name}] (or with another key for the id) as a choice's options. */
 QVariantList named(const QVariantList &list, const char *idKey, const char *nameKey = "name")
 {
@@ -125,10 +216,59 @@ QVariantList named(const QVariantList &list, const char *idKey, const char *name
     return options;
 }
 
+/* ---- the types of plugins ---- */
+
+using flux::broadcaster::engine::PluginManager;
+
+bool ofPlugin(const QString &type)
+{
+    return type.startsWith(QLatin1String("plugin:"));
+}
+std::string pluginOf(const QString &type)
+{
+    return type.mid(7).section(QLatin1Char('/'), 0, 0).toStdString();
+}
+std::string idInPlugin(const QString &type)
+{
+    return type.mid(7).section(QLatin1Char('/'), 1).toStdString();
+}
+
+/* What the user chose, as the plugin gets it: without the macro's own keys. */
+flux::broadcaster::engine::SourceSettings pluginSettings(const QVariantMap &entry)
+{
+    flux::broadcaster::engine::SourceSettings settings;
+    for (auto it = entry.begin(); it != entry.end(); ++it)
+        if (it.key() != QLatin1String("type") && it.key() != QLatin1String("not") && it.key() != QLatin1String("hold"))
+            settings[it.key().toStdString()] =
+                it.value().typeId() == QMetaType::Bool ? (it.value().toBool() ? "1" : "0") : it.value().toString().toStdString();
+    return settings;
+}
+
+QVariantList pluginTypes(bool action)
+{
+    QVariantList list;
+    const EngineController *engine = EngineController::instance();
+    for (const auto &automation : PluginManager::instance().automations())
+        if (automation.action == action)
+            list.append(option(("plugin:" + automation.plugin + "/" + automation.id).c_str(),
+                               QString::fromStdString(automation.label),
+                               engine ? engine->pluginIcon(QString::fromStdString(automation.plugin)) : QString()));
+    return list;
+}
+
 } // namespace
+
+SceneSwitcher *SceneSwitcher::s_instance = nullptr;
+
+SceneSwitcher::~SceneSwitcher()
+{
+    if (s_instance == this)
+        s_instance = nullptr;
+}
 
 SceneSwitcher::SceneSwitcher(QObject *parent) : QObject(parent)
 {
+    s_instance = this;
     load();
     m_timer.setInterval(250);
     connect(&m_timer, &QTimer::timeout, this, &SceneSwitcher::tick);
@@ -154,7 +294,7 @@ void SceneSwitcher::start()
 
 QVariantList SceneSwitcher::conditionTypes() const
 {
-    return {option("window", tr("Window in front")), option("process", tr("Program running")),
+    return QVariantList{option("window", tr("Window in front")), option("process", tr("Program running")),
             option("time", tr("Time of day")),       option("date", tr("Date")),
             option("timer", tr("Timer")),            option("idle", tr("Computer idle")),
             option("cursor", tr("Mouse")),           option("display", tr("Displays")),
@@ -165,24 +305,30 @@ QVariantList SceneSwitcher::conditionTypes() const
             option("filter", tr("Filter")),          option("media", tr("Media, slideshow or playlist")),
             option("audio", tr("Audio channel")),    option("output", tr("Stream, recording or replay")),
             option("key", tr("Downstream keyer")),   option("graphic", tr("Graphic on air")),
+            option("camera", tr("Virtual set: camera"), QStringLiteral("source-virtual-set")),
             option("stats", tr("Performance")),      option("macro", tr("Another macro")),
-            option("variable", tr("Variable"))};
+            option("variable", tr("Variable"))} + pluginTypes(false);
 }
 
 QVariantList SceneSwitcher::actionTypes() const
 {
-    return {option("scene", tr("Switch scene")),         option("transition", tr("Transition in use")),
+    return QVariantList{option("scene", tr("Switch scene")),         option("transition", tr("Transition in use")),
             option("studio", tr("Studio mode")),         option("visible", tr("Show or hide a source")),
             option("lock", tr("Lock a source")),         option("filter", tr("Filter")),
             option("source", tr("Source")),              option("media", tr("Media, slideshow or playlist")),
             option("mute", tr("Mute or unmute a channel")), option("volume", tr("Channel volume")),
             option("offset", tr("Channel sync offset")),  option("output", tr("Stream, recording or replay")),
             option("replaysave", tr("Save the replay")),  option("key", tr("Downstream keyer")),
-            option("graphic", tr("Graphic")),            option("run", tr("Run a program")),
+            option("graphic", tr("Graphic")),            option("setcamera", tr("Virtual set: change camera"), QStringLiteral("source-virtual-set")),
+            option("setmove", tr("Virtual set: move the camera"), QStringLiteral("source-virtual-set")),
+            option("setmotion", tr("Virtual set: movement settings"), QStringLiteral("source-virtual-set")),
+            option("setframing", tr("Virtual set: framing and lens"), QStringLiteral("source-virtual-set")),
+            option("setcontent", tr("Virtual set: pictures and set"), QStringLiteral("source-virtual-set")),
+            option("run", tr("Run a program")),
             option("http", tr("Web request")),           option("file", tr("Write a file")),
             option("clipboard", tr("Copy to clipboard")), option("log", tr("Write to the live log")),
             option("variable", tr("Set a variable")),    option("macro", tr("Another macro")),
-            option("wait", tr("Wait"))};
+            option("wait", tr("Wait"))} + pluginTypes(true);
 }
 
 QVariantList SceneSwitcher::fields(const QString &list, const QVariantMap &e) const
@@ -191,6 +337,39 @@ QVariantList SceneSwitcher::fields(const QString &list, const QVariantMap &e) co
     OutputController *outputs = OutputController::instance();
     const bool acting = list == QLatin1String("actions");
     const QString type = textOf(e, "type");
+
+    if (ofPlugin(type)) {
+        PluginManager &plugins = PluginManager::instance();
+        const std::string plugin = pluginOf(type), id = idInPlugin(type);
+        if (!plugins.hasAutomation(plugin, id, acting))
+            return {note(tr("The plugin %1 is not installed or is turned off: this does nothing.")
+                             .arg(QString::fromStdString(plugin)), true)};
+        QVariantList list;
+        for (const auto &given : plugins.describeAutomation(plugin, id, acting, pluginSettings(e))) {
+            const QByteArray key = QByteArray::fromStdString(given.key);
+            const QString label = QString::fromStdString(given.label), value = QString::fromStdString(given.value);
+            if (given.type == FLUX_FIELD_NOTE) {
+                list << note(label);
+            } else if (key.isEmpty() || key == "type" || key == "not" || key == "hold") {
+                continue; /* the macro's own */
+            } else if (given.type == FLUX_FIELD_CHOICE) {
+                QVariantList options;
+                for (const auto &[id, name] : given.choices)
+                    options << pick(QString::fromStdString(id), QString::fromStdString(name));
+                list << choice(key.constData(), options, value, 190, QString::fromStdString(given.placeholder), label);
+            } else if (given.type == FLUX_FIELD_TOGGLE) {
+                list << choice(key.constData(), {pick(QStringLiteral("1"), tr("Yes")), pick(QStringLiteral("0"), tr("No"))},
+                               value, 90, {}, label);
+            } else if (given.type == FLUX_FIELD_NUMBER) {
+                list << number(key.constData(), value.toDouble(), QString::fromStdString(given.placeholder), label);
+            } else if (given.type == FLUX_FIELD_COLOR) {
+                list << field(key.constData(), "color", value, 60, label);
+            } else if (given.type == FLUX_FIELD_TEXT) {
+                list << words(key.constData(), QString::fromStdString(given.placeholder), 220, value, label);
+            }
+        }
+        return list;
+    }
 
     const QVariantMap targets = engine ? engine->hotkeyTargets() : QVariantMap{};
     const QVariantList sceneList = targets.value(QStringLiteral("scenes")).toList();
@@ -223,6 +402,32 @@ QVariantList SceneSwitcher::fields(const QString &list, const QVariantMap &e) co
         return options;
     };
     const auto macros = [&] { return named(m_macros, "id"); };
+    /* The sources with cameras, and the cameras of the chosen one. */
+    const auto sets = [&] {
+        QVariantList options;
+        int last = 0;
+        if (engine)
+            for (const QVariant &entry : engine->cameras()) {
+                const QVariantMap camera = entry.toMap();
+                const int source = camera.value(QStringLiteral("source")).toInt();
+                if (source != std::exchange(last, source))
+                    options.append(pick(source, camera.value(QStringLiteral("sourceName")).toString()));
+            }
+        return options;
+    };
+    const auto camerasOf = [&](int source, const QString &own) {
+        QVariantList options;
+        if (!own.isEmpty())
+            options.append(pick(QString(), own));
+        if (engine)
+            for (const QVariant &entry : engine->cameras()) {
+                const QVariantMap camera = entry.toMap();
+                if (camera.value(QStringLiteral("source")).toInt() == source)
+                    options.append(pick(camera.value(QStringLiteral("camera")).toString(),
+                                        camera.value(QStringLiteral("name")).toString()));
+            }
+        return options;
+    };
     const auto transitions = [&](const QString &usual) {
         QVariantList options{pick(0, usual)};
         if (engine)
@@ -374,6 +579,22 @@ QVariantList SceneSwitcher::fields(const QString &list, const QVariantMap &e) co
             f << choice("graphic", engine ? named(engine->graphics(), "id") : QVariantList{}, QString(), 200,
                         tr("Choose a graphic"))
               << choice("on", {pick(true, tr("is on air")), pick(false, tr("is off air"))}, true, 130);
+        } else if (type == QLatin1String("camera")) {
+            const QString state = textOf(e, "state", QStringLiteral("ended"));
+            f << choice("source", sets(), 0, 190, tr("Choose a virtual set"), tr("in"))
+              << choice("camera", camerasOf(idOf(e, "source"), tr("(the one on the program)")), QString(), 200,
+                        tr("Choose a camera"), tr("camera"))
+              << choice("state", {pick(QStringLiteral("program"), tr("is on the program")),
+                                  pick(QStringLiteral("preview"), tr("is in the preview")),
+                                  pick(QStringLiteral("selected"), tr("is the one the set is on")),
+                                  pick(QStringLiteral("playing"), tr("is moving")),
+                                  pick(QStringLiteral("backwards"), tr("is moving backwards")),
+                                  pick(QStringLiteral("held"), tr("is not moving")),
+                                  pick(QStringLiteral("ended"), tr("has finished its movement")),
+                                  pick(QStringLiteral("position"), tr("has passed the second"))},
+                        QStringLiteral("ended"), 210);
+            if (state == QLatin1String("position"))
+                f << number("seconds", 2, QStringLiteral("s"));
         } else if (type == QLatin1String("stats")) {
             f << choice("what", {pick(QStringLiteral("fps"), tr("Frame rate")),
                                  pick(QStringLiteral("cpuMs"), tr("CPU time per frame (ms)")),
@@ -486,6 +707,181 @@ QVariantList SceneSwitcher::fields(const QString &list, const QVariantMap &e) co
                     QStringLiteral("cue"), 100)
           << choice("graphic", engine ? named(engine->graphics(), "id") : QVariantList{}, QString(), 200,
                     tr("Choose a graphic"));
+    } else if (type.startsWith(QLatin1String("set"))) {
+        /* What an operator does with a virtual set, an action for each thing:
+         * the camera shown, its movement, how it moves, its framing, and what
+         * stands in the set. */
+        const QVariantList all = sets();
+        const int only = all.size() == 1 ? all.first().toMap().value(QStringLiteral("value")).toInt() : 0;
+        f << choice("source", all, only, 190, tr("Choose a virtual set"), tr("in"));
+        const int source = e.contains(QStringLiteral("source")) ? idOf(e, "source") : only;
+        const QVariantMap info = engine && source > 0 ? engine->sourceInfo(source) : QVariantMap{};
+        const bool graphic = info.value(QStringLiteral("kindId")).toString() == QLatin1String("title");
+        if (all.isEmpty()) {
+            f << note(tr("There is no virtual set here yet: add a Virtual Set source, or a graphic in 3D."), true);
+        } else if (type == QLatin1String("setcamera")) {
+            const QString where = textOf(e, "where", QStringLiteral("program"));
+            const bool scene = where == QLatin1String("scene");
+            QVariantList cameras = camerasOf(source, scene     ? tr("(the one the set is on)")
+                                                     : graphic ? tr("(the graphic's own timeline)")
+                                                               : QString());
+            if (!scene)
+                cameras << pick(QStringLiteral("@next"), tr("(the next in the list)"))
+                        << pick(QStringLiteral("@previous"), tr("(the previous in the list)"));
+            f << choice("camera", cameras, QStringLiteral("@next"), 200, tr("Choose a camera"), tr("go to camera"))
+              << choice("where", {pick(QStringLiteral("program"), tr("on the program, at once")),
+                                  pick(QStringLiteral("transition"), tr("on the program, with a transition")),
+                                  pick(QStringLiteral("preview"), tr("in the preview")),
+                                  pick(QStringLiteral("scene"), tr("only in the scene"))},
+                        QStringLiteral("program"), 230);
+            if (scene)
+                f << choice("scene", scenes(), 0, 190, tr("Choose a scene"));
+            if (where == QLatin1String("transition"))
+                f << choice("transition", transitions(tr("Usual transition")), 0, 170)
+                  << number("ms", 0, QStringLiteral("ms"), tr("over (0: usual)"), 0, 20000);
+            f << note(scene ? tr("From then on that scene shows the set through this camera, whichever camera the set is on elsewhere.")
+                      : where == QLatin1String("transition")
+                          ? tr("Studio mode: takes the place of what is in the preview. Without studio mode the camera changes at once.")
+                      : where == QLatin1String("preview")
+                          ? tr("Studio mode only: the camera waits there and goes to the program with the next transition.")
+                          : tr("The camera changes straight away, without a transition."));
+        } else if (type == QLatin1String("setmove")) {
+            const QString action = textOf(e, "action", QStringLiteral("restart"));
+            f << choice("camera", camerasOf(source, tr("(the one on the program)")), QString(), 200,
+                        tr("Choose a camera"), tr("camera"))
+              << choice("action", {pick(QStringLiteral("restart"), tr("Start from the beginning")),
+                                   pick(QStringLiteral("play"), tr("Start, or continue")),
+                                   pick(QStringLiteral("pause"), tr("Pause")),
+                                   pick(QStringLiteral("toggle"), tr("Pause, or continue if paused")),
+                                   pick(QStringLiteral("forward"), tr("Go forwards from where it is")),
+                                   pick(QStringLiteral("reverse"), tr("Go backwards from where it is")),
+                                   pick(QStringLiteral("turn"), tr("Change direction")),
+                                   pick(QStringLiteral("reset"), tr("Stop at the beginning")),
+                                   pick(QStringLiteral("end"), tr("Stop at the end")),
+                                   pick(QStringLiteral("seek"), tr("Jump to the second"))},
+                        QStringLiteral("restart"), 230);
+            const double length =
+                engine ? engine->cameraState(source, textOf(e, "camera")).value(QStringLiteral("length")).toDouble() : 0;
+            if (action == QLatin1String("seek"))
+                f << number("seconds", 0, QStringLiteral("s"), {}, 0, length > 0 ? length : 1e9);
+            if (source > 0 && length <= 0)
+                f << note(tr("This camera stands still: it has no movement to play."), true);
+            else if (source > 0)
+                f << note(tr("The movement lasts %1 s. Whether it repeats, its direction and its speed are in “Virtual set: movement settings”.")
+                              .arg(QLocale().toString(length, 'f', 1)));
+        } else if (type == QLatin1String("setmotion")) {
+            const QString what = textOf(e, "what", QStringLiteral("mode"));
+            f << choice("camera", camerasOf(source, tr("(the one on the program)")), QString(), 200,
+                        tr("Choose a camera"), tr("camera"))
+              << choice("what", {pick(QStringLiteral("mode"), tr("Repeat")),
+                                 pick(QStringLiteral("reverse"), tr("Direction")),
+                                 pick(QStringLiteral("speed"), tr("Speed")),
+                                 pick(QStringLiteral("auto"), tr("Automatic start"))}, QStringLiteral("mode"), 150);
+            if (what == QLatin1String("mode"))
+                f << choice("mode", {pick(QStringLiteral("once"), tr("Plays once")),
+                                     pick(QStringLiteral("loop"), tr("Again and again")),
+                                     pick(QStringLiteral("bounce"), tr("Back and forth")),
+                                     pick(QStringLiteral("still"), graphic ? tr("Follows the graphic's timeline")
+                                                                           : tr("Stands still"))},
+                            QStringLiteral("loop"), 210);
+            else if (what == QLatin1String("reverse"))
+                f << choice("reverse", {pick(QStringLiteral("forwards"), tr("Forwards")),
+                                        pick(QStringLiteral("backwards"), tr("Backwards, from its end")),
+                                        pick(QStringLiteral("toggle"), tr("The other one"))},
+                            QStringLiteral("forwards"), 210);
+            else if (what == QLatin1String("speed"))
+                f << number("speed", 100, QStringLiteral("%"), {}, 10, 400);
+            else
+                f << choice("auto", switching(tr("On"), "on", tr("Off"), "off"), QStringLiteral("on"), 120)
+                  << note(tr("On: the movement starts by itself each time the camera comes on the program."));
+        } else if (type == QLatin1String("setframing") && engine) {
+            const QString how = textOf(e, "how", QStringLiteral("set"));
+            f << choice("camera", camerasOf(source, tr("(the one on the program)")), QString(), 200,
+                        tr("Choose a camera"), tr("camera"))
+              << choice("how", {pick(QStringLiteral("set"), tr("Set")), pick(QStringLiteral("add"), tr("Change by")),
+                                pick(QStringLiteral("reset"), tr("Reset all of it"))}, QStringLiteral("set"), 150);
+            if (how != QLatin1String("reset")) {
+                const bool by = how == QLatin1String("add");
+                const QString id = textOf(e, "field", QStringLiteral("zoom"));
+                QVariantList options;
+                QVariantMap chosen;
+                for (const QVariant &entry : engine->cameraFields()) {
+                    const QVariantMap known = entry.toMap();
+                    options.append(pick(known.value(QStringLiteral("id")), known.value(QStringLiteral("label")).toString()));
+                    if (known.value(QStringLiteral("id")).toString() == id)
+                        chosen = known;
+                }
+                const double from = chosen.value(QStringLiteral("from")).toDouble();
+                const double to = chosen.value(QStringLiteral("to")).toDouble();
+                f << choice("field", options, QStringLiteral("zoom"), 170)
+                  << number(framingKey(by, id).constData(),
+                            chosen.value(by ? QStringLiteral("step") : QStringLiteral("base")).toDouble(),
+                            chosen.value(QStringLiteral("unit")).toString(), {},
+                            by ? from - to : from, by ? to - from : to);
+            }
+            f << note(how == QLatin1String("reset")
+                          ? tr("The camera goes back to its own position, direction and lens.")
+                          : tr("On top of the camera's own movement, as the dials of the Cameras & Masks dock."));
+        } else if (type == QLatin1String("setcontent") && engine) {
+            const QString what = textOf(e, "what", QStringLiteral("scene"));
+            const QVariantMap settings = info.value(QStringLiteral("settings")).toMap();
+            QVariantList places, pictures;
+            if (graphic) {
+                for (const QVariant &entry : engine->titleSetups()) {
+                    const QVariantMap setup = entry.toMap();
+                    if (setup.value(QStringLiteral("source")).toInt() != source)
+                        continue;
+                    for (const QVariant &mask : setup.value(QStringLiteral("masks")).toList())
+                        places.append(pick(mask.toMap().value(QStringLiteral("id")),
+                                           mask.toMap().value(QStringLiteral("name")).toString()));
+                    pictures = named(setup.value(QStringLiteral("scenes")).toList(), "id");
+                }
+            } else {
+                for (const QVariant &slot : engine->targets(QStringLiteral("virtual_set_slot:") +
+                                                            settings.value(QStringLiteral("set"), QStringLiteral("newsroom")).toString()))
+                    places.append(pick(slot.toMap().value(QStringLiteral("id")),
+                                       slot.toMap().value(QStringLiteral("label")).toString()));
+                pictures = scenes();
+            }
+            if (!graphic)
+                f << choice("what", {pick(QStringLiteral("scene"), tr("Show a scene")),
+                                     pick(QStringLiteral("place"), tr("Position and look of a picture")),
+                                     pick(QStringLiteral("blend"), tr("Blend with the set")),
+                                     pick(QStringLiteral("set"), tr("Change to another set"))},
+                            QStringLiteral("scene"), 220);
+            const auto place = [&] {
+                return choice("place", places, places.isEmpty() ? QVariant(QString())
+                                                                : places.first().toMap().value(QStringLiteral("value")),
+                              210, tr("Choose a place"), tr("at"));
+            };
+            if (graphic || what == QLatin1String("scene")) {
+                pictures.prepend(pick(0, tr("(nothing)")));
+                f << choice("scene", pictures, 0, 190, tr("Choose a scene"), graphic ? tr("show") : QString()) << place();
+                f << (places.isEmpty() ? note(tr("This set has no places for pictures."), true)
+                                       : note(tr("For example another presenter's camera on a chair, or other graphics on the wall.")));
+            } else if (what == QLatin1String("place")) {
+                const PlaceField &known = placeField(textOf(e, "look", QStringLiteral("Size")));
+                f << place()
+                  << choice("look", {pick(QStringLiteral("Size"), tr("Size")), pick(QStringLiteral("X"), tr("Left / right")),
+                                     pick(QStringLiteral("Y"), tr("Down / up")),
+                                     pick(QStringLiteral("Brightness"), tr("Brightness")),
+                                     pick(QStringLiteral("Warmth"), tr("Warmth"))}, QStringLiteral("Size"), 150)
+                  << number((QByteArray("look") + known.id).constData(), known.base, QString::fromLatin1(known.unit),
+                            {}, known.from, known.to);
+            } else if (what == QLatin1String("blend")) {
+                f << choice("blend", {pick(QStringLiteral("lightWrap"), tr("Light wrap")),
+                                      pick(QStringLiteral("contactShadow"), tr("Contact shadow")),
+                                      pick(QStringLiteral("colorMatch"), tr("Colour match"))},
+                            QStringLiteral("lightWrap"), 170)
+                  << number("amount", 50, QStringLiteral("%"), {}, 0, 100);
+            } else {
+                QVariantList known;
+                for (const QVariant &set : engine->targets(QStringLiteral("virtual_set")))
+                    known.append(pick(set.toMap().value(QStringLiteral("id")), set.toMap().value(QStringLiteral("label")).toString()));
+                f << choice("set", known, QStringLiteral("newsroom"), 210)
+                  << note(tr("The scenes stay in their places. The camera becomes the new set's wide one."));
+            }
+        }
     } else if (type == QLatin1String("run")) {
         f << words("program", tr("Program path"), 280) << words("args", tr("Arguments"), 220);
     } else if (type == QLatin1String("http")) {
@@ -523,11 +919,11 @@ QVariantList SceneSwitcher::fields(const QString &list, const QVariantMap &e) co
 /* The defaults of its fields, again while a default brings in more fields. */
 static QVariantMap withDefaults(const SceneSwitcher &switcher, const QString &list, QVariantMap entry)
 {
-    for (int pass = 0; pass < 2; ++pass)
+    for (int pass = 0; pass < 3; ++pass)
         for (const QVariant &value : switcher.fields(list, entry)) {
             const QVariantMap f = value.toMap();
             const QString key = f.value(QStringLiteral("key")).toString();
-            if (!entry.contains(key))
+            if (!key.isEmpty() && !entry.contains(key))
                 entry.insert(key, f.value(QStringLiteral("def")));
         }
     return entry;
@@ -727,6 +1123,10 @@ void SceneSwitcher::load()
             continue;
         macro.insert(QStringLiteral("id"), id);
         highest = std::max(highest, id);
+        QVariantList actions;
+        for (const QVariant &action : macro.value(QStringLiteral("actions")).toList())
+            actions += modernActions(action.toMap());
+        macro.insert(QStringLiteral("actions"), actions);
         m_macros.append(macro);
     }
     m_nextId = std::max(data.value(QStringLiteral("nextId")).toInt(1), highest + 1);
@@ -767,6 +1167,12 @@ bool SceneSwitcher::condition(const QVariantMap &c, int index, Runtime &runtime,
     };
     const bool on = c.value(QStringLiteral("on"), true).toBool();
     bool value = false;
+    if (ofPlugin(type)) {
+        /* Without its plugin it is never true, "not" or no "not". */
+        if (!PluginManager::instance().hasAutomation(pluginOf(type), idInPlugin(type), false))
+            return false;
+        value = PluginManager::instance().testAutomation(pluginOf(type), idInPlugin(type), pluginSettings(c));
+    }
     if (type == QLatin1String("window")) {
         value = matches(textOf(c, "text"),
                         m_front.value(textOf(c, "field", QStringLiteral("title")) == QLatin1String("exe")
@@ -1011,6 +1417,21 @@ bool SceneSwitcher::condition(const QVariantMap &c, int index, Runtime &runtime,
             for (const QVariant &entry : engine->graphics())
                 if (entry.toMap().value(QStringLiteral("id")).toString() == textOf(c, "graphic"))
                     value = entry.toMap().value(QStringLiteral("active")).toBool() == on;
+    } else if (type == QLatin1String("camera")) {
+        const QVariantMap camera = engine ? engine->cameraState(idOf(c, "source"), textOf(c, "camera")) : QVariantMap{};
+        if (!camera.isEmpty()) {
+            const QString state = textOf(c, "state", QStringLiteral("ended"));
+            const auto is = [&](const char *key) { return camera.value(QLatin1String(key)).toBool(); };
+            value = state == QLatin1String("playing")     ? is("playing")
+                    : state == QLatin1String("backwards") ? is("playing") && is("backwards")
+                    : state == QLatin1String("held")      ? !is("playing")
+                    : state == QLatin1String("position")
+                        ? camera.value(QStringLiteral("position")).toDouble() > numberOf(c, "seconds", 2)
+                    : state == QLatin1String("program")  ? is("inProgram")
+                    : state == QLatin1String("preview")  ? is("inPreview")
+                    : state == QLatin1String("selected") ? is("selected")
+                                                         : is("ended");
+        }
     } else if (type == QLatin1String("stats")) {
         if (engine) {
             const QString what = textOf(c, "what", QStringLiteral("fps"));
@@ -1098,6 +1519,95 @@ void SceneSwitcher::fadeStep()
         m_fadeTimer.stop();
 }
 
+void SceneSwitcher::performSet(const QVariantMap &a)
+{
+    EngineController *engine = EngineController::instance();
+    const QString type = textOf(a, "type");
+    const int source = idOf(a, "source");
+    QString camera = textOf(a, "camera");
+    if (source <= 0)
+        return;
+    if (type == QLatin1String("setcamera")) {
+        const QString where = textOf(a, "where");
+        const bool preview = where == QLatin1String("preview");
+        QVariantList own;
+        int at = 0;
+        bool onAir = false;
+        for (const QVariant &entry : engine->cameras()) {
+            const QVariantMap known = entry.toMap();
+            if (known.value(QStringLiteral("source")).toInt() != source)
+                continue;
+            if (known.value(preview ? QStringLiteral("previewed") : QStringLiteral("selected")).toBool())
+                at = int(own.size());
+            onAir = onAir || known.value(QStringLiteral("inProgram")).toBool();
+            own.append(known.value(QStringLiteral("camera")));
+        }
+        if (own.isEmpty())
+            return;
+        if (camera == QLatin1String("@next") || camera == QLatin1String("@previous"))
+            camera = own[(at + (camera == QLatin1String("@next") ? 1 : own.size() - 1)) % own.size()].toString();
+        if (where == QLatin1String("scene")) {
+            engine->setSceneCamera(idOf(a, "scene"), source, camera);
+        } else if (where == QLatin1String("transition") && engine->studioMode() && onAir) {
+            if (!camera.isEmpty() && engine->cameraState(source, {}).value(QStringLiteral("camera")).toString() == camera)
+                return; /* there already */
+            /* The program's own scene with the other camera, taken. */
+            engine->activateSceneById(engine->programSceneId());
+            if (engine->selectCamera(source, camera, QStringLiteral("preview")))
+                engine->transitionWith(idOf(a, "transition"), numberOf(a, "ms") > 0 ? int(numberOf(a, "ms")) : -1);
+        } else {
+            engine->selectCamera(source, camera, preview ? QStringLiteral("preview") : QStringLiteral("program"));
+        }
+    } else if (type == QLatin1String("setmove")) {
+        engine->cameraControl(source, camera, textOf(a, "action"), numberOf(a, "seconds"));
+    } else if (type == QLatin1String("setmotion")) {
+        const QString what = textOf(a, "what");
+        const QVariantMap now = engine->cameraState(source, camera);
+        if (what == QLatin1String("mode")) {
+            engine->setCameraSetting(source, camera, what, textOf(a, "mode"));
+        } else if (what == QLatin1String("reverse")) {
+            const QString to = textOf(a, "reverse");
+            engine->setCameraSetting(source, camera, what,
+                                     to == QLatin1String("toggle") ? !now.value(what).toBool()
+                                                                   : to == QLatin1String("backwards"));
+        } else if (what == QLatin1String("speed")) {
+            engine->setCameraSetting(source, camera, what, numberOf(a, "speed", 100));
+        } else {
+            const QString to = textOf(a, "auto");
+            engine->setCameraSetting(source, camera, QStringLiteral("auto"),
+                                     to == QLatin1String("toggle") ? !now.value(QStringLiteral("auto")).toBool()
+                                                                   : to == QLatin1String("on"));
+        }
+    } else if (type == QLatin1String("setframing")) {
+        const QString how = textOf(a, "how"), id = textOf(a, "field");
+        if (how == QLatin1String("reset"))
+            engine->resetCameraAdjust(source, camera);
+        else if (how == QLatin1String("add"))
+            engine->adjustCamera(source, camera, id, numberOf(a, framingKey(true, id).constData()));
+        else
+            engine->setCameraSetting(source, camera, id, numberOf(a, framingKey(false, id).constData()));
+    } else if (type == QLatin1String("setcontent")) {
+        const QString what = textOf(a, "what", QStringLiteral("scene")), place = textOf(a, "place");
+        if (engine->sourceInfo(source).value(QStringLiteral("kindId")).toString() == QLatin1String("title")) {
+            if (!place.isEmpty())
+                engine->setTitleOption(source, QStringLiteral("mask.%1.scene").arg(place), textOf(a, "scene"));
+        } else if (what == QLatin1String("set")) {
+            /* As its settings do it: each set has its own cameras. */
+            engine->setSourceSettings(source, {{QStringLiteral("set"), textOf(a, "set")},
+                                               {QStringLiteral("camera"), QStringLiteral("wide")}});
+        } else if (what == QLatin1String("blend")) {
+            engine->setSourceSettings(source, {{textOf(a, "blend"), QString::number(qRound(numberOf(a, "amount")))}});
+        } else if (what == QLatin1String("place") && !place.isEmpty()) {
+            const PlaceField &known = placeField(textOf(a, "look"));
+            const double value = numberOf(a, (QByteArray("look") + known.id).constData(), known.base);
+            engine->setSourceSettings(source, {{place + QLatin1String(known.id),
+                                                QString::number(std::clamp(value, known.from, known.to), 'f', 2)}});
+        } else if (!place.isEmpty()) {
+            engine->setSourceSettings(source, {{place, textOf(a, "scene")}});
+        }
+    }
+}
+
 void SceneSwitcher::perform(const QVariantMap &a, Runtime &runtime)
 {
     EngineController *engine = EngineController::instance();
@@ -1110,7 +1620,14 @@ void SceneSwitcher::perform(const QVariantMap &a, Runtime &runtime)
         return word == QLatin1String("toggle") ? !current : word == QLatin1String(onWord);
     };
 
-    if (type == QLatin1String("scene") && engine) {
+    if (ofPlugin(type)) {
+        /* As the window shows it, also what it was never asked to keep. */
+        QVariantMap settings = withDefaults(*this, QStringLiteral("actions"), a);
+        for (QVariant &value : settings)
+            if (value.typeId() == QMetaType::QString)
+                value = expanded(value.toString());
+        PluginManager::instance().runAutomation(pluginOf(type), idInPlugin(type), pluginSettings(settings));
+    } else if (type == QLatin1String("scene") && engine) {
         int scene = idOf(a, "scene");
         if (scene == -1) {
             scene = m_sceneBefore;
@@ -1260,6 +1777,9 @@ void SceneSwitcher::perform(const QVariantMap &a, Runtime &runtime)
             engine->uncueGraphic(graphic);
         else
             engine->cueGraphic(graphic, -1);
+    } else if (type.startsWith(QLatin1String("set")) && engine) {
+        /* As the window shows it, also what it was never asked to keep. */
+        performSet(withDefaults(*this, QStringLiteral("actions"), a));
     } else if (type == QLatin1String("run")) {
         const QString program = expanded(textOf(a, "program"));
         if (!program.isEmpty())
@@ -1356,7 +1876,27 @@ void SceneSwitcher::fire(const QVariantMap &macro, Runtime &runtime, qint64 now)
     runScript(runtime, now);
 }
 
+void SceneSwitcher::look()
+{
+    if (!m_started)
+        return;
+    /* From an action of a macro: after it. */
+    if (m_looking)
+        m_lookAgain = true;
+    else
+        tick();
+}
+
 void SceneSwitcher::tick()
+{
+    m_looking = true;
+    lookAtMacros();
+    m_looking = false;
+    if (std::exchange(m_lookAgain, false))
+        QTimer::singleShot(0, this, &SceneSwitcher::look);
+}
+
+void SceneSwitcher::lookAtMacros()
 {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     if (!m_enabled || m_macros.isEmpty())

@@ -74,7 +74,7 @@ public:
      * producer's copy): use this rather than queue()->Wait, so that a frame
      * the GPU never finishes says in the log whose signal is missing.
      * Engine thread only. */
-    void waitOnQueue(ID3D12Fence *fence, std::uint64_t value, std::string what);
+    void waitOnQueue(ID3D12Fence *fence, std::uint64_t value, std::string what, bool releasable = false);
     /* How long the engine waits for the GPU before it writes that report to
      * %TEMP%\flux-broadcaster-gpu.log (it then keeps waiting). */
     void setStallReportSeconds(double seconds) { m_stallReportSeconds = seconds; }
@@ -94,6 +94,14 @@ public:
     };
     UploadAllocation allocateUpload(std::uint64_t size, std::uint64_t alignment = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
 
+    /* What Windows lets this process have of the card's memory and what it
+     * has, in bytes; looked at once a second. Engine thread. */
+    struct VideoMemory {
+        std::int64_t budget = 0;
+        std::int64_t used = 0;
+    };
+    VideoMemory videoMemory();
+
     /* GPU duration of the most recent completed frame, in milliseconds. */
     double lastGpuFrameMs() const { return m_lastGpuMs; }
     void beginGpuTimer(ID3D12GraphicsCommandList *list);
@@ -104,6 +112,8 @@ private:
         ComPtr<ID3D12Fence> fence;
         std::uint64_t value = 0;
         std::string what;
+        /* The CPU may signal it to break a deadlock (releaseStuckWaits). */
+        bool releasable = false;
     };
 
     struct FrameResources {
@@ -136,11 +146,14 @@ private:
     std::uint64_t m_nextFenceValue = 1;
     std::array<FrameResources, kFramesInFlight> m_frames;
     std::uint32_t m_frameIndex = 0;
+    /* Signals, from the CPU, the releasable fences the frames in flight still
+     * wait for; true when there were any. */
+    bool releaseStuckWaits();
     std::vector<QueueWait> m_waits; /* of the frame being recorded */
     double m_stallReportSeconds = 3.0;
 
     static constexpr std::uint32_t kSrvPerFrame = 4096;
-    static constexpr std::uint32_t kRtvPerFrame = 128;
+    static constexpr std::uint32_t kRtvPerFrame = 1024;
     ComPtr<ID3D12DescriptorHeap> m_srvHeap;
     ComPtr<ID3D12DescriptorHeap> m_rtvHeap;
     std::uint32_t m_srvSize = 0;
@@ -150,6 +163,8 @@ private:
     ComPtr<ID3D12Resource> m_timestampReadback;
     std::uint64_t m_timestampFrequency = 0;
     double m_lastGpuMs = 0.0;
+    VideoMemory m_memory;
+    std::uint64_t m_memoryLooked = 0; /* GetTickCount64 */
 
     LUID m_adapterLuid{};
     std::string m_adapterName;

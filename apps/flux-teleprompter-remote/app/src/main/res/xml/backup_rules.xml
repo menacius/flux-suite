@@ -1,0 +1,3 @@
+<full-backup-content>
+    <exclude domain="sharedpref" path="remote.xml" />
+</full-backup-content>

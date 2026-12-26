@@ -27,6 +27,21 @@
  *   - sources with text settings, added to the scene by the plugin;
  *   - the program, preview, a scene or a source, captured for the plugin to
  *     send somewhere.
+ * And, from Flux Broadcaster 0.8.76:
+ *   - video filters, on a source, a scene or a group: the plugin looks at a
+ *     small copy of the picture and says which parts of it to pixelate or
+ *     blur; the application draws that on the GPU.
+ * And, from Flux Broadcaster 0.8.80:
+ *   - its own name, icon, version and description (describe_plugin). A
+ *     plugin with sources is a kind of its own in Add Source, by that name
+ *     and icon; its pages in Settings and its sources have the icon too;
+ *   - the application's actions (all that a hotkey can be set for) to list
+ *     and run, and its states (recording, a scene on the program...) to
+ *     read: what a control surface needs (list_actions, run_action,
+ *     list_states, state);
+ *   - conditions and actions of its own in Scene Automations
+ *     (register_automation);
+ *   - a page of Settings drawn by the plugin's own QML.
  *
  * Every structure starts with its size, so later versions can add fields
  * at the end: set it to sizeof the structure. Strings are UTF-8 and only
@@ -56,6 +71,19 @@ extern "C" {
 #endif
 
 typedef struct FluxHost FluxHost;
+/* Who the plugin is, for the interface. Any of the texts may be NULL. */
+typedef struct FluxPluginInfo {
+    uint32_t size;    /* sizeof(FluxPluginInfo) */
+    const char *name; /* NULL: the title of its first dock or settings page */
+    /* One of the application's icon names, or the "qrc:/..." of an SVG of the
+     * plugin's own. It is drawn in the theme's colours: only its shape counts.
+     * NULL: <the DLL's name>.svg beside the DLL, else its first dock's icon. */
+    const char *icon;
+    const char *version;
+    const char *author;
+    const char *description; /* a sentence */
+} FluxPluginInfo;
+
 /* A source instance on the host side: where its pictures and sound go. */
 typedef struct FluxSourceHandle FluxSourceHandle;
 
@@ -194,7 +222,10 @@ enum FluxFieldType {
     FLUX_FIELD_PASSWORD = 3,
     FLUX_FIELD_CHOICE = 4,
     FLUX_FIELD_TOGGLE = 5, /* value "0" or "1" */
-    FLUX_FIELD_BUTTON = 6
+    FLUX_FIELD_BUTTON = 6,
+    /* Scene Automations only (FluxAutomationInfo): */
+    FLUX_FIELD_NUMBER = 7, /* placeholder: its unit */
+    FLUX_FIELD_COLOR = 8   /* "#rrggbb" */
 };
 
 typedef struct FluxChoice {
@@ -225,9 +256,124 @@ typedef struct FluxSettingsPageInfo {
     void (*describe)(void *plugin_data, void *page, void (*add)(void *page, const FluxField *field));
     /* A field changed, or a button was pressed (value ""). */
     void (*change)(void *plugin_data, const char *key, const char *value);
+    /* Since 0.8.80, optional: the page is QML of the plugin's instead (see
+     * FluxDockInfo), and describe and change may be NULL. Its root is an Item
+     * with a property `backend`. The page gives it its size; it scrolls by
+     * itself if it needs to. An older application needs the two callbacks. */
+    const char *qml_url;
+    void *(*backend)(void *plugin_data); /* the QObject* the QML gets */
 } FluxSettingsPageInfo;
 
+/* ---- Actions and states ---- */
+
+/* Something the application does, as Settings > Hotkeys lists it. */
+typedef struct FluxAction {
+    uint32_t size; /* sizeof(FluxAction) as the host knows it */
+    const char *id;    /* stable: may be saved. Those of scenes, sources...
+                        * belong to the scene collection */
+    const char *group; /* the heading it is under */
+    const char *label;
+    const char *state; /* the state that shows it (list_states), or "" */
+    uint32_t holds;    /* 1: it also does something when released (push-to-talk) */
+} FluxAction;
+
+/* ---- Scene Automations ---- */
+
+enum FluxAutomationKind { FLUX_AUTOMATION_CONDITION = 0, FLUX_AUTOMATION_ACTION = 1 };
+
+/* A type of condition or action, next to the built-in ones. The user's
+ * choices are saved in the macro, by the keys of the fields. Every call is on
+ * the interface thread. */
+typedef struct FluxAutomationInfo {
+    uint32_t size;     /* sizeof(FluxAutomationInfo) */
+    uint32_t kind;     /* FluxAutomationKind */
+    const char *id;    /* unique in the plugin and stable */
+    const char *label; /* "Logitech key" */
+    /* Its controls, for what is chosen now (settings): calls add once per
+     * field, in order. FluxField.value is the starting value. Cheap: asked
+     * often. Text, choice, toggle, number, colour and note fields. */
+    void (*describe)(void *plugin_data, const FluxSetting *settings, uint32_t setting_count, void *page,
+                     void (*add)(void *page, const FluxField *field));
+    /* A condition: 1 while it is true. Asked four times a second, and at
+     * automation_changed. */
+    int (*test)(void *plugin_data, const FluxSetting *settings, uint32_t setting_count);
+    /* An action: do it now, without blocking. */
+    void (*run)(void *plugin_data, const FluxSetting *settings, uint32_t setting_count);
+} FluxAutomationInfo;
+
 enum FluxListKind { FLUX_LIST_SCENES = 0, FLUX_LIST_VIDEO_SOURCES = 1, FLUX_LIST_AUDIO_SOURCES = 2 };
+
+/* ---- Video filters ---- */
+
+enum FluxParamType {
+    FLUX_PARAM_NUMBER = 0,  /* a slider with a value */
+    FLUX_PARAM_TOGGLE = 1,  /* 0 or 1 */
+    FLUX_PARAM_CHOICE = 2,  /* the index of one of `options` */
+    FLUX_PARAM_HEADING = 3  /* a title over the settings after it; its value is 0 */
+};
+
+typedef struct FluxFilterParam {
+    const char *key;   /* saved with the filter */
+    const char *label;
+    const char *unit;
+    uint32_t type;     /* FluxParamType */
+    double min, max, step, default_value;
+    const char *const *options; /* choices */
+    uint32_t option_count;
+} FluxFilterParam;
+
+enum FluxRegionEffect {
+    FLUX_REGION_NONE = 0, /* left as it is (still listed in the picker) */
+    FLUX_REGION_PIXELATE = 1,
+    FLUX_REGION_BLUR = 2
+};
+
+/* A part of the picture, in fractions of its width and height. */
+typedef struct FluxRegion {
+    uint32_t id;     /* what pick() is given; 0: cannot be picked */
+    uint32_t effect; /* FluxRegionEffect */
+    float x, y, width, height;
+    float cells;     /* blocks across the longer side of the region: fewer hide more */
+} FluxRegion;
+
+#define FLUX_MAX_REGIONS 128
+
+enum FluxVideoFilterFlags {
+    /* The Filters page shows the picture with the regions, to click. */
+    FLUX_VIDEO_FILTER_PICKABLE = 1,
+    /* The filter hides something private: if the plugin is later missing, the
+     * whole picture is pixelated rather than shown. */
+    FLUX_VIDEO_FILTER_PRIVATE = 2
+};
+
+/* The calls on an instance come one at a time, from the engine thread or the
+ * interface thread. None may block: do slow work (loading a model, analysing)
+ * on a thread of the plugin's own. */
+typedef struct FluxVideoFilterInfo {
+    uint32_t size;      /* sizeof(FluxVideoFilterInfo) */
+    const char *id;     /* unique and stable */
+    const char *label;
+    const FluxFilterParam *params;
+    uint32_t param_count;
+    uint32_t flags;     /* FluxVideoFilterFlags */
+    /* values: one per parameter, in the order of params. */
+    void *(*create)(void *plugin_data, const double *values);
+    void (*destroy)(void *instance);
+    /* The values changed. */
+    void (*set)(void *instance, const double *values);
+    /* Every frame: the longer side, in pixels, of the picture wanted now, or 0
+     * for none. */
+    uint32_t (*wants_picture)(void *instance);
+    /* A picture asked for (BGRA, the filters before this one applied), a
+     * frame or two after it was shown. Valid during the call only. */
+    void (*picture)(void *instance, const FluxVideoFrame *frame);
+    /* Every frame: the regions now. Writes up to `capacity`, returns how many. */
+    uint32_t (*regions)(void *instance, FluxRegion *regions, uint32_t capacity);
+    /* Optional: the user clicked a region in the picker. */
+    void (*pick)(void *instance, uint32_t region_id);
+    /* Optional: a short state for the Filters page, valid until the next call. */
+    const char *(*status)(void *instance);
+} FluxVideoFilterInfo;
 
 /* ---- Remote API ---- */
 
@@ -311,6 +457,42 @@ struct FluxHost {
      * plugin: a QTranslator on the application). The string is the host's.
      * Since 0.8.73: check that size covers it. */
     const char *(*language)(const FluxHost *host);
+
+    /* During flux_plugin_load. Since 0.8.76: check that size covers it. */
+    int (*register_video_filter)(const FluxHost *host, const FluxVideoFilterInfo *info);
+
+    /* During flux_plugin_load; the texts are copied. Since 0.8.80: check that
+     * size covers it. */
+    int (*describe_plugin)(const FluxHost *host, const FluxPluginInfo *info);
+
+    /* Since 0.8.80 too: check that size covers them. On the interface thread,
+     * once the interface is up. */
+
+    /* Every action there is now. They change with the scenes, sources and
+     * outputs. The item and its strings are valid during the call only. */
+    void (*list_actions)(const FluxHost *host, void *context, void (*item)(void *context, const FluxAction *action));
+    /* As if its hotkey was pressed (1) or let go (0). Always give both: an
+     * action that holds ends with the second. 1 when there is such an action
+     * and it can act now. */
+    int (*run_action)(const FluxHost *host, const char *id, int pressed);
+    /* What can be true or false: "recording", "scene.3.program"... */
+    void (*list_states)(const FluxHost *host, void *context,
+                        void (*item)(void *context, const char *id, const char *group, const char *label));
+    /* 1, 0, or -1 when there is no such state now. Cheap enough to ask for
+     * the few you show, ten times a second. */
+    int (*state)(const FluxHost *host, const char *id);
+    /* During flux_plugin_load. */
+    int (*register_automation)(const FluxHost *host, const FluxAutomationInfo *info);
+    /* One of the plugin's conditions may have changed: the macros are looked
+     * at now, so that a short press is not missed. */
+    void (*automation_changed)(const FluxHost *host);
+    /* The scene collection now, by name. The ids of scenes, sources, macros
+     * and the like mean something within it only: keep what you save about
+     * them by collection. The text lasts until the next call. */
+    const char *(*collection)(const FluxHost *host);
+    /* A folder of the plugin's own for what it saves; it exists. The text
+     * lasts until the next call. */
+    const char *(*data_folder)(const FluxHost *host);
 };
 
 /* What the DLL exports. */

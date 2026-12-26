@@ -51,6 +51,8 @@
 #include <QColorDialog>
 #include <QSplitter>
 #include <QHeaderView>
+#include <QImageReader>
+#include <QPixmapCache>
 
 
 
@@ -170,6 +172,7 @@ protected:
 /* Ordered implementation modules. Keep this list in source order. */
 #include "text-on-path-binding.h"
 #include "properties-panel/auto-style-preview.inc"
+#include "properties-panel/model-material-controls.inc"
 #include "properties-panel/popup-state.inc"
 #include "properties-panel/construction-gradient-image-signals.inc"
 #include "properties-panel/construction-transform-character.inc"

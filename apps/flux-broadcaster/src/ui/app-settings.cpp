@@ -27,6 +27,14 @@ QVariantMap defaults()
         {QStringLiteral("uiScale"), 1.0},                 /* the interface's size, from the next start */
         {QStringLiteral("language"), QString()},          /* Languages: "en", "el", or empty for Windows' */
         {QStringLiteral("previewSnap"), true},        /* PreviewEditor: snap to the canvas */
+        {QStringLiteral("previewSnapEdges"), true},   /* its edges, */
+        {QStringLiteral("previewSnapCenter"), true},  /* its middles, */
+        {QStringLiteral("previewSnapSources"), true}, /* and the other sources */
+        {QStringLiteral("previewSnapDistance"), 10},  /* from so many screen pixels */
+        {QStringLiteral("previewSpacing"), true},     /* the distances of the chosen source to the canvas's edges */
+        {QStringLiteral("previewLocked"), false},     /* nothing on the preview is moved */
+        {QStringLiteral("addSourceView"), QString()}, /* ViewButton: JSON {mode, listSize, gridSize} */
+        {QStringLiteral("templateView"), QString()},
         {QStringLiteral("previewGuides"), QString()},  /* Monitor: the guides drawn over the picture, comma separated (GuidesOverlay) */
         {QStringLiteral("guideStyles"), QStringLiteral("{}")}, /* GuideCatalog: how each guide is drawn */
         {QStringLiteral("guidesPreview"), true},      /* guides on the Preview monitor */
@@ -81,6 +89,7 @@ QVariantMap defaults()
         {QStringLiteral("reconnectTimeout"), 10},     /* seconds */
         {QStringLiteral("reconnectOnPoor"), false},
         {QStringLiteral("reconnectPoorSeconds"), 20},
+        {QStringLiteral("pluginsDisabled"), QVariantMap{}},
         {QStringLiteral("remoteEnabled"), false},
         {QStringLiteral("remotePort"), 4455},
         {QStringLiteral("remoteAuth"), true},

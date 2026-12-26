@@ -83,6 +83,23 @@ async function titleOf(ask, settings) {
     return title;
 }
 
+/* A camera of a virtual set; without a chosen one, the one its input is on. */
+async function cameraOf(ask, settings) {
+    const input = need(settings.input, "a virtual set");
+    const { cameras, cameraAdjustFields } = await ask("FluxGetCameraList");
+    const camera = cameras.find((c) => c.inputName === input && (settings.camera ? c.cameraId === settings.camera : c.cameraSelected));
+    if (!camera) throw new Error(`"${input}" has no such camera.`);
+    return { camera, fields: cameraAdjustFields };
+}
+const cameraRef = (camera) => ({ inputUuid: camera.inputUuid, cameraId: camera.cameraId });
+
+async function adjustField(ask, settings) {
+    const { camera, fields } = await cameraOf(ask, settings);
+    const field = fields.find((f) => f.id === (settings.field || "blur"));
+    if (!field) throw new Error("Choose what to adjust in the key's settings.");
+    return { camera, field, value: camera.cameraAdjust[field.id] };
+}
+
 const SILENT_DB = -100;
 const FLOOR_DB = -60;
 
@@ -341,6 +358,77 @@ const ACTIONS = {
         select: (ask, profileName) => ask("SetCurrentProfile", { profileName }),
     }),
 
+    /* One camera's move, on its own whatever is on air: red while its camera
+     * is on the program, green in the preview. */
+    camera: {
+        async view(ask, settings) {
+            if (!settings.input) return { image: keyImage("camera", { color: DIM }), title: null };
+            const { camera } = await cameraOf(ask, settings);
+            const look = camera.inProgram ? { color: "#ffffff", border: RED }
+                : camera.inPreview ? { color: "#ffffff", border: GREEN } : {};
+            if (camera.cameraPlaying) look.background = BLUE;
+            const state = camera.cameraPlaying ? (camera.cameraBackwards ? "◀ " : "▶ ") : "";
+            const time = settings.showTime && camera.cameraLength > 0
+                ? `\n${camera.cameraPosition.toFixed(1)} / ${camera.cameraLength.toFixed(1)}` : "";
+            return { image: keyImage("camera", look), title: `${state}${camera.cameraName}${time}` };
+        },
+        async press(ask, settings) {
+            const { camera } = await cameraOf(ask, settings);
+            const action = settings.action || "select";
+            if (action === "select" || action === "selectplay") {
+                /* As a scene: "auto" is the preview in Studio Mode, the
+                 * program outside it. In one scene there is only that scene. */
+                const to = settings.target || "auto";
+                await ask("FluxSelectCamera", { ...cameraRef(camera),
+                    ...(settings.scene ? { sceneName: settings.scene } : to === "auto" ? {} : { cameraTarget: to }) });
+            }
+            if (action === "loop" || action === "once" || action === "bounce")
+                await ask("FluxAdjustCamera", { ...cameraRef(camera), cameraMode: action });
+            else if (action !== "select")
+                await ask("FluxControlCamera", { ...cameraRef(camera), cameraAction: action === "selectplay" ? "restart" : action });
+        },
+    },
+
+    /* A dial, or keys for more and less, on a camera's position or lens. */
+    "camera-adjust": {
+        async view(ask, settings) {
+            if (!settings.input) return { image: keyImage("camera-adjust", { color: DIM }), title: null };
+            const { camera, field, value } = await adjustField(ask, settings);
+            const decimals = field.step < 0.1 ? 2 : field.step < 1 ? 1 : 0;
+            const text = `${value.toFixed(decimals)} ${field.unit}`;
+            return {
+                title: `${camera.cameraName}\n${field.label}\n${text}`,
+                image: keyImage("camera-adjust", value === field.base ? {} : { color: BLUE }),
+                feedback: {
+                    title: `${camera.cameraName}: ${field.label}`,
+                    value: text,
+                    indicator: { value: Math.round(((value - field.from) / (field.to - field.from)) * 100) },
+                },
+            };
+        },
+        async press(ask, settings) {
+            const { camera, field } = await adjustField(ask, settings);
+            const step = Math.abs(Number(settings.step) || field.step);
+            const mode = settings.mode || "up";
+            const by = (change) => ask("FluxAdjustCamera", { ...cameraRef(camera), cameraAdjustBy: { [field.id]: change } });
+            if (mode === "up") await by(step);
+            else if (mode === "down") await by(-step);
+            else {
+                const value = mode === "set" ? Number(settings.value) || 0 : field.base;
+                await ask("FluxAdjustCamera", { ...cameraRef(camera), cameraAdjust: { [field.id]: value } });
+            }
+        },
+        async rotate(ask, settings, ticks) {
+            const { camera, field } = await adjustField(ask, settings);
+            const step = Math.abs(Number(settings.step) || field.step);
+            await ask("FluxAdjustCamera", { ...cameraRef(camera), cameraAdjustBy: { [field.id]: ticks * step } });
+        },
+        async dialPress(ask, settings) {
+            const { camera, field } = await adjustField(ask, settings);
+            await ask("FluxAdjustCamera", { ...cameraRef(camera), cameraAdjust: { [field.id]: field.base } });
+        },
+    },
+
     graphic: {
         async view(ask, settings) {
             if (!settings.input) return { image: keyImage("graphic", { color: DIM }), title: null };
@@ -406,6 +494,11 @@ async function lists(ask, settings) {
         return named(found);
     });
     await attempt("titles", async () => named((await ask("FluxGetTitleList")).titles.map((t) => t.inputName)));
+    const cameraList = () => ask("FluxGetCameraList");
+    await attempt("sets", async () => named([...new Set((await cameraList()).cameras.map((c) => c.inputName))]));
+    await attempt("cameras", async () => (await cameraList()).cameras.filter((c) => c.inputName === settings.input)
+        .map((c) => ({ value: c.cameraId, label: c.cameraName })));
+    await attempt("cameraFields", async () => (await cameraList()).cameraAdjustFields.map((f) => ({ value: f.id, label: f.label })));
     await attempt("outputs", async () =>
         (await ask("GetOutputList")).outputs.map((o) => ({ value: o.outputId, label: o.outputName })));
     await attempt("transitions", async () => named((await ask("GetSceneTransitionList")).transitions.map((t) => t.transitionName)));

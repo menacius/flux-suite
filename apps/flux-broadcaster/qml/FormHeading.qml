@@ -1,6 +1,6 @@
 import QtQuick
 
-/* A section heading of a form. */
+/* A section heading of a form. Its text goes through Theme.capitals. */
 Text {
     color: Theme.muted
     font.family: Theme.fontFamily

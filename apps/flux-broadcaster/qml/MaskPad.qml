@@ -1,11 +1,17 @@
 import QtQuick
 
-/* The OBS plugin's joystick: drag to move the scene inside its mask (Shift
- * for fine steps), double-click to centre it. moved(x, y) while dragging. */
+/* The OBS plugin's joystick: drag to move the scene inside its mask, or a
+ * camera (Shift for fine steps), double-click to centre it. moved(x, y) while dragging. */
 Rectangle {
     id: pad
     property real valueX: 0
     property real valueY: 0
+    /* What a pixel moves (Shift: finer), how it is rounded and how far it goes. */
+    property real step: 2
+    property real fineStep: 0.25
+    property int decimals: 1
+    property real limitX: 9999
+    property real limitY: 9999
     signal moved(real x, real y)
 
     implicitWidth: 84
@@ -37,9 +43,9 @@ Rectangle {
             startX = pad.valueX; startY = pad.valueY
         }
         onPositionChanged: (mouse) => {
-            const step = mouse.modifiers & Qt.ShiftModifier ? 0.25 : 2
-            const clamp = (v) => Math.round(Math.max(-9999, Math.min(9999, v)) * 10) / 10
-            pad.moved(clamp(startX + (mouse.x - fromX) * step), clamp(startY + (mouse.y - fromY) * step))
+            const step = mouse.modifiers & Qt.ShiftModifier ? pad.fineStep : pad.step
+            const clamp = (v, limit) => Number(Math.max(-limit, Math.min(limit, v)).toFixed(pad.decimals))
+            pad.moved(clamp(startX + (mouse.x - fromX) * step, pad.limitX), clamp(startY + (mouse.y - fromY) * step, pad.limitY))
         }
         onDoubleClicked: pad.moved(0, 0)
     }

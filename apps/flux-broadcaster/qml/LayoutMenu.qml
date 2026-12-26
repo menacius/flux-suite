@@ -8,7 +8,6 @@ Popup {
     id: menu
     property DockManager manager
     signal hotkeysRequested()
-    signal switcherRequested()
 
     padding: 6
     width: 280
@@ -27,7 +26,7 @@ Popup {
 
     contentItem: Column {
         spacing: 0
-        Heading { text: qsTr("Docks") }
+        Heading { text: Theme.capitals(qsTr("Docks")) }
         Repeater {
             model: menu.manager ? Object.keys(menu.manager.dockNames) : []
             delegate: SelectableRow {
@@ -41,7 +40,7 @@ Popup {
             }
         }
         Rectangle { width: menu.width - 12; height: 1; color: Theme.border }
-        Heading { text: qsTr("Layouts") }
+        Heading { text: Theme.capitals(qsTr("Layouts")) }
         Repeater {
             model: menu.manager ? menu.manager.profileNames : []
             delegate: SelectableRow {
@@ -109,12 +108,6 @@ Popup {
             iconName: "keyboard"
             label: qsTr("Hotkeys…")
             onClicked: { menu.close(); menu.hotkeysRequested() }
-        }
-        SelectableRow {
-            width: menu.width - 12
-            iconName: "transition"
-            label: qsTr("Scene Automations…")
-            onClicked: { menu.close(); menu.switcherRequested() }
         }
     }
 }

@@ -7,6 +7,8 @@
  *   example   remote requests (CallVendorRequest, vendorName "example"):
  *             "Ping" answers {"pong": true, "frames": <frames made>};
  *             "Announce" sends a VendorEvent "Announced" to the clients.
+ *   Scene Automations: the condition "Example counter" (true from a count
+ *             up) and the action "Count" that adds to it.
  *
  * Build it as a DLL and put it in the "plugins" folder of Flux
  * Broadcaster's data folder (or next to the program). See
@@ -17,6 +19,7 @@
 #include <windows.h>
 
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -184,12 +187,66 @@ static int example_request(void *plugin_data, const char *request_type, const ch
 
 /* ---- Entry points ---- */
 
+/* ---- Scene Automations ---- */
+
+static double g_count;
+
+static double number_setting(const FluxSetting *settings, uint32_t count, const char *key, double otherwise)
+{
+    uint32_t i;
+    for (i = 0; i < count; ++i)
+        if (strcmp(settings[i].key, key) == 0)
+            return atof(settings[i].value);
+    return otherwise;
+}
+
+static void automation_describe(void *plugin_data, const FluxSetting *settings, uint32_t count, void *page,
+                                void (*add)(void *page, const FluxField *field))
+{
+    FluxField field;
+    (void)plugin_data;
+    (void)settings;
+    (void)count;
+    memset(&field, 0, sizeof field);
+    field.size = sizeof field;
+    field.type = FLUX_FIELD_NUMBER;
+    field.key = "count";
+    field.label = "count";
+    field.value = "1";
+    add(page, &field);
+}
+
+static int counter_test(void *plugin_data, const FluxSetting *settings, uint32_t count)
+{
+    (void)plugin_data;
+    return g_count >= number_setting(settings, count, "count", 1);
+}
+
+static void counter_run(void *plugin_data, const FluxSetting *settings, uint32_t count)
+{
+    (void)plugin_data;
+    g_count += number_setting(settings, count, "count", 1);
+    /* The condition above may be true now. */
+    g_host->automation_changed(g_host);
+}
+
 FLUX_PLUGIN_EXPORT int flux_plugin_load(const FluxHost *host, void **plugin_data)
 {
     if (host->api_version < FLUX_PLUGIN_API_VERSION)
         return 0;
     g_host = host;
     *plugin_data = NULL;
+
+    if (host->size >= offsetof(FluxHost, describe_plugin) + sizeof host->describe_plugin) {
+        FluxPluginInfo about;
+        memset(&about, 0, sizeof about);
+        about.size = sizeof about;
+        about.name = "Example";
+        about.icon = "variable";
+        about.version = "1.0";
+        about.description = "One of each thing a plugin can offer.";
+        host->describe_plugin(host, &about);
+    }
 
     FluxAudioFilterInfo tremolo;
     memset(&tremolo, 0, sizeof tremolo);
@@ -214,6 +271,24 @@ FLUX_PLUGIN_EXPORT int flux_plugin_load(const FluxHost *host, void **plugin_data
     plasma.create = plasma_create;
     plasma.destroy = plasma_destroy;
     host->register_source(host, &plasma);
+
+    if (host->size >= offsetof(FluxHost, automation_changed) + sizeof host->automation_changed) {
+        FluxAutomationInfo automation;
+        memset(&automation, 0, sizeof automation);
+        automation.size = sizeof automation;
+        automation.kind = FLUX_AUTOMATION_CONDITION;
+        automation.id = "counter";
+        automation.label = "Example counter";
+        automation.describe = automation_describe;
+        automation.test = counter_test;
+        host->register_automation(host, &automation);
+        automation.kind = FLUX_AUTOMATION_ACTION;
+        automation.id = "count";
+        automation.label = "Count";
+        automation.test = NULL;
+        automation.run = counter_run;
+        host->register_automation(host, &automation);
+    }
 
     host->register_vendor(host, "example", example_request);
     host->log(host, FLUX_LOG_INFO, "Example plugin ready: Tremolo, Plasma, vendor \"example\"");

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Flux Motion title type: Virtual Set (drawn on the grid of the supplied artwork) -->
+<svg id="Layer_1" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <path fill="currentColor" fill-rule="evenodd" d="M52,12H12c-4.42,0-8,3.58-8,8v24c0,4.42,3.58,8,8,8h40c4.42,0,8-3.58,8-8v-24c0-4.42-3.58-8-8-8ZM11,17.5Q32,23.5 53,17.5V36Q32,32.5 11,36ZM27,26a5,5 0 1 0 10,0a5,5 0 1 0 -10,0ZM22.5,34.3c0-4.4 19-4.4 19,0ZM16,39.5Q32,36 48,39.5L45,48Q32,46 19,48Z"/>
+</svg>

@@ -16,6 +16,12 @@
     add(TitlePreferences::ambient_occlusion_radius_px());
     add(TitlePreferences::planar_reflections_enabled());
     add(TitlePreferences::screen_space_reflections_enabled());
+    if (!TitlePreferences::ray_tracing_enabled())
+        add(QStringLiteral("no-ray-tracing"));
+    if (TitlePreferences::ray_reconstruction_enabled())
+        add(QStringLiteral("ray-reconstruction"));
+    if (const int upscaler = TitlePreferences::ray_upscaler())
+        add(QStringLiteral("ray-upscaler-%1-%2").arg(upscaler).arg(TitlePreferences::ray_upscale_quality()));
     for (const TitleLight &light : title.lights) {
         add(light.enabled); add((int)light.type); add((int)light.falloff);
         add_vec3(light.position, 0.25); add_vec3(light.target, 0.25);
@@ -119,6 +125,8 @@
                  &layer->material_emissive_map,
                  &layer->material_emissive_strength_map})
             add(QString::fromStdString(*map));
+        for (const ObjectMaterialEdit &edit : layer->object3d_material_edits)
+            add(QString::fromStdString(edit.key()));
         add(quant(layer->material_normal_strength, 0.001));
         add(layer->material_accepts_lights);
         add(layer->material_casts_shadows);

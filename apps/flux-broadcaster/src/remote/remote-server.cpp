@@ -160,7 +160,8 @@ void RemoteServer::start()
     if (EngineController *engine = EngineController::instance()) {
         for (auto signal : {&EngineController::scenesChanged, &EngineController::layersChanged,
                             &EngineController::selectionChanged, &EngineController::studioModeChanged,
-                            &EngineController::transitionChanged, &EngineController::transitionsChanged})
+                            &EngineController::transitionChanged, &EngineController::transitionsChanged,
+                            &EngineController::camerasChanged})
             connect(engine, signal, this, &RemoteServer::scheduleDiff);
     }
     /* Plugins' VendorEvents, from any thread. */
@@ -537,6 +538,30 @@ QJsonObject input_ref(const QVariantMap &source)
                        {QStringLiteral("inputUuid"), input_uuid(id)}};
 }
 
+/* A virtual set camera as clients see it. */
+QJsonObject camera_object(const QVariantMap &camera)
+{
+    const auto value = [&](const char *key) { return camera.value(QLatin1String(key)); };
+    return QJsonObject{{QStringLiteral("inputName"), value("sourceName").toString()},
+                       {QStringLiteral("inputUuid"), input_uuid(value("source").toInt())},
+                       {QStringLiteral("cameraName"), value("name").toString()},
+                       {QStringLiteral("cameraId"), value("camera").toString()},
+                       {QStringLiteral("cameraLength"), value("length").toDouble()},
+                       {QStringLiteral("cameraSelected"), value("selected").toBool()},
+                       {QStringLiteral("cameraPreviewed"), value("previewed").toBool()},
+                       {QStringLiteral("inProgram"), value("inProgram").toBool()},
+                       {QStringLiteral("inPreview"), value("inPreview").toBool()},
+                       {QStringLiteral("cameraPlaying"), value("playing").toBool()},
+                       {QStringLiteral("cameraBackwards"), value("backwards").toBool()},
+                       {QStringLiteral("cameraEnded"), value("ended").toBool()},
+                       {QStringLiteral("cameraMode"), value("mode").toString().isEmpty() ? QStringLiteral("still")
+                                                                                        : value("mode").toString()},
+                       {QStringLiteral("cameraReverse"), value("reverse").toBool()},
+                       {QStringLiteral("cameraSpeed"), value("speed").toDouble()},
+                       {QStringLiteral("cameraAutoStart"), value("auto").toBool()},
+                       {QStringLiteral("cameraAdjust"), QJsonObject::fromVariantMap(value("fields").toMap())}};
+}
+
 QVariantMap channel_of(OutputController *outputs, int source)
 {
     for (const QVariant &v : outputs->allChannels()) {
@@ -650,7 +675,8 @@ QStringList RemoteServer::requestTypes() const
         QStringLiteral("FluxSelectMediaInputItem"),
         /* UI */ QStringLiteral("GetStudioModeEnabled"), QStringLiteral("SetStudioModeEnabled"),
         /* Flux Broadcaster */ QStringLiteral("FluxGetTitleList"), QStringLiteral("FluxCueTitle"),
-        QStringLiteral("FluxUncueTitle"),
+        QStringLiteral("FluxUncueTitle"), QStringLiteral("FluxGetCameraList"), QStringLiteral("FluxSelectCamera"),
+        QStringLiteral("FluxControlCamera"), QStringLiteral("FluxAdjustCamera"),
     };
 }
 
@@ -860,7 +886,7 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
             return r;
         const int index = engine->createScene(name);
         if (index < 0)
-            return fail_result(ResourceAlreadyExists, QStringLiteral("A scene has that name."));
+            return fail_result(ResourceAlreadyExists, QStringLiteral("A scene or input has that name."));
         r.data = QJsonObject{{QStringLiteral("sceneUuid"), scene_uuid(engine->scenes().value(index).toMap())}};
         return r;
     }
@@ -878,10 +904,8 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
         QString name;
         if (index < 0 || !requireString(QStringLiteral("newSceneName"), name))
             return r;
-        for (const QVariant &v : scenes)
-            if (v.toMap().value(QStringLiteral("name")).toString() == name)
-                return fail_result(ResourceAlreadyExists, QStringLiteral("A scene has that name."));
-        engine->renameScene(index, name);
+        if (!engine->renameScene(index, name))
+            return fail_result(ResourceAlreadyExists, QStringLiteral("A scene or input has that name."));
         return r;
     }
 
@@ -928,10 +952,8 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
         QString name;
         if (source.isEmpty() || !requireString(QStringLiteral("newInputName"), name))
             return r;
-        for (const QVariant &v : sources)
-            if (v.toMap().value(QStringLiteral("name")).toString() == name)
-                return fail_result(ResourceAlreadyExists, QStringLiteral("An input has that name."));
-        engine->renameSource(source.value(QStringLiteral("source")).toInt(), name);
+        if (!engine->renameSource(source.value(QStringLiteral("source")).toInt(), name))
+            return fail_result(ResourceAlreadyExists, QStringLiteral("A scene or input has that name."));
         return r;
     }
     if (type.startsWith(QLatin1String("GetInput")) || type.startsWith(QLatin1String("SetInput")) ||
@@ -1454,6 +1476,145 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
         return r;
     }
 
+    if (type == QLatin1String("FluxGetCameraList")) {
+        QVariantMap only;
+        if (d.contains(QStringLiteral("inputName")) || d.contains(QStringLiteral("inputUuid"))) {
+            only = find_input(sources, d, r);
+            if (only.isEmpty())
+                return r;
+        }
+        QJsonArray list, fields;
+        for (const QVariant &v : engine->cameras()) {
+            const QVariantMap camera = v.toMap();
+            const int source = camera.value(QStringLiteral("source")).toInt();
+            if (!only.isEmpty() && only.value(QStringLiteral("source")).toInt() != source)
+                continue;
+            QJsonObject object = camera_object(camera);
+            object[QStringLiteral("cameraPosition")] =
+                engine->cameraPosition(source, camera.value(QStringLiteral("camera")).toString());
+            list.append(object);
+        }
+        for (const QVariant &v : engine->cameraFields()) {
+            const QVariantMap field = v.toMap();
+            QJsonObject object;
+            for (const char *key : {"id", "label", "unit", "from", "to", "base", "step"})
+                object[QLatin1String(key)] = QJsonValue::fromVariant(field.value(QLatin1String(key)));
+            fields.append(object);
+        }
+        r.data = QJsonObject{{QStringLiteral("cameras"), list}, {QStringLiteral("cameraAdjustFields"), fields}};
+        return r;
+    }
+    if (type == QLatin1String("FluxSelectCamera") || type == QLatin1String("FluxControlCamera") ||
+        type == QLatin1String("FluxAdjustCamera")) {
+        const QVariantMap source = find_input(sources, d, r);
+        if (source.isEmpty())
+            return r;
+        const int sourceId = source.value(QStringLiteral("source")).toInt();
+        /* By name or id; without one, the camera the input is on. */
+        const QString wanted = d.value(QStringLiteral("cameraId")).toString(d.value(QStringLiteral("cameraName")).toString());
+        QString camera;
+        bool any = false;
+        for (const QVariant &v : engine->cameras()) {
+            const QVariantMap entry = v.toMap();
+            if (entry.value(QStringLiteral("source")).toInt() != sourceId)
+                continue;
+            any = true;
+            const QString id = entry.value(QStringLiteral("camera")).toString();
+            if (camera.isEmpty() && !wanted.isEmpty() &&
+                (id == wanted || entry.value(QStringLiteral("name")).toString() == wanted))
+                camera = id;
+        }
+        if (!any)
+            return fail_result(InvalidResourceState, QStringLiteral("The input has no cameras."));
+        if (!wanted.isEmpty() && camera.isEmpty())
+            return fail_result(ResourceNotFound, QStringLiteral("The input has no camera of that name."));
+
+        if (type == QLatin1String("FluxSelectCamera")) {
+            if (d.contains(QStringLiteral("sceneName")) || d.contains(QStringLiteral("sceneUuid"))) {
+                const int index = find_scene(scenes, d, r);
+                if (index < 0)
+                    return r;
+                if (!engine->setSceneCamera(sceneAt(index).value(QStringLiteral("id")).toInt(), sourceId, camera))
+                    return fail_result(ResourceNotFound, QStringLiteral("The input is not in that scene."));
+                return r;
+            }
+            /* As the interface: the preview in studio mode, else the program. */
+            const QString target = d.value(QStringLiteral("cameraTarget")).toString();
+            if (!target.isEmpty() && target != QLatin1String("preview") && target != QLatin1String("program"))
+                return fail_result(InvalidRequestField, QStringLiteral("`cameraTarget` is preview or program."));
+            if (target == QLatin1String("preview") && !engine->studioMode())
+                return fail_result(StudioModeNotActive, QStringLiteral("Studio mode is off."));
+            if (camera.isEmpty() && source.value(QStringLiteral("kind")).toString() != QLatin1String("title"))
+                return fail_result(MissingRequestField, QStringLiteral("Your request needs `cameraName` or `cameraId`."));
+            if (!engine->selectCamera(sourceId, camera, target))
+                return fail_result(InvalidResourceState,
+                                   QStringLiteral("Neither the preview nor the program shows the input."));
+            return r;
+        }
+        if (type == QLatin1String("FluxControlCamera")) {
+            QString action;
+            if (!requireString(QStringLiteral("cameraAction"), action))
+                return r;
+            double position = 0;
+            if (action == QLatin1String("seek") && !requireNumber(QStringLiteral("cameraPosition"), position))
+                return r;
+            static const QSet<QString> known{
+                QStringLiteral("play"), QStringLiteral("forward"), QStringLiteral("reverse"), QStringLiteral("turn"),
+                QStringLiteral("restart"), QStringLiteral("pause"), QStringLiteral("toggle"), QStringLiteral("end"),
+                QStringLiteral("reset"), QStringLiteral("seek")};
+            if (!known.contains(action))
+                return fail_result(InvalidRequestField, QStringLiteral("Camera actions: play, forward, reverse, turn, "
+                                                                       "restart, pause, toggle, end, reset, seek."));
+            if (!engine->cameraControl(sourceId, camera, action, position))
+                return fail_result(InvalidResourceState, QStringLiteral("The camera has no animation."));
+            return r;
+        }
+        /* FluxAdjustCamera: everything is checked before anything changes. */
+        QList<QPair<QString, QJsonValue>> changes;
+        for (const auto &[field, key] : {std::pair{"cameraReverse", "reverse"}, std::pair{"cameraAutoStart", "auto"}})
+            if (d.contains(QLatin1String(field))) {
+                bool on;
+                if (!requireBool(QLatin1String(field), on))
+                    return r;
+                changes.append({QLatin1String(key), on});
+            }
+        if (d.contains(QStringLiteral("cameraSpeed"))) {
+            double speed;
+            if (!requireNumber(QStringLiteral("cameraSpeed"), speed))
+                return r;
+            changes.append({QStringLiteral("speed"), speed});
+        }
+        if (d.contains(QStringLiteral("cameraMode"))) {
+            const QString mode = d.value(QStringLiteral("cameraMode")).toString();
+            if (mode != QLatin1String("still") && mode != QLatin1String("once") && mode != QLatin1String("loop") &&
+                mode != QLatin1String("bounce"))
+                return fail_result(InvalidRequestField, QStringLiteral("Camera modes: still, once, loop, bounce."));
+            changes.append({QStringLiteral("mode"), mode});
+        }
+        const QJsonObject to = d.value(QStringLiteral("cameraAdjust")).toObject();
+        const QJsonObject by = d.value(QStringLiteral("cameraAdjustBy")).toObject();
+        QSet<QString> fields;
+        for (const QVariant &v : engine->cameraFields())
+            fields.insert(v.toMap().value(QStringLiteral("id")).toString());
+        for (const QJsonObject *values : {&to, &by})
+            for (auto it = values->begin(); it != values->end(); ++it)
+                if (!fields.contains(it.key()) || !it->isDouble())
+                    return fail_result(InvalidRequestField,
+                                       QStringLiteral("`%1` is not a number of the camera.").arg(it.key()));
+        const bool reset = d.value(QStringLiteral("cameraAdjustReset")).toBool();
+        if (changes.isEmpty() && to.isEmpty() && by.isEmpty() && !reset)
+            return fail_result(MissingRequestField, QStringLiteral("The request changes nothing."));
+        if (reset)
+            engine->resetCameraAdjust(sourceId, camera);
+        for (const auto &[key, value] : changes)
+            engine->setCameraSetting(sourceId, camera, key, value.toVariant());
+        for (auto it = to.begin(); it != to.end(); ++it)
+            engine->setCameraSetting(sourceId, camera, it.key(), it->toDouble());
+        for (auto it = by.begin(); it != by.end(); ++it)
+            engine->adjustCamera(sourceId, camera, it.key(), it->toDouble());
+        return r;
+    }
+
     return fail_result(UnknownRequestType, QStringLiteral("Your request type is not valid."));
 }
 
@@ -1528,6 +1689,7 @@ RemoteServer::Snapshot RemoteServer::snapshot() const
     s.transitionMs = engine->transitionMs();
     s.transition = currentTransition();
     s.transitioning = engine->transitioning();
+    s.cameras = engine->cameras();
     return s;
 }
 
@@ -1646,6 +1808,19 @@ void RemoteServer::diff()
             emitEvent(QStringLiteral("InputVolumeChanged"), Inputs, e);
         }
     }
+
+    /* Cameras of virtual sets that changed, came or went on air. */
+    if (now.cameras != was.cameras)
+        for (const QVariant &v : now.cameras) {
+            if (was.cameras.contains(v))
+                continue;
+            const QVariantMap camera = v.toMap();
+            QJsonObject e = camera_object(camera);
+            if (engine)
+                e[QStringLiteral("cameraPosition")] = engine->cameraPosition(
+                    camera.value(QStringLiteral("source")).toInt(), camera.value(QStringLiteral("camera")).toString());
+            emitEvent(QStringLiteral("FluxCameraStateChanged"), Inputs, e);
+        }
 
     /* Outputs */
     const auto outputEvent = [](bool active) {

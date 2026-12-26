@@ -1,3 +1,17 @@
+# 2027 - v0.8.80-alpha — Development Version 595
+
+- Live scenes on the surfaces of 3D models: a material of a model, or a Curved
+  Screen, shows a scene as a scene mask does. It works with ray tracing and
+  without it, and the floor reflects it.
+- The properties of the source, the Cameras and Masks dock and the joystick
+  controls list these surfaces beside the scene masks.
+- Only the live picture is drawn in every frame, not the whole set.
+- A scene mask or surface no longer keeps a frozen picture after its scene is
+  removed.
+- An emptied text no longer switches off ray tracing for the cameras where it
+  stands between parts of the set.
+- A ray traced set that moved is ray traced again once it rests.
+
 # 2027 - v.0.8.60-alpha — Development Version 589
 
 - Cameras and Masks: show the graphic through any camera, or follow the

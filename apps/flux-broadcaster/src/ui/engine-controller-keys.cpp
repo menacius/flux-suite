@@ -226,7 +226,7 @@ void EngineController::addKeyGraphic(const QString &titleId, int group)
     KeyRecord record;
     record.key.source = shared ? shared
                                : createSource(SourceKind::Title, {{"title", titleId.toStdString()}},
-                                              title.value(QStringLiteral("label")).toString());
+                                              uniqueSourceName(title.value(QStringLiteral("label")).toString(), 0));
     if (!record.key.source)
         return;
     record.id = m_nextKeyId++;

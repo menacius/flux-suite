@@ -55,6 +55,7 @@ constexpr int kObjectHideRender = 1 << 2; /* Object.restrictflag */
 constexpr int kCollectionHideRender = 1 << 3; /* Collection.flag */
 constexpr int kLegacyFaceSmooth = 1 << 0;  /* MPoly.flag ME_SMOOTH */
 constexpr int kLegacyAutoSmooth = 1 << 5;  /* Mesh.flag ME_AUTOSMOOTH */
+constexpr int kLegacyEdgeSharp = 1 << 9;   /* MEdge.flag ME_SHARP */
 
 /* CustomData layer types used (stable values of eCustomDataType). */
 constexpr int kCdMVert = 0;
@@ -94,6 +95,7 @@ const std::uint32_t kCodeMesh = block_code("ME");
 const std::uint32_t kCodeMaterial = block_code("MA");
 const std::uint32_t kCodeImage = block_code("IM");
 const std::uint32_t kCodeCurve = block_code("CU");
+const std::uint32_t kCodeFont = block_code("VF");
 const std::uint32_t kCodeScene = block_code("SC");
 const std::uint32_t kCodeGlobal = block_code("GLOB");
 
@@ -940,7 +942,16 @@ void add_creases(RawMesh &out, const std::vector<std::array<std::int32_t, 2>> &e
             out.creases[edge_key(edges[i][0], edges[i][1])] = std::min(crease[i], 1.0f);
 }
 
-/* Edge creases of Blender 4.x (named layers) and earlier (MEdge). */
+void add_sharp_edges(RawMesh &out, const std::vector<std::array<std::int32_t, 2>> &edges,
+                     const std::vector<std::uint8_t> &sharp)
+{
+    for (std::size_t i = 0; i < edges.size() && i < sharp.size(); ++i)
+        if (sharp[i])
+            out.sharp_edges.insert(edge_key(edges[i][0], edges[i][1]));
+}
+
+/* Edge creases and sharp edges of Blender 4.x (named layers) and earlier
+ * (MEdge). */
 void read_creases(const File &file, const View &mesh, RawMesh &out)
 {
     const auto count = static_cast<std::size_t>(std::max(0, mesh.integer("totedge")));
@@ -948,24 +959,31 @@ void read_creases(const File &file, const View &mesh, RawMesh &out)
         return;
     std::vector<std::array<std::int32_t, 2>> edges;
     std::vector<float> crease;
+    std::vector<std::uint8_t> sharp;
     for (const Layer &layer : custom_data_layers(file, mesh, "edata")) {
         if (layer.type == kCdPropInt32x2 && layer.name == ".edge_verts") {
             copy_array(file, layer.data, count, edges);
         } else if (layer.type == kCdPropFloat && layer.name == "crease_edge") {
             copy_array(file, layer.data, count, crease);
+        } else if (layer.type == kCdPropBool && layer.name == "sharp_edge") {
+            copy_array(file, layer.data, count, sharp);
         } else if (layer.type == kCdMEdge && layer.data) {
             const int type = layer.data->sdna;
             for (std::size_t i = 0; i < count; ++i) {
                 const View e = file.element(*layer.data, type, i);
-                if (!e.has("crease"))
+                if (!e.has("v1"))
                     break;
+                const std::uint64_t key = edge_key(e.integer("v1"), e.integer("v2"));
+                if (e.integer("flag") & kLegacyEdgeSharp)
+                    out.sharp_edges.insert(key);
                 const double value = (e.integer("crease") & 0xFF) / 255.0;
                 if (value > 0.0)
-                    out.creases[edge_key(e.integer("v1"), e.integer("v2"))] = static_cast<float>(value);
+                    out.creases[key] = static_cast<float>(value);
             }
         }
     }
     add_creases(out, edges, crease);
+    add_sharp_edges(out, edges, sharp);
 }
 
 RawMesh read_mesh(const File &file, const View &mesh)
@@ -1018,6 +1036,7 @@ RawMesh read_mesh(const File &file, const View &mesh)
         const auto edges = static_cast<std::size_t>(std::max(0, mesh.integer("totedge")));
         std::vector<std::array<std::int32_t, 2>> edge_verts;
         std::vector<float> crease;
+        std::vector<std::uint8_t> sharp;
         for (const Attribute &a : attributes) {
             if (a.domain != kDomainEdge)
                 continue;
@@ -1025,8 +1044,11 @@ RawMesh read_mesh(const File &file, const View &mesh)
                 copy_array(file, a.data, edges, edge_verts, a.single);
             else if (a.name == "crease_edge")
                 copy_array(file, a.data, edges, crease, a.single);
+            else if (a.name == "sharp_edge")
+                copy_array(file, a.data, edges, sharp, a.single);
         }
         add_creases(out, edge_verts, crease);
+        add_sharp_edges(out, edge_verts, sharp);
     }
     read_creases(file, mesh, out);
 
@@ -1126,6 +1148,8 @@ RawMesh read_mesh(const File &file, const View &mesh)
     }
     if (file.version < 401 && (mesh.integer("flag") & kLegacyAutoSmooth))
         out.smooth_angle = std::clamp(mesh.number("smoothresh", kPi), 0.0, kPi);
+    else if (file.version < 401)
+        out.sharp_edges.clear(); /* they counted with Auto Smooth only */
 
     if (!have_positions || !have_corners || !have_offsets) {
         out.error = "A mesh is stored in a way Flux Motion cannot read.";
@@ -1549,7 +1573,8 @@ public:
         double metallic = 0.0, roughness = 0.5, alpha = 1.0, ior = 1.5, specular = 0.5;
         double normal_strength = 1.0;
         double tile_u = 1.0, tile_v = 1.0; /* of the emission map */
-        std::array<double, 4> emission {0, 0, 0, 1};
+        std::array<double, 4> emission {0, 0, 0, 1}; /* over 1: a lamp */
+        double map_strength = 1.0;                   /* of the emission map */
     };
 
     bool source_of(const NodeGraph &graph, std::uint64_t node, std::uint64_t socket,
@@ -1726,7 +1751,9 @@ public:
             read(ids, {fallback, fallback, fallback, 1}, in);
             if (in.direct)
                 out.roughness_map = in.map;
-            out.roughness = in.map.empty() && in.resolved ? in.value[0] : fallback;
+            /* A map holds the values themselves; the number scales it. */
+            out.roughness = !out.roughness_map.empty() ? 1.0
+                : in.map.empty() && in.resolved ? in.value[0] : fallback;
         };
         auto normal = [&]() {
             Socket s;
@@ -1753,7 +1780,8 @@ public:
             read({"Metallic"}, {0, 0, 0, 1}, metallic);
             if (metallic.direct)
                 out.metallic_map = metallic.map;
-            out.metallic = metallic.map.empty() && metallic.resolved ? metallic.value[0] : 0.0;
+            out.metallic = !out.metallic_map.empty() ? 1.0
+                : metallic.map.empty() && metallic.resolved ? metallic.value[0] : 0.0;
             roughness({"Roughness"}, 0.5);
             out.specular = number({"Specular IOR Level", "Specular"}, 0.5);
             out.ior = number({"IOR"}, 1.5);
@@ -1767,8 +1795,9 @@ public:
                 emission = input(g, from.node, s, {0, 0, 0, 1});
                 for (std::size_t i = 0; i < 3; ++i)
                     out.emission[i] = emission.map.empty()
-                        ? emission.value[i] * std::min(strength, 1.0) : 0.0;
+                        ? emission.value[i] * strength : 0.0;
                 out.emission_map = emission.map;
+                out.map_strength = strength;
             }
             normal();
         } else if (type == "ShaderNodeBsdfDiffuse" || type == "ShaderNodeBsdfTranslucent" ||
@@ -1796,9 +1825,10 @@ public:
             out.kind = Kind::Emission;
             Input in;
             read({"Color"}, {0.8, 0.8, 0.8, 1}, in);
-            const double strength = std::clamp(number({"Strength"}, 1.0), 0.0, 1.0);
+            const double strength = std::max(0.0, number({"Strength"}, 1.0));
             out.colour = {0, 0, 0, 1};
             out.emission_map = in.map;
+            out.map_strength = strength;
             out.tile_u = in.tile_u;
             out.tile_v = in.tile_v;
             for (std::size_t i = 0; i < 3; ++i)
@@ -1855,20 +1885,27 @@ public:
             const Shader &light = first ? a : b;
             Shader out = first ? b : a;
             if (!known && !mask.empty()) {
+                const double peak = std::max({1.0, light.emission[0], light.emission[1],
+                                              light.emission[2]});
                 const std::string baked = masked_image(
-                    mask, light.emission_map, QColor::fromRgb(srgb_colour(light.emission)),
+                    mask, light.emission_map,
+                    QColor::fromRgb(srgb_colour({light.emission[0] / peak, light.emission[1] / peak,
+                                                 light.emission[2] / peak, 1.0})),
                     light.tile_u, light.tile_v, first);
                 if (!baked.empty()) {
                     out.emission_map = baked;
+                    out.map_strength = light.emission_map.empty() ? peak : light.map_strength;
                     out.emission = {0, 0, 0, 1};
                     return out;
                 }
             }
             const double weight = add ? 1.0 : first ? 1.0 - factor : factor;
             for (std::size_t i = 0; i < 3; ++i)
-                out.emission[i] = std::min(1.0, out.emission[i] + light.emission[i] * weight);
-            if (!light.emission_map.empty())
+                out.emission[i] += light.emission[i] * weight;
+            if (!light.emission_map.empty()) {
                 out.emission_map = light.emission_map;
+                out.map_strength = light.map_strength * weight;
+            }
             return out;
         }
         /* A coat of gloss over a matte surface. */
@@ -1880,8 +1917,10 @@ public:
             out.roughness = out.roughness + (gloss.roughness - out.roughness) *
                                                 std::clamp(weight * 2.0, 0.0, 1.0);
             out.specular = 0.5;
-            if (out.roughness_map.empty())
+            if (out.roughness_map.empty() && !gloss.roughness_map.empty()) {
                 out.roughness_map = gloss.roughness_map;
+                out.roughness = 1.0;
+            }
             if (out.normal_map.empty())
                 out.normal_map = gloss.normal_map;
             return out;
@@ -1947,6 +1986,7 @@ ModelMaterial read_material(const File &file, const Block &block)
     if (!material)
         return m;
     m.has_material = true;
+    m.srgb_colors = true;
     m.material_name = material.id_name();
     /* Without nodes: the viewport display values. */
     m.has_diffuse_color = true;
@@ -2018,9 +2058,17 @@ ModelMaterial read_material(const File &file, const Block &block)
     m.has_alpha = shader.alpha < 0.999;
     m.alpha = std::clamp(shader.alpha, 0.0, 1.0);
     m.emission_map = shader.emission_map;
+    const double peak = std::max({shader.emission[0], shader.emission[1], shader.emission[2]});
     if (shader.emission[0] + shader.emission[1] + shader.emission[2] > 1.0e-4) {
+        /* Lamps are brighter than 1: the colour keeps its hue and the rest
+         * is its strength. */
+        const double strength = std::max(1.0, peak);
         m.has_emission = true;
-        m.emission_color = srgb_colour(shader.emission);
+        m.emission_strength = std::min(strength, 1000.0);
+        m.emission_color = srgb_colour({shader.emission[0] / strength, shader.emission[1] / strength,
+                                        shader.emission[2] / strength, 1.0});
+    } else if (!m.emission_map.empty()) {
+        m.emission_strength = std::clamp(shader.map_strength, 0.0, 1000.0);
     }
     m.normal_map = shader.normal_map;
     m.normal_strength = shader.normal_strength;
@@ -2054,11 +2102,46 @@ bool supported_modifier(const std::string &type)
            type == "SolidifyModifierData" || type == "SubsurfModifierData";
 }
 
+/* Blender 4.1 and later: Shade Auto Smooth is a node modifier. */
+bool is_smooth_by_angle(const View &modifier)
+{
+    const std::string name = modifier.deref("node_group").id_name();
+    return name.compare(0, 15, "Smooth by Angle") == 0;
+}
+
+/* The value given to an input of a node modifier. */
+double modifier_input(const File &file, const View &modifier, const char *identifier, double fallback)
+{
+    const View properties = modifier.sub("settings").deref("properties");
+    for_each_item(file, properties.sub("data").sub("group"), [&](const View &item, std::uint64_t) {
+        if (item.text("name") != identifier)
+            return;
+        const int type = item.integer("type"); /* IDP_INT, IDP_FLOAT, IDP_DOUBLE, IDP_BOOLEAN */
+        const std::int32_t low = item.sub("data").integer("val");
+        const std::int32_t high = item.sub("data").integer("val2");
+        if (type == 2) {
+            float value = 0.0f;
+            std::memcpy(&value, &low, sizeof(value));
+            fallback = value;
+        } else if (type == 8) {
+            const std::int32_t halves[2] = {low, high};
+            double value = 0.0;
+            std::memcpy(&value, halves, sizeof(value));
+            fallback = value;
+        } else if (type == 1) {
+            fallback = low;
+        } else if (type == 10) {
+            fallback = low & 0xFF;
+        }
+    });
+    return std::isfinite(fallback) ? fallback : 0.0;
+}
+
 std::string skipped_modifiers(const File &file, const View &object)
 {
     std::set<std::string> names;
-    for_each_modifier(file, object, [&](const View &, const std::string &type) {
-        if (!supported_modifier(type))
+    for_each_modifier(file, object, [&](const View &m, const std::string &type) {
+        if (!supported_modifier(type) && !(type == "NodesModifierData" && is_smooth_by_angle(m)))
             names.insert(modifier_label(type));
     });
     std::string out;
@@ -2140,6 +2223,9 @@ void apply_modifiers(const File &file, const View &object, RawMesh &mesh,
             s.keep_corners = m.integer("boundary_smooth", 0) == 1;
             s.smooth_uvs = m.integer("uv_smooth", 1) != 0;
             apply_subdivision(mesh, s, max_triangles);
+        } else if (type == "NodesModifierData" && is_smooth_by_angle(m)) {
+            apply_smooth_by_angle(mesh, modifier_input(file, m, "Input_1", kPi / 6.0),
+                                  modifier_input(file, m, "Socket_1", 0.0) != 0.0);
         }
     });
 }
@@ -2492,6 +2578,54 @@ bool append_object(const File &file, const Block *object_block, Geometry &geomet
     const bool by_angle = raw.smooth_angle < kPi - 1.0e-6;
     const double min_cos = std::cos(raw.smooth_angle);
     std::vector<int> vertex_normal(raw.positions.size(), -1);
+    /* Around a vertex with sharp edges, the faces that reach each other
+     * without crossing one share a normal. */
+    std::vector<std::uint8_t> has_sharp(raw.sharp_edges.empty() ? 0 : raw.positions.size());
+    for (const std::uint64_t key : raw.sharp_edges)
+        for (const std::uint64_t v : {key >> 32, key & 0xFFFFFFFFu})
+            if (v < has_sharp.size())
+                has_sharp[static_cast<std::size_t>(v)] = 1;
+    std::unordered_map<std::uint64_t, int> fan_normal; /* by vertex and first face */
+    auto edges_at = [&](std::uint32_t f, int v) {
+        const int begin = raw.face_offsets[f], end = raw.face_offsets[f + 1];
+        std::array<std::uint64_t, 2> edges {};
+        for (int c = begin; c < end; ++c)
+            if (raw.corner_verts[static_cast<std::size_t>(c)] == v)
+                edges = {edge_key(v, raw.corner_verts[static_cast<std::size_t>(c > begin ? c - 1 : end - 1)]),
+                         edge_key(v, raw.corner_verts[static_cast<std::size_t>(c + 1 < end ? c + 1 : begin)])};
+        return edges;
+    };
+    auto fan_of = [&](std::uint32_t f, std::size_t v) {
+        const std::vector<std::uint32_t> &around = faces_at[v];
+        std::vector<std::array<std::uint64_t, 2>> edges;
+        for (const std::uint32_t other : around)
+            edges.push_back(edges_at(other, static_cast<int>(v)));
+        std::vector<std::uint8_t> in(around.size());
+        std::vector<std::size_t> open;
+        for (std::size_t i = 0; i < around.size(); ++i)
+            if (around[i] == f && !in[i]) {
+                in[i] = 1;
+                open.push_back(i);
+            }
+        while (!open.empty()) {
+            const std::size_t from = open.back();
+            open.pop_back();
+            for (const std::uint64_t edge : edges[from]) {
+                if (raw.sharp_edges.count(edge))
+                    continue;
+                for (std::size_t i = 0; i < around.size(); ++i)
+                    if (!in[i] && (edges[i][0] == edge || edges[i][1] == edge)) {
+                        in[i] = 1;
+                        open.push_back(i);
+                    }
+            }
+        }
+        std::vector<std::uint32_t> fan;
+        for (std::size_t i = 0; i < around.size(); ++i)
+            if (in[i])
+                fan.push_back(around[i]);
+        return fan;
+    };
     /* Blender keeps a UV per face corner; corners of a vertex with the same
      * UV share one, so smooth faces can share their vertices. */
     const bool has_uvs = raw.uvs.size() == raw.corner_verts.size();
@@ -2539,6 +2673,19 @@ bool append_object(const File &file, const Block *object_block, Geometry &geomet
                     geometry.normals.push_back(face_unit);
                 }
                 corner.normal = flat_normal;
+            } else if (!by_angle && !has_sharp.empty() && has_sharp[v]) {
+                const std::vector<std::uint32_t> fan = fan_of(static_cast<std::uint32_t>(f), v);
+                const std::uint64_t key = (static_cast<std::uint64_t>(v) << 32) |
+                                          *std::min_element(fan.begin(), fan.end());
+                const auto [known, added] = fan_normal.emplace(key, static_cast<int>(geometry.normals.size()));
+                if (added) {
+                    std::array<double, 3> sum {};
+                    for (const std::uint32_t other : fan)
+                        for (std::size_t i = 0; i < 3; ++i)
+                            sum[i] += face_normals[other][i];
+                    geometry.normals.push_back(unit(sum, face_unit));
+                }
+                corner.normal = known->second;
             } else if (!by_angle) {
                 if (vertex_normal[v] < 0) {
                     std::array<double, 3> sum {};
@@ -2551,7 +2698,9 @@ bool append_object(const File &file, const Block *object_block, Geometry &geomet
                 corner.normal = vertex_normal[v];
             } else {
                 std::array<double, 3> sum {};
-                for (const std::uint32_t other : faces_at[v]) {
+                const std::vector<std::uint32_t> fan = !has_sharp.empty() && has_sharp[v]
+                    ? fan_of(static_cast<std::uint32_t>(f), v) : faces_at[v];
+                for (const std::uint32_t other : fan) {
                     const auto o = unit(face_normals[other], face_unit);
                     if (o[0] * face_unit[0] + o[1] * face_unit[1] + o[2] * face_unit[2] >= min_cos - 1.0e-9)
                         for (int i = 0; i < 3; ++i)
@@ -2627,6 +2776,39 @@ SceneListing list_objects(const QString &path)
     std::sort(listing.lights.begin(), listing.lights.end(), by_name);
     std::sort(listing.cameras.begin(), listing.cameras.end(), by_name);
     return listing;
+}
+
+std::vector<std::pair<QString, QString>> external_files(const QString &path)
+{
+    std::vector<std::pair<QString, QString>> out;
+    File file;
+    std::string error;
+    if (!file.open(path, error))
+        return out;
+    std::set<QString> names;
+    for (const Block &block : file.blocks) {
+        const bool image = block.code == kCodeImage;
+        if (!image && block.code != kCodeFont)
+            continue;
+        const View view = file.view(block);
+        if (!view)
+            continue;
+        View packed = view.deref("packedfile");
+        if (!packed)
+            for_each_item(file, view.sub("packedfiles"), [&](const View &item, std::uint64_t) {
+                if (!packed)
+                    packed = item.deref("packedfile");
+            });
+        if (packed)
+            continue;
+        const QString name = QString::fromUtf8(
+            view.text(view.has("filepath") ? "filepath" : "name").c_str()).replace('\\', '/');
+        const QString found = scene_file(file, name);
+        const QString base = QFileInfo(name).fileName();
+        if (!found.isEmpty() && names.insert(base.toLower()).second)
+            out.emplace_back(base, found);
+    }
+    return out;
 }
 
 Geometry read_geometry(const QString &path, const std::string &object_names,

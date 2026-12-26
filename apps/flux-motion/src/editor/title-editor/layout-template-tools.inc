@@ -1119,7 +1119,53 @@ void TitleEditor::push_undo_snapshot()
     if (undo_stack_.size() > 30)
         undo_stack_.erase(undo_stack_.begin());
     undo_index_ = (int)undo_stack_.size() - 1;
+    live_change_since_undo_snapshot_ = false;
     update_undo_redo_actions();
+}
+
+void TitleEditor::note_live_change()
+{
+    if (restoring_undo_ || live_change_since_undo_snapshot_)
+        return;
+    live_change_since_undo_snapshot_ = true;
+    update_undo_redo_actions();
+}
+
+/* A field that still has the focus may hold an edit the history has not seen:
+ * typed text, or live steps that are recorded only when editing ends. Record it
+ * first, so that Undo takes back that edit and not the one before it. */
+void TitleEditor::settle_focused_field()
+{
+    QWidget *field = QApplication::focusWidget();
+    if (auto *spin = qobject_cast<QAbstractSpinBox *>(field)) {
+        spin->interpretText();
+        if (live_change_since_undo_snapshot_)
+            push_undo_snapshot();
+        /* editingFinished would record the same edit again, now or after the
+         * undo, and drop the redo steps with it. */
+        QSignalBlocker blocker(spin);
+        spin->clearFocus();
+        return;
+    }
+    auto *combo = qobject_cast<QComboBox *>(field);
+    if (qobject_cast<QLineEdit *>(field) || (combo && combo->isEditable()))
+        field->clearFocus();
+    if (live_change_since_undo_snapshot_)
+        push_undo_snapshot();
+}
+
+void TitleEditor::undo_title_change()
+{
+    settle_focused_field();
+    if (undo_index_ > 0)
+        restore_undo_snapshot(undo_index_ - 1);
+}
+
+void TitleEditor::redo_title_change()
+{
+    settle_focused_field();
+    if (undo_index_ + 1 < (int)undo_stack_.size())
+        restore_undo_snapshot(undo_index_ + 1);
 }
 
 void TitleEditor::restore_undo_snapshot(int index)
@@ -1136,10 +1182,9 @@ void TitleEditor::restore_undo_snapshot(int index)
     reconcile_new_table_children(true);
     if (project_panel_) project_panel_->updateTitleType(*title_);
     undo_index_ = index;
+    /* The one that was chosen may be gone; none stays none. */
     if (!sel_layer_id_.empty() && !title_->find_layer(sel_layer_id_))
-        sel_layer_id_.clear();
-    if (sel_layer_id_.empty() && !title_->layers.empty())
-        sel_layer_id_ = title_->layers.back()->id;
+        sel_layer_id_ = title_->layers.empty() ? std::string() : title_->layers.back()->id;
     update_title_bar();
     /* Undo/redo is an authoritative document replacement. Force the editor GPU
      * session and the deferred RAM/disk cache invalidation path to observe the
@@ -1179,6 +1224,7 @@ void TitleEditor::restore_undo_snapshot(int index)
     }
     on_playhead_changed(std::clamp(playhead_, 0.0, title_->duration));
     restoring_undo_ = false;
+    live_change_since_undo_snapshot_ = false;
     update_undo_redo_actions();
     set_dirty(true);
     save_live_edit();
@@ -1191,7 +1237,8 @@ void TitleEditor::restore_undo_snapshot(int index)
 
 void TitleEditor::update_undo_redo_actions()
 {
-    const bool undo_available = undo_index_ > 0;
+    const bool undo_available =
+        undo_index_ > 0 || live_change_since_undo_snapshot_;
     const bool redo_available = undo_index_ >= 0 &&
         undo_index_ + 1 < (int)undo_stack_.size();
     if (act_undo_) act_undo_->setEnabled(undo_available);

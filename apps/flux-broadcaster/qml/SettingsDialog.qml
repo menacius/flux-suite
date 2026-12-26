@@ -32,6 +32,7 @@ FluxWindow {
         { key: "connection", icon: "stream", label: qsTr("Connection") },
         { key: "appearance", icon: "palette", label: qsTr("Appearance") },
         { key: "video", icon: "canvas-main", label: qsTr("Video") },
+        { key: "3d", icon: "source-virtual-set", label: qsTr("3D") },
         { key: "audio", icon: "headphones", label: qsTr("Audio") },
         { key: "devices", icon: "source-camera", label: qsTr("Devices") },
         { key: "studio", icon: "transition", label: qsTr("Studio") },
@@ -44,7 +45,7 @@ FluxWindow {
         { key: "plugins", icon: "plugin", label: qsTr("Plugins") },
         { key: "about", icon: "output", label: qsTr("About") }
     ].concat(EngineController.pluginSettingsPages.map(p => ({ key: "plugin:" + p.plugin + "/" + p.id,
-                                                              icon: "plugin", label: p.title })))
+                                                              icon: p.icon, label: p.title })))
     function pageOf(key) { return Math.max(0, pages.findIndex(p => p.key === key)) }
     readonly property var values: AppSettings.values
 
@@ -114,7 +115,7 @@ FluxWindow {
     /* A row of choices, one picked. */
     component Choices: Row {
         id: choices
-        property var options: []    // [{ value, label }]
+        property var options: []    // [{ value, label, disabled }]
         property var current
         signal chosen(var value)
         spacing: 4
@@ -124,6 +125,8 @@ FluxWindow {
                 id: choice
                 required property var modelData
                 readonly property bool picked: choices.current === modelData.value
+                enabled: modelData.disabled !== true
+                opacity: enabled ? 1 : 0.5
                 width: choiceText.implicitWidth + 18
                 height: 26
                 radius: Theme.r(4)
@@ -172,19 +175,30 @@ FluxWindow {
                     Layout.topMargin: 6
                     Layout.bottomMargin: 8
                 }
-                Repeater {
+                ListView {
+                    id: pageList
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    spacing: 2
+                    boundsBehavior: Flickable.StopAtBounds
                     model: dialog.pages
+                    /* The page opened from elsewhere is in sight. */
+                    currentIndex: dialog.page
+                    onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+                    onHeightChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+                    highlightFollowsCurrentItem: false
+                    ScrollBar.vertical: ScrollBar { id: pageBar; policy: pageList.contentHeight > pageList.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
                     delegate: SelectableRow {
                         required property var modelData
                         required property int index
-                        Layout.fillWidth: true
+                        width: pageList.width - (pageBar.policy === ScrollBar.AlwaysOn ? 10 : 0)
                         iconName: modelData.icon
                         label: modelData.label
                         selected: dialog.page === index
                         onClicked: dialog.page = index
                     }
                 }
-                Item { Layout.fillHeight: true }
             }
         }
         Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.border }
@@ -194,10 +208,31 @@ FluxWindow {
             Layout.fillHeight: true
             spacing: 0
 
-            StackLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.margins: 20
+            /* A page taller than the window scrolls; one with a list of its
+             * own fills it. */
+            Flickable {
+              id: pageScroll
+              Layout.fillWidth: true
+              Layout.fillHeight: true
+              clip: true
+              boundsBehavior: Flickable.StopAtBounds
+              contentHeight: Math.max(height, stack.needed + 40)
+              ScrollBar.vertical: ScrollBar {}
+              Connections { target: dialog; function onPageChanged() { pageScroll.contentY = 0 } }
+              StackLayout {
+                id: stack
+                /* The page shown is the one visible. */
+                readonly property real needed: {
+                    let most = 0
+                    for (const page of children)
+                        if (page.visible)
+                            most = Math.max(most, page.implicitHeight)
+                    return most
+                }
+                x: 20
+                y: 20
+                width: Math.min(pageScroll.width - 40, 960)
+                height: pageScroll.contentHeight - 40
                 currentIndex: dialog.page
 
                 /* General */
@@ -236,24 +271,25 @@ FluxWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 6
-                        Label { text: qsTr("Scene thumbnails are drawn again") }
+                        /* The button beside the title: the choices alone fill
+                         * the width in some languages. */
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
-                            Choices {
-                                options: [
-                                    { value: 0, label: qsTr("Live") },
-                                    { value: 1, label: qsTr("Every second") },
-                                    { value: 5, label: qsTr("Every 5 s") },
-                                    { value: 30, label: qsTr("Every 30 s") },
-                                    { value: -1, label: qsTr("Once, at start") }
-                                ]
-                                current: Number(dialog.values.thumbnailInterval || 0)
-                                onChosen: (value) => AppSettings.setValue("thumbnailInterval", value)
-                            }
-                            Item { Layout.fillWidth: true }
+                            Label { text: qsTr("Scene thumbnails are drawn again"); Layout.fillWidth: true }
                             FluxButton { text: qsTr("Refresh now"); iconName: "refresh"; compact: true
                                          onClicked: EngineController.refreshThumbnails() }
+                        }
+                        Choices {
+                            options: [
+                                { value: 0, label: qsTr("Live") },
+                                { value: 1, label: qsTr("Every second") },
+                                { value: 5, label: qsTr("Every 5 s") },
+                                { value: 30, label: qsTr("Every 30 s") },
+                                { value: -1, label: qsTr("Once, at start") }
+                            ]
+                            current: Number(dialog.values.thumbnailInterval || 0)
+                            onChosen: (value) => AppSettings.setValue("thumbnailInterval", value)
                         }
                         Hint { text: qsTr("Live draws each scene in turn, a few times a second; less often costs the GPU less with many scenes. Once draws each scene when the app opens (and a new scene when it is made); Refresh now draws them all again.") }
                     }
@@ -576,6 +612,76 @@ FluxWindow {
                         }
                     }
                     Hint { text: qsTr("Not while an output runs. Outputs set to their feed's own size follow the canvas.") }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* 3D: as in Flux Motion's Preferences. */
+                ColumnLayout {
+                    spacing: 14
+                    Heading { text: qsTr("3D") }
+                    Where { text: qsTr("How ray traced virtual sets are drawn: the Virtual set source and the sets of Graphics. Kept for the app.") }
+                    Toggle {
+                        text: qsTr("Ray tracing in graphics virtual sets")
+                        hint: qsTr("Virtual sets of Graphics are drawn with ray tracing: real shadows, reflections and bounced light. It needs a graphics card with ray tracing; off, or without one, they are drawn the older way, which costs the GPU less. The Virtual set source is always ray traced.")
+                        checked: dialog.values.motionRayTracing !== false
+                        onToggled: (on) => AppSettings.setValue("motionRayTracing", on)
+                    }
+                    Divider {}
+                    Toggle {
+                        readonly property bool available: GpuStatus.rtx && GpuStatus.reconstructionInstalled
+                        text: qsTr("Ray Reconstruction (NVIDIA RTX)")
+                        hint: !GpuStatus.rtx ? qsTr("Needs an NVIDIA RTX graphics card. Ray traced sets are cleaned of noise by the app's own denoiser.")
+                            : !GpuStatus.reconstructionInstalled ? qsTr("Not installed: flux-ray-reconstruction.dll and nvngx_dlssd.dll are not beside the app. Ray traced sets are cleaned of noise by the app's own denoiser.")
+                            : qsTr("While a camera moves in a ray traced set, NVIDIA's DLSS cleans the picture of noise instead of the app's own denoiser: sharper reflections and shadows. It is meant for newer cards (RTX 40 and 50); on older ones it takes much longer per frame. It uses more video memory for each camera and is ready a few seconds after it is turned on.")
+                        enabled: available
+                        checked: available && dialog.values.rayReconstruction === true
+                        onToggled: (on) => AppSettings.setValue("rayReconstruction", on)
+                    }
+                    Divider {}
+                    ColumnLayout {
+                        id: upscaling
+                        readonly property bool dlss: GpuStatus.rtx && GpuStatus.dlssInstalled
+                        readonly property string upscaler: dialog.values.upscaler || "off"
+                        readonly property bool on: upscaler === "dlss" || upscaler === "fsr"
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Upscaling of ray traced sets") }
+                        Choices {
+                            options: [
+                                { value: "off", label: qsTr("Off") },
+                                { value: "dlss", label: qsTr("DLSS (NVIDIA RTX)"), disabled: !upscaling.dlss },
+                                { value: "fsr", label: qsTr("FSR (any card)"), disabled: !GpuStatus.fsrInstalled }
+                            ]
+                            current: upscaling.upscaler
+                            onChosen: (value) => AppSettings.setValue("upscaler", value)
+                        }
+                        Hint {
+                            text: qsTr("Virtual sets are drawn with fewer pixels and brought to full size, which costs the GPU less; live pictures and the rest of the scene stay at full size. Once the camera rests, the picture sharpens to full detail.")
+                                  + (!GpuStatus.rtx ? " " + qsTr("DLSS needs an NVIDIA RTX graphics card.")
+                                     : !GpuStatus.dlssInstalled ? " " + qsTr("DLSS is not installed: flux-ray-reconstruction.dll and nvngx_dlss.dll are not beside the app.") : "")
+                                  + (!GpuStatus.fsrInstalled ? " " + qsTr("FSR is not installed: amd_fidelityfx_dx12.dll is not beside the app.") : "")
+                        }
+                        Label { text: qsTr("Upscaling quality"); opacity: upscaling.on ? 1 : 0.5 }
+                        Choices {
+                            enabled: upscaling.on
+                            opacity: enabled ? 1 : 0.5
+                            options: [
+                                { value: 0, label: qsTr("Full size") },
+                                { value: 1, label: qsTr("Quality") },
+                                { value: 2, label: qsTr("Balanced") },
+                                { value: 3, label: qsTr("Performance") },
+                                { value: 4, label: qsTr("Ultra performance") }
+                            ]
+                            current: Number(dialog.values.upscaleQuality ?? 1)
+                            onChosen: (value) => AppSettings.setValue("upscaleQuality", value)
+                        }
+                        Hint {
+                            readonly property var sizes: ["1920 × 1080", "1280 × 720", "1129 × 635", "960 × 540", "640 × 360"]
+                            text: qsTr("A 1920 × 1080 set is drawn at %1. Full size only smooths the edges.").arg(sizes[Number(dialog.values.upscaleQuality ?? 1)])
+                                  + (dialog.values.rayReconstruction === true && GpuStatus.rtx && GpuStatus.reconstructionInstalled
+                                     ? " " + qsTr("With Ray Reconstruction on, it does the upscaling itself, at this quality.") : "")
+                        }
+                    }
                     Item { Layout.fillHeight: true }
                 }
 
@@ -1052,32 +1158,96 @@ FluxWindow {
                     function refresh() { list = EngineController.plugins(); log = EngineController.pluginLog() }
                     Component.onCompleted: refresh()
                     Heading { text: qsTr("Plugins") }
-                    Where { text: qsTr("DLLs in the plugins folder of the data folder, or next to the program, load at start-up. They add sources, audio filters and remote control requests (the Flux Broadcaster plugin SDK, a C interface).") }
+                    Where { text: qsTr("DLLs in the plugins folder of the data folder, or next to the program, load at start-up. They add sources, filters, docks and remote control requests (the Flux Broadcaster plugin SDK, a C interface). One that is off is not loaded.") }
                     RowLayout {
                         spacing: 6
                         FluxButton { text: qsTr("Open the plugins folder"); iconName: "folder"; compact: true
                                      onClicked: EngineController.openPluginsFolder() }
                         FluxButton { text: qsTr("Refresh"); iconName: "refresh"; compact: true; onClicked: pluginsPage.refresh() }
                     }
-                    Hint { text: qsTr("Add or remove a plugin, then restart Flux Broadcaster.") }
+                    Hint {
+                        readonly property bool waiting: pluginsPage.list.some(p => p.restart)
+                        color: waiting ? Theme.warning : Theme.muted
+                        text: waiting ? qsTr("Restart Flux Broadcaster for the changes to take effect.")
+                                      : qsTr("After you add, remove, turn on or turn off a plugin, restart Flux Broadcaster.")
+                    }
                     Divider {}
                     Label { visible: pluginsPage.list.length === 0; text: qsTr("No plugins.") }
                     Repeater {
                         model: pluginsPage.list
-                        delegate: ColumnLayout {
+                        delegate: Rectangle {
                             id: pluginRow
                             required property var modelData
+                            readonly property bool failed: !modelData.loaded && modelData.enabled && !modelData.restart
                             Layout.fillWidth: true
-                            spacing: 2
+                            implicitHeight: pluginLine.implicitHeight + 20
+                            radius: Theme.r(6)
+                            color: Theme.raised
+                            border.color: Theme.border
                             RowLayout {
-                                spacing: 8
-                                FluxIcon { name: pluginRow.modelData.loaded ? "check" : "remove"; size: 14
-                                           color: pluginRow.modelData.loaded ? Theme.text : Theme.warning }
-                                Label { text: pluginRow.modelData.name; font.weight: Font.DemiBold }
+                                id: pluginLine
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                spacing: 12
+                                FluxIcon {
+                                    Layout.alignment: Qt.AlignTop
+                                    name: pluginRow.modelData.icon
+                                    size: 24
+                                    color: !pluginRow.modelData.enabled ? Theme.disabled
+                                         : pluginRow.failed ? Theme.warning : Theme.bright
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        Label {
+                                            text: pluginRow.modelData.title
+                                            color: pluginRow.modelData.enabled ? Theme.bright : Theme.muted
+                                            font.weight: Font.DemiBold
+                                        }
+                                        Hint {
+                                            wrapMode: Text.NoWrap
+                                            elide: Text.ElideRight
+                                            text: [pluginRow.modelData.version, pluginRow.modelData.author]
+                                                  .filter(t => t !== "").join(" · ")
+                                        }
+                                    }
+                                    Hint { visible: text !== ""; text: pluginRow.modelData.description }
+                                    Hint { visible: text !== ""; text: pluginRow.modelData.offers }
+                                    Hint { visible: pluginRow.failed; color: Theme.warning; text: pluginRow.modelData.error }
+                                    Hint {
+                                        visible: pluginRow.modelData.restart
+                                        color: Theme.warning
+                                        text: pluginRow.modelData.enabled ? qsTr("Turns on when Flux Broadcaster restarts")
+                                                                          : qsTr("Turns off when Flux Broadcaster restarts")
+                                    }
+                                    Hint {
+                                        wrapMode: Text.NoWrap
+                                        elide: Text.ElideMiddle
+                                        color: Theme.disabled
+                                        text: pluginRow.modelData.path
+                                    }
+                                }
+                                FluxButton {
+                                    visible: pluginRow.modelData.settingsKey !== ""
+                                    iconName: "settings"
+                                    compact: true
+                                    tone: "transparent"
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Settings")
+                                    onClicked: dialog.page = dialog.pageOf(pluginRow.modelData.settingsKey)
+                                }
+                                FluxSwitch {
+                                    Layout.fillWidth: false
+                                    checked: pluginRow.modelData.enabled
+                                    onToggled: (on) => {
+                                        EngineController.setPluginEnabled(pluginRow.modelData.name, on)
+                                        Qt.callLater(pluginsPage.refresh)
+                                    }
+                                }
                             }
-                            Hint { text: pluginRow.modelData.loaded ? pluginRow.modelData.offers : pluginRow.modelData.error
-                                   color: pluginRow.modelData.loaded ? Theme.muted : Theme.warning }
-                            Hint { text: pluginRow.modelData.path }
                         }
                     }
                     Divider { visible: pluginsPage.log !== "" }
@@ -1122,11 +1292,12 @@ FluxWindow {
                 /* The plugins' own pages, last, as in `pages`. */
                 Repeater {
                     model: EngineController.pluginSettingsPages
-                    delegate: PluginSettingsPage {
+                    delegate: PluginSettingsView {
                         required property var modelData
                         info: modelData
                     }
                 }
+              }
             }
 
             WindowFooter { onCloseClicked: dialog.close() }

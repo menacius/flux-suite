@@ -48,9 +48,12 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/compositor-pipelines.h
     src/engine/compositor.cpp
     src/engine/compositor.h
+    src/engine/video-effects.cpp
+    src/engine/video-effects.h
     src/engine/scene.h
     src/engine/luma-wipes.cpp
     src/engine/luma-wipes.h
+    src/engine/transition-table.h
     src/engine/wipe-patterns.h
     src/engine/projector-timers.h
     src/engine/teleprompter.h
@@ -70,6 +73,9 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/sources/image-source.h
     src/engine/sources/title-source.cpp
     src/engine/sources/title-source.h
+    src/engine/sources/camera-play.h
+    src/engine/sources/virtual-set-source.cpp
+    src/engine/sources/virtual-set-source.h
     src/engine/sources/audio-source.cpp
     src/engine/sources/audio-source.h
     src/engine/sources/queued-video-source.cpp
@@ -117,9 +123,16 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/replay-buffer.h
     src/engine/plugins/plugin-manager.cpp
     src/engine/plugins/plugin-manager.h
+    src/engine/plugins/video-filters.cpp
+    src/engine/plugins/video-filters.h
     sdk/include/flux-broadcaster-plugin.h
 )
 target_include_directories(flux-broadcaster-engine PUBLIC src sdk/include)
+
+# Flux Render: the ray traced 3D of the Virtual Set source (shaders need dxc,
+# from the Windows SDK).
+add_subdirectory("${FLUX_REPOSITORY_ROOT}/packages/flux-render" flux-render)
+target_link_libraries(flux-broadcaster-engine PUBLIC flux-render)
 
 # The Luma Wipe's images (OBS Studio's luma_wipes), built into the engine.
 file(GLOB FLUX_LUMA_WIPE_IMAGES CONFIGURE_DEPENDS resources/luma_wipes/*.png)
@@ -195,7 +208,7 @@ get_filename_component(FLUX_FFMPEG_LIB_DIR "${FLUX_avformat_LIBRARY}" DIRECTORY)
 get_filename_component(FLUX_FFMPEG_ROOT "${FLUX_FFMPEG_LIB_DIR}" DIRECTORY)
 set(FLUX_FFMPEG_BIN_DIR "${FLUX_FFMPEG_ROOT}/bin")
 target_link_libraries(flux-broadcaster-engine PUBLIC
-    d3d12 dxgi d3d11 dxguid windowsapp
+    d3d12 dxgi d3d11 d3dcompiler dxguid windowsapp
     mfplat mfreadwrite mf mfuuid windowscodecs dwmapi avrt ole32 oleaut32 strmiids mmdevapi cfgmgr32)
 target_compile_definitions(flux-broadcaster-engine PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 if(MSVC)
@@ -211,7 +224,7 @@ find_program(FLUX_FXC fxc
 set(FLUX_BROADCASTER_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/compositor.hlsl")
 set(FLUX_BROADCASTER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
 set(FLUX_BROADCASTER_SHADER_HEADERS)
-foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_uyvy ps_linear ps_zero ps_unpremultiply ps_filter ps_test_pattern ps_copy ps_downscale ps_crossfade ps_monitor ps_monitor_alpha ps_luma ps_chroma ps_fsr_easu ps_fsr_rcas)
+foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_uyvy ps_linear ps_zero ps_unpremultiply ps_filter ps_test_pattern ps_copy ps_downscale ps_crossfade ps_monitor ps_monitor_alpha ps_scene_feed ps_luma ps_chroma ps_fsr_easu ps_fsr_rcas)
     if(entry MATCHES "^vs_")
         set(profile vs_5_1)
     else()
@@ -224,6 +237,23 @@ foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_
                 /Fh "${header}" "${FLUX_BROADCASTER_HLSL}"
         DEPENDS "${FLUX_BROADCASTER_HLSL}"
         COMMENT "fxc ${entry}"
+        VERBATIM)
+    list(APPEND FLUX_BROADCASTER_SHADER_HEADERS "${header}")
+endforeach()
+set(FLUX_BROADCASTER_EFFECTS_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/effects.hlsl")
+foreach(entry vs_full ps_premultiply ps_down ps_blur ps_kawase_down ps_kawase_up ps_motion ps_blur_composite ps_shape_mask ps_inset ps_sdf_seed ps_sdf_flood ps_sdf_distance ps_sdf_composite ps_color_grade ps_transform ps_stylize)
+    if(entry MATCHES "^vs_")
+        set(profile vs_5_1)
+    else()
+        set(profile ps_5_1)
+    endif()
+    set(header "${FLUX_BROADCASTER_SHADER_DIR}/effects_${entry}.h")
+    add_custom_command(OUTPUT "${header}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${FLUX_BROADCASTER_SHADER_DIR}"
+        COMMAND "${FLUX_FXC}" /nologo /T ${profile} /E ${entry} /O3 /WX /Vn g_${entry}
+                /Fh "${header}" "${FLUX_BROADCASTER_EFFECTS_HLSL}"
+        DEPENDS "${FLUX_BROADCASTER_EFFECTS_HLSL}"
+        COMMENT "fxc effects ${entry}"
         VERBATIM)
     list(APPEND FLUX_BROADCASTER_SHADER_HEADERS "${header}")
 endforeach()
@@ -274,6 +304,7 @@ set(FLUX_BROADCASTER_QML
     qml/Main.qml
     qml/Theme.qml
     qml/BlendModes.qml
+    qml/BoundsTypes.qml
     qml/FluxIcon.qml
     qml/FluxButton.qml
     qml/Panel.qml
@@ -282,13 +313,14 @@ set(FLUX_BROADCASTER_QML
     qml/OutputCard.qml
     qml/IconToggle.qml
     qml/NumberField.qml
-    qml/AddSourceMenu.qml
+    qml/AddSourceWindow.qml
     qml/WindowFooter.qml
     qml/AudioStrip.qml
     qml/MonitorDevices.qml
     qml/FiltersView.qml
     qml/FilterList.qml
     qml/FilterParams.qml
+    qml/FilterPicker.qml
     qml/SettingRow.qml
     qml/SettingChoice.qml
     qml/FluxColorPicker.qml
@@ -299,6 +331,7 @@ set(FLUX_BROADCASTER_QML
     qml/GraphicsDock.qml
     qml/KeyerDock.qml
     qml/MediaControlsDock.qml
+    qml/CameraControls.qml
     qml/CamerasMasksDock.qml
     qml/TitleOptions.qml
     qml/MaskPad.qml
@@ -315,6 +348,7 @@ set(FLUX_BROADCASTER_QML
     qml/MonitorPopup.qml
     qml/SettingsDialog.qml
     qml/PluginSettingsPage.qml
+    qml/PluginSettingsView.qml
     qml/PluginDock.qml
     qml/FluxWindow.qml
     qml/DockStack.qml
@@ -331,6 +365,7 @@ set(FLUX_BROADCASTER_QML
     qml/FormField.qml
     qml/FormHeading.qml
     qml/FormHint.qml
+    qml/FormDial.qml
     qml/FormLabel.qml
     qml/FormNumberBox.qml
     qml/FormTabs.qml
@@ -339,6 +374,7 @@ set(FLUX_BROADCASTER_QML
     qml/DataSourcesWindow.qml
     qml/TableMappingWindow.qml
     qml/VariablesWindow.qml
+    qml/ViewButton.qml
     qml/TemplateLibraryWindow.qml
     qml/Sparkline.qml
     qml/StatTile.qml
@@ -359,9 +395,11 @@ set(FLUX_BROADCASTER_QML
     qml/TeleprompterSettings.qml
     qml/SourcesDock.qml
     qml/PreviewEditor.qml
+    qml/PreviewLoading.qml
     qml/StudioControls.qml
     qml/TransitionsDock.qml
     qml/TransitionSettingsWindow.qml
+    qml/TransitionTableWindow.qml
     qml/FluxMenu.qml
     qml/FluxMenuItem.qml
     qml/FluxMenuSeparator.qml
@@ -372,7 +410,7 @@ foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)
     get_filename_component(qml_name "${qml_file}" NAME)
     set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_name}")
 endforeach()
-set_source_files_properties(qml/Theme.qml qml/Screens.qml qml/BlendModes.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/Screens.qml qml/BlendModes.qml qml/BoundsTypes.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 file(GLOB FLUX_BROADCASTER_ICONS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
      CONFIGURE_DEPENDS resources/icons/*.svg)
@@ -398,6 +436,7 @@ qt_add_qml_module(flux-broadcaster
         src/ui/engine-controller-sources.cpp
         src/ui/engine-controller-transitions.cpp
         src/ui/engine-controller-titles.cpp
+        src/ui/engine-controller-cameras.cpp
         src/ui/engine-controller.h
         src/ui/hotkeys.cpp
         src/ui/hotkeys.h
@@ -427,8 +466,12 @@ qt_add_qml_module(flux-broadcaster
         src/remote/teleprompter-remote.h
         src/ui/video-monitor-item.cpp
         src/ui/video-monitor-item.h
+        src/ui/picture-item.cpp
+        src/ui/picture-item.h
         src/ui/source-preview-item.cpp
         src/ui/source-preview-item.h
+        src/ui/template-preview-item.cpp
+        src/ui/template-preview-item.h
         src/remote/websocket-server.cpp
         src/remote/websocket-server.h
         src/remote/remote-server.cpp
@@ -460,10 +503,20 @@ add_custom_target(update_translations
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     VERBATIM)
 
+# For this computer's build only: package-windows.ps1 leaves it out.
+flux_render_add_reconstruction(flux-broadcaster)
+
 qt_add_resources(flux-broadcaster "flux_broadcaster_icons"
     PREFIX "/icons"
     BASE resources/icons
     FILES ${FLUX_BROADCASTER_ICONS})
+# What each camera of a built-in set shows: flux-render-preview's pictures of
+# the presets, 256x144.
+file(GLOB FLUX_BROADCASTER_SET_PICTURES CONFIGURE_DEPENDS resources/virtual-sets/*.jpg)
+qt_add_resources(flux-broadcaster "flux_broadcaster_set_pictures"
+    PREFIX "/virtual-sets"
+    BASE resources/virtual-sets
+    FILES ${FLUX_BROADCASTER_SET_PICTURES})
 # The built-in themes (ThemeManager); the user's own are in <data>/themes.
 qt_add_resources(flux-broadcaster "flux_broadcaster_themes"
     PREFIX "/themes"
@@ -507,6 +560,12 @@ foreach(target IN ITEMS flux-broadcaster flux-broadcaster-tests)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${FLUX_BROADCASTER_DEPS}/bin/datachannel.dll" "$<TARGET_FILE_DIR:${target}>"
         VERBATIM)
 endforeach()
+
+# The virtual sets' models and textures (Flux Motion's), next to the program.
+add_custom_command(TARGET flux-broadcaster POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+            "${FLUX_REPOSITORY_ROOT}/apps/flux-motion/data/virtual-sets" "$<TARGET_FILE_DIR:flux-broadcaster>/virtual-sets"
+    VERBATIM)
 
 find_program(FLUX_WINDEPLOYQT windeployqt HINTS "${QT6_INSTALL_PREFIX}/bin" "${Qt6_DIR}/../../../bin")
 option(FLUX_BROADCASTER_DEPLOY_QT "Run windeployqt after each build" ON)

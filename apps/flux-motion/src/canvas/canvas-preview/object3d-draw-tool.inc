@@ -9,7 +9,7 @@
  *    Esc or the right mouse button cancels.
  * A click without dragging places an object of the default size. Planes and
  * Custom models skip step 2: a plane has no height and a model keeps its own
- * proportions. Alt with the mouse still orbits, pans and dollies the view. */
+ * proportions. So does a curved screen that is not drawn from above. Alt with the mouse still orbits, pans and dollies the view. */
 
 namespace {
 
@@ -57,6 +57,7 @@ void CanvasPreview::set_object3d_tool_active(Object3DPrimitive primitive,
 {
     if (pen_path_active_) finish_pen_path(false);
     commit_text_edit(true);
+    set_navigation_tool(false);
     active_tool_ = CanvasTool::Object3D;
     object3d_tool_primitive_ = primitive;
     object3d_tool_model_size_ = model_size;
@@ -279,7 +280,9 @@ bool CanvasPreview::finish_object3d_draw(QMouseEvent *ev)
     const double side_b = std::abs(object3d_component(extent, (d.axis + 2) % 3));
     if (!dragged || side_a < kObject3DMinimumSide || side_b < kObject3DMinimumSide) {
         commit_object3d_draw(false);
-    } else if (object3d_tool_primitive_ == Object3DPrimitive::Plane) {
+    } else if (object3d_tool_primitive_ == Object3DPrimitive::Plane ||
+               (object3d_tool_primitive_ == Object3DPrimitive::CurvedScreen && d.axis != 1)) {
+        /* A screen stands upright: only from above is its height missing. */
         d.height = kObject3DMinimumSide;
         commit_object3d_draw(true);
     } else if (object3d_tool_primitive_ == Object3DPrimitive::Custom) {

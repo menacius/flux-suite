@@ -117,7 +117,7 @@ Item {
                 color: root.onAir ? Theme.live : Theme.disabled
             }
             Text {
-                text: root.sceneName !== "" ? root.label + ":" : root.label
+                text: Theme.capitals(root.sceneName !== "" ? root.label + ":" : root.label)
                 color: root.onAir ? Theme.bright : Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
@@ -155,12 +155,21 @@ Item {
         }
 
         Item {
+            id: stage
             Layout.fillWidth: true
             Layout.fillHeight: true
+            clip: true
 
+            /* Room around the picture for the handles of what goes past it. */
+            readonly property int edge: 10
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: root.projectorRequested()
+            }
             Rectangle {
+                id: frame
                 readonly property real aspect: EngineController.canvasAspect > 0 ? EngineController.canvasAspect : 16 / 9
-                readonly property real fit: Math.min(parent.width / aspect, parent.height)
+                readonly property real fit: Math.max(16, Math.min((parent.width - 2 * stage.edge) / aspect, parent.height - 2 * stage.edge))
                 width: fit * aspect
                 height: fit
                 anchors.centerIn: parent
@@ -168,10 +177,6 @@ Item {
                 border.width: 2
                 border.color: root.onAir ? Theme.live : Theme.border
 
-                TapHandler {
-                    acceptedButtons: Qt.RightButton
-                    onTapped: root.projectorRequested()
-                }
                 VideoMonitorItem {
                     id: video
                     anchors.fill: parent
@@ -182,12 +187,6 @@ Item {
                     visible: root.guidesShown
                     guides: root.guides
                     styles: catalog.styles
-                }
-                PreviewEditor {
-                    id: previewEditor
-                    anchors.fill: video
-                    visible: root.editable
-                    sources: root.sources
                 }
                 Text {
                     visible: !video.sharedDevice
@@ -200,6 +199,38 @@ Item {
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSize
                 }
+            }
+            PreviewEditor {
+                id: previewEditor
+                anchors.fill: parent
+                picture: Qt.rect(frame.x + video.x, frame.y + video.y, video.width, video.height)
+                visible: root.editable
+                sources: root.sources
+                onMenuRequested: previewMenu.popup()
+            }
+            /* Right click beside the sources. */
+            FluxMenu {
+                id: previewMenu
+                component Toggle: FluxMenuItem {
+                    property string setting
+                    checkable: true
+                    checked: AppSettings.values[setting] !== false
+                    onTriggered: AppSettings.setValue(setting, !(AppSettings.values[setting] !== false))
+                }
+                FluxMenuItem {
+                    iconName: "lock"; text: qsTr("Lock preview")
+                    checkable: true
+                    checked: AppSettings.values.previewLocked === true
+                    onTriggered: AppSettings.setValue("previewLocked", AppSettings.values.previewLocked !== true)
+                }
+                Toggle { iconName: "stretch"; text: qsTr("Show distances to the edges"); setting: "previewSpacing" }
+                FluxMenuSeparator {}
+                Toggle { iconName: "magnet"; text: qsTr("Snapping"); setting: "previewSnap" }
+                Toggle { iconName: "fit"; text: qsTr("Snap to the edges of the canvas"); setting: "previewSnapEdges"; enabled: previewEditor.snapping }
+                Toggle { iconName: "center"; text: qsTr("Snap to the middles of the canvas"); setting: "previewSnapCenter"; enabled: previewEditor.snapping }
+                Toggle { iconName: "stack-2"; text: qsTr("Snap to other sources"); setting: "previewSnapSources"; enabled: previewEditor.snapping }
+                FluxMenuSeparator {}
+                FluxMenuItem { iconName: "maximize"; text: qsTr("Screen projector"); onTriggered: root.projectorRequested() }
             }
         }
 
@@ -226,7 +257,7 @@ Item {
                         compact: true; iconName: "magnet"
                         checked: previewEditor.snapping
                         ToolTip.visible: hovered; ToolTip.delay: 500
-                        ToolTip.text: qsTr("Snapping: catch on the edges and the middles of the canvas (Ctrl: not this time)")
+                        ToolTip.text: qsTr("Snapping: catch on the canvas and on the other sources (Ctrl: not this time)")
                         onClicked: AppSettings.setValue("previewSnap", !previewEditor.snapping)
                     }
                     FluxButton {

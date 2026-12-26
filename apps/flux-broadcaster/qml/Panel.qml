@@ -50,7 +50,7 @@ Rectangle {
                 anchors.leftMargin: 12
                 anchors.rightMargin: 6
                 Text {
-                    text: panel.title
+                    text: Theme.capitals(panel.title)
                     color: Theme.muted
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.smallFontSize

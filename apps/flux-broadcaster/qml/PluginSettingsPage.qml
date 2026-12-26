@@ -7,7 +7,7 @@ import Flux.Broadcaster
  * controls. A change goes to the plugin, and the page asks again. */
 Flickable {
     id: page
-    required property var info // {plugin, id, title}
+    required property var info // {plugin, id, title, icon, url}
     property var fields: []
     property string described: ""
     contentWidth: width

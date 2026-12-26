@@ -7,6 +7,13 @@
  *   recordFolder    where new recording and replay outputs save (default:
  *                   the Videos folder)
  *   startMaximized  open the window maximised (default true)
+ *   motionRayTracing  virtual sets of graphics are ray traced (default true)
+ *   rayReconstruction  ray traced sets leave their noise to DLSS Ray
+ *                   Reconstruction (default false)
+ *   upscaler        ray traced sets are drawn smaller and upscaled: "off"
+ *                   (default), "dlss" or "fsr"
+ *   upscaleQuality  by how much: 0 full size, 1 quality (default), 2 balanced,
+ *                   3 performance, 4 ultra performance
  *   theme, uiScale  the look and the size of the interface (ThemeManager)
  *   thumbnailInterval  seconds between redraws of a scene thumbnail (default
  *                   0: whenever its turn comes; -1: once, when the app opens,
@@ -22,6 +29,9 @@
  *   deviceNames     the user's names for devices, { id: name }: cameras by
  *                   symbolic link, audio endpoints and ASIO drivers by id
  *                   (Settings → Devices; media::set_device_names)
+ *   pluginsDisabled the plugins that are not loaded, by DLL name: {name:
+ *                   {title, version, author, description, offers, icon}},
+ *                   as they were when turned off (EngineController::plugins)
  *   remoteEnabled, remotePort, remoteAuth, remotePassword
  *                   the remote API (RemoteServer): off, 4455, on, made on
  *                   first use

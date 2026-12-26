@@ -11,8 +11,10 @@ ColumnLayout {
 
     FileDialog {
         id: lutDialog
-        title: qsTr("Choose a LUT")
-        nameFilters: [qsTr("Cube LUTs (*.cube)")]
+        /* A custom shader's file has its own title and filter. */
+        property var wanted: null
+        title: wanted && wanted.dialogTitle ? wanted.dialogTitle : qsTr("Choose a LUT")
+        nameFilters: [wanted && wanted.nameFilter ? wanted.nameFilter : qsTr("Cube LUTs (*.cube)")]
         onAccepted: form.pane.setField(form.pane.current, "file", decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "")))
     }
     FluxColorPopup { id: colorPopup }
@@ -55,6 +57,16 @@ ColumnLayout {
         delegate: RowLayout {
             id: paramRow
             required property var modelData
+            /* Some settings belong to one choice of another (whenKey). */
+            visible: {
+                const key = modelData.whenKey
+                if (!key)
+                    return true
+                const chosen = form.pane.selected && form.pane.selected.values ? form.pane.selected.values[key] : undefined
+                const master = form.pane.params.find(p => p.key === key)
+                const value = chosen !== undefined ? Number(chosen) : master ? master.value : 0
+                return modelData.whenValues.indexOf(value) >= 0
+            }
             readonly property var stored: form.pane.selected && form.pane.selected.values ? form.pane.selected.values[modelData.key] : undefined
             readonly property real current: stored !== undefined ? Number(stored) : modelData.value
             readonly property var storedHigh: modelData.keyHigh && form.pane.selected && form.pane.selected.values ? form.pane.selected.values[modelData.keyHigh] : undefined
@@ -63,12 +75,23 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 8
             Text {
+                readonly property bool heading: paramRow.modelData.type === "heading"
                 text: paramRow.modelData.label
-                color: Theme.muted
+                color: heading ? Theme.text : Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSize
+                font.weight: heading ? Font.DemiBold : Font.Normal
                 Layout.preferredWidth: 150
+                Layout.fillWidth: heading
+                Layout.topMargin: heading ? 8 : 0
                 elide: Text.ElideRight
+            }
+            /* toggle: 0 or 1 */
+            FluxSwitch {
+                visible: paramRow.modelData.type === "toggle"
+                Layout.fillWidth: true
+                checked: paramRow.current !== 0
+                onToggled: (on) => form.pane.setValue(paramRow.modelData.key, on ? 1 : 0)
             }
             /* number: a slider and its value */
             FluxSlider {
@@ -169,8 +192,11 @@ ColumnLayout {
                 Layout.fillWidth: true
                 iconName: "eye"
                 model: paramRow.modelData.options || []
-                currentIndex: Math.max(0, Math.min(Math.round(paramRow.current), (paramRow.modelData.options || []).length - 1))
-                onActivated: (i) => form.pane.setValue(paramRow.modelData.key, i)
+                /* optionValues: what each option stores, when not its place. */
+                readonly property var values: paramRow.modelData.optionValues
+                currentIndex: Math.max(0, Math.min(values ? values.indexOf(Math.round(paramRow.current)) : Math.round(paramRow.current),
+                                                   (paramRow.modelData.options || []).length - 1))
+                onActivated: (i) => form.pane.setValue(paramRow.modelData.key, values ? values[i] : i)
             }
             /* color: a swatch and a picker */
             Rectangle {
@@ -213,8 +239,30 @@ ColumnLayout {
                 visible: paramRow.modelData.type === "file"
                 text: qsTr("Choose…")
                 compact: true
-                onClicked: lutDialog.open()
+                onClicked: {
+                    lutDialog.wanted = paramRow.modelData
+                    lutDialog.open()
+                }
             }
+        }
+    }
+    /* What the compiler says about a custom shader's file. */
+    Text {
+        id: shaderProblem
+        readonly property string file: form.pane && form.pane.selected && form.pane.selected.kind === "custom_shader"
+                                       ? form.pane.selected.file || "" : ""
+        visible: text !== ""
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        color: "#ff7a7a"
+        font.family: Theme.monoFamily
+        font.pixelSize: Theme.smallFontSize
+        onFileChanged: text = ""
+        Timer {
+            interval: 500
+            repeat: true
+            running: shaderProblem.file !== "" && form.Window.window !== null && form.Window.window.visible
+            onTriggered: shaderProblem.text = EngineController.shaderError(shaderProblem.file)
         }
     }
 }

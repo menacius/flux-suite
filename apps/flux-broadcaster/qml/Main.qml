@@ -140,7 +140,7 @@ ApplicationWindow {
             || OutputController.recording)
         add(general, "studio-mode", studio ? qsTr("Leave studio mode") : qsTr("Enter studio mode"),
             () => EngineController.studioMode = !studio, hotkeys.studio)
-        add(general, "transition", qsTr("Transition to program (%1)").arg(transitionLabel), () => EngineController.transition(), studio ? hotkeys.fade : "", studio)
+        add(general, "transition", qsTr("Transition to program (%1)").arg(EngineController.nextTransition.name || transitionLabel), () => EngineController.transition(), studio ? hotkeys.fade : "", studio)
         add(general, "transition", qsTr("Cut to program"), () => EngineController.cut(), studio ? hotkeys.cut : "", studio)
         add(general, "transition", EngineController.swapScenes ? qsTr("Keep the preview after a transition") : qsTr("Swap preview and program after a transition"),
             () => EngineController.swapScenes = !EngineController.swapScenes, "", studio)
@@ -149,6 +149,9 @@ ApplicationWindow {
             add(general, "transition", qsTr("Use transition: %1").arg(transition.name),
                 () => EngineController.currentTransition = id, "", id !== EngineController.currentTransition)
         }
+        add(general, "table", qsTr("Transition Table…"), () => transitionsDock.openTable())
+        add(general, "table", EngineController.transitionTableEnabled ? qsTr("Transition table off") : qsTr("Transition table on"),
+            () => EngineController.transitionTableEnabled = !EngineController.transitionTableEnabled)
         add(general, "transition", EngineController.fadedToBlack ? qsTr("Fade back from black") : qsTr("Fade to black"),
             () => EngineController.fadeToBlack())
 
@@ -160,10 +163,13 @@ ApplicationWindow {
                 () => EngineController.activateScene(index), hotkeys["scene." + scenes[i].id + ".switch"] || "")
         }
         add(sceneGroup, "add", qsTr("Add scene"), () => EngineController.addScene(), hotkeys.addScene)
+        add(sceneGroup, "transition", qsTr("Scene Automations…"), () => switcherWindow.open())
+        add(sceneGroup, "transition", SceneSwitcher.enabled ? qsTr("Pause Scene Automations") : qsTr("Resume Scene Automations"),
+            () => SceneSwitcher.enabled = !SceneSwitcher.enabled)
         add(qsTr("Source"), "add", qsTr("Add source"), () => sourcesDock.openAdd(), hotkeys.addSource)
         add(qsTr("Source"), "fit", qsTr("Fit the selected source to the canvas"), () => EngineController.fitLayer(), "",
             EngineController.selectedLayer >= 0)
-        add(qsTr("Audio"), "add", qsTr("Add audio input"), () => sourcesDock.openAdd())
+        add(qsTr("Audio"), "add", qsTr("Add audio input"), () => sourcesDock.openAdd("audio_input"))
 
         const canvases = EngineController.canvases
         for (let i = 0; i < canvases.length; ++i) {
@@ -224,9 +230,6 @@ ApplicationWindow {
             add(layoutGroup, "layout", qsTr("Use the layout %1").arg(name), () => dockManager.applyProfile(name))
         add(layoutGroup, "refresh", qsTr("Reset to the default layout"), () => dockManager.resetLayout())
         add(layoutGroup, "keyboard", qsTr("Hotkeys…"), () => window.openHotkeys())
-        add(layoutGroup, "transition", qsTr("Scene Automations…"), () => switcherWindow.open())
-        add(layoutGroup, "transition", SceneSwitcher.enabled ? qsTr("Pause Scene Automations") : qsTr("Resume Scene Automations"),
-            () => SceneSwitcher.enabled = !SceneSwitcher.enabled)
         add(layoutGroup, "settings", qsTr("Settings…"), () => settingsDialog.open(), hotkeys.settings)
         add(layoutGroup, fullScreen ? "minimize" : "maximize", fullScreen ? qsTr("Leave full screen") : qsTr("Full screen"),
             () => window.toggleFullScreen(), hotkeys.fullScreen)
@@ -253,7 +256,11 @@ ApplicationWindow {
         target: Workspace
         function onError(message) { window.toastMessage = message; toast.show() }
     }
-    WorkspaceMenu { id: workspaceMenu }
+    WorkspaceMenu {
+        id: workspaceMenu
+        onTransitionTableRequested: transitionsDock.openTable()
+        onSwitcherRequested: switcherWindow.open()
+    }
 
     OutputSettingsPopup { id: outputSettings }
 
@@ -333,7 +340,7 @@ ApplicationWindow {
                         Column {
                             anchors.verticalCenter: parent.verticalCenter
                             Text {
-                                text: workspaceChip.modelData.caption
+                                text: Theme.capitals(workspaceChip.modelData.caption)
                                 color: Theme.muted
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.tinyFontSize + 1
@@ -649,6 +656,7 @@ ApplicationWindow {
             onProjectorRequested: (sceneId) => projectorManager.choose("scene", sceneId)
             id: scenesDock
             dockId: "scenes"
+            thumbnailsWanted: sourcesDock.showsScenes
             title: qsTr("Scenes")
             manager: dockManager
         }
@@ -757,6 +765,36 @@ ApplicationWindow {
                         enabled: props.editable && !props.current.fit
                         onClicked: EngineController.fitLayer()
                     }
+                    /* As OBS's Edit Transform: with a box, the numbers above are the box's. */
+                    Text { text: qsTr("Bounding box"); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; font.weight: Font.DemiBold; topPadding: 6 }
+                    SettingChoice {
+                        width: parent.width
+                        enabled: props.editable
+                        iconName: "fit"
+                        options: BoundsTypes.list
+                        value: props.current.bounds || "none"
+                        onChosen: (id) => EngineController.setSelectedBounds(id)
+                    }
+                    SettingChoice {
+                        visible: (props.current.bounds || "none") !== "none"
+                        width: parent.width
+                        enabled: props.editable
+                        iconName: "center"
+                        options: BoundsTypes.places
+                        value: String(props.current.boundsAlign !== undefined ? props.current.boundsAlign : 4)
+                        onChosen: (id) => EngineController.setLayerProperty("boundsAlign", Number(id))
+                    }
+                    FormCheck {
+                        visible: (props.current.bounds || "none") !== "none"
+                        width: parent.width
+                        enabled: props.editable
+                        text: qsTr("Crop to the bounding box")
+                        checked: props.current.boundsCrop === true
+                        onToggled: {
+                            EngineController.setLayerProperty("boundsCrop", checked ? 1 : 0)
+                            checked = Qt.binding(() => props.current.boundsCrop === true)
+                        }
+                    }
                     Text { text: qsTr("Crop"); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; font.weight: Font.DemiBold; topPadding: 6 }
                     GridLayout {
                         width: parent.width
@@ -801,7 +839,7 @@ ApplicationWindow {
 
                     /* Cameras: extra delay to line one up with the others and with the sound. */
                     Item { width: 1; height: 4; visible: props.current.live === true }
-                    Text { visible: props.current.live === true; text: qsTr("Sync"); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold; font.capitalization: Font.AllUppercase }
+                    Text { visible: props.current.live === true; text: Theme.capitals(qsTr("Sync")); color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold; font.capitalization: Font.AllUppercase }
                     FluxButton {
                         visible: props.current.title === true
                         text: qsTr("Edit graphic")
@@ -841,8 +879,8 @@ ApplicationWindow {
              * the mixer has always shown it, or of every source with sound. */
             readonly property var view: Object.assign({ visibleOnly: true }, (dockManager.views && dockManager.views.mixer) || {})
             readonly property var strips: {
-                OutputController.channels
-                return OutputController.channelsFor(view.visibleOnly === true)
+                const visible = OutputController.channels /* those of what is visible; used, so that it follows them */
+                return view.visibleOnly === true ? visible : OutputController.channelsFor(false)
             }
             actions: [
                 FluxButton {
@@ -1072,7 +1110,7 @@ ApplicationWindow {
         dockBadges: EngineController.pluginDockBadges
     }
     ProjectorManager { id: projectorManager }
-    LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: window.openHotkeys(); onSwitcherRequested: switcherWindow.open() }
+    LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: window.openHotkeys() }
     SceneSwitcherWindow { id: switcherWindow }
     SourceSettingsWindow { id: sourceSettings }
     SettingsDialog {
@@ -1202,7 +1240,7 @@ ApplicationWindow {
                 color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
             }
             Item { Layout.fillWidth: true }
-            Text { text: fluxDevelopmentVersion ? "Development Version " + fluxDevelopmentVersion : "v." + fluxVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+            Text { text: fluxDevelopmentVersion ? "Development Version " + fluxDevelopmentVersion : "v" + fluxVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
         }
     }
 }

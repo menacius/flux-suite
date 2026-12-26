@@ -78,8 +78,11 @@ QString clockText(double seconds)
 
 } // namespace
 
+QPointer<Teleprompter> Teleprompter::s_instance;
+
 Teleprompter::Teleprompter(QObject *parent) : QObject(parent)
 {
+    s_instance = this;
     load();
     m_clock.start();
     m_tick.setTimerType(Qt::PreciseTimer);

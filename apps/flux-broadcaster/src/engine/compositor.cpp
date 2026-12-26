@@ -1,5 +1,7 @@
 #include "compositor.h"
 
+#include "plugins/video-filters.h"
+
 #include "luma-wipes.h"
 #include "sources/scene-source.h"
 
@@ -230,8 +232,18 @@ const SourcePicture *Compositor::picture(SourceFrameContext &frame, SourceId id,
                        : nullptr;
     auto found = m_pictures.find(id);
     if (found == m_pictures.end()) {
+        /* Placed first: a set shown in one of its own scenes finds nothing
+         * here instead of drawing itself again. */
+        found = m_pictures.emplace(id, std::nullopt).first;
         std::optional<SourcePicture> result;
         if (Source *source = sources(id)) {
+            if (source->kind() == SourceKind::VirtualSet) {
+                auto *set = static_cast<VirtualSetSource *>(source);
+                std::vector<VirtualSetSource::Input> inputs;
+                for (const SceneId scene : set->inputScenes())
+                    inputs.push_back(setInput(frame, scene, sources, toneMapHdr));
+                set->setInputs(std::move(inputs));
+            }
             SourcePicture picture;
             const auto start = std::chrono::steady_clock::now();
             if (source->addToGraph(frame, picture))
@@ -240,7 +252,7 @@ const SourcePicture *Compositor::picture(SourceFrameContext &frame, SourceId id,
             if (ms > m_slowest.ms)
                 m_slowest = {id, source->kind(), ms};
         }
-        found = m_pictures.emplace(id, result).first;
+        found->second = result;
     }
     return found->second ? &*found->second : nullptr;
 }
@@ -273,6 +285,8 @@ void Compositor::beginFrame(const RenderState &state)
     m_scenePictures.clear();
     m_filtered.clear();
     m_upscaled.clear();
+    m_masking.clear();
+    m_lookup = nullptr;
     m_state = &state;
 }
 
@@ -284,9 +298,9 @@ float hex(const VideoFilter &filter, const char *key, double fallback)
     return float(std::clamp(filter.value(key, fallback), 0.0, double(0xffffff)));
 }
 
-/* The pass constants of one filter, or false for an unknown kind. Blur is
- * two passes: pass 0 across, pass 1 down. */
-bool filter_constants(const VideoFilter &f, int pass, DrawConstants &k)
+/* The pass constants of one single-pass filter, or false for a kind it is not
+ * (the others are VideoEffects' or a plugin's). */
+bool filter_constants(const VideoFilter &f, DrawConstants &k)
 {
     k = full_target();
     float *p = k.uvRect; /* p0..p3, then params, then color.xyz */
@@ -319,14 +333,6 @@ bool filter_constants(const VideoFilter &f, int pass, DrawConstants &k)
         p[1] = float(f.value("similarity", 0.1));
         p[2] = float(f.value("smoothness", 0.05));
         r[3] = 3.0f;
-    } else if (f.kind == "sharpen") {
-        p[0] = float(std::clamp(f.value("amount", 0.08), 0.0, 1.0));
-        r[3] = 4.0f;
-    } else if (f.kind == "blur") {
-        p[0] = float(std::clamp(f.value("radius", 4.0), 0.0, 64.0));
-        p[1] = pass == 0 ? 1.0f : 0.0f;
-        p[2] = pass == 0 ? 0.0f : 1.0f;
-        r[3] = 5.0f;
     } else if (f.kind == "lut") {
         p[0] = float(std::clamp(f.value("amount", 1.0), 0.0, 1.0));
         r[3] = 6.0f;
@@ -451,9 +457,93 @@ ID3D12Resource *Compositor::lumaWipe(SourceFrameContext &frame, int pattern)
     return entry.texture.Get();
 }
 
+RGHandle Compositor::applyPluginFilter(SourceFrameContext &frame, const VideoFilter &filter, RGHandle from,
+                                       const RGTextureDesc &desc, const std::string &name, const std::string &owner)
+{
+    const CompositorPipelines &pipelines = frame.pipelines;
+    const PluginVideoFilters::Request request = PluginVideoFilters::instance().update(
+        frame.context, frame.graph, owner, filter, desc.width, desc.height);
+
+    if (request.picture.valid()) {
+        /* The area mean first, so small faces survive the reduction. */
+        const RGHandle reduced = frame.graph.createTexture({request.desc.width, request.desc.height, kCanvasFormat},
+                                                         name + " small");
+        DrawConstants k = full_target();
+        k.params[0] = float(request.desc.width);
+        k.params[1] = float(request.desc.height);
+        const auto pass = [&](const char *what, Pipeline pipeline, RGHandle source, RGHandle target,
+                              const DrawConstants &constants) {
+            frame.graph.addPass(name + what, [source, target, constants, pipeline, &pipelines](PassContext &pass) {
+                ID3D12GraphicsCommandList *list = pass.list();
+                bind_target(pass, target, pipelines);
+                list->SetPipelineState(pipelines.get(pipeline));
+                list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                                     pass.srvTable({pass.srv(source), pass.srv(source)}));
+                list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
+                                                    sizeof(DrawConstants) / 4, &constants, 0);
+                list->DrawInstanced(4, 1, 0, 0);
+            }).read(source).write(target);
+        };
+        pass(" reduce", Pipeline::Downscale, from, reduced, k);
+        pass(" picture", Pipeline::Monitor, reduced, request.picture, full_target());
+    }
+
+    const bool any = std::any_of(request.regions.begin(), request.regions.end(), [](const FluxRegion &r) {
+        return r.effect != FLUX_REGION_NONE && r.width > 0.0f && r.height > 0.0f;
+    });
+    if (!any)
+        return from;
+
+    const RGHandle next = frame.graph.createTexture(desc, name + " " + filter.kind);
+    std::vector<FluxRegion> regions = request.regions;
+    frame.graph.addPass(name + " regions", [from, next, desc, regions = std::move(regions),
+                                            &pipelines](PassContext &pass) {
+        ID3D12GraphicsCommandList *list = pass.list();
+        bind_target(pass, next, pipelines);
+        list->SetPipelineState(pipelines.get(Pipeline::Filter));
+        list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                             pass.srvTable({pass.srv(from), pass.srv(from)}));
+        DrawConstants k = full_target();
+        k.color[3] = 7.0f;
+        const auto draw = [&] {
+            list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4,
+                                                &k, 0);
+            list->DrawInstanced(4, 1, 0, 0);
+        };
+        k.params[0] = 0.0f;
+        draw(); /* the picture as it is */
+        for (const FluxRegion &region : regions) {
+            if (region.effect == FLUX_REGION_NONE)
+                continue;
+            /* A number that is not one hides everything rather than nothing. */
+            const bool sane = std::isfinite(region.x) && std::isfinite(region.y) && std::isfinite(region.width) &&
+                              std::isfinite(region.height) && std::isfinite(region.cells);
+            const float x0 = sane ? std::clamp(region.x, 0.0f, 1.0f) : 0.0f;
+            const float y0 = sane ? std::clamp(region.y, 0.0f, 1.0f) : 0.0f;
+            const float x1 = sane ? std::clamp(region.x + region.width, 0.0f, 1.0f) : 1.0f;
+            const float y1 = sane ? std::clamp(region.y + region.height, 0.0f, 1.0f) : 1.0f;
+            const D3D12_RECT scissor{LONG(std::floor(x0 * float(desc.width))),
+                                     LONG(std::floor(y0 * float(desc.height))),
+                                     LONG(std::ceil(x1 * float(desc.width))),
+                                     LONG(std::ceil(y1 * float(desc.height)))};
+            if (scissor.right <= scissor.left || scissor.bottom <= scissor.top)
+                continue;
+            list->RSSetScissorRects(1, &scissor);
+            k.uvRect[0] = x0;
+            k.uvRect[1] = y0;
+            k.uvRect[2] = x1 - x0;
+            k.uvRect[3] = y1 - y0;
+            k.params[0] = sane ? std::clamp(region.cells, 1.0f, 256.0f) : 8.0f;
+            k.params[1] = float(region.effect);
+            draw();
+        }
+    }).read(from).write(next);
+    return next;
+}
+
 SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePicture &input,
                                        const std::vector<VideoFilter> &filters, bool toneMapHdr,
-                                       const std::string &name)
+                                       const std::string &name, const std::string &owner)
 {
     const CompositorPipelines &pipelines = frame.pipelines;
     RGTextureDesc desc{input.width, input.height, kCanvasFormat};
@@ -499,7 +589,15 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
     for (const VideoFilter &filter : filters) {
         if (!filter.enabled)
             continue;
-        const int passes = filter.kind == "blur" ? 2 : 1;
+        if (VideoEffects::handles(filter.kind)) {
+            if (!m_effects)
+                m_effects = std::make_unique<VideoEffects>(frame.context.device());
+            RGHandle mask;
+            if (filter.kind == "dynamic_mask")
+                mask = maskPicture(frame, SourceId(filter.value("source", 0.0)), toneMapHdr);
+            current = m_effects->apply(frame.graph, filter, current, desc, name, mask);
+            continue;
+        }
         ID3D12Resource *lutTexture = nullptr;
         float lutSize = 0;
         if (filter.kind == "lut") {
@@ -509,30 +607,30 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
             lutTexture = found->texture.Get();
             lutSize = float(found->size);
         }
-        for (int pass = 0; pass < passes; ++pass) {
-            DrawConstants k;
-            if (!filter_constants(filter, pass, k))
-                break;
-            if (lutTexture)
-                k.uvRect[1] = lutSize;
-            const RGHandle next = frame.graph.createTexture(desc, name + " " + filter.kind);
-            const RGHandle from = current;
-            frame.graph.addPass(name + " " + filter.kind, [from, next, k, lutTexture, &pipelines](PassContext &pass) {
-                ID3D12GraphicsCommandList *list = pass.list();
-                bind_target(pass, next, pipelines);
-                list->SetPipelineState(pipelines.get(Pipeline::Filter));
-                ID3D12Resource *source = pass.resource(from);
-                const DXGI_FORMAT format = pass.desc(from).format;
-                std::vector<SrvRequest> srvs{{source, format, 0}, {source, format, 0}};
-                if (lutTexture)
-                    srvs[1] = {lutTexture, DXGI_FORMAT_R32G32B32A32_FLOAT, 0};
-                list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter, pass.srvTable(srvs));
-                list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
-                                                    sizeof(DrawConstants) / 4, &k, 0);
-                list->DrawInstanced(4, 1, 0, 0);
-            }).read(from).write(next);
-            current = next;
+        DrawConstants k;
+        if (!filter_constants(filter, k)) {
+            current = applyPluginFilter(frame, filter, current, desc, name, owner);
+            continue;
         }
+        if (lutTexture)
+            k.uvRect[1] = lutSize;
+        const RGHandle next = frame.graph.createTexture(desc, name + " " + filter.kind);
+        const RGHandle from = current;
+        frame.graph.addPass(name + " " + filter.kind, [from, next, k, lutTexture, &pipelines](PassContext &pass) {
+            ID3D12GraphicsCommandList *list = pass.list();
+            bind_target(pass, next, pipelines);
+            list->SetPipelineState(pipelines.get(Pipeline::Filter));
+            ID3D12Resource *source = pass.resource(from);
+            const DXGI_FORMAT format = pass.desc(from).format;
+            std::vector<SrvRequest> srvs{{source, format, 0}, {source, format, 0}};
+            if (lutTexture)
+                srvs[1] = {lutTexture, DXGI_FORMAT_R32G32B32A32_FLOAT, 0};
+            list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter, pass.srvTable(srvs));
+            list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
+                                                sizeof(DrawConstants) / 4, &k, 0);
+            list->DrawInstanced(4, 1, 0, 0);
+        }).read(from).write(next);
+        current = next;
     }
 
     SourcePicture result;
@@ -544,9 +642,24 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
     return result;
 }
 
+RGHandle Compositor::maskPicture(SourceFrameContext &frame, SourceId id, bool toneMapHdr)
+{
+    /* A source that masks itself, directly or through another, is left out. */
+    if (!id || !m_lookup || !m_masking.insert(id).second)
+        return {};
+    RGHandle result;
+    if (const SourcePicture *mask = shown(frame, id, *m_lookup, toneMapHdr))
+        result = mask->layout == PixelLayout::Linear
+                     ? mask->texture
+                     : applyFilters(frame, *mask, {}, toneMapHdr, "Mask " + std::to_string(id), {}).texture;
+    m_masking.erase(id);
+    return result;
+}
+
 const SourcePicture *Compositor::shown(SourceFrameContext &frame, SourceId id, const SourceLookup &sources,
                                        bool toneMapHdr)
 {
+    m_lookup = &sources;
     const SourcePicture *raw = picture(frame, id, sources, toneMapHdr);
     if (!raw || !m_state)
         return raw;
@@ -559,7 +672,8 @@ const SourcePicture *Compositor::shown(SourceFrameContext &frame, SourceId id, c
     if (found == m_filtered.end())
         found = m_filtered
                     .emplace(std::pair{id, key},
-                             applyFilters(frame, *raw, filters->second, toneMapHdr, "Source " + std::to_string(id)))
+                             applyFilters(frame, *raw, filters->second, toneMapHdr, "Source " + std::to_string(id),
+                                          "source:" + std::to_string(id)))
                     .first;
     return found->second ? &*found->second : nullptr;
 }
@@ -582,7 +696,7 @@ const SourcePicture *Compositor::upscaled(SourceFrameContext &frame, SourceId id
     const std::string name = "Source " + std::to_string(id) + " FSR";
     /* Into canvas units first (filters already did it). */
     const SourcePicture linear = input.layout == PixelLayout::Linear ? input
-                                                                     : applyFilters(frame, input, {}, toneMapHdr, name);
+                                                                     : applyFilters(frame, input, {}, toneMapHdr, name, {});
     const CompositorPipelines &pipelines = frame.pipelines;
     const RGTextureDesc desc{width, height, kCanvasFormat};
     const RGHandle easu = frame.graph.createTexture(desc, name + " EASU");
@@ -635,6 +749,7 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
                                                     std::uint32_t height, const SourceLookup &sources,
                                                     bool toneMapHdr, float opacity, const Inset *inset)
 {
+    m_lookup = &sources;
     std::vector<Draw> draws;
     const Canvas canvas = state.canvasSize(canvasId);
     bool own = false;
@@ -665,7 +780,9 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
         clipAll(grouped);
         if (!grouped.empty())
             draws.push_back(groupDraw(frame, std::move(grouped), open->filters, width, height, toneMapHdr,
-                                      "Group " + open->name));
+                                      "Group " + open->name,
+                                      "group:" + std::to_string(scene.id) + ":" + std::to_string(open->id) + "@" +
+                                          std::to_string(canvasId)));
         grouped.clear();
         open = nullptr;
     };
@@ -686,7 +803,7 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
         Source *source = sources(layer->source);
         const Scene *nested = nullptr;
         if (source && source->kind() == SourceKind::Scene && state.canvas.width && state.canvas.height) {
-            nested = state.find(static_cast<SceneSource *>(source)->scene());
+            nested = state.find(layer->shownScene ? layer->shownScene : static_cast<SceneSource *>(source)->scene());
             const auto filters = state.sourceFilters.find(layer->source);
             if (nested && (m_building.count(nested->id) || has_enabled(nested->filters) ||
                            (filters != state.sourceFilters.end() && has_enabled(filters->second))))
@@ -697,8 +814,7 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             const float W = float(state.canvas.width), H = float(state.canvas.height);
             LayerTransform transform = layer->transform;
             transform.opacity *= opacity;
-            if (transform.fit)
-                transform = fit_to_canvas(layout, state.canvas.width, state.canvas.height, transform);
+            transform = content_transform(layout, state.canvas.width, state.canvas.height, transform);
             const LayerTransform placed = place(transform, total);
             const bool whole = transform.cropLeft == 0 && transform.cropTop == 0 && transform.cropRight == 0 &&
                                transform.cropBottom == 0;
@@ -740,9 +856,9 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
                 return std::clamp<std::uint32_t>((std::uint32_t(std::ceil(v)) + 15u) & ~15u, 16u, full);
             };
             pic = scenePicture(frame, layer->source, sources, toneMapHdr, step(W * shows, state.canvas.width),
-                               step(H * shows, state.canvas.height));
+                               step(H * shows, state.canvas.height), layer->shownScene);
         } else {
-            pic = shown(frame, layer->source, sources, toneMapHdr);
+            pic = shown(frame, layer->pictured(), sources, toneMapHdr);
         }
         if (!pic)
             continue;
@@ -758,8 +874,7 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
         };
         LayerTransform transform = layer->transform;
         transform.opacity *= opacity;
-        if (transform.fit)
-            transform = fit_to_canvas(layout, pic->width, pic->height, transform);
+        transform = content_transform(layout, pic->width, pic->height, transform);
         LayerTransform placed = place(transform, total);
         if (progress < 1.0) {
             const ItemTransition &item = layer->transitionNow();
@@ -779,7 +894,7 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             const float cropH = float(pic->height) - transform.cropTop - transform.cropBottom;
             if (w >= 1 && h >= 1 && w <= 8192 && h <= 8192 && cropW >= 1 && cropH >= 1 &&
                 (float(w) > cropW * 1.01f || float(h) > cropH * 1.01f)) {
-                if (const SourcePicture *up = upscaled(frame, layer->source, *pic, transform, w, h, toneMapHdr)) {
+                if (const SourcePicture *up = upscaled(frame, layer->pictured(), *pic, transform, w, h, toneMapHdr)) {
                     placed.cropLeft = placed.cropTop = placed.cropRight = placed.cropBottom = 0;
                     out.push_back(layerDraw(*up, placed));
                     continue;
@@ -795,14 +910,21 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
 
 void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state, const Scene *scene,
                              CanvasId canvasId, RGHandle target, std::uint32_t width, std::uint32_t height,
-                             const SourceLookup &sources, bool toneMapHdr)
+                             const SourceLookup &sources, bool toneMapHdr, float clearAlpha)
 {
     std::vector<Draw> draws;
     if (scene)
         draws = sceneDraws(frame, state, *scene, canvasId, width, height, sources, toneMapHdr, 1.0f);
     const std::string name = scene ? "Scene " + scene->name : "Empty scene";
     if (!scene || !has_enabled(scene->filters)) {
-        drawPass(frame, name, std::move(draws), target);
+        drawPass(frame, name, std::move(draws), target, true, clearAlpha);
+        return;
+    }
+    if (clearAlpha == 0.0f) {
+        /* A transparent scene keeps its alpha through the filters too. */
+        std::vector<Draw> whole{groupDraw(frame, std::move(draws), scene->filters, width, height, toneMapHdr, name,
+                                          "scene:" + std::to_string(scene->id) + "@" + std::to_string(canvasId))};
+        drawPass(frame, name + " filtered", std::move(whole), target, true, clearAlpha);
         return;
     }
     /* Scene filters: the layers into a picture of their own, filtered, then
@@ -815,7 +937,8 @@ void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state
     composed.format = kCanvasFormat;
     composed.width = width;
     composed.height = height;
-    const SourcePicture filtered = applyFilters(frame, composed, scene->filters, toneMapHdr, name);
+    const SourcePicture filtered = applyFilters(frame, composed, scene->filters, toneMapHdr, name,
+                                                "scene:" + std::to_string(scene->id) + "@" + std::to_string(canvasId));
     std::vector<Draw> draw;
     draw.push_back({filtered, layer_constants({width, height, 0}, LayerTransform{0, 0, float(width), float(height)},
                                               filtered, toneMapHdr)});
@@ -824,9 +947,9 @@ void Compositor::renderScene(SourceFrameContext &frame, const RenderState &state
 
 void Compositor::buildScene(SourceFrameContext &frame, const RenderState &state, SceneId scene, CanvasId canvas,
                             RGHandle target, std::uint32_t width, std::uint32_t height,
-                            const SourceLookup &sources, bool toneMapHdr)
+                            const SourceLookup &sources, bool toneMapHdr, float clearAlpha)
 {
-    renderScene(frame, state, state.find(scene), canvas, target, width, height, sources, toneMapHdr);
+    renderScene(frame, state, state.find(scene), canvas, target, width, height, sources, toneMapHdr, clearAlpha);
 }
 
 void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, std::vector<Draw> draws,
@@ -902,7 +1025,8 @@ void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, st
  * to be drawn over the rest of the scene. */
 Compositor::Draw Compositor::groupDraw(SourceFrameContext &frame, std::vector<Draw> draws,
                                        const std::vector<VideoFilter> &filters, std::uint32_t width,
-                                       std::uint32_t height, bool toneMapHdr, const std::string &name)
+                                       std::uint32_t height, bool toneMapHdr, const std::string &name,
+                                       const std::string &owner)
 {
     const CompositorPipelines &pipelines = frame.pipelines;
     RGTextureDesc desc{width, height, kCanvasFormat};
@@ -930,21 +1054,43 @@ Compositor::Draw Compositor::groupDraw(SourceFrameContext &frame, std::vector<Dr
     composed.format = kCanvasFormat;
     composed.width = width;
     composed.height = height;
-    const SourcePicture filtered = applyFilters(frame, composed, filters, toneMapHdr, name);
+    const SourcePicture filtered = applyFilters(frame, composed, filters, toneMapHdr, name, owner);
     return {filtered, layer_constants({width, height, 0}, LayerTransform{0, 0, float(width), float(height)}, filtered,
                                       toneMapHdr)};
 }
 
-const SourcePicture *Compositor::scenePicture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources,
-                                              bool toneMapHdr, std::uint32_t width, std::uint32_t height)
+VirtualSetSource::Input Compositor::setInput(SourceFrameContext &frame, SceneId scene,
+                                             const SourceLookup &sources, bool toneMapHdr)
 {
-    const auto key = std::tuple{id, toneMapHdr, width, height};
+    VirtualSetSource::Input input{scene, {}, {}};
+    const Scene *shown = m_state ? m_state->find(scene) : nullptr;
+    const Canvas canvas = m_state ? m_state->canvas : Canvas{};
+    if (!shown || m_building.count(scene) || !canvas.width || !canvas.height)
+        return input;
+    const SourceLookup *lookup = m_lookup;
+    m_building.insert(scene);
+    std::vector<Draw> draws = sceneDraws(frame, *m_state, *shown, kMainCanvas, canvas.width, canvas.height,
+                                         sources, toneMapHdr, 1.0f);
+    m_building.erase(scene);
+    input.texture = groupDraw(frame, std::move(draws), shown->filters, canvas.width, canvas.height, toneMapHdr,
+                              "Set input " + shown->name, "vset:" + std::to_string(scene))
+                        .picture.texture;
+    input.desc = {canvas.width, canvas.height, kCanvasFormat};
+    m_lookup = lookup;
+    return input;
+}
+
+const SourcePicture *Compositor::scenePicture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources,
+                                              bool toneMapHdr, std::uint32_t width, std::uint32_t height,
+                                              SceneId instead)
+{
+    const auto key = std::tuple{id, instead, toneMapHdr, width, height};
     auto found = m_scenePictures.find(key);
     if (found == m_scenePictures.end()) {
         std::optional<SourcePicture> result;
         Source *source = sources(id);
         auto *scene = source && source->kind() == SourceKind::Scene ? static_cast<SceneSource *>(source) : nullptr;
-        const Scene *shown = scene && m_state ? m_state->find(scene->scene()) : nullptr;
+        const Scene *shown = scene && m_state ? m_state->find(instead ? instead : scene->scene()) : nullptr;
         const Canvas canvas = m_state ? m_state->canvas : Canvas{};
         if (shown && !m_building.count(shown->id) && canvas.width && canvas.height && width && height) {
             scene->setPictureSize(canvas.width, canvas.height);
@@ -953,7 +1099,8 @@ const SourcePicture *Compositor::scenePicture(SourceFrameContext &frame, SourceI
                 sceneDraws(frame, *m_state, *shown, kMainCanvas, width, height, sources, toneMapHdr, 1.0f);
             m_building.erase(shown->id);
             result = groupDraw(frame, std::move(draws), shown->filters, width, height, toneMapHdr,
-                               "Scene source " + shown->name)
+                               "Scene source " + shown->name,
+                               "scene:" + std::to_string(shown->id) + "@" + std::to_string(kMainCanvas))
                          .picture;
             /* Laid out (fit, crop) as a picture of the canvas, whatever the
              * size of its texture: it is sampled by its uv. */
@@ -1006,7 +1153,7 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
                     if (travels) {
                         /* The scene as one picture, which moves or is uncovered. */
                         Draw whole = groupDraw(frame, std::move(inner), {}, width, height, toneMapHdr,
-                                               "Keyed scene " + scene->name);
+                                               "Keyed scene " + scene->name, {});
                         LayerTransform transform{0, 0, float(width), float(height)};
                         apply_item_transition(item, cubic_ease_in_out(level), targetSize, whole.picture, transform);
                         whole.constants = layer_constants(targetSize, transform, whole.picture, toneMapHdr);
@@ -1056,9 +1203,9 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
     if (moving && t.kind != TransitionKind::Stinger) {
         const RGHandle from = frame.graph.createTexture(desc, "Transition from");
         const RGHandle to = frame.graph.createTexture(desc, "Transition to");
-        renderScene(frame, state, state.find(t.from), canvas, from, width, height, sources, toneMapHdr);
+        renderScene(frame, state, state.drawn(t.from), canvas, from, width, height, sources, toneMapHdr);
         drawKeys(from, false, -1);
-        renderScene(frame, state, state.find(state.program), canvas, to, width, height, sources, toneMapHdr);
+        renderScene(frame, state, state.drawn(state.program), canvas, to, width, height, sources, toneMapHdr);
         drawKeys(to, false, 1);
         /* A luma wipe of OBS's draws by its image; the older patterns by formula. */
         ID3D12Resource *luma = t.kind == TransitionKind::LumaWipe ? lumaWipe(frame, t.pattern) : nullptr;
@@ -1094,9 +1241,9 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
             const RGHandle from = frame.graph.createTexture(desc, "Transition from");
             const RGHandle to = frame.graph.createTexture(desc, "Transition to");
             const RGHandle matte = frame.graph.createTexture(desc, "Track matte");
-            renderScene(frame, state, state.find(t.from), canvas, from, width, height, sources, toneMapHdr);
+            renderScene(frame, state, state.drawn(t.from), canvas, from, width, height, sources, toneMapHdr);
             drawKeys(from, false, -1);
-            renderScene(frame, state, state.find(state.program), canvas, to, width, height, sources, toneMapHdr);
+            renderScene(frame, state, state.drawn(state.program), canvas, to, width, height, sources, toneMapHdr);
             drawKeys(to, false, 1);
             std::vector<Draw> matteDraw;
             matteDraw.push_back({*pic, layer_constants(targetSize, part(*pic, true), *pic, toneMapHdr)});
@@ -1110,7 +1257,7 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
             /* The old scene until its point, the new one after; with a matte
              * whose video has no picture yet, likewise. */
             const bool past = progress >= t.point;
-            renderScene(frame, state, state.find(past ? state.program : t.from), canvas, program, width, height,
+            renderScene(frame, state, state.drawn(past ? state.program : t.from), canvas, program, width, height,
                         sources, toneMapHdr);
             drawKeys(program, false, past ? 1 : -1);
         }
@@ -1121,7 +1268,7 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
             drawPass(frame, "Stinger", std::move(draw), program, false);
         }
     } else {
-        renderScene(frame, state, state.find(state.program), canvas, program, width, height, sources, toneMapHdr);
+        renderScene(frame, state, state.drawn(state.program), canvas, program, width, height, sources, toneMapHdr);
         drawKeys(program, false, 0);
     }
     drawKeys(program, true, 0);
@@ -1135,7 +1282,7 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
     }
 
     if (targets.preview.valid())
-        renderScene(frame, state, state.find(state.preview), canvas, targets.preview, width, height, sources,
+        renderScene(frame, state, state.drawn(state.preview), canvas, targets.preview, width, height, sources,
                     toneMapHdr);
 }
 

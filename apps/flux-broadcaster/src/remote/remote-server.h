@@ -120,6 +120,7 @@ private:
         QString transition; /* its name */
         bool transitioning = false;
         QString recordPath;
+        QVariantList cameras; /* EngineController::cameras */
     };
     Snapshot snapshot() const;
     QString currentTransition() const;

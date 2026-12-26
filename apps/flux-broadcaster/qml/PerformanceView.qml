@@ -66,7 +66,7 @@ Flickable {
                 value: root.number(root.v.cpu, 1) + " %"
                 series: "cpu"
                 floor: 10
-                tip: qsTr("Flux Broadcaster's share of all the processor's cores.")
+                tip: qsTr("The share of all the processor's cores of Flux Broadcaster and its Graphics renderer.")
             }
             StatTile {
                 Layout.fillWidth: true
@@ -83,7 +83,7 @@ Flickable {
                 format: (x) => root.number(x, 0) + " MB"
                 value: root.number(root.v.memoryMb, 0) + " MB"
                 series: "memoryMb"
-                tip: qsTr("Flux Broadcaster's memory: %1 % of the computer's.").arg(root.number(root.v.memoryPercent, 1))
+                tip: qsTr("The memory of Flux Broadcaster and its Graphics renderer: %1 % of the computer's.").arg(root.number(root.v.memoryPercent, 1))
             }
             StatTile {
                 Layout.fillWidth: true
@@ -92,8 +92,8 @@ Flickable {
                 value: root.v.vramMb >= 0 ? root.number(root.v.vramMb, 0) + " MB" : "—"
                 series: "vramMb"
                 ceiling: root.v.vramTotalMb > 0 ? root.v.vramTotalMb : 0
-                warning: root.v.vramBudgetMb > 0 && root.v.vramMb > root.v.vramBudgetMb * 0.9
-                tip: qsTr("The video memory Flux Broadcaster holds on the GPU. Windows lets it use %1 MB; the card has %2 MB.")
+                warning: root.v.vramBudgetMb > 0 && root.v.vramOwnMb > root.v.vramBudgetMb * 0.9
+                tip: qsTr("The video memory Flux Broadcaster and its Graphics renderer hold on the GPU. Windows lets Flux Broadcaster use %1 MB; the card has %2 MB.")
                          .arg(root.number(root.v.vramBudgetMb, 0)).arg(root.number(root.v.vramTotalMb, 0))
             }
             StatTile {
@@ -134,6 +134,8 @@ Flickable {
                 floor: Math.max(0.5, root.budgetMs)
                 warning: root.budgetMs > 0 && root.v.gpuMs > root.budgetMs * 0.9
                 tip: qsTr("The GPU's time to draw one frame. A frame may take %1 ms; the graph's top is that, at least.").arg(root.number(root.budgetMs, 2))
+                     + "\n" + qsTr("Flux Broadcaster %1 ms, Graphics renderer %2 ms.")
+                           .arg(root.number((root.v.gpuMs || 0) - (root.v.gpuGraphicsMs || 0), 2)).arg(root.number(root.v.gpuGraphicsMs || 0, 2))
             }
             StatTile {
                 Layout.fillWidth: true

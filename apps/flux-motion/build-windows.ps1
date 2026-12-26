@@ -566,6 +566,15 @@ if ($CopiedCount -eq 0) {
     Write-Host "Staged $CopiedCount runtime DLL dependencies."
 }
 
+# FSR upscaling of ray traced virtual sets: AMD's DLL (MIT), as it was built
+# beside the plugin, and its licence. NVIDIA's DLLs stay out.
+$FidelityFxLicense = Join-Path $RepositoryRoot "LICENSES\FidelityFX-SDK-MIT.txt"
+$FidelityFxDll = Join-Path (Split-Path -Parent $BuiltDll) "amd_fidelityfx_dx12.dll"
+if (Test-Path -LiteralPath $FidelityFxDll) {
+    Copy-Item -Force -LiteralPath $FidelityFxDll -Destination $StagedPluginBin
+    Copy-Item -Force -LiteralPath $FidelityFxLicense -Destination $StagedPluginBin
+}
+
 $ExpectedDlls = @(
     $PluginDllName,
     "cairo-2.dll",
@@ -642,12 +651,20 @@ if ($SkipPackage) {
     }
     Copy-Item -Recurse -Force (Join-Path $EditorRuntimeSource "*") $EditorDistributionDir
     Set-Content -LiteralPath (Join-Path $EditorDistributionDir "VERSION.txt") -Value $EditorVersion.Label
+    if (Test-Path -LiteralPath (Join-Path $EditorDistributionDir "amd_fidelityfx_dx12.dll")) {
+        Copy-Item -Force -LiteralPath $FidelityFxLicense -Destination $EditorDistributionDir
+    }
     Copy-Item -Force -LiteralPath (Join-Path $ScriptDir "docs\CHANGELOG.md") -Destination $EditorDistributionDir
     foreach ($ExcludedEditorArtifact in @(
         "Flux Motion.pdb",
         "flux-motion-renderer.pdb",
         "flux-motion-editor.exe",
-        "flux-motion-editor.pdb")) {
+        "flux-motion-editor.pdb",
+        # NVIDIA DLSS stays on the computer that built it:
+        # its licence and the GPL do not go together.
+        "flux-ray-reconstruction.dll",
+        "nvngx_dlssd.dll",
+        "nvngx_dlss.dll")) {
         $ExcludedPath = Join-Path $EditorDistributionDir $ExcludedEditorArtifact
         if (Test-Path -LiteralPath $ExcludedPath) { Remove-Item -Force -LiteralPath $ExcludedPath }
     }

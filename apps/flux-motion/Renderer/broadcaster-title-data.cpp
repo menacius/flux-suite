@@ -9,6 +9,7 @@
 #include "external-source-detect.h"
 #include "host-context-provider.h"
 #include "live-text-cue-utils.h"
+#include "object3d-mesh.h"
 #include "title-data.h"
 #include "title-preview-renderer.h"
 #include "title-snapshot.h"
@@ -17,6 +18,7 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -27,6 +29,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
 #include <QSettings>
 #include <QTimer>
@@ -43,7 +46,6 @@ using nlohmann::json;
 
 namespace {
 
-constexpr int kTemplateThumbWidth = 256;
 constexpr std::size_t kListedFields = 500;
 constexpr int kMappingPreviewRows = 20;
 
@@ -439,6 +441,16 @@ QString template_root()
     return root;
 }
 
+/* The screenshots of the library's templates, as files. */
+QDir template_pictures()
+{
+    const auto *provider = fxm::host_context_provider();
+    const QString path = provider ? QString::fromStdString(provider->config_path("template-pictures"))
+                                  : QDir::temp().filePath(QStringLiteral("flux-template-pictures"));
+    QDir().mkpath(path);
+    return QDir(path);
+}
+
 QSettings template_settings()
 {
     return QSettings(QStringLiteral("FluxMotion"), QStringLiteral("TemplateLibrary"));
@@ -467,11 +479,31 @@ std::string template_screenshot(const Title &title)
     const QImage image = render_title_to_image(title, hold_time(title));
     if (image.isNull())
         return {};
-    return png_base64(image.scaledToWidth(std::min(image.width(), 960), Qt::SmoothTransformation));
+    return png_base64(image.scaledToWidth(std::min(image.width(), 1920), Qt::SmoothTransformation));
+}
+
+/* The template's screenshot as a file of its own size, which the library's
+ * window reads by itself: a full picture of every template would be too much
+ * for the command pipe. Written once for each state of the template. */
+std::string template_picture(const QDir &pictures, const QFileInfo &file, const QString &key, const QString &base64)
+{
+    if (base64.isEmpty())
+        return {};
+    const QByteArray name = QCryptographicHash::hash(
+        (key + QLatin1Char('|') + QString::number(file.lastModified().toMSecsSinceEpoch()) + QLatin1Char('|') +
+         QString::number(file.size())).toUtf8(), QCryptographicHash::Sha1).toHex();
+    const QString path = pictures.filePath(QString::fromLatin1(name) + QStringLiteral(".png"));
+    if (!QFileInfo::exists(path)) {
+        QSaveFile out(path);
+        if (!out.open(QIODevice::WriteOnly) || out.write(QByteArray::fromBase64(base64.toLatin1())) <= 0 ||
+            !out.commit())
+            return {};
+    }
+    return path.toStdString();
 }
 
 /* One template file, as the Flux Motion template library lists it. */
-json template_entry(const QDir &root, const QString &path, const QSet<QString> &favorites)
+json template_entry(const QDir &root, const QDir &pictures, const QString &path, const QSet<QString> &favorites)
 {
     QJsonObject document;
     QFile file(path);
@@ -496,8 +528,11 @@ json template_entry(const QDir &root, const QString &path, const QSet<QString> &
     QStringList fields;
     for (const QJsonValue &value : title.value(QStringLiteral("layers")).toArray()) {
         const QJsonObject layer = value.toObject();
-        if (layer.value(QStringLiteral("use_as_scene_mask")).toBool())
+        if (layer.value(QStringLiteral("use_as_scene_mask")).toBool() ||
+            layer.value(QStringLiteral("material_emissive_scene")).toBool())
             ++sceneWindows;
+        for (const QJsonValue &edit : layer.value(QStringLiteral("object3d_material_edits")).toArray())
+            sceneWindows += edit.toObject().value(QStringLiteral("emission_scene")).toBool() ? 1 : 0;
         const int type = layer.value(QStringLiteral("type")).toInt();
         if (!layer.value(QStringLiteral("expose_text")).toBool())
             continue;
@@ -508,13 +543,6 @@ json template_entry(const QDir &root, const QString &path, const QSet<QString> &
     QJsonObject shot = meta.value(QStringLiteral("screenshot")).toObject();
     if (shot.isEmpty())
         shot = document.value(QStringLiteral("screenshot")).toObject();
-    QImage image;
-    std::string thumb;
-    if (image.loadFromData(QByteArray::fromBase64(shot.value(QStringLiteral("data_base64")).toString().toLatin1()),
-                           "PNG"))
-        thumb = png_base64(image.width() > kTemplateThumbWidth
-                               ? image.scaledToWidth(kTemplateThumbWidth, Qt::SmoothTransformation)
-                               : image);
     const QString creator = field("creator");
     json fieldNames = json::array();
     for (const QString &name : fields)
@@ -537,7 +565,8 @@ json template_entry(const QDir &root, const QString &path, const QSet<QString> &
             {"editableText", editableText},
             {"builtIn", creator == QStringLiteral("Flux Motion")},
             {"favorite", favorites.contains(key)},
-            {"thumb", thumb}};
+            {"picture", template_picture(pictures, QFileInfo(path), key,
+                                         shot.value(QStringLiteral("data_base64")).toString())}};
 }
 
 /* Variables as their export document writes them, with what each shows now. */
@@ -587,22 +616,67 @@ void BroadcasterTitleData::persistence(bool *background, bool *text)
     *text = *background && settings.value(QStringLiteral("textPersistence"), false).toBool();
 }
 
+/* From a camera's first keyframe to its last, in title seconds; {0, 0} when it
+ * stands still. */
+static std::pair<double, double> camera_move_range(const TitleCamera &camera)
+{
+    double begin = 0.0, end = 0.0;
+    bool any = false;
+    const auto add = [&](const auto &property) {
+        for (const auto &key : property.keyframes) {
+            begin = any ? std::min(begin, double(key.time)) : double(key.time);
+            end = any ? std::max(end, double(key.time)) : double(key.time);
+            any = true;
+        }
+    };
+    if (camera.position_3d_path_enabled)
+        add(camera.position_3d);
+    else
+        for (const AnimatedProperty *p : {&camera.position_x, &camera.position_y, &camera.position_z})
+            add(*p);
+    if (camera.target_3d_path_enabled)
+        add(camera.target_3d);
+    else
+        for (const AnimatedProperty *p : {&camera.target_x, &camera.target_y, &camera.target_z})
+            add(*p);
+    for (const AnimatedProperty *p :
+         {&camera.orientation_x, &camera.orientation_y, &camera.orientation_z, &camera.rotation_x, &camera.rotation_y,
+          &camera.rotation_z, &camera.focal_length, &camera.field_of_view, &camera.zoom, &camera.projection_mode})
+        add(*p);
+    return {std::max(0.0, begin), std::max(0.0, end)};
+}
+
 std::string BroadcasterTitleData::title_meta(const Title &title)
 {
+    /* A graphic with one camera has nothing to choose, but one placed in 3D can
+     * still be played and adjusted. */
     json cameras = json::array();
-    if (title_source_selectable_camera_count(title) >= 2)
-        for (const auto &camera : title.cameras)
-            if (camera.asset_space_owner_id.empty())
-                cameras.push_back({{"id", camera.id}, {"name", camera.name.empty() ? camera.id : camera.name}});
+    for (const auto &camera : title.cameras) {
+        if (!camera.asset_space_owner_id.empty() ||
+            (title_source_selectable_camera_count(title) < 2 && camera.use_canvas_default))
+            continue;
+        const auto [begin, end] = camera_move_range(camera);
+        cameras.push_back({{"id", camera.id},
+                           {"name", camera.name.empty() ? camera.id : camera.name},
+                           {"begin", begin},
+                           {"end", end}});
+    }
     json masks = json::array();
     for (const auto &layer : title.layers)
         if (layer && layer->use_as_scene_mask && layer_type_can_be_scene_mask(layer->type))
             masks.push_back({{"id", layer->id}, {"name", layer->name.empty() ? layer->id : layer->name}});
+    /* The surfaces that show a scene take the same options. */
+    for (const auto &layer : title.layers)
+        if (layer && layer_has_scene_surface(*layer))
+            for (const fxm::object3d::SceneSurface &surface : fxm::object3d::scene_surfaces(*layer))
+                masks.push_back({{"id", surface.id}, {"name", surface.name}, {"surface", true}});
     const json meta = {{"usesData", fxm::data_library::title_uses_data_sources(title)},
                        {"dataEnabled", title.external_data_enabled},
                        {"mappings", title.live_text_table_bindings.size()},
                        {"playbackMode", title.playback_mode},
                        {"cameras", cameras},
+                       /* Empty: its own timeline switches the cameras. */
+                       {"camera", title.active_camera.is_animated() ? std::string() : title.active_camera_id},
                        {"masks", masks},
                        /* The Graphics dock's badges, as the OBS dock draws them. */
                        {"typeIcon", std::filesystem::path(title_type_icon_name(title_display_graphic_type(title)))
@@ -863,11 +937,19 @@ std::optional<std::pair<bool, std::string>> BroadcasterTitleData::handle(const s
         const QStringList favoriteList = template_settings().value(QStringLiteral("favorites")).toStringList();
         const QSet<QString> favorites(favoriteList.begin(), favoriteList.end());
         json entries = json::array();
+        const QDir pictures = template_pictures();
         const QDir dir(root);
         QDirIterator it(root, {QStringLiteral("*.fxmt"), QStringLiteral("*.fxmp"), QStringLiteral("*.json")},
                         QDir::Files | QDir::Readable, QDirIterator::Subdirectories);
         while (it.hasNext())
-            entries.push_back(template_entry(dir, it.next(), favorites));
+            entries.push_back(template_entry(dir, pictures, it.next(), favorites));
+        /* Those of templates that are gone or changed. */
+        QSet<QString> used;
+        for (const json &entry : entries)
+            used.insert(QFileInfo(QString::fromStdString(entry["picture"].get<std::string>())).fileName());
+        for (const QString &name : pictures.entryList({QStringLiteral("*.png")}, QDir::Files))
+            if (!used.contains(name))
+                QFile::remove(pictures.filePath(name));
         std::sort(entries.begin(), entries.end(), [](const json &a, const json &b) {
             const int series = QString::compare(QString::fromStdString(a["series"].get<std::string>()),
                                                 QString::fromStdString(b["series"].get<std::string>()),
@@ -903,7 +985,7 @@ std::optional<std::pair<bool, std::string>> BroadcasterTitleData::handle(const s
         const QDir root(template_root());
         if (root.relativeFilePath(path).startsWith(QStringLiteral("..")))
             return fail("The file is not in the template library.");
-        const json entry = template_entry(root, path, {});
+        const json entry = template_entry(root, template_pictures(), path, {});
         if (entry.value("builtIn", false))
             return fail("Built-in templates cannot be deleted.");
         if (!QFile::remove(path))

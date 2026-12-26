@@ -1204,19 +1204,11 @@ static Layer scene_mask_placeholder_fill_only_layer(const Layer &layer)
     return fill;
 }
 
-static uint32_t scene_mask_placeholder_color(const Layer &layer, double local_time)
+/* One colour for every placeholder (Preferences > Appearance > Scene mask
+ * objects), so a mask reads as one whatever its own fill is. */
+static uint32_t scene_mask_placeholder_color()
 {
-    switch (layer.type) {
-    case LayerType::Text:
-    case LayerType::Clock:
-    case LayerType::Ticker:
-        return eval_text_color(layer, local_time);
-    case LayerType::Image:
-    case LayerType::Video:
-        return 0xFF4B6EA8u;
-    default:
-        return eval_fill_color(layer, local_time);
-    }
+    return TitlePreferences::scene_mask_color().rgba() | 0xFF000000u;
 }
 
 static void add_scene_mask_placeholder_path(cairo_t *cr, const Layer &layer,
@@ -1235,9 +1227,99 @@ static void add_scene_mask_placeholder_path(cairo_t *cr, const Layer &layer,
                                    layer.corner_bevel_roundness);
 }
 
+/* The layer's name, as large as fits, high in the box: what stands in front
+ * of a screen or a presenter covers the bottom. */
+static void draw_scene_mask_placeholder_name(cairo_t *cr, const Layer &layer,
+                                             double x, double y,
+                                             double width, double height)
+{
+    const QString name = QString::fromStdString(layer.name).simplified();
+    const QSize pixels(static_cast<int>(std::ceil(std::min(width, 4096.0))),
+                       static_cast<int>(std::ceil(std::min(height, 4096.0))));
+    if (name.isEmpty() || pixels.width() < 12 || pixels.height() < 8)
+        return;
+
+    QImage image(pixels, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    {
+        const QRectF area(pixels.width() * 0.06, pixels.height() * 0.1,
+                          pixels.width() * 0.88, pixels.height() * 0.8);
+        constexpr double kSmallest = 9.0;
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::TextAntialiasing, true);
+        QFont font;
+        font.setBold(true);
+        int flags = Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap;
+        QString text = name;
+        double size = std::clamp(
+            std::min(pixels.width(), pixels.height()) * 0.2, kSmallest, 160.0);
+        for (;; size *= 0.92) {
+            const bool smallest = size <= kSmallest;
+            font.setPixelSize(static_cast<int>(std::max(size, kSmallest)));
+            const QFontMetricsF metrics(font);
+            const QRectF needed = metrics.boundingRect(area, flags, text);
+            if (needed.width() <= area.width() && needed.height() <= area.height())
+                break;
+            if (smallest) {
+                flags = Qt::AlignHCenter | Qt::AlignTop | Qt::TextSingleLine;
+                text = metrics.elidedText(name, Qt::ElideRight, area.width());
+                break;
+            }
+        }
+        painter.setFont(font);
+        painter.setPen(Qt::white);
+        painter.drawText(area, flags, text);
+    }
+
+    cairo_surface_t *surface = cairo_image_surface_create_for_data(
+        image.bits(), CAIRO_FORMAT_ARGB32, image.width(), image.height(),
+        image.bytesPerLine());
+    if (surface && cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS) {
+        cairo_save(cr);
+        cairo_translate(cr, x, y);
+        cairo_scale(cr, width / image.width(), height / image.height());
+        cairo_set_source_surface(cr, surface, 0.0, 0.0);
+        cairo_paint(cr);
+        cairo_restore(cr);
+    }
+    if (surface)
+        cairo_surface_destroy(surface);
+}
+
+/* Opaque artwork of a scene-mask placeholder over the layer box: a dark tone
+ * of the placeholder colour with a grid, and the layer's name. The caller
+ * limits it to the shape of the mask. */
+static void paint_scene_mask_placeholder_art(cairo_t *cr, const Layer &layer,
+                                             double x, double y, double width,
+                                             double height, bool named)
+{
+    double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+    unpack_color(scene_mask_placeholder_color(), r, g, b, a);
+    cairo_save(cr);
+    cairo_set_source_rgb(cr, 0.05 + r * 0.36, 0.05 + g * 0.36, 0.06 + b * 0.36);
+    cairo_paint(cr);
+
+    const double grid = std::max(8.0, std::min(width, height) / 8.0);
+    cairo_set_line_width(cr, 1.0);
+    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.13);
+    for (double px = x + grid; px < x + width; px += grid) {
+        cairo_move_to(cr, px, y);
+        cairo_line_to(cr, px, y + height);
+    }
+    for (double py = y + grid; py < y + height; py += grid) {
+        cairo_move_to(cr, x, py);
+        cairo_line_to(cr, x + width, py);
+    }
+    cairo_stroke(cr);
+    cairo_restore(cr);
+    if (named)
+        draw_scene_mask_placeholder_name(cr, layer, x, y, width, height);
+}
+
 static bool render_scene_mask_placeholder_from_layer_alpha(
     cairo_t *cr, const Title &title, const Layer &layer, double title_time,
-    int canvas_w, int canvas_h, double r, double g, double b, double a)
+    int canvas_w, int canvas_h)
 {
     if (!cr || layer_type_uses_shape_geometry(layer.type) ||
         layer_type_is_container(layer.type))
@@ -1259,33 +1341,26 @@ static bool render_scene_mask_placeholder_from_layer_alpha(
         return false;
     }
 
-    const double grid = std::max(
-        18.0, std::min(std::max(1, canvas_w), std::max(1, canvas_h)) / 28.0);
-
-    cairo_save(cr);
-    cairo_set_source_rgba(cr, r, g, b, std::max(0.24, a * 0.62));
-    cairo_mask(cr, silhouette);
+    const double local_time = std::max(0.0, title_time - layer.in_time);
+    const double width = std::max(1.0, eval_box_width(layer, local_time));
+    const double height = std::max(1.0, eval_box_height(layer, local_time));
+    /* A name over letters would be cut by them, and they say what it is. */
+    const bool letters = layer.type == LayerType::Text ||
+        layer.type == LayerType::Clock || layer.type == LayerType::Ticker;
 
     cairo_push_group(cr);
-    cairo_set_line_width(cr, 1.0);
-    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.18);
-    for (double px = -grid; px <= canvas_w + grid; px += grid) {
-        cairo_move_to(cr, px, 0.0);
-        cairo_line_to(cr, px, canvas_h);
-    }
-    for (double py = -grid; py <= canvas_h + grid; py += grid) {
-        cairo_move_to(cr, 0.0, py);
-        cairo_line_to(cr, canvas_w, py);
-    }
-    cairo_stroke(cr);
-    cairo_pattern_t *grid_pattern = cairo_pop_group(cr);
-    if (grid_pattern && cairo_pattern_status(grid_pattern) == CAIRO_STATUS_SUCCESS) {
-        cairo_set_source(cr, grid_pattern);
+    paint_scene_mask_placeholder_art(
+        cr, layer, -eval_origin_x(layer, local_time) * width,
+        -eval_origin_y(layer, local_time) * height, width, height, !letters);
+    cairo_pattern_t *art = cairo_pop_group(cr);
+    if (art && cairo_pattern_status(art) == CAIRO_STATUS_SUCCESS) {
+        cairo_save(cr);
+        cairo_set_source(cr, art);
         cairo_mask(cr, silhouette);
+        cairo_restore(cr);
     }
-    if (grid_pattern)
-        cairo_pattern_destroy(grid_pattern);
-    cairo_restore(cr);
+    if (art)
+        cairo_pattern_destroy(art);
 
     cairo_pattern_destroy(silhouette);
     return true;
@@ -1363,15 +1438,13 @@ static void render_scene_mask_placeholder(cairo_t *cr, const Title &title,
     const double height = std::max(1.0, eval_box_height(layer, local_time));
     const double x = -eval_origin_x(layer, local_time) * width;
     const double y = -eval_origin_y(layer, local_time) * height;
-    double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
-    unpack_color(scene_mask_placeholder_color(layer, local_time), r, g, b, a);
 
     /* Text, clocks, tickers, bitmap/video layers and other non-path sources
      * must preview with the same alpha silhouette that the OBS scene-mask
      * pass consumes. A rectangular placeholder made text masks look valid in
      * the editor but produced a different matte at output time. */
     if (render_scene_mask_placeholder_from_layer_alpha(
-            cr, title, layer, title_time, canvas_w, canvas_h, r, g, b, a))
+            cr, title, layer, title_time, canvas_w, canvas_h))
         return;
 
     cairo_save(cr);
@@ -1380,23 +1453,20 @@ static void render_scene_mask_placeholder(cairo_t *cr, const Title &title,
     /* Geometric masks keep their authored path/corner geometry. The normal
      * effect stack is applied after this base raster, exactly like Stinger
      * A/B placeholders. */
+    double r = 0.0, g = 0.0, b = 0.0, a = 1.0;
+    unpack_color(scene_mask_placeholder_color(), r, g, b, a);
+    cairo_save(cr);
     add_scene_mask_placeholder_path(cr, layer, width, height);
-    cairo_set_source_rgba(cr, r, g, b, std::max(0.20, a * 0.38));
-    cairo_fill_preserve(cr);
     cairo_clip(cr);
-
-    const double grid = std::max(24.0, std::min(width, height) / 12.0);
-    cairo_set_line_width(cr, 1.0);
-    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.16);
-    for (double px = 0.0; px <= width; px += grid) {
-        cairo_move_to(cr, px, 0.0); cairo_line_to(cr, px, height);
-    }
-    for (double py = 0.0; py <= height; py += grid) {
-        cairo_move_to(cr, 0.0, py); cairo_line_to(cr, width, py);
-    }
+    paint_scene_mask_placeholder_art(cr, layer, 0.0, 0.0, width, height, true);
+    /* A frame inside the edge tells overlapping masks apart. */
+    add_scene_mask_placeholder_path(cr, layer, width, height);
+    cairo_set_source_rgb(cr, r, g, b);
+    cairo_set_line_width(cr, 2.0 * std::clamp(
+        std::min(width, height) * 0.015, 1.5, 6.0));
     cairo_stroke(cr);
+    cairo_restore(cr);
 
-    cairo_reset_clip(cr);
     /* The placeholder remains a fill-only editor
      * affordance, but shape strokes are composited back into the same raster.
      * This keeps the authored stroke visible and lets the scene-mask layer

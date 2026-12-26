@@ -40,6 +40,41 @@ struct CameraRenderState {
     float ortho_half_height = 1.0f;
 };
 
+/* A camera played by the host (Flux Broadcaster) instead of by the title's
+ * timeline, with the operator's adjustment on top. Lengths in title units. */
+struct CameraPlayback {
+    std::string camera_id;
+    bool timed = false; /* at `time` of its keyframes, whatever the title's time is */
+    double time = 0.0;
+    float right = 0.0f, up = 0.0f, forward = 0.0f;
+    float pan = 0.0f, tilt = 0.0f; /* degrees: to the right, up */
+    float zoom = 1.0f, blur = 1.0f, focus = 0.0f;
+
+    bool operator==(const CameraPlayback &o) const
+    {
+        return camera_id == o.camera_id && timed == o.timed && time == o.time && right == o.right && up == o.up &&
+               forward == o.forward && pan == o.pan && tilt == o.tilt && zoom == o.zoom && blur == o.blur &&
+               focus == o.focus;
+    }
+    bool operator!=(const CameraPlayback &o) const { return !(*this == o); }
+};
+
+/* While alive, every camera evaluation of this thread follows `cameras`: a
+ * source ticks and draws inside one, so its layers, scene masks, depth runs
+ * and ray traced picture all see the same camera. The list must outlive it. */
+class ScopedCameraPlayback {
+public:
+    explicit ScopedCameraPlayback(const std::vector<CameraPlayback> &cameras);
+    ~ScopedCameraPlayback();
+    ScopedCameraPlayback(const ScopedCameraPlayback &) = delete;
+    ScopedCameraPlayback &operator=(const ScopedCameraPlayback &) = delete;
+
+private:
+    const std::vector<CameraPlayback> *before_;
+};
+/* Null when the camera is the title's own. */
+const CameraPlayback *camera_playback(const std::string &camera_id);
+
 struct EvaluatedTransform {
     QMatrix4x4 world;
     QTransform projected;

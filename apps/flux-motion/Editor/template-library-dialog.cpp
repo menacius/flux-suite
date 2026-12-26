@@ -76,6 +76,7 @@ struct Entry {
     int scene_windows = 0;
     bool loops = false;
     bool stinger = false;
+    bool virtual_set = false;
     bool editable_text = false;
     bool built_in = false;
     QPixmap shot; /* transparent where the graphic is */
@@ -122,8 +123,14 @@ Entry read_entry(const QDir &root, const QString &path)
         static_cast<int>(TitleGraphicType::Stinger);
     for (const QJsonValue &value : title.value(QStringLiteral("layers")).toArray()) {
         const QJsonObject layer = value.toObject();
-        if (layer.value(QStringLiteral("use_as_scene_mask")).toBool())
+        if (layer.value(QStringLiteral("use_as_scene_mask")).toBool() ||
+            layer.value(QStringLiteral("material_emissive_scene")).toBool())
             ++entry.scene_windows;
+        for (const QJsonValue &edit : layer.value(QStringLiteral("object3d_material_edits")).toArray())
+            entry.scene_windows += edit.toObject().value(QStringLiteral("emission_scene")).toBool() ? 1 : 0;
+        if (is_virtual_set_model(
+                layer.value(QStringLiteral("object3d_model_path")).toString().toStdString()))
+            entry.virtual_set = true;
         const int layer_type = layer.value(QStringLiteral("type")).toInt();
         if (layer.value(QStringLiteral("expose_text")).toBool() &&
             (layer_type == static_cast<int>(LayerType::Text) ||
@@ -754,6 +761,8 @@ private:
     {
         if (entry.stinger)
             return TitleGraphicType::Stinger;
+        if (entry.virtual_set)
+            return TitleGraphicType::VirtualSet;
         if (entry.scene_windows)
             return TitleGraphicType::Mask;
         return entry.editable_text ? TitleGraphicType::Title : TitleGraphicType::Graphic;
@@ -996,7 +1005,7 @@ std::string built_in_screenshot(const Title &title)
     QByteArray png;
     QBuffer buffer(&png);
     buffer.open(QIODevice::WriteOnly);
-    if (!image.scaledToWidth(std::min(image.width(), 960), Qt::SmoothTransformation)
+    if (!image.scaledToWidth(std::min(image.width(), 1920), Qt::SmoothTransformation)
              .save(&buffer, "PNG"))
         return {};
     return png.toBase64().toStdString();

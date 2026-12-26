@@ -2,7 +2,7 @@
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "UUID": "com.fluxsuite.broadcaster",
   "Name": "Flux Broadcaster",
-  "Version": "0.8.60.0",
+  "Version": "0.8.80.0",
   "Author": "Flux Suite",
   "Description": "Control Flux Broadcaster: scenes, sources, audio, graphics, streaming and recording.",
   "Category": "Flux Broadcaster",
@@ -341,6 +341,46 @@
           "Image": "imgs/graphic-0"
         }
       ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.camera",
+      "Name": "Virtual Set Camera",
+      "Tooltip": "Show a virtual set's camera, or play its move",
+      "Icon": "imgs/camera-list",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/camera-0"
+        }
+      ]
+    },
+    {
+      "UUID": "com.fluxsuite.broadcaster.camera-adjust",
+      "Name": "Virtual Set Camera Adjust",
+      "Tooltip": "Move a virtual set's camera, or change its lens",
+      "Icon": "imgs/camera-adjust-list",
+      "Controllers": [
+        "Keypad",
+        "Encoder"
+      ],
+      "DisableAutomaticStates": true,
+      "States": [
+        {
+          "Image": "imgs/camera-adjust-0"
+        }
+      ],
+      "Encoder": {
+        "layout": "$B1",
+        "Icon": "imgs/camera-adjust-list",
+        "TriggerDescription": {
+          "Rotate": "Adjust",
+          "Push": "Reset",
+          "Touch": "Reset"
+        }
+      }
     }
   ]
 }

@@ -56,6 +56,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <set>
 #include <unordered_map>
@@ -79,8 +80,13 @@ namespace {
  *    is not is not drawn).
  * 6: "incremental": rows changed on air come as "rows <id>" ... "rows-end
  *    <id>" for those titles alone, not as "titles-changed" (a whole new
- *    list); thumbnails are made once per screenshot. */
-constexpr int kProtocolVersion = 6;
+ *    list); thumbnails are made once per screenshot.
+ * 7: "camera_plays" in the options (cameras the broadcaster plays and
+ *    adjusts); the cameras in "meta" carry their keyframes' range.
+ * 8: "attach" takes the key of another source of the title: the new one
+ *    joins it where it is in its cue (another camera of a set on air).
+ * 9: "gpu" (what the titles cost the GPU, twice a second). */
+constexpr int kProtocolVersion = 9;
 constexpr int kTextures = 3;
 
 std::vector<std::string> split_tabs(const std::string &line)
@@ -285,6 +291,135 @@ void register_scene_feed_source()
     obs_register_source(&info);
 }
 
+/* What the titles' frames cost the GPU, from timestamps around each drawing
+ * (its ray tracing included: this device waits for that). Graphics thread,
+ * but for take(). */
+class GpuTimer {
+public:
+    void start(ID3D11Device *device, ID3D11DeviceContext *context)
+    {
+        device_ = device;
+        context_ = context;
+    }
+
+    void stop()
+    {
+        for (Frame &frame : frames_)
+            frame = {};
+        context_.Reset();
+        device_.Reset();
+    }
+
+    void begin_frame()
+    {
+        current_ = nullptr;
+        for (Frame &frame : frames_) {
+            if (frame.pending)
+                collect(frame);
+            if (!frame.pending)
+                current_ = &frame;
+        }
+        if (current_)
+            current_->used = 0;
+    }
+
+    void begin() { stamp(); }
+    void end() { stamp(); }
+
+    void end_frame()
+    {
+        if (!current_)
+            return; /* the GPU is that far behind: this frame is not counted */
+        if (current_->used) {
+            context_->End(current_->disjoint.Get());
+            current_->pending = true;
+        } else {
+            add(0.0);
+        }
+        current_ = nullptr;
+    }
+
+    /* The average of the frames since the last call, in ms. */
+    double take()
+    {
+        std::lock_guard lock(mutex_);
+        const double average = count_ ? total_ / double(count_) : 0.0;
+        total_ = 0.0;
+        count_ = 0;
+        return average;
+    }
+
+private:
+    struct Frame {
+        ComPtr<ID3D11Query> disjoint;
+        std::vector<ComPtr<ID3D11Query>> stamps; /* pairs */
+        std::size_t used = 0;
+        bool pending = false;
+    };
+
+    ComPtr<ID3D11Query> query(D3D11_QUERY kind)
+    {
+        const D3D11_QUERY_DESC desc{kind, 0};
+        ComPtr<ID3D11Query> made;
+        if (device_)
+            device_->CreateQuery(&desc, &made);
+        return made;
+    }
+
+    void stamp()
+    {
+        if (!current_)
+            return;
+        if (!current_->disjoint && !(current_->disjoint = query(D3D11_QUERY_TIMESTAMP_DISJOINT))) {
+            current_ = nullptr;
+            return;
+        }
+        if (current_->stamps.size() <= current_->used)
+            current_->stamps.push_back(query(D3D11_QUERY_TIMESTAMP));
+        ID3D11Query *const at = current_->stamps[current_->used].Get();
+        if (!at)
+            return;
+        if (current_->used == 0)
+            context_->Begin(current_->disjoint.Get());
+        context_->End(at);
+        ++current_->used;
+    }
+
+    void collect(Frame &frame)
+    {
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};
+        if (context_->GetData(frame.disjoint.Get(), &clock, sizeof(clock), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+            return;
+        frame.pending = false;
+        if (clock.Disjoint || !clock.Frequency)
+            return;
+        std::uint64_t ticks = 0;
+        for (std::size_t i = 0; i + 1 < frame.used; i += 2) {
+            std::uint64_t from = 0, to = 0;
+            if (context_->GetData(frame.stamps[i].Get(), &from, sizeof(from), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
+                context_->GetData(frame.stamps[i + 1].Get(), &to, sizeof(to), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+                return;
+            ticks += to > from ? to - from : 0;
+        }
+        add(double(ticks) * 1000.0 / double(clock.Frequency));
+    }
+
+    void add(double ms)
+    {
+        std::lock_guard lock(mutex_);
+        total_ += ms;
+        ++count_;
+    }
+
+    ComPtr<ID3D11Device> device_;
+    ComPtr<ID3D11DeviceContext> context_;
+    Frame frames_[6];
+    Frame *current_ = nullptr;
+    std::mutex mutex_;
+    double total_ = 0.0;
+    std::uint64_t count_ = 0;
+};
+
 struct Attached {
     std::string key;
     std::string options; /* settings JSON, kept for a renewed source */
@@ -299,6 +434,10 @@ struct Attached {
     HANDLE readyHandle = nullptr;
     ComPtr<ID3D11Fence> release;
     std::uint64_t writes = 0;   /* frames written */
+    int preparing = 0;          /* first frames held back */
+    int loading = 0;            /* frames held back while its set loads */
+    std::string join;           /* joins this source before its first frame */
+    int joinTicks = 0;
     std::uint64_t values[2] = {}; /* the last two frames' values, newest first */
     std::uint64_t lastTickUs = 0;
     std::string lastStatus;
@@ -309,6 +448,32 @@ struct Attached {
     bool inUse = true;
     /* The store was reloaded: renew the source once the title is off air. */
     bool stale = false;
+    std::string camera; /* of its options; empty: the title's */
+    /* What it draws with is made: it opens without a wait. */
+    bool warm = false;
+};
+
+/* The views of a title with a virtual set or several cameras, drawn ahead of
+ * time: a camera that is opened, or a set that is cued for the first time,
+ * takes one that is ready, whichever camera that stood at. Two for each title,
+ * and where the card has room one for each camera that no source shows; the
+ * set itself is on the GPU once for them all. Under mutex_. */
+struct ViewPool {
+    struct View {
+        TitleGpuRenderSession *session = nullptr;
+        std::string camera;
+        bool posed = false;    /* the session has the title and the camera */
+        int draws = 0;
+        bool ready = false;    /* can be taken */
+        bool finished = false; /* its picture gains nothing from more frames */
+    };
+    std::shared_ptr<const Title> title; /* as it is drawn, at rest */
+    double time = 0.0;
+    std::vector<std::string> cameras;
+    std::string authored; /* the camera of a source without one of its own */
+    std::vector<View> views;
+    std::uint64_t since = 0; /* when the views were last begun, ns; 0: all are ready */
+    std::uint32_t added = 0; /* the tick the last view was */
 };
 
 class TitleServer {
@@ -431,6 +596,7 @@ public:
             *error = "The graphics device has no shared-fence support (D3D11.4).";
             return false;
         }
+        gpu_.start(device_.Get(), context_.Get());
         obs_add_main_render_callback(&TitleServer::render_callback, this);
         return true;
     }
@@ -438,6 +604,9 @@ public:
     void stop()
     {
         obs_remove_main_render_callback(&TitleServer::render_callback, this);
+        obs_enter_graphics();
+        gpu_.stop();
+        obs_leave_graphics();
         std::vector<std::string> keys;
         {
             std::lock_guard lock(mutex_);
@@ -446,6 +615,11 @@ public:
         }
         for (const auto &key : keys)
             detach(key);
+        release_dropped();
+        obs_enter_graphics();
+        gs_texrender_destroy(warm_target_);
+        warm_target_ = nullptr;
+        obs_leave_graphics();
         for (auto &[name, feed] : feeds_) {
             obs_enter_graphics();
             release_feed(*feed);
@@ -466,7 +640,8 @@ public:
         if (command == "list")
             list();
         else if (command == "attach" && fields.size() >= 4)
-            attach(fields[1], fields[2], std::strtoull(fields[3].c_str(), nullptr, 10));
+            attach(fields[1], fields[2], std::strtoull(fields[3].c_str(), nullptr, 10),
+                   fields.size() >= 5 ? fields[4] : std::string());
         else if (command == "detach" && fields.size() >= 2)
             detach(fields[1]);
         else if (command == "options" && fields.size() >= 3)
@@ -496,6 +671,12 @@ public:
         }
         else if (command == "use" && fields.size() >= 3)
             set_in_use(fields[1], fields[2] == "1");
+        else if (command == "raytrace" && fields.size() >= 2)
+            title_source_set_ray_tracing(fields[1] == "1");
+        else if (command == "reconstruct" && fields.size() >= 2)
+            title_source_set_ray_reconstruction(fields[1] == "1");
+        else if (command == "upscale" && fields.size() >= 3)
+            title_source_set_upscaling(std::atoi(fields[1].c_str()), std::atoi(fields[2].c_str()));
         else if (command == "incremental" && fields.size() >= 2)
             incremental_ = fields[1] == "1";
         else if (command == "grid" && fields.size() >= 3)
@@ -508,7 +689,20 @@ public:
     {
         std::lock_guard lock(mutex_);
         if (const auto found = attached_.find(key); found != attached_.end())
+        {
             found->second->inUse = inUse;
+            if (inUse) /* render() says when it is not: after a first frame */
+                title_source_set_drawn(found->second->source, true);
+        }
+    }
+
+    /* Main thread, twice a second: the titles' GPU time per frame. */
+    void publish_gpu()
+    {
+        char line[48];
+        std::snprintf(line, sizeof(line), "gpu\t%.3f", gpu_.take());
+        if (line != last_gpu_)
+            send_line(last_gpu_ = line);
     }
 
     /* Main thread, every 50 ms: cue state of every title, when it changed. */
@@ -536,6 +730,7 @@ public:
         }
         for (const auto &line : lines)
             send_line(line);
+        release_dropped();
         for (const std::string &key : renew)
             renew_source(key);
     }
@@ -580,6 +775,7 @@ public:
                 found->second->source = fresh;
                 found->second->stale = false;
                 found->second->lastStatus.clear();
+                found->second->warm = false;
                 fresh = nullptr;
             }
         }
@@ -667,6 +863,7 @@ private:
         }
         std::fprintf(stderr, "[title server] %.3f store changed: reloaded, %d title(s) resized\n",
                      os_gettime_ns() / 1e9, int(resized.size()));
+        renew_pools();
         for (const std::string &key : resized) {
             detach(key);
             send_line("detached\t" + key + "\tThe title's size changed");
@@ -683,6 +880,8 @@ private:
             if (found == attached_.end())
                 return;
             found->second->options = json;
+            found->second->camera = QJsonDocument::fromJson(QByteArray::fromStdString(json))
+                                        .object().value(QLatin1String(PROP_CAMERA_OVERRIDE)).toString().toStdString();
             source = obs_source_get_ref(found->second->source);
         }
         if (!source)
@@ -1416,7 +1615,7 @@ private:
         send_line("titles-end");
     }
 
-    void attach(const std::string &key, const std::string &titleId, std::uint64_t releaseHandle)
+    void attach(const std::string &key, const std::string &titleId, std::uint64_t releaseHandle, const std::string &join)
     {
         detach(key);
         const auto fail = [&](const std::string &message) {
@@ -1442,10 +1641,12 @@ private:
         auto entry = std::make_unique<Attached>();
         entry->key = key;
         entry->titleId = title->id;
+        entry->join = join;
         entry->width = std::uint32_t(std::max(1, title->width));
         entry->height = std::uint32_t(std::max(1, title->height));
 
-        obs_enter_graphics();
+        /* The device takes calls from any thread: the graphics context, which
+         * the titles on air are drawn in, is not needed for this. */
         bool ok = device_->OpenSharedFence(HANDLE(releaseHandle), IID_PPV_ARGS(&entry->release)) == S_OK &&
                   device_->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&entry->ready)) == S_OK &&
                   entry->ready->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &entry->readyHandle) == S_OK;
@@ -1466,9 +1667,11 @@ private:
                  resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
                                               nullptr, &entry->textureHandles[index]) == S_OK;
         }
-        if (ok)
+        if (ok) {
+            obs_enter_graphics();
             entry->texrender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
-        obs_leave_graphics();
+            obs_leave_graphics();
+        }
         CloseHandle(HANDLE(releaseHandle)); /* the fence keeps its own reference */
         if (!ok || !entry->texrender) {
             release_resources(*entry);
@@ -1501,8 +1704,11 @@ private:
                                   std::to_string(std::uintptr_t(entry->textureHandles[2])) + "\t" +
                                   std::to_string(std::uintptr_t(entry->readyHandle)) + "\t" +
                                   std::to_string(std::uintptr_t(entry->audio.mapping));
+        auto pool = make_pool(*title);
         {
             std::lock_guard lock(mutex_);
+            if (pool && !pools_.count(entry->titleId))
+                pools_[entry->titleId] = std::move(*pool);
             attached_[key] = std::move(entry);
         }
         send_line(reply);
@@ -1511,6 +1717,7 @@ private:
     void detach(const std::string &key)
     {
         std::unique_ptr<Attached> entry;
+        ViewPool left; /* the title's, with its last source */
         {
             /* The render callback holds the graphics context while it walks
              * the list; taking it here waits for a frame in progress. */
@@ -1520,9 +1727,31 @@ private:
             if (found != attached_.end()) {
                 entry = std::move(found->second);
                 attached_.erase(found);
+                const bool last = std::none_of(attached_.begin(), attached_.end(), [&](const auto &other) {
+                    return other.second->titleId == entry->titleId;
+                });
+                if (const auto pool = pools_.find(entry->titleId); pool != pools_.end()) {
+                    if (last) {
+                        left = std::move(pool->second);
+                        pools_.erase(pool);
+                    } else if (entry->warm && entry->source) {
+                        /* Its view stays, for the next time the camera is opened. */
+                        ViewPool::View view;
+                        view.session = title_gpu_render_session_create();
+                        title_gpu_render_session_set_realtime_output(view.session, true);
+                        view.camera = camera_of(pool->second, *entry);
+                        view.posed = view.ready = view.finished = true;
+                        if (title_source_exchange_session(entry->source, view.session, true))
+                            pool->second.views.push_back(view);
+                        else
+                            dropped_.push_back(view.session);
+                    }
+                }
             }
             obs_leave_graphics();
         }
+        for (const ViewPool::View &view : left.views)
+            title_gpu_render_session_destroy(view.session);
         if (!entry)
             return;
         if (entry->source) {
@@ -1555,6 +1784,209 @@ private:
             CloseHandle(entry.readyHandle);
         entry.readyHandle = nullptr;
         entry.audio.close();
+    }
+
+    /* The title at rest, for its views; nothing for one that opens at once. */
+    static std::optional<ViewPool> make_pool(const Title &title)
+    {
+        const bool set = std::any_of(title.layers.begin(), title.layers.end(), [](const auto &layer) {
+            return layer && (is_virtual_set_model(layer->object3d_model_path) || layer_has_scene_surface(*layer));
+        });
+        if (!set && title_source_selectable_camera_count(title) < 2)
+            return std::nullopt;
+        ViewPool pool;
+        pool.title = std::make_shared<const Title>(clone_title_snapshot(title));
+        pool.time = std::clamp(title.playback_mode == 2 ? title.pause_time : title.duration * 0.5, 0.0,
+                               std::max(0.0, title.duration));
+        for (const auto &camera : title.cameras)
+            if (camera.asset_space_owner_id.empty())
+                pool.cameras.push_back(camera.id);
+        if (pool.cameras.empty())
+            pool.cameras.push_back({});
+        const auto authored = std::find(pool.cameras.begin(), pool.cameras.end(), title.active_camera_id);
+        pool.authored = authored != pool.cameras.end() ? *authored : pool.cameras.front();
+        return pool;
+    }
+
+    static std::string camera_of(const ViewPool &pool, const Attached &entry)
+    {
+        return std::find(pool.cameras.begin(), pool.cameras.end(), entry.camera) != pool.cameras.end()
+                   ? entry.camera : pool.authored;
+    }
+
+    /* The store was reloaded: the views show the titles as they are now. */
+    void renew_pools()
+    {
+        std::map<std::string, std::optional<ViewPool>> fresh;
+        {
+            std::lock_guard lock(mutex_);
+            for (const auto &[key, entry] : attached_)
+                fresh.emplace(entry->titleId, std::nullopt);
+        }
+        for (auto &[id, pool] : fresh)
+            if (const std::shared_ptr<Title> title = TitleDataStore::instance().get_title_snapshot(id))
+                pool = make_pool(*title);
+        std::lock_guard lock(mutex_);
+        for (auto &[id, pool] : fresh) {
+            std::vector<ViewPool::View> views;
+            if (const auto known = pools_.find(id); known != pools_.end()) {
+                views = std::move(known->second.views);
+                pools_.erase(known);
+            }
+            if (!pool) {
+                for (const ViewPool::View &view : views)
+                    dropped_.push_back(view.session);
+                continue;
+            }
+            for (ViewPool::View &view : views)
+                view = {view.session, view.camera};
+            pool->views = std::move(views);
+            pools_[id] = std::move(*pool);
+        }
+    }
+
+    /* Main thread: views nobody needs any more. */
+    void release_dropped()
+    {
+        std::vector<TitleGpuRenderSession *> dropped;
+        {
+            std::lock_guard lock(mutex_);
+            dropped.swap(dropped_);
+        }
+        for (TitleGpuRenderSession *session : dropped)
+            title_gpu_render_session_destroy(session);
+    }
+
+    /* Has a source that showed nothing yet draw in a view that is ready, its
+     * camera's when there is that one. */
+    void take_view(Attached &entry)
+    {
+        const auto found = entry.warm ? pools_.end() : pools_.find(entry.titleId);
+        if (found == pools_.end())
+            return;
+        ViewPool &pool = found->second;
+        const std::string camera = camera_of(pool, entry);
+        ViewPool::View *best = nullptr;
+        for (ViewPool::View &view : pool.views)
+            if (view.ready && (!best || (view.camera == camera && best->camera != camera)))
+                best = &view;
+        if (!best || !title_source_exchange_session(entry.source, best->session))
+            return;
+        entry.warm = true;
+        /* The one it had is empty: a view to be made, if there is need of one. */
+        *best = {best->session, best->camera};
+    }
+
+    /* Draws one of the views that are not ready, after the titles. */
+    void warm_views(bool live)
+    {
+        ++warm_ticks_;
+        if (live && warm_ticks_ % 2)
+            return; /* the titles on air need the GPU first */
+        const TitleVideoMemory memory = title_source_video_memory();
+        std::size_t fewest = SIZE_MAX; /* views of a title: every one gets its first before another its second */
+        for (const auto &[id, candidate] : pools_)
+            fewest = std::min(fewest, candidate.views.size() < candidate.cameras.size() ? candidate.views.size() : SIZE_MAX);
+        ViewPool *pool = nullptr;
+        ViewPool::View *next = nullptr;
+        for (auto &[id, candidate] : pools_) {
+            std::set<std::string> free(candidate.cameras.begin(), candidate.cameras.end());
+            for (auto &[key, entry] : attached_) {
+                if (entry->titleId != id)
+                    continue;
+                if (!entry->warm)
+                    take_view(*entry);
+                if (entry->warm)
+                    free.erase(camera_of(candidate, *entry));
+            }
+            auto &views = candidate.views;
+            /* Too many, or memory is short: the least useful goes. */
+            const bool tight = memory.budget - memory.used < (std::int64_t(1) << 29) && warm_ticks_ % std::max(1u, fps_) == 0;
+            if (views.size() > free.size() || (tight && !views.empty())) {
+                const auto worst = std::min_element(views.begin(), views.end(), [&](const auto &a, const auto &b) {
+                    return std::pair(a.ready, free.count(a.camera)) < std::pair(b.ready, free.count(b.camera));
+                });
+                dropped_.push_back(worst->session);
+                views.erase(worst);
+            }
+            /* Each of the rest stands at a camera of its own. */
+            for (const ViewPool::View &view : views)
+                free.erase(view.camera);
+            std::set<std::string> seen;
+            for (ViewPool::View &view : views) {
+                const bool twice = !seen.insert(view.camera).second;
+                const bool shown = std::any_of(attached_.begin(), attached_.end(), [&](const auto &other) {
+                    return other.second->titleId == id && other.second->warm &&
+                           camera_of(candidate, *other.second) == view.camera;
+                });
+                if ((twice || shown) && !free.empty()) {
+                    view.camera = *free.begin();
+                    view.posed = view.finished = false;
+                    view.draws = 0;
+                    free.erase(free.begin());
+                }
+            }
+            const bool waiting = std::any_of(views.begin(), views.end(), [](const auto &view) { return !view.ready; });
+            /* One at a time, as what each takes shows in the memory a moment later. */
+            if (!waiting && !free.empty() && views.size() <= fewest && int(views.size()) < most_views_ &&
+                memory.used < memory.budget / 3 * (views.size() < 2 ? 2 : 1) &&
+                warm_ticks_ - candidate.added > fps_) {
+                candidate.added = warm_ticks_;
+                views.push_back({title_gpu_render_session_create(), *free.begin()});
+                continue;
+            }
+            if (waiting && !candidate.since) {
+                candidate.since = os_gettime_ns();
+            } else if (!waiting && candidate.since) {
+                std::fprintf(stderr, "[title server] %.3f %d view(s) of \"%s\" ready, the last in %.1f s (%lld MB used)\n",
+                             os_gettime_ns() / 1e9, int(views.size()), candidate.title->name.c_str(),
+                             double(os_gettime_ns() - candidate.since) / 1e9,
+                             static_cast<long long>(memory.used >> 20));
+                candidate.since = 0;
+            }
+            /* The least drawn first; pictures are finished once all are ready. */
+            for (ViewPool::View &view : views)
+                if (!view.finished && !(live && view.ready) &&
+                    (!next || std::pair(view.ready, view.draws) < std::pair(next->ready, next->draws))) {
+                    next = &view;
+                    pool = &candidate;
+                }
+        }
+        if (!next)
+            return;
+        const auto width = std::uint32_t(std::max(1, pool->title->width));
+        const auto height = std::uint32_t(std::max(1, pool->title->height));
+        if (!next->posed) {
+            title_gpu_render_session_set_realtime_output(next->session, true);
+            title_gpu_render_session_set_render_request(next->session, {width, height, 1.0 / double(fps_)});
+            title_gpu_render_session_set_camera_override(
+                next->session, title_source_effective_camera_override(*pool->title, next->camera));
+            title_gpu_render_session_update(next->session, *pool->title, pool->time, ++warm_revision_);
+            next->posed = true;
+        }
+        if (!warm_target_)
+            warm_target_ = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+        const std::uint64_t from = os_gettime_ns();
+        gs_texrender_reset(warm_target_);
+        if (!gs_texrender_begin(warm_target_, width, height))
+            return;
+        gpu_.begin();
+        gs_ortho(0.0f, float(width), 0.0f, float(height), -100.0f, 100.0f);
+        gs_blend_state_push();
+        gs_reset_blend_state();
+        title_gpu_render_session_draw(next->session, width, height);
+        gs_blend_state_pop();
+        gs_texrender_end(warm_target_);
+        gpu_.end();
+        const double ms = double(os_gettime_ns() - from) / 1e6;
+        if (ms > 6.0)
+            std::fprintf(stderr, "[title server] %.6f timing: a view of \"%s\" drawn ahead in %.1f ms\n",
+                         os_gettime_ns() / 1e9, pool->title->name.c_str(), ms);
+        const TitleSessionProgress progress = title_gpu_render_session_progress(next->session);
+        if (!progress.loading)
+            ++next->draws;
+        next->ready = next->ready || (progress.ready && next->draws >= 3) || next->draws > 300;
+        next->finished = next->ready && (progress.finished || next->draws > 600);
     }
 
     static void render_callback(void *param, uint32_t, uint32_t)
@@ -1603,16 +2035,29 @@ private:
         std::vector<Due> due;
         due.reserve(attached_.size());
         for (auto &[key, entry] : attached_) {
+            /* After its own first tick, and drawn from the next one. */
+            if (!entry->join.empty()) {
+                if (++entry->joinTicks < 2)
+                    continue;
+                take_view(*entry);
+                const auto other = attached_.find(entry->join);
+                if (other != attached_.end() && other->second->titleId == entry->titleId)
+                    title_source_join(entry->source, other->second->source);
+                entry->join.clear();
+                continue;
+            }
             const TitleSourceCueStatus cue = title_source_cue_status(entry->source);
             const int state = !cue.active ? 0 : cue.ending ? 2 : 1;
             if (!entry->inUse && entry->writes > 0) {
                 /* No frame shows the change: nothing to report. */
+                title_source_set_drawn(entry->source, false);
                 entry->lastState = state;
                 continue;
             }
             due.push_back({&key, entry.get(), state, cue.active || cue.pending || cue.ending});
         }
         std::stable_partition(due.begin(), due.end(), [](const Due &d) { return d.live; });
+        gpu_.begin_frame();
         for (const Due &d : due) {
             const std::string &key = *d.key;
             Attached *entry = d.entry;
@@ -1632,6 +2077,7 @@ private:
             gs_texrender_reset(entry->texrender);
             if (!gs_texrender_begin(entry->texrender, entry->width, entry->height))
                 continue;
+            gpu_.begin();
             vec4 transparent;
             vec4_zero(&transparent);
             gs_clear(GS_CLEAR_COLOR, &transparent, 0.0f, 0);
@@ -1641,6 +2087,17 @@ private:
             obs_source_video_render(entry->source);
             gs_blend_state_pop();
             gs_texrender_end(entry->texrender);
+            gpu_.end();
+            /* The broadcaster takes the first frame as "loaded": hold it
+             * back while the source has nothing to show yet, up to 5 s. */
+            if (entry->writes == 0 && title_source_is_preparing(entry->source) && ++entry->preparing < 300)
+                continue;
+            /* A set that is still loaded (one cued as soon as it was there):
+             * the broadcaster keeps what it shows until it is. */
+            if (title_source_is_loading(entry->source) && ++entry->loading < 600)
+                continue;
+            entry->loading = 0;
+            entry->warm = entry->warm || d.live;
 
             gs_texture_t *texture = gs_texrender_get_texture(entry->texrender);
             auto *source = texture ? static_cast<ID3D11Texture2D *>(gs_texture_get_obj(texture)) : nullptr;
@@ -1651,13 +2108,13 @@ private:
             context_->CopyResource(entry->textures[slot].Get(), source);
             context4_->Signal(entry->ready.Get(), next);
             context_->Flush();
-            /* Submitted later than the broadcaster waits (8 ms after the
+            /* Submitted later than the broadcaster waits (about half the
              * tick): it shows the previous picture. CPU time only; the GPU
              * finishes later still. */
             if (d.live && origin_ && fps_) {
                 const std::uint64_t now = os_gettime_ns();
                 const double after_tick_ms = double(std::int64_t(now) - tick) / 1e6;
-                if (after_tick_ms > 6.0)
+                if (after_tick_ms > std::min(360.0 / double(fps_), 13.0))
                     std::fprintf(stderr,
                                  "[title server] %.6f timing: %s submitted %.1f ms after the tick (drawing %.1f ms)\n",
                                  now / 1e9, key.c_str(), after_tick_ms, double(now - draw_start) / 1e6);
@@ -1673,6 +2130,8 @@ private:
                 send_line("cue-frame\t" + key + "\t" + std::to_string(next) + "\t" + std::to_string(d.state));
             }
         }
+        warm_views(std::any_of(due.begin(), due.end(), [](const Due &d) { return d.live; }));
+        gpu_.end_frame();
     }
 
     /* How far the current libobs frame is from 0.5 ms after the nearest
@@ -1698,6 +2157,16 @@ private:
     ComPtr<ID3D11Device5> device_;
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11DeviceContext4> context4_;
+    std::map<std::string, ViewPool> pools_; /* by title */
+    std::vector<TitleGpuRenderSession *> dropped_; /* released on the main thread */
+    gs_texrender_t *warm_target_ = nullptr;
+    std::uint32_t warm_ticks_ = 0;
+    /* FLUX_MOTION_READY_VIEWS: at most so many views of a title, for tests. */
+    int most_views_ = qEnvironmentVariableIsSet("FLUX_MOTION_READY_VIEWS")
+                          ? qEnvironmentVariableIntValue("FLUX_MOTION_READY_VIEWS") : 64;
+    std::uint64_t warm_revision_ = 0;
+    GpuTimer gpu_;
+    std::string last_gpu_; /* main thread */
     std::mutex mutex_;
     /* Per title, the text of each column as it was cued (main thread). */
     std::map<std::string, std::vector<std::string>> cued_values_;
@@ -1772,6 +2241,7 @@ int run_broadcaster_title_server(const QString &obs_bin_root, const QString &con
             (void)fonts.families();
             (void)builtin_effect_descriptors();
             title_source_register();
+            title_source_set_live_host();
             register_scene_feed_source();
 
             TitleServer server(rate, tick_origin_ns, graphics->graphics_module_path());
@@ -1808,12 +2278,16 @@ int run_broadcaster_title_server(const QString &obs_bin_root, const QString &con
                 QTimer status;
                 QObject::connect(&status, &QTimer::timeout, [&server] { server.publish_status(); });
                 status.start(50);
+                QTimer gpu;
+                QObject::connect(&gpu, &QTimer::timeout, [&server] { server.publish_gpu(); });
+                gpu.start(500);
                 QTimer phase;
                 QObject::connect(&phase, &QTimer::timeout, [&server] { server.check_phase(); });
                 phase.start(10000);
                 send_line("ready\t" + std::to_string(kProtocolVersion));
                 QCoreApplication::exec();
                 status.stop();
+                gpu.stop();
                 server.stop();
             }
             release_title_gpu_render_resources();

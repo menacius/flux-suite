@@ -177,15 +177,24 @@ void remap_vertices(RawMesh &mesh, std::vector<int> &target)
         if (a != b)
             out.creases[edge_key(a, b)] = value;
     }
+    for (const std::uint64_t key : mesh.sharp_edges) {
+        const int a = to(static_cast<int>(key >> 32)), b = to(static_cast<int>(key & 0xFFFFFFFFu));
+        if (a != b)
+            out.sharp_edges.insert(edge_key(a, b));
+    }
     out.positions = std::move(positions);
     mesh = std::move(out);
 }
 
+/* Creases and sharp edges, for a copy of the vertices. */
 void copy_creases(RawMesh &out, const RawMesh &source, int vertex_offset)
 {
     for (const auto &[key, value] : source.creases)
         out.creases[edge_key(static_cast<int>(key >> 32) + vertex_offset,
                              static_cast<int>(key & 0xFFFFFFFFu) + vertex_offset)] = value;
+    for (const std::uint64_t key : source.sharp_edges)
+        out.sharp_edges.insert(edge_key(static_cast<int>(key >> 32) + vertex_offset,
+                                        static_cast<int>(key & 0xFFFFFFFFu) + vertex_offset));
 }
 
 /* Merges vertices of [from, from + count) into those of [into, into + count)
@@ -642,7 +651,72 @@ void apply_subdivision(RawMesh &mesh, const SubdivisionSettings &settings,
         if (!mesh.face_smooth.empty())
             out.face_smooth.push_back(mesh.face_smooth[from]);
     }
+    /* A sharp edge stays sharp in the parts it was divided into. */
+    std::vector<int> sharp;
+    const osd::Far::TopologyLevel &base = refiner->GetLevel(0);
+    for (const std::uint64_t key : mesh.sharp_edges) {
+        const int a = static_cast<int>(key >> 32), b = static_cast<int>(key & 0xFFFFFFFFu);
+        const int edge = a < base.GetNumVertices() && b < base.GetNumVertices()
+            ? base.FindEdge(a, b) : -1;
+        if (edge >= 0)
+            sharp.push_back(edge);
+    }
+    for (int level = 0; level < levels; ++level) {
+        std::vector<int> parts;
+        for (const int edge : sharp) {
+            const osd::Far::ConstIndexArray children = refiner->GetLevel(level).GetEdgeChildEdges(edge);
+            for (int i = 0; i < children.size(); ++i)
+                if (children[i] >= 0)
+                    parts.push_back(children[i]);
+        }
+        sharp = std::move(parts);
+    }
+    for (const int edge : sharp) {
+        const osd::Far::ConstIndexArray ends = last.GetEdgeVertices(edge);
+        out.sharp_edges.insert(edge_key(ends[0], ends[1]));
+    }
     mesh = std::move(out);
+}
+
+void apply_smooth_by_angle(RawMesh &mesh, double angle, bool anew)
+{
+    if (anew) {
+        mesh.sharp_edges.clear();
+        mesh.face_smooth.clear();
+        mesh.smooth_angle = 3.14159265358979323846;
+    }
+    std::vector<std::array<double, 3>> normals(mesh.faces());
+    std::unordered_map<std::uint64_t, int> first_face;
+    const double limit = std::cos(std::clamp(angle, 0.0, 3.14159265358979323846));
+    for (std::size_t f = 0; f < mesh.faces(); ++f) {
+        const int begin = mesh.face_offsets[f], end = mesh.face_offsets[f + 1];
+        auto &n = normals[f];
+        n = {0, 0, 0};
+        const auto vertex = [&](int c) {
+            return mesh.corner_verts[static_cast<std::size_t>(c < end ? c : begin)];
+        };
+        for (int c = begin; c < end; ++c) {
+            const Vec3 &a = mesh.positions[static_cast<std::size_t>(vertex(c))];
+            const Vec3 &b = mesh.positions[static_cast<std::size_t>(vertex(c + 1))];
+            n[0] += (double(a[1]) - b[1]) * (double(a[2]) + b[2]);
+            n[1] += (double(a[2]) - b[2]) * (double(a[0]) + b[0]);
+            n[2] += (double(a[0]) - b[0]) * (double(a[1]) + b[1]);
+        }
+        const double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (length < 1.0e-20)
+            continue; /* no area, no side */
+        for (double &c : n)
+            c /= length;
+        for (int c = begin; c < end; ++c) {
+            const std::uint64_t key = edge_key(vertex(c), vertex(c + 1));
+            const auto [known, added] = first_face.emplace(key, static_cast<int>(f));
+            if (added)
+                continue;
+            const auto &other = normals[static_cast<std::size_t>(known->second)];
+            if (n[0] * other[0] + n[1] * other[1] + n[2] * other[2] < limit - 1.0e-7)
+                mesh.sharp_edges.insert(key);
+        }
+    }
 }
 
 } // namespace fxm::object3d::blend

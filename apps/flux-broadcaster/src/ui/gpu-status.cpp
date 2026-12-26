@@ -1,8 +1,21 @@
 #include "gpu-status.h"
 
 #include "engine/gpu-adapter-info.h"
+#include "flux-render/renderer.h"
 
 using namespace flux::broadcaster::engine;
+
+bool GpuStatus::reconstructionInstalled() const { return flux::render::Renderer::reconstructionInstalled(); }
+
+bool GpuStatus::dlssInstalled() const
+{
+    return flux::render::Renderer::upscalerInstalled(flux::render::Upscaler::Dlss);
+}
+
+bool GpuStatus::fsrInstalled() const
+{
+    return flux::render::Renderer::upscalerInstalled(flux::render::Upscaler::Fsr);
+}
 
 GpuStatus::GpuStatus(QObject *parent) : QObject(parent)
 {
@@ -25,6 +38,7 @@ GpuStatus::GpuStatus(QObject *parent) : QObject(parent)
     m_featureLevel = QString::fromStdString(gpu.d3d12_feature_level);
     m_shaderModel = QString::fromStdString(gpu.shader_model);
 
+    m_rtx = gpu.dlss_capable;
     if (gpu.d3d12)
         m_capabilities << QStringLiteral("DX12");
     if (gpu.raytracing_tier >= 10)

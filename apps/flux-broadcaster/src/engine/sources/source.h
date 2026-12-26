@@ -31,6 +31,7 @@ enum class SourceKind {
     Plugin,           /* made by a plugin (sdk/include/flux-broadcaster-plugin.h) */
     Scene,            /* another scene, drawn as one picture (the compositor draws it) */
     Slideshow,        /* images shown one after the other */
+    VirtualSet,       /* a 3D studio, ray traced by Flux Render */
 };
 
 /* Sources that only make sound (no picture). */
@@ -117,6 +118,14 @@ public:
     /* Any thread: how the source is delivering, judged over the last few
      * seconds. Sources that cannot tell are always ok. */
     virtual SourceHealth health() const { return {}; }
+
+    /* Any thread: has no picture yet and will have one soon. A scene with
+     * such a source is not switched to until it has. */
+    virtual bool loading() const { return false; }
+
+    /* Any thread: it is about to be shown; what it let go of while it was not
+     * may be opened again (loading() until then). */
+    virtual void prepare() {}
 
     /* Any thread: extra delay before the source's pictures show, seconds,
      * to line it up with other sources. Only live sources use it. */

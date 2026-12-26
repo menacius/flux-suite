@@ -147,9 +147,12 @@ private:
 };
 
 /* "image://fluxicon/<name>?<revision>": an icon of the theme (its folder,
- * else the built-in one), with the theme's line width. */
+ * else the built-in one), with the theme's line width. "plugin:<n>": one given
+ * by setPluginIcon. */
 class ThemeIconProvider : public QQuickImageProvider {
 public:
     ThemeIconProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
     QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
+    /* The icon name that draws this SVG text. */
+    static QString pluginIcon(const QByteArray &svg);
 };

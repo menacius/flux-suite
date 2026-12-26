@@ -1,6 +1,7 @@
 #pragma once
 
 #include "title-data.h"
+#include "object3d-mesh.h"
 #include "baked-ao.h"
 #include "fxm-material-preview.h"
 #include "fxm-bevel-curve-editor.h"
@@ -720,6 +721,7 @@ private:
     QPushButton     *btn_object3d_model_object_ = nullptr;
     QSpinBox        *spn_object3d_segments_ = nullptr;
     QDoubleSpinBox  *spn_object3d_torus_thickness_ = nullptr;
+    QDoubleSpinBox  *spn_object3d_arc_angle_ = nullptr;
     FxmSegmentedControl *seg_object3d_axis_ = nullptr;
     QWidget         *geometry_extrusion_depth_row_ = nullptr;
     void refresh_object3d_controls();
@@ -747,8 +749,24 @@ private:
     QWidget         *geometry_bevel_profile_row_ = nullptr;
     FxmSegmentedControl *seg_material_shade_ = nullptr;
     QFormLayout     *material_form_ = nullptr;
-    /* Shown when a custom model brings its own materials, which then lock. */
+    /* Shown when a custom model brings its own materials: the rows of the
+     * panel then edit the one picked in the list. */
     QLabel          *lbl_material_from_model_ = nullptr;
+    QListWidget     *list_model_materials_ = nullptr;
+    QPushButton     *btn_reset_model_material_ = nullptr;
+    QWidget         *row_model_material_color_ = nullptr;
+    QPushButton     *btn_model_material_color_ = nullptr;
+    QToolButton     *btn_model_material_map_ = nullptr;
+    std::string      model_material_name_;
+    void build_model_material_controls(QFormLayout *form);
+    void refresh_model_material_controls(bool from_model, bool lit);
+    void refresh_model_material_list();
+    bool editing_model_material() const;
+    /* The picked material with the layer's changes, or as in the file. */
+    bool shown_model_material(fxm::object3d::ModelMaterial &out,
+                              bool from_file = false) const;
+    void edit_model_material(const std::function<void(ObjectMaterialEdit &)> &change);
+    void choose_model_material_map(std::size_t slot, QToolButton *button);
     QDoubleSpinBox  *spn_geometry_facet_angle_ = nullptr;
     QPushButton     *btn_kf_geometry_extrusion_depth_ = nullptr;
     QPushButton     *btn_kf_geometry_bevel_depth_ = nullptr;

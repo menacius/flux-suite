@@ -23,7 +23,15 @@ static bool hardware_depth_candidate_for_gpu_session(
     /* The scene-mask editor placeholder is diagnostic raster artwork. Keep it
      * on the exact projected-raster compositor so material/depth-only state
      * cannot suppress its grid. Runtime scene masks never enable this flag. */
-    if (session && session->scene_mask_placeholder_preview_enabled &&
+    bool traced = false;
+#ifdef FXM_HAS_FLUX_RENDER
+    /* In a ray traced set the placeholders are cards of the scene: leaving
+     * them out would split it into runs, each replacing the other's set. */
+    traced = std::any_of(title.layers.begin(), title.layers.end(), [](const auto &other) {
+            return other && (is_virtual_set_model(other->object3d_model_path) || layer_has_scene_surface(*other));
+        }) && ray_tracing_on();
+#endif
+    if (!traced && session && session->scene_mask_placeholder_preview_enabled &&
         layer.use_as_scene_mask)
         return false;
     return fxm::transform3d::hardware_depth_candidate(
@@ -945,8 +953,11 @@ static gs_texture_t *render_gpu_group_graph_texture(
                 break;
             auto *candidate_raster =
                 gpu_session_layer_raster(session, *candidate);
-            if (!candidate_raster || !candidate_raster->texture)
-                break;
+            /* Nothing to draw, as an emptied text: it must not split the scene. */
+            if (!candidate_raster || !candidate_raster->texture) {
+                ++run_cursor;
+                continue;
+            }
             run.layers.push_back(candidate);
             if (fxm::transform3d::hardware_depth_writer(
                     title, *candidate, title_time))
@@ -1978,6 +1989,12 @@ static gs_texture_t *render_gpu_hardware_depth_run(
     const std::vector<const Layer *> &layers, double title_time,
     gs_texture_t *background, const std::string &compositor_group_id)
 {
+#ifdef FXM_HAS_FLUX_RENDER
+    if (session && !session->split_prewarm_only) {
+        if (gs_texture_t *traced = render_gpu_flux_run(session, title, layers, title_time, background))
+            return traced;
+    }
+#endif
     if (session && !session->split_prewarm_only)
         prewarm_gpu_camera_slots(session, title, layers, title_time,
                                  background, compositor_group_id);
@@ -2712,14 +2729,36 @@ static gs_texture_t *render_gpu_hardware_depth_run_impl(
     /* Static-layer cache (live OBS sources). Layers fed by runtime scene
      * masks change every frame while everything else stays put, so the rest
      * of the run is drawn once, together with its view depth, and only the
-     * live layers are drawn per frame and merged by depth. Returns 1 with the
+     * live layers are drawn per frame and merged by depth. Of a model with a
+     * live scene on a surface only the scene is live; the transparent layers
+     * then are too, as they may stand in front of it. Returns 1 with the
      * merged frame in depth_target (still active), or 0 to use the ordinary
      * pass. */
     bool allow_split = false;
+    using SurfaceDraw = TitleGpuRenderSession::SurfaceDraw;
+    std::unordered_set<const Layer *> live_surfaces;
+    for (const auto &shown : session->scene_surfaces)
+        for (const Layer *layer : layers)
+            if (layer && layer->id == shown.second.config.surface_layer_id)
+                live_surfaces.insert(layer);
     auto is_live_layer = [&](const Layer *layer) {
-        return layer && layer->use_as_scene_mask &&
+        if (!layer)
+            return false;
+        if (!live_surfaces.empty() &&
+            std::find(transparent_layers.begin(), transparent_layers.end(), layer) != transparent_layers.end())
+            return true;
+        return layer->use_as_scene_mask &&
             session->runtime_scene_mask_rasters.find(layer->id) !=
                 session->runtime_scene_mask_rasters.end();
+    };
+    /* Draws a layer's live part. */
+    auto draw_live = [&](const Layer &layer, bool blend) -> bool {
+        const bool surface = live_surfaces.count(&layer) != 0;
+        if (surface)
+            session->surface_draw = SurfaceDraw::SceneOnly;
+        const bool drawn = draw_depth_layer(layer, true, nullptr, blend);
+        session->surface_draw = SurfaceDraw::All;
+        return drawn;
     };
     auto split_eligible = [&]() -> bool {
         if (!session->realtime_output.load(std::memory_order_relaxed) ||
@@ -2727,6 +2766,11 @@ static gs_texture_t *render_gpu_hardware_depth_run_impl(
             session->editor_manipulation || layers.empty() || !layers.front())
             return false;
         std::size_t live = 0;
+        for (const Layer *layer : live_surfaces) {
+            if (is_live_layer(layer) || !layer->depth_test ||
+                !fxm::transform3d::hardware_depth_writer(title, *layer, title_time))
+                return false;
+        }
         for (const Layer *layer : layers) {
             if (!is_live_layer(layer))
                 continue;
@@ -2740,7 +2784,7 @@ static gs_texture_t *render_gpu_hardware_depth_run_impl(
                     title, *layer, title_time))
                 return false;
         }
-        if (live == 0 || live == layers.size())
+        if ((live == 0 && live_surfaces.empty()) || live == layers.size())
             return false;
         /* A static transparent layer in front of a live one would have to be
          * drawn after it. */
@@ -2798,11 +2842,13 @@ static gs_texture_t *render_gpu_hardware_depth_run_impl(
         for (const std::vector<const Layer *> *list :
              {&opaque_layers, &transparent_layers}) {
             for (const Layer *layer : *list) {
-                if (!layer || is_live_layer(layer) != live_set ||
+                if (!layer ||
+                    (is_live_layer(layer) || (live_set && live_surfaces.count(layer))) != live_set ||
                     !fxm::transform3d::hardware_depth_writer(
                         title, *layer, title_time))
                     continue;
-                if (!(drawn = draw_depth_layer(*layer, true, nullptr, false)))
+                if (!(drawn = live_set ? draw_live(*layer, false)
+                                       : draw_depth_layer(*layer, true, nullptr, false)))
                     break;
             }
             if (!drawn)
@@ -2841,6 +2887,8 @@ static gs_texture_t *render_gpu_hardware_depth_run_impl(
                 key += 'L';
                 continue;
             }
+            if (live_surfaces.count(layer))
+                key += 'S';
             if (found != prepared_surfaces.end() && found->second.raster) {
                 key += '@' + std::to_string(reinterpret_cast<std::uintptr_t>(
                     found->second.raster->texture)) + ':' +
@@ -2887,6 +2935,7 @@ static gs_texture_t *render_gpu_hardware_depth_run_impl(
             if (!begin_target(nullptr))
                 return 0;
             bool ok = true;
+            session->surface_draw = SurfaceDraw::WithoutScene;
             for (const std::vector<const Layer *> *list :
                  {&opaque_layers, &transparent_layers}) {
                 for (const Layer *layer : *list) {
@@ -2898,6 +2947,7 @@ static gs_texture_t *render_gpu_hardware_depth_run_impl(
                 if (!ok)
                     break;
             }
+            session->surface_draw = SurfaceDraw::All;
             end_target();
             if (!ok)
                 return 0;
@@ -2941,9 +2991,9 @@ static gs_texture_t *render_gpu_hardware_depth_run_impl(
         for (const std::vector<const Layer *> *list :
              {&opaque_layers, &transparent_layers}) {
             for (const Layer *layer : *list) {
-                if (!is_live_layer(layer))
+                if (!is_live_layer(layer) && !live_surfaces.count(layer))
                     continue;
-                if (!(ok = draw_depth_layer(*layer, true)))
+                if (!(ok = draw_live(*layer, true)))
                     break;
             }
             if (!ok)
@@ -4292,7 +4342,8 @@ static gs_texture_t *render_gpu_session_locked(
      * "GPU raster set is incomplete". Fresh editor sessions hit this reliably;
      * OBS sources hit it nondeterministically depending on whether the live
      * first-frame raster happened to finish before the cache token arrived. */
-    if (!destination_composite && !session->frame_dirty &&
+    /* A ray traced picture still gathering samples is not finished. */
+    if (!destination_composite && !session->frame_dirty && !session->flux_refining &&
         gpu_session_final_matches_model(session)) {
         FXM_LOG_TRACE("RenderDiagnostics", QStringLiteral(
             "stage=session-render-return session=%1 render=%2 reason=clean-published time=%3 revision=%4 publishSerial=%5")
@@ -4303,6 +4354,7 @@ static gs_texture_t *render_gpu_session_locked(
             .arg(session->diagnostics_publish_serial));
         return session->final_texture;
     }
+    session->flux_refining = session->flux_loading = session->flux_unready = false; /* a traced run says so again */
 
     if (!destination_composite && session->use_gpu_cached_final) {
         if (!draw_global_gpu_frame_locked(
@@ -4661,8 +4713,12 @@ static gs_texture_t *render_gpu_session_locked(
                     camera_id)
                 break;
             auto *raster = gpu_session_layer_raster(session, *candidate);
-            if (!raster || !raster->texture)
-                break;
+            /* Nothing to draw, as an emptied text: it must not split the scene
+             * into runs, each replacing the other's ray traced set. */
+            if (!raster || !raster->texture) {
+                ++run_cursor;
+                continue;
+            }
             run.indices.push_back(candidate_index);
             run.layers.push_back(candidate);
             if (fxm::transform3d::hardware_depth_writer(

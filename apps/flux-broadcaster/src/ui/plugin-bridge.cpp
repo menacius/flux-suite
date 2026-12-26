@@ -3,6 +3,9 @@
 
 #include "engine-controller.h"
 #include "output-controller.h"
+#include "scene-switcher.h"
+#include "teleprompter-controller.h"
+#include "workspace.h"
 
 #include "engine/d3d12/d3d12-context.h"
 #include "engine/engine.h"
@@ -10,6 +13,7 @@
 #include "engine/plugins/plugin-manager.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QObject>
 
 #include <algorithm>
@@ -380,7 +384,214 @@ public:
         return created != 0;
     }
 
+    std::vector<PluginAction> actions() const
+    {
+        std::vector<PluginAction> out;
+        if (EngineController *controller = EngineController::instance())
+            for (const QVariant &entry : controller->m_pluginActions) {
+                const QVariantMap action = entry.toMap();
+                const auto text = [&action](const char *key) {
+                    return action.value(QLatin1String(key)).toString().toStdString();
+                };
+                out.push_back({text("id"), text("group"), text("label"), text("state"),
+                               action.value(QStringLiteral("holds")).toBool()});
+            }
+        return out;
+    }
+
+    bool runAction(const std::string &id, bool pressed)
+    {
+        EngineController *controller = EngineController::instance();
+        if (!controller)
+            return false;
+        const QString wanted = QString::fromStdString(id);
+        /* Let go: also of an action that is gone by now. */
+        bool known = !pressed;
+        for (const QVariant &entry : controller->m_pluginActions) {
+            const QVariantMap action = entry.toMap();
+            known = known || (action.value(QStringLiteral("id")).toString() == wanted &&
+                              action.value(QStringLiteral("enabled")).toBool());
+        }
+        if (known)
+            emit controller->pluginActionRequested(wanted, pressed);
+        return known;
+    }
+
+    /* The states go by the ids of the actions they belong to
+     * (qml/HotkeyActions.qml names the state of each action). */
+    std::vector<PluginState> states() const
+    {
+        std::vector<PluginState> out;
+        EngineController *controller = EngineController::instance();
+        OutputController *outputs = OutputController::instance();
+        if (!controller || !outputs)
+            return out;
+        const auto named = [](const char *text) { return QCoreApplication::translate("PluginStates", text); };
+        const auto add = [&out](const QString &id, const QString &group, const QString &label) {
+            out.push_back({id.toStdString(), group.toStdString(), label.toStdString()});
+        };
+        const QString general = named(QT_TRANSLATE_NOOP("PluginStates", "Broadcast"));
+        add(QStringLiteral("live"), general, named(QT_TRANSLATE_NOOP("PluginStates", "On air (Go Live)")));
+        add(QStringLiteral("streaming"), general, named(QT_TRANSLATE_NOOP("PluginStates", "Streaming")));
+        add(QStringLiteral("recording"), general, named(QT_TRANSLATE_NOOP("PluginStates", "Recording")));
+        add(QStringLiteral("replay"), general, named(QT_TRANSLATE_NOOP("PluginStates", "Replay buffer running")));
+        add(QStringLiteral("studio"), general, named(QT_TRANSLATE_NOOP("PluginStates", "Studio mode on")));
+        add(QStringLiteral("transitioning"), general, named(QT_TRANSLATE_NOOP("PluginStates", "Transition running")));
+        add(QStringLiteral("transitionTable"), general, named(QT_TRANSLATE_NOOP("PluginStates", "Transition table on")));
+        add(QStringLiteral("black"), general, named(QT_TRANSLATE_NOOP("PluginStates", "Faded to black")));
+        add(QStringLiteral("prompter"), general, named(QT_TRANSLATE_NOOP("PluginStates", "Teleprompter running")));
+
+        const QString group = named(QT_TRANSLATE_NOOP("PluginStates", "Outputs"));
+        for (const QVariant &entry : outputs->outputs()) {
+            const QVariantMap output = entry.toMap();
+            add(QStringLiteral("output.") + output.value(QStringLiteral("id")).toString(), group,
+                named(QT_TRANSLATE_NOOP("PluginStates", "%1: running")).arg(output.value(QStringLiteral("name")).toString()));
+        }
+        const QVariantMap targets = controller->hotkeyTargets();
+        for (const QVariant &entry : targets.value(QStringLiteral("scenes")).toList()) {
+            const QVariantMap scene = entry.toMap();
+            const QString id = scene.value(QStringLiteral("id")).toString();
+            const QString heading = named(QT_TRANSLATE_NOOP("PluginStates", "Scene: %1")).arg(scene.value(QStringLiteral("name")).toString());
+            add(QStringLiteral("scene.%1.program").arg(id), heading, named(QT_TRANSLATE_NOOP("PluginStates", "On the program")));
+            add(QStringLiteral("scene.%1.preview").arg(id), heading, named(QT_TRANSLATE_NOOP("PluginStates", "In the preview")));
+            for (const QVariant &item : scene.value(QStringLiteral("items")).toList())
+                add(QStringLiteral("item.%1.%2").arg(id, item.toMap().value(QStringLiteral("source")).toString()), heading,
+                    named(QT_TRANSLATE_NOOP("PluginStates", "“%1” is shown")).arg(item.toMap().value(QStringLiteral("name")).toString()));
+        }
+        const QString sources = named(QT_TRANSLATE_NOOP("PluginStates", "Sources"));
+        for (const auto &record : controller->m_sources)
+            add(QStringLiteral("source.%1.program").arg(record.id), sources,
+                named(QT_TRANSLATE_NOOP("PluginStates", "“%1” is on the program")).arg(record.name));
+        const QString audio = named(QT_TRANSLATE_NOOP("PluginStates", "Audio"));
+        for (const QVariant &entry : outputs->allChannels()) {
+            const QVariantMap channel = entry.toMap();
+            add(QStringLiteral("audio.%1.muted").arg(channel.value(QStringLiteral("source")).toString()), audio,
+                named(QT_TRANSLATE_NOOP("PluginStates", "%1: muted")).arg(channel.value(QStringLiteral("name")).toString()));
+        }
+        const QString media = named(QT_TRANSLATE_NOOP("PluginStates", "Media"));
+        for (const QVariant &entry : targets.value(QStringLiteral("media")).toList())
+            add(QStringLiteral("media.%1.playing").arg(entry.toMap().value(QStringLiteral("source")).toString()), media,
+                named(QT_TRANSLATE_NOOP("PluginStates", "%1: playing")).arg(entry.toMap().value(QStringLiteral("name")).toString()));
+        const QString keyer = named(QT_TRANSLATE_NOOP("PluginStates", "Downstream Keyer"));
+        const QString on = named(QT_TRANSLATE_NOOP("PluginStates", "%1: on"));
+        for (const QVariant &entry : controller->keyGroups())
+            add(QStringLiteral("keygroup.") + entry.toMap().value(QStringLiteral("group")).toString(), keyer,
+                on.arg(entry.toMap().value(QStringLiteral("name")).toString()));
+        for (const QVariant &entry : controller->keys())
+            if (const QVariantMap key = entry.toMap(); key.value(QStringLiteral("group")).toInt() == 0)
+                add(keyState(key), keyer, on.arg(key.value(QStringLiteral("name")).toString()));
+        const QString graphics = named(QT_TRANSLATE_NOOP("PluginStates", "Graphics"));
+        for (const QVariant &entry : controller->graphics())
+            add(QStringLiteral("graphic.") + entry.toMap().value(QStringLiteral("id")).toString(), graphics,
+                named(QT_TRANSLATE_NOOP("PluginStates", "%1: on air")).arg(entry.toMap().value(QStringLiteral("name")).toString()));
+        for (const QVariant &entry : controller->cameras()) {
+            const QVariantMap camera = entry.toMap();
+            add(QStringLiteral("camera.%1.%2").arg(camera.value(QStringLiteral("source")).toString(),
+                                                    camera.value(QStringLiteral("camera")).toString()),
+                named(QT_TRANSLATE_NOOP("PluginStates", "Cameras: %1")).arg(camera.value(QStringLiteral("sourceName")).toString()),
+                named(QT_TRANSLATE_NOOP("PluginStates", "%1: on the program")).arg(camera.value(QStringLiteral("name")).toString()));
+        }
+        if (const SceneSwitcher *switcher = SceneSwitcher::instance()) {
+            const QString macros = named(QT_TRANSLATE_NOOP("PluginStates", "Scene Automations"));
+            for (const QVariant &entry : switcher->macros())
+                add(QStringLiteral("macro.") + entry.toMap().value(QStringLiteral("id")).toString(), macros,
+                    named(QT_TRANSLATE_NOOP("PluginStates", "%1: its conditions are true")).arg(entry.toMap().value(QStringLiteral("name")).toString()));
+        }
+        return out;
+    }
+
+    int state(const std::string &wanted) const
+    {
+        EngineController *controller = EngineController::instance();
+        OutputController *outputs = OutputController::instance();
+        if (!controller || !outputs)
+            return -1;
+        const QString id = QString::fromStdString(wanted);
+        if (id == QLatin1String("live"))
+            return outputs->live();
+        if (id == QLatin1String("streaming"))
+            return outputs->streaming();
+        if (id == QLatin1String("recording"))
+            return outputs->recording();
+        if (id == QLatin1String("studio"))
+            return controller->studioMode();
+        if (id == QLatin1String("transitioning"))
+            return controller->transitioning();
+        if (id == QLatin1String("transitionTable"))
+            return controller->property("transitionTableEnabled").toBool();
+        if (id == QLatin1String("black"))
+            return controller->fadedToBlack();
+        if (id == QLatin1String("prompter")) {
+            const Teleprompter *prompter = Teleprompter::instance();
+            return prompter ? int(prompter->playing()) : 0;
+        }
+        if (id == QLatin1String("replay")) {
+            for (const QVariant &entry : outputs->outputs())
+                if (entry.toMap().value(QStringLiteral("kind")).toString() == QLatin1String("replay") &&
+                    outputs->outputActive(entry.toMap().value(QStringLiteral("id")).toString()))
+                    return 1;
+            return 0;
+        }
+        const QString kind = id.section(QLatin1Char('.'), 0, 0), rest = id.section(QLatin1Char('.'), 1);
+        const QString first = rest.section(QLatin1Char('.'), 0, 0), second = rest.section(QLatin1Char('.'), 1);
+        if (kind == QLatin1String("output"))
+            return outputs->outputActive(rest);
+        if (kind == QLatin1String("scene")) {
+            if (!controller->findScene(SceneId(first.toULongLong())))
+                return -1;
+            return first.toInt() == (second == QLatin1String("preview")
+                                         ? (controller->studioMode() ? controller->previewSceneId() : 0)
+                                         : controller->programSceneId());
+        }
+        if (kind == QLatin1String("item"))
+            return controller->sceneItemState(first.toInt(), second.toInt());
+        if (kind == QLatin1String("source"))
+            return controller->findSource(SourceId(first.toULongLong())) ? int(controller->sourceShown(first.toInt(), false))
+                                                                         : -1;
+        if (kind == QLatin1String("audio")) {
+            const QString source = rest.section(QLatin1Char('.'), 0, -2);
+            for (const QVariant &entry : outputs->allChannels())
+                if (entry.toMap().value(QStringLiteral("source")).toString() == source)
+                    return entry.toMap().value(QStringLiteral("muted")).toBool();
+        } else if (kind == QLatin1String("media")) {
+            const QVariantMap media = controller->mediaState(first.toInt());
+            if (!media.isEmpty())
+                return !media.value(QStringLiteral("paused")).toBool() && !media.value(QStringLiteral("ended")).toBool();
+        } else if (kind == QLatin1String("keygroup")) {
+            for (const QVariant &entry : controller->keyGroups())
+                if (entry.toMap().value(QStringLiteral("group")).toString() == rest)
+                    return entry.toMap().value(QStringLiteral("on")).toBool();
+        } else if (kind == QLatin1String("key")) {
+            for (const QVariant &entry : controller->keys())
+                if (const QVariantMap key = entry.toMap();
+                    key.value(QStringLiteral("group")).toInt() == 0 && keyState(key) == id)
+                    return key.value(QStringLiteral("on")).toBool();
+        } else if (kind == QLatin1String("graphic")) {
+            for (const QVariant &entry : controller->graphics())
+                if (entry.toMap().value(QStringLiteral("id")).toString() == rest)
+                    return entry.toMap().value(QStringLiteral("active")).toBool();
+        } else if (kind == QLatin1String("camera")) {
+            const QVariantMap camera = controller->cameraState(first.toInt(), second);
+            if (!camera.isEmpty())
+                return camera.value(QStringLiteral("inProgram")).toBool();
+        } else if (kind == QLatin1String("macro")) {
+            if (const SceneSwitcher *switcher = SceneSwitcher::instance())
+                for (const QVariant &entry : switcher->macros())
+                    if (entry.toMap().value(QStringLiteral("id")).toString() == rest)
+                        return switcher->active().contains(QVariant(rest.toInt()));
+        }
+        return -1;
+    }
+
 private:
+    /* By what it shows, as its hotkeys: key numbers are not kept. */
+    static QString keyState(const QVariantMap &key)
+    {
+        const bool scene = key.value(QStringLiteral("kind")).toString() == QLatin1String("scene");
+        return QStringLiteral("key.%1.%2").arg(scene ? QStringLiteral("scene") : QStringLiteral("source"),
+                                                key.value(scene ? QStringLiteral("scene") : QStringLiteral("source")).toString());
+    }
+
     PluginBridge()
     {
         connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
@@ -483,6 +694,21 @@ void install_plugin_services()
         if (EngineController *controller = EngineController::instance())
             controller->setPluginDockBadge(QString::fromStdString("plugin:" + plugin + "/" + dock), int(badge),
                                            int(alternate));
+    };
+    services.actions = [] { return PluginBridge::instance().actions(); };
+    services.runAction = [](const std::string &id, bool pressed) { return PluginBridge::instance().runAction(id, pressed); };
+    services.states = [] { return PluginBridge::instance().states(); };
+    services.state = [](const std::string &id) { return PluginBridge::instance().state(id); };
+    services.automationChanged = [] {
+        if (SceneSwitcher *switcher = SceneSwitcher::instance())
+            switcher->look();
+    };
+    services.collection = [] { return Workspace::instance()->collection().toStdString(); };
+    services.dataFolder = [](const std::string &plugin) {
+        const QString folder =
+            Workspace::instance()->dataRoot() + QStringLiteral("/plugin-config/") + QString::fromStdString(plugin);
+        QDir().mkpath(folder);
+        return folder.toStdString();
     };
     services.language = [] { return Languages::instance()->current().toStdString(); };
     PluginManager::instance().setAppServices(std::move(services));

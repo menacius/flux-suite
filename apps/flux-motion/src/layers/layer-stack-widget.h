@@ -53,7 +53,11 @@ public:
     explicit LayerStack(QWidget *parent = nullptr);
 
     void set_title(std::shared_ptr<Title> t);
+    /* Rebuilds the whole list from the title. */
     void refresh();
+    /* Same result after an edit made elsewhere, but keeps the rows that still
+     * show the title as it is. Cheap enough for every step of a drag. */
+    void refresh_changed();
     void set_selected_layer(const std::string &layer_id);
     void set_selected_layers(const std::vector<std::string> &layer_ids);
     void set_layer_clipboard_available(bool available);
@@ -148,15 +152,20 @@ private slots:
     void show_layer_context_menu(const QPoint &pos);
 
 private:
-    void populate();
+    void populate(bool only_changed = false);
+    /* The next refresh_changed() builds this owner's row again. */
+    void forget_row(const std::string &owner_id);
     void update_property_rows();
     void sync_order_from_list();
     void refresh_layer_row_backgrounds();
+    /* Move up, move down and delete, for the selection the list shows. */
+    void update_selection_buttons();
     void populate_column_menu(QMenu *menu);
     void apply_column_visibility(bool resize_pane);
     std::string selected_id() const;
 
     std::shared_ptr<Title> title_;
+    const Title *listed_title_ = nullptr; /* whose rows are shown */
     QListWidget  *list_     = nullptr;
     QToolButton  *btn_add_  = nullptr;
     QToolButton  *btn_move_up_ = nullptr;
@@ -164,4 +173,6 @@ private:
     QToolButton  *btn_del_       = nullptr;
     bool          layer_clipboard_available_ = false;
     double        playhead_ = 0.0;
+    /* The layers offered by the selectors of the rows now in the list. */
+    QString       selector_choices_;
 };

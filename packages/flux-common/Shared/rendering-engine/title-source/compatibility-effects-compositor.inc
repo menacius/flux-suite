@@ -1165,19 +1165,40 @@ static bool layer_has_non_transform_animation(const Layer &layer)
            layer_has_non_text_raster_animation(layer);
 }
 
+/* Whether the raster can change while everything its cache key evaluates (the
+ * box, the stroke offset, the trimmed path) stands still. A path that has been
+ * drawn in full, or not yet, keeps its raster. */
+static bool layer_raster_follows_time(const Layer &layer)
+{
+    if (!layer_has_non_transform_animation(layer))
+        return false;
+    const auto trims = [](const LayerEffect &effect) {
+        return effect.type == LayerEffectType::TrimPaths;
+    };
+    if (std::none_of(layer.effects.begin(), layer.effects.end(), trims))
+        return true;
+    Layer rest = layer;
+    rest.effects.erase(std::remove_if(rest.effects.begin(), rest.effects.end(), trims),
+                       rest.effects.end());
+    return layer_has_non_transform_animation(rest);
+}
+
 static QRect image_alpha_bounds(const QImage &image)
 {
     if (image.isNull()) return QRect();
     int min_x = image.width(), min_y = image.height(), max_x = -1, max_y = -1;
     for (int y = 0; y < image.height(); ++y) {
+        /* From each end, up to the bounds so far. */
         const QRgb *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
-        for (int x = 0; x < image.width(); ++x) {
-            if (qAlpha(row[x]) == 0) continue;
-            min_x = std::min(min_x, x);
-            min_y = std::min(min_y, y);
-            max_x = std::max(max_x, x);
-            max_y = std::max(max_y, y);
-        }
+        int first = 0;
+        while (first < image.width() && qAlpha(row[first]) == 0) ++first;
+        if (first == image.width()) continue;
+        int last = image.width() - 1;
+        while (last > max_x && qAlpha(row[last]) == 0) --last;
+        min_x = std::min(min_x, first);
+        max_x = std::max(max_x, last);
+        min_y = std::min(min_y, y);
+        max_y = y;
     }
     return max_x >= min_x ? QRect(QPoint(min_x, min_y), QPoint(max_x, max_y)) : QRect();
 }
@@ -1469,7 +1490,7 @@ static std::string effect_layer_cache_key(const TitleSourceData *data, const Tit
     const bool transition_active =
         !ignore_general_transitions && evaluate_layer_general_transitions(
             layer.transitions, layer.in_time, layer.out_time, title_time).active;
-    if (force_time_key || layer_has_non_transform_animation(layer) ||
+    if (force_time_key || layer_raster_follows_time(layer) ||
         layer.type == LayerType::Ticker || transition_active)
         key << "|time=" << (int64_t)std::llround(t * 1000.0);
 

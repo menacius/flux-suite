@@ -161,6 +161,9 @@ private:
     /* With m_mutex held: the file is to be closed, nothing shows it. */
     bool closedLocked() const { return !m_network && m_settings.closeWhenInactive && !m_inUse; }
     bool playlistLocked() const { return m_settings.playlist.size() > 1; }
+    /* With m_mutex held: paused, or playing only until the picture of the
+     * place a paused file was sought to has been shown. */
+    bool pausedLocked() const { return m_paused || m_pauseAt > 0; }
     /* With m_mutex held: the item after the one playing, or -1 at the end of
      * a playlist that stops there. */
     int nextItemLocked();
@@ -199,6 +202,8 @@ private:
     bool m_resume = false; /* opened again where it was */
     double m_audioEnd = 0;  /* seconds from the file's start, of the sound handed over */
     bool m_keepPaused = false; /* pause again after the restart or seek asked for */
+    double m_pauseAt = -1;     /* that pause is to come: when; -1: none */
+    double m_pauseAtPosition = 0; /* and where in the file, seconds */
     bool m_looking = false;    /* held on a picture by hold(): not ready to start */
     double m_waitAt = 0;       /* where Command::Wait stands it, seconds */
     bool m_held = false; /* paused for being out of the program, not by the user */

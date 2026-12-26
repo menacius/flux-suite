@@ -165,10 +165,8 @@ FluxWindow {
         refresh()
     }
     /* Scene: the scenes it can show (not the one being edited). */
-    readonly property var sceneChoices: {
-        EngineController.scenes
-        return EngineController.targets("scene").map(t => ({ id: t.id, label: t.label }))
-    }
+    readonly property var sceneChoices: EngineController.scenes.length > 0
+        ? EngineController.targets("scene").map(t => ({ id: t.id, label: t.label })) : []
     Timer {
         interval: 250
         repeat: true
@@ -263,9 +261,10 @@ FluxWindow {
 
             ColumnLayout {
                 id: body
-                x: 14
+                /* Not wider than reads well, in a maximised window. */
+                x: Math.max(14, (scroller.width - width) / 2)
                 y: 12
-                width: scroller.width - 28
+                width: Math.min(scroller.width - 28, 960)
                 spacing: 8
 
                 /* Sound: the mixer's settings and the sync. */
@@ -419,10 +418,16 @@ FluxWindow {
                 /* How its layer in the edited scene mixes with what is under it. */
                 SettingRow {
                     id: blendRow
+                    /* The selected layer's own, else its first in the scene, as
+                     * sourceBlend() has it. The layers and the selected one are
+                     * used, not just read: the QML compiler drops a read whose
+                     * value goes nowhere, and this would not follow them. */
                     readonly property string current: {
-                        EngineController.layers
-                        EngineController.layer
-                        return win.visible ? EngineController.sourceBlend(win.sourceId) : ""
+                        const count = EngineController.layers.length
+                        const selected = EngineController.layer
+                        if (!win.visible || count === 0) return ""
+                        return selected.source === win.sourceId ? selected.blend
+                                                                : EngineController.sourceBlend(win.sourceId)
                     }
                     visible: win.tab === "general" && win.hasPicture && current !== ""
                     label: qsTr("Blending mode")
@@ -611,8 +616,8 @@ FluxWindow {
                 }
                 Hint {
                     visible: win.tab === "general" && win.kindId === "plugin"
-                    text: (win.info.pluginParams || []).length === 0 && String(win.info.status || "").indexOf(qsTranslate("Engine", "The plugin for %1 is not installed").split("%1").pop()) >= 0
-                          ? qsTr("Install its plugin again and restart Flux Broadcaster to see this source.")
+                    text: (win.info.pluginParams || []).length === 0 && String(win.info.status || "").indexOf(qsTranslate("Engine", "The plugin for %1 is not installed or is turned off").split("%1").pop()) >= 0
+                          ? qsTr("Install its plugin, or turn it on in Settings → Plugins, and restart Flux Broadcaster to see this source.")
                           : qsTr("A change starts the source again.")
                 }
 
@@ -1182,6 +1187,162 @@ FluxWindow {
                     FluxButton { id: colorButton; text: qsTr("Choose…"); compact: true
                                  onClicked: colorPopup.choose(colorButton, win.settings.color || "#202a44",
                                                               (c) => win.set("color", String(c)), true, qsTr("Colour")) }
+                }
+
+                /* Virtual set */
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "virtual_set"
+                    label: qsTr("Set")
+                    SettingChoice {
+                        Layout.fillWidth: true
+                        options: win.kindId === "virtual_set" ? EngineController.targets("virtual_set") : []
+                        value: win.settings.set || "newsroom"
+                        onChosen: (id) => {
+                            /* The places keep their scenes; each set has its own cameras. */
+                            EngineController.setSourceSettings(win.sourceId, { set: id, camera: "wide" })
+                            win.refresh()
+                        }
+                    }
+                }
+                Loader {
+                    Layout.fillWidth: true
+                    active: win.visible && win.tab === "general" && win.kindId === "virtual_set"
+                    visible: active
+                    sourceComponent: CameraControls { source: win.sourceId }
+                }
+
+                /* The pictures standing in the set: scenes (a keyed camera), a
+                 * card for each place, as a graphic's scene masks have. */
+                FormHeading { visible: win.tab === "general" && win.kindId === "virtual_set"; text: Theme.capitals(qsTr("Presenters and screen")); Layout.topMargin: 6 }
+                FormHint {
+                    visible: win.tab === "general" && win.kindId === "virtual_set"
+                    Layout.fillWidth: true
+                    text: qsTr("Choose a scene for each place, for example a scene with a camera and a chroma key.")
+                }
+                Repeater {
+                    model: win.kindId === "virtual_set" ? EngineController.targets("virtual_set_slot:" + (win.settings.set || "newsroom")) : []
+                    delegate: Rectangle {
+                        id: slot
+                        required property var modelData
+                        readonly property string key: modelData.id
+                        readonly property bool used: Number(win.settings[key] || 0) > 0
+                        function value(suffix, base) { return Number(win.settings[key + suffix] ?? base) }
+                        function put(suffix, value) { win.set(key + suffix, value.toFixed(2)) }
+                        visible: win.tab === "general"
+                        Layout.fillWidth: true
+                        implicitHeight: place.implicitHeight + 16
+                        color: Theme.raised
+                        border.color: Theme.border
+                        radius: Theme.r(8)
+                        ColumnLayout {
+                            id: place
+                            x: 8; y: 8
+                            width: parent.width - 16
+                            spacing: 6
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: slot.modelData.label
+                                    elide: Text.ElideRight
+                                    color: Theme.text
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.fontSize
+                                    font.weight: Font.DemiBold
+                                }
+                                SettingChoice {
+                                    iconName: "scene"
+                                    Layout.preferredWidth: 220
+                                    options: EngineController.targets("virtual_set_scene")
+                                    value: String(win.settings[slot.key] || "0")
+                                    missing: qsTr("(not found)")
+                                    onChosen: (id) => win.set(slot.key, id)
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                visible: slot.used
+                                spacing: 10
+                                MaskPad {
+                                    Layout.alignment: Qt.AlignTop
+                                    valueX: slot.value("X", 0)
+                                    valueY: -slot.value("Y", 0)
+                                    step: 0.01
+                                    fineStep: 0.002
+                                    decimals: 2
+                                    limitX: 2
+                                    limitY: 1
+                                    onMoved: (x, y) => { slot.put("X", x); slot.put("Y", -y) }
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignTop
+                                    spacing: 2
+                                    Text {
+                                        text: qsTr("X %1   Y %2").arg(slot.value("X", 0).toFixed(2) + " m").arg(slot.value("Y", 0).toFixed(2) + " m")
+                                        color: Theme.muted
+                                        font.family: Theme.monoFamily
+                                        font.pixelSize: Theme.smallFontSize
+                                    }
+                                    FormDial {
+                                        label: qsTr("Size"); from: 40; to: 200; step: 1; base: 100; unit: "%"
+                                        value: slot.value("Size", 100)
+                                        onTurned: (v) => slot.put("Size", v)
+                                    }
+                                    FluxButton { text: qsTr("Center"); compact: true; onClicked: { slot.put("X", 0); slot.put("Y", 0) } }
+                                }
+                            }
+                            FormDial {
+                                visible: slot.used
+                                label: qsTr("Brightness"); from: 50; to: 150; step: 1; base: 100; unit: "%"
+                                value: slot.value("Brightness", 100)
+                                onTurned: (v) => slot.put("Brightness", v)
+                            }
+                            FormDial {
+                                visible: slot.used
+                                label: qsTr("Warmth"); from: -100; to: 100; step: 1; base: 0
+                                value: slot.value("Warmth", 0)
+                                onTurned: (v) => slot.put("Warmth", v)
+                            }
+                        }
+                    }
+                }
+                /* How the presenters are tied to the set. */
+                Rectangle {
+                    visible: win.tab === "general" && win.kindId === "virtual_set"
+                    Layout.fillWidth: true
+                    implicitHeight: ties.implicitHeight + 16
+                    color: Theme.raised
+                    border.color: Theme.border
+                    radius: Theme.r(8)
+                    ColumnLayout {
+                        id: ties
+                        x: 8; y: 8
+                        width: parent.width - 16
+                        spacing: 6
+                        Text {
+                            text: qsTr("Blend with the set")
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSize
+                            font.weight: Font.DemiBold
+                        }
+                        Repeater {
+                            model: win.kindId === "virtual_set"
+                                   ? [{ key: "lightWrap", label: qsTr("Light wrap"), base: 35 },
+                                      { key: "contactShadow", label: qsTr("Contact shadow"), base: 60 },
+                                      { key: "colorMatch", label: qsTr("Colour match"), base: 50 }]
+                                   : []
+                            delegate: FormDial {
+                                required property var modelData
+                                label: modelData.label
+                                from: 0; to: 100; step: 1; base: modelData.base; unit: "%"
+                                value: Number(win.settings[modelData.key] ?? modelData.base)
+                                onTurned: (v) => win.set(modelData.key, v.toFixed(0))
+                            }
+                        }
+                    }
                 }
 
                 /* Flux Motion title */

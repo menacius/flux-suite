@@ -1,5 +1,7 @@
 #include "engine.h"
 
+#include "plugins/video-filters.h"
+
 #include "media/media-clock.h"
 #include "sources/browser-source.h"
 #include "sources/whip-source.h"
@@ -8,6 +10,7 @@
 #include "sources/generator-sources.h"
 #include "sources/graphics-capture-source.h"
 #include "sources/image-source.h"
+#include "sources/virtual-set-source.h"
 #include "sources/scene-source.h"
 #include "sources/slideshow-source.h"
 #include "sources/media-source.h"
@@ -62,6 +65,7 @@ Engine::~Engine()
 {
     stop();
     m_context->waitForGpu();
+    PluginVideoFilters::instance().clear();
     {
         std::lock_guard lock(m_reaperMutex);
         m_reaperStop = true;
@@ -233,10 +237,10 @@ void Engine::addConversionPass(RenderGraph &graph, RGHandle feed, RGHandle targe
     graph.markOutput(target);
 }
 
-void Engine::addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor, bool keepAlpha)
+void Engine::addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monitor, bool keepAlpha, bool sceneFeed)
 {
     const CompositorPipelines &pipelines = *m_pipelines;
-    graph.addPass("Monitor", [canvas, monitor, keepAlpha, &pipelines](PassContext &pass) {
+    graph.addPass("Monitor", [canvas, monitor, keepAlpha, sceneFeed, &pipelines](PassContext &pass) {
         ID3D12GraphicsCommandList *list = pass.list();
         const RGTextureDesc &desc = pass.desc(monitor);
         const D3D12_CPU_DESCRIPTOR_HANDLE rtv = pass.rtv(monitor);
@@ -246,7 +250,9 @@ void Engine::addMonitorPass(RenderGraph &graph, RGHandle canvas, RGHandle monito
         list->RSSetViewports(1, &viewport);
         list->RSSetScissorRects(1, &scissor);
         list->SetGraphicsRootSignature(pipelines.rootSignature());
-        list->SetPipelineState(pipelines.get(keepAlpha ? Pipeline::MonitorAlpha : Pipeline::Monitor));
+        list->SetPipelineState(pipelines.get(sceneFeed   ? Pipeline::SceneFeed
+                                             : keepAlpha ? Pipeline::MonitorAlpha
+                                                         : Pipeline::Monitor));
         list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
                                              pass.srvTable({pass.srv(canvas), pass.srv(canvas)}));
         const DrawConstants constants = full_target_constants();
@@ -375,6 +381,9 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
         case SourceKind::Image:
             source = std::make_shared<ImageSource>(setting(settings, "path"));
             break;
+        case SourceKind::VirtualSet:
+            source = std::make_shared<VirtualSetSource>(*m_context, settings);
+            break;
         case SourceKind::Scene:
             source = std::make_shared<SceneSource>(SceneId(std::strtoull(setting(settings, "scene", "0").c_str(), nullptr, 10)));
             break;
@@ -407,6 +416,12 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
     m_nextSourceId = std::max(m_nextSourceId, id + 1);
     m_sources[id] = std::move(source);
     return id;
+}
+
+void Engine::configureVirtualSet(SourceId id, const SourceSettings &settings, const render::CameraClock &clock)
+{
+    if (const auto set = std::dynamic_pointer_cast<VirtualSetSource>(source(id)))
+        set->configure(settings, clock);
 }
 
 SourceId Engine::reserveSourceId(SourceId id)
@@ -473,6 +488,32 @@ void Engine::setTitleScope(const std::string &scope)
         old->retire();
 }
 
+void Engine::setMotionRayTracing(bool on)
+{
+    std::lock_guard lock(m_motionMutex);
+    m_motionRayTracing = on;
+    if (m_motion)
+        m_motion->setRayTracing(on);
+}
+
+void Engine::setRayReconstruction(bool on)
+{
+    VirtualSetSource::setRayReconstruction(on);
+    std::lock_guard lock(m_motionMutex);
+    m_rayReconstruction = on;
+    if (m_motion)
+        m_motion->setRayReconstruction(on);
+}
+
+void Engine::setUpscaling(flux::render::Upscaler upscaler, flux::render::UpscaleQuality quality)
+{
+    VirtualSetSource::setUpscaling(upscaler, quality);
+    std::lock_guard lock(m_motionMutex);
+    m_upscaling = {int(upscaler), int(quality)};
+    if (m_motion)
+        m_motion->setUpscaling(m_upscaling.first, m_upscaling.second);
+}
+
 std::shared_ptr<MotionLink> Engine::motion()
 {
     std::lock_guard lock(m_motionMutex);
@@ -485,9 +526,18 @@ std::shared_ptr<MotionLink> Engine::motion()
         }
         m_motion = std::make_shared<MotionLink>(m_context->adapterLuid(), fps);
         m_motion->setScope(m_titleScope);
+        m_motion->setRayTracing(m_motionRayTracing);
+        m_motion->setRayReconstruction(m_rayReconstruction);
+        m_motion->setUpscaling(m_upscaling.first, m_upscaling.second);
         m_motion->setGrid(tickGrid());
     }
     return m_motion;
+}
+
+void *Engine::rendererProcess()
+{
+    std::lock_guard lock(m_motionMutex);
+    return m_motion ? m_motion->duplicateProcess() : nullptr;
 }
 
 /* A source's sound is heard while it is in the program: a visible layer of
@@ -506,6 +556,9 @@ void Engine::updateOnAir(const RenderState &state, double time)
             if (const auto *scene = dynamic_cast<const SceneSource *>(source.get()))
                 sceneSources[id] = scene->scene();
     }
+    /* A set seen from another of its cameras plays and sounds, but its own
+     * picture is not drawn unless some layer shows that too. */
+    std::set<SourceId> drawn, elsewhere;
     const auto shown = [&](SceneId root) {
         std::set<SourceId> sources;
         std::set<SceneId> visited;
@@ -520,8 +573,11 @@ void Engine::updateOnAir(const RenderState &state, double time)
                     if (!layer.drawn(time))
                         continue;
                     sources.insert(layer.source);
+                    if (layer.view)
+                        sources.insert(layer.view);
+                    (layer.view ? elsewhere : drawn).insert(layer.source);
                     if (const auto nested = sceneSources.find(layer.source); nested != sceneSources.end())
-                        pending.push_back(nested->second);
+                        pending.push_back(layer.shownScene ? layer.shownScene : nested->second);
                 }
             };
             if (const Scene *scene = state.find(id)) {
@@ -577,12 +633,15 @@ void Engine::updateOnAir(const RenderState &state, double time)
         if (shows <= 0.0f && key.to <= 0.0f)
             continue;
         const std::set<SourceId> in = key.scene ? shown(key.scene) : std::set<SourceId>{key.source};
+        if (!key.scene)
+            drawn.insert(key.source);
         for (const SourceId id : in)
             keyed[id] = std::max(keyed[id], shows);
     }
 
     /* A title in a source preview (the source settings, the sources dock)
-     * is shown too: the title server draws only titles in use. */
+     * is shown too: the title server draws only titles in use. So is a file
+     * that is closed while nothing shows it. */
     std::vector<SourceId> previewed;
     {
         std::lock_guard lock(m_previewMutex);
@@ -593,24 +652,43 @@ void Engine::updateOnAir(const RenderState &state, double time)
     };
 
     std::lock_guard lock(m_sourceMutex);
-    for (const auto &[scene, users] : feeds) {
-        bool onProgram = false, onPreview = false;
-        for (const SourceId user : users) {
-            const auto found = m_sources.find(user);
-            const auto *title =
-                found == m_sources.end() ? nullptr : dynamic_cast<const TitleSource *>(found->second.get());
-            if (!title)
+    /* Inputs nest (a camera view in a window, pictures in that set): a few
+     * rounds reach the innermost. */
+    for (int round = 0; round < 3; ++round) {
+        /* The scenes standing inside a virtual set are where the set is. */
+        for (const auto &[id, source] : m_sources) {
+            const auto *set = dynamic_cast<const VirtualSetSource *>(source.get());
+            if (!set)
                 continue;
-            const MotionCueStatus cue = title->cueStatus();
-            onProgram = onProgram || ((program.count(user) || keyed.count(user)) && (cue.active || cue.pending));
-            onPreview = onPreview || preview.count(user);
+            for (const SceneId scene : set->inputScenes()) {
+                const std::set<SourceId> in = shown(scene);
+                if (program.count(id) || keyed.count(id))
+                    program.insert(in.begin(), in.end());
+                if (preview.count(id))
+                    preview.insert(in.begin(), in.end());
+                if (projected.count(id))
+                    projected.insert(in.begin(), in.end());
+            }
         }
-        std::set<SourceId> inScene = shown(scene);
-        if (onPreview)
-            preview.insert(inScene.begin(), inScene.end());
-        if (onProgram)
-            program.insert(inScene.begin(), inScene.end());
-        projected.merge(inScene);
+        for (const auto &[scene, users] : feeds) {
+            bool onProgram = false, onPreview = false;
+            for (const SourceId user : users) {
+                const auto found = m_sources.find(user);
+                const auto *title =
+                    found == m_sources.end() ? nullptr : dynamic_cast<const TitleSource *>(found->second.get());
+                if (!title)
+                    continue;
+                const MotionCueStatus cue = title->cueStatus();
+                onProgram = onProgram || ((program.count(user) || keyed.count(user)) && (cue.active || cue.pending));
+                onPreview = onPreview || preview.count(user);
+            }
+            std::set<SourceId> inScene = shown(scene);
+            if (onPreview)
+                preview.insert(inScene.begin(), inScene.end());
+            if (onProgram)
+                program.insert(inScene.begin(), inScene.end());
+            projected.merge(inScene);
+        }
     }
     for (const auto &[id, source] : m_sources) {
         if (!source)
@@ -633,9 +711,11 @@ void Engine::updateOnAir(const RenderState &state, double time)
         source->presence()->preview.set(time, level(preview.count(id) > 0, previewNext.count(id) > 0));
         source->setOnAir(held || (in && (!moving || out)) ? OnAir::On
                          : in ? entering : out ? exiting : OnAir::Off, time);
-        source->setInUse(held || in || out || preview.count(id) > 0 || previewNext.count(id) > 0 ||
-                         projected.count(id) > 0 ||
-                         (source->kind() == SourceKind::Title && isPreviewed(id)));
+        const bool pictured = drawn.count(id) || !elsewhere.count(id);
+        source->setInUse((pictured && (held || in || out || preview.count(id) > 0 || previewNext.count(id) > 0 ||
+                                       projected.count(id) > 0)) ||
+                         ((source->kind() == SourceKind::Title || source->kind() == SourceKind::Media) &&
+                          isPreviewed(id)));
     }
 }
 
@@ -916,7 +996,7 @@ std::vector<Engine::ProjectorDraw> Engine::dueProjectors(const RenderState &stat
             slot = (slot + 1) % kOutputSlots;
         if (p.states[slot].interfaceValue)
             m_context->waitOnQueue(m_interfaceFence.Get(), p.states[slot].interfaceValue,
-                                   "the interface to finish reading a projector picture");
+                                   "the interface to finish reading a projector picture", true);
         draws.push_back({projector, p.spec, p.ring.textures[slot].Get(), width, height, slot});
     }
     return draws;
@@ -1054,22 +1134,36 @@ void Engine::addSceneFeedPasses(RenderGraph &graph, SourceFrameContext &frame, c
         }
         if (!ring.ready)
             continue;
-        const RGHandle picture = graph.createTexture({ring.width, ring.height, kCanvasFormat}, "Mask scene");
-        m_compositor.buildScene(frame, state, scene, kMainCanvas, picture, ring.width, ring.height, lookup, true);
+        /* Transparent where the scene draws nothing: the mask then shows what
+         * the graphic has behind it, not black. */
+        RGTextureDesc desc{ring.width, ring.height, kCanvasFormat};
+        desc.clear = {0, 0, 0, 0};
+        const RGHandle picture = graph.createTexture(desc, "Mask scene");
+        m_compositor.buildScene(frame, state, scene, kMainCanvas, picture, ring.width, ring.height, lookup, true,
+                                0.0f);
         ++ring.serial;
         const RGHandle target = graph.importTexture(ring.textures[ring.serial % 3].Get(),
                                                     {ring.width, ring.height, kSdrFormat},
                                                     D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON,
                                                     "Mask scene feed");
-        addMonitorPass(graph, picture, target);
+        addMonitorPass(graph, picture, target, true, true);
         frame.afterSubmit.emplace_back(ring.ready, ring.serial);
     }
 }
 
 EngineStats Engine::stats() const
 {
+    double graphics = 0;
+    {
+        std::lock_guard lock(m_motionMutex);
+        if (m_motion)
+            graphics = m_motion->gpuFrameMs();
+    }
     std::lock_guard lock(m_statsMutex);
-    return m_stats;
+    EngineStats result = m_stats;
+    result.gpuGraphicsMs = graphics;
+    result.gpuFrameMs += graphics;
+    return result;
 }
 
 void Engine::start()
@@ -1148,10 +1242,16 @@ void Engine::collectThumbnails(const RenderState &state)
     if (changed)
         ++m_thumbSerial;
 
+    /* Oldest first: the newest picture of a source is the one kept. */
+    std::vector<ThumbSlot *> arrived;
+    for (ThumbSlot &slot : m_previewSlots)
+        if (slot.pending && slot.fence <= completed)
+            arrived.push_back(&slot);
+    std::sort(arrived.begin(), arrived.end(),
+              [](const ThumbSlot *a, const ThumbSlot *b) { return a->fence < b->fence; });
     bool previewed = false;
-    for (ThumbSlot &slot : m_previewSlots) {
-        if (!slot.pending || slot.fence > completed)
-            continue;
+    for (ThumbSlot *done : arrived) {
+        ThumbSlot &slot = *done;
         SceneThumbnail picture;
         if (!readBack(slot, picture))
             continue;
@@ -1162,8 +1262,16 @@ void Engine::collectThumbnails(const RenderState &state)
             previewed = true;
         }
     }
-    if (previewed)
+    if (previewed) {
         ++m_previewSerial;
+        std::function<void()> listener;
+        {
+            std::lock_guard lock(m_previewMutex);
+            listener = m_previewListener;
+        }
+        if (listener)
+            listener();
+    }
 }
 
 bool Engine::readBack(ThumbSlot &slot, SceneThumbnail &out)
@@ -1262,43 +1370,55 @@ bool Engine::sourcePreview(SourceId id, SceneThumbnail &out) const
     return true;
 }
 
-/* Every other frame while a preview is asked for, the next source in turn
- * into a free slot, whole and at its own aspect. */
-Engine::ThumbSlot *Engine::addSourcePreviewPass(RenderGraph &graph, SourceFrameContext &frame,
-                                                const std::map<SourceId, std::shared_ptr<Source>> &sources,
-                                                const Compositor::SourceLookup &lookup)
+void Engine::setSourcePreviewListener(std::function<void()> listener)
 {
-    SourceId id = 0;
+    std::lock_guard lock(m_previewMutex);
+    m_previewListener = std::move(listener);
+}
+
+/* Every frame while previews are asked for, the next sources in turn that
+ * have a picture into free slots, whole and at their own aspect. */
+std::vector<Engine::ThumbSlot *> Engine::addSourcePreviewPasses(
+    RenderGraph &graph, SourceFrameContext &frame, const std::map<SourceId, std::shared_ptr<Source>> &sources,
+    const Compositor::SourceLookup &lookup)
+{
+    std::vector<SourceId> ids;
     {
         std::lock_guard lock(m_previewMutex);
-        if (m_previewIds.empty() || m_previewFrame++ % 2 != 0)
-            return nullptr;
-        id = m_previewIds[m_previewNext++ % m_previewIds.size()];
+        ids = m_previewIds;
     }
-    const auto found = sources.find(id);
-    if (found == sources.end() || !found->second)
-        return nullptr;
-    const std::uint32_t sw = found->second->width(), sh = found->second->height();
-    if (!sw || !sh)
-        return nullptr;
-    const auto free = std::find_if(m_previewSlots.begin(), m_previewSlots.end(),
-                                   [](const ThumbSlot &slot) { return !slot.pending; });
-    if (free == m_previewSlots.end())
-        return nullptr;
-    ThumbSlot &slot = *free;
-    const double scale = std::min(1.0, double(kSourcePreviewSize) / double(std::max(sw, sh)));
-    const std::uint32_t width = std::max<std::uint32_t>(2, std::uint32_t(sw * scale + 0.5)) & ~1u;
-    const std::uint32_t height = std::max<std::uint32_t>(2, std::uint32_t(sh * scale + 0.5)) & ~1u;
-    if (!ensureReadback(slot, width, height, L"Flux Broadcaster source preview"))
-        return nullptr;
-    slot.source = id;
-    const RGHandle canvasTexture = graph.createTexture({width, height, kCanvasFormat}, "Source preview canvas");
-    m_compositor.buildSource(frame, id, canvasTexture, width, height, lookup, true, 0.0f);
-    const RGHandle target = graph.importTexture(slot.texture.Get(), {width, height, kSdrFormat},
-                                                D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                                                "Source preview");
-    addMonitorPass(graph, canvasTexture, target, true);
-    return &slot;
+    std::vector<ThumbSlot *> used;
+    const std::uint32_t longest =
+        ids.size() > std::size_t(kSourcePreviewsAFrame) ? kManySourcePreviewsSize : kSourcePreviewSize;
+    for (std::size_t tried = 0; tried < ids.size() && used.size() < std::size_t(kSourcePreviewsAFrame); ++tried) {
+        const SourceId id = ids[m_previewNext++ % ids.size()];
+        const auto found = sources.find(id);
+        if (found == sources.end() || !found->second)
+            continue;
+        const std::uint32_t sw = found->second->width(), sh = found->second->height();
+        if (!sw || !sh)
+            continue;
+        const auto free = std::find_if(m_previewSlots.begin(), m_previewSlots.end(), [&](const ThumbSlot &slot) {
+            return !slot.pending && std::find(used.begin(), used.end(), &slot) == used.end();
+        });
+        if (free == m_previewSlots.end())
+            break;
+        ThumbSlot &slot = *free;
+        const double scale = std::min(1.0, double(longest) / double(std::max(sw, sh)));
+        const std::uint32_t width = std::max<std::uint32_t>(2, std::uint32_t(sw * scale + 0.5)) & ~1u;
+        const std::uint32_t height = std::max<std::uint32_t>(2, std::uint32_t(sh * scale + 0.5)) & ~1u;
+        if (!ensureReadback(slot, width, height, L"Flux Broadcaster source preview"))
+            break;
+        slot.source = id;
+        const RGHandle canvasTexture = graph.createTexture({width, height, kCanvasFormat}, "Source preview canvas");
+        m_compositor.buildSource(frame, id, canvasTexture, width, height, lookup, true, 0.0f);
+        const RGHandle target = graph.importTexture(slot.texture.Get(), {width, height, kSdrFormat},
+                                                    D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                                    "Source preview");
+        addMonitorPass(graph, canvasTexture, target, true);
+        used.push_back(&slot);
+    }
+    return used;
 }
 
 /* Every fourth frame while thumbnails are on, the next scene in turn into a
@@ -1414,7 +1534,7 @@ void Engine::renderFrame(const RenderState &state, double time)
             slot = (slot + 1) % kOutputSlots;
         if (m_slotStates[slot].interfaceValue)
             m_context->waitOnQueue(m_interfaceFence.Get(), m_slotStates[slot].interfaceValue,
-                                   "the interface to finish reading the preview");
+                                   "the interface to finish reading the preview", true);
     }
     /* The monitors are 8-bit sRGB views of linear canvases composited in
      * the frame. */
@@ -1436,6 +1556,7 @@ void Engine::renderFrame(const RenderState &state, double time)
         const auto found = sources.find(id);
         return found == sources.end() ? nullptr : found->second.get();
     };
+    PluginVideoFilters::instance().beginFrame(*m_context, state);
     m_compositor.beginFrame(state);
     /* The monitors are SDR: HDR sources are tone mapped in this canvas. */
     m_compositor.buildCanvas(frame, state, view, targets, m_ringWidth, m_ringHeight, lookup, true);
@@ -1443,7 +1564,8 @@ void Engine::renderFrame(const RenderState &state, double time)
     if (targets.preview.valid())
         addMonitorPass(graph, targets.preview, previewMonitor);
     ThumbSlot *thumbSlot = addThumbnailPass(graph, frame, state, view, lookup);
-    ThumbSlot *previewSlot = addSourcePreviewPass(graph, frame, sources, lookup);
+    const std::vector<ThumbSlot *> previewSlots = addSourcePreviewPasses(graph, frame, sources, lookup);
+    VirtualSetSource::warmViews(frame);
     const std::vector<ProjectorDraw> projected = dueProjectors(state, time);
 
     /* Encoders: each feed (canvas or source, at a size) is rendered once and
@@ -1576,16 +1698,20 @@ void Engine::renderFrame(const RenderState &state, double time)
     graph.execute(list);
     if (thumbSlot)
         copyToReadback(list, *thumbSlot);
-    if (previewSlot)
-        copyToReadback(list, *previewSlot);
+    for (const ThumbSlot *slot : previewSlots)
+        copyToReadback(list, *slot);
+    PluginVideoFilters::instance().record(list);
 
     m_context->endGpuTimer(list);
     const std::uint64_t fence = m_context->endFrame();
-    for (ThumbSlot *used : {thumbSlot, previewSlot})
-        if (used) {
-            used->fence = fence;
-            used->pending = true;
-        }
+    std::vector<ThumbSlot *> readBacks = previewSlots;
+    if (thumbSlot)
+        readBacks.push_back(thumbSlot);
+    for (ThumbSlot *used : readBacks) {
+        used->fence = fence;
+        used->pending = true;
+    }
+    PluginVideoFilters::instance().submitted(fence);
     for (const auto &[signal, value] : frame.afterSubmit)
         m_context->queue()->Signal(signal.Get(), value);
     m_pool->endFrame(fence);

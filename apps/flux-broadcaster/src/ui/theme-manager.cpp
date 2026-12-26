@@ -13,6 +13,7 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMutex>
 #include <QPainter>
 #include <QPalette>
 #include <QRegularExpression>
@@ -548,6 +549,22 @@ QString ThemeManager::duplicate(const QString &id)
     return kUserPrefix + fileName;
 }
 
+namespace {
+QMutex g_pluginIconMutex;
+QList<QByteArray> g_pluginIcons;
+} // namespace
+
+QString ThemeIconProvider::pluginIcon(const QByteArray &svg)
+{
+    QMutexLocker lock(&g_pluginIconMutex);
+    qsizetype at = g_pluginIcons.indexOf(svg);
+    if (at < 0) {
+        at = g_pluginIcons.size();
+        g_pluginIcons.append(svg);
+    }
+    return QStringLiteral("plugin:%1").arg(at);
+}
+
 QImage ThemeIconProvider::requestImage(const QString &id, QSize *size, const QSize &requestedSize)
 {
     /* A plain name: the theme's folder or the built-in icons. "qrc:/...": an
@@ -555,26 +572,34 @@ QImage ThemeIconProvider::requestImage(const QString &id, QSize *size, const QSi
     const QString name = id.section(QLatin1Char('?'), 0, 0);
     static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9_-]+$"));
     const bool resource = name.startsWith(QLatin1String("qrc:/"));
-    if (!resource && !plain.match(name).hasMatch())
+    const bool given = name.startsWith(QLatin1String("plugin:"));
+    if (!resource && !given && !plain.match(name).hasMatch())
         return {};
 
     const ThemeManager::IconSpec spec = ThemeManager::instance()->iconSpec();
+    QByteArray svg;
+    if (given) {
+        QMutexLocker lock(&g_pluginIconMutex);
+        svg = g_pluginIcons.value(name.mid(7).toInt());
+    }
     QString path;
     if (resource)
         path = name.mid(3); /* ":/..." */
-    for (const QString &folder : resource ? decltype(spec.folders){} : spec.folders) {
+    for (const QString &folder : resource || given ? decltype(spec.folders){} : spec.folders) {
         const QString candidate = folder + QLatin1Char('/') + name + QStringLiteral(".svg");
         if (QFileInfo::exists(candidate)) {
             path = candidate;
             break;
         }
     }
-    if (path.isEmpty())
-        path = QStringLiteral(":/icons/") + name + QStringLiteral(".svg");
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return {};
-    QByteArray svg = file.readAll();
+    if (!given) {
+        if (path.isEmpty())
+            path = QStringLiteral(":/icons/") + name + QStringLiteral(".svg");
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return {};
+        svg = file.readAll();
+    }
     /* The Tabler icons' lines are 2 wide (of 24). */
     if (!qFuzzyCompare(spec.stroke, 2.0))
         svg.replace("stroke-width=\"2\"", "stroke-width=\"" + QByteArray::number(spec.stroke, 'g', 3) + '"');

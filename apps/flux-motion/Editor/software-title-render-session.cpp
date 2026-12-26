@@ -2154,6 +2154,8 @@ std::string title_gpu_render_session_last_error(TitleGpuRenderSession *)
 { return {}; }
 bool title_gpu_render_session_last_draw_deferred(TitleGpuRenderSession *)
 { return false; }
+bool title_gpu_render_session_refining(TitleGpuRenderSession *)
+{ return false; }
 bool title_gpu_render_session_shader_compile_status(
     TitleGpuRenderSession *, TitleGpuShaderCompileStatus &) { return false; }
 bool title_gpu_render_session_get_diagnostics(

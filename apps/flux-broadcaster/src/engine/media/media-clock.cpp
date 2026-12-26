@@ -44,6 +44,11 @@ double seconds_from_qpc(std::int64_t ticks)
     return double(ticks - epoch().start) / double(epoch().frequency);
 }
 
+double shared_seconds(double seconds)
+{
+    return double(qpc_from_seconds(seconds)) / double(epoch().frequency);
+}
+
 std::int64_t qpc_from_seconds(double seconds)
 {
     return epoch().start + std::int64_t(seconds * double(epoch().frequency));

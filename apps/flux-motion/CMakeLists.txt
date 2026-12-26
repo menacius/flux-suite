@@ -1147,6 +1147,9 @@ target_compile_definitions(flux-motion-obs-plugin PRIVATE
     FXM_OBS_PLUGIN_WITH_DOCK=1
     FXM_CANVAS_WITH_OBS=1
     PLUGIN_NAME="${OBS_TITLES_PLUGIN_NAME}")
+if(MSVC)
+    target_compile_options(flux-motion-obs-plugin PRIVATE /bigobj)
+endif()
 if(OBS_FXM_LZ4_TARGET)
     target_compile_definitions(flux-motion-obs-plugin PRIVATE OBS_FXM_HAVE_LZ4=1)
 endif()
@@ -2921,4 +2924,35 @@ if(OBS_FXM_BUILD_TESTS)
       ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/title-dock/collapsible-titles.inc
       ${OBS_FXM_OBS_PLUGIN_DIR}/title-audio-runtime.cpp
       ${CMAKE_CURRENT_SOURCE_DIR}/src/editor/properties-panel/property-synchronization.inc)
+endif()
+
+# A camera's clock and adjustment (flux-render/camera-motion.h) are plain
+# headers, for every platform.
+foreach(target IN ITEMS flux-motion-editor flux-motion-renderer flux-motion-obs-plugin)
+    if(TARGET ${target})
+        target_include_directories(${target} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/flux-render/include")
+    endif()
+endforeach()
+
+# Virtual sets are ray traced by Flux Render where the card can (Windows).
+if(WIN32)
+    if(NOT TARGET flux-render)
+        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/flux-render"
+                         "${CMAKE_CURRENT_BINARY_DIR}/flux-render")
+    endif()
+    foreach(target IN ITEMS flux-motion-editor flux-motion-renderer flux-motion-obs-plugin)
+        if(TARGET ${target})
+            target_sources(${target} PRIVATE src/rendering/flux-bridge.cpp)
+            target_link_libraries(${target} PRIVATE flux-render d3d11)
+            target_compile_definitions(${target} PRIVATE FXM_HAS_FLUX_RENDER)
+        endif()
+    endforeach()
+    # For this computer's build only: no package takes it. The editor and the
+    # renderer share a folder, so one of them brings it.
+    foreach(target IN ITEMS flux-motion-renderer flux-motion-obs-plugin)
+        if(TARGET ${target})
+            flux_render_add_reconstruction(${target})
+        endif()
+    endforeach()
 endif()

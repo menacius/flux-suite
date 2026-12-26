@@ -13,7 +13,6 @@ FluxWindow {
     property bool loading: false
     property string section: "all"   // all, favorites, series:<name>, type:<name>
     property string search: ""
-    property int cardWidth: 220
     property string chosenPath: ""
     property string message: ""
     signal added(string titleId)
@@ -57,6 +56,10 @@ FluxWindow {
             return (e.title + " " + e.description + " " + e.series + " " + e.type + " " + (e.fields || []).join(" "))
                        .toLowerCase().indexOf(needle) >= 0
         })
+    }
+    /* Pictures are files of their full size; read as large as they are shown. */
+    function picture(entry) {
+        return entry && entry.picture ? "file:///" + encodeURI(entry.picture.replace(/\\/g, "/")).replace(/#/g, "%23") : ""
     }
     readonly property var chosen: entries.find(e => e.path === chosenPath) || null
 
@@ -111,15 +114,7 @@ FluxWindow {
                 onTextChanged: win.search = text
             }
             Item { Layout.fillWidth: true }
-            FormLabel { text: qsTr("Size") }
-            Slider {
-                id: sizeSlider
-                Layout.preferredWidth: 140
-                from: 150
-                to: 360
-                value: win.cardWidth
-                onMoved: win.cardWidth = value
-            }
+            ViewButton { id: viewButton; setting: "templateView" }
             FluxButton { iconName: "folder"; text: qsTr("Open the folder"); compact: true; enabled: win.root !== ""
                          onClicked: Qt.openUrlExternally("file:///" + win.root.replace(/\\/g, "/")) }
             FluxButton { iconName: "refresh"; compact: true; onClicked: win.load() }
@@ -152,7 +147,7 @@ FluxWindow {
                             leftPadding: 12
                             topPadding: 12
                             bottomPadding: 4
-                            text: modelData === "-series" ? qsTr("Series") : qsTr("Types")
+                            text: Theme.capitals(modelData === "-series" ? qsTr("Series") : qsTr("Types"))
                         }
                     }
                     Component {
@@ -172,9 +167,12 @@ FluxWindow {
                     anchors.fill: parent
                     anchors.margins: 8
                     clip: true
-                    readonly property int columnCount: Math.max(1, Math.floor(width / win.cardWidth))
+                    /* The list views are a grid of one column. */
+                    readonly property string mode: viewButton.mode
+                    readonly property int columnCount: mode === "grid" ? Math.max(1, Math.floor(width / viewButton.size)) : 1
                     cellWidth: Math.floor(width / columnCount)
-                    cellHeight: Math.round((cellWidth - 12) * 9 / 16) + 52
+                    cellHeight: mode === "grid" ? Math.round((cellWidth - 12) * 9 / 16) + 52
+                              : mode === "thumbs" ? Math.max(40, viewButton.size + 12) : 34
                     model: win.shown.length
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {}
@@ -187,7 +185,7 @@ FluxWindow {
                         height: grid.cellHeight
                         Rectangle {
                             anchors.fill: parent
-                            anchors.margins: 4
+                            anchors.margins: grid.mode === "grid" ? 4 : 1
                             radius: Theme.r(6)
                             color: card.current ? Theme.selection : cardHover.hovered ? Theme.raised : "transparent"
                             border.color: card.current ? Theme.accent : "transparent"
@@ -200,10 +198,11 @@ FluxWindow {
                         /* Graphics over a neutral programme backdrop, so white and dark artwork stay readable. */
                         Rectangle {
                             id: shot
+                            visible: grid.mode !== "list"
                             x: 8
-                            y: 8
-                            width: card.width - 16
-                            height: Math.round(width * 9 / 16)
+                            y: grid.mode === "grid" ? 8 : Math.round((card.height - height) / 2)
+                            width: grid.mode === "grid" ? card.width - 16 : Math.round(viewButton.size * 16 / 9)
+                            height: grid.mode === "grid" ? Math.round(width * 9 / 16) : viewButton.size
                             radius: Theme.r(4)
                             gradient: Gradient {
                                 GradientStop { position: 0; color: "#3a4150" }
@@ -211,13 +210,22 @@ FluxWindow {
                             }
                             Image {
                                 anchors.fill: parent
-                                source: card.entry.thumb ? "data:image/png;base64," + card.entry.thumb : ""
+                                visible: !motion.hasPicture
+                                source: shot.visible ? win.picture(card.entry) : ""
+                                sourceSize.width: 800
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
                                 mipmap: true
                                 asynchronous: true
                             }
-                            FluxIcon { visible: !card.entry.thumb; anchors.centerIn: parent; name: "template"; size: 24; color: Theme.disabled }
+                            TemplatePreviewItem {
+                                id: motion
+                                anchors.fill: parent
+                                file: card.entry.path
+                                playing: cardHover.hovered && shot.visible && win.visible
+                            }
+                            PreviewLoading { visible: motion.loading }
+                            FluxIcon { visible: !card.entry.picture && !motion.hasPicture; anchors.centerIn: parent; name: "template"; size: 24; color: Theme.disabled }
                             FluxIcon {
                                 anchors.right: parent.right
                                 anchors.top: parent.top
@@ -225,11 +233,45 @@ FluxWindow {
                                 name: card.entry.favorite ? "star-filled" : "star"
                                 size: 16
                                 color: card.entry.favorite ? Theme.accentBright : Theme.bright
-                                visible: card.entry.favorite || cardHover.hovered
+                                visible: grid.mode === "grid" && (card.entry.favorite || cardHover.hovered)
+                                TapHandler { onTapped: win.toggleFavorite(card.entry) }
+                            }
+                        }
+                        FluxIcon {
+                            visible: grid.mode === "list"
+                            x: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "template"
+                            size: 16
+                            color: card.current ? Theme.bright : Theme.muted
+                        }
+                        RowLayout {
+                            visible: grid.mode !== "grid"
+                            anchors.left: parent.left
+                            anchors.leftMargin: grid.mode === "list" ? 38 : shot.x + shot.width + 12
+                            anchors.right: parent.right
+                            anchors.rightMargin: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 12
+                            Text {
+                                Layout.fillWidth: true
+                                text: card.entry.title
+                                color: card.current ? Theme.bright : Theme.text
+                                elide: Text.ElideRight
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.fontSize
+                            }
+                            Kind { text: card.entry.series + " · " + card.entry.type }
+                            FluxIcon {
+                                name: card.entry.favorite ? "star-filled" : "star"
+                                size: 16
+                                color: card.entry.favorite ? Theme.accentBright : Theme.muted
+                                opacity: card.entry.favorite || cardHover.hovered ? 1 : 0
                                 TapHandler { onTapped: win.toggleFavorite(card.entry) }
                             }
                         }
                         Column {
+                            visible: grid.mode === "grid"
                             anchors.left: shot.left
                             anchors.right: shot.right
                             anchors.top: shot.bottom
@@ -268,69 +310,101 @@ FluxWindow {
             }
             Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.border }
 
-            /* Details */
+            /* Details: a column of its own width beside the cards. What does
+             * not fit scrolls; the buttons stay in sight. */
             ColumnLayout {
-                Layout.preferredWidth: 300
+                Layout.fillWidth: false
+                Layout.preferredWidth: 320
+                Layout.maximumWidth: 320
                 Layout.fillHeight: true
                 Layout.margins: 12
                 spacing: 8
                 visible: win.chosen !== null
-                Rectangle {
+                Flickable {
+                    id: details
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.round(width * 9 / 16)
-                    radius: Theme.r(4)
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: "#3a4150" }
-                        GradientStop { position: 1; color: "#1c2028" }
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: width
+                    contentHeight: about.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
+                    Connections {
+                        target: win
+                        function onChosenPathChanged() { details.contentY = 0 }
                     }
-                    Image {
-                        anchors.fill: parent
-                        source: win.chosen && win.chosen.thumb ? "data:image/png;base64," + win.chosen.thumb : ""
-                        fillMode: Image.PreserveAspectFit
-                        smooth: true
-                        mipmap: true
+                    ColumnLayout {
+                        id: about
+                        width: details.width
+                        spacing: 8
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.round(width * 9 / 16)
+                            radius: Theme.r(4)
+                            gradient: Gradient {
+                                GradientStop { position: 0; color: "#3a4150" }
+                                GradientStop { position: 1; color: "#1c2028" }
+                            }
+                            Image {
+                                anchors.fill: parent
+                                visible: !aboutMotion.hasPicture
+                                source: win.picture(win.chosen)
+                                sourceSize.width: 800
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                mipmap: true
+                                asynchronous: true
+                            }
+                            HoverHandler { id: aboutHover }
+                            TemplatePreviewItem {
+                                id: aboutMotion
+                                anchors.fill: parent
+                                file: win.chosen ? win.chosen.path : ""
+                                playing: aboutHover.hovered && win.visible
+                            }
+                            PreviewLoading { visible: aboutMotion.loading }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: win.chosen ? win.chosen.title : ""
+                            color: Theme.bright
+                            wrapMode: Text.WordWrap
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.titleFontSize
+                            font.weight: Font.DemiBold
+                        }
+                        Kind {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: win.chosen ? [win.chosen.series, win.chosen.type,
+                                                win.chosen.stinger ? qsTr("Stinger") : win.chosen.loops ? qsTr("Loops") : ""]
+                                                   .filter(x => x).join(" · ") : ""
+                        }
+                        FormLabel {
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            wrapMode: Text.WordWrap
+                            elide: Text.ElideNone
+                            text: win.chosen ? win.chosen.description : ""
+                        }
+                        Kind {
+                            Layout.fillWidth: true
+                            visible: win.chosen !== null && (win.chosen.fields || []).length > 0
+                            wrapMode: Text.WordWrap
+                            text: win.chosen ? qsTr("Live text: %1").arg((win.chosen.fields || []).join(", ")) : ""
+                        }
+                        Kind {
+                            Layout.fillWidth: true
+                            visible: win.chosen !== null && win.chosen.sceneWindows > 0
+                            text: win.chosen ? qsTr("Scene windows: %1").arg(win.chosen.sceneWindows) : ""
+                        }
+                        Kind {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: win.chosen ? [win.chosen.creator, win.chosen.created].filter(x => x).join(" · ") : ""
+                        }
                     }
                 }
-                Text {
-                    Layout.fillWidth: true
-                    text: win.chosen ? win.chosen.title : ""
-                    color: Theme.bright
-                    wrapMode: Text.WordWrap
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.titleFontSize
-                    font.weight: Font.DemiBold
-                }
-                Kind {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: win.chosen ? [win.chosen.series, win.chosen.type,
-                                        win.chosen.stinger ? qsTr("Stinger") : win.chosen.loops ? qsTr("Loops") : ""]
-                                           .filter(x => x).join(" · ") : ""
-                }
-                FormLabel {
-                    Layout.fillWidth: true
-                    visible: text !== ""
-                    wrapMode: Text.WordWrap
-                    elide: Text.ElideNone
-                    text: win.chosen ? win.chosen.description : ""
-                }
-                Kind {
-                    Layout.fillWidth: true
-                    visible: win.chosen && (win.chosen.fields || []).length > 0
-                    wrapMode: Text.WordWrap
-                    text: win.chosen ? qsTr("Live text: %1").arg((win.chosen.fields || []).join(", ")) : ""
-                }
-                Kind {
-                    Layout.fillWidth: true
-                    visible: win.chosen && win.chosen.sceneWindows > 0
-                    text: win.chosen ? qsTr("Scene windows: %1").arg(win.chosen.sceneWindows) : ""
-                }
-                Kind {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: win.chosen ? [win.chosen.creator, win.chosen.created].filter(x => x).join(" · ") : ""
-                }
-                Item { Layout.fillHeight: true }
                 FluxButton {
                     Layout.fillWidth: true
                     iconName: "add"
@@ -350,7 +424,7 @@ FluxWindow {
                     FluxButton {
                         iconName: "remove"
                         compact: true
-                        enabled: win.chosen && !win.chosen.builtIn
+                        enabled: win.chosen !== null && !win.chosen.builtIn
                         ToolTip.visible: hovered
                         ToolTip.text: win.chosen && win.chosen.builtIn ? qsTr("Built-in templates stay") : qsTr("Delete the template")
                         onClicked: deletePopup.open()

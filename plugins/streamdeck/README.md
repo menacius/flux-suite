@@ -31,6 +31,8 @@ password under *Connection to Flux Broadcaster* in any action's settings.
 | Studio Mode, Transition, Scene Transition | As their names say. |
 | Scene Collection, Profile | Switches to one (not while an output runs). |
 | Graphic | Cues a Flux Motion graphic on or out, or one row of its live text. |
+| Virtual Set Camera | Shows a camera of a virtual set or 3D graphic (everywhere, or in one scene), or plays that camera's move: play, pause, reverse, from the start, loop. In Studio Mode the camera goes to the preview first and on air with the next transition, as a scene does (Target chooses otherwise). Each camera plays on its own. The border is red on the program and green in the preview; the key is blue while the camera moves. |
+| Virtual Set Camera Adjust | A dial or keys for a camera's position, zoom, depth of field or focus. Pressing the dial resets it. |
 
 Of the OBS plugin's actions there is no Virtual Camera, Record Pause, Chapter
 Marker or Screenshot: the Broadcaster has nothing for them yet.

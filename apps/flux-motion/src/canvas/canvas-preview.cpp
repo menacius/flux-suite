@@ -24,6 +24,7 @@
 #include <graphics/vec4.h>
 #endif
 
+#include <QQuaternion>
 #include <QMetaObject>
 #include <QApplication>
 #include <QClipboard>
@@ -82,7 +83,10 @@ static void editor_set_quad_value(Layer &layer, AnimatedVec2Property &prop,
 /* Ordered implementation modules. Keep this list in source order. */
 #include "canvas-preview/preview-cache-view.inc"
 #include "canvas-preview/geometry-selection.inc"
+#include "canvas-preview/wire-view.inc"
 #include "canvas-preview/editor-3d-tools.inc"
+#include "canvas-preview/camera-navigation.inc"
+#include "canvas-preview/scene-cameras.inc"
 #include "canvas-preview/object3d-draw-tool.inc"
 #include "canvas-preview/spatial-bezier-keyframes.inc"
 #include "canvas-preview/transform-snap.inc"

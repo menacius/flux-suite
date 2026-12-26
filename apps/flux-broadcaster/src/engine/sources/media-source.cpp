@@ -444,7 +444,7 @@ MediaSource::State MediaSource::state() const
     s.waiting = m_waiting;
     s.preloaded = m_memory ? m_memory->loaded() : -1.0;
     s.decoded = m_decodedShare;
-    s.paused = m_paused || m_waiting;
+    s.paused = pausedLocked() || m_waiting;
     s.ended = m_ended;
     s.live = m_network;
     if (playlistLocked()) {
@@ -459,6 +459,8 @@ MediaSource::State MediaSource::state() const
         s.position = 0;
     else if (m_paused)
         s.position = m_pausedPosition;
+    else if (m_pauseAt > 0)
+        s.position = m_pauseAtPosition;
     else if (m_ended)
         s.position = m_duration;
     else
@@ -515,6 +517,8 @@ void MediaSource::setOnAir(OnAir state, double timeSeconds)
         m_started = on;
         if (on) {
             m_keepPaused = false;
+            if (m_held)
+                m_pauseAt = -1; /* sought while held: it goes on from there */
             if (m_leaving) {
                 /* Taken back while still in sight: on from where it stopped. */
                 if (m_held)
@@ -541,7 +545,7 @@ void MediaSource::setOnAir(OnAir state, double timeSeconds)
                 m_held = false;
                 m_waitAt = 0;
                 m_command = Command::Wait;
-            } else if (!m_paused && !m_ended && !m_waiting) {
+            } else if (!pausedLocked() && !m_ended && !m_waiting) {
                 m_command = Command::Pause;
                 m_held = true;
             }
@@ -594,6 +598,12 @@ void MediaSource::play()
     {
         std::lock_guard lock(m_mutex);
         m_keepPaused = false;
+        /* Just sought: it plays already, and now goes on. */
+        m_pauseAt = -1;
+        /* A seek or restart not taken up yet: it plays from there, and is
+         * not to be replaced by going on from the old place. */
+        if (m_command == Command::Seek || m_command == Command::Restart)
+            return;
         if (m_waiting)
             startLocked(media::now_seconds());
         else if (m_paused)
@@ -701,7 +711,7 @@ void MediaSource::restart(bool keepPaused)
 {
     {
         std::lock_guard lock(m_mutex);
-        m_keepPaused = keepPaused && m_paused && !m_network;
+        m_keepPaused = keepPaused && pausedLocked() && !m_network;
         m_command = Command::Restart;
     }
     m_wake.notify_all();
@@ -713,7 +723,7 @@ void MediaSource::seek(double seconds, bool keepPaused)
         std::lock_guard lock(m_mutex);
         if (m_network)
             return;
-        m_keepPaused = keepPaused && m_paused;
+        m_keepPaused = keepPaused && pausedLocked();
         m_looking = false;
         m_command = Command::Seek;
         m_seekTo = std::max(0.0, seconds);
@@ -924,6 +934,7 @@ void MediaSource::run()
                 m_resume = false;
                 m_command = Command::None;
                 m_paused = m_ended = m_waiting = m_held = m_leaving = false;
+                m_pauseAt = -1;
                 lock.unlock();
                 clearPicture();
                 clearFrames();
@@ -1191,6 +1202,7 @@ bool MediaSource::playOnce(Decoder &d)
             else
                 m_base = media::now_seconds() + kPreroll;
             m_paused = false;
+            m_pauseAt = -1;
         }
         m_status = "Playing";
         m_ended = false;
@@ -1222,7 +1234,8 @@ bool MediaSource::playOnce(Decoder &d)
     bool atEnd = false;
 
     /* Plays from a position, seconds from the start, or waits there. */
-    const auto seekTo = [&](double position, bool wait = false) {
+    const auto seekTo = [&](double to, bool wait = false) {
+        double position = to;
         double duration;
         {
             std::lock_guard lock(m_mutex);
@@ -1253,16 +1266,10 @@ bool MediaSource::playOnce(Decoder &d)
         }
         m_ended = false;
         m_paused = false;
-    };
-    /* A restart or seek of a paused file leaves it paused. */
-    double pauseAt = -1;       /* the time the picture of the new place has been shown */
-    double pausePosition = -1; /* where the pause is, seconds into the file */
-    const auto keepPausedAfterSeek = [&](double position) {
-        std::lock_guard lock(m_mutex);
-        if (m_keepPaused) {
-            pauseAt = media::now_seconds() + kPreroll + 0.25;
-            pausePosition = position;
-        }
+        /* A restart or seek of a paused file leaves it paused, once the
+         * picture of the new place has been shown. */
+        m_pauseAt = m_keepPaused && !wait ? media::now_seconds() + kPreroll + 0.25 : -1;
+        m_pauseAtPosition = to;
         m_keepPaused = false;
     };
     /* Waits until `lead` seconds before a time stamp plays; false when a
@@ -1535,20 +1542,23 @@ bool MediaSource::playOnce(Decoder &d)
                 return false;
             command = m_command;
             m_command = Command::None;
-        }
-        if (command == Command::None && pauseAt > 0 && media::now_seconds() >= pauseAt) {
-            pauseAt = -1;
-            command = Command::Pause;
-        } else if (command != Command::None) {
-            /* Another command: the pause waits for the new place's picture. */
-            if (command != Command::Pause)
-                pauseAt = -1;
+            if (command == Command::None && m_pauseAt > 0 && media::now_seconds() >= m_pauseAt)
+                command = Command::Pause;
+            /* Paused from here on, for a play() that comes right now. */
+            if (command == Command::Pause) {
+                if (!m_paused) {
+                    const double position =
+                        m_pauseAt > 0 ? m_pauseAtPosition : std::max(0.0, media::now_seconds() - m_base);
+                    m_pausedPosition = m_duration > 0 ? std::min(position, m_duration) : position;
+                }
+                m_paused = true;
+                m_pauseAt = -1;
+            }
         }
         if (command == Command::Restart) {
             if (m_network)
                 return false;
             seekTo(0);
-            keepPausedAfterSeek(0);
         } else if (command == Command::Seek) {
             double to;
             {
@@ -1556,7 +1566,6 @@ bool MediaSource::playOnce(Decoder &d)
                 to = m_seekTo;
             }
             seekTo(to);
-            keepPausedAfterSeek(to);
         } else if (command == Command::Item) {
             std::lock_guard lock(m_mutex);
             if (m_target < 0 || m_target >= int(m_settings.playlist.size()))
@@ -1570,14 +1579,6 @@ bool MediaSource::playOnce(Decoder &d)
             m_resume = !m_network;
             return false;
         } else if (command == Command::Pause) {
-            const double position = pausePosition >= 0 ? pausePosition : std::max(0.0, media::now_seconds() - base());
-            pausePosition = -1;
-            {
-                std::lock_guard lock(m_mutex);
-                if (!m_paused)
-                    m_pausedPosition = m_duration > 0 ? std::min(position, m_duration) : position;
-                m_paused = true;
-            }
             /* The picture stays; what was decoded ahead is dropped and
              * decoded again from the pause on. */
             clearFrames();
@@ -1702,6 +1703,7 @@ bool MediaSource::playOnce(Decoder &d)
             waitUntil(endPts, 0.0);
             std::unique_lock lock(m_mutex);
             m_ended = true;
+            m_pauseAt = -1;
             m_wake.wait(lock, [this] { return m_stop.load() || m_command != Command::None; });
             if (m_command == Command::Play)
                 m_command = Command::Restart;

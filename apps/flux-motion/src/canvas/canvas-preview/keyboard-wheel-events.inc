@@ -1178,6 +1178,7 @@ void CanvasPreview::paint_canvas(QPainter &p, CanvasPaintPass pass)
     draw_snap_cursor_indicator(p);
     draw_editor_3d_view_overlay(p);
     draw_light_layer_overlays(p);
+    draw_scene_cameras(p);
     draw_empty_layer_overlays(p);
     draw_3d_material_debug_overlay(p);
     draw_3d_gizmo(p);

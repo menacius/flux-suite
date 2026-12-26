@@ -33,7 +33,7 @@ Popup {
 
     contentItem: Column {
         spacing: 0
-        Heading { text: qsTr("Monitoring devices") }
+        Heading { text: Theme.capitals(qsTr("Monitoring devices")) }
         MonitorDevices {
             x: 8
             width: popup.width - 28
@@ -51,7 +51,7 @@ Popup {
             font.pixelSize: Theme.smallFontSize
         }
         Rectangle { width: popup.width - 12; height: 1; color: Theme.border }
-        Heading { text: qsTr("Mixes") }
+        Heading { text: Theme.capitals(qsTr("Mixes")) }
         FluxSwitch {
             width: popup.width - 28
             x: 8
@@ -72,7 +72,7 @@ Popup {
         }
         Item { width: 1; height: 6 }
         Rectangle { width: popup.width - 12; height: 1; color: Theme.border }
-        Heading { text: qsTr("Channels") }
+        Heading { text: Theme.capitals(qsTr("Channels")) }
         Repeater {
             model: OutputController.channels
             delegate: Item {

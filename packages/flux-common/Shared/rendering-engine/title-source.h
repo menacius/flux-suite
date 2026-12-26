@@ -7,6 +7,7 @@
  */
 
 #pragma once
+#include <limits>
 
 #include <obs-module.h>
 #include <string>
@@ -75,7 +76,51 @@ bool title_source_cue(obs_source_t *source, int row = -1);
  * the responsive layout afterwards). Used by the cue hotkeys. */
 void title_source_apply_cue_row(const std::shared_ptr<Title> &title, int row);
 bool title_source_uncue(obs_source_t *source);
+/* `source` goes to where `other`, a source of the same title, is in its cue,
+ * and plays on with it; nothing is cued. Graphics thread, between ticks. */
+bool title_source_join(obs_source_t *source, obs_source_t *other);
 TitleSourceCueStatus title_source_cue_status(obs_source_t *source);
+/* The source means to show a picture and has not drawn its first one yet. */
+bool title_source_is_preparing(obs_source_t *source);
+/* Virtual sets are drawn with the ray tracer (the host's choice, or without
+ * one the user's preference; FLUX_MOTION_RAYTRACE=0 turns it off). */
+void title_source_set_ray_tracing(bool on);
+/* The ray tracer's noise is left to DLSS Ray Reconstruction where it runs: the
+ * host's choice, or without one the user's preference. */
+void title_source_set_ray_reconstruction(bool on);
+bool title_source_ray_reconstruction_installed();
+/* Likewise for its size: 0 drawn in full, 1 upscaled by DLSS, 2 by FSR; quality
+ * 0 (full size) to 4 (a third of it). */
+void title_source_set_upscaling(int upscaler, int quality);
+bool title_source_upscaler_installed(int upscaler);
+/* The process only feeds a live program: no draw may take long. */
+void title_source_set_live_host();
+/* Whether the host draws the source at all. One it does not only keeps its
+ * place in the cue; it prepares its picture again when it is drawn. */
+void title_source_set_drawn(obs_source_t *source, bool drawn);
+/* A live host draws the views of a graphic ahead of time, in sessions of its
+ * own, and gives one to a source as it needs it. All on the graphics thread.
+ *
+ * `source` draws in `session` from now on, and its own comes back there; false,
+ * and nothing changes, when the source shows something already and is not
+ * `leaving` (about to be released). */
+struct TitleGpuRenderSession;
+bool title_source_exchange_session(obs_source_t *source, TitleGpuRenderSession *&session, bool leaving = false);
+/* Its set is still loaded: what it draws is without it. */
+bool title_source_is_loading(obs_source_t *source);
+struct TitleSessionProgress {
+    bool loading = false;  /* its set is still loaded beside the drawing */
+    bool ready = false;    /* everything it draws with is there */
+    bool finished = false; /* and more frames add nothing to the picture */
+};
+TitleSessionProgress title_gpu_render_session_progress(TitleGpuRenderSession *session);
+/* What Windows lets this process have of the card's memory and what it has, in
+ * bytes; looked at once a second. */
+struct TitleVideoMemory {
+    std::int64_t budget = std::numeric_limits<std::int64_t>::max();
+    std::int64_t used = 0;
+};
+TitleVideoMemory title_source_video_memory();
 bool title_source_has_pending_program_changes(const std::string &title_id, int row = -1);
 using SceneMaskControlsOpener = void (*)(obs_source_t *source,
                                          const char *layer_id);
@@ -123,8 +168,6 @@ bool enterPreview(obs_source_t *source, const std::shared_ptr<Title> &title,
                   double preview_time);
 void leavePreview(obs_source_t *source);
 bool isPreviewReady(obs_source_t *source);
-
-struct TitleGpuRenderSession;
 
 /* Per-consumer render contract. Title coordinates remain in authored logical
  * space; output_width/output_height select the physical render target, while
@@ -226,6 +269,9 @@ void title_gpu_render_session_set_scene_mask_placeholder_preview(
  * camera. The session's private title copy is changed; the store is not. */
 void title_gpu_render_session_set_camera_override(
     TitleGpuRenderSession *session, const std::string &camera_id);
+/* The camera moved by itself (ScopedCameraPlayback): the next draw composites
+ * again, with the same layer artwork. */
+void title_gpu_render_session_camera_moved(TitleGpuRenderSession *session);
 void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
                                            const Title &title, double time,
                                            uint64_t model_revision,
@@ -260,6 +306,8 @@ bool title_gpu_render_session_draw_over_current_target(
     TitleGpuRenderSession *session, uint32_t output_width,
     uint32_t output_height);
 std::string title_gpu_render_session_last_error(TitleGpuRenderSession *session);
+/* True while the last picture should be drawn again to gain samples. */
+bool title_gpu_render_session_refining(TitleGpuRenderSession *session);
 bool title_gpu_render_session_last_draw_deferred(
     TitleGpuRenderSession *session);
 bool title_gpu_render_session_shader_compile_status(
@@ -316,3 +364,8 @@ bool title_gpu_render_session_submit_gpu_cached_prefix(
 #define PROP_SCENE_MASK_PREFIX "scene_mask_"
 #define PROP_SCENE_MASK_CLIP_TO_BOUNDS "scene_masks_clip_to_bounds"
 #define PROP_CAMERA_OVERRIDE "camera_override"
+/* Cameras the host plays and adjusts: an array of {id, timed, mode (0 once,
+ * 1 loop, 2 bounce), start (seconds of the video clock), from, rate, length,
+ * begin (title time of the move's start), right, up, forward, pan, tilt, zoom,
+ * blur, focus}; see flux-render/camera-motion.h. Lengths in metres. */
+#define PROP_CAMERA_PLAYS "camera_plays"

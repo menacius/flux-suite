@@ -50,8 +50,7 @@ assert 'GizmoAxis gizmo_hover_axis_ = GizmoAxis::None;' in canvas_h
 assert 'mutable GizmoGeometry gizmo_geometry_cache_' in canvas_h
 assert 'void CanvasPreview::update_3d_gizmo_hover' in gizmo
 assert 'next = hit_test_3d_gizmo(view_point);' in gizmo
-assert 'base_color.lighter(165)' in gizmo
-assert 'fill.lighter(190)' in gizmo
+assert 'gizmo_drag_.active ? gizmo_drag_.axis == axis : gizmo_hover_axis_ == axis' in gizmo
 assert 'update_3d_gizmo_hover(ev->position())' in mouse
 assert 'gizmo_hover_axis_ = GizmoAxis::None;' in mouse
 assert 'gizmo_geometry_cache_valid_ = false;' in overlay

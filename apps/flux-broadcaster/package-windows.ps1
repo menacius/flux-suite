@@ -97,17 +97,26 @@ $datachannel = Join-Path (Get-CacheValue 'FLUX_BROADCASTER_DEPS') 'bin\datachann
 if (-not (Test-Path -LiteralPath $datachannel)) { throw "Not found: $datachannel" }
 Copy-Item -LiteralPath $datachannel -Destination $PackageDir
 
+# FSR upscaling of ray traced sets: AMD's DLL, MIT licence. NVIDIA's DLLs
+# (DLSS) are left out: their licence and the GPL do not go together.
+$fidelityFx = Join-Path (Get-CacheValue 'FLUX_FIDELITYFX_ROOT') 'bin\amd_fidelityfx_dx12.dll'
+if (-not (Test-Path -LiteralPath $fidelityFx)) { throw "Not found: $fidelityFx" }
+Copy-Item -LiteralPath $fidelityFx -Destination $PackageDir
+
 Copy-Item -LiteralPath (Join-Path $SourceDir 'README.md') -Destination $PackageDir
 Copy-Item -LiteralPath (Join-Path $SourceDir 'VERSION.txt') -Destination $PackageDir
 $license = Join-Path $RepositoryRoot 'LICENSE'
 if (Test-Path -LiteralPath $license) { Copy-Item -LiteralPath $license -Destination $PackageDir }
 Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'THIRD_PARTY_NOTICES.md') -Destination $PackageDir
 Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'LICENSES') -Destination $PackageDir -Recurse
+# The Virtual Set source's models and textures.
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'apps\flux-motion\data\virtual-sets') -Destination $PackageDir -Recurse
 # The plugin SDK travels with the program: its header and the example's source.
 $sdk = Join-Path $PackageDir 'sdk'
 New-Item -ItemType Directory -Force -Path (Join-Path $sdk 'include'), (Join-Path $sdk 'examples') | Out-Null
 Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\include\flux-broadcaster-plugin.h') -Destination (Join-Path $sdk 'include')
 Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\examples\example-plugin.c') -Destination (Join-Path $sdk 'examples')
+Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\examples\effect-shader.hlsl') -Destination (Join-Path $sdk 'examples')
 Copy-Item -LiteralPath (Join-Path $SourceDir 'sdk\README.md') -Destination $sdk
 # Debug symbols stay out.
 Get-ChildItem -LiteralPath $PackageDir -Recurse -File |

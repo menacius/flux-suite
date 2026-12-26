@@ -30,7 +30,11 @@ struct PluginParam {
 struct PluginInfo {
     std::string name;  /* the DLL's file name, without .dll */
     std::string path;
+    /* As it describes itself, else from what it offers (plugins()). icon: one
+     * of the app's names, "qrc:/...", or empty. */
+    std::string title, icon, version, author, description;
     bool loaded = false;
+    bool disabled = false; /* turned off by the user: the DLL was not loaded */
     std::string error; /* why it did not load */
     std::vector<std::string> offers; /* "audio filter Tremolo", "source Plasma", "vendor example" */
 };
@@ -40,8 +44,43 @@ struct PluginAudioFilterKind {
     std::vector<PluginParam> params;
 };
 
+struct PluginFilterParam {
+    std::string key, label, unit;
+    std::uint32_t type = 0; /* FluxParamType */
+    double min = 0, max = 1, step = 0.01, defaultValue = 0;
+    std::vector<std::string> options;
+};
+
+struct PluginVideoFilterKind {
+    std::string id, label, plugin;
+    std::vector<PluginFilterParam> params;
+    std::uint32_t flags = 0; /* FluxVideoFilterFlags */
+};
+
+/* A registered video filter: the plugin's calls and its data. */
+struct PluginVideoFilterEntry {
+    PluginVideoFilterKind kind;
+    FluxVideoFilterInfo info{};
+    void *const *pluginData = nullptr; /* the plugin's, known once it has loaded */
+};
+
 struct PluginPage {
-    std::string plugin, id, title;
+    std::string plugin, id, title, qmlUrl;
+};
+
+/* A plugin's type of condition or action in Scene Automations. */
+struct PluginAutomation {
+    std::string plugin, id, label;
+    bool action = false; /* else a condition */
+};
+
+struct PluginAction {
+    std::string id, group, label, state;
+    bool holds = false;
+};
+
+struct PluginState {
+    std::string id, group, label;
 };
 
 struct PluginDock {
@@ -68,6 +107,13 @@ struct PluginAppServices {
     std::function<void(const std::string &plugin, const std::string &dock, std::uint32_t badge, std::uint32_t alternate)>
         setDockBadge;
     std::function<std::string()> language;
+    std::function<std::vector<PluginAction>()> actions;
+    std::function<bool(const std::string &id, bool pressed)> runAction;
+    std::function<std::vector<PluginState>()> states;
+    std::function<int(const std::string &id)> state;
+    std::function<void()> automationChanged;
+    std::function<std::string()> collection;
+    std::function<std::string(const std::string &plugin)> dataFolder;
 };
 
 struct PluginSourceKind {
@@ -80,6 +126,8 @@ class PluginManager {
 public:
     static PluginManager &instance();
 
+    /* The plugins (DLL names, any case) loadFolder leaves alone. */
+    void setDisabled(const std::vector<std::string> &names) { m_disabled = names; }
     /* Loads every *.dll of the folder (missing folder: nothing). */
     void loadFolder(const std::string &folderUtf8);
     /* Unloads every plugin; sources and filters made by them must be gone. */
@@ -88,6 +136,9 @@ public:
     std::vector<PluginInfo> plugins() const;
     std::vector<PluginAudioFilterKind> audioFilterKinds() const;
     std::vector<PluginSourceKind> sourceKinds() const;
+    std::vector<PluginVideoFilterKind> videoFilterKinds() const;
+    /* nullptr when no loaded plugin has it; stays until unloadAll. */
+    const PluginVideoFilterEntry *videoFilter(const std::string &id) const;
     bool hasSourceKind(const std::string &id) const;
     std::vector<PluginDock> docks() const;
     void *dockBackend(const std::string &plugin, const std::string &id) const; /* a QObject* */
@@ -95,6 +146,14 @@ public:
     std::vector<PluginSettingsField> describeSettings(const std::string &plugin, const std::string &id) const;
     void changeSetting(const std::string &plugin, const std::string &id, const std::string &key,
                        const std::string &value);
+    void *settingsBackend(const std::string &plugin, const std::string &id) const; /* a QObject* */
+    std::vector<PluginAutomation> automations() const;
+    /* False when the plugin is missing or off. */
+    bool hasAutomation(const std::string &plugin, const std::string &id, bool action) const;
+    std::vector<PluginSettingsField> describeAutomation(const std::string &plugin, const std::string &id, bool action,
+                                                        const SourceSettings &settings) const;
+    bool testAutomation(const std::string &plugin, const std::string &id, const SourceSettings &settings) const;
+    void runAutomation(const std::string &plugin, const std::string &id, const SourceSettings &settings) const;
     void setAppServices(PluginAppServices services) { m_services = std::move(services); }
     const PluginAppServices &appServices() const { return m_services; }
 
@@ -122,6 +181,9 @@ public:
     bool registerVendor(Plugin *plugin, const char *vendor, FluxVendorRequestHandler handler);
     bool registerDock(Plugin *plugin, const FluxDockInfo *info);
     bool registerSettingsPage(Plugin *plugin, const FluxSettingsPageInfo *info);
+    bool registerVideoFilter(Plugin *plugin, const FluxVideoFilterInfo *info);
+    bool describePlugin(Plugin *plugin, const FluxPluginInfo *info);
+    bool registerAutomation(Plugin *plugin, const FluxAutomationInfo *info);
 
 private:
     PluginManager();
@@ -130,9 +192,11 @@ private:
 
     mutable std::mutex m_mutex;
     std::vector<std::unique_ptr<Plugin>> m_plugins;
-    std::vector<PluginInfo> m_failed;
+    std::vector<PluginInfo> m_failed; /* and those turned off */
+    std::vector<std::string> m_disabled;
     std::map<std::string, std::unique_ptr<AudioFilterEntry>> m_audioFilters;
     std::map<std::string, std::unique_ptr<SourceEntry>> m_sources;
+    std::map<std::string, std::unique_ptr<PluginVideoFilterEntry>> m_videoFilters;
     struct Vendor {
         Plugin *plugin;
         FluxVendorRequestHandler handler;
@@ -150,6 +214,14 @@ private:
         FluxSettingsPageInfo info;
     };
     std::vector<SettingsEntry> m_settingsPages;
+    struct AutomationEntry {
+        Plugin *plugin = nullptr;
+        PluginAutomation what;
+        FluxAutomationInfo info{};
+    };
+    /* A copy: its callbacks run without the mutex. No plugin: not there. */
+    AutomationEntry automation(const std::string &plugin, const std::string &id, bool action) const;
+    std::vector<AutomationEntry> m_automations;
     PluginAppServices m_services;
     VendorEventSink m_vendorSink;
     std::vector<std::string> m_log;

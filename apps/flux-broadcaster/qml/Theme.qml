@@ -67,6 +67,20 @@ QtObject {
     readonly property string fontFamily: tokens.fontFamily
     readonly property string monoFamily: tokens.monoFamily
 
+    /* A title in capitals (with Font.AllUppercase). Greek capitals have no
+     * accent; two vowels that the accent kept apart get a diaeresis instead
+     * (ρολόι, ΡΟΛΟΪ), and the word ή keeps its accent. */
+    function capitals(text) {
+        return String(text).replace(/[A-Za-z\u0370-\u03ff]+/g, word => {
+            if (word === "ή" || word === "Ή")
+                return "Ή"
+            const plain = { "ά": "α", "έ": "ε", "ή": "η", "ί": "ι", "ό": "ο", "ύ": "υ", "ώ": "ω", "ΐ": "ϊ", "ΰ": "ϋ" }
+            return word.toLowerCase()
+                .replace(/([άέήόύ])([ιυ])/g, (all, first, second) => first + (second === "ι" ? "ϊ" : "ϋ"))
+                .replace(/[άέήίόύώΐΰ]/g, letter => plain[letter]).toUpperCase()
+        })
+    }
+
     /* An icon's address (FluxIcon): the theme's own, else the built-in one. */
     function iconSource(name) { return name ? "image://fluxicon/" + name + "?" + Themes.revision : "" }
 }

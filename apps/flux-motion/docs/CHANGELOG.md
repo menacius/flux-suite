@@ -1,5 +1,67 @@
+# 2027 - v0.8.80-alpha — Development Version 595
+
+- Lights, cameras and empties are drawn on the canvas as 3D objects, as in
+  Blender: the cone of a spot, the direction of a parallel light, the reach of a
+  point light, and each camera with its frame (in every view but Active Camera).
+  A click chooses a camera, and the gizmo moves and turns it, with undo.
+- The Move, Rotate and Scale gizmo is 3D as in Blender: solid cones and cubes,
+  half rings that face you, a white circle for moving or turning with the view
+  and scaling evenly, and the angle of a turn while you make it.
+- Drawing the layer list anew no longer chooses a layer when none was chosen.
+- Moving a camera: navigating in the Active Camera view moves the camera itself,
+  with undo, and with a keyframe at the playhead where it is animated. The new
+  Navigate tool (N) needs no Alt: drag to orbit, middle button to pan, right
+  button to look around, wheel to move in and out. Alt works as before.
+- Fly and walk through a 3D scene as in Blender (Shift+N or Shift+`): the mouse
+  looks, WASD and E/Q move, the wheel sets the speed.
+- "Camera to This View" moves the active camera to the custom view.
+- Ray traced sets where objects, lights or materials move are no longer loaded
+  again for every change, and are drawn faster.
+- A ray traced set keeps no reflections of the place where the camera was, and
+  the floor mirrors a presenter softly instead of in five copies.
+- A title that is cued in Flux Broadcaster no longer makes its pictures again,
+  and copies that nobody sees take no time.
+- Live scenes on the surfaces of 3D models: a material of a model, or a Curved
+  Screen, shows a scene as a scene mask does. It works with ray tracing and
+  without it, and the floor reflects it.
+- A model's materials can be edited one by one.
+- The canvas shows an opaque placeholder with its name for every scene mask and
+  live surface.
+- The curved walls of the Virtual Newsroom, News Studio and Talk Lounge templates
+  take a live scene.
+- Template pictures are drawn at 1920 x 1080.
+- A scene mask or surface no longer keeps a frozen picture after its scene is
+  removed.
+- An emptied text no longer switches off ray tracing for the cameras where it
+  stands between parts of the set.
+- A ray traced set that moved is ray traced again once it rests.
+- Packed titles (.fxmp) keep the materials and textures of their OBJ models, and
+  the textures and fonts a Blender scene reads from other files. They were left
+  out, so such a model opened grey on another computer.
+- Blender scenes: edges marked sharp and Shade Auto Smooth (Smooth by Angle) are
+  followed, emission stronger than 1 lights a ray traced set as in Blender,
+  roughness and metallic maps count in full, and colours are no longer too
+  bright with ray tracing.
+
 # 2027 - v.0.8.60-alpha — Development Version 594
 
+- The virtual sets are rebuilt to look real: rooms with walls, ceilings and
+  lamps, new furniture, plants, materials and screen pictures, a second bounce
+  of light, depth of field and a slight glow.
+- Ray traced virtual sets have a better denoiser, and Preferences, 3D has
+  upscaling for them: FSR 3.1 (any card) or DLSS (RTX, only in builds made
+  beside the DLSS SDK), from full size to ultra performance, and Ray
+  Reconstruction. A picture at rest still sharpens to full detail.
+- Preferences, 3D starts with the settings for ray traced virtual sets in the
+  order and words of Flux Broadcaster's Settings, 3D, with a new switch for ray
+  tracing itself, and the page scrolls.
+- New virtual set: Virtual News Studio, a daylight studio with a panorama
+  window, a desk for two, and a presenter beside a live screen.
+- The scene masks of the virtual sets are plain rectangles, no longer rounded.
+- Scene masks are drawn at the size they have on screen, up to the resolution of
+  their scene, and filtered. They were drawn at the size of the mask layer, so a
+  camera close to a presenter in a virtual set showed them in low resolution.
+- Scenes fixed to the screen in a mask follow the camera chosen on the source.
 - Extruded 3D Clock text builds the walls of every digit ahead, starting with
   its first picture: the first second changes after a cue no longer hold up a
   frame while a new digit's geometry is built.

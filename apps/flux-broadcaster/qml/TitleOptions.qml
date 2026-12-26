@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 /* One title source's own options (EngineController.titleSetups), as the OBS
  * plugin has them: the camera it is shown through, what it does as it comes
- * into and leaves the program, and the scenes its Scene Masks show. Used by
+ * into and leaves the program, and the scenes its Scene Masks and the screens of its set show. Used by
  * the Cameras & Masks dock and the source's settings. */
 ColumnLayout {
     id: options
@@ -60,60 +60,19 @@ ColumnLayout {
         onToggled: (on) => options.set("uncueBeforeTransition", on ? 1 : 0)
     }
 
-    /* ── camera ── */
-    FormHeading { visible: options.cameras.length > 0; text: qsTr("Camera") }
-    Flow {
+    CameraControls {
         Layout.fillWidth: true
-        visible: options.cameras.length > 0
-        spacing: 6
-        Repeater {
-            model: options.cameras.length + 1
-            delegate: Rectangle {
-                id: tile
-                required property int index
-                readonly property var camera: index === 0 ? ({ id: "", name: qsTr("Follow timeline") })
-                                                          : (options.cameras[index - 1] || ({}))
-                readonly property bool current: options.setup.camera === camera.id
-                width: 104
-                height: 78
-                radius: Theme.r(6)
-                color: current ? Theme.selection : hover.hovered ? Theme.hover : Theme.input
-                border.color: current ? Theme.accent : Theme.border
-                HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: options.set("camera", tile.camera.id) }
-                Image {
-                    x: 4; y: 4
-                    width: parent.width - 8
-                    height: 54
-                    fillMode: Image.PreserveAspectFit
-                    source: options.previews[tile.camera.id] ? "data:image/png;base64," + options.previews[tile.camera.id] : ""
-                }
-                FluxIcon {
-                    visible: tile.index === 0
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    y: 18
-                    name: "playlist"
-                    size: 22
-                    color: Theme.muted
-                }
-                Text {
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 3
-                    x: 4
-                    width: parent.width - 8
-                    horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
-                    text: tile.camera.name || ""
-                    color: tile.current ? Theme.bright : Theme.text
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.smallFontSize
-                }
-            }
-        }
+        source: options.setup.source ?? -1
+        timeline: true
+        list: options.cameras
+        shown: options.setup.camera || ""
+        previewed: options.setup.previewCamera || ""
+        previews: options.previews
+        onChosen: (id) => options.set("camera", id)
     }
 
     /* ── scene masks ── */
-    FormHeading { visible: options.masks.length > 0; text: qsTr("Scene masks") }
+    FormHeading { visible: options.masks.length > 0; text: Theme.capitals(qsTr("Scene masks")) }
     FluxSwitch {
         Layout.fillWidth: true
         visible: options.masks.length > 0
@@ -128,7 +87,7 @@ ColumnLayout {
             id: card
             required property int index
             readonly property var mask: options.masks[index] || ({})
-            readonly property bool assigned: mask.scene > 0
+            readonly property bool assigned: mask.scene !== undefined && mask.scene !== 0
             function set(field, value) { options.set("mask." + mask.id + "." + field, value) }
             Layout.fillWidth: true
             implicitHeight: content.implicitHeight + 16
@@ -160,6 +119,12 @@ ColumnLayout {
                         currentIndex: Math.max(0, options.sceneChoices.findIndex(s => s.id === card.mask.scene))
                         onActivated: (i) => card.set("scene", options.sceneChoices[i].id)
                     }
+                }
+                /* A material of the set, with a look of its own. */
+                FormHint {
+                    Layout.fillWidth: true
+                    visible: card.mask.surface === true && !card.assigned
+                    text: qsTr("A screen of the set. Without a scene it keeps its own picture.")
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -226,7 +191,7 @@ ColumnLayout {
                 }
                 FluxSwitch {
                     Layout.fillWidth: true
-                    visible: card.assigned
+                    visible: card.assigned && card.mask.surface !== true
                     text: qsTr("Move the scene with the mask")
                     checked: card.mask.move !== false
                     onToggled: (on) => card.set("move", on ? 1 : 0)

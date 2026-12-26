@@ -69,6 +69,11 @@ void CanvasPreview::mouseMoveEvent(QMouseEvent *ev)
 
     if (update_editor_3d_navigation(ev) || update_3d_gizmo_drag(ev))
         return;
+    if (editor_3d_navigation_tool_ && ev->buttons() == Qt::NoButton) {
+        setCursor(Qt::OpenHandCursor);
+        ev->accept();
+        return;
+    }
     if (update_object3d_draw(ev))
         return;
 
@@ -530,6 +535,29 @@ void CanvasPreview::keyPressEvent(QKeyEvent *ev)
     if (ev && inline_text_layer_id_.empty() &&
         !ev->modifiers().testFlag(Qt::ControlModifier) &&
         !ev->modifiers().testFlag(Qt::AltModifier)) {
+        const int navigation = navigation_key(*ev);
+        const bool shift = ev->modifiers().testFlag(Qt::ShiftModifier);
+        if (title_has_3d_layers() && shift &&
+            (navigation == Qt::Key_N || navigation == Qt::Key_QuoteLeft)) {
+            start_flying(fly_.walk);
+            ev->accept();
+            return;
+        }
+        if (title_has_3d_layers() && navigation == Qt::Key_N && !ev->isAutoRepeat()) {
+            set_navigation_tool(!editor_3d_navigation_tool_);
+            ev->accept();
+            return;
+        }
+        if (ev->key() == Qt::Key_Escape &&
+            (editor_3d_navigation_mode_ != Editor3DNavigationMode::None ||
+             editor_3d_navigation_tool_)) {
+            if (editor_3d_navigation_mode_ != Editor3DNavigationMode::None)
+                end_editor_3d_navigation(false);
+            else
+                set_navigation_tool(false);
+            ev->accept();
+            return;
+        }
         if (ev->key() == Qt::Key_W) {
             set_3d_gizmo_mode(GizmoMode::Move);
             ev->accept();
@@ -1045,6 +1073,11 @@ void CanvasPreview::show_selected_layers_context_menu(const QPoint &global_pos)
 
 void CanvasPreview::contextMenuEvent(QContextMenuEvent *ev)
 {
+    if (navigation_ate_button_ && ev->reason() == QContextMenuEvent::Mouse) {
+        navigation_ate_button_ = false;
+        ev->accept();
+        return;
+    }
     const bool forced_layer_selection =
         !context_menu_selection_override_.empty();
     if (!forced_layer_selection &&
@@ -1327,8 +1360,9 @@ void CanvasPreview::wheelEvent(QWheelEvent *ev)
     }
 
     const Qt::KeyboardModifiers mods = ev->modifiers();
-    if (editor_3d_view_ != Editor3DView::ActiveCamera &&
-        mods.testFlag(Qt::AltModifier)) {
+    const bool own_view = editor_3d_view_ != Editor3DView::ActiveCamera;
+    if ((own_view && mods.testFlag(Qt::AltModifier)) ||
+        ((own_view || editor_3d_navigation_tool_) && mods == Qt::NoModifier)) {
         const double dolly_delta = !qFuzzyIsNull(wheel_delta.y())
             ? wheel_delta.y() : wheel_delta.x();
         if (!qFuzzyIsNull(dolly_delta))

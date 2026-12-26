@@ -52,6 +52,7 @@ enum class Pipeline {
     Crossfade,
     Monitor,       /* canvas to 8-bit sRGB for the interface */
     MonitorAlpha,  /* the same, keeping transparency (source previews) */
+    SceneFeed,     /* the same, premultiplied (mask scenes for Graphics) */
     Luma,          /* encoder input, plane 0 of NV12 (R8) */
     Chroma,        /* encoder input, plane 1 of NV12 (R8G8) */
     Luma10,        /* plane 0 of P010 (R16) */

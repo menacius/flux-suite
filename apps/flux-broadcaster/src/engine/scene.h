@@ -8,8 +8,10 @@
 
 #include "wipe-patterns.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <string>
@@ -58,8 +60,24 @@ inline LayerBlend layer_blend_from_id(const std::string &id)
     return LayerBlend::Normal;
 }
 
+/* How a source stands in its bounding box, OBS's bounding box types. */
+enum class LayerBounds { None, Stretch, ScaleInner, ScaleOuter, ScaleToWidth, ScaleToHeight, MaxOnly, Count };
+
+/* Stable ids, as above; unknown ones are None. */
+inline constexpr const char *kLayerBoundsIds[] = {"none", "stretch", "scale_inner", "scale_outer",
+                                                  "scale_to_width", "scale_to_height", "max_only"};
+inline const char *layer_bounds_id(LayerBounds bounds) { return kLayerBoundsIds[static_cast<int>(bounds)]; }
+inline LayerBounds layer_bounds_from_id(const std::string &id)
+{
+    for (int i = 0; i < static_cast<int>(LayerBounds::Count); ++i)
+        if (id == kLayerBoundsIds[i])
+            return static_cast<LayerBounds>(i);
+    return LayerBounds::None;
+}
+
 struct LayerTransform {
-    /* Canvas pixels; the rectangle the source is drawn into. */
+    /* Canvas pixels; the rectangle the source is drawn into, or with
+     * `bounds` the box it stands in (content_transform). */
     float x = 0, y = 0, width = 1920, height = 1080;
     float rotation = 0;    /* degrees, around the centre */
     float opacity = 1;
@@ -69,6 +87,16 @@ struct LayerTransform {
     /* Until the operator moves it, the layer fits the source inside the
      * canvas (keeping aspect) whenever the source size changes. */
     bool fit = true;
+    /* The bounding box: how the source fills it, where it stands in it
+     * (0..8: left to right, then top to bottom; 4 the middle), and whether
+     * what is outside the box is cut off. */
+    LayerBounds bounds = LayerBounds::None;
+    int boundsAlign = 4;
+    bool boundsCrop = false;
+    /* Without a box: the size of the picture (its crop taken off) the
+     * rectangle was set for, so that a source that changes size keeps its
+     * scale, as in OBS; 0: not known, the rectangle stays as it is. */
+    float forWidth = 0, forHeight = 0;
     /* How it is scaled up when drawn larger than the source: bilinear, or
      * FSR 1 (edge-adaptive upscale, then sharpening by fsrSharpness, 0..1). */
     LayerScaling scaling = LayerScaling::Bilinear;
@@ -90,9 +118,98 @@ inline LayerTransform fit_to_canvas(const Canvas &canvas, std::uint32_t width, s
     return base;
 }
 
+/* What the crop leaves of a source of the given size. */
+inline float cropped_width(const LayerTransform &t, std::uint32_t width)
+{
+    return std::max(1.0f, float(width) - t.cropLeft - t.cropRight);
+}
+inline float cropped_height(const LayerTransform &t, std::uint32_t height)
+{
+    return std::max(1.0f, float(height) - t.cropTop - t.cropBottom);
+}
+
+/* The layer's rectangle (or its box) now, for a source of the given size: a
+ * fitted one resolved; one without a box at the scale it was set to, its top
+ * left corner in place. */
+inline LayerTransform settled_transform(const Canvas &canvas, std::uint32_t width, std::uint32_t height,
+                                        LayerTransform t)
+{
+    if (width == 0 || height == 0)
+        return t;
+    const float w = cropped_width(t, width), h = cropped_height(t, height);
+    if (t.fit) {
+        const float scale = std::min(float(canvas.width) / w, float(canvas.height) / h);
+        t.width = w * scale;
+        t.height = h * scale;
+        t.x = (float(canvas.width) - t.width) * 0.5f;
+        t.y = (float(canvas.height) - t.height) * 0.5f;
+        t.bounds = LayerBounds::None;
+    } else if (t.bounds == LayerBounds::None && t.forWidth > 0 && t.forHeight > 0 &&
+               (std::abs(t.forWidth - w) > 0.01f || std::abs(t.forHeight - h) > 0.01f)) {
+        const float a = t.rotation * 3.14159265f / 180.0f, c = std::cos(a), s = std::sin(a);
+        const float nw = t.width * w / t.forWidth, nh = t.height * h / t.forHeight;
+        const float gx = (nw - t.width) * 0.5f, gy = (nh - t.height) * 0.5f;
+        t.x += gx * c - gy * s - gx;
+        t.y += gx * s + gy * c - gy;
+        t.width = nw;
+        t.height = nh;
+    }
+    t.fit = false;
+    t.forWidth = w;
+    t.forHeight = h;
+    return t;
+}
+
+/* Where the source is drawn: the settled rectangle, or the source's place in
+ * its box (turned about the box's middle), with what is cut off as crop. */
+inline LayerTransform content_transform(const Canvas &canvas, std::uint32_t width, std::uint32_t height,
+                                        const LayerTransform &transform)
+{
+    LayerTransform t = settled_transform(canvas, width, height, transform);
+    if (width == 0 || height == 0 || t.bounds == LayerBounds::None)
+        return t;
+    const float w = cropped_width(t, width), h = cropped_height(t, height);
+    const float across = t.width / w, down = t.height / h;
+    float sx = across, sy = down;
+    switch (t.bounds) {
+    case LayerBounds::ScaleInner: sx = sy = std::min(across, down); break;
+    case LayerBounds::ScaleOuter: sx = sy = std::max(across, down); break;
+    case LayerBounds::ScaleToWidth: sx = sy = across; break;
+    case LayerBounds::ScaleToHeight: sx = sy = down; break;
+    case LayerBounds::MaxOnly: sx = sy = std::min(1.0f, std::min(across, down)); break;
+    default: break;
+    }
+    const float ax = float(t.boundsAlign % 3) * 0.5f, ay = float(t.boundsAlign / 3) * 0.5f;
+    float cw = w * sx, ch = h * sy;
+    if (t.boundsCrop) {
+        /* A flipped picture shows its other side at each edge. */
+        if (cw > t.width + 0.01f) {
+            const float over = (cw - t.width) / sx;
+            (t.flipH ? t.cropRight : t.cropLeft) += over * ax;
+            (t.flipH ? t.cropLeft : t.cropRight) += over * (1.0f - ax);
+            cw = t.width;
+        }
+        if (ch > t.height + 0.01f) {
+            const float over = (ch - t.height) / sy;
+            (t.flipV ? t.cropBottom : t.cropTop) += over * ay;
+            (t.flipV ? t.cropTop : t.cropBottom) += over * (1.0f - ay);
+            ch = t.height;
+        }
+    }
+    /* Its middle from the box's, turned with the box. */
+    const float dx = (t.width - cw) * (ax - 0.5f), dy = (t.height - ch) * (ay - 0.5f);
+    const float a = t.rotation * 3.14159265f / 180.0f, c = std::cos(a), s = std::sin(a);
+    t.x += t.width * 0.5f + dx * c - dy * s - cw * 0.5f;
+    t.y += t.height * 0.5f + dx * s + dy * c - ch * 0.5f;
+    t.width = cw;
+    t.height = ch;
+    return t;
+}
+
 /* A picture filter of a source or a scene, applied in order (as OBS's
  * effect filters): kind "color_correction", "chroma_key", "color_key",
- * "sharpen", "blur" or "lut"; values by key (missing keys take the
+ * "sharpen", "lut", one of VideoEffects' (video-effects.h) or a plugin's;
+ * values by key (missing keys take the
  * defaults; colours are 0xRRGGBB); file is the LUT (.cube). */
 struct VideoFilter {
     std::string kind;
@@ -131,6 +248,16 @@ struct ItemTransition {
 struct Layer {
     LayerId id = 0;
     SourceId source = 0;
+    /* The camera a virtual set is seen from here; empty: the one its source
+     * is on. For the engine that is `view`, a source that shows the same set
+     * from that camera (0: `source` itself); the rest, its sound and whether
+     * it is on air, stays `source`'s. `view` is only in a RenderState. */
+    std::string camera;
+    SourceId view = 0;
+    SourceId pictured() const { return view ? view : source; }
+    /* A scene source: the scene drawn instead of the source's (the same with
+     * other cameras). 0: its own. Only in a RenderState too. */
+    SceneId shownScene = 0;
     bool visible = true;
     bool locked = false;
     LayerTransform transform;
@@ -331,6 +458,8 @@ struct RenderState {
     std::map<SourceId, std::vector<VideoFilter>> sourceFilters;
     SceneId program = 0;
     SceneId preview = 0;
+    /* Scenes still loading when the collection opened: black until ready. */
+    std::set<SceneId> held;
     bool previewEnabled = true; /* studio mode */
     /* Program fades from this scene to `program` while active. */
     bool transitionActive = false;
@@ -386,6 +515,8 @@ struct RenderState {
                 return &scene;
         return nullptr;
     }
+    /* What the program and preview draw for a scene. */
+    const Scene *drawn(SceneId id) const { return held.count(id) ? nullptr : find(id); }
 };
 
 } // namespace flux::broadcaster::engine

@@ -1,5 +1,6 @@
 #include "d3d12-context.h"
 
+#include <limits>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -313,10 +314,10 @@ void D3D12Context::waitForGpu()
     waitForFrameValue(value);
 }
 
-void D3D12Context::waitOnQueue(ID3D12Fence *fence, std::uint64_t value, std::string what)
+void D3D12Context::waitOnQueue(ID3D12Fence *fence, std::uint64_t value, std::string what, bool releasable)
 {
     m_queue->Wait(fence, value);
-    m_waits.push_back({fence, value, std::move(what)});
+    m_waits.push_back({fence, value, std::move(what), releasable});
 }
 
 void D3D12Context::waitForFrameValue(std::uint64_t value)
@@ -330,10 +331,29 @@ void D3D12Context::waitForFrameValue(std::uint64_t value)
     while (WaitForSingleObject(m_fenceEvent, timeout) == WAIT_TIMEOUT) {
         reportStall(value, double(GetTickCount64() - begin) / 1000.0);
         reported = true;
+        if (releaseStuckWaits())
+            writeGpuLog("  released the waits for the interface: a picture may tear once\n");
         timeout = 60000;
     }
     if (reported)
         writeGpuLog("the GPU went on after " + std::to_string((GetTickCount64() - begin) / 1000) + " s\n");
+}
+
+bool D3D12Context::releaseStuckWaits()
+{
+    /* The interface's queue can end up behind a wait for a frame that itself
+     * waits for that queue's "read done" signal. A torn monitor picture is
+     * far better than a frozen program. */
+    bool released = false;
+    const auto release = [&](const std::vector<QueueWait> &waits) {
+        for (const QueueWait &wait : waits)
+            if (wait.releasable && wait.fence->GetCompletedValue() < wait.value)
+                released = SUCCEEDED(wait.fence->Signal(wait.value)) || released;
+    };
+    for (const FrameResources &frame : m_frames)
+        release(frame.waits);
+    release(m_waits);
+    return released;
 }
 
 void D3D12Context::reportStall(std::uint64_t value, double seconds) const
@@ -405,6 +425,21 @@ D3D12Context::UploadAllocation D3D12Context::allocateUpload(std::uint64_t size, 
     }
     frame.uploadUsed = offset + size;
     return {frame.uploadCpu + offset, frame.upload.Get(), offset};
+}
+
+D3D12Context::VideoMemory D3D12Context::videoMemory()
+{
+    const std::uint64_t now = GetTickCount64();
+    if (m_memoryLooked && now - m_memoryLooked < 1000)
+        return m_memory;
+    m_memoryLooked = now;
+    ComPtr<IDXGIAdapter3> memory;
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    m_memory = {std::numeric_limits<std::int64_t>::max(), 0};
+    if (SUCCEEDED(m_adapter.As(&memory)) &&
+        SUCCEEDED(memory->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)))
+        m_memory = {std::int64_t(info.Budget), std::int64_t(info.CurrentUsage)};
+    return m_memory;
 }
 
 void D3D12Context::beginGpuTimer(ID3D12GraphicsCommandList *list)

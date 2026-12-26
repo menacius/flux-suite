@@ -313,7 +313,7 @@ FluxWindow {
                     y: 12
                     width: parent.width - 28
                     spacing: 6
-                    FormHeading { text: qsTr("Variable") }
+                    FormHeading { text: Theme.capitals(qsTr("Variable")) }
                     FormField {
                         id: nameField
                         Layout.fillWidth: true
@@ -399,7 +399,7 @@ FluxWindow {
                         }
                     }
 
-                    FormHeading { text: qsTr("Read from a data source"); Layout.topMargin: 10 }
+                    FormHeading { text: Theme.capitals(qsTr("Read from a data source")); Layout.topMargin: 10 }
                     FormChoice { iconName: "database";
                         Layout.fillWidth: true
                         model: [qsTr("Not linked (typed)")].concat(win.sources.map(s => s.name))

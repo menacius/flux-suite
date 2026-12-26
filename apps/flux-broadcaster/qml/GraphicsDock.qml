@@ -79,7 +79,8 @@ Panel {
     function windowCount(g) { return g && g.meta && g.meta.masks ? g.meta.masks.length : 0 }
     function typeTip(g) {
         const names = { "title-type-text": qsTr("Title"), "title-type-graphic": qsTr("Graphic"),
-                        "title-type-mask": qsTr("Mask"), "title-type-stinger": qsTr("Stinger") }
+                        "title-type-mask": qsTr("Mask"), "title-type-stinger": qsTr("Stinger"),
+                        "title-type-virtual-set": qsTr("Virtual set") }
         return names[typeIcon(g)] || ""
     }
     function titleState(t) {

@@ -74,10 +74,9 @@ ColumnLayout {
                 readonly property bool reading: shows !== null && shows.kind === "teleprompter"
                 /* An engine picture; the teleprompter's is drawn here. */
                 readonly property bool showing: page.live && shows !== null && !reading && sceneId >= 0
-                readonly property real aspect: {
-                    EngineController.canvases
-                    return EngineController.canvasAspectOf(shows ? shows.canvas || 0 : 0)
-                }
+                /* `canvases` used, so that it follows them (as ProjectorWindow). */
+                readonly property real aspect: EngineController.canvases.length > 0
+                    ? EngineController.canvasAspectOf(shows ? shows.canvas || 0 : 0) : 16 / 9
                 /* The engine projector of this picture; the open projectors
                  * count from 1. */
                 readonly property int number: 100000 + index
