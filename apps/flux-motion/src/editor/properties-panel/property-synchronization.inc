@@ -103,6 +103,7 @@
     connect_light_keyframe(btn_kf_light_falloff_distance_, &TitleLight::falloff_distance, spn_light_falloff_distance_);
     connect_light_keyframe(btn_kf_light_cone_angle_, &TitleLight::cone_angle, spn_light_cone_angle_);
     connect_light_keyframe(btn_kf_light_cone_feather_, &TitleLight::cone_feather, spn_light_cone_feather_);
+    connect_light_keyframe(btn_kf_light_ies_rotation_, &TitleLight::ies_rotation, spn_light_ies_rotation_);
     connect_light_keyframe(btn_kf_light_shadow_darkness_, &TitleLight::shadow_darkness, spn_light_shadow_darkness_);
     connect_light_keyframe(btn_kf_light_shadow_softness_, &TitleLight::shadow_softness, spn_light_shadow_softness_);
     connect_light_keyframe(btn_kf_light_shadow_bias_, &TitleLight::shadow_bias, spn_light_shadow_bias_);
@@ -1685,6 +1686,9 @@ void PropertiesPanel::update_playhead(double t)
                    light.cone_angle.evaluate(playhead_));
         set_double(spn_light_cone_feather_,
                    light.cone_feather.evaluate(playhead_));
+        set_double(spn_light_ies_rotation_,
+                   light.ies_rotation.evaluate(playhead_));
+        light_preview_->set_light(light, playhead_);
         const Vec3Value target = light.target.evaluate(playhead_);
         set_double(spn_light_target_x_, target.x);
         set_double(spn_light_target_y_, target.y);
@@ -1897,6 +1901,7 @@ void PropertiesPanel::update_playhead(double t)
         light_prop_icon(btn_kf_light_falloff_distance_, light.falloff_distance);
         light_prop_icon(btn_kf_light_cone_angle_, light.cone_angle);
         light_prop_icon(btn_kf_light_cone_feather_, light.cone_feather);
+        light_prop_icon(btn_kf_light_ies_rotation_, light.ies_rotation);
         light_prop_icon(btn_kf_light_shadow_darkness_, light.shadow_darkness);
         light_prop_icon(btn_kf_light_shadow_softness_, light.shadow_softness);
         light_prop_icon(btn_kf_light_shadow_bias_, light.shadow_bias);

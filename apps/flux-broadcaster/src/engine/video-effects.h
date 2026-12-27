@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <string>
 #include <vector>
@@ -87,17 +88,24 @@ private:
     ComPtr<ID3D12PipelineState> createPipeline(const void *code, std::size_t size) const;
 
     struct CustomShader {
+        struct Compiled {
+            ComPtr<ID3D12PipelineState> pipeline;
+            std::string error;
+        };
         ComPtr<ID3D12PipelineState> pipeline;
         std::filesystem::file_time_type written{};
         std::chrono::steady_clock::time_point checked{};
+        /* Compiled away from the render thread; the last one runs until then. */
+        std::future<Compiled> compiling;
     };
-    std::map<std::string, CustomShader> m_custom;
     /* Replaced pipelines the GPU may still be using. */
     std::vector<ComPtr<ID3D12PipelineState>> m_retired;
 
     ComPtr<ID3D12Device> m_device;
     ComPtr<ID3D12RootSignature> m_root;
     std::array<ComPtr<ID3D12PipelineState>, static_cast<int>(Shader::Count)> m_pipelines;
+    /* Last, so gone first: it waits for shaders being compiled with the above. */
+    std::map<std::string, CustomShader> m_custom;
 };
 
 } // namespace flux::broadcaster::engine

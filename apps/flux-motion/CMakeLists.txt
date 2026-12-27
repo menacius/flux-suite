@@ -684,6 +684,7 @@ set(OBS_FXM_EDITOR_MODULE_HEADERS
     Editor/title-assets.h
     src/editor/properties-panel.h
     src/editor/fxm-material-preview.h
+    src/editor/fxm-light-preview.h
     src/editor/fxm-bevel-curve-editor.h
     src/editor/layout-properties-widget.h
     src/editor/title-editor-internal.h
@@ -715,6 +716,7 @@ set(OBS_FXM_EDITOR_MODULE_SOURCES
     Editor/title-assets.cpp
     src/editor/properties-panel.cpp
     src/editor/fxm-material-preview.cpp
+    src/editor/fxm-light-preview.cpp
     src/editor/fxm-bevel-curve-editor.cpp
     src/editor/layout-properties-widget.cpp
     src/editor/title-properties-panel.cpp
@@ -1866,6 +1868,13 @@ if(OBS_FXM_BUILD_TESTS)
   target_compile_definitions(object3d_mesh_test PRIVATE
       FXM_TEST_BLEND_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/blend")
   add_test(NAME object3d_mesh_test COMMAND object3d_mesh_test)
+
+  add_executable(ies_profile_test
+      ../../packages/flux-render/tests/ies.cpp)
+  target_include_directories(ies_profile_test PRIVATE
+      ../../packages/flux-render/include)
+  target_compile_options(ies_profile_test PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+  add_test(NAME ies_profile_test COMMAND ies_profile_test)
 
   add_executable(packed_title_format_test
       tests/packed_title_format_test.cpp

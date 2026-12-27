@@ -1713,6 +1713,11 @@ bool Renderer::prepare(Layer &layer, const ImmutableTextLayout &layout,
 }
 
 
+const char *Renderer::effect_source()
+{
+    return kGpuTextEffect;
+}
+
 bool Renderer::effect_ready() const
 {
     std::lock_guard<std::mutex> effect_lock(impl_->effect_mutex);

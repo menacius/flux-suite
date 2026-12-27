@@ -3,6 +3,7 @@
 #include "title-data.h"
 #include "title-rich-text.h"
 #include "text-on-path-flow.h"
+#include "title-source.h"
 
 #include <QWidget>
 #include <QGroupBox>
@@ -155,6 +156,8 @@ public:
         int presented_frames = 0;
     };
     DiagnosticsSample take_diagnostics_sample();
+    /* What keeps the title's set off the ray tracer, in the last picture. */
+    RayTracingObstacle ray_tracing_obstacle() const;
     double live_playback_fps() const;
     bool prepare_cached_playback_frame(double time);
     void clear_rendered_frame();

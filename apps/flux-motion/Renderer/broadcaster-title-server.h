@@ -31,7 +31,8 @@
  *     Scene Masks: the same keys as the OBS source's settings; protocol 7: "camera_plays",
  *     see PROP_CAMERA_PLAYS, with times on the grid's clock in seconds)
  *   scene <name> <width> <height> <tex0> <tex1> <tex2> <ready fence>   (protocol 4: a
- *     broadcaster scene, shared D3D12 textures with the newest in texture value % 3; a
+ *     broadcaster scene, shared D3D12 textures with the newest in texture value % 3, and
+ *     value / 3 the broadcaster tick it belongs to, in microseconds on the QPC clock; a
  *     Scene Mask whose scene setting is <name> shows it)
  *   scene-gone <name>
  *   req <n> <command> <args>...   (protocol 2: edits of the store from the Graphics dock)
@@ -63,6 +64,8 @@
  *   cue-frame <key> <value> <state>
  *   gpu <ms>   (protocol 9: the GPU time of a frame of all the titles, the average of the
  *     last half second; when it changed)
+ *   shaders <done> <total>   (protocol 10: shaders compiled for the first time, for the
+ *     status bar; total 0 when that is over)
  *   titles-changed   (the store changed, here or in the editor; list again)
  *   done <n> <1|0> <result: a title id or row; or the error>   (answers req <n>)
  *   detached <key> <message>   (dropped, e.g. its size changed; attach again)   (first frame on air 1, in the outro 2, off 0)

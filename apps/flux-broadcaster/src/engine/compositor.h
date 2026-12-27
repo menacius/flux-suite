@@ -12,6 +12,7 @@
 #include "sources/virtual-set-source.h"
 
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -149,7 +150,10 @@ private:
     const SourceLookup *m_lookup = nullptr; /* of the build in progress */
     std::set<SourceId> m_masking;
     std::map<std::string, Lut> m_luts;
-    std::unique_ptr<VideoEffects> m_effects; /* made when one is first used */
+    /* Made in the background from the first frame on: the first effect of a
+     * live programme does not wait for the driver to compile them all. */
+    std::unique_ptr<VideoEffects> m_effects;
+    std::future<std::unique_ptr<VideoEffects>> m_effectsMaking;
     std::map<int, LumaTexture> m_lumaWipes;
 };
 

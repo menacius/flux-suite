@@ -69,6 +69,22 @@ void SparklineGraph::setColor(const QColor &color)
     emit shapeChanged();
 }
 
+void SparklineGraph::setWarningColor(const QColor &color)
+{
+    if (color == m_warningColor)
+        return;
+    m_warningColor = color;
+    emit shapeChanged();
+}
+
+void SparklineGraph::setLimitColor(const QColor &color)
+{
+    if (color == m_limitColor)
+        return;
+    m_limitColor = color;
+    emit shapeChanged();
+}
+
 void SparklineGraph::reload()
 {
     if (!m_monitor)
@@ -76,9 +92,13 @@ void SparklineGraph::reload()
     const std::deque<double> &series = m_monitor->series(m_series);
     const std::size_t n = std::min<std::size_t>(series.size(), std::size_t(m_capacity));
     std::vector<double> samples(series.end() - std::ptrdiff_t(n), series.end());
-    if (samples == m_samples)
+    const std::deque<double> &marks = m_monitor->sampleLevels(m_series);
+    std::vector<double> levels(marks.end() - std::ptrdiff_t(std::min(marks.size(), n)), marks.end());
+    levels.resize(n);
+    if (samples == m_samples && levels == m_levels)
         return;
     m_samples = std::move(samples);
+    m_levels = std::move(levels);
     emit samplesChanged();
     /* Hidden (another tab of the dock, a closed dock): drawn when shown. */
     update();
@@ -110,6 +130,18 @@ QPointF SparklineGraph::pointAt(int ago) const
     return {width() - ago * step, h - 1 - std::min(1.0, value / peak()) * (h - 2)};
 }
 
+const QColor &SparklineGraph::levelColor(int level) const
+{
+    return level >= 2 ? m_limitColor : level == 1 ? m_warningColor : m_color;
+}
+
+QColor SparklineGraph::colorAt(int ago) const
+{
+    if (ago < 0 || ago >= int(m_levels.size()))
+        return m_color;
+    return levelColor(int(m_levels[m_levels.size() - 1 - std::size_t(ago)]));
+}
+
 void SparklineGraph::paint(QPainter *painter)
 {
     const std::size_t n = m_samples.size();
@@ -122,15 +154,33 @@ void SparklineGraph::paint(QPainter *painter)
         line.append({width() - double(n - 1 - i) * step, h - 1 - std::min(1.0, m_samples[i] / top) * (h - 2)});
 
     painter->setRenderHint(QPainter::Antialiasing);
-    QPolygonF area = line;
-    area.append({width(), h});
-    area.append({line.first().x(), h});
-    QColor fill = m_color;
-    fill.setAlphaF(0.18f);
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(fill);
-    painter->drawPolygon(area);
-    painter->setPen(QPen(m_color, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter->setBrush(Qt::NoBrush);
-    painter->drawPolyline(line);
+    /* The area under a stretch of the line, then the stretch itself. */
+    const auto draw = [&](const QPolygonF &stretch, const QColor &color, double thickness) {
+        QPolygonF area = stretch;
+        area.append({stretch.last().x(), h});
+        area.append({stretch.first().x(), h});
+        QColor fill = color;
+        fill.setAlphaF(0.18f);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(fill);
+        painter->drawPolygon(area);
+        painter->setPen(QPen(color, thickness, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawPolyline(stretch);
+    };
+    draw(line, m_color, 1.2);
+    /* Over it the samples that were a warning, then those over the limit, each
+     * with the line to its neighbours; thicker, as one second may be less than
+     * a pixel wide. */
+    for (int level = 1; level <= 2; ++level) {
+        for (std::size_t i = 0; i < n; ++i) {
+            if (int(m_levels[i]) != level)
+                continue;
+            const std::size_t first = i > 0 ? i - 1 : 0;
+            while (i + 1 < n && int(m_levels[i + 1]) == level)
+                ++i;
+            const std::size_t last = std::min(i + 1, n - 1);
+            draw(line.mid(qsizetype(first), qsizetype(last - first + 1)), levelColor(level), 1.8);
+        }
+    }
 }

@@ -92,7 +92,6 @@ Flickable {
                 value: root.v.vramMb >= 0 ? root.number(root.v.vramMb, 0) + " MB" : "—"
                 series: "vramMb"
                 ceiling: root.v.vramTotalMb > 0 ? root.v.vramTotalMb : 0
-                warning: root.v.vramBudgetMb > 0 && root.v.vramOwnMb > root.v.vramBudgetMb * 0.9
                 tip: qsTr("The video memory Flux Broadcaster and its Graphics renderer hold on the GPU. Windows lets Flux Broadcaster use %1 MB; the card has %2 MB.")
                          .arg(root.number(root.v.vramBudgetMb, 0)).arg(root.number(root.v.vramTotalMb, 0))
             }
@@ -103,7 +102,6 @@ Flickable {
                 value: root.number(root.v.systemCpu, 1) + " %"
                 series: "systemCpu"
                 ceiling: 100
-                warning: root.v.systemCpuHigh === true
                 tip: qsTr("All the programs on the computer together. A processor near 100 % delays frames and encodes.")
             }
             StatTile {
@@ -113,7 +111,6 @@ Flickable {
                 value: root.number(root.v.systemMemoryPercent, 0) + " %"
                 series: "systemMemoryPercent"
                 ceiling: 100
-                warning: root.v.systemMemoryPercent > 90
                 tip: qsTr("All the programs on the computer together; %1 MB free.").arg(root.number(root.v.systemMemoryFreeMb, 0))
             }
             StatTile {
@@ -122,7 +119,6 @@ Flickable {
                 format: (x) => root.number(x, 1) + " fps"
                 value: root.number(root.v.fps, 1) + (EngineController.video.fps > 0 ? " / " + EngineController.video.fps : "")
                 series: "fps"
-                warning: EngineController.video.fps > 0 && root.v.fps > 0 && root.v.fps < EngineController.video.fps * 0.95
                 tip: qsTr("Frames the engine draws a second, and the canvas's rate.")
             }
             StatTile {
@@ -132,7 +128,6 @@ Flickable {
                 value: root.number(root.v.gpuMs, 2) + " ms"
                 series: "gpuMs"
                 floor: Math.max(0.5, root.budgetMs)
-                warning: root.budgetMs > 0 && root.v.gpuMs > root.budgetMs * 0.9
                 tip: qsTr("The GPU's time to draw one frame. A frame may take %1 ms; the graph's top is that, at least.").arg(root.number(root.budgetMs, 2))
                      + "\n" + qsTr("Flux Broadcaster %1 ms, Graphics renderer %2 ms.")
                            .arg(root.number((root.v.gpuMs || 0) - (root.v.gpuGraphicsMs || 0), 2)).arg(root.number(root.v.gpuGraphicsMs || 0, 2))
@@ -144,7 +139,6 @@ Flickable {
                 value: root.number(root.v.cpuMs, 2) + " ms"
                 series: "cpuMs"
                 floor: 0.5
-                warning: root.budgetMs > 0 && root.v.cpuMs > root.budgetMs * 0.9
                 tip: qsTr("The render thread's time to build and submit one frame (of %1 ms).").arg(root.number(root.budgetMs, 2))
             }
             StatTile {
@@ -153,7 +147,6 @@ Flickable {
                 format: (x) => qsTr("%1 missed").arg(x)
                 value: (root.v.missed || 0) + " (" + root.number(root.v.missedPercent, 1) + " %)"
                 series: "missed"
-                warning: root.v.missedRecently === true
                 tip: qsTr("Frames the engine did not draw in time. The graph shows each second's.")
             }
             StatTile {
@@ -162,7 +155,6 @@ Flickable {
                 format: (x) => qsTr("%1 skipped").arg(x)
                 value: (root.v.skipped || 0) + " (" + root.number(root.v.skippedPercent, 1) + " %)"
                 series: "skipped"
-                warning: root.v.skippedRecently === true
                 tip: qsTr("Frames an encoder could not keep up with. Lost on the network: %1.").arg(root.v.dropped || 0)
             }
             StatTile {
@@ -172,7 +164,6 @@ Flickable {
                 series: "streamKbps"
                 capacity: PerformanceMonitor.networkSamples
                 floor: 1000
-                warning: root.streams.some(s => s.trouble)
                 describe: (ago) => PerformanceMonitor.describeNetwork(ago)
                 tip: root.streams.length === 0
                      ? qsTr("No stream output has been on since the stats were reset.")

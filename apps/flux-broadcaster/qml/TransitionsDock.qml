@@ -55,7 +55,8 @@ Panel {
             }
             FluxButton {
                 iconName: "settings"; compact: true
-                enabled: dock.current.fixed === false
+                /* The Cut that is always there has nothing to set. */
+                enabled: dock.current.fixed === false || dock.current.kind === "fade"
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Transition properties")
                 onClicked: properties.edit(EngineController.currentTransition)
             }

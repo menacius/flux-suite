@@ -282,6 +282,7 @@ FluxWindow {
                 Label { text: qsTr("Name") }
                 FormField {
                     Layout.preferredWidth: 220
+                    enabled: win.info.fixed !== true
                     text: win.info.name || ""
                     onEditingFinished: if (text !== win.info.name) EngineController.renameTransition(win.transitionId, text)
                 }
@@ -494,13 +495,29 @@ FluxWindow {
                 }
             }
             Choice {
-                visible: win.kind === "stinger"
+                visible: win.kind !== "cut" && win.kind !== ""
                 iconName: "volume"
-                label: qsTr("Audio Fade Style"); key: "audioFade"; fallback: "fade_out_in"
+                label: qsTr("Audio Fade Style"); key: "audioFade"
+                /* What each kind does by itself (ActiveTransition::AudioFade::Own). */
+                fallback: win.stinger || win.kind === "fade_color" ? "fade_out_in" : "crossfade"
                 options: [{ id: "fade_out_in", label: qsTr("Fade out → fade in") },
                           { id: "fade_cut", label: qsTr("Fade out → cut") },
                           { id: "cut_fade", label: qsTr("Cut → fade in") },
                           { id: "crossfade", label: qsTr("Crossfade") }]
+            }
+            Number {
+                visible: win.stinger
+                label: qsTr("Audio Transition Duration"); suffix: "ms"
+                key: "audioMs"; fallback: 0; from: 0; to: 120000
+            }
+            Text {
+                visible: win.stinger
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("How long the sound takes from out to in, around the transition point. 0: the whole transition, and sounds that both scenes have do not change. With a duration, they go out and in too.")
+                color: Theme.muted
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.smallFontSize
             }
             Number { visible: win.stinger; label: qsTr("Volume"); suffix: "dB"; key: "volumeDb"; fallback: 0 }
             }

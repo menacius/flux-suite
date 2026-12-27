@@ -153,6 +153,13 @@ QMatrix4x4 layer_world_matrix(const Title &title, const Layer &layer,
                               double title_time);
 QMatrix4x4 layer_parent_world_matrix(const Title &title, const Layer &layer,
                                      double title_time);
+/* Where the horizontal angle 0 of a light's IES profile lies in the world, at a
+ * right angle to where it points. It turns with the light layer. */
+QVector3D light_profile_across(const TitleLight &light, const QMatrix4x4 &world,
+                               double title_time);
+/* What the profile gives along `away` from the light, 0..1; 1 without one. */
+float light_profile_share(const TitleLight &light, const QVector3D &direction,
+                          const QVector3D &across, const QVector3D &away);
 bool project_world_point(const Title &title, const QVector3D &world_point,
                          double title_time, QPointF &canvas_point,
                          double *camera_depth = nullptr,

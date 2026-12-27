@@ -59,35 +59,44 @@ double transition_point(const ActiveTransition &transition)
 
 TransitionLevels transition_levels(const ActiveTransition &transition, double progress)
 {
-    /* As OBS's transitions mix their sound (their mix_a and mix_b). */
+    using Fade = ActiveTransition::AudioFade;
     if (progress >= 1.0 || transition.kind == TransitionKind::Cut)
         return {0.0f, 1.0f};
-    const float t = float(std::clamp(progress, 0.0, 1.0));
-    switch (transition.kind) {
-    case TransitionKind::Swipe:
-    case TransitionKind::Slide: {
-        const float eased = cubic_ease_in_out(t);
-        return {1.0f - eased, eased};
+    const bool stinger = transition.kind == TransitionKind::Stinger;
+    const bool color = transition.kind == TransitionKind::FadeColor;
+    const Fade fade = transition.audioFade != Fade::Own ? transition.audioFade
+                      : stinger || color                ? Fade::OutThenIn
+                                                        : Fade::Crossfade;
+    /* As the picture moves: Swipe and Slide are eased. */
+    const float t = transition_picture(transition.kind, progress);
+    const float point = std::clamp(float(transition_point(transition)), 0.0001f, 0.9999f);
+    float from = 0.0f, to = 1.0f;
+    const bool timed = stinger && transition.audioShare > 0.0f;
+    if (timed) {
+        const bool oneSided = fade == Fade::OutThenCut || fade == Fade::CutThenIn;
+        const float side = oneSided ? transition.audioShare : transition.audioShare * 0.5f;
+        from = std::max(from, point - side);
+        to = std::min(to, point + side);
     }
-    case TransitionKind::FadeColor: {
-        const float point = transition.colorPoint;
-        return {(1.0f - t) * (1.0f - obs_smoothstep(0.0f, point, t)), t * obs_smoothstep(point, 1.0f, t)};
+    const auto across = [t](float a, float b) { return std::clamp((t - a) / std::max(b - a, 1e-6f), 0.0f, 1.0f); };
+    const bool past = t >= point;
+
+    TransitionLevels levels;
+    if (fade == Fade::Crossfade) {
+        levels.in = across(from, to);
+        levels.out = 1.0f - levels.in;
+    } else {
+        /* Through a colour, as OBS's mix_a and mix_b. */
+        const float c = transition.colorPoint;
+        levels.out = fade == Fade::CutThenIn ? (past ? 0.0f : 1.0f)
+                     : color                 ? (1.0f - t) * (1.0f - obs_smoothstep(0.0f, c, t))
+                                             : 1.0f - across(from, point);
+        levels.in = fade == Fade::OutThenCut ? (past ? 1.0f : 0.0f)
+                    : color                  ? t * obs_smoothstep(c, 1.0f, t)
+                                             : across(point, to);
     }
-    case TransitionKind::Stinger:
-        if (transition.audioFade != ActiveTransition::AudioFade::Crossfade) {
-            const float point = std::clamp(transition.point, 0.0001f, 0.9999f);
-            const float fadeOut = 1.0f - std::min(t / point, 1.0f);
-            const float fadeIn = 1.0f - std::min((1.0f - t) / (1.0f - point), 1.0f);
-            const bool past = t >= point;
-            if (transition.audioFade == ActiveTransition::AudioFade::OutThenCut)
-                return {fadeOut, past ? 1.0f : 0.0f};
-            if (transition.audioFade == ActiveTransition::AudioFade::CutThenIn)
-                return {past ? 0.0f : 1.0f, fadeIn};
-            return {fadeOut, fadeIn}; /* out until the transition point, then in */
-        }
-        return {1.0f - t, t};
-    default: return {1.0f - t, t};
-    }
+    levels.both = timed ? std::min(1.0f, levels.out + levels.in) : 1.0f;
+    return levels;
 }
 
 namespace {
@@ -125,7 +134,7 @@ DrawConstants layer_constants(const Canvas &canvas, const LayerTransform &t, con
     k.params[3] = W / H;
     k.color[0] = picture.scale;
     k.color[1] = toneMapHdr ? 1.0f : 0.0f;
-    k.color[2] = picture.peak;
+    k.color[2] = picture.layout == PixelLayout::Nv12 ? float(picture.yuv) : picture.peak;
     return k;
 }
 
@@ -558,7 +567,7 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
         DrawConstants k = full_target();
         k.color[0] = input.scale;
         k.color[1] = toneMapHdr ? 1.0f : 0.0f;
-        k.color[2] = input.peak;
+        k.color[2] = input.layout == PixelLayout::Nv12 ? float(input.yuv) : input.peak;
         const SourcePicture picture = input;
         frame.graph.addPass(name + " decode", [picture, decoded, k, &pipelines](PassContext &pass) {
             ID3D12GraphicsCommandList *list = pass.list();
@@ -591,7 +600,8 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
             continue;
         if (VideoEffects::handles(filter.kind)) {
             if (!m_effects)
-                m_effects = std::make_unique<VideoEffects>(frame.context.device());
+                m_effects = m_effectsMaking.valid() ? m_effectsMaking.get()
+                                                    : std::make_unique<VideoEffects>(frame.context.device());
             RGHandle mask;
             if (filter.kind == "dynamic_mask")
                 mask = maskPicture(frame, SourceId(filter.value("source", 0.0)), toneMapHdr);
@@ -1116,6 +1126,10 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
                              const Targets &targets, std::uint32_t width, std::uint32_t height,
                              const SourceLookup &sources, bool toneMapHdr, bool keys)
 {
+    if (!m_effects && !m_effectsMaking.valid())
+        m_effectsMaking = std::async(std::launch::async, [device = ComPtr<ID3D12Device>(frame.context.device())] {
+            return std::make_unique<VideoEffects>(device.Get());
+        });
     const RGTextureDesc desc{width, height, kCanvasFormat};
     const CompositorPipelines &pipelines = frame.pipelines;
 

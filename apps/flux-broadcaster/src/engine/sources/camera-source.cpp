@@ -111,6 +111,88 @@ std::vector<CameraDevice> list_cameras()
     return cameras;
 }
 
+namespace {
+
+/* The name of a format, as OBS lists them; others by their FourCC. */
+std::string format_name(const GUID &subtype)
+{
+    if (subtype == MFVideoFormat_MJPG)
+        return "MJPEG";
+    if (subtype == MFVideoFormat_H264 || subtype == MFVideoFormat_H264_ES)
+        return "H.264";
+    if (subtype == MFVideoFormat_HEVC || subtype == MFVideoFormat_HEVC_ES)
+        return "HEVC";
+    if (subtype == MFVideoFormat_RGB24)
+        return "RGB24";
+    if (subtype == MFVideoFormat_RGB32)
+        return "RGB32";
+    if (subtype == MFVideoFormat_ARGB32)
+        return "ARGB32";
+    std::string name;
+    for (int i = 0; i < 4; ++i) {
+        const char c = char(subtype.Data1 >> (8 * i));
+        if (c < 32 || c > 126)
+            break;
+        name += c;
+    }
+    while (!name.empty() && name.back() == ' ')
+        name.pop_back();
+    return name.empty() ? "?" : name;
+}
+
+} // namespace
+
+int choose_camera_mode(const std::vector<CameraMode> &modes, const CameraSettings &settings, bool &found)
+{
+    found = true;
+    if (settings.custom && settings.width && settings.height) {
+        /* The size as asked; the format too, if it comes in it; then the rate. */
+        int best = -1;
+        for (const bool strict : {true, false}) {
+            for (int i = 0; i < int(modes.size()); ++i) {
+                const CameraMode &mode = modes[std::size_t(i)];
+                if (mode.width != settings.width || mode.height != settings.height ||
+                    (strict && !settings.format.empty() && mode.format != settings.format))
+                    continue;
+                if (best < 0) {
+                    best = i;
+                    continue;
+                }
+                const double now = modes[std::size_t(best)].fps;
+                if (settings.fps > 0 ? std::abs(mode.fps - settings.fps) < std::abs(now - settings.fps) - 0.001
+                                     : mode.fps > now + 0.001)
+                    best = i;
+            }
+            if (best >= 0) {
+                const CameraMode &mode = modes[std::size_t(best)];
+                found = (settings.format.empty() || mode.format == settings.format) &&
+                        (settings.fps <= 0 || std::abs(mode.fps - settings.fps) < 0.5);
+                return best;
+            }
+        }
+        found = false; /* another device, or it changed its modes with its input */
+    }
+    /* Smooth motion (24 fps or more) first, then the largest size up to
+     * 3840x2160, then the highest rate. A 15 fps mode at a larger size judders
+     * on any canvas. */
+    int best = -1;
+    std::uint64_t bestScore = 0;
+    for (int i = 0; i < int(modes.size()); ++i) {
+        const CameraMode &mode = modes[std::size_t(i)];
+        if (std::uint64_t(mode.width) * mode.height > 3840u * 2160u || mode.width == 0)
+            continue;
+        const std::uint64_t fps100 = std::uint64_t(mode.fps * 100.0 + 0.001);
+        const std::uint64_t score = ((fps100 >= 2397 ? 1ull : 0ull) << 62) +
+                                    std::uint64_t(mode.width) * mode.height * 100000 +
+                                    std::min<std::uint64_t>(fps100, 99999);
+        if (score > bestScore) {
+            bestScore = score;
+            best = i;
+        }
+    }
+    return best;
+}
+
 /* Latency of every open camera, for sharedLatency(). */
 namespace {
 /* The sample's NV12 picture, packed at the frame's width (Y rows, then
@@ -315,9 +397,11 @@ struct CameraSource::GpuShare {
     std::uint32_t slotWidth = 0, slotHeight = 0;
 };
 
-CameraSource::CameraSource(D3D12Context &context, const std::string &id, const std::string &audio)
-    : m_context(context), m_id(id)
+CameraSource::CameraSource(D3D12Context &context, CameraSettings settings)
+    : m_context(context), m_settings(std::move(settings)), m_id(m_settings.id)
 {
+    const std::string &id = m_settings.id, &audio = m_settings.audio;
+    apply(m_settings);
     /* The camera's own sound, held back by the same delay as its pictures.
      * "auto" is found by the reader thread once it knows the device. */
     if (audio != "none") {
@@ -328,9 +412,8 @@ CameraSource::CameraSource(D3D12Context &context, const std::string &id, const s
         } else {
             input = std::make_shared<media::WasapiInput>(media::AudioInputKind::InputCapture, audio);
         }
-        auto offset = m_syncOffset;
-        m_audio = std::make_shared<media::DelayedInput>(
-            std::move(input), [offset] { return std::max(0.0, sharedLatency() + 0.004 + offset->load()); });
+        m_audio = std::make_shared<media::DelayedInput>(std::move(input),
+                                                        [timing = m_timing] { return timing->delay(); });
     }
 
     /* Development timing log: one CSV per camera with every captured frame
@@ -369,6 +452,56 @@ void CameraSource::setStatus(std::string status)
     m_status = std::move(status);
 }
 
+namespace {
+std::atomic<double> g_canvasRate{0.0};
+} // namespace
+
+void CameraSource::setCanvasRate(double fps)
+{
+    g_canvasRate = fps;
+}
+
+void CameraSource::apply(const CameraSettings &settings)
+{
+    m_yuv = settings.yuv;
+    m_closeWhenInactive = settings.closeWhenInactive;
+    m_timing->onItsOwn = settings.onItsOwn;
+    if (settings.onItsOwn) { /* the others do not wait for it either */
+        std::lock_guard lock(g_latencyMutex);
+        g_latencies.erase(this);
+    }
+}
+
+std::vector<CameraMode> CameraSource::modes() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_modes;
+}
+
+CameraMode CameraSource::mode() const
+{
+    std::lock_guard lock(m_mutex);
+    return m_mode;
+}
+
+bool CameraSource::idle() const
+{
+    return m_closeWhenInactive && !m_inUse && media::now_seconds() > m_openUntil;
+}
+
+void CameraSource::prepare()
+{
+    if (m_closeWhenInactive)
+        m_openUntil = media::now_seconds() + 10.0;
+}
+
+bool CameraSource::loading() const
+{
+    /* Coming back from being closed: a moment, or it has no signal. */
+    const double since = m_opening;
+    return m_closeWhenInactive && (m_closed || (since > 0 && media::now_seconds() - since < 4.0));
+}
+
 void CameraSource::run()
 {
     MediaFoundationScope scope;
@@ -377,11 +510,103 @@ void CameraSource::run()
      * card, held by another program, unplugged), or that stopped, is tried
      * again every two seconds: it comes up by itself once the cause is gone. */
     while (!m_stop) {
+        if (idle()) {
+            {
+                /* Its last picture is not shown when it comes back. */
+                std::lock_guard lock(m_mutex);
+                m_goneSerial = m_frameSerial;
+                m_status = "Closed while inactive";
+            }
+            {
+                std::lock_guard lock(g_latencyMutex);
+                g_latencies.erase(this);
+            }
+            m_closed = true;
+            while (!m_stop && idle())
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            m_opening = media::now_seconds();
+            m_closed = false;
+            if (m_stop)
+                break;
+            setStatus("Opening");
+        }
         capture();
-        for (int i = 0; i < 20 && !m_stop; ++i)
+        for (int i = 0; i < 20 && !m_stop && !idle(); ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 }
+
+namespace {
+
+/* What the reader hands over, one picture at a time. Reading in the calling
+ * thread waits for a picture for as long as it takes: for ever from a device
+ * that has none to give (a virtual camera nothing sends to), which could then
+ * never be closed, nor any camera closed after it. */
+class CameraReply final : public IMFSourceReaderCallback {
+public:
+    struct Read {
+        HRESULT result = S_OK;
+        DWORD flags = 0;
+        LONGLONG time = 0;
+        double arrival = 0;
+        ComPtr<IMFSample> sample;
+    };
+
+    /* The answer to the last ReadSample; false: none yet, after `seconds`. */
+    bool wait(double seconds, Read &read)
+    {
+        std::unique_lock lock(m_mutex);
+        if (!m_wake.wait_for(lock, std::chrono::duration<double>(seconds), [&] { return m_there; }))
+            return false;
+        m_there = false;
+        read = std::move(m_read);
+        m_read = {};
+        return true;
+    }
+
+    STDMETHODIMP OnReadSample(HRESULT result, DWORD, DWORD flags, LONGLONG time, IMFSample *sample) override
+    {
+        const double arrival = media::now_seconds();
+        {
+            std::lock_guard lock(m_mutex);
+            m_read = {result, flags, time, arrival, sample};
+            m_there = true;
+        }
+        m_wake.notify_all();
+        return S_OK;
+    }
+    STDMETHODIMP OnFlush(DWORD) override { return S_OK; }
+    STDMETHODIMP OnEvent(DWORD, IMFMediaEvent *) override { return S_OK; }
+
+    STDMETHODIMP QueryInterface(REFIID id, void **object) override
+    {
+        if (id != __uuidof(IUnknown) && id != __uuidof(IMFSourceReaderCallback)) {
+            *object = nullptr;
+            return E_NOINTERFACE;
+        }
+        *object = static_cast<IMFSourceReaderCallback *>(this);
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return ++m_references; }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        const ULONG left = --m_references;
+        if (left == 0)
+            delete this;
+        return left;
+    }
+
+private:
+    ~CameraReply() = default;
+    std::atomic<ULONG> m_references{1};
+    std::mutex m_mutex;
+    std::condition_variable m_wake;
+    bool m_there = false;
+    Read m_read;
+};
+
+} // namespace
 
 void CameraSource::capture()
 {
@@ -455,9 +680,12 @@ void CameraSource::capture()
 
     /* With the GPU first; a reader that will not take the device opens
      * without it, frames then come through system memory as before. */
+    ComPtr<CameraReply> reply;
+    reply.Attach(new CameraReply);
     const auto openReader = [&](bool gpu) {
         ComPtr<IMFAttributes> readerAttributes;
-        MFCreateAttributes(&readerAttributes, 5);
+        MFCreateAttributes(&readerAttributes, 6);
+        readerAttributes->SetUnknown(MF_SOURCE_READER_ASYNC_CALLBACK, reply.Get());
         readerAttributes->SetUINT32(MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, TRUE);
         readerAttributes->SetUINT32(MF_LOW_LATENCY, TRUE);
         /* A reader that fails must not shut the device down with it. */
@@ -471,19 +699,19 @@ void CameraSource::capture()
             return ComPtr<IMFSourceReader>();
         return created;
     };
-    /* Native format, read from the device before any reader opens: smooth
-       motion (24 fps or more) first, then the largest size up to 3840×2160,
-       then the highest rate. A 15 fps mode at a larger size judders on any
-       canvas. */
+    /* Native format, read from the device before any reader opens. */
     const DWORD stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
     ComPtr<IMFMediaType> best;
+    CameraMode chosenMode;
+    bool asAsked = true;
     {
+        std::vector<CameraMode> modes;
+        std::vector<ComPtr<IMFMediaType>> types;
         ComPtr<IMFPresentationDescriptor> presentation;
         DWORD streams = 0;
         if (SUCCEEDED(source->CreatePresentationDescriptor(&presentation)))
             presentation->GetStreamDescriptorCount(&streams);
-        UINT64 bestScore = 0;
-        for (DWORD s = 0; s < streams && !best; ++s) {
+        for (DWORD s = 0; s < streams && types.empty(); ++s) {
             BOOL selected = FALSE;
             ComPtr<IMFStreamDescriptor> descriptor;
             ComPtr<IMFMediaTypeHandler> handler;
@@ -501,24 +729,32 @@ void CameraSource::capture()
                 UINT32 width = 0, height = 0, num = 0, den = 1;
                 MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height);
                 MFGetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, &num, &den);
-                if (width * height > 3840u * 2160u || width == 0)
+                if (width == 0 || height == 0)
                     continue;
-                const UINT64 fps100 = den ? UINT64(num) * 100 / den : 0;
-                if (m_log) {
-                    GUID subtype{};
-                    type->GetGUID(MF_MT_SUBTYPE, &subtype);
-                    std::fprintf(m_log, "# mode %u: %ux%u %.2f fps, subtype %08lX\n", unsigned(index), width, height,
-                                 double(fps100) / 100.0, static_cast<unsigned long>(subtype.Data1));
-                }
-                const UINT64 smooth = fps100 >= 2397 ? 1 : 0;
-                const UINT64 score =
-                    (smooth << 62) + UINT64(width) * height * 100000 + std::min<UINT64>(fps100, 99999);
-                if (score > bestScore) {
-                    bestScore = score;
-                    best = type;
-                }
+                GUID subtype{};
+                type->GetGUID(MF_MT_SUBTYPE, &subtype);
+                modes.push_back({width, height, den ? double(num) / double(den) : 0.0, format_name(subtype)});
+                types.push_back(type);
+                if (m_log)
+                    std::fprintf(m_log, "# mode %u: %ux%u %.2f fps, %s\n", unsigned(index), width, height,
+                                 modes.back().fps, modes.back().format.c_str());
             }
         }
+        CameraSettings wanted = m_settings;
+        if (wanted.fps < 0)
+            wanted.fps = g_canvasRate;
+        const int index = choose_camera_mode(modes, wanted, asAsked);
+        if (index >= 0) {
+            best = types[std::size_t(index)];
+            chosenMode = modes[std::size_t(index)];
+            /* Following the canvas, the nearest rate is what was asked for. */
+            if (m_settings.fps < 0 && chosenMode.width == wanted.width && chosenMode.height == wanted.height &&
+                (wanted.format.empty() || chosenMode.format == wanted.format))
+                asAsked = true;
+        }
+        std::lock_guard lock(m_mutex);
+        m_modes = std::move(modes);
+        m_mode = chosenMode;
     }
 
     bool onGpu = manager != nullptr;
@@ -550,7 +786,14 @@ void CameraSource::capture()
     output->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     output->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
     MFSetAttributeSize(output.Get(), MF_MT_FRAME_SIZE, width, height);
+    /* The chosen mode's rate, or the reader may go back to another one. */
+    if (num && den)
+        MFSetAttributeRatio(output.Get(), MF_MT_FRAME_RATE, num, den);
     HRESULT set = reader->SetCurrentMediaType(stream, nullptr, output.Get());
+    if (FAILED(set)) {
+        output->DeleteItem(MF_MT_FRAME_RATE);
+        set = reader->SetCurrentMediaType(stream, nullptr, output.Get());
+    }
     if (FAILED(set) && onGpu) {
         /* No conversion to NV12 on this GPU's video processor: the CPU way. */
         onGpu = false;
@@ -575,14 +818,27 @@ void CameraSource::capture()
     reader->SetStreamSelection(stream, TRUE);
 
     opened(label, width, height, den ? double(num) / double(den) : 0.0);
+    if (!asAsked) {
+        std::lock_guard lock(m_mutex);
+        m_status += " · The mode chosen is not available";
+    }
 
     bool started = false;
-    while (!m_stop) {
-        DWORD flags = 0;
-        LONGLONG sampleTime = 0;
-        ComPtr<IMFSample> sample;
-        const HRESULT hr = reader->ReadSample(stream, 0, nullptr, &flags, &sampleTime, &sample);
-        const double arrival = media::now_seconds();
+    while (!m_stop && !idle()) {
+        CameraReply::Read read;
+        read.result = reader->ReadSample(stream, 0, nullptr, nullptr, nullptr, nullptr);
+        if (SUCCEEDED(read.result)) {
+            bool there = false;
+            while (!m_stop && !idle() && !(there = reply->wait(0.05, read)))
+                ;
+            if (!there)
+                break; /* asked to close, with no picture to wait for */
+        }
+        const HRESULT hr = read.result;
+        const DWORD flags = read.flags;
+        const LONGLONG sampleTime = read.time;
+        const double arrival = read.arrival;
+        ComPtr<IMFSample> sample = std::move(read.sample);
         if (FAILED(hr) || (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM))) {
             /* MF_E_HW_MFT_FAILED_START_STREAMING: the device opened but would
              * not stream: a capture card without an HDMI signal, or a device
@@ -676,7 +932,7 @@ bool CameraSource::captureDirectShow(const std::string &id, const std::string &l
     } else {
         std::fprintf(stderr, "[camera] %.3f s: %s opened through DirectShow\n", media::now_seconds(), label.c_str());
         const double begin = last;
-        while (!m_stop) {
+        while (!m_stop && !idle()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
             started = started || last > begin;
             if (camera.lost()) {
@@ -749,6 +1005,7 @@ void CameraSource::deliver(std::uint32_t width, std::uint32_t height, std::vecto
         const double observed = std::clamp(arrival - capture, 0.0, 0.5);
         m_latency = std::max(observed, m_latency - 0.00005);
         latency = m_latency;
+        m_timing->latency = latency;
         m_frameWidth = width;
         m_frameHeight = height;
         ++m_frameSerial;
@@ -764,11 +1021,14 @@ void CameraSource::deliver(std::uint32_t width, std::uint32_t height, std::vecto
             std::fprintf(m_log, "c,%llu,%.6f,%.6f,%.6f,\n", (unsigned long long)m_frameSerial, arrival, device,
                          sampleTime);
     }
+    m_opening = 0;
     publishLatency(latency);
 }
 
 void CameraSource::publishLatency(double latency)
 {
+    if (m_timing->onItsOwn)
+        return;
     std::lock_guard lock(g_latencyMutex);
     g_latencies[this] = latency;
 }
@@ -789,8 +1049,10 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
     std::deque<Pending> arrived;
     std::uint32_t width = 0, height = 0;
     double fps = 0;
+    std::uint64_t gone = 0;
     {
         std::lock_guard lock(m_mutex);
+        gone = m_goneSerial;
         arrived.swap(m_pending);
         width = m_frameWidth;
         height = m_frameHeight;
@@ -802,7 +1064,7 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
     /* Delay from capture to program: the slowest camera's latency, a margin
      * for its jitter, and the user's offset. */
     const double interval = fps > 1 ? 1.0 / fps : 1.0 / 30.0;
-    const double delay = std::max(0.0, sharedLatency() + 0.004 + m_syncOffset->load());
+    const double delay = m_timing->delay();
 
     ID3D12Device *device = frame.context.device();
     if (m_textureWidth != width || m_textureHeight != height) {
@@ -882,23 +1144,28 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
                 m_spare.push_back(std::move(pending.data));
     }
 
-    /* The newest frame captured at least the delay before this tick; before
-     * one exists (just opened), the oldest there is. */
+    /* The newest frame captured at least the delay before this tick (a
+     * little more while frames fall due right at the ticks, see FramePicker);
+     * before one exists (just opened), the oldest there is. */
+    const double due = frame.timeSeconds - delay;
+    const double latest = due - m_picker.leastAge(interval);
     const Slot *chosen = nullptr;
     const Slot *oldest = nullptr;
     const auto consider = [&](const Slot &slot) {
-        if (slot.serial == 0)
+        if (slot.serial <= gone)
             return;
         if (!oldest || slot.serial < oldest->serial)
             oldest = &slot;
-        if (slot.capture + delay <= frame.timeSeconds && (!chosen || slot.serial > chosen->serial))
+        if (slot.capture <= latest && (!chosen || slot.serial > chosen->serial))
             chosen = &slot;
     };
     for (const auto &slot : m_ring)
         consider(slot);
     for (const auto &slot : m_gpuRing)
         consider(slot);
-    if (!chosen)
+    if (chosen)
+        m_picker.shown(due - chosen->capture, interval);
+    else
         chosen = oldest;
     if (!chosen)
         return false;
@@ -914,6 +1181,7 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
                                                     D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON,
                                                     "Camera (GPU)");
         picture.layout = PixelLayout::Nv12;
+        picture.yuv = m_yuv;
         picture.format = DXGI_FORMAT_NV12;
         picture.width = width;
         picture.height = height;
@@ -924,6 +1192,7 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
                                                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                 D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Camera");
     picture.layout = PixelLayout::Nv12;
+    picture.yuv = m_yuv;
     picture.format = DXGI_FORMAT_NV12;
     picture.width = width;
     picture.height = height;
@@ -987,10 +1256,10 @@ bool CameraSource::upload(SourceFrameContext &frame, Slot &slot, const Pending &
 std::string CameraSource::status() const
 {
     std::lock_guard lock(m_mutex);
-    if (m_frameSerial == 0)
+    if (m_frameSerial == m_goneSerial)
         return m_status;
     /* What the picture waits for: the shared delay plus this camera's offset. */
-    const double delay = sharedLatency() + 0.004 + m_syncOffset->load();
+    const double delay = m_timing->delay();
     return m_status + " · " + std::to_string(int(std::lround(delay * 1000))) + " ms";
 }
 

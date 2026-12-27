@@ -4,7 +4,8 @@ import Flux.Broadcaster
 
 /* A small graph of one of PerformanceMonitor's series, newest at the right
  * (drawn in C++: SparklineGraph). Hovering marks the nearest sample and reads
- * it in a tool tip: `describe(ago)` gives its text, else `format(value)`. */
+ * it in a tool tip: `describe(ago)` gives its text, else `format(value)`.
+ * Samples that were a warning or over the limit stay yellow or red. */
 Item {
     id: root
     property alias series: graph.series
@@ -30,6 +31,8 @@ Item {
         id: graph
         anchors.fill: parent
         color: Theme.accent
+        warningColor: Theme.warning
+        limitColor: Theme.live
     }
 
     HoverHandler { id: hover; cursorShape: Qt.CrossCursor }
@@ -46,7 +49,7 @@ Item {
         width: 5; height: 5; radius: 2.5
         x: root.hoverPoint.x - width / 2
         y: root.hoverPoint.y - height / 2
-        color: graph.color
+        color: root.hoverAgo >= 0 && root.hoverAgo < graph.count ? graph.colorAt(root.hoverAgo) : graph.color
         border.color: Theme.bright
         border.width: 1
     }

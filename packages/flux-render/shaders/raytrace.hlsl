@@ -33,6 +33,8 @@ struct Light {
     float3 position;  float radius;
     float3 color;     float intensity;
     float3 direction; float cosOuter;
+    float3 across;    int profile; // -1, or where its samples start in `profiles`
+    float2 span; float2 pad;       // the angles from `direction` they are for, radians
 };
 struct Card {
     float3 center; float width;
@@ -90,6 +92,10 @@ Texture2D<float4> cardTextures[MAX_CARDS] : register(t6);
 // From where a body is to where it was in the frame before: a matrix's rows.
 struct Body { float4 toPrevious[3]; };
 StructuredBuffer<Body> bodies : register(t15); // only read with flag 256
+// IES profiles (ies.h): PROFILE_AROUND x PROFILE_ALONG samples each, 0..1.
+#define PROFILE_AROUND 72
+#define PROFILE_ALONG 180
+StructuredBuffer<float> profiles : register(t16); // only read by a light with one
 Texture2DArray<float4> liveSoft : register(t14);
 Texture2D<float4> textures[] : register(t0, space1);
 SamplerState wrapSampler : register(s0);
@@ -523,6 +529,26 @@ float3 fresnel(float3 f0, float vh) { return f0 + (1 - f0) * pow(saturate(1 - vh
 
 float luminance(float3 c) { return dot(c, float3(0.2126f, 0.7152f, 0.0722f)); }
 
+// The share of its strongest that a source with a profile sends along `away`.
+float profileShare(Light light, float3 away)
+{
+    if (light.profile < 0)
+        return 1;
+    const float angle = acos(clamp(dot(away, light.direction), -1.0f, 1.0f));
+    const float along = (angle - light.span.x) / max(light.span.y - light.span.x, 1e-5f);
+    if (along < 0 || along > 1)
+        return 0;
+    const float turn = atan2(dot(away, cross(light.direction, light.across)), dot(away, light.across)) / (2 * PI);
+    const float2 at = float2(frac(turn + 1) * PROFILE_AROUND, along * (PROFILE_ALONG - 1));
+    const uint2 low = uint2(at);
+    const float2 share = at - low;
+    const uint row0 = light.profile + low.x % PROFILE_AROUND * PROFILE_ALONG;
+    const uint row1 = light.profile + (low.x + 1) % PROFILE_AROUND * PROFILE_ALONG;
+    const uint next = min(low.y + 1, PROFILE_ALONG - 1);
+    return lerp(lerp(profiles[row0 + low.y], profiles[row0 + next], share.y),
+                lerp(profiles[row1 + low.y], profiles[row1 + next], share.y), share.x);
+}
+
 // About what a source would give a surface with nothing in between. Its cone is
 // taken a little wider: the source has a size, so its edge is soft.
 float unshadowed(Light light, Surface s)
@@ -532,6 +558,7 @@ float unshadowed(Light light, Surface s)
     l = normalize(l);
     float cone = light.cosOuter > -0.999f
         ? smoothstep(light.cosOuter - 0.2f, lerp(light.cosOuter, 1.0f, 0.35f) - 0.2f, dot(-l, light.direction)) : 1;
+    cone *= profileShare(light, -l);
     return luminance(light.color) * light.intensity * cone * saturate(dot(s.normal, l) + 0.1f) / distance2;
 }
 
@@ -560,6 +587,7 @@ void directLight(Surface s, float3 v, out float3 diffuse, out float3 specular)
         float cone = 1;
         if (light.cosOuter > -0.999f)
             cone = smoothstep(light.cosOuter, lerp(light.cosOuter, 1.0f, 0.35f), dot(-l, light.direction));
+        cone *= profileShare(light, -l);
         if (cone <= 0)
             continue;
         float3 e = light.color * (light.intensity * cone / distance2) * nl;
@@ -593,6 +621,7 @@ float3 sampledLight(Surface s, float3 v, bool highlights, out float3 specular)
         float cone = 1;
         if (source.cosOuter > -0.999f)
             cone = smoothstep(source.cosOuter, lerp(source.cosOuter, 1.0f, 0.35f), dot(-l, source.direction));
+        cone *= profileShare(source, -l);
         float3 e = source.color * (source.intensity * cone / distance2) * nl;
         float weight = dot(e, float3(0.2126f, 0.7152f, 0.0722f));
         if (weight <= 0)
@@ -1552,6 +1581,7 @@ float cardShadow(float3 position, float3 n, uint2 pixel)
         float cone = 1;
         if (light.cosOuter > -0.999f)
             cone = smoothstep(light.cosOuter, lerp(light.cosOuter, 1.0f, 0.35f), dot(-l, light.direction));
+        cone *= profileShare(light, -l);
         float e = luminance(light.color) * light.intensity * cone * nl / distance2;
         if (e <= 0)
             continue;

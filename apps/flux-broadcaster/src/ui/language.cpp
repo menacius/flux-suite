@@ -75,6 +75,7 @@ const char *const kEngineTexts[] = {
     QT_TRANSLATE_NOOP("Engine", "Camera format not supported"),
     QT_TRANSLATE_NOOP("Engine", "Camera did not start (no signal, or in use by another program)"),
     QT_TRANSLATE_NOOP("Engine", "Camera stopped"),
+    QT_TRANSLATE_NOOP("Engine", "The mode chosen is not available"),
     QT_TRANSLATE_NOOP("Engine", "Opening"),
     QT_TRANSLATE_NOOP("Engine", "Browser page"),
     QT_TRANSLATE_NOOP("Engine", "Display capture"),
@@ -113,6 +114,9 @@ const char *const kEngineTexts[] = {
     QT_TRANSLATE_NOOP("Engine", "Starting Graphics"),
     QT_TRANSLATE_NOOP("Engine", "Connected"),
     QT_TRANSLATE_NOOP("Engine", "Missing"),
+    QT_TRANSLATE_NOOP("Engine", "No ray tracing: too many scene masks, texts and live screens"),
+    QT_TRANSLATE_NOOP("Engine", "No ray tracing: the shape of an object changes every frame"),
+    QT_TRANSLATE_NOOP("Engine", "No ray tracing"),
 };
 
 /* ...and those with parts that vary (%1, %2), the specific ones first. */
@@ -144,6 +148,11 @@ const char *const kEnginePatterns[] = {
     QT_TRANSLATE_NOOP("Engine", "Uneven delivery (±%1 ms)"),
     QT_TRANSLATE_NOOP("Engine", "The NDI 6 runtime is not installed (%1)"),
     QT_TRANSLATE_NOOP("Engine", "Graphics late: %1"),
+    QT_TRANSLATE_NOOP("Engine", "No ray tracing: %1 has a matte"),
+    QT_TRANSLATE_NOOP("Engine", "No ray tracing: %1 has an effect"),
+    QT_TRANSLATE_NOOP("Engine", "No ray tracing: %1 is partly transparent"),
+    QT_TRANSLATE_NOOP("Engine", "No ray tracing: %1 does not stand upright"),
+    QT_TRANSLATE_NOOP("Engine", "No ray tracing: %1 is a kind of layer it cannot draw"),
     QT_TRANSLATE_NOOP("Engine", "On air · %1"),
     QT_TRANSLATE_NOOP("Engine", "Another source has the name %1"),
     QT_TRANSLATE_NOOP("Engine", "Waiting for a publisher on port %1"),
@@ -235,6 +244,10 @@ QString engineText(const QString &text)
             return translated.arg(engineText(found.captured(1)), engineText(found.captured(2)));
         return translated.arg(engineText(found.captured(1)));
     }
+    /* A state and what it adds ("Ready · 1920×1080 · Graphics late: …"). */
+    const QString separator = QStringLiteral(" · ");
+    if (const qsizetype at = text.indexOf(separator); at >= 0)
+        return engineText(text.left(at)) + separator + engineText(text.mid(at + separator.size()));
     return text;
 }
 

@@ -1306,7 +1306,8 @@ static std::vector<WireLine> light_wire(const Title &projection, const Layer &la
         if (selected && light.falloff != TitleLightFalloff::None)
             wire_ball(lines, position, axes,
                       std::max(0.0, light.falloff_distance.evaluate(playhead)), true);
-        return lines;
+        if (!light.ies)
+            return lines;
     }
 
     const QVector3D aim = target - position;
@@ -1316,7 +1317,7 @@ static std::vector<WireLine> light_wire(const Title &projection, const Layer &la
     const QVector3D axis = aim / static_cast<float>(length);
     QVector3D a, b;
     wire_basis(axis, a, b);
-    lines.push_back({{position, target}, false, light.type == TitleLightType::Spot});
+    lines.push_back({{position, target}, false, light.type != TitleLightType::Parallel});
     /* The target. */
     const float arm = static_cast<float>(view.pixel(target) * 6.0);
     for (const QVector3D &direction : axes)
@@ -1329,7 +1330,7 @@ static std::vector<WireLine> light_wire(const Title &projection, const Layer &la
         if (inner > 0.02 && inner < 0.98)
             lines.push_back(wire_circle(target, a, b, radius * inner, false, 0.8));
         wire_cone_edges(lines, view, position, axis, a, b, length, radius);
-    } else {
+    } else if (light.type == TitleLightType::Parallel) {
         /* The sun's arrow head. */
         const float head = static_cast<float>(view.pixel(target) * 14.0);
         for (const QVector3D &side : {a, -a, b, -b})

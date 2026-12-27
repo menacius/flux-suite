@@ -106,6 +106,33 @@ void title_source_set_drawn(obs_source_t *source, bool drawn);
  * `leaving` (about to be released). */
 struct TitleGpuRenderSession;
 bool title_source_exchange_session(obs_source_t *source, TitleGpuRenderSession *&session, bool leaving = false);
+/* What keeps a virtual set off the ray tracer: one layer that it cannot draw
+ * leaves the whole set to the rasterizer, which looks different and takes the
+ * GPU many times as long. */
+struct RayTracingObstacle {
+    enum class Reason {
+        None = 0,
+        Mask,         /* the layer has a matte */
+        Effect,       /* or an effect */
+        Transparency, /* it is partly transparent, or fades */
+        Tilted,       /* a scene mask or text that does not stand upright */
+        Kind,         /* a kind of layer the ray tracer does not have */
+        TooMany,      /* scene masks, texts and live screens: no layer */
+        Shape         /* shapes that change every frame: no layer */
+    };
+    Reason reason = Reason::None;
+    std::string layer_id;
+    std::string layer_name;
+    explicit operator bool() const { return reason != Reason::None; }
+    bool operator==(const RayTracingObstacle &other) const
+    {
+        return reason == other.reason && layer_id == other.layer_id && layer_name == other.layer_name;
+    }
+};
+/* Of the last picture drawn; none for a title without a set, and with ray
+ * tracing turned off. False when the source is busy: ask again. Graphics
+ * thread. */
+bool title_source_ray_tracing_obstacle(obs_source_t *source, RayTracingObstacle &obstacle);
 /* Its set is still loaded: what it draws is without it. */
 bool title_source_is_loading(obs_source_t *source);
 struct TitleSessionProgress {
@@ -308,6 +335,7 @@ bool title_gpu_render_session_draw_over_current_target(
 std::string title_gpu_render_session_last_error(TitleGpuRenderSession *session);
 /* True while the last picture should be drawn again to gain samples. */
 bool title_gpu_render_session_refining(TitleGpuRenderSession *session);
+bool title_gpu_render_session_ray_tracing_obstacle(TitleGpuRenderSession *session, RayTracingObstacle &obstacle);
 bool title_gpu_render_session_last_draw_deferred(
     TitleGpuRenderSession *session);
 bool title_gpu_render_session_shader_compile_status(

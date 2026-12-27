@@ -5,7 +5,9 @@
 #include "flux-render/sets.h"
 #include "engine/sources/audio-source.h"
 #include "engine/sources/browser-source.h"
+#include "engine/media/audio-monitor.h"
 #include "engine/sources/camera-source.h"
+#include "engine/sources/directshow-camera.h"
 #include "engine/sources/media-source.h"
 #include "engine/sources/slideshow-source.h"
 #include "engine/sources/ndi-source.h"
@@ -42,13 +44,17 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QUrl>
 #include <QUuid>
 #include <QtQml/qqmlengine.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <set>
 #include <thread>
 #include <utility>
@@ -745,7 +751,15 @@ QString EngineController::setVideo(int width, int height, int fps)
         return {};
     m_canvas.width = std::uint32_t(width);
     m_canvas.height = std::uint32_t(height);
+    const bool newRate = m_canvas.fps != std::uint32_t(fps);
     m_canvas.fps = std::uint32_t(fps);
+    CameraSource::setCanvasRate(fps);
+    if (newRate) /* the cameras that follow it */
+        for (const SourceRecord &record : m_sources)
+            if (record.kind == SourceKind::Camera && !is_stopped(record.settings) &&
+                setting_or(record.settings, "mode", "auto") == "custom" &&
+                setting_or(record.settings, "fps", "canvas") == "canvas")
+                QTimer::singleShot(0, this, [this, id = record.id] { restartSource(int(id)); });
     commit();
     emit canvasesChanged();
     emit layersChanged();
@@ -1672,11 +1686,19 @@ void EngineController::reopenSource(SourceId id, int delayMs)
     emit selectionChanged();
 }
 
-void EngineController::setSourceSettings(int source, const QVariantMap &changes)
+void EngineController::setSourceSettings(int source, const QVariantMap &wanted)
 {
     SourceRecord *record = findSourceRecord(SourceId(source));
-    if (!record || changes.isEmpty())
+    if (!record || wanted.isEmpty())
         return;
+    QVariantMap changes = wanted;
+    /* Another file, and no word of a section: the whole of it. */
+    if (record->kind == SourceKind::Media && changes.contains(QStringLiteral("path")) &&
+        !changes.contains(QStringLiteral("in")) && !changes.contains(QStringLiteral("out")) &&
+        changes.value(QStringLiteral("path")).toString().toStdString() != setting_or(record->settings, "path", ""))
+        for (const char *key : {"in", "out"})
+            if (record->settings.count(key))
+                changes.insert(QString::fromLatin1(key), QStringLiteral("0"));
     bool changed = false, reopen = false, media = false;
     for (auto it = changes.begin(); it != changes.end(); ++it) {
         const std::string key = it.key().toStdString(), value = it.value().toString().toStdString();
@@ -1691,6 +1713,20 @@ void EngineController::setSourceSettings(int source, const QVariantMap &changes)
          * source's business; everything else opens the source again. */
         if (key == "projectorTimer" || key == "mediaControls") {
             continue;
+        } else if (record->kind == SourceKind::Media &&
+                   (key == "in" || key == "out" || key == "playlist" ||
+                    (key == "path" && changes.contains(QStringLiteral("playlist"))))) {
+            /* A new list or section: what plays goes on (MediaSource::apply). */
+            media = true;
+        } else if (record->kind == SourceKind::Camera &&
+                   (key == "colorSpace" || key == "colorRange" || key == "flipV" || key == "buffering" ||
+                    key == "closeWhenInactive")) {
+            if (g_engine)
+                g_engine->updateCameraSettings(record->id, record->settings);
+        } else if (record->kind == SourceKind::Camera && key != "mode" &&
+                   (key == "resolution" || key == "fps" || key == "videoFormat") &&
+                   setting_or(record->settings, "mode", "auto") != "custom") {
+            continue; /* not in use now */
         } else if (key == "syncOffsetMs") {
             if (g_engine)
                 g_engine->setSourceSyncOffset(record->id, it.value().toDouble() / 1000.0);
@@ -2035,7 +2071,130 @@ void EngineController::mediaControl(int source, const QString &action, double va
         media->previous();
     else if (action == QLatin1String("item"))
         media->select(int(value));
-    logEvent(QStringLiteral("media %1 %2").arg(action, findSource(SourceId(source)) ? findSource(SourceId(source))->name : QString()));
+    if (const SourceRecord *record = findSource(SourceId(source))) /* not a preview of a file */
+        logEvent(QStringLiteral("media %1 %2").arg(action, record->name));
+}
+
+namespace {
+
+/* The sound of a file being looked at, on a monitoring device: read as the
+ * mixer reads a source, with no part in the mix. */
+class PreviewSound {
+public:
+    PreviewSound(std::shared_ptr<flux::broadcaster::media::AudioInput> input, const std::string &device)
+        : m_input(std::move(input)), m_monitor(device), m_thread([this] { run(); })
+    {
+    }
+    ~PreviewSound()
+    {
+        m_stop = true;
+        m_thread.join();
+    }
+
+private:
+    void run()
+    {
+        namespace media = flux::broadcaster::media;
+        constexpr double kBlock = double(media::kAudioBlock) / media::kAudioRate;
+        std::vector<float> block(std::size_t(media::kAudioBlock) * media::kAudioChannels);
+        double at = media::now_seconds() - 0.02 - kBlock;
+        while (!m_stop) {
+            const double ready = media::now_seconds() - 0.02 - kBlock;
+            if (ready < at) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                continue;
+            }
+            if (ready - at > 0.5)
+                at = ready; /* held up: go on from now */
+            m_input->read(at, media::kAudioBlock, block.data());
+            m_monitor.push(block.data(), media::kAudioBlock);
+            at += kBlock;
+        }
+    }
+
+    std::shared_ptr<flux::broadcaster::media::AudioInput> m_input;
+    flux::broadcaster::media::AudioMonitor m_monitor;
+    std::atomic<bool> m_stop{false};
+    std::thread m_thread;
+};
+
+std::map<int, std::unique_ptr<PreviewSound>> g_previewSounds;
+
+} // namespace
+
+int EngineController::openMediaPreview(const QString &path, bool hardware)
+{
+    if (!g_engine || path.isEmpty())
+        return 0;
+    /* It starts with the program, which never has it: so it stands ready on
+     * a picture until it is played. */
+    const SourceSettings settings{{"path", path.toStdString()}, {"loop", "0"}, {"hardware", hardware ? "1" : "0"},
+                                  {"preload", "0"}, {"start", "program"}, {"closeWhenInactive", "0"}};
+    std::string error;
+    const SourceId id = g_engine->createSource(SourceKind::Media, settings, error);
+    if (!id)
+        setError(tr("%1 could not be opened: %2").arg(QFileInfo(path).fileName(), QString::fromStdString(error)));
+    return int(id);
+}
+
+void EngineController::closeMediaPreview(int source)
+{
+    g_previewSounds.erase(source);
+    if (g_engine && source > 0 && !findSource(SourceId(source)))
+        g_engine->destroySource(SourceId(source));
+}
+
+void EngineController::hearMediaPreview(int source, bool on)
+{
+    g_previewSounds.erase(source);
+    const auto media = std::dynamic_pointer_cast<MediaSource>(g_engine ? g_engine->source(SourceId(source)) : nullptr);
+    if (on && media && media->audio())
+        g_previewSounds[source] = std::make_unique<PreviewSound>(
+            media->audio(), OutputController::instance() ? OutputController::instance()->monitorDevice().toStdString()
+                                                         : std::string());
+}
+
+QVariantMap EngineController::cameraModes(int source) const
+{
+    const auto camera = std::dynamic_pointer_cast<CameraSource>(g_engine ? g_engine->source(SourceId(source)) : nullptr);
+    const auto map = [](const CameraMode &mode) {
+        return QVariantMap{{QStringLiteral("width"), int(mode.width)}, {QStringLiteral("height"), int(mode.height)},
+                           {QStringLiteral("fps"), mode.fps}, {QStringLiteral("format"), QString::fromStdString(mode.format)}};
+    };
+    QVariantList modes;
+    if (camera)
+        for (const CameraMode &mode : camera->modes())
+            modes.append(map(mode));
+    return QVariantMap{{QStringLiteral("modes"), modes},
+                       {QStringLiteral("mode"), camera ? map(camera->mode()) : QVariantMap{}},
+                       {QStringLiteral("canvasFps"), int(m_canvas.fps)}};
+}
+
+void EngineController::openCameraDialog(int source, const QString &dialog)
+{
+    const SourceRecord *record = findSource(SourceId(source));
+    if (!record || record->kind != SourceKind::Camera)
+        return;
+    std::string device = setting_or(record->settings, "device", "");
+    /* As the source finds it: by its link, by its name, or the first one. */
+    const auto cameras = list_cameras();
+    const auto found = std::find_if(cameras.begin(), cameras.end(), [&](const CameraDevice &camera) {
+        return device.empty() || camera.id == device || camera.name == device || camera.deviceName == device;
+    });
+    if (found != cameras.end())
+        device = found->id;
+    const bool crossbar = dialog == QLatin1String("crossbar");
+    /* On a thread of its own: the program goes on while it is open. */
+    std::thread([device, crossbar, name = record->name] {
+        const bool shown = show_camera_dialog(device, crossbar ? CameraDialog::Crossbar : CameraDialog::Video,
+                                              name.toStdWString());
+        if (!shown && QCoreApplication::instance())
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [crossbar, name] {
+                if (EngineController *controller = EngineController::instance())
+                    controller->setError(crossbar ? tr("%1 has no crossbar: it has one input only.").arg(name)
+                                                  : tr("%1 has no settings of its own, or it is not connected.").arg(name));
+            });
+    }).detach();
 }
 
 void EngineController::browserControl(int source, const QString &action)
@@ -2067,6 +2226,39 @@ void EngineController::copyText(const QString &text) const
     QGuiApplication::clipboard()->setText(text);
 }
 
+bool EngineController::sourceOnAir(int source) const
+{
+    return g_engine && programSources().count(SourceId(source)) > 0;
+}
+
+QVariantMap EngineController::mediaFile(const QString &path, bool again)
+{
+    static QHash<QString, QVariantMap> known; /* the interface's thread only */
+    static QThreadPool *reader = [] {
+        /* One at a time: a long list must not take the disk from what plays. */
+        auto *pool = new QThreadPool(QCoreApplication::instance());
+        pool->setMaxThreadCount(1);
+        pool->setThreadPriority(QThread::LowPriority);
+        return pool;
+    }();
+    const auto asked = known.constFind(path);
+    if (asked != known.constEnd() && (!again || !asked->value(QStringLiteral("known")).toBool()))
+        return *asked;
+    if (asked == known.constEnd())
+        known.insert(path, {{QStringLiteral("known"), false}});
+    reader->start([path] {
+        const MediaFileInfo info = probe_media(path.toStdString());
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [path, info] {
+            known.insert(path, {{QStringLiteral("known"), true}, {QStringLiteral("opened"), info.opened},
+                                {QStringLiteral("duration"), info.duration},
+                                {QStringLiteral("video"), info.video}, {QStringLiteral("audio"), info.audio}});
+            if (EngineController *controller = EngineController::instance())
+                emit controller->mediaFileRead(path);
+        });
+    });
+    return known.value(path);
+}
+
 QVariantMap EngineController::mediaState(int source) const
 {
     const auto live = g_engine ? g_engine->source(SourceId(source)) : nullptr;
@@ -2083,6 +2275,8 @@ QVariantMap EngineController::mediaState(int source) const
     const MediaSource::State state = media->state();
     return QVariantMap{{QStringLiteral("position"), state.position}, {QStringLiteral("duration"), state.duration},
                        {QStringLiteral("fps"), state.fps},
+                       {QStringLiteral("in"), state.in},
+                       {QStringLiteral("fileDuration"), state.fileDuration},
                        {QStringLiteral("paused"), state.paused},     {QStringLiteral("ended"), state.ended},
                        {QStringLiteral("live"), state.live},         {QStringLiteral("waiting"), state.waiting},
                        {QStringLiteral("preloaded"), state.preloaded},
@@ -3642,6 +3836,8 @@ void EngineController::pollStats()
         {QStringLiteral("fps"), s.fps},
         {QStringLiteral("cpuMs"), s.cpuFrameMs},
         {QStringLiteral("gpuMs"), s.gpuFrameMs},
+        {QStringLiteral("shadersDone"), int(s.shadersDone)},
+        {QStringLiteral("shadersTotal"), int(s.shadersTotal)},
         {QStringLiteral("passes"), int(s.passes)},
         {QStringLiteral("executedPasses"), int(s.executedPasses)},
         {QStringLiteral("frames"), double(s.frames)},
@@ -4424,6 +4620,7 @@ void EngineController::load()
     m_canvas.width = std::uint32_t(std::clamp(canvas.value(QStringLiteral("width")).toInt(1920), 16, 7680));
     m_canvas.height = std::uint32_t(std::clamp(canvas.value(QStringLiteral("height")).toInt(1080), 16, 4320));
     m_canvas.fps = std::uint32_t(std::clamp(canvas.value(QStringLiteral("fps")).toInt(60), 1, 240));
+    CameraSource::setCanvasRate(m_canvas.fps);
     for (const QJsonValue &value : root.value(QStringLiteral("canvases")).toArray()) {
         const QJsonObject object = value.toObject();
         CanvasInfo info;

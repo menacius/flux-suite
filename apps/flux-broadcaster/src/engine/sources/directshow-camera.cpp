@@ -4,6 +4,7 @@
 
 #include <dshow.h>
 #include <dvdmedia.h>
+#include <olectl.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -279,6 +280,44 @@ double DirectShowCamera::transferTime() const
 {
     constexpr double kMeasured = 0.0333;
     return fps() > 1 ? std::min(kMeasured, 1.0 / fps()) : kMeasured;
+}
+
+bool show_camera_dialog(const std::string &symbolicLink, CameraDialog dialog, const std::wstring &title)
+{
+    /* Property pages are windows: an apartment of their own. */
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
+        return false;
+    bool shown = false;
+    {
+        ComPtr<IBaseFilter> device = find_device(symbolicLink);
+        ComPtr<IUnknown> object = device;
+        ComPtr<IGraphBuilder> graph;
+        ComPtr<ICaptureGraphBuilder2> builder;
+        if (device && dialog == CameraDialog::Crossbar) {
+            /* The crossbar is a filter of its own, in front of the device. */
+            ComPtr<IAMCrossbar> crossbar;
+            object.Reset();
+            if (SUCCEEDED(CoCreateInstance(CLSID_FilterGraph, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&graph))) &&
+                SUCCEEDED(CoCreateInstance(CLSID_CaptureGraphBuilder2, nullptr, CLSCTX_INPROC_SERVER,
+                                           IID_PPV_ARGS(&builder))) &&
+                SUCCEEDED(builder->SetFiltergraph(graph.Get())) &&
+                SUCCEEDED(graph->AddFilter(device.Get(), L"Device")) &&
+                SUCCEEDED(builder->FindInterface(&LOOK_UPSTREAM_ONLY, nullptr, device.Get(), IID_IAMCrossbar,
+                                                 reinterpret_cast<void **>(crossbar.GetAddressOf()))))
+                crossbar.As(&object);
+        }
+        ComPtr<ISpecifyPropertyPages> pages;
+        CAUUID ids{};
+        if (object && SUCCEEDED(object.As(&pages)) && SUCCEEDED(pages->GetPages(&ids)) && ids.cElems > 0) {
+            IUnknown *raw = object.Get();
+            /* No owner: it would lock the program's window while it is open. */
+            shown = SUCCEEDED(OleCreatePropertyFrame(nullptr, 200, 200, title.c_str(), 1, &raw, ids.cElems, ids.pElems,
+                                                     LOCALE_USER_DEFAULT, 0, nullptr));
+        }
+        CoTaskMemFree(ids.pElems);
+    }
+    CoUninitialize();
+    return shown;
 }
 
 } // namespace flux::broadcaster::engine

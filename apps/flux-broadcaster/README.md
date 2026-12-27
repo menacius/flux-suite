@@ -102,7 +102,23 @@ Outputs (phase 2):
   Properties) show it too, rename it and change what it shows: the display,
   window or camera (with stop, start and restart: a stopped device is
   released and stays stopped in the collection), the cursor and capture
-  format, a camera's delay, an image's file, a colour.
+  format, an image's file, a colour. A camera's are OBS's: the driver's own
+  windows (Configure video, Configure crossbar), the resolution, rate and
+  format it opens in (automatic, or chosen among the modes it has), colour
+  space and range, flip, its delay, whether it keeps in step with the other
+  cameras, and closing it while nothing shows it.
+- A media source plays a file, a section of it (from an In to an Out), or a
+  playlist of files and sections: drag to put them in order, drop files from
+  Explorer among them, double-click to play one now; also in the source's card
+  in Media Controls. The scissors open the section window: the file is opened
+  a second time there, with its own timeline, frame steps and sound on the
+  monitoring device only, so a section is prepared while the show is on air.
+  A change of the list or of a section never interrupts what plays: a section
+  that has the place playing in it applies at once, another on air from the
+  next pass (off air at once), and an item taken off the list while on air
+  plays out first. In the collection a section is the settings `in` and `out`
+  (seconds, `out` 0: the end), and in `playlist` a line of path, in and out
+  with tabs between them.
 - Scene collections (scenes and sources, `collections/<name>.json`) and
   profiles (outputs, audio channels and the monitoring device,
   `profiles/<name>.json`), as in OBS: the two selectors under the name in the
@@ -111,6 +127,14 @@ Outputs (phase 2):
   which are in use. The first run copies the old `scene-collection.json` and
   `outputs.json` in as "Untitled". Stream keys are encrypted with Windows
   DPAPI.
+- A graphic with a virtual set that one of its layers keeps off the ray tracer
+  (a matte, an effect, transparency) says which one and why, in Sources and in
+  its settings, and Flux Motion's editor in its status bar: the whole set is
+  rasterized then, many times as heavy for the GPU.
+- The first time shaders compile (graphics, custom shaders), the status bar shows
+  which one of how many and the percentage. The output does not wait for them.
+- Lights with IES profiles made in Flux Motion shine by them in graphics and
+  their virtual sets. The profile is in the title: nothing to install or find.
 - Virtual Set sources are 3D studios ray traced on the engine's device
   (`packages/flux-render`, DXR 1.1: an RTX, RX 6000 or Arc card): soft shadows,
   two bounces of global illumination, reflections and a studio lens (depth of
@@ -162,7 +186,7 @@ Outputs (phase 2):
   A media file source starts at once, when its scene enters the program, at
   the transition point (a stinger's, a fade to colour's full colour, else
   halfway), or after the transition to the program; until then it waits on its
-  first picture. Files are read into memory first (the default; can be turned off).
+  first picture. When it leaves, it plays until the transition is over. Files are read into memory first (the default; can be turned off).
   As in OBS, it can restart when it becomes active (on by default; off: it
   goes on from where it was) and close its file while neither the program nor
   the preview shows it.
@@ -196,7 +220,8 @@ Outputs (phase 2):
   time per frame against the frame's budget, missed and skipped frames; a
   network streaming graph of the last five minutes (each stream output's bit
   rate and target, the computer's whole upload, frames dropped on the network,
-  reconnections; hover for a second's values); the network adapters' upload
+  reconnections; hover for a second's values); a moment that was a warning or
+  over the limit stays yellow or red in its graph; the network adapters' upload
   and download; how long the program has run; free disk space and how long it
   lasts at the recording rate.
 - Transitions, as in OBS (dock "Scene Transitions"): a list you add to, remove
@@ -204,8 +229,8 @@ Outputs (phase 2):
   (OBS's 34 wipe images, softness, invert) and Stinger, with OBS's settings,
   defaults, timing and sound mixes (durations 50 to 20000 ms). A stinger is a video
   over the change (stretched over the canvas), with its transition point (ms or
-  frame), audio fade style,
-  monitoring and volume; transparency works with ProRes 4444, QuickTime
+  frame), audio transition duration (ms around the point; 0: the whole
+  transition), monitoring and volume; transparency works with ProRes 4444, QuickTime
   Animation or PNG in a .mov (the FFmpeg in use has no libvpx, so a .webm
   shows without it). As in OBS, a stinger can have a track matte (side by side,
   stacked or mask only, invertible) and can be preloaded to RAM (decoded). Studio mode has
@@ -218,7 +243,10 @@ Outputs (phase 2):
   any, then from any to it (for a scene, its override), then the transition in
   use. Between scenes, their own rule goes before the cameras'. Quick
   transitions and Cut do not ask it. It is kept with the scene collection and
-  has hotkeys for on and off. The sound follows the picture.
+  has hotkeys for on and off. Every transition but Cut has an audio fade
+  style: fade out then in, fade out then cut, cut then fade in, or crossfade.
+  Sources that both scenes have keep their sound as it is, except in a stinger
+  with an audio transition duration.
 - Sources, as in OBS: create new or add an existing one; Ctrl and Shift
   selection, dragging, groups, colours, show and hide transitions, copy and
   paste (reference or duplicate, transform, filters), the Transform menu, and
@@ -408,7 +436,11 @@ Environment variables for development:
   it needs a collection with a scene "Test" that has one layer, a media
   source, and a record output.
 - `FLUX_TEST_MEDIA=<video with sound>` and `FLUX_TEST_ASIO=<part of a driver's
-  name>` turn on the media and ASIO checks of `flux-broadcaster-tests.exe`.
+  name>` turn on the media and ASIO checks of `flux-broadcaster-tests.exe`;
+  `FLUX_TEST_RAMP` and `FLUX_TEST_COVER` (30 s files whose sound is t / 40, the
+  second a sound file with a cover) those of sections and playlists,
+  `FLUX_TEST_SILENT_CAMERA` (a virtual camera's name) that a camera without
+  pictures closes. Parts of test names as arguments run only those.
 - Plugin loading is logged to `%TEMP%\flux-broadcaster-plugins.log`.
 
 To check sync, put the test pattern in program and add the test tone: the
