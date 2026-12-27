@@ -2928,7 +2928,7 @@ endif()
 
 # A camera's clock and adjustment (flux-render/camera-motion.h) are plain
 # headers, for every platform.
-foreach(target IN ITEMS flux-motion-editor flux-motion-renderer flux-motion-obs-plugin)
+foreach(target IN ITEMS flux-motion flux-motion-editor flux-motion-renderer flux-motion-obs-plugin)
     if(TARGET ${target})
         target_include_directories(${target} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/flux-render/include")
