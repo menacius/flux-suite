@@ -32,6 +32,8 @@ endforeach()
 
 add_library(flux-render STATIC
     include/flux-render/scene.h
+    include/flux-render/ies.h
+    include/flux-render/shader-progress.h
     include/flux-render/camera-motion.h
     include/flux-render/renderer.h
     include/flux-render/loaders.h

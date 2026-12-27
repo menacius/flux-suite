@@ -69,6 +69,9 @@ public:
         /* The server dropped the title (its size changed in the editor):
          * attach it again. */
         std::function<void(const std::string &)> detached;
+        /* What keeps its virtual set off the ray tracer: the reason (see
+         * ray_tracing_problem; 0 nothing any more) and the layer. */
+        std::function<void(int, const std::string &)> rayTracing;
     };
 
     MotionLink(LUID adapter, std::uint32_t fps);
@@ -117,6 +120,13 @@ public:
     int protocol() const;
     /* The server's GPU time per frame (protocol 9); 0 while none runs. */
     double gpuFrameMs() const { return m_gpuFrameMs.load(std::memory_order_relaxed); }
+    /* The shaders it compiles for the first time (protocol 10): done, of how
+     * many; of 0 when it compiles none. */
+    std::pair<std::uint32_t, std::uint32_t> shaders() const
+    {
+        const std::uint64_t both = m_shaders.load(std::memory_order_relaxed);
+        return {std::uint32_t(both >> 32), std::uint32_t(both)};
+    }
 
     /* An edit of the title store (protocol 2; see broadcaster-title-server.h):
      * fields after "req <n>". done runs on the reader thread with whether it
@@ -193,6 +203,7 @@ private:
     /* The ready server's protocol, 0 while none is: read without m_mutex. */
     std::atomic<int> m_readyProtocol{0};
     std::atomic<double> m_gpuFrameMs{0.0};
+    std::atomic<std::uint64_t> m_shaders{0}; /* done << 32 | total */
     bool m_ready = false;
     bool m_exited = false;
     std::uint64_t m_generation = 0;

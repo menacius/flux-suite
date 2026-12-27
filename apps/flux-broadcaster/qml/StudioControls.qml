@@ -169,7 +169,7 @@ Flickable {
         FluxMenuItem {
             iconName: "settings"
             text: qsTr("Properties…")
-            enabled: quickMenu.transition.fixed === false
+            enabled: quickMenu.transition.fixed === false || quickMenu.transition.kind === "fade"
             onTriggered: properties.edit(quickMenu.transition.id)
         }
         FluxMenuItem { iconName: "remove"; text: qsTr("Remove button"); onTriggered: EngineController.removeQuickTransition(quickMenu.quick) }

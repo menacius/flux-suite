@@ -18,6 +18,8 @@
 #include "plugins/plugin-manager.h"
 #include "sources/title-source.h"
 
+#include <flux-render/shader-progress.h>
+
 #include <avrt.h>
 
 #include <algorithm>
@@ -141,7 +143,11 @@ MediaSettings media_settings(const SourceSettings &settings)
                   : start == "transition" ? MediaStart::AfterTransition
                                           : MediaStart::Always;
     media.bufferSeconds = std::atof(setting(settings, "bufferMs", "200").c_str()) / 1000.0;
-    /* The playlist: one entry a line; two or more make one. */
+    media.in = std::atof(setting(settings, "in", "0").c_str());
+    media.out = std::atof(setting(settings, "out", "0").c_str());
+    /* The playlist: one entry a line; two or more make one. An entry that
+     * plays a section only has its In and Out after the path, in seconds,
+     * each behind a tab (Out 0: to the end). */
     {
         const std::string list = setting(settings, "playlist");
         std::size_t from = 0;
@@ -152,14 +158,23 @@ MediaSettings media_settings(const SourceSettings &settings)
             std::string entry = list.substr(from, to - from);
             while (!entry.empty() && (entry.back() == '\r' || entry.back() == ' '))
                 entry.pop_back();
-            if (!entry.empty())
-                media.playlist.push_back(std::move(entry));
+            if (!entry.empty()) {
+                MediaItem item;
+                if (const std::size_t tab = entry.find('\t'); tab != std::string::npos) {
+                    const std::size_t second = entry.find('\t', tab + 1);
+                    item.in = std::atof(entry.c_str() + tab + 1);
+                    item.out = second == std::string::npos ? 0.0 : std::atof(entry.c_str() + second + 1);
+                    entry.resize(tab);
+                }
+                item.path = std::move(entry);
+                media.playlist.push_back(std::move(item));
+            }
             from = to + 1;
         }
         if (media.playlist.size() < 2)
             media.playlist.clear();
         else
-            media.path = media.playlist.front();
+            media.path = media.playlist.front().path;
     }
     const std::string mode = setting(settings, "playlistMode", "loop");
     media.playlistMode = mode == "once"      ? PlaylistMode::Once
@@ -167,6 +182,34 @@ MediaSettings media_settings(const SourceSettings &settings)
                          : mode == "repeat"  ? PlaylistMode::RepeatOne
                                              : PlaylistMode::Loop;
     return media;
+}
+
+/* Keys: device, audio; mode ("custom", else automatic) with resolution
+ * ("1920x1080"), fps ("canvas", "highest" or a rate) and videoFormat;
+ * colorSpace ("601", "709"), colorRange ("partial", "full"), flipV, buffering
+ * ("own") and closeWhenInactive. */
+CameraSettings camera_settings(const SourceSettings &settings)
+{
+    CameraSettings camera;
+    camera.id = setting(settings, "device");
+    camera.audio = setting(settings, "audio", "auto");
+    camera.custom = setting(settings, "mode") == "custom";
+    if (camera.custom) {
+        unsigned width = 0, height = 0;
+        if (sscanf_s(setting(settings, "resolution").c_str(), "%ux%u", &width, &height) == 2) {
+            camera.width = width;
+            camera.height = height;
+        }
+        const std::string fps = setting(settings, "fps", "canvas");
+        camera.fps = fps == "canvas" ? -1.0 : std::max(0.0, std::atof(fps.c_str()));
+        camera.format = setting(settings, "videoFormat");
+    }
+    camera.yuv = (setting(settings, "colorRange") == "full" ? kYuvFullRange : 0u) |
+                 (setting(settings, "colorSpace") == "601" ? kYuvBt601 : 0u) |
+                 (setting(settings, "flipV") == "1" ? kYuvFlipped : 0u);
+    camera.onItsOwn = setting(settings, "buffering") == "own";
+    camera.closeWhenInactive = setting(settings, "closeWhenInactive") == "1";
+    return camera;
 }
 
 } // namespace
@@ -341,8 +384,7 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
                                                              setting(settings, "audio", "1") == "1");
             break;
         case SourceKind::Camera:
-            source = std::make_shared<CameraSource>(*m_context, setting(settings, "device"),
-                                                    setting(settings, "audio", "auto"));
+            source = std::make_shared<CameraSource>(*m_context, camera_settings(settings));
             break;
         case SourceKind::AudioInput:
         case SourceKind::AudioOutput:
@@ -543,7 +585,8 @@ void *Engine::rendererProcess()
 /* A source's sound is heard while it is in the program: a visible layer of
  * the program scene, on any canvas. During a transition the sound of what
  * only the old scene has fades out and what only the new one has fades in,
- * as the transition's picture goes; what both have stays. The same happens
+ * as the transition's sound is set; what both have stays (but for a stinger
+ * with a time of its own for its sound: TransitionLevels). The same happens
  * in the preview when the scenes are to swap after the transition. */
 void Engine::updateOnAir(const RenderState &state, double time)
 {
@@ -593,14 +636,13 @@ void Engine::updateOnAir(const RenderState &state, double time)
     const TransitionLevels levels = transition_levels(state.transition, progress);
     const bool pastPoint = progress >= transition_point(state.transition);
     const OnAir entering = pastPoint ? OnAir::PastPoint : OnAir::Entering;
-    const OnAir exiting = pastPoint ? OnAir::LeavingPastPoint : OnAir::Leaving;
     std::set<SourceId> program = shown(state.program);
-    const std::set<SourceId> leaving = moving ? shown(state.transition.from) : std::set<SourceId>{};
+    std::set<SourceId> leaving = moving ? shown(state.transition.from) : std::set<SourceId>{};
     const bool swaps = state.transitionActive && state.previewAfter && state.previewAfter != state.preview;
     std::set<SourceId> preview = state.previewEnabled ? shown(state.preview) : std::set<SourceId>{};
-    const std::set<SourceId> previewNext = state.previewEnabled && swaps ? shown(state.previewAfter) : preview;
+    std::set<SourceId> previewNext = state.previewEnabled && swaps ? shown(state.previewAfter) : preview;
     const auto level = [&](bool before, bool after) {
-        return before && after ? 1.0f : before ? levels.out : after ? levels.in : 0.0f;
+        return before && after ? levels.both : before ? levels.out : after ? levels.in : 0.0f;
     };
 
     /* A projected scene keeps its media open and running, as the preview does. */
@@ -664,14 +706,18 @@ void Engine::updateOnAir(const RenderState &state, double time)
                 const std::set<SourceId> in = shown(scene);
                 if (program.count(id) || keyed.count(id))
                     program.insert(in.begin(), in.end());
+                if (leaving.count(id))
+                    leaving.insert(in.begin(), in.end());
                 if (preview.count(id))
                     preview.insert(in.begin(), in.end());
+                if (previewNext.count(id))
+                    previewNext.insert(in.begin(), in.end());
                 if (projected.count(id))
                     projected.insert(in.begin(), in.end());
             }
         }
         for (const auto &[scene, users] : feeds) {
-            bool onProgram = false, onPreview = false;
+            bool onProgram = false, wasOnProgram = false, onPreview = false, nextOnPreview = false;
             for (const SourceId user : users) {
                 const auto found = m_sources.find(user);
                 const auto *title =
@@ -680,13 +726,19 @@ void Engine::updateOnAir(const RenderState &state, double time)
                     continue;
                 const MotionCueStatus cue = title->cueStatus();
                 onProgram = onProgram || ((program.count(user) || keyed.count(user)) && (cue.active || cue.pending));
+                wasOnProgram = wasOnProgram || (leaving.count(user) && (cue.active || cue.pending));
                 onPreview = onPreview || preview.count(user);
+                nextOnPreview = nextOnPreview || previewNext.count(user);
             }
             std::set<SourceId> inScene = shown(scene);
             if (onPreview)
                 preview.insert(inScene.begin(), inScene.end());
+            if (nextOnPreview)
+                previewNext.insert(inScene.begin(), inScene.end());
             if (onProgram)
                 program.insert(inScene.begin(), inScene.end());
+            if (wasOnProgram)
+                leaving.insert(inScene.begin(), inScene.end());
             projected.merge(inScene);
         }
     }
@@ -708,13 +760,16 @@ void Engine::updateOnAir(const RenderState &state, double time)
         }
         source->presence()->program.set(time, std::max(moving ? level(out, in) : in ? 1.0f : 0.0f,
                                                        held ? key->second : 0.0f) * (1.0f - state.black(time)));
-        source->presence()->preview.set(time, level(preview.count(id) > 0, previewNext.count(id) > 0));
-        source->setOnAir(held || (in && (!moving || out)) ? OnAir::On
-                         : in ? entering : out ? exiting : OnAir::Off, time);
+        const bool cued = preview.count(id) > 0, cuedNext = previewNext.count(id) > 0;
+        source->presence()->preview.set(time, swaps ? level(cued, cuedNext) : cued ? 1.0f : 0.0f);
+        /* What leaves goes on until it is gone: its sound goes out with the
+         * transition. */
+        source->setOnAir(held || out || (in && !moving) ? OnAir::On : in ? entering : OnAir::Off, time);
         const bool pictured = drawn.count(id) || !elsewhere.count(id);
-        source->setInUse((pictured && (held || in || out || preview.count(id) > 0 || previewNext.count(id) > 0 ||
+        source->setInUse((pictured && (held || in || out || cued || cuedNext ||
                                        projected.count(id) > 0)) ||
-                         ((source->kind() == SourceKind::Title || source->kind() == SourceKind::Media) &&
+                         ((source->kind() == SourceKind::Title || source->kind() == SourceKind::Media ||
+                           source->kind() == SourceKind::Camera) &&
                           isPreviewed(id)));
     }
 }
@@ -776,6 +831,14 @@ bool Engine::updateMediaSettings(SourceId id, const SourceSettings &settings)
         return false;
     media->apply(media_settings(settings));
     return true;
+}
+
+bool Engine::updateCameraSettings(SourceId id, const SourceSettings &settings)
+{
+    const auto camera = std::dynamic_pointer_cast<CameraSource>(source(id));
+    if (camera)
+        camera->apply(camera_settings(settings));
+    return camera != nullptr;
 }
 
 void Engine::setSourceSyncOffset(SourceId id, double seconds)
@@ -1101,6 +1164,7 @@ void Engine::addSceneFeedPasses(RenderGraph &graph, SourceFrameContext &frame, c
     if (!canvas.width || !canvas.height)
         return;
     ID3D12Device *device = m_context->device();
+    const double time = frame.timeSeconds;
     for (const SceneId scene : wanted) {
         SceneFeedRing &ring = m_feedRings[scene];
         if (ring.width != canvas.width || ring.height != canvas.height) {
@@ -1147,21 +1211,34 @@ void Engine::addSceneFeedPasses(RenderGraph &graph, SourceFrameContext &frame, c
                                                     D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COMMON,
                                                     "Mask scene feed");
         addMonitorPass(graph, picture, target, true, true);
-        frame.afterSubmit.emplace_back(ring.ready, ring.serial);
+        /* The picture's tick goes with it (3 x its microseconds on the QPC
+         * clock + the texture's index), so that the title server shows the
+         * same one whenever in its own tick it gets to draw. */
+        const std::uint64_t tickUs = std::uint64_t(media::shared_seconds(time) * 1e6 + 0.5);
+        frame.afterSubmit.emplace_back(ring.ready, tickUs * 3 + ring.serial % 3);
     }
 }
 
 EngineStats Engine::stats() const
 {
     double graphics = 0;
+    std::pair<std::uint32_t, std::uint32_t> shaders;
     {
         std::lock_guard lock(m_motionMutex);
-        if (m_motion)
+        if (m_motion) {
             graphics = m_motion->gpuFrameMs();
+            shaders = m_motion->shaders();
+        }
+    }
+    if (const auto own = flux::render::ShaderProgress::instance().state(); own.worth_showing()) {
+        shaders.first += own.done;
+        shaders.second += own.total;
     }
     std::lock_guard lock(m_statsMutex);
     EngineStats result = m_stats;
     result.gpuGraphicsMs = graphics;
+    result.shadersDone = shaders.first;
+    result.shadersTotal = shaders.second;
     result.gpuFrameMs += graphics;
     return result;
 }

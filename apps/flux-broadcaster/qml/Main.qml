@@ -1239,6 +1239,28 @@ ApplicationWindow {
                 text: OutputController.encoderProblem
                 color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
             }
+            /* Shaders compiled for the first time: here and in the renderer
+             * of the graphics. */
+            RowLayout {
+                id: shaderStatus
+                readonly property int done: window.stats.shadersDone || 0
+                readonly property int total: window.stats.shadersTotal || 0
+                readonly property int percent: total ? Math.floor(100 * done / total) : 100
+                visible: total > 0
+                spacing: 8
+                Text {
+                    text: qsTr("Compiling shaders %1 of %2 (%3%)").arg(Math.min(shaderStatus.done + 1, shaderStatus.total))
+                              .arg(shaderStatus.total).arg(shaderStatus.percent)
+                    color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
+                }
+                Rectangle {
+                    Layout.preferredWidth: 90
+                    Layout.preferredHeight: 4
+                    radius: 2
+                    color: Theme.border
+                    Rectangle { width: parent.width * shaderStatus.percent / 100; height: parent.height; radius: 2; color: Theme.accentText }
+                }
+            }
             Item { Layout.fillWidth: true }
             Text { text: fluxDevelopmentVersion ? "Development Version " + fluxDevelopmentVersion : "v" + fluxVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
         }

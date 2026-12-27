@@ -8,11 +8,14 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
 namespace flux::render {
+
+struct IesProfile; /* ies.h */
 
 struct Float2 {
     float x = 0, y = 0;
@@ -72,6 +75,11 @@ struct Light {
     float radius = 0.15f;      /* size of the source: softness of its shadows */
     Float3 direction{0, -1, 0};
     float coneDegrees = 180.0f; /* full angle of a spot; 180 or more: a point light */
+    /* How strongly it shines each way, as measured; none: the same everywhere
+     * (in the cone). `direction` is the profile's axis, `across` where its
+     * horizontal angle 0 lies, at a right angle to it. */
+    std::shared_ptr<const IesProfile> profile;
+    Float3 across{1, 0, 0};
 };
 
 struct Camera {

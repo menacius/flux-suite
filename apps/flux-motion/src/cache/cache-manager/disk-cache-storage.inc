@@ -915,6 +915,7 @@ QString CacheManager::serializeVisualState(
         add((int)light.falloff);
         add_anim(light.falloff_distance);
         add_anim(light.cone_angle); add_anim(light.cone_feather);
+        add(quint64(light.ies ? light.ies->id : 0)); add_anim(light.ies_rotation);
         add(light.casts_shadows); add_anim(light.shadow_darkness);
         add_anim(light.shadow_softness); add_anim(light.shadow_bias);
     }
@@ -1075,6 +1076,7 @@ QString CacheManager::serializeVisualState(
             add_anim(light.intensity); add_anim(light.source_size);
             add((int)light.falloff); add_anim(light.falloff_distance);
             add_anim(light.cone_angle); add_anim(light.cone_feather); add(light.casts_shadows);
+            add(quint64(light.ies ? light.ies->id : 0)); add_anim(light.ies_rotation);
             add_anim(light.shadow_darkness); add_anim(light.shadow_softness); add_anim(light.shadow_bias);
             title_clock = false;
         }
@@ -1520,6 +1522,7 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add_anim(light.intensity); add_anim(light.source_size);
         add_anim(light.falloff_distance); add_anim(light.cone_angle);
         add_anim(light.cone_feather); add(light.casts_shadows);
+        add(quint64(light.ies ? light.ies->id : 0)); add_anim(light.ies_rotation);
         add_anim(light.shadow_darkness); add_anim(light.shadow_softness);
         add_anim(light.shadow_bias);
     }
@@ -1539,6 +1542,7 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         add_anim(light.falloff_distance);
         add_anim(light.cone_angle);
         add_anim(light.cone_feather);
+        add_anim(light.ies_rotation);
         add_anim(light.shadow_darkness);
         add_anim(light.shadow_softness);
         add_anim(light.shadow_bias);

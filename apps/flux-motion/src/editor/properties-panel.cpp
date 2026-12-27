@@ -33,6 +33,8 @@
 #include <QFile>
 #include <QFileDialog>
 #include "object3d-mesh.h"
+#include "flux-render/ies.h"
+#include <QMessageBox>
 #include "model-object-picker.h"
 #include <QFileInfo>
 #include <QSaveFile>

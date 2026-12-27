@@ -257,6 +257,8 @@ struct SoftwareLight {
     bool casts_shadows = false;
     float shadow_darkness = 0.0f;
     float shadow_softness = 0.0f;
+    TitleLight profile; /* only its IES profile counts */
+    QVector3D across;
 };
 
 SoftwareLight evaluated_software_light(const TitleLight &light,
@@ -331,6 +333,12 @@ std::vector<SoftwareLight> software_lights(const Title &title, double time)
             world_target.x(), world_target.y(), world_target.z()};
         evaluated.target.keyframes.clear();
         result.push_back(evaluated_software_light(evaluated, time));
+        if (title_light_has_profile(evaluated)) {
+            result.back().profile.type = evaluated.type;
+            result.back().profile.ies = evaluated.ies;
+            result.back().across = fxm::transform3d::light_profile_across(
+                light_layer->light, world, time);
+        }
     }
     for (const TitleLight &light : title.lights) {
         ++authored_count;
@@ -411,6 +419,8 @@ QVector3D software_lighting_factor(const Title &title, const Layer &layer,
                 attenuation *= std::clamp(
                     (cone - light.cone_outer_cos) / denominator, 0.0f, 1.0f);
             }
+            attenuation *= fxm::transform3d::light_profile_share(
+                light.profile, light.direction, light.across, -direction);
         }
         const float diffuse_amount = static_cast<float>(std::clamp(
             layer.material_diffuse.evaluate(local_time), 0.0, 4.0));

@@ -357,6 +357,19 @@
             light.cone_angle.evaluate(playhead_));
         spn_light_cone_feather_->setValue(
             light.cone_feather.evaluate(playhead_));
+        spn_light_ies_rotation_->setValue(
+            light.ies_rotation.evaluate(playhead_));
+        btn_light_ies_->setText(light.ies
+            ? QString::fromStdString(light.ies->name)
+            : fxm_tr("OBSTitles.LightIesChoose"));
+        btn_light_ies_->setToolTip(light.ies
+            ? fxm_tr("OBSTitles.LightIesLoadedTooltip")
+                  .arg(QString::fromStdString(light.ies->name))
+                  .arg(std::lround(light.ies->peak))
+                  .arg(std::lround(qRadiansToDegrees(light.ies->reach * 2.0f)))
+            : fxm_tr("OBSTitles.LightIesTooltip"));
+        btn_light_ies_clear_->setVisible(light.ies != nullptr);
+        light_preview_->set_light(light, playhead_);
         const Vec3Value light_target = light.target.evaluate(playhead_);
         spn_light_target_x_->setValue(light_target.x);
         spn_light_target_y_->setValue(light_target.y);
@@ -374,7 +387,9 @@
         const bool finite_source = distance_falloff ||
                                    light.type == TitleLightType::Parallel;
         const bool spot = light.type == TitleLightType::Spot;
-        const bool targeted = spot ||
+        const bool profiled = title_light_has_profile(light);
+        /* An IES profile has a direction, a plain Point light has none. */
+        const bool targeted = spot || profiled ||
                               light.type == TitleLightType::Parallel;
         const bool shadow_capable = distance_falloff ||
                                     light.type == TitleLightType::Parallel;
@@ -385,6 +400,8 @@
         set_form_row_visible(spn_light_falloff_distance_, has_falloff);
         set_form_row_visible(spn_light_cone_angle_, spot);
         set_form_row_visible(spn_light_cone_feather_, spot);
+        set_form_row_visible(row_light_ies_, distance_falloff);
+        set_form_row_visible(spn_light_ies_rotation_, profiled);
         set_form_row_visible(row_light_target_, targeted);
         set_form_row_visible(chk_light_casts_shadows_, shadow_capable);
         set_form_row_visible(spn_light_shadow_darkness_, shadow_capable);
@@ -717,6 +734,7 @@
         light_prop_icon(btn_kf_light_falloff_distance_, light.falloff_distance);
         light_prop_icon(btn_kf_light_cone_angle_, light.cone_angle);
         light_prop_icon(btn_kf_light_cone_feather_, light.cone_feather);
+        light_prop_icon(btn_kf_light_ies_rotation_, light.ies_rotation);
         light_prop_icon(btn_kf_light_shadow_darkness_, light.shadow_darkness);
         light_prop_icon(btn_kf_light_shadow_softness_, light.shadow_softness);
         light_prop_icon(btn_kf_light_shadow_bias_, light.shadow_bias);

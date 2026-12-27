@@ -23,6 +23,26 @@
 
 namespace flux::broadcaster::engine {
 
+/* A title's virtual set is drawn without the ray tracer, many times as heavy
+ * for the GPU, because of one of its layers. `reason` as the title server
+ * gives it (RayTracingObstacle::Reason); one this version does not know is
+ * told without the reason. */
+inline std::string ray_tracing_problem(int reason, const std::string &layer)
+{
+    const std::string name = "\"" + layer + "\"";
+    switch (reason) {
+    case 0: return {};
+    case 1: return "No ray tracing: " + name + " has a matte";
+    case 2: return "No ray tracing: " + name + " has an effect";
+    case 3: return "No ray tracing: " + name + " is partly transparent";
+    case 4: return "No ray tracing: " + name + " does not stand upright";
+    case 5: return "No ray tracing: " + name + " is a kind of layer it cannot draw";
+    case 6: return "No ray tracing: too many scene masks, texts and live screens";
+    case 7: return "No ray tracing: the shape of an object changes every frame";
+    default: return "No ray tracing";
+    }
+}
+
 class FrameHealth {
 public:
     /* Any thread. What the source is called in the log, the rate its mode

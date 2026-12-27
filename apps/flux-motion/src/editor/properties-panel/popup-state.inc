@@ -1031,6 +1031,13 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     auto *light_form = new QFormLayout(light_options_box_);
     style_form(light_form);
 
+    light_preview_ = new fxm::ui::LightPreview(light_options_box_);
+    light_form->addRow(light_preview_);
+    connect(this, &PropertiesPanel::property_changed, light_preview_, [this]() {
+        if (layer_ && layer_->type == LayerType::Light)
+            light_preview_->set_light(layer_->light, playhead_);
+    });
+
     chk_light_enabled_ = new FxmSwitch(fxm_tr("OBSTitles.Enabled"),
                                         light_options_box_);
     style_checkbox(chk_light_enabled_);
@@ -1110,6 +1117,31 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
     spn_light_cone_feather_->setSuffix(QStringLiteral(" %"));
     add_form_row(light_form, fxm_tr("OBSTitles.LightConeFeather"),
                  with_kf(spn_light_cone_feather_, btn_kf_light_cone_feather_ = mk_kf_button(QStringLiteral("Toggle cone feather keyframe"))));
+
+    row_light_ies_ = new QWidget(light_options_box_);
+    auto *light_ies_layout = new QHBoxLayout(row_light_ies_);
+    light_ies_layout->setContentsMargins(0, 0, 0, 0);
+    light_ies_layout->setSpacing(3);
+    btn_light_ies_ = new QPushButton(row_light_ies_);
+    btn_light_ies_->setFixedHeight(24);
+    btn_light_ies_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    style_push_button(btn_light_ies_);
+    btn_light_ies_clear_ = new QPushButton(row_light_ies_);
+    btn_light_ies_clear_->setFixedSize(24, 24);
+    btn_light_ies_clear_->setToolTip(fxm_tr("OBSTitles.LightIesClear"));
+    btn_light_ies_clear_->setAccessibleName(fxm_tr("OBSTitles.LightIesClear"));
+    style_push_button(btn_light_ies_clear_);
+    btn_light_ies_clear_->setIcon(fxm_icon("x.svg", palette().color(QPalette::Text)));
+    light_ies_layout->addWidget(btn_light_ies_, 1);
+    light_ies_layout->addWidget(btn_light_ies_clear_);
+    add_form_row(light_form, fxm_tr("OBSTitles.LightIes"), row_light_ies_);
+    spn_light_ies_rotation_ = mk_dspin(-1000000.0, 1000000.0, 1.0);
+    spn_light_ies_rotation_->setDecimals(2);
+    spn_light_ies_rotation_->setSuffix(QStringLiteral("°"));
+    spn_light_ies_rotation_->setToolTip(fxm_tr("OBSTitles.LightIesRotationTooltip"));
+    add_form_row(light_form, fxm_tr("OBSTitles.LightIesRotation"),
+                 with_kf(spn_light_ies_rotation_, btn_kf_light_ies_rotation_ = mk_kf_button(QStringLiteral("Toggle IES rotation keyframe"))));
+    fxm_attach_angle_dial(spn_light_ies_rotation_);
 
     spn_light_target_x_ = mk_dspin(-1000000.0, 1000000.0, 1.0);
     spn_light_target_y_ = mk_dspin(-1000000.0, 1000000.0, 1.0);
@@ -1216,6 +1248,60 @@ PropertiesPanel::PropertiesPanel(QWidget *parent) : QScrollArea(parent)
                          &TitleLight::falloff_distance);
     connect_light_scalar(spn_light_cone_angle_, &TitleLight::cone_angle);
     connect_light_scalar(spn_light_cone_feather_, &TitleLight::cone_feather);
+    connect_light_scalar(spn_light_ies_rotation_, &TitleLight::ies_rotation);
+    connect(btn_light_ies_, &QPushButton::clicked, this,
+            [this, light_property_changed]() {
+                if (loading_values_ || !layer_ ||
+                    layer_->type != LayerType::Light)
+                    return;
+                const std::string layer_id = layer_->id;
+                QSettings settings(QStringLiteral("FluxMotion"), QStringLiteral("Dock"));
+                const QString folder_key = QStringLiteral("TitleEditorLayout/iesFolder");
+                const QString path = QFileDialog::getOpenFileName(
+                    this, fxm_tr("OBSTitles.LightIesChooseTitle"),
+                    settings.value(folder_key).toString(),
+                    fxm_tr("OBSTitles.LightIesFiles") +
+                        QStringLiteral(" (*.ies *.IES);;") +
+                        fxm_tr("OBSTitles.AllFiles") + QStringLiteral(" (*)"));
+                /* Another layer may be shown since the window opened. */
+                if (path.isEmpty() || !layer_ || layer_->id != layer_id)
+                    return;
+                settings.setValue(folder_key, QFileInfo(path).absolutePath());
+                QFile file(path);
+                std::string error;
+                std::shared_ptr<const flux::render::IesProfile> profile;
+                if (!file.open(QIODevice::ReadOnly)) {
+                    error = file.errorString().toStdString();
+                } else {
+                    const QByteArray bytes = file.read(
+                        qint64(flux::render::IesProfile::kMaxText) + 1);
+                    /* Titles are stored as UTF-8; the headers of old files
+                     * often are not. */
+                    const QByteArray text = bytes.isValidUtf8()
+                        ? bytes : QString::fromLatin1(bytes).toUtf8();
+                    profile = flux::render::IesProfile::shared(
+                        text.toStdString(),
+                        QFileInfo(path).fileName().toStdString(), &error);
+                }
+                if (!profile) {
+                    QMessageBox::warning(this, fxm_tr("OBSTitles.LightIes"),
+                        fxm_tr("OBSTitles.LightIesFailed")
+                            .arg(QFileInfo(path).fileName(), QString::fromStdString(error)));
+                    return;
+                }
+                layer_->light.ies = std::move(profile);
+                load_values();
+                light_property_changed(true);
+            });
+    connect(btn_light_ies_clear_, &QPushButton::clicked, this,
+            [this, light_property_changed]() {
+                if (loading_values_ || !layer_ ||
+                    layer_->type != LayerType::Light || !layer_->light.ies)
+                    return;
+                layer_->light.ies.reset();
+                load_values();
+                light_property_changed(true);
+            });
     connect_light_scalar(spn_light_shadow_darkness_,
                          &TitleLight::shadow_darkness);
     connect_light_scalar(spn_light_shadow_softness_,

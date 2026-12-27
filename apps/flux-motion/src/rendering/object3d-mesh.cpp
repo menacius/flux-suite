@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -969,26 +970,69 @@ std::unordered_map<std::string, ObjCacheEntry> &obj_cache()
     return cache;
 }
 
+/* A model file as last looked at on the disk, by the path asked for. */
+struct FileLook {
+    std::string absolute;
+    bool scene = false; /* a Blender scene */
+    qint64 size = 0;
+    qint64 modified = 0;
+    std::int64_t looked_ms = 0; /* steady clock */
+};
+
+/* Drawing asks for a model many times a frame: the disk is asked once a
+ * second. A file that is missing is asked for every time. */
+bool look_at_file(const std::string &path, FileLook &out)
+{
+    static std::unordered_map<std::string, FileLook> looks;
+    static std::mutex mutex;
+    const std::int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto it = looks.find(path);
+        if (it != looks.end() && now - it->second.looked_ms < 1000) {
+            out = it->second;
+            return true;
+        }
+    }
+    const QFileInfo file(QString::fromUtf8(path.c_str()));
+    const bool found = file.exists() && file.isFile();
+    if (found)
+        out = {file.absoluteFilePath().toStdString(), blend::is_blend_path(path), file.size(),
+               file.lastModified().toMSecsSinceEpoch(), now};
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!found) {
+        looks.erase(path);
+        return false;
+    }
+    if (looks.size() > 256)
+        looks.clear();
+    looks[path] = out;
+    return true;
+}
+
 /* `object` names the object of a Blender scene; empty reads the whole
  * scene. OBJ files ignore it. */
 std::shared_ptr<const ObjData> cached_obj(const std::string &path,
                                           const std::string &object,
                                           std::string *stamp = nullptr)
 {
-    const QFileInfo file(QString::fromUtf8(path.c_str()));
-    if (!file.exists() || !file.isFile()) {
+    FileLook file;
+    if (!look_at_file(path, file)) {
         auto missing = std::make_shared<ObjData>();
         missing->info.error = "The model file was not found.";
         return missing;
     }
-    const bool scene = blend::is_blend_path(path);
-    std::string key = file.absoluteFilePath().toStdString();
+    const bool scene = file.scene;
+    std::string key = file.absolute;
     if (scene)
         key += "|object:" + object;
-    const qint64 size = file.size();
-    const qint64 modified = file.lastModified().toMSecsSinceEpoch();
-    const std::string base_stamp =
-        key + '|' + std::to_string(size) + '|' + std::to_string(modified);
+    const qint64 size = file.size;
+    const qint64 modified = file.modified;
+    const auto stamp_of = [&](const ObjData &data) {
+        return key + '|' + std::to_string(size) + '|' + std::to_string(modified) + '|' +
+            std::to_string(data.generation);
+    };
     const qint64 now_ms = QDateTime::currentMSecsSinceEpoch();
     {
         std::lock_guard<std::mutex> lock(cache_mutex());
@@ -1003,22 +1047,21 @@ std::shared_ptr<const ObjData> cached_obj(const std::string &path,
             }
             if (it->second.size == size) {
                 if (stamp)
-                    *stamp = base_stamp + '|' +
-                        std::to_string(it->second.data->generation);
+                    *stamp = stamp_of(*it->second.data);
                 return it->second.data;
             }
         }
     }
     /* Parse outside the lock; two threads may parse the same file once. */
     std::shared_ptr<const ObjData> data = scene
-        ? parse_blend(file.absoluteFilePath(), object)
-        : parse_obj(file.absoluteFilePath());
+        ? parse_blend(QString::fromStdString(file.absolute), object)
+        : parse_obj(QString::fromStdString(file.absolute));
     std::lock_guard<std::mutex> lock(cache_mutex());
     if (obj_cache().size() > 128)
         obj_cache().clear();
     obj_cache()[key] = {size, modified, now_ms, data};
     if (stamp)
-        *stamp = base_stamp + '|' + std::to_string(data->generation);
+        *stamp = stamp_of(*data);
     return data;
 }
 

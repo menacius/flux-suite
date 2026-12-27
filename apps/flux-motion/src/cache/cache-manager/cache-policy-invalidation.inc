@@ -34,7 +34,9 @@
         add_anim(light.falloff_distance, 0.25);
         add_anim(light.cone_angle, 0.05);
         add_anim(light.cone_feather, 0.05);
+        add_anim(light.ies_rotation, 0.05);
         add(light.casts_shadows);
+        add(quint64(light.ies ? light.ies->id : 0)); add(quant(light.ies_rotation.static_value, 0.05));
         add_anim(light.shadow_darkness, 0.001);
         add_anim(light.shadow_softness, 0.05);
         add_anim(light.shadow_bias, 0.00001);
@@ -55,6 +57,7 @@
         add_anim(light.falloff_distance, 0.25);
         add_anim(light.cone_angle, 0.05);
         add_anim(light.cone_feather, 0.05);
+        add_anim(light.ies_rotation, 0.05);
         add_anim(light.shadow_darkness, 0.001);
         add_anim(light.shadow_softness, 0.05);
         add_anim(light.shadow_bias, 0.00001);

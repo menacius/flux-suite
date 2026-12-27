@@ -78,13 +78,16 @@ static void keep_flux_view(TitleGpuRenderSession *session)
         std::static_pointer_cast<FluxRaytraceState>(session->flux_raytrace)->used = std::chrono::steady_clock::now();
 }
 
-/* Graphics thread. */
+/* Graphics thread. A video tick is outside the graphics context, where there is
+ * no device to ask: it gets what is known, and leaves the looking to a draw. */
 static TitleVideoMemory flux_memory()
 {
     static std::chrono::steady_clock::time_point looked;
     static TitleVideoMemory known;
     const auto now = std::chrono::steady_clock::now();
     if (looked != std::chrono::steady_clock::time_point{} && now - looked < std::chrono::seconds(1))
+        return known;
+    if (!gs_get_context())
         return known;
     looked = now;
     using Microsoft::WRL::ComPtr;
@@ -304,9 +307,20 @@ static flux::render::Pose solid_pose(const Title &title, const Layer &layer, dou
     return pose;
 }
 
+/* False for a run of layers the ray tracer cannot draw. One that has a set says
+ * in `obstacle` what of it is in the way. */
 static bool classify(const Title &title,
-                     const std::vector<const Layer *> &layers, double title_time, Parts &parts)
+                     const std::vector<const Layer *> &layers, double title_time, Parts &parts,
+                     RayTracingObstacle *obstacle = nullptr)
 {
+    using Reason = RayTracingObstacle::Reason;
+    const auto blocked = [&](Reason reason, const Layer *layer) {
+        if (obstacle && std::any_of(layers.begin(), layers.end(), [](const Layer *other) {
+                return other && (is_virtual_set_model(other->object3d_model_path) || layer_has_scene_surface(*other));
+            }))
+            *obstacle = {reason, layer ? layer->id : std::string(), layer ? layer->name : std::string()};
+        return false;
+    };
     namespace t3 = fxm::transform3d;
     bool set = false;
     for (const Layer *layer : layers) {
@@ -317,23 +331,25 @@ static bool classify(const Title &title,
         const double opacity = gpu_layer_local_opacity(*layer, time);
         if (opacity <= 0.000001)
             continue;
-        if (!layer->effects.empty() || (layer->mask_mode != MaskMode::None && !layer->mask_source_id.empty()))
-            return false;
+        if (!layer->effects.empty())
+            return blocked(Reason::Effect, layer);
+        if (layer->mask_mode != MaskMode::None && !layer->mask_source_id.empty())
+            return blocked(Reason::Mask, layer);
         const bool card = layer->use_as_scene_mask || layer->type == LayerType::Text ||
                           layer->type == LayerType::Clock || layer->type == LayerType::Ticker;
         if (card) {
             const QMatrix4x4 world = t3::layer_world_matrix(title, *layer, time);
             /* A card stands upright. */
             if (std::abs(world.mapVector(QVector3D(0, 1, 0)).normalized().y()) < 0.999f)
-                return false;
+                return blocked(Reason::Tilted, layer);
             parts.cards.push_back(layer);
             continue;
         }
-        if (opacity < 0.999 || (layer->type != LayerType::Object3D && layer->type != LayerType::SolidRect &&
-                                layer->type != LayerType::Shape && layer->type != LayerType::Image))
-            return false;
-        if (layer->type == LayerType::Image)
-            return false;
+        if (layer->type != LayerType::Object3D && layer->type != LayerType::SolidRect &&
+            layer->type != LayerType::Shape)
+            return blocked(Reason::Kind, layer);
+        if (opacity < 0.999)
+            return blocked(Reason::Transparency, layer);
         set = set || is_virtual_set_model(layer->object3d_model_path) || layer_has_scene_surface(*layer);
         parts.solids.push_back(layer);
     }
@@ -370,7 +386,9 @@ static bool classify(const Title &title,
             parts.look = parts.look * 1099511628211ull ^ std::hash<std::string>{}(edit.key());
     }
     mix(parts.look, lit(title) ? 1.0f : 0.0f);
-    return set && parts.cards.size() <= kCards;
+    if (parts.cards.size() > kCards)
+        return blocked(Reason::TooMany, nullptr);
+    return set;
 }
 
 /* Names a geometry among all the sources'. */
@@ -465,6 +483,11 @@ static void add_lights(const Title &title, double title_time, flux::render::Scen
         if (light.type == TitleLightType::Spot) {
             out.direction = direction(to - from);
             out.coneDegrees = float(light.cone_angle.evaluate(title_time));
+        }
+        if (title_light_has_profile(light)) {
+            out.direction = direction(to - from);
+            out.profile = light.ies;
+            out.across = direction(t3::light_profile_across(light, world, title_time));
         }
         if (light.type == TitleLightType::Parallel) {
             const QVector3D away = from + (from - to).normalized() * 40.0f * kMetre;
@@ -728,14 +751,29 @@ static gs_texture_t *render_gpu_flux_run(TitleGpuRenderSession *session, const T
     if (session && !traced) {
         session->flux_refining = false;
         session->flux_raytrace.reset();
+        session->flux_obstacle = {};
     }
     if (!traced || !session || !background || layers.empty() || !layers.front() || !session->blit_effect ||
         session->mirror_active ||
         gs_get_device_type() != GS_DEVICE_DIRECT3D_11)
         return nullptr;
     fxm_raytrace::Parts parts;
-    if (!fxm_raytrace::classify(title, layers, title_time, parts))
+    RayTracingObstacle obstacle;
+    if (!fxm_raytrace::classify(title, layers, title_time, parts, &obstacle)) {
+        /* A run of other layers says nothing about the set of this draw. */
+        if (obstacle || session->flux_obstacle_serial != session->diagnostics_render_serial) {
+            if (obstacle && !(obstacle == session->flux_obstacle))
+                blog(LOG_WARNING, "[flux-motion] ray tracing: off for \"%s\", reason %d, layer \"%s\"",
+                     title.name.c_str(), int(obstacle.reason), obstacle.layer_name.c_str());
+            session->flux_obstacle = std::move(obstacle);
+            session->flux_obstacle_serial = session->diagnostics_render_serial;
+        }
         return nullptr;
+    }
+    /* The set can be traced, unless its shapes were found to change (below). */
+    if (session->flux_obstacle.reason != RayTracingObstacle::Reason::Shape)
+        session->flux_obstacle = {};
+    session->flux_obstacle_serial = session->diagnostics_render_serial;
     flux::render::Camera camera;
     if (!fxm_raytrace::camera(title, title_time,
                               gpu_hardware_depth_camera_id(title, *layers.front(), title_time), camera))
@@ -818,12 +856,14 @@ static gs_texture_t *render_gpu_flux_run(TitleGpuRenderSession *session, const T
         state->moving = state->retries++ < 2;
         state->rested = 0;
         session->flux_refining = state->moving;
+        session->flux_obstacle = {RayTracingObstacle::Reason::Shape, {}, {}};
         blog(LOG_WARNING, "[flux-motion] ray tracing: the shapes of \"%s\" change every frame; rasterized until they rest",
              title.name.c_str());
         return nullptr;
     }
     if (!load)
         state->rebuilds = 0;
+    session->flux_obstacle = {};
     try {
         if (!load && parts.look != state->look)
             load = !state->bridge->setMaterials(

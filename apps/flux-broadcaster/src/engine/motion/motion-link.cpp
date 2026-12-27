@@ -294,6 +294,7 @@ void MotionLink::stopProcess()
         m_ready = false;
         m_readyProtocol = 0;
         m_gpuFrameMs = 0.0;
+        m_shaders = 0;
     }
     /* The writer sends what is queued, then quit, and stops. */
     {
@@ -650,6 +651,9 @@ void MotionLink::handleLine(const std::string &line)
             listener.failed(fields.size() >= 3 ? fields[2] : std::string("Title failed"));
     } else if (type == "gpu" && fields.size() >= 2) {
         m_gpuFrameMs = std::atof(fields[1].c_str());
+    } else if (type == "shaders" && fields.size() >= 3) {
+        m_shaders = std::strtoull(fields[1].c_str(), nullptr, 10) << 32 |
+                    (std::strtoull(fields[2].c_str(), nullptr, 10) & 0xffffffffull);
     } else if (type == "cue-frame" && fields.size() >= 4) {
         Listener listener;
         {
@@ -661,6 +665,17 @@ void MotionLink::handleLine(const std::string &line)
         }
         if (listener.cueFrame)
             listener.cueFrame(std::strtoull(fields[2].c_str(), nullptr, 10), std::atoi(fields[3].c_str()));
+    } else if (type == "raytracing" && fields.size() >= 3) {
+        Listener listener;
+        {
+            std::lock_guard lock(m_mutex);
+            const auto found = m_listeners.find(fields[1]);
+            if (found == m_listeners.end())
+                return;
+            listener = found->second;
+        }
+        if (listener.rayTracing)
+            listener.rayTracing(std::atoi(fields[2].c_str()), fields.size() >= 4 ? fields[3] : std::string());
     } else if (type == "status" && fields.size() >= 6) {
         Listener listener;
         {

@@ -1794,6 +1794,21 @@ uniform float4 lightColorEnabled3;
 uniform float4 lightParams3;
 uniform float lightSourceSize3;
 uniform int lightFalloff3;
+/*FXM_IES_BEGIN*/
+/* IES profiles of the light slots: 16 x 64 samples each, around the light's
+ * direction and along it, two of 12 bits in a number. As constants, because no
+ * texture unit is left. iesAcross: horizontal angle 0, and whether there is a
+ * profile; iesSpan: the first and last angle from the direction, radians. */
+uniform float4 iesTable[512];
+uniform float4 iesAcross0;
+uniform float4 iesAcross1;
+uniform float4 iesAcross2;
+uniform float4 iesAcross3;
+uniform float4 iesSpan0;
+uniform float4 iesSpan1;
+uniform float4 iesSpan2;
+uniform float4 iesSpan3;
+/*FXM_IES_END*/
 sampler_state textureSampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };
 sampler_state pointSampler { Filter = Point; AddressU = Clamp; AddressV = Clamp; };
 sampler_state environmentSampler { Filter = Linear; AddressU = Wrap; AddressV = Clamp; };
@@ -2040,6 +2055,41 @@ float3 environment_brdf(float3 f0, float roughness, float nDotV)
     return f0 * scale +
         max(bias, 0.0) * saturate(dot(f0, float3(16.7, 16.7, 16.7)));
 }
+/*FXM_IES_BEGIN*/
+float ies_sample(int slot, int around, int along)
+{
+    int at = (slot * 16 + around) * 64 + along;
+    float4 four = iesTable[at / 8];
+    int rest = at % 8;
+    float two = rest < 2 ? four.x : rest < 4 ? four.y : rest < 6 ? four.z : four.w;
+    float first = floor(two / 4096.0);
+    return (rest % 2 == 0 ? first : two - first * 4096.0) / 4095.0;
+}
+float ies_share(int slot, float4 across, float4 span, float3 lightPosition,
+                float3 axis, float3 worldPosition)
+{
+    float result = 1.0;
+    /* A real branch: lights without a profile skip the whole lookup. */
+    [branch] if (across.w > 0.5) {
+        float3 away = normalize(worldPosition - lightPosition);
+        float along = (acos(clamp(dot(away, axis), -1.0, 1.0)) - span.x) /
+            max(span.y - span.x, 0.00001);
+        float turn = atan2(dot(away, cross(axis, across.xyz)),
+                           dot(away, across.xyz)) / 6.28318530718;
+        float2 at = float2(frac(turn + 1.0) * 16.0, saturate(along) * 63.0);
+        int x0 = int(at.x) % 16;
+        int x1 = (x0 + 1) % 16;
+        int y0 = int(at.y);
+        int y1 = min(y0 + 1, 63);
+        float2 share = frac(at);
+        result = along < 0.0 || along > 1.0 ? 0.0 : lerp(
+            lerp(ies_sample(slot, x0, y0), ies_sample(slot, x0, y1), share.y),
+            lerp(ies_sample(slot, x1, y0), ies_sample(slot, x1, y1), share.y),
+            share.x);
+    }
+    return result;
+}
+/*FXM_IES_END*/
 void accumulate_light(float4 positionType, float4 directionIntensity,
                       float4 colorEnabled, float4 lightParams,
                       float sourceSize, int falloffMode, float lightVisibility,
@@ -2837,6 +2887,17 @@ float4 light_surface(float4 premultipliedColor, float3 worldPosition,
         else shadowVisibility.w = visibility;
     }
     /*FXM_SHADOWS_END*/
+    /*FXM_IES_BEGIN*/
+    shadowVisibility *= float4(
+        ies_share(0, iesAcross0, iesSpan0, lightPositionType0.xyz,
+                  lightDirectionIntensity0.xyz, worldPosition),
+        ies_share(1, iesAcross1, iesSpan1, lightPositionType1.xyz,
+                  lightDirectionIntensity1.xyz, worldPosition),
+        ies_share(2, iesAcross2, iesSpan2, lightPositionType2.xyz,
+                  lightDirectionIntensity2.xyz, worldPosition),
+        ies_share(3, iesAcross3, iesSpan3, lightPositionType3.xyz,
+                  lightDirectionIntensity3.xyz, worldPosition));
+    /*FXM_IES_END*/
 
     accumulate_light(lightPositionType0, lightDirectionIntensity0,
         lightColorEnabled0, lightParams0, lightSourceSize0, lightFalloff0,
@@ -2998,6 +3059,17 @@ static std::string build_gpu_lit_layer_copy_effect_source(bool with_shadows)
         for (std::size_t at = source.find(attribute); at != std::string::npos;
              at = source.find(attribute, at))
             source.erase(at, attribute.size());
+        /* libobs takes no uniform arrays on OpenGL: there a light with an IES
+         * profile shines without it. */
+        const std::string ies_begin = "/*FXM_IES_BEGIN*/";
+        const std::string ies_end = "/*FXM_IES_END*/";
+        for (std::size_t at = source.find(ies_begin); at != std::string::npos;
+             at = source.find(ies_begin, at)) {
+            const std::size_t end = source.find(ies_end, at);
+            if (end == std::string::npos)
+                break;
+            source.erase(at, end + ies_end.size() - at);
+        }
     }
     return source;
 }
@@ -3804,6 +3876,11 @@ struct TitleGpuRenderSession {
         uint64_t content_fingerprint_revision = std::numeric_limits<uint64_t>::max();
         /* Same, for the layer with its effect stack (effect output cache). */
         std::string effect_fingerprint;
+        /* The authored content of a scene mask's layer (its fill, prepared as
+         * an auxiliary input), for one revision of one title. */
+        std::string auxiliary_fingerprint;
+        std::string auxiliary_fingerprint_title;
+        uint64_t auxiliary_fingerprint_revision = std::numeric_limits<uint64_t>::max();
         std::string effect_cache_key;
         QImage pending_image;
         /* First-publication safety net for GPU text. The compatibility raster
@@ -3943,4 +4020,6 @@ struct TitleGpuRenderSession {
         std::function<bool()> run;
         /* Optional work that runs before the graphics lock is taken. */
         std::function<void()> prepare;
+        /* Counts it for the status bar; null: it was compiled before. */
+        std::shared_ptr<flux::render::ShaderProgress::Ticket> progress;
     };

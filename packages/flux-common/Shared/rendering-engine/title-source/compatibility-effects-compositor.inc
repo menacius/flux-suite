@@ -1183,17 +1183,31 @@ static bool layer_raster_follows_time(const Layer &layer)
     return layer_has_non_transform_animation(rest);
 }
 
+/* The box of the pixels that are not fully transparent, of a 32-bit image with
+ * alpha in the top byte. Animated layers ask on every frame, for images as
+ * large as the canvas: eight pixels at a time. */
 static QRect image_alpha_bounds(const QImage &image)
 {
     if (image.isNull()) return QRect();
-    int min_x = image.width(), min_y = image.height(), max_x = -1, max_y = -1;
-    for (int y = 0; y < image.height(); ++y) {
+    const int width = image.width();
+    const int height = image.height();
+    const uchar *bits = image.constBits();
+    const qsizetype stride = image.bytesPerLine();
+    const auto block_is_clear = [](const QRgb *pixels) {
+        std::uint64_t pair[4];
+        std::memcpy(pair, pixels, sizeof(pair));
+        return ((pair[0] | pair[1] | pair[2] | pair[3]) & 0xff000000ff000000ull) == 0;
+    };
+    int min_x = width, min_y = height, max_x = -1, max_y = -1;
+    for (int y = 0; y < height; ++y) {
         /* From each end, up to the bounds so far. */
-        const QRgb *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        const QRgb *row = reinterpret_cast<const QRgb *>(bits + y * stride);
         int first = 0;
-        while (first < image.width() && qAlpha(row[first]) == 0) ++first;
-        if (first == image.width()) continue;
-        int last = image.width() - 1;
+        while (first + 8 <= width && block_is_clear(row + first)) first += 8;
+        while (first < width && qAlpha(row[first]) == 0) ++first;
+        if (first == width) continue;
+        int last = width - 1;
+        while (last - 7 > max_x && last - 7 >= 0 && block_is_clear(row + last - 7)) last -= 8;
         while (last > max_x && qAlpha(row[last]) == 0) --last;
         min_x = std::min(min_x, first);
         max_x = std::max(max_x, last);

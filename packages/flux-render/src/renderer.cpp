@@ -1,4 +1,6 @@
+#include "flux-render/shader-progress.h"
 #include "flux-render/renderer.h"
+#include "flux-render/ies.h"
 
 #include "reconstruction.h"
 
@@ -122,6 +124,8 @@ struct GpuLight {
     Float3 position;  float radius;
     Float3 color;     float intensity;
     Float3 direction; float cosOuter;
+    Float3 across;    std::int32_t profile; /* -1, or where its samples start */
+    float low, high, pad[2];
 };
 struct GpuGeometry {
     std::uint32_t firstIndex, material;
@@ -191,12 +195,24 @@ GpuMaterial gpu_material(const Material &s, int name)
             s.metallicMap, s.normalMap, s.emissionMap, name,       {}};
 }
 
-std::vector<GpuLight> gpu_lights(const std::vector<Light> &lights)
+/* `samples`: those of the profiles, each once. */
+std::vector<GpuLight> gpu_lights(const std::vector<Light> &lights, std::vector<float> &samples)
 {
     std::vector<GpuLight> result;
+    std::map<const IesProfile *, std::int32_t> placed;
     for (const Light &s : lights) {
         const float cosOuter = s.coneDegrees >= 180.0f ? -1.0f : std::cos(s.coneDegrees * 0.5f * 3.14159265f / 180.0f);
-        result.push_back({s.position, s.radius, s.color, s.intensity, normalize(s.direction), cosOuter});
+        GpuLight light{s.position, s.radius, s.color, s.intensity, normalize(s.direction), cosOuter,
+                       normalize(s.across), -1, 0, 0, {}};
+        if (s.profile) {
+            const auto [at, first] = placed.try_emplace(s.profile.get(), static_cast<std::int32_t>(samples.size()));
+            if (first)
+                samples.insert(samples.end(), s.profile->table.begin(), s.profile->table.end());
+            light.profile = at->second;
+            light.low = s.profile->low;
+            light.high = s.profile->high;
+        }
+        result.push_back(light);
     }
     return result;
 }
@@ -316,8 +332,8 @@ std::shared_ptr<const Pipelines> Pipelines::of(ID3D12Device *device)
     D3D12_DESCRIPTOR_RANGE cardRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, kCardTable, 6, 0, 0};
     D3D12_DESCRIPTOR_RANGE imageRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, kMaxImages, 0, 1, 0};
     /* 0 frame constants, 1 pass constants, 2-7 buffers t0-t5, 8-10 tables,
-     * 11 the bodies t15. */
-    std::array<D3D12_ROOT_PARAMETER, 12> params{};
+     * 11 the bodies t15, 12 the profiles of the lights t16. */
+    std::array<D3D12_ROOT_PARAMETER, 13> params{};
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     params[1].Constants = {1, 0, 5};
@@ -332,6 +348,8 @@ std::shared_ptr<const Pipelines> Pipelines::of(ID3D12Device *device)
     }
     params[11].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
     params[11].Descriptor = {15, 0};
+    params[12].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    params[12].Descriptor = {16, 0};
     std::array<D3D12_STATIC_SAMPLER_DESC, 2> samplers{};
     for (std::uint32_t i = 0; i < 2; ++i) {
         const auto mode = i == 0 ? D3D12_TEXTURE_ADDRESS_MODE_WRAP : D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
@@ -348,11 +366,18 @@ std::shared_ptr<const Pipelines> Pipelines::of(ID3D12Device *device)
     check(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&made->root)),
           "create root signature");
 
+    /* The driver compiles them the first time: all counted from the start. */
+    std::vector<std::shared_ptr<ShaderProgress::Ticket>> steps;
+    for (int i = 13; i-- > 0;)
+        steps.push_back(ShaderProgress::instance().begin("flux-render:" + std::to_string(i)));
     auto pipeline = [&](const void *code, std::size_t size, ComPtr<ID3D12PipelineState> &pso) {
         D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};
         pd.pRootSignature = made->root.Get();
         pd.CS = {code, size};
         check(device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&pso)), "create pipeline");
+        if (steps.back())
+            steps.back()->finish();
+        steps.pop_back();
     };
     pipeline(g_cs_trace, sizeof(g_cs_trace), made->tracePso);
     pipeline(g_cs_temporal, sizeof(g_cs_temporal), made->temporalPso);
@@ -382,7 +407,7 @@ struct Workspace {
 struct GpuScene::Impl {
     ComPtr<ID3D12Device5> device;
     std::shared_ptr<const Pipelines> pipelines;
-    ComPtr<ID3D12Resource> vertexBuffer, indexBuffer, geometryBuffer, materialBuffer, lightBuffer;
+    ComPtr<ID3D12Resource> vertexBuffer, indexBuffer, geometryBuffer, materialBuffer, lightBuffer, profileBuffer;
     std::vector<ComPtr<ID3D12Resource>> blas; /* of each body; null: it has no triangles */
     std::vector<std::uint32_t> firstGeometry; /* of each body */
     std::vector<Pose> poses;
@@ -437,6 +462,7 @@ struct GpuScene::Impl {
     std::uint32_t lightCount = 0;
     std::vector<GpuMaterial> materials;
     std::vector<GpuLight> lights;
+    std::vector<float> profiles; /* the samples of the lights' */
     Float3 environment;
     float exposure = 1.0f;
 
@@ -564,7 +590,7 @@ struct GpuScene::Impl {
             }
             materials.push_back(gpu_material(s, name));
         }
-        lights = gpu_lights(scene.lights);
+        lights = gpu_lights(scene.lights, profiles);
         lightCount = static_cast<std::uint32_t>(lights.size());
         cards.assign(scene.cards.begin(),
                      scene.cards.begin() + std::min<std::size_t>(scene.cards.size(), kMaxCards));
@@ -572,6 +598,8 @@ struct GpuScene::Impl {
         exposure = scene.exposure;
         materialBuffer = upload(list, materials);
         lightBuffer = upload(list, lights);
+        if (!profiles.empty())
+            profileBuffer = upload(list, profiles);
 
         for (const Image &image : scene.images) {
             if (from && !image.file.empty()) {
@@ -688,7 +716,7 @@ struct Renderer::Impl {
     Float3 environment;
     std::uint32_t lightCount = 0;
     bool stirred = false; /* one of them changed since that frame */
-    OwnBuffer instances, bodies, lights, materials;
+    OwnBuffer instances, bodies, lights, profiles, materials;
     bool ownTlas = false, ownLights = false, ownMaterials = false;
     ComPtr<ID3D12Resource> tlas, tlasScratch;
     /* Buffers let go that frames on the GPU may still read. */
@@ -887,7 +915,7 @@ struct Renderer::Impl {
     /* The scene as it was loaded again. */
     void forgetOwn()
     {
-        for (OwnBuffer *own : {&instances, &bodies, &lights, &materials})
+        for (OwnBuffer *own : {&instances, &bodies, &lights, &profiles, &materials})
             own->forget();
         ownTlas = ownLights = ownMaterials = stirred = false;
         letGo(tlas);
@@ -1365,16 +1393,18 @@ void Renderer::setLights(const std::vector<Light> &lights, Float3 environment)
 {
     if (!m->scene)
         return;
-    const std::vector<GpuLight> made = gpu_lights(lights);
+    std::vector<float> samples;
+    const std::vector<GpuLight> made = gpu_lights(lights, samples);
     const std::vector<GpuLight> &loaded = m->scene->m->lights;
     if (std::memcmp(&environment, &m->environment, sizeof(Float3)) != 0) {
         m->environment = environment;
         m->stirred = true;
     }
-    if (!m->ownLights && made.size() == loaded.size() &&
+    if (!m->ownLights && made.size() == loaded.size() && samples == m->scene->m->profiles &&
         (made.empty() || std::memcmp(made.data(), loaded.data(), made.size() * sizeof(GpuLight)) == 0))
         return;
     m->stirred = m->lights.set(made) || m->stirred;
+    m->stirred = m->profiles.set(samples) || m->stirred;
     m->ownLights = true;
     m->lightCount = static_cast<std::uint32_t>(made.size());
 }
@@ -1615,6 +1645,10 @@ void Renderer::render(ID3D12GraphicsCommandList *list, const Camera &camera, con
         m->ownLights ? ours(m->lights) : scene.lightBuffer->GetGPUVirtualAddress()};
     /* Read only while bodies move; bound to something always. */
     const D3D12_GPU_VIRTUAL_ADDRESS bodies = moves ? ours(m->bodies) : buffers[3];
+    /* Read only by a light with a profile. */
+    const D3D12_GPU_VIRTUAL_ADDRESS profiles =
+        m->ownLights ? (m->profiles.bytes.empty() ? buffers[3] : ours(m->profiles))
+                     : (scene.profileBuffer ? scene.profileBuffer->GetGPUVirtualAddress() : buffers[3]);
     /* An external denoiser binds its own. */
     const auto bind = [&] {
         ID3D12DescriptorHeap *heaps[] = {m->heap.Get()};
@@ -1624,6 +1658,7 @@ void Renderer::render(ID3D12GraphicsCommandList *list, const Camera &camera, con
         for (std::uint32_t i = 0; i < 6; ++i)
             list->SetComputeRootShaderResourceView(2 + i, buffers[i]);
         list->SetComputeRootShaderResourceView(11, bodies);
+        list->SetComputeRootShaderResourceView(12, profiles);
         list->SetComputeRootDescriptorTable(8, m->gpu(0));
         list->SetComputeRootDescriptorTable(9, m->gpu(cardTable));
         list->SetComputeRootDescriptorTable(10, m->gpu(kImageSlot));

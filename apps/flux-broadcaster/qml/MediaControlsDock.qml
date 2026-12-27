@@ -37,10 +37,13 @@ Panel {
         function onSelectionChanged() { dock.refresh() }
     }
 
-    function clock(seconds) {
-        const s = Math.max(0, Math.floor(seconds || 0))
-        const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, r = s % 60
-        return (h > 0 ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(r).padStart(2, "0")
+    function clock(seconds) { return MediaTime.clock(seconds) }
+    /* The cards with their files shown, by source. */
+    property var opened: ({})
+    function toggleFiles(source) {
+        const next = Object.assign({}, opened)
+        next[source] = !next[source]
+        opened = next
     }
 
     ListView {
@@ -58,6 +61,17 @@ Panel {
             required property var modelData
             property var media: ({})
             readonly property bool live: !!media.live
+            /* A narrow dock: the buttons, and what is left. */
+            readonly property bool slim: width < 240
+            readonly property bool filesShown: dock.opened[modelData.source] === true && !live
+            property var settings: ({})
+            function readSettings() { settings = EngineController.sourceInfo(modelData.source).settings || ({}) }
+            onFilesShownChanged: if (filesShown) readSettings()
+            Component.onCompleted: if (filesShown) readSettings()
+            Connections {
+                target: card.filesShown ? EngineController : null
+                function onSelectionChanged() { card.readSettings() }
+            }
             readonly property bool playing: !media.paused && !media.ended && !media.waiting
             readonly property bool seekable: !live && (media.duration || 0) > 0
             readonly property string stateText: !media.hasOwnProperty("position") ? qsTr("Not loaded")
@@ -101,7 +115,7 @@ Panel {
                     }
                     Text {
                         visible: (card.media.count || 0) > 1
-                        text: qsTr("%1 / %2").arg((card.media.index || 0) + 1).arg(card.media.count)
+                        text: qsTr("%1 / %2").arg(card.media.index >= 0 ? card.media.index + 1 : "–").arg(card.media.count)
                         color: Theme.muted
                         font.family: Theme.monoFamily
                         font.pixelSize: Theme.smallFontSize
@@ -114,6 +128,7 @@ Panel {
                                font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize - 2; font.weight: Font.Bold }
                     }
                     Text {
+                        visible: !card.slim
                         text: card.stateText
                         color: card.playing ? Theme.accent : Theme.muted
                         font.family: Theme.fontFamily
@@ -145,23 +160,25 @@ Panel {
                     }
                     FluxButton {
                         iconName: "restart"; compact: true; tone: "transparent"
+                        visible: !card.slim || !((card.media.count || 0) > 1)
                         ToolTip.visible: hovered
                         ToolTip.text: card.live ? qsTr("Connect again") : qsTr("From the start")
                         onClicked: card.control("restart")
                     }
                     FluxSlider {
                         id: seek
-                        visible: card.seekable
+                        visible: card.seekable && card.width > 190
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 24
                         from: 0
                         to: Math.max(0.001, card.media.duration || 0)
                         value: pressed ? value : (card.media.position || 0)
                         onMoved: card.control("seek", value)
                     }
-                    Item { visible: !card.seekable; Layout.fillWidth: true }
+                    Item { visible: !seek.visible; Layout.fillWidth: true }
                     /* Elapsed or remaining time: click to change. */
                     Text {
-                        visible: card.seekable
+                        visible: card.seekable && !card.slim
                         text: (dock.view.remaining ? "-" + dock.clock((card.media.duration || 0) - (card.media.position || 0))
                                                    : dock.clock(card.media.position)) + " / " + dock.clock(card.media.duration)
                         color: Theme.text
@@ -172,6 +189,27 @@ Panel {
                         ToolTip.visible: timeHover.hovered
                         ToolTip.text: dock.view.remaining ? qsTr("Remaining time: click for elapsed time") : qsTr("Elapsed time: click for remaining time")
                         HoverHandler { id: timeHover }
+                    }
+                    FluxButton {
+                        iconName: "playlist"; compact: true; tone: "transparent"
+                        visible: !card.live && card.media.position !== undefined
+                        checked: card.filesShown
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Its files: order, sections, and what plays now")
+                        onClicked: dock.toggleFiles(card.modelData.source)
+                    }
+                }
+                Loader {
+                    Layout.fillWidth: true
+                    visible: active
+                    active: card.filesShown
+                    sourceComponent: MediaPlaylist {
+                        narrow: true
+                        shownRows: 6
+                        sourceId: card.modelData.source
+                        settings: card.settings
+                        media: card.media
+                        onChanged: card.readSettings()
                     }
                 }
             }

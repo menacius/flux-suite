@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import Flux.Broadcaster
 
 /* One measure of the Performance stats dock: its name, its value now and its graph. */
 ColumnLayout {
@@ -8,7 +9,9 @@ ColumnLayout {
     property string label
     property string value
     property string tip
-    property bool warning: false
+    /* Now: 0 normal, 1 a warning (yellow), 2 over the limit (red). The graph
+     * keeps the colour each of its samples had. */
+    readonly property int level: (PerformanceMonitor.values.levels || {})[series] || 0
     property alias series: graph.series
     property alias floor: graph.floor
     property alias ceiling: graph.ceiling
@@ -36,7 +39,7 @@ ColumnLayout {
         }
         Text {
             text: root.value
-            color: root.warning ? Theme.warning : Theme.text
+            color: root.level >= 2 ? Theme.live : root.level === 1 ? Theme.warning : Theme.text
             font.family: Theme.monoFamily
             font.pixelSize: Theme.smallFontSize
         }
@@ -45,6 +48,5 @@ ColumnLayout {
         id: graph
         Layout.fillWidth: true
         Layout.preferredHeight: 22
-        color: root.warning ? Theme.warning : Theme.accent
     }
 }

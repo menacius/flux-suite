@@ -21,6 +21,8 @@
 #include "effects_ps_transform.h"
 #include "effects_ps_stylize.h"
 
+#include <flux-render/shader-progress.h>
+
 #include <d3dcompiler.h>
 
 #include <algorithm>
@@ -719,7 +721,15 @@ RGHandle VideoEffects::custom(RenderGraph &graph, const VideoFilter &filter, RGH
         return from;
     CustomShader &shader = m_custom[filter.file];
     const auto now = std::chrono::steady_clock::now();
-    if (now - shader.checked > std::chrono::seconds(1)) {
+    if (shader.compiling.valid() &&
+        shader.compiling.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        CustomShader::Compiled compiled = shader.compiling.get();
+        if (shader.pipeline)
+            m_retired.push_back(shader.pipeline);
+        shader.pipeline = compiled.pipeline;
+        set_shader_error(filter.file, compiled.error);
+    }
+    if (!shader.compiling.valid() && now - shader.checked > std::chrono::seconds(1)) {
         /* Saved again in an editor: compiled again. */
         shader.checked = now;
         const std::filesystem::path path(std::u8string(filter.file.begin(), filter.file.end()));
@@ -729,23 +739,25 @@ RGHandle VideoEffects::custom(RenderGraph &graph, const VideoFilter &filter, RGH
             set_shader_error(filter.file, "The file cannot be read.");
         } else if (written != shader.written) {
             shader.written = written;
-            std::ifstream in(path, std::ios::binary);
-            std::stringstream text;
-            text << in.rdbuf();
-            const std::string source = kCustomHead + text.str() + kCustomTail;
-            ComPtr<ID3DBlob> code, messages;
-            /* No include handler: the file is the whole shader. */
-            const HRESULT hr = D3DCompile(source.data(), source.size(), "shader", nullptr, nullptr, "ps_custom",
-                                          "ps_5_1", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &messages);
-            ComPtr<ID3D12PipelineState> pipeline;
-            if (SUCCEEDED(hr))
-                pipeline = createPipeline(code->GetBufferPointer(), code->GetBufferSize());
-            if (shader.pipeline)
-                m_retired.push_back(shader.pipeline);
-            shader.pipeline = pipeline;
-            set_shader_error(filter.file, pipeline ? std::string()
-                                          : messages ? std::string(static_cast<const char *>(messages->GetBufferPointer()))
-                                                     : std::string("The shader cannot be used."));
+            /* Waited for by the map's destructor, so `this` outlives it. */
+            shader.compiling = std::async(std::launch::async, [this, path,
+                    progress = flux::render::ShaderProgress::instance().begin("custom:" + filter.file)] {
+                std::ifstream in(path, std::ios::binary);
+                std::stringstream text;
+                text << in.rdbuf();
+                const std::string source = kCustomHead + text.str() + kCustomTail;
+                ComPtr<ID3DBlob> code, messages;
+                /* No include handler: the file is the whole shader. */
+                const HRESULT hr = D3DCompile(source.data(), source.size(), "shader", nullptr, nullptr, "ps_custom",
+                                              "ps_5_1", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &messages);
+                CustomShader::Compiled compiled;
+                if (SUCCEEDED(hr))
+                    compiled.pipeline = createPipeline(code->GetBufferPointer(), code->GetBufferSize());
+                if (!compiled.pipeline)
+                    compiled.error = messages ? std::string(static_cast<const char *>(messages->GetBufferPointer()))
+                                              : std::string("The shader cannot be used.");
+                return compiled;
+            });
         }
     }
     if (!shader.pipeline)

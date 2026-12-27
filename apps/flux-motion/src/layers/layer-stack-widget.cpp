@@ -10,6 +10,7 @@
 #include <map>
 #include <unordered_map>
 
+#include <QWheelEvent>
 #include <QSplitter>
 #include <QSettings>
 #include <QPainter>
@@ -296,6 +297,14 @@ protected:
         QComboBox::resizeEvent(event);
         if (height() != kLayerFieldHeight)
             enforce_layer_row_compact_field(this);
+    }
+
+    /* The wheel scrolls the list. Passing over a row's mode, matte or parent
+     * must not change it: a matte set that way went unnoticed and took a whole
+     * set off ray tracing. */
+    void wheelEvent(QWheelEvent *event) override
+    {
+        event->ignore();
     }
 };
 

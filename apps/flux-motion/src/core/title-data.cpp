@@ -26,6 +26,7 @@
 #include "host-context-provider.h"
 #include "logger.h"
 #include "utf8-filesystem.h"
+#include "flux-render/ies.h"
 
 #include <cstring>
 #include <memory>
@@ -5073,6 +5074,12 @@ static std::shared_ptr<Layer> layer_from_json(const json &j, bool require_embedd
         for (const char *optional : {"object3d_model_object", "object3d_material_edits",
                                      "object3d_arc_angle", "material_emissive_scene"})
             layer_passthrough.erase(optional);
+        /* Members a light may lose: kept here, a removed profile came back. */
+        if (const auto light = layer_passthrough.find("light");
+            light != layer_passthrough.end() && light->is_object()) {
+            light->erase("ies");
+            light->erase("ies_rotation");
+        }
         l->serialization_passthrough_json = layer_passthrough.dump();
     }
     l->id       = bounded_string(j, "id", "", kMaxNameLength);
@@ -7363,6 +7370,14 @@ static json light_to_json(const TitleLight &light)
         {"shadow_bias", aprop_to_json(light.shadow_bias)},
         {"timeline_expanded", light.timeline_expanded},
     });
+    result.erase("ies");
+    if (light.ies)
+        result["ies"] = {{"name", light.ies->name}, {"data", light.ies->text}};
+    if (light.ies || light.ies_rotation.is_animated() ||
+        light.ies_rotation.static_value != 0.0)
+        result["ies_rotation"] = aprop_to_json(light.ies_rotation);
+    else
+        result.erase("ies_rotation");
     return merge_surviving_passthrough(source_passthrough, result);
 }
 
@@ -7409,6 +7424,17 @@ static TitleLight light_from_json(const json &j, size_t index)
     read_prop("falloff_distance", light.falloff_distance, 0.001, 10000000.0);
     read_prop("cone_angle", light.cone_angle, 0.1, 179.0);
     read_prop("cone_feather", light.cone_feather, 0.0, 100.0);
+    if (j.contains("ies") && j["ies"].is_object()) {
+        std::string error;
+        light.ies = flux::render::IesProfile::shared(
+            bounded_string(j["ies"], "data", "", flux::render::IesProfile::kMaxText),
+            bounded_string(j["ies"], "name", "", kMaxNameLength), &error);
+        if (!light.ies)
+            FXM_LOG_WARNING("Lighting", QStringLiteral(
+                "The IES profile of light %1 cannot be used: %2")
+                .arg(QString::fromStdString(light.name), QString::fromStdString(error)));
+    }
+    read_prop("ies_rotation", light.ies_rotation, -1000000.0, 1000000.0);
     light.casts_shadows = json_bool(j, "casts_shadows", false);
     read_prop("shadow_darkness", light.shadow_darkness, 0.0, 100.0);
     read_prop("shadow_softness", light.shadow_softness, 0.0, 64.0);

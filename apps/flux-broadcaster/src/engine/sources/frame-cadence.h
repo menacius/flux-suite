@@ -110,4 +110,36 @@ private:
     double m_period = 0;
 };
 
+/* Which picture of a live source a tick shows, held steady at the edge.
+ *
+ * The rule is "the newest picture that is due". When a source runs at the
+ * canvas's own rate and its pictures fall due right at the ticks, a fraction
+ * of a millisecond decides between two of them, tick after tick, and the
+ * viewer sees repeated and skipped pictures. So the edge moves out of the way:
+ * once the pictures shown are nearly a period old, one has to be a hold() old
+ * to be shown (the same ones are, only no longer at an edge), and once they
+ * are fresh again it goes back. It costs no picture and at most hold() of
+ * delay.
+ *
+ * age: the tick's time minus the time the picture was due. */
+class FramePicker {
+public:
+    /* The least age of a picture this tick, for a source of this period. */
+    double leastAge(double period) const { return m_held ? hold(period) : 0.0; }
+
+    /* The age of the picture the tick shows. */
+    void shown(double age, double period)
+    {
+        if (!m_held && age >= period - 0.5 * hold(period))
+            m_held = true;
+        else if (m_held && age < 1.5 * hold(period))
+            m_held = false;
+    }
+
+    static double hold(double period) { return 0.25 * period; }
+
+private:
+    bool m_held = false;
+};
+
 } // namespace flux::broadcaster::engine

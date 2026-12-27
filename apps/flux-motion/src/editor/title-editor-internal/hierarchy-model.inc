@@ -1421,6 +1421,7 @@ static std::vector<TimelinePropertyRef> timeline_properties(Layer &layer)
         props.push_back({&light.falloff_distance, nullptr});
         props.push_back({&light.cone_angle, nullptr});
         props.push_back({&light.cone_feather, nullptr});
+        props.push_back({&light.ies_rotation, nullptr});
         props.push_back({&light.shadow_darkness, nullptr});
         props.push_back({&light.shadow_softness, nullptr});
         props.push_back({&light.shadow_bias, nullptr});
@@ -2040,6 +2041,7 @@ static std::vector<TimelinePropertyRef> timeline_light_properties(
         {&light.falloff_distance, nullptr},
         {&light.cone_angle, nullptr},
         {&light.cone_feather, nullptr},
+        {&light.ies_rotation, nullptr},
         {&light.shadow_darkness, nullptr},
         {&light.shadow_softness, nullptr},
         {&light.shadow_bias, nullptr}
@@ -2139,6 +2141,7 @@ static QString property_label(const std::string &name)
     if (name == "light_falloff_distance") return fxm_tr("OBSTitles.LightFalloffDistance");
     if (name == "light_cone_angle") return fxm_tr("OBSTitles.LightConeAngle");
     if (name == "light_cone_feather") return fxm_tr("OBSTitles.LightConeFeather");
+    if (name == "light_ies_rotation") return fxm_tr("OBSTitles.LightIesRotation");
     if (name == "light_shadow_darkness") return fxm_tr("OBSTitles.LightShadowDarkness");
     if (name == "light_shadow_softness") return fxm_tr("OBSTitles.LightShadowSoftness");
     if (name == "light_shadow_bias") return fxm_tr("OBSTitles.LightShadowBias");

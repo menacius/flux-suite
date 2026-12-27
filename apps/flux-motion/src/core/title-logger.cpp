@@ -5,7 +5,6 @@
 
 #include <QByteArray>
 #include <QDateTime>
-#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -13,14 +12,23 @@
 #include <QMutexLocker>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace {
 
-QMutex g_log_mutex;
+/* Whoever logs may be drawing a frame, so it only leaves its line in memory:
+ * the file is a thread's of its own, as a disk can take seconds to answer.
+ * g_file_mutex is of the file, g_log_mutex of the rest and never held during a
+ * write; where both are needed, the file's is taken first. */
+std::mutex g_file_mutex;
+std::mutex g_log_mutex;
 QMutex g_config_mutex;
 QString g_session_file_path;
 QString g_session_stamp;
@@ -29,7 +37,13 @@ bool g_session_start_line_written = false;
 QFile g_log_file;
 QString g_open_log_path;
 QByteArray g_pending_log_data;
-QElapsedTimer g_log_flush_clock;
+std::size_t g_dropped_lines = 0;
+std::condition_variable g_log_wake;
+bool g_log_urgent = false;
+std::thread g_log_writer;
+bool g_log_writer_stop = false;
+/* After the session has ended there is no thread: lines are written at once. */
+bool g_log_writer_allowed = true;
 
 std::atomic_bool g_configuration_initialized {false};
 std::atomic_bool g_logging_enabled {false};
@@ -39,6 +53,8 @@ std::atomic_uint64_t g_enabled_category_mask {0};
 
 constexpr int kLogBufferFlushBytes = 64 * 1024;
 constexpr qint64 kLogBufferFlushIntervalMs = 250;
+/* What waits for a disk that does not answer; further lines are only counted. */
+constexpr int kLogBufferMaxBytes = 16 * 1024 * 1024;
 
 const QVector<TitleLogCategory> &all_categories()
 {
@@ -216,20 +232,15 @@ int category_index(const char *category)
     return -1;
 }
 
+/* With g_file_mutex held. */
 void close_log_file_locked()
 {
-    if (g_log_file.isOpen()) {
-        if (!g_pending_log_data.isEmpty()) {
-            g_log_file.write(g_pending_log_data);
-            g_pending_log_data.clear();
-        }
-        g_log_file.flush();
+    if (g_log_file.isOpen())
         g_log_file.close();
-    }
     g_open_log_path.clear();
-    g_log_flush_clock.invalidate();
 }
 
+/* With g_file_mutex held. */
 bool ensure_log_file_open_locked(const QString &path)
 {
     if (g_log_file.isOpen() && g_open_log_path == path)
@@ -240,40 +251,102 @@ bool ensure_log_file_open_locked(const QString &path)
     if (!g_log_file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
         return false;
     g_open_log_path = path;
-    g_log_flush_clock.start();
     return true;
 }
 
-void flush_log_buffer_locked(bool force_file_flush)
+/* With g_file_mutex held, and g_log_mutex not. */
+void write_pending_lines()
 {
-    if (!g_log_file.isOpen() || g_pending_log_data.isEmpty()) {
-        if (force_file_flush && g_log_file.isOpen())
-            g_log_file.flush();
-        return;
+    QByteArray data;
+    QString path;
+    {
+        std::lock_guard lock(g_log_mutex);
+        data.swap(g_pending_log_data);
+        path = g_session_file_path;
+        g_log_urgent = false;
+        if (g_dropped_lines) {
+            data.append("(" + QByteArray::number(qulonglong(g_dropped_lines)) +
+                        " lines were not written: the disk was too slow)\n");
+            g_dropped_lines = 0;
+        }
     }
-    g_log_file.write(g_pending_log_data);
-    g_pending_log_data.clear();
-    if (force_file_flush)
-        g_log_file.flush();
-    if (g_log_flush_clock.isValid())
-        g_log_flush_clock.restart();
-    else
-        g_log_flush_clock.start();
+    if (data.isEmpty() || path.isEmpty() || !ensure_log_file_open_locked(path))
+        return;
+    g_log_file.write(data);
+    g_log_file.flush();
 }
 
-void append_line_locked(const QString &path, const QString &line,
-                        bool force_flush = false)
+void run_log_writer()
 {
-    if (!ensure_log_file_open_locked(path))
-        return;
-    g_pending_log_data.append(line.toUtf8());
-    g_pending_log_data.append('\n');
-    const bool interval_elapsed = !g_log_flush_clock.isValid() ||
-        g_log_flush_clock.elapsed() >= kLogBufferFlushIntervalMs;
-    if (force_flush || g_pending_log_data.size() >= kLogBufferFlushBytes ||
-        interval_elapsed)
-        flush_log_buffer_locked(force_flush);
+    for (;;) {
+        {
+            std::unique_lock lock(g_log_mutex);
+            g_log_wake.wait(lock, [] { return g_log_writer_stop || !g_pending_log_data.isEmpty(); });
+            g_log_wake.wait_for(lock, std::chrono::milliseconds(kLogBufferFlushIntervalMs), [] {
+                return g_log_writer_stop || g_log_urgent;
+            });
+            if (g_log_writer_stop)
+                return; /* who stops it writes the rest */
+        }
+        std::lock_guard file(g_file_mutex);
+        write_pending_lines();
+    }
 }
+
+/* With no lock held. Errors and warnings are written without the usual delay. */
+void append_line(const QString &line, bool urgent)
+{
+    bool threaded = false;
+    {
+        std::lock_guard lock(g_log_mutex);
+        ensure_session_path_locked();
+        if (g_pending_log_data.size() >= kLogBufferMaxBytes) {
+            ++g_dropped_lines;
+        } else {
+            g_pending_log_data.append(line.toUtf8());
+            g_pending_log_data.append('\n');
+        }
+        threaded = g_log_writer_allowed;
+        if (threaded) {
+            if (!g_log_writer.joinable())
+                g_log_writer = std::thread(run_log_writer);
+            if (urgent || g_pending_log_data.size() >= kLogBufferFlushBytes)
+                g_log_urgent = true;
+        }
+    }
+    if (threaded) {
+        g_log_wake.notify_one();
+        return;
+    }
+    std::lock_guard file(g_file_mutex);
+    write_pending_lines();
+}
+
+void stop_log_writer()
+{
+    std::thread writer;
+    {
+        std::lock_guard lock(g_log_mutex);
+        g_log_writer_allowed = false;
+        g_log_writer_stop = true;
+        writer.swap(g_log_writer);
+    }
+    g_log_wake.notify_all();
+    if (writer.joinable())
+        writer.join();
+    std::lock_guard lock(g_log_mutex);
+    g_log_writer_stop = false;
+}
+
+/* A host that leaves without ending the session: the process, or the module,
+ * goes and takes the thread with it. */
+struct LogWriterAtExit {
+    ~LogWriterAtExit()
+    {
+        if (g_log_writer.joinable())
+            g_log_writer.detach();
+    }
+} g_log_writer_at_exit;
 
 } // namespace
 
@@ -323,33 +396,37 @@ void refreshConfiguration()
 void startSession()
 {
     refreshConfiguration();
-    QMutexLocker lock(&g_log_mutex);
-    ensure_session_path_locked();
-    if (g_session_start_line_written)
-        return;
-    g_session_start_line_written = true;
-    if (g_logging_enabled.load(std::memory_order_acquire)) {
-        append_line_locked(g_session_file_path,
-            QStringLiteral("%1 [INFO] [Plugin] Logging session started: %2")
-                .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs),
-                     g_session_file_path), true);
+    QString path;
+    {
+        std::lock_guard lock(g_log_mutex);
+        g_log_writer_allowed = true;
+        path = ensure_session_path_locked();
+        if (g_session_start_line_written)
+            return;
+        g_session_start_line_written = true;
     }
+    if (g_logging_enabled.load(std::memory_order_acquire))
+        append_line(QStringLiteral("%1 [INFO] [Plugin] Logging session started: %2")
+                        .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs), path),
+                    true);
 }
 
 void endSession()
 {
-    QMutexLocker lock(&g_log_mutex);
-    if (!g_session_started)
-        return;
-    if (g_logging_enabled.load(std::memory_order_acquire) &&
-        !g_session_file_path.isEmpty()) {
-        append_line_locked(g_session_file_path,
-            QStringLiteral("%1 [INFO] [Plugin] Logging session ended")
-                .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs)),
-            true);
+    stop_log_writer();
+    {
+        std::lock_guard lock(g_log_mutex);
+        if (!g_session_started)
+            return;
     }
-    flush_log_buffer_locked(true);
+    if (g_logging_enabled.load(std::memory_order_acquire))
+        append_line(QStringLiteral("%1 [INFO] [Plugin] Logging session ended")
+                        .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs)),
+                    true);
+    std::lock_guard file(g_file_mutex);
+    write_pending_lines();
     close_log_file_locked();
+    std::lock_guard lock(g_log_mutex);
     g_session_started = false;
     g_session_start_line_written = false;
     g_session_file_path.clear();
@@ -358,10 +435,10 @@ void endSession()
 
 QString currentSessionFilePath()
 {
-    QMutexLocker lock(&g_log_mutex);
-    const QString path = ensure_session_path_locked();
-    flush_log_buffer_locked(true);
-    return path;
+    std::lock_guard file(g_file_mutex);
+    write_pending_lines();
+    std::lock_guard lock(g_log_mutex);
+    return ensure_session_path_locked();
 }
 
 bool relocateCurrentSession(const QString &directory)
@@ -371,15 +448,19 @@ bool relocateCurrentSession(const QString &directory)
         return false;
     const QString clean_directory = QDir::cleanPath(requested_directory);
 
-    QMutexLocker lock(&g_log_mutex);
-    const QString old_path = ensure_session_path_locked();
+    std::lock_guard file(g_file_mutex);
+    write_pending_lines();
+    QString old_path;
+    {
+        std::lock_guard lock(g_log_mutex);
+        old_path = ensure_session_path_locked();
+    }
     if (!QDir().mkpath(clean_directory))
         return false;
     const QString new_path = QDir(clean_directory).filePath(QFileInfo(old_path).fileName());
     if (QFileInfo(old_path).absoluteFilePath() == QFileInfo(new_path).absoluteFilePath())
         return true;
 
-    flush_log_buffer_locked(true);
     close_log_file_locked();
     bool moved = true;
     if (QFile::exists(old_path)) {
@@ -391,8 +472,10 @@ bool relocateCurrentSession(const QString &directory)
                 QFile::remove(old_path);
         }
     }
-    if (moved)
+    if (moved) {
+        std::lock_guard lock(g_log_mutex);
         g_session_file_path = new_path;
+    }
     return moved;
 }
 
@@ -441,12 +524,7 @@ void logPrepared(TitleLogLevel level, const char *category,
                              .arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs),
                                   levelName(level), clean_category, message);
 
-    {
-        QMutexLocker lock(&g_log_mutex);
-        const bool force_flush = level == TitleLogLevel::Error ||
-                                 level == TitleLogLevel::Warning;
-        append_line_locked(ensure_session_path_locked(), line, force_flush);
-    }
+    append_line(line, level == TitleLogLevel::Error || level == TitleLogLevel::Warning);
 
     if (g_logging_mirror_to_obs.load(std::memory_order_acquire))
         fxm::log(shared_log_level(level), clean_category.toStdString(),

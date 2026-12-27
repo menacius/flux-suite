@@ -192,8 +192,9 @@ public:
     Q_INVOKABLE void removeTransition(int id);
     Q_INVOKABLE void renameTransition(int id, const QString &name);
     /* color, colorPoint (%), direction, swipeIn, pattern, softness (%),
-     * invert; a stinger: path, point, pointType (ms, frame), audioFade
-     * (fade_out_in, crossfade, fade_cut, cut_fade), monitor (off, only, both), volumeDb. */
+     * invert; all but a cut: audioFade (fade_out_in, crossfade, fade_cut,
+     * cut_fade); a stinger: path, point, pointType (ms, frame), audioMs (0:
+     * the whole transition), monitor (off, only, both), volumeDb. */
     Q_INVOKABLE void setTransitionSetting(int id, const QString &key, const QVariant &value);
     /* Back to the kind's own values (a stinger keeps its video). */
     Q_INVOKABLE void resetTransitionSettings(int id);
@@ -393,7 +394,26 @@ public:
     /* A source looked at in a list: a file waiting for the program plays
      * meanwhile, and then waits at its start again. */
     Q_INVOKABLE void lookAtSource(int source, bool on);
+    /* A file opened on its own, to choose a section of it: not in any scene,
+     * not in the mixer, whatever the program does. The id works with
+     * SourcePreviewItem, mediaState and mediaControl (hold: stand on the
+     * picture at `value`; play, pause); 0: it could not open. */
+    Q_INVOKABLE int openMediaPreview(const QString &path, bool hardware = true);
+    Q_INVOKABLE void closeMediaPreview(int source);
+    /* Its sound on the main monitoring device, or silent. */
+    Q_INVOKABLE void hearMediaPreview(int source, bool on);
+    /* A camera's modes {modes: [{width, height, fps, format}], mode: the one
+     * it is open in, canvasFps}; no modes before it has opened. */
+    Q_INVOKABLE QVariantMap cameraModes(int source) const;
+    /* The driver's own window: "video", or "crossbar". */
+    Q_INVOKABLE void openCameraDialog(int source, const QString &dialog);
     Q_INVOKABLE QVariantMap mediaState(int source) const;
+    /* In the program now, by itself or inside a scene. */
+    Q_INVOKABLE bool sourceOnAir(int source) const;
+    /* A media file's {known, opened, duration, video, audio}, for a list of
+     * files: read in the background the first time (known: false until then;
+     * mediaFileRead tells when it is there), and again when asked to. */
+    Q_INVOKABLE QVariantMap mediaFile(const QString &path, bool again = false);
     /* The media sources of the project, the ones on air first: {source, name, icon, onAir}. */
     Q_INVOKABLE QVariantList mediaSources() const;
 
@@ -725,6 +745,7 @@ signals:
      * their mixer settings or audio filters changed. */
     void audioSourcesChanged();
     void filtersChanged(const QString &target);
+    void mediaFileRead(const QString &path);
 
 private:
     /* The settings of the built-in effects (engine/video-effects.h). */

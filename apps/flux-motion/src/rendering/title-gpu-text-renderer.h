@@ -65,6 +65,8 @@ public:
     /* Must be called under the OBS graphics context. */
     bool compile_effect();
     bool effect_ready() const;
+    /* The text shader, to compile it into the cache beforehand. */
+    static const char *effect_source();
     bool render(Layer &layer);
     void release_layer(Layer &layer);
     void reset();

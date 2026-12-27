@@ -21,24 +21,15 @@ FluxWindow {
     /* Media: where it plays, polled while the window is open. */
     property var media: ({})
     readonly property bool mediaLive: /^[a-z][a-z0-9+.-]*:\/\//i.test(settings.path || "") && !/^file:/i.test(settings.path || "")
-    /* Media playlist: the files in turn (two or more), else the one file. */
-    readonly property var playlistItems: {
-        const list = (settings.playlist || "").split("\n").map(x => x.trim()).filter(x => x !== "")
-        if (list.length > 1)
-            return list
-        return settings.path && !mediaLive ? [settings.path] : []
-    }
-    function setPlaylist(list) {
-        EngineController.setSourceSettings(sourceId, {playlist: list.length > 1 ? list.join("\n") : "",
-                                                      path: list.length ? list[0] : (settings.path || "")})
+    /* More than one file: a playlist. */
+    readonly property bool inTurn: (settings.playlist || "").split("\n").filter(x => x.trim() !== "").length > 1
+    /* Another file or URL: from its start to its end. */
+    function setFile(path) {
+        EngineController.setSourceSettings(sourceId, { path: path, "in": "0", out: "0" })
         refresh()
     }
     function fileName(path) { return String(path).replace(/\\/g, "/").split("/").pop() }
-    function clock(seconds) {
-        const s = Math.max(0, Math.floor(seconds || 0))
-        const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, r = s % 60
-        return (h > 0 ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(r).padStart(2, "0")
-    }
+    function clock(seconds) { return MediaTime.clock(seconds) }
     /* What it really has: a file without a sound or a picture, a camera or a
      * window with its sound turned off, have no filters for it. */
     readonly property bool hasPicture: info.video === true && media.hasVideo !== false
@@ -135,15 +126,7 @@ FluxWindow {
         title: qsTr("Choose a media file")
         nameFilters: [qsTr("Media (*.mp4 *.m4v *.mkv *.mov *.webm *.avi *.ts *.m2ts *.mts *.mxf *.flv *.wmv *.mpg *.mpeg *.ogv *.3gp *.gif *.webp *.mp3 *.wav *.flac *.ogg *.opus *.m4a *.aac *.wma *.aiff *.ac3)"),
                       qsTr("All files (*)")]
-        onAccepted: win.set("path", decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "")))
-    }
-    FileDialog {
-        id: playlistDialog
-        title: qsTr("Add files to the playlist")
-        fileMode: FileDialog.OpenFiles
-        nameFilters: mediaDialog.nameFilters
-        onAccepted: win.setPlaylist(win.playlistItems.concat(
-            selectedFiles.map(f => decodeURIComponent(f.toString().replace(/^file:\/{3}/, "")))))
+        onAccepted: win.setFile(decodeURIComponent(selectedFile.toString().replace(/^file:\/{3}/, "")))
     }
     FileDialog {
         id: slidesDialog
@@ -173,6 +156,33 @@ FluxWindow {
         running: win.visible && win.kindId === "media"
         triggeredOnStart: true
         onTriggered: win.media = EngineController.mediaState(win.sourceId)
+    }
+    /* A camera: the modes it has, and the one it is open in. */
+    property var cameraInfo: ({})
+    property string cameraText
+    readonly property bool customMode: settings.mode === "custom"
+    readonly property var cameraModes: cameraInfo.modes || []
+    readonly property var cameraSizes: Array.from(new Set(cameraModes.map(m => m.width + "x" + m.height)))
+        .sort((a, b) => b.split("x")[0] * b.split("x")[1] - a.split("x")[0] * a.split("x")[1])
+    readonly property var sizeModes: cameraModes.filter(m => m.width + "x" + m.height === settings.resolution)
+    readonly property var cameraFormats: Array.from(new Set(sizeModes.map(m => m.format)))
+    readonly property var cameraRates: Array.from(new Set(sizeModes.filter(m => !settings.videoFormat || m.format === settings.videoFormat)
+                                                                   .map(m => rateText(m.fps))))
+        .sort((a, b) => Number(b) - Number(a)).map(rate => ({ id: rate, label: rate }))
+    function rateText(fps) { return String(Number((fps || 0).toFixed(3))) }
+    Timer {
+        interval: 700
+        repeat: true
+        running: win.visible && win.kindId === "camera"
+        triggeredOnStart: true
+        onTriggered: {
+            const now = EngineController.cameraModes(win.sourceId)
+            const text = JSON.stringify(now)
+            if (text !== win.cameraText) {
+                win.cameraText = text
+                win.cameraInfo = now
+            }
+        }
     }
     /* Flux Motion's colour selector; the source follows every edit. */
     FluxColorPopup { id: colorPopup }
@@ -226,6 +236,8 @@ FluxWindow {
                      : win.info.running === false || win.info.health === "warn" ? Theme.warning : Theme.muted
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
+                /* A problem is said in full. */
+                wrapMode: win.info.health === "warn" || win.info.health === "bad" ? Text.WordWrap : Text.NoWrap
                 elide: Text.ElideRight
             }
         }
@@ -588,6 +600,143 @@ FluxWindow {
                     onToggled: (on) => win.set("cursor", on ? "1" : "0")
                 }
 
+                /* Cameras: the driver's own windows, as OBS has them. */
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "camera" && win.info.running === true
+                    label: qsTr("Driver")
+                    FluxButton {
+                        iconName: "settings"; text: qsTr("Configure video…"); compact: true
+                        ToolTip.visible: hovered; ToolTip.delay: 400
+                        ToolTip.text: qsTr("The camera's own settings: brightness, exposure, focus and what else its driver has")
+                        onClicked: EngineController.openCameraDialog(win.sourceId, "video")
+                    }
+                    FluxButton {
+                        iconName: "source-camera"; text: qsTr("Configure crossbar…"); compact: true
+                        ToolTip.visible: hovered; ToolTip.delay: 400
+                        ToolTip.text: qsTr("Which input a capture card reads, if it has more than one")
+                        onClicked: EngineController.openCameraDialog(win.sourceId, "crossbar")
+                    }
+                    Item { Layout.fillWidth: true }
+                    FluxButton {
+                        iconName: "restart"; text: qsTr("Defaults"); compact: true
+                        ToolTip.visible: hovered; ToolTip.delay: 400
+                        ToolTip.text: qsTr("The settings below, as they are for a new camera")
+                        onClicked: {
+                            EngineController.setSourceSettings(win.sourceId, { mode: "auto", resolution: "", fps: "", videoFormat: "",
+                                colorSpace: "", colorRange: "", buffering: "", flipV: "0", closeWhenInactive: "0", syncOffsetMs: "0" })
+                            win.refresh()
+                        }
+                    }
+                }
+                /* The mode it opens in. */
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "camera"
+                    label: qsTr("Resolution and FPS")
+                    SettingChoice {
+                        icons: ["check", "settings"]
+                        Layout.fillWidth: true
+                        options: [{id: "auto", label: qsTr("Automatic (the best mode for the canvas)")}, {id: "custom", label: qsTr("Custom")}]
+                        value: win.customMode ? "custom" : "auto"
+                        onChosen: (id) => {
+                            const now = win.cameraInfo.mode || {}
+                            const change = { mode: id }
+                            if (id === "custom" && !win.settings.resolution && now.width > 0)
+                                change.resolution = now.width + "x" + now.height
+                            EngineController.setSourceSettings(win.sourceId, change)
+                            win.refresh()
+                        }
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "camera" && win.customMode
+                    label: qsTr("Resolution")
+                    SettingChoice {
+                        iconName: "stretch"
+                        Layout.fillWidth: true
+                        options: win.cameraSizes.map(size => ({ id: size, label: size.replace("x", " × ") }))
+                        value: win.settings.resolution || ""
+                        missing: win.settings.resolution ? win.settings.resolution.replace("x", " × ") + " · " + qsTr("not available") : ""
+                        onChosen: (id) => win.set("resolution", id)
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "camera" && win.customMode
+                    label: qsTr("FPS")
+                    SettingChoice {
+                        iconName: "clock"
+                        Layout.fillWidth: true
+                        options: [{id: "canvas", label: qsTr("As the canvas (%1)").arg(win.cameraInfo.canvasFps || "–")},
+                                  {id: "highest", label: qsTr("Highest")}].concat(win.cameraRates)
+                        value: win.settings.fps || "canvas"
+                        missing: win.settings.fps ? win.settings.fps + " · " + qsTr("not available") : ""
+                        onChosen: (id) => win.set("fps", id)
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "camera" && win.customMode
+                    label: qsTr("Video format")
+                    SettingChoice {
+                        iconName: "photo"
+                        Layout.fillWidth: true
+                        options: [{id: "", label: qsTr("Any")}].concat(win.cameraFormats.map(f => ({ id: f, label: f })))
+                        value: win.settings.videoFormat || ""
+                        missing: win.settings.videoFormat ? win.settings.videoFormat + " · " + qsTr("not available") : ""
+                        onChosen: (id) => win.set("videoFormat", id)
+                    }
+                }
+                Hint {
+                    visible: win.tab === "general" && win.kindId === "camera" && text !== ""
+                    text: {
+                        const now = win.cameraInfo.mode || {}
+                        return now.width > 0 ? qsTr("Now: %1 × %2 at %3 fps, %4").arg(now.width).arg(now.height).arg(win.rateText(now.fps)).arg(now.format) : ""
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "camera"
+                    label: qsTr("Colour space")
+                    SettingChoice {
+                        iconName: "palette"
+                        Layout.fillWidth: true
+                        options: [{id: "", label: qsTr("Default (Rec. 709)")}, {id: "601", label: qsTr("Rec. 601")}, {id: "709", label: qsTr("Rec. 709")}]
+                        value: win.settings.colorSpace || ""
+                        onChosen: (id) => win.set("colorSpace", id)
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "camera"
+                    label: qsTr("Colour range")
+                    SettingChoice {
+                        iconName: "palette"
+                        Layout.fillWidth: true
+                        options: [{id: "", label: qsTr("Default (limited)")}, {id: "partial", label: qsTr("Limited (16 – 235)")}, {id: "full", label: qsTr("Full (0 – 255)")}]
+                        value: win.settings.colorRange || ""
+                        onChosen: (id) => win.set("colorRange", id)
+                    }
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "camera"
+                    label: qsTr("Buffering")
+                    SettingChoice {
+                        icons: ["link", "unlink"]
+                        Layout.fillWidth: true
+                        options: [{id: "", label: qsTr("In step with the other cameras")}, {id: "own", label: qsTr("On its own (the least delay for it)")}]
+                        value: win.settings.buffering || ""
+                        onChosen: (id) => win.set("buffering", id)
+                    }
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "camera"
+                    text: qsTr("Flip vertically")
+                    checked: win.settings.flipV === "1"
+                    onToggled: (on) => win.set("flipV", on ? "1" : "0")
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "camera"
+                    text: qsTr("Close the camera when not showing")
+                    hint: qsTr("Frees it for other programs while neither the program nor the preview shows it. It takes a moment to come back.")
+                    checked: win.settings.closeWhenInactive === "1"
+                    onToggled: (on) => win.set("closeWhenInactive", on ? "1" : "0")
+                }
                 /* Cameras: line it up with the others and with the sound. */
                 SettingRow {
                     visible: win.tab === "general" && win.kindId === "camera"
@@ -645,12 +794,12 @@ FluxWindow {
 
                 /* Media: what plays and how. */
                 SettingRow {
-                    visible: win.tab === "general" && win.kindId === "media"
+                    visible: win.tab === "general" && win.kindId === "media" && !win.inTurn
                     label: qsTr("File or URL")
                     Field {
                         id: pathField
                         Layout.fillWidth: true
-                        enabled: win.kindId !== "media" || win.playlistItems.length < 2
+                        enabled: !win.inTurn
                         text: win.mediaLive ? (win.settings.path || "") : (win.settings.path || "").replace(/\//g, "\\")
                         font.family: Theme.monoFamily
                         font.pixelSize: Theme.smallFontSize
@@ -660,114 +809,40 @@ FluxWindow {
                         onEditingFinished: {
                             const value = text.trim()
                             if (value !== "" && value !== (win.settings.path || "").replace(/\//g, "\\") && value !== win.settings.path)
-                                win.set("path", value)
+                                win.setFile(value)
                         }
                     }
-                    FluxButton { text: qsTr("Choose…"); compact: true; enabled: win.kindId !== "media" || win.playlistItems.length < 2; onClicked: mediaDialog.open() }
+                    FluxButton { text: qsTr("Choose…"); compact: true; enabled: !win.inTurn; onClicked: mediaDialog.open() }
                 }
-                /* Playlist: several files, played in turn. */
-                SettingRow {
+                /* The files, each whole or a section of it. */
+                RowLayout {
                     visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
-                    label: qsTr("Playlist")
-                    FluxButton { text: qsTr("Add files…"); compact: true; onClicked: playlistDialog.open() }
+                    Layout.fillWidth: true
+                    spacing: 10
                     Text {
-                        Layout.fillWidth: true
-                        text: win.playlistItems.length > 1 ? qsTr("%1 items · double-click one to play it").arg(win.playlistItems.length)
-                                                           : qsTr("Add two or more files to play them in turn.")
+                        text: win.inTurn ? qsTr("Playlist") : qsTr("Section")
                         color: Theme.muted
                         font.family: Theme.fontFamily
-                        font.pixelSize: Theme.smallFontSize
-                        elide: Text.ElideRight
+                        font.pixelSize: Theme.fontSize
+                        Layout.preferredWidth: 120
+                        Layout.topMargin: 6
+                        Layout.alignment: Qt.AlignTop
                     }
-                }
-                Rectangle {
-                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive && win.playlistItems.length > 1
-                    Layout.fillWidth: true
-                    Layout.leftMargin: 130
-                    Layout.preferredHeight: Math.min(win.playlistItems.length, 7) * 28 + 2
-                    color: Theme.input
-                    radius: Theme.r(4)
-                    border.color: Theme.border
-                    clip: true
-                    ListView {
-                        anchors.fill: parent
-                        anchors.margins: 1
-                        model: win.playlistItems
-                        boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: ScrollBar {}
-                        delegate: Rectangle {
-                            id: row
-                            required property int index
-                            required property string modelData
-                            readonly property bool current: (win.media.count || 0) > 1 && win.media.index === index
-                            width: ListView.view.width
-                            height: 28
-                            color: current ? Theme.selection : (rowHover.hovered ? Theme.hover : "transparent")
-                            HoverHandler { id: rowHover }
-                            TapHandler { onDoubleTapped: EngineController.mediaControl(win.sourceId, "item", row.index) }
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 4
-                                spacing: 4
-                                Text {
-                                    text: row.index + 1
-                                    Layout.preferredWidth: 22
-                                    color: Theme.muted
-                                    font.family: Theme.monoFamily
-                                    font.pixelSize: Theme.smallFontSize
-                                }
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: win.fileName(row.modelData)
-                                    color: row.current ? Theme.bright : Theme.text
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Theme.fontSize
-                                    elide: Text.ElideMiddle
-                                    ToolTip.visible: nameHover.hovered
-                                    ToolTip.delay: 600
-                                    ToolTip.text: row.modelData
-                                    HoverHandler { id: nameHover }
-                                }
-                                FluxButton {
-                                    iconName: "move-up"; compact: true; enabled: row.index > 0
-                                    onClicked: {
-                                        const l = win.playlistItems.slice()
-                                        l.splice(row.index - 1, 0, l.splice(row.index, 1)[0])
-                                        win.setPlaylist(l)
-                                    }
-                                }
-                                FluxButton {
-                                    iconName: "move-down"; compact: true; enabled: row.index < win.playlistItems.length - 1
-                                    onClicked: {
-                                        const l = win.playlistItems.slice()
-                                        l.splice(row.index + 1, 0, l.splice(row.index, 1)[0])
-                                        win.setPlaylist(l)
-                                    }
-                                }
-                                FluxButton {
-                                    iconName: "remove"; compact: true
-                                    onClicked: {
-                                        const l = win.playlistItems.slice()
-                                        l.splice(row.index, 1)
-                                        win.setPlaylist(l)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                SettingRow {
-                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive && win.playlistItems.length > 1
-                    label: qsTr("At the end")
-                    SettingChoice {
+                    /* One for each source: a section window goes with its file. */
+                    Loader {
+                        id: playlist
                         Layout.fillWidth: true
-                        options: [{id: "loop", label: qsTr("Play on, and start again after the last")},
-                                  {id: "once", label: qsTr("Play on, stop after the last")},
-                                  {id: "shuffle", label: qsTr("Shuffle")},
-                                  {id: "repeat", label: qsTr("Repeat the item")}]
-                        value: win.settings.playlistMode || "loop"
-                        onChosen: (id) => win.set("playlistMode", id)
+                        active: win.visible && win.kindId === "media" && !win.mediaLive
+                        sourceComponent: MediaPlaylist {
+                            sourceId: win.sourceId
+                            settings: win.settings
+                            media: win.media
+                            onChanged: win.refresh()
+                        }
+                        Connections {
+                            target: win
+                            function onSourceIdChanged() { playlist.active = false; playlist.active = Qt.binding(() => win.visible && win.kindId === "media" && !win.mediaLive) }
+                        }
                     }
                 }
                 SettingRow {
@@ -785,7 +860,7 @@ FluxWindow {
                     }
                 }
                 FluxSwitch {
-                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive && win.playlistItems.length < 2
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive && !win.inTurn
                     text: qsTr("Loop")
                     checked: (win.settings.loop || "1") === "1"
                     onToggled: (on) => win.set("loop", on ? "1" : "0")

@@ -114,6 +114,7 @@ private:
     bool m_attaching = false;
     double m_retryAt = 0;
     std::string m_status = "Starting Graphics";
+    std::string m_rayTracing; /* why its set is not ray traced; empty: it is, or has none */
     MotionCueStatus m_cue;
     double m_onAirSince = 0; /* engine clock seconds, 0 while not on air */
     /* Cue timing: when the last command was sent, and the serial of the

@@ -1,4 +1,5 @@
 #include "title-source.h"
+#include "frame-health.h"
 
 #include "../motion/titles-audio.h"
 
@@ -92,6 +93,14 @@ void TitleSource::requestAttach()
                 self->m_resultState = state;
             }
         };
+        listener.rayTracing = [weak](int reason, const std::string &layer) {
+            if (auto self = weak.lock()) {
+                std::lock_guard lock(self->m_mutex);
+                self->m_rayTracing = ray_tracing_problem(reason, layer);
+                std::fprintf(stderr, "[health] title %s: %s\n", self->m_titleId.c_str(),
+                             self->m_rayTracing.empty() ? "ray traced again" : self->m_rayTracing.c_str());
+            }
+        };
         listener.status = [weak](const MotionCueStatus &status) {
             if (auto self = weak.lock()) {
                 std::lock_guard lock(self->m_mutex);
@@ -182,6 +191,7 @@ void TitleSource::onFailed(const std::string &message)
     m_attaching = false;
     m_cue = {};
     m_onAirSince = 0;
+    m_rayTracing.clear();
     m_status = message.empty() ? std::string("Graphics unavailable") : message;
     /* Try again in a while: the server may be restarting. */
     m_retryAt = media::now_seconds() + 5.0;
@@ -195,6 +205,7 @@ void TitleSource::onDetached(const std::string &message)
     m_attaching = false;
     m_cue = {};
     m_onAirSince = 0;
+    m_rayTracing.clear();
     m_status = message;
     m_retryAt = 0.0; /* attach again on the next frame */
 }
@@ -432,6 +443,9 @@ bool TitleSource::loading() const
 SourceHealth TitleSource::health() const
 {
     std::lock_guard lock(m_mutex);
+    /* The cause before what comes of it. */
+    if (m_attached && !m_rayTracing.empty())
+        return {HealthLevel::Warn, m_rayTracing};
     const double now = media::now_seconds();
     const auto recent = [&](const std::deque<double> &times) {
         return std::count_if(times.begin(), times.end(), [&](double time) { return now - time <= 5.0; });

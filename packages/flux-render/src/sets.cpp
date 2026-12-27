@@ -1,4 +1,5 @@
 #include "flux-render/sets.h"
+#include "flux-render/ies.h"
 
 #include "flux-render/loaders.h"
 
@@ -202,6 +203,17 @@ void lay_on(Card &card, const PictureSlot &slot, float pictureAspect, float size
     card.shift = {x / width, -y / height};
 }
 
+/* What a lamp's profile gives along `away` from it, of its strongest. */
+static float profile_share(const Light &light, Float3 away)
+{
+    if (!light.profile)
+        return 1.0f;
+    const Float3 d = light.direction, a = light.across;
+    const Float3 side{d.y * a.z - d.z * a.y, d.z * a.x - d.x * a.z, d.x * a.y - d.y * a.x};
+    const auto along = [&](Float3 v) { return v.x * away.x + v.y * away.y + v.z * away.z; };
+    return light.profile->at(along(a), along(side), along(d));
+}
+
 Float3 light_tint(const Scene &scene, Float3 position)
 {
     Float3 sum = {scene.environment.x * 4, scene.environment.y * 4, scene.environment.z * 4};
@@ -210,7 +222,8 @@ Float3 light_tint(const Scene &scene, Float3 position)
                     dz = light.position.z - position.z;
         const float d2 = std::max(dx * dx + dy * dy + dz * dz, 0.25f);
         /* A lamp behind reaches the front only off the room. */
-        const float share = light.intensity / d2 * (dz > 0 ? 1.0f : 0.25f);
+        const float share = light.intensity / d2 * (dz > 0 ? 1.0f : 0.25f) *
+                            profile_share(light, {-dx, -dy, -dz});
         sum.x += light.color.x * share;
         sum.y += light.color.y * share;
         sum.z += light.color.z * share;
