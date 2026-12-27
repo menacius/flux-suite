@@ -337,15 +337,38 @@ int main(int argc, char **argv)
                 run_views(app, job, source);
                 remove_source(duplicate);
                 graphics_sources.pop_back();
-                const QImage before_transform = job.images[0];
-                auto *settings = obs_source_get_settings(source);
-                const QByteArray key = "scene_mask_" + QByteArray("mask-0").toBase64(
-                    QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals) + "_x";
-                obs_data_set_double(settings, key.constData(), 20.0);
-                obs_source_update(source, settings); obs_data_release(settings);
-                pump(app, 100); run_views(app, job, source);
-                require(before_transform.pixelColor(20, 72).alpha() > 0 &&
-                        job.images[0].pixelColor(20, 72).alpha() == 0,
+                const QByteArray prefix = "scene_mask_" + QByteArray("mask-0").toBase64(
+                    QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+                const auto place = [&](bool within_bounds, double x) {
+                    auto *settings = obs_source_get_settings(source);
+                    obs_data_set_bool(settings, "scene_masks_clip_to_bounds", within_bounds);
+                    obs_data_set_double(settings, (prefix + "_zoom_percent").constData(), 100.0);
+                    obs_data_set_double(settings, (prefix + "_x").constData(), x);
+                    obs_source_update(source, settings);
+                    obs_data_release(settings);
+                    pump(app, 100); run_views(app, job, source);
+                    settings = obs_source_get_settings(source);
+                    const double stored = obs_data_get_double(settings, (prefix + "_x").constData());
+                    obs_data_release(settings);
+                    return stored;
+                };
+                /* Scenes stay within their masks unless the user says otherwise:
+                 * the scene is enlarged to cover the mask, and moves only as far
+                 * as it still does. */
+                auto *defaults = obs_source_get_settings(source);
+                const bool bounded = obs_data_get_bool(defaults, "scene_masks_clip_to_bounds");
+                obs_data_release(defaults);
+                require(bounded, "scenes are not kept within their masks by default");
+                const double stored = place(true, 500.0);
+                require(stored > 0.0 && stored < 500.0, "mask position was not limited to its bounds");
+                require(job.images[0].pixelColor(20, 72).alpha() > 0 &&
+                        job.images[0].pixelColor(76, 72).alpha() > 0,
+                        "a scene kept within bounds left part of its mask empty");
+                place(false, 0.0);
+                require(job.images[0].pixelColor(20, 72).alpha() > 0,
+                        "an unmoved scene does not reach the edge of its mask");
+                place(false, 20.0);
+                require(job.images[0].pixelColor(20, 72).alpha() == 0,
                         "mask position update was not displayed");
             }
             std::printf("PASS %s: compositions=%lld reused=%lld captures=%lld mattes=%lld\n",
