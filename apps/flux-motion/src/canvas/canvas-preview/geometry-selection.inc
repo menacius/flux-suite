@@ -163,6 +163,7 @@ void CanvasPreview::set_selection_tool_active()
 {
     if (pen_path_active_) finish_pen_path(false);
     commit_text_edit(true);
+    set_navigation_tool(false);
     active_tool_ = CanvasTool::Selection;
     drawing_shape_ = false;
     color_picker_tooltip_visible_ = false;
@@ -178,6 +179,7 @@ void CanvasPreview::set_direct_selection_tool_active()
 {
     if (pen_path_active_) finish_pen_path(false);
     commit_text_edit(true);
+    set_navigation_tool(false);
     active_tool_ = CanvasTool::DirectSelection;
     drawing_shape_ = false;
     color_picker_tooltip_visible_ = false;
@@ -191,6 +193,7 @@ void CanvasPreview::set_free_transform_tool_active(int mode)
 {
     if (pen_path_active_) finish_pen_path(false);
     commit_text_edit(true);
+    set_navigation_tool(false);
     active_tool_ = CanvasTool::FreeTransform;
     free_transform_mode_ = std::clamp(mode, 0, 2);
     drawing_shape_ = false;
@@ -259,6 +262,7 @@ void CanvasPreview::set_shape_tool_active(ShapeType shape_type)
     if (pen_path_active_) finish_pen_path(false);
     if (shape_type == ShapeType::Line || shape_type == ShapeType::Path)
         shape_type = ShapeType::Rectangle;
+    set_navigation_tool(false);
     active_tool_ = CanvasTool::Shape;
     active_shape_type_ = shape_type;
     box_layer_type_ = LayerType::Shape;
@@ -280,6 +284,7 @@ void CanvasPreview::set_box_tool_active(LayerType type)
 void CanvasPreview::set_pen_tool_active()
 {
     commit_text_edit(true);
+    set_navigation_tool(false);
     active_tool_ = CanvasTool::Pen;
     drawing_shape_ = false;
     color_picker_tooltip_visible_ = false;
@@ -295,6 +300,7 @@ void CanvasPreview::set_text_tool_active(LayerType type)
     if (pen_path_active_) finish_pen_path(false);
     if (type != LayerType::Text && type != LayerType::Clock && type != LayerType::Ticker)
         type = LayerType::Text;
+    set_navigation_tool(false);
     active_tool_ = CanvasTool::Text;
     resume_inline_text_edit_after_gradient();
     active_text_layer_type_ = type;
@@ -311,6 +317,7 @@ void CanvasPreview::set_image_tool_active()
 {
     if (pen_path_active_) finish_pen_path(false);
     commit_text_edit(true);
+    set_navigation_tool(false);
     active_tool_ = CanvasTool::Image;
     drawing_shape_ = false;
     color_picker_tooltip_visible_ = false;
@@ -325,6 +332,7 @@ void CanvasPreview::set_color_picker_tool_active()
 {
     if (pen_path_active_) finish_pen_path(false);
     commit_text_edit(true);
+    set_navigation_tool(false);
     active_tool_ = CanvasTool::ColorPicker;
     drawing_shape_ = false;
     color_picker_tooltip_visible_ = false;
@@ -345,6 +353,7 @@ void CanvasPreview::set_gradient_tool_active()
 {
     if (pen_path_active_) finish_pen_path(false);
     suspend_inline_text_edit_for_gradient();
+    set_navigation_tool(false);
     active_tool_ = CanvasTool::Gradient;
     drawing_shape_ = false;
     color_picker_tooltip_visible_ = false;
@@ -972,6 +981,8 @@ QPointF CanvasPreview::constrain_path_direction(const QPointF &anchor, const QPo
 
 bool CanvasPreview::event(QEvent *ev)
 {
+    if (fly_event(ev))
+        return true;
     switch (ev->type()) {
     case QEvent::MouseButtonPress:
     case QEvent::MouseButtonDblClick:

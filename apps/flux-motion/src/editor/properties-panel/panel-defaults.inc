@@ -299,6 +299,7 @@ void PropertiesPanel::reset_panel_defaults(const QString &panel_key)
         layer_->asset_loop = defaults.asset_loop;
         layer_->asset_start_on_show = defaults.asset_start_on_show;
     } else if (key.contains(QStringLiteral("material"))) {
+        layer_->object3d_material_edits.clear();
         layer_->material_accepts_lights = defaults.material_accepts_lights;
         layer_->material_casts_shadows = defaults.material_casts_shadows;
         layer_->material_accepts_shadows = defaults.material_accepts_shadows;

@@ -103,6 +103,8 @@ std::string title_gpu_render_session_last_error(
     TitleGpuRenderSession *session);
 bool title_gpu_render_session_last_draw_deferred(
     TitleGpuRenderSession *session);
+/* True while the last picture should be drawn again to gain samples. */
+bool title_gpu_render_session_refining(TitleGpuRenderSession *session);
 bool title_gpu_render_session_shader_compile_status(
     TitleGpuRenderSession *session, TitleGpuShaderCompileStatus &status);
 bool title_gpu_render_session_get_diagnostics(

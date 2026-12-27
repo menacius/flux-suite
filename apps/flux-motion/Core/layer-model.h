@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -94,8 +95,11 @@ enum class Object3DPrimitive {
     Pyramid = 5,
     Plane = 6,
     Custom = 7,   /* object3d_model_path (Wavefront OBJ or Blender scene) */
+    CurvedScreen = 8, /* a video wall bent by object3d_arc_angle */
 };
-constexpr int kObject3DPrimitiveCount = 8;
+constexpr int kObject3DPrimitiveCount = 9;
+constexpr double kMinObject3DArcAngle = 5.0;
+constexpr double kMaxObject3DArcAngle = 330.0;
 
 /* Transform and box state of a text layer from before it was put on a path,
  * so Remove from path can restore the layer exactly. */
@@ -486,6 +490,63 @@ inline double roughness_for_highlight_power(double power)
 }
 } // namespace fxm::material
 
+/* What the user changed of one material of a Custom model. The rest stays as
+ * the model file has it, so a new version of the file shows. Colours are
+ * sRGB, as every colour of a layer; an empty map takes the file's away. */
+struct ObjectMaterialEdit {
+    std::string name; /* of the material in the model file */
+    std::optional<uint32_t> color;
+    std::optional<uint32_t> emission_color;
+    std::optional<double> specular;
+    std::optional<double> metallic;
+    std::optional<double> roughness;
+    std::optional<double> alpha;
+    std::optional<double> ior;
+    std::optional<double> normal_strength;
+    std::optional<double> emission_strength;
+    std::optional<std::string> diffuse_map;
+    std::optional<std::string> specular_map;
+    std::optional<std::string> metallic_map;
+    std::optional<std::string> roughness_map;
+    std::optional<std::string> normal_map;
+    std::optional<std::string> emission_map;
+    /* Layer::material_emissive_scene, of this material. */
+    bool emission_scene = false;
+
+    std::array<const std::optional<double> *, 7> numbers() const
+    {
+        return {&specular, &metallic, &roughness, &alpha, &ior, &normal_strength,
+                &emission_strength};
+    }
+    std::array<const std::optional<std::string> *, 6> maps() const
+    {
+        return {&diffuse_map, &specular_map, &metallic_map, &roughness_map,
+                &normal_map, &emission_map};
+    }
+    bool empty() const
+    {
+        bool any = color || emission_color || emission_scene;
+        for (const auto *number : numbers())
+            any = any || *number;
+        for (const auto *map : maps())
+            any = any || *map;
+        return !any;
+    }
+    /* Names the values, for caches. */
+    std::string key() const
+    {
+        std::string out = name + '\x1f';
+        for (const auto *value : {&color, &emission_color})
+            out += (*value ? std::to_string(**value) : "-") + '\x1f';
+        for (const auto *number : numbers())
+            out += (*number ? std::to_string(**number) : "-") + '\x1f';
+        for (const auto *map : maps())
+            out += (*map ? '=' + **map : "-") + '\x1f';
+        out += emission_scene ? "scene" : "-";
+        return out;
+    }
+};
+
 struct Layer {
     /* Opaque source JSON used to preserve fields introduced by newer builds. */
     OpaqueSerializationPassthrough serialization_passthrough_json;
@@ -824,6 +885,10 @@ struct Layer {
     std::string material_normal_map;
     std::string material_emissive_map;
     std::string material_emissive_strength_map;
+    /* The emission is a live scene, chosen where the graphic is shown as the
+     * scene of a scene mask is: a 3D Object that is a screen. Until one is
+     * chosen, the surface has its own emission. Ray traced only. */
+    bool material_emissive_scene = false;
     double material_normal_strength = 1.0;
 
     /* The Development 300-306 alpha-slice
@@ -881,9 +946,14 @@ struct Layer {
      * plane: 0 X, 1 Y (up), 2 Z (towards the camera). Drawing on the canvas
      * sets it to the axis the object was pulled along. */
     int object3d_axis = 1;
+    /* Curved screen: how much of a circle it goes around, in degrees. Its
+     * depth follows from that and the width. */
+    double object3d_arc_angle = 90.0;
     std::string object3d_model_path;         /* OBJ or .blend file for Custom */
     /* Blender scenes: the mesh object shown; empty shows the whole scene. */
     std::string object3d_model_object;
+    /* Changes to the model's own materials, by name. */
+    std::vector<ObjectMaterialEdit> object3d_material_edits;
 
     /* Illustrator-style Free Transform quad offsets, normalized to the local
      * layer box. Zero values preserve the ordinary affine transform. The four
@@ -1207,6 +1277,16 @@ struct Layer {
     float       image_height = 1080.0f;
     AnimatedVectorProperty image_size { "image_size", {1920.0, 1080.0} };
 };
+
+/* One of its materials shows a live scene (fxm::object3d::scene_surfaces()
+ * says which); this reads no file. */
+inline bool layer_has_scene_surface(const Layer &layer)
+{
+    return layer.type == LayerType::Object3D && !layer.use_as_scene_mask &&
+           (layer.material_emissive_scene ||
+            std::any_of(layer.object3d_material_edits.begin(), layer.object3d_material_edits.end(),
+                        [](const ObjectMaterialEdit &edit) { return edit.emission_scene; }));
+}
 
 inline LayerVector3Value evaluated_layer_position_3d(const Layer &layer, double time)
 {

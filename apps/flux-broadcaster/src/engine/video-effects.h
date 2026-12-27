@@ -1,0 +1,103 @@
+#pragma once
+
+/* The built-in video effects beyond the compositor's own filters
+ * (shaders/effects.hlsl), and "custom_shader": the user's own HLSL, compiled
+ * when the file changes. */
+
+#include "d3d12/d3d12-context.h"
+#include "render-graph.h"
+#include "scene.h"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace flux::broadcaster::engine {
+
+class VideoEffects {
+public:
+    /* Matches cbuffer Effect in effects.hlsl. */
+    struct Constants {
+        float f[12][4];
+    };
+
+    explicit VideoEffects(ID3D12Device *device);
+
+    static bool handles(const std::string &kind);
+
+    /* Declares the passes of one effect on `from` (canvas units, straight
+     * alpha, `desc`). Returns the result, of the same description; `from`
+     * itself when the values change nothing. mask: the other source's picture
+     * a "dynamic_mask" looks through. */
+    RGHandle apply(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
+                   const std::string &name, RGHandle mask = {});
+
+    /* Why a custom shader's file does not run; empty when it does (or has not
+     * been tried). Any thread. */
+    static std::string shaderError(const std::string &path);
+
+private:
+    enum class Shader {
+        Premultiply,
+        Down,
+        Blur,
+        KawaseDown,
+        KawaseUp,
+        Motion,
+        BlurComposite,
+        ShapeMask,
+        Inset,
+        SdfSeed,
+        SdfFlood,
+        SdfDistance,
+        SdfComposite,
+        ColorGrade,
+        Transform,
+        Stylize,
+        Count
+    };
+
+    /* One pass of `shader` reading a (and b) into a new texture of `desc`. */
+    RGHandle pass(RenderGraph &graph, const std::string &name, Shader shader, const RGTextureDesc &desc,
+                  const Constants &constants, RGHandle a, RGHandle b = {});
+
+    RGHandle blur(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
+                  const std::string &name);
+    RGHandle sdfEffects(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
+                        const std::string &name);
+    RGHandle shapeMask(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
+                       const std::string &name);
+    RGHandle colorGrade(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
+                        const std::string &name);
+    RGHandle transform(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
+                       const std::string &name);
+
+    RGHandle draw(RenderGraph &graph, const std::string &name, ID3D12PipelineState *pipeline,
+                  const RGTextureDesc &desc, const Constants &constants, RGHandle a, RGHandle b);
+    RGHandle stylize(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
+                     const std::string &name, RGHandle mask);
+    RGHandle bloom(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
+                   const std::string &name);
+    RGHandle custom(RenderGraph &graph, const VideoFilter &filter, RGHandle from, const RGTextureDesc &desc,
+                    const std::string &name);
+    ComPtr<ID3D12PipelineState> createPipeline(const void *code, std::size_t size) const;
+
+    struct CustomShader {
+        ComPtr<ID3D12PipelineState> pipeline;
+        std::filesystem::file_time_type written{};
+        std::chrono::steady_clock::time_point checked{};
+    };
+    std::map<std::string, CustomShader> m_custom;
+    /* Replaced pipelines the GPU may still be using. */
+    std::vector<ComPtr<ID3D12PipelineState>> m_retired;
+
+    ComPtr<ID3D12Device> m_device;
+    ComPtr<ID3D12RootSignature> m_root;
+    std::array<ComPtr<ID3D12PipelineState>, static_cast<int>(Shader::Count)> m_pipelines;
+};
+
+} // namespace flux::broadcaster::engine

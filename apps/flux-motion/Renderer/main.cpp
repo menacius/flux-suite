@@ -1,4 +1,5 @@
 #include "build-info.h"
+#include "broadcaster-title-server.h"
 #include "standalone-editor-host.h"
 #include "standalone-obs-graphics-runtime.h"
 
@@ -377,14 +378,30 @@ int main(int argc, char **argv)
     const QCommandLineOption sample_rate_option(
         QStringLiteral("render-sample-rate"), QString(), QStringLiteral("hz"),
         QStringLiteral("48000"));
+    const QCommandLineOption title_server_option(
+        QStringLiteral("broadcaster-title-server"));
+    const QCommandLineOption adapter_option(
+        QStringLiteral("adapter-luid"), QString(), QStringLiteral("high:low"));
+    const QCommandLineOption tick_origin_option(
+        QStringLiteral("tick-origin-ns"), QString(), QStringLiteral("ns"), QStringLiteral("0"));
     const QCommandLineOption bake_ao_option(
         QStringLiteral("bake-ambient-occlusion"), QString(), QStringLiteral("path"));
     parser.addOptions({bake_ao_option, video_option, audio_option, inspect_option,
                        project_file_option, title_option, config_option,
                        scope_option, data_option, obs_bin_option, fps_option,
                        start_option, duration_option, audio_output_option,
-                       sample_rate_option});
+                       sample_rate_option, title_server_option, adapter_option, tick_origin_option});
     parser.process(application);
+
+    if (parser.isSet(title_server_option)) {
+        bool fps_ok = false;
+        const double fps = parser.value(fps_option).toDouble(&fps_ok);
+        return run_broadcaster_title_server(
+            parser.value(obs_bin_option), parser.value(config_option),
+            parser.value(scope_option), parser.value(data_option),
+            parser.value(adapter_option), fps_ok ? fps : 60.0,
+            parser.value(tick_origin_option).toLongLong());
+    }
 
     const bool inspect = parser.isSet(inspect_option);
     const bool render_video_mode = parser.isSet(video_option);

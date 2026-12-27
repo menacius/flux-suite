@@ -22,6 +22,7 @@
 #include "object3d-mesh.h"
 #include "model-object-picker.h"
 #include "title-snapshot.h"
+#include "title-source.h"
 #include "build-info.h"
 #include "mogrt-export-dialog.h"
 #include "image-export-dialog.h"
@@ -80,6 +81,7 @@
 #include <QDataStream>
 #include <QSaveFile>
 #include <QRadioButton>
+#include <QButtonGroup>
 #include <QScrollArea>
 #include <QVector>
 #include <QCryptographicHash>

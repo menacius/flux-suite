@@ -6,6 +6,8 @@
     <file alias="manifest.json">manifest.json</file>
     <file alias="update-public-key.json">update-public-key.json</file>
     <file alias="icons/flux-encoder.svg">icons/flux-encoder.svg</file>
+    <file alias="icons/flux-broadcaster.svg">icons/flux-broadcaster.svg</file>
+    <file alias="icons/flux-broadcaster-streamdeck.svg">icons/flux-broadcaster-streamdeck.svg</file>
     <file alias="icons/flux-motion.svg">icons/flux-motion.svg</file>
     <file alias="icons/flux-motion-obs.svg">icons/flux-motion-obs.svg</file>
     <file alias="icons/flux-suite.svg">icons/flux-suite.svg</file>

@@ -1372,6 +1372,35 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
             force_restart = true;
     }
 
+    /* Tell the host (OBS: the Cuer recording log) what the operator just did.
+     * Called once per accepted take or release, after the title state is set,
+     * so a rejected or prerender-blocked click never reaches the log. */
+    auto report_cue_to_host = [&](bool uncue, int cue_row) {
+        auto *host = fxm::editor_host::editor_host();
+        if (!host)
+            return;
+        fxm::editor_host::LiveCueEvent event;
+        event.uncue = uncue;
+        event.waits_for_outro = !uncue && title->pending_cue_row >= 0;
+        event.title_id = title->id;
+        event.title_name = title->name;
+        event.row = cue_row;
+        if (!uncue) {
+            for (int col = 0; col < static_cast<int>(exposed_now.size()); ++col) {
+                auto &target = exposed_now[col];
+                const int value_row = target && target->exposed_single_value ? 0 : cue_row;
+                if (!target || value_row < 0 ||
+                    value_row >= static_cast<int>(title->live_text_rows.size()) ||
+                    col >= static_cast<int>(title->live_text_rows[value_row].size()))
+                    continue;
+                event.columns.push_back(render_live_text_cue_value(
+                    *title, value_row, *target,
+                    title->live_text_rows[value_row][col]));
+            }
+        }
+        host->notify_live_cue(event);
+    };
+
     ExternalDataLog::write_lazy(
         ExternalDataLogLevel::Info, "CueControl", [&]() {
             std::ostringstream stream;
@@ -1454,6 +1483,7 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
         if (selected_title)
             update_live_text_runtime_status_fast(title, 0);
         schedule_title_list_cache_icon_update(title_id);
+        report_cue_to_host(false, 0);
         return true;
     }
 
@@ -1484,6 +1514,7 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
         if (selected_title)
             update_live_text_runtime_status_fast(title, 0);
         schedule_title_list_cache_icon_update(title_id);
+        report_cue_to_host(uncue_active || immediate_finalize, 0);
         return true;
     }
 
@@ -1567,6 +1598,7 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
         if (selected_title)
             update_live_text_runtime_status_fast(title, row);
         schedule_title_list_cache_icon_update(title_id);
+        report_cue_to_host(true, row);
         return true;
     } else if (allow_uncue && (is_active_cue || is_pending_cue)) {
         cache_waiting_cue_row_ = -1;
@@ -1647,6 +1679,8 @@ bool TitleDock::cue_live_text_row_for_title(const std::shared_ptr<Title> &title,
     cache_waiting_title_id_.clear();
     TitleDataStore::instance().touch_runtime_change();
     seen_store_revision_ = TitleDataStore::instance().revision();
+    if (std::strcmp(cue_decision, "no-op") != 0)
+        report_cue_to_host(std::strcmp(cue_decision, "uncue-outro") == 0, row);
     CacheManager::instance().preloadLiveCues(title, row, 2);
     if (title->current_cue_row >= 0 || title->pending_cue_row >= 0) {
         last_cued_rows_[title_id] = row;

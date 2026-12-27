@@ -1,8 +1,24 @@
-# Blender 4.5.3 LTS MTL File: 'None'
+# Blender 5.3.1 MTL File: 'None'
 # www.blender.org
 
-newmtl Book_Blue
-Kd 0.100000 0.200000 0.420000
+newmtl Acoustic_Felt
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/acoustic_felt.jpg
+map_Pr ../textures/acoustic_felt_roughness.jpg
+map_Bump -bm 1.000000 ../textures/acoustic_felt_normal.jpg
+
+newmtl Book_0
+Kd 0.170000 0.035000 0.030000
 Ks 0.500000 0.500000 0.500000
 Ke 0.000000 0.000000 0.000000
 Ni 1.500000
@@ -16,8 +32,8 @@ Pcr 0.030000
 aniso 0.000000
 anisor 0.000000
 
-newmtl Book_Red
-Kd 0.550000 0.120000 0.100000
+newmtl Book_1
+Kd 0.030000 0.055000 0.100000
 Ks 0.500000 0.500000 0.500000
 Ke 0.000000 0.000000 0.000000
 Ni 1.500000
@@ -31,8 +47,8 @@ Pcr 0.030000
 aniso 0.000000
 anisor 0.000000
 
-newmtl Book_Sand
-Kd 0.780000 0.700000 0.550000
+newmtl Book_2
+Kd 0.380000 0.310000 0.210000
 Ks 0.500000 0.500000 0.500000
 Ke 0.000000 0.000000 0.000000
 Ni 1.500000
@@ -46,14 +62,59 @@ Pcr 0.030000
 aniso 0.000000
 anisor 0.000000
 
-newmtl Graphite
-Kd 0.080000 0.090000 0.110000
+newmtl Book_3
+Kd 0.035000 0.070000 0.055000
 Ks 0.500000 0.500000 0.500000
 Ke 0.000000 0.000000 0.000000
 Ni 1.500000
 d 1.000000
 illum 2
-Pr 0.550000
+Pr 0.700000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl Book_4
+Kd 0.550000 0.520000 0.460000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.700000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl Book_5
+Kd 0.240000 0.110000 0.040000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.700000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl Book_6
+Kd 0.030000 0.030000 0.035000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.700000
 Pm 0.000000
 Ps 0.000000
 Pc 0.000000
@@ -64,7 +125,7 @@ anisor 0.000000
 newmtl LED_Warm
 Kd 0.900000 0.800000 0.600000
 Ks 0.500000 0.500000 0.500000
-Ke 2.500000 1.800000 1.000000
+Ke 5.000000 2.800000 1.100000
 Ni 1.500000
 d 1.000000
 illum 2
@@ -92,6 +153,37 @@ map_Kd ../textures/oak.jpg
 map_Pr ../textures/oak_roughness.jpg
 map_Bump -bm 0.800000 ../textures/oak_normal.jpg
 
+newmtl Paper
+Kd 0.780000 0.770000 0.740000
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.900000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl Tall_Vase
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/vase_tall.jpg
+map_Pr ../textures/vase_tall_roughness.jpg
+map_Bump -bm 1.000000 ../textures/vase_tall_normal.jpg
+
 newmtl Walnut
 Ks 0.500000 0.500000 0.500000
 Ke 0.000000 0.000000 0.000000
@@ -109,16 +201,32 @@ map_Pr ../textures/walnut_roughness.jpg
 map_Bump -bm 0.800000 ../textures/walnut_normal.jpg
 
 newmtl White_Ceramic
-Kd 0.920000 0.910000 0.880000
+Kd 0.800000 0.790000 0.760000
 Ks 0.500000 0.500000 0.500000
 Ke 0.000000 0.000000 0.000000
 Ni 1.500000
 d 1.000000
 illum 2
-Pr 0.250000
+Pr 0.180000
 Pm 0.000000
 Ps 0.000000
 Pc 0.000000
 Pcr 0.030000
 aniso 0.000000
 anisor 0.000000
+
+newmtl Wide_Vase
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/vase_wide.jpg
+map_Pr ../textures/vase_wide_roughness.jpg
+map_Bump -bm 1.000000 ../textures/vase_wide_normal.jpg

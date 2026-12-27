@@ -120,11 +120,13 @@ const std::vector<BuiltinTemplate> &builtin_templates()
          "Organisers and supporting partners with editable cards.", "Organised by", "seminar-organisers.fxmt"},
 
         {1801, "Virtual Sets", "Virtual Sets", "News", "Virtual Newsroom",
-         "3D news studio: curved anchor desk, LED video wall with a screen, two anchor positions and a presenter position. Cameras: Wide, Two-Shot, Anchor 1 Close, Anchor 2 Close, Video Wall.", "NEWS 24", "virtual-newsroom.fxmt"},
+         "3D news studio: curved anchor desk, curved LED video wall that can show a scene, a screen before it, two anchor positions and a presenter position. Cameras: Wide, Two-Shot, Anchor 1 Close, Anchor 2 Close, Video Wall.", "NEWS 24", "virtual-newsroom.fxmt"},
         {1802, "Virtual Sets", "Virtual Sets", "Talk", "Virtual Talk Lounge",
-         "3D interview lounge: armchairs, coffee table, wooden slat wall and city window, with host and guest positions. Cameras: Wide, Host Close, Guest Close, Angle Two-Shot.", "THE CONVERSATION", "virtual-talk-lounge.fxmt"},
+         "3D interview lounge: armchairs, coffee table, wooden slat wall and a city view that can show a scene, with host and guest positions. Cameras: Wide, Host Close, Guest Close, Angle Two-Shot.", "THE CONVERSATION", "virtual-talk-lounge.fxmt"},
         {1803, "Virtual Sets", "Virtual Sets", "Events", "Virtual Conference Stage",
          "3D conference stage: lectern, panel table, slides screen and LED columns, with speaker and three panelist positions. Cameras: Wide, Lectern Close, Panel, Slides.", "CITY SUMMIT 2027", "virtual-conference-stage.fxmt"},
+        {1804, "Virtual Sets", "Virtual Sets", "News", "Virtual News Studio",
+         "Daylight news studio: curved panorama that can show a scene, oak walls, a desk for two anchors and a presenter position beside a live screen. Cameras: Wide, Two-Shot, Anchor 1 Close, Anchor 2 Close, Presenter and Screen.", "MORNING NEWS", "virtual-news-studio.fxmt"},
 
         {1190, "Minimal", "Minimal", "Stingers", "Minimal Stinger",
          "Paper panel led by a gold line. Use it as an OBS Stinger transition.", "Minimal", "minimal-stinger.fxmt"},
@@ -846,7 +848,7 @@ void install_builtin_templates(
     const InstallProgress &progress)
 {
     /* Bump to rewrite the installed built-ins after changing a design. */
-    const QByteArray current_version("106");
+    const QByteArray current_version("108");
     const QDir root(root_path);
     const QString version_path = root.filePath(QStringLiteral(".fxm-canned-template-version"));
     QByteArray installed;

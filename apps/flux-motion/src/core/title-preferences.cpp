@@ -40,6 +40,10 @@ constexpr const char *kAmbientOcclusionIntensityKey = "ambientOcclusionIntensity
 constexpr const char *kAmbientOcclusionRadiusKey = "ambientOcclusionRadiusPx";
 constexpr const char *kPlanarReflectionsKey = "planar_reflections";
 constexpr const char *kScreenSpaceReflectionsKey = "screen_space_reflections";
+constexpr const char *kRayTracingKey = "ray_tracing";
+constexpr const char *kRayReconstructionKey = "ray_reconstruction";
+constexpr const char *kRayUpscalerKey = "ray_upscaler";
+constexpr const char *kRayUpscaleQualityKey = "ray_upscale_quality";
 constexpr const char *kCacheDiskLocationKey = "cacheDiskLocation";
 constexpr const char *kClearCacheOnExitKey = "clearCacheOnExit";
 constexpr const char *kLoggingEnabledKey = "enabled";
@@ -385,6 +389,46 @@ void set_screen_space_reflections_enabled(bool enabled)
     set_rendering_value(kScreenSpaceReflectionsKey, enabled ? 1 : 0);
 }
 
+bool ray_tracing_enabled()
+{
+    return rendering_value(kRayTracingKey, 1) != 0;
+}
+
+void set_ray_tracing_enabled(bool enabled)
+{
+    set_rendering_value(kRayTracingKey, enabled ? 1 : 0);
+}
+
+bool ray_reconstruction_enabled()
+{
+    return rendering_value(kRayReconstructionKey, 0) != 0;
+}
+
+void set_ray_reconstruction_enabled(bool enabled)
+{
+    set_rendering_value(kRayReconstructionKey, enabled ? 1 : 0);
+}
+
+int ray_upscaler()
+{
+    return std::clamp(rendering_value(kRayUpscalerKey, 0), 0, 2);
+}
+
+void set_ray_upscaler(int upscaler)
+{
+    set_rendering_value(kRayUpscalerKey, std::clamp(upscaler, 0, 2));
+}
+
+int ray_upscale_quality()
+{
+    return std::clamp(rendering_value(kRayUpscaleQualityKey, 1), 0, 4);
+}
+
+void set_ray_upscale_quality(int quality)
+{
+    set_rendering_value(kRayUpscaleQualityKey, std::clamp(quality, 0, 4));
+}
+
 QString cache_disk_location()
 {
     QSettings settings(QString::fromUtf8(kSettingsOrg), QString::fromUtf8(kSettingsApp));
@@ -702,14 +746,21 @@ QColor default_scene_mask_color()
     return QColor(255, 0, 200, 240);
 }
 
+/* The canvas asks for it on every frame; 0 is not read yet. */
+static std::atomic<unsigned> g_scene_mask_rgba{0};
+
 QColor scene_mask_color()
 {
+    if (const unsigned known = g_scene_mask_rgba.load(std::memory_order_relaxed))
+        return QColor::fromRgba(known);
     QSettings settings(QString::fromUtf8(kSettingsOrg), QString::fromUtf8(kSettingsApp));
     settings.beginGroup(QString::fromUtf8(kAppearanceGroup));
     const QColor fallback = default_scene_mask_color();
-    const QColor color = settings.value(QString::fromUtf8(kSceneMaskColorKey), fallback).value<QColor>();
+    const QColor stored = settings.value(QString::fromUtf8(kSceneMaskColorKey), fallback).value<QColor>();
     settings.endGroup();
-    return color.isValid() ? color : fallback;
+    const QColor color = stored.isValid() ? stored : fallback;
+    g_scene_mask_rgba.store(color.rgba(), std::memory_order_relaxed);
+    return color;
 }
 
 void set_scene_mask_color(const QColor &color)
@@ -722,6 +773,7 @@ void set_scene_mask_color(const QColor &color)
     settings.setValue(QString::fromUtf8(kSceneMaskColorKey), color);
     settings.endGroup();
     settings.sync();
+    g_scene_mask_rgba.store(color.rgba(), std::memory_order_relaxed);
     notify_changed(nullptr);
 }
 

@@ -72,6 +72,10 @@ static QString php_date_format(const QString &format, const QDateTime &date_time
     return out;
 }
 
+/* Set while the title source lays a clock out at other times to build its
+ * glyphs ahead (prebuild_clock_glyph_walls): the clock shows this time. */
+static thread_local const QDateTime *t_clock_time_override = nullptr;
+
 static QString clock_text_for_layer(const Layer &layer)
 {
     QString format = QString::fromStdString(layer.clock_format);
@@ -79,7 +83,10 @@ static QString clock_text_for_layer(const Layer &layer)
     const QLocale locale = layer.clock_locale.empty()
         ? QLocale::system()
         : QLocale(QString::fromStdString(layer.clock_locale));
-    return php_date_format(format, QDateTime::currentDateTime(), locale);
+    return php_date_format(format,
+                           t_clock_time_override ? *t_clock_time_override
+                                                 : QDateTime::currentDateTime(),
+                           locale);
 }
 
 static QString display_text_for_style(const Layer &layer)

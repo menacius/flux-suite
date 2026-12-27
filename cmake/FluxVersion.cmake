@@ -44,6 +44,15 @@ function(flux_read_development_version version_file output_variable)
   set(${output_variable} "${development_version}" PARENT_SCOPE)
 endfunction()
 
+# Same, for a component whose releases may have no development version:
+# empty when VERSION.txt has none.
+function(flux_read_optional_development_version version_file output_variable)
+  file(STRINGS "${version_file}" development_line
+       REGEX "^Development Version [0-9]+[ \t]*$" LIMIT_COUNT 1)
+  string(REGEX MATCH "[0-9]+" development_version "${development_line}")
+  set(${output_variable} "${development_version}" PARENT_SCOPE)
+endfunction()
+
 # Writes <output_dir>/flux-rc-version.h for a Windows VERSIONINFO resource:
 # FLUX_RC_VERSION_NUMBER (comma separated) and FLUX_RC_VERSION_LABEL.
 function(flux_generate_rc_version_header version_file output_dir)

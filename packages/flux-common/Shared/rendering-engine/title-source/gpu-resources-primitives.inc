@@ -1238,8 +1238,15 @@ QImage render_title_over_cached_frame(const Title &title, double t,
     return title_gpu_render_session_readback(acquired.first);
 }
 
+#ifdef FXM_HAS_FLUX_RENDER
+static void wait_for_flux_loads(); /* gpu-flux-raytrace.inc */
+#endif
+
 void release_title_gpu_render_resources()
 {
+#ifdef FXM_HAS_FLUX_RENDER
+    wait_for_flux_loads();
+#endif
     title_gpu_frame_cache_clear();
     {
         std::lock_guard<std::mutex> lock(g_gpu_readback_sessions_mutex);
@@ -1344,6 +1351,7 @@ static void *source_create(obs_data_t *settings, obs_source_t *source)
             obs_data_get_bool(settings, "editor_transport_controlled");
         data->camera_override_setting =
             obs_data_get_string(settings, PROP_CAMERA_OVERRIDE);
+        data->camera_plays = read_source_camera_plays(settings);
     }
     reload_source_project(data, true);
     if (settings)
@@ -1445,6 +1453,9 @@ static void source_destroy(void *priv)
                 gs_texrender_destroy(pair.second);
         }
         data->scene_mask_scene_texrenders.clear();
+        for (auto &pair : data->scene_surface_texrenders)
+            gs_texrender_destroy(pair.second);
+        data->scene_surface_texrenders.clear();
         if (data->scene_mask_matted_texrender) gs_texrender_destroy(data->scene_mask_matted_texrender);
         if (data->scene_mask_effect) gs_effect_destroy(data->scene_mask_effect);
         obs_leave_graphics();
@@ -1482,6 +1493,7 @@ static void source_update(void *priv, obs_data_t *settings)
         data->camera_override_setting = next_camera_override;
         data->dirty = true;
     }
+    data->camera_plays = read_source_camera_plays(settings); /* the tick applies them */
     if (!title_changed && !transport_changed) {
         data->cue_first_row_when_active = obs_data_get_bool(settings, PROP_CUE_FIRST_ROW_WHEN_ACTIVE);
         refresh_scene_mask_configs(data, settings);
@@ -1593,7 +1605,7 @@ static bool cue_first_live_text_row_on_activation(
     TitleSourceData *data, const std::shared_ptr<Title> &title)
 {
     if (!data || !title ||
-        (!data->cue_first_row_when_active && scene_mask_layers(title).empty()))
+        (!data->cue_first_row_when_active && scene_targets(*title).empty()))
         return false;
 
     // Automatic activation starts a fresh source-local run after an earlier

@@ -74,6 +74,18 @@ bool planar_reflections_enabled();
 void set_planar_reflections_enabled(bool enabled);
 bool screen_space_reflections_enabled();
 void set_screen_space_reflections_enabled(bool enabled);
+/* Virtual sets are drawn with the ray tracer, where the graphics card can. */
+bool ray_tracing_enabled();
+void set_ray_tracing_enabled(bool enabled);
+/* Ray traced virtual sets leave their noise to DLSS Ray Reconstruction where
+ * it runs; Flux Broadcaster has its own setting for its graphics. */
+bool ray_reconstruction_enabled();
+void set_ray_reconstruction_enabled(bool enabled);
+/* They are drawn smaller and upscaled, likewise: 0 not, 1 DLSS, 2 FSR. */
+int ray_upscaler();
+void set_ray_upscaler(int upscaler);
+int ray_upscale_quality(); /* 0 full size, 1 quality .. 4 ultra performance */
+void set_ray_upscale_quality(int quality);
 QString cache_disk_location();
 void set_cache_disk_location(const QString &path);
 bool clear_cache_on_exit();

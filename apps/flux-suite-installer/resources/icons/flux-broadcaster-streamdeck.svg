@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2a35"/><stop offset="1" stop-color="#0f0f14"/></linearGradient>
+<linearGradient id="ac" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5aa2ff"/><stop offset="1" stop-color="#2269dd"/></linearGradient>
+<linearGradient id="ac3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5aa2ff"/><stop offset="1" stop-color="#2269dd"/></linearGradient>
+<linearGradient id="hl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs>
+<rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+<rect x="9" y="9" width="238" height="238" rx="55" fill="url(#hl)" stroke="#fff" stroke-opacity=".12" stroke-width="2"/>
+<rect x="68" y="70" width="52" height="52" rx="13" fill="url(#ac)" opacity="1"/>
+<rect x="136" y="70" width="52" height="52" rx="13" fill="url(#ac)" opacity="1"/>
+<rect x="68" y="134" width="52" height="52" rx="13" fill="url(#ac3)" opacity="1"/>
+<rect x="136" y="134" width="52" height="52" rx="13" fill="url(#ac3)" opacity="0.45"/>
+</svg>

@@ -1,0 +1,435 @@
+#include "muxer.h"
+
+#include "media-clock.h"
+
+extern "C" {
+#include <libavformat/avformat.h>
+#include <libavutil/opt.h>
+}
+
+#include <windows.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+
+namespace flux::broadcaster::media {
+
+namespace {
+
+AVCodecID codec_id(const std::string &codec)
+{
+    if (codec == "h264") return AV_CODEC_ID_H264;
+    if (codec == "hevc") return AV_CODEC_ID_HEVC;
+    if (codec == "av1") return AV_CODEC_ID_AV1;
+    if (codec == "aac") return AV_CODEC_ID_AAC;
+    if (codec == "opus") return AV_CODEC_ID_OPUS;
+    return AV_CODEC_ID_NONE;
+}
+
+std::string error_text(int code)
+{
+    char text[AV_ERROR_MAX_STRING_SIZE] = {};
+    av_strerror(code, text, sizeof(text));
+    return text;
+}
+
+AVRational time_base(const StreamInfo &info)
+{
+    return AVRational{info.timeBaseNum, info.timeBaseDen};
+}
+
+} // namespace
+
+Muxer::Muxer(MuxerSettings settings, StreamInfo video, StreamInfo audio, std::function<void()> requestKeyframe)
+    : m_settings(std::move(settings)), m_video(std::move(video)), m_audio(std::move(audio)),
+      m_requestKeyframe(std::move(requestKeyframe))
+{
+    m_thread = std::thread([this] { run(); });
+}
+
+Muxer::~Muxer()
+{
+    finish();
+}
+
+void Muxer::finish()
+{
+    m_stopping = true;
+    m_wake.notify_all();
+    /* A stream gets 2 s to close properly (WHIP tells the server with an
+     * HTTP DELETE, RTMP and SRT say goodbye too); one stuck in a network
+     * call gives up then. A file is always finished. */
+    if (m_settings.network)
+        m_abortAtMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
+    if (m_thread.joinable())
+        m_thread.join();
+}
+
+int Muxer::interrupt(void *opaque)
+{
+    const auto *muxer = static_cast<Muxer *>(opaque);
+    if (muxer->m_abort || muxer->m_restart)
+        return 1;
+    const std::int64_t deadline = muxer->m_abortAtMs.load();
+    return deadline != 0 &&
+                   std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch()).count() >= deadline
+               ? 1
+               : 0;
+}
+
+void Muxer::reconnect()
+{
+    if (!m_settings.network)
+        return;
+    {
+        /* Only a connection that is up: an attempt under way is left alone. */
+        std::lock_guard lock(m_statsMutex);
+        if (m_stats.state != MuxerState::Active)
+            return;
+        m_restart = true;
+    }
+    m_wake.notify_one();
+}
+
+bool Muxer::waitRetry()
+{
+    if (!m_settings.reconnect || (m_settings.maxRetries > 0 && m_retries >= m_settings.maxRetries)) {
+        setState(MuxerState::Failed);
+        return false;
+    }
+    ++m_retries;
+    {
+        std::lock_guard lock(m_statsMutex);
+        m_stats.state = MuxerState::Reconnecting;
+        m_stats.kbps = 0;
+        m_stats.congestion = 0;
+    }
+    m_windowStart = 0;
+    m_windowBytes = 0;
+    /* Only fresh packets are kept for the new connection. */
+    const int steps = std::max(1, int(m_settings.retrySeconds * 10));
+    for (int i = 0; i < steps && !m_stopping; ++i) {
+        Sleep(100);
+        std::lock_guard lock(m_mutex);
+        m_queue.clear();
+    }
+    return true;
+}
+
+void Muxer::setState(MuxerState state, std::string error)
+{
+    std::lock_guard lock(m_statsMutex);
+    m_stats.state = state;
+    if (!error.empty())
+        m_stats.error = std::move(error);
+}
+
+MuxerStats Muxer::stats() const
+{
+    std::lock_guard lock(m_statsMutex);
+    return m_stats;
+}
+
+void Muxer::push(const PacketPtr &packet)
+{
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_dropUntilKeyframe && packet->type == MediaType::Video) {
+            if (!packet->keyframe) {
+                std::lock_guard stats(m_statsMutex);
+                ++m_stats.droppedFrames;
+                return;
+            }
+            m_dropUntilKeyframe = false;
+        }
+        m_queue.push_back(packet);
+
+        /* Congestion: the oldest queued video is too old. */
+        if (m_settings.network) {
+            const EncodedPacket *oldest = nullptr;
+            for (const PacketPtr &queued : m_queue)
+                if (queued->type == MediaType::Video) {
+                    oldest = queued.get();
+                    break;
+                }
+            const double waiting = oldest ? packet->time - oldest->time : 0.0;
+            {
+                std::lock_guard stats(m_statsMutex);
+                m_stats.congestion = std::clamp(waiting / kMaxQueueSeconds, 0.0, 1.0);
+            }
+            if (waiting > kMaxQueueSeconds) {
+                std::uint64_t dropped = 0;
+                std::erase_if(m_queue, [&](const PacketPtr &queued) {
+                    const bool video = queued->type == MediaType::Video;
+                    dropped += video ? 1 : 0;
+                    return video;
+                });
+                m_dropUntilKeyframe = true;
+                std::lock_guard stats(m_statsMutex);
+                m_stats.droppedFrames += dropped;
+            }
+        }
+    }
+    if (m_dropUntilKeyframe && m_requestKeyframe)
+        m_requestKeyframe();
+    m_wake.notify_one();
+}
+
+bool Muxer::open()
+{
+    const char *format = m_settings.format.empty() ? nullptr : m_settings.format.c_str();
+    int result = avformat_alloc_output_context2(&m_context, nullptr, format, m_settings.url.c_str());
+    if (result < 0 || !m_context) {
+        setState(MuxerState::Failed, "Unsupported output: " + error_text(result));
+        return false;
+    }
+    m_context->interrupt_callback.callback = &Muxer::interrupt;
+    m_context->interrupt_callback.opaque = this;
+
+    for (const StreamInfo *info : {&m_video, &m_audio}) {
+        AVStream *stream = avformat_new_stream(m_context, nullptr);
+        AVCodecParameters *par = stream->codecpar;
+        par->codec_type = info->type == MediaType::Video ? AVMEDIA_TYPE_VIDEO : AVMEDIA_TYPE_AUDIO;
+        par->codec_id = codec_id(info->codec);
+        par->bit_rate = info->bitrate;
+        if (info->type == MediaType::Video) {
+            par->width = int(info->width);
+            par->height = int(info->height);
+            par->format = is_10bit(info->color) ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
+            par->color_range = AVCOL_RANGE_MPEG;
+            const bool hdr = is_hdr(info->color);
+            par->color_primaries = hdr ? AVCOL_PRI_BT2020 : AVCOL_PRI_BT709;
+            par->color_trc = info->color == VideoColor::Pq    ? AVCOL_TRC_SMPTE2084
+                             : info->color == VideoColor::Hlg ? AVCOL_TRC_ARIB_STD_B67
+                                                              : AVCOL_TRC_BT709;
+            par->color_space = hdr ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709;
+            if (is_10bit(info->color))
+                par->bits_per_raw_sample = 10;
+            par->chroma_location = AVCHROMA_LOC_LEFT;
+            stream->avg_frame_rate = AVRational{int(info->fpsNum), int(info->fpsDen)};
+            stream->r_frame_rate = stream->avg_frame_rate;
+        } else {
+            par->sample_rate = int(info->sampleRate);
+            av_channel_layout_default(&par->ch_layout, int(info->channels));
+            par->frame_size = int(info->frameSize);
+        }
+        if (!info->extradata.empty()) {
+            par->extradata = static_cast<std::uint8_t *>(av_mallocz(info->extradata.size() + AV_INPUT_BUFFER_PADDING_SIZE));
+            std::copy(info->extradata.begin(), info->extradata.end(), par->extradata);
+            par->extradata_size = int(info->extradata.size());
+        }
+        stream->time_base = time_base(*info);
+    }
+
+    AVDictionary *options = nullptr;
+    if (m_settings.network) /* in microseconds */
+        av_dict_set_int(&options, "rw_timeout", std::int64_t(m_settings.timeoutSeconds * 1e6), 0);
+    if (!(m_context->oformat->flags & AVFMT_NOFILE)) {
+        result = avio_open2(&m_context->pb, m_settings.url.c_str(), AVIO_FLAG_WRITE, &m_context->interrupt_callback, &options);
+        if (result < 0) {
+            av_dict_free(&options);
+            setState(m_settings.network ? MuxerState::Reconnecting : MuxerState::Failed,
+                     (m_settings.network ? "Could not connect: " : "Could not create the file: ") + error_text(result));
+            avformat_free_context(m_context);
+            m_context = nullptr;
+            return false;
+        }
+    }
+    av_dict_free(&options);
+
+    AVDictionary *header = nullptr;
+    for (const auto &[key, value] : m_settings.options)
+        av_dict_set(&header, key.c_str(), value.c_str(), 0);
+    if (m_settings.format == "mp4" || m_settings.format == "mov")
+        av_dict_set(&header, "movflags", "frag_keyframe+empty_moov+default_base_moof", 0);
+    if (m_settings.format == "flv")
+        av_dict_set(&header, "flvflags", "no_duration_filesize", 0);
+    result = avformat_write_header(m_context, &header);
+    av_dict_free(&header);
+    if (result < 0) {
+        setState(m_settings.network ? MuxerState::Reconnecting : MuxerState::Failed,
+                 "The server or file refused the stream: " + error_text(result));
+        close(false);
+        return false;
+    }
+    m_lastVideoDts = INT64_MIN;
+    m_lastAudioDts = INT64_MIN;
+    setState(MuxerState::Active);
+    return true;
+}
+
+void Muxer::close(bool trailer)
+{
+    if (!m_context)
+        return;
+    if (trailer)
+        av_write_trailer(m_context);
+    if (m_context->pb && !(m_context->oformat->flags & AVFMT_NOFILE))
+        avio_closep(&m_context->pb);
+    avformat_free_context(m_context);
+    m_context = nullptr;
+}
+
+bool Muxer::write(const PacketPtr &held)
+{
+    const EncodedPacket &packet = *held;
+    const bool video = packet.type == MediaType::Video;
+    if (m_waitKeyframe) {
+        if (!video) {
+            /* Video is slower to arrive than audio: keep audio until the
+             * keyframe says where the output starts. */
+            m_heldAudio.push_back(held);
+            while (m_heldAudio.size() > 300)
+                m_heldAudio.pop_front();
+            return true;
+        }
+        if (!packet.keyframe)
+            return true; /* skipped until the first keyframe */
+        m_waitKeyframe = false;
+        if (!m_haveOffset) {
+            m_haveOffset = true;
+            m_videoOffset = packet.pts;
+            m_audioOffset = av_rescale_q(packet.pts, time_base(m_video), time_base(m_audio));
+        }
+        if (!writePacket(packet))
+            return false;
+        std::deque<PacketPtr> audio;
+        audio.swap(m_heldAudio);
+        for (const PacketPtr &earlier : audio)
+            if (!writePacket(*earlier))
+                return false;
+        return true;
+    }
+    return writePacket(packet);
+}
+
+bool Muxer::writePacket(const EncodedPacket &packet)
+{
+    const bool video = packet.type == MediaType::Video;
+
+    const int index = video ? 0 : 1;
+    AVStream *stream = m_context->streams[index];
+    const std::int64_t offset = video ? m_videoOffset : m_audioOffset;
+    if (!video && packet.pts < offset)
+        return true; /* audio from before the start */
+    const AVRational from = time_base(video ? m_video : m_audio);
+
+    AVPacket *out = av_packet_alloc();
+    av_new_packet(out, int(packet.data.size()));
+    std::copy(packet.data.begin(), packet.data.end(), out->data);
+    out->stream_index = index;
+    out->pts = av_rescale_q(packet.pts - offset, from, stream->time_base);
+    out->dts = av_rescale_q(packet.dts - offset, from, stream->time_base);
+    out->duration = av_rescale_q(packet.duration, from, stream->time_base);
+    if (packet.keyframe)
+        out->flags |= AV_PKT_FLAG_KEY;
+
+    /* Rounding into a coarse time base (FLV: ms) must not repeat a dts. */
+    std::int64_t &last = video ? m_lastVideoDts : m_lastAudioDts;
+    if (last != INT64_MIN && out->dts <= last) {
+        out->dts = last + 1;
+        out->pts = std::max(out->pts, out->dts);
+    }
+    last = out->dts;
+
+    const std::size_t size = packet.data.size();
+    const int result = av_interleaved_write_frame(m_context, out);
+    av_packet_free(&out);
+    if (result < 0) {
+        setState(m_settings.network ? MuxerState::Reconnecting : MuxerState::Failed,
+                 (m_settings.network ? "Connection lost: " : "Write failed: ") + error_text(result));
+        return false;
+    }
+
+    const std::int64_t now = qpc_now();
+    std::lock_guard lock(m_statsMutex);
+    m_stats.bytes += std::int64_t(size);
+    m_windowBytes += std::int64_t(size);
+    if (m_windowStart == 0)
+        m_windowStart = now;
+    const double elapsed = double(now - m_windowStart) / double(qpc_frequency());
+    if (elapsed >= 1.0) {
+        m_stats.kbps = double(m_windowBytes) * 8.0 / 1000.0 / elapsed;
+        m_windowStart = now;
+        m_windowBytes = 0;
+    }
+    if (video) {
+        ++m_stats.frames;
+        m_stats.seconds = double(packet.pts - m_videoOffset) * from.num / from.den;
+    }
+    return true;
+}
+
+void Muxer::run()
+{
+    SetThreadDescription(GetCurrentThread(), L"Flux Broadcaster output");
+    if (m_requestKeyframe)
+        m_requestKeyframe();
+
+    /* A connection that was up is over: count it and try again, or give up. */
+    const auto lost = [this] {
+        m_restart = false;
+        close(false);
+        if (!m_settings.network || !waitRetry())
+            return false;
+        std::lock_guard lock(m_statsMutex);
+        ++m_stats.reconnects;
+        return true;
+    };
+
+    while (!m_stopping) {
+        if (m_context && m_restart) {
+            setState(MuxerState::Reconnecting, "Reconnecting: the connection stayed poor");
+            if (!lost())
+                return;
+        }
+        if (!m_context) {
+            m_restart = false;
+            if (!open()) {
+                if (!m_settings.network || !waitRetry())
+                    return; /* Failed; the error is in the stats */
+                continue;
+            }
+            m_retries = 0;
+            m_waitKeyframe = true;
+            m_heldAudio.clear();
+            if (m_requestKeyframe)
+                m_requestKeyframe();
+        }
+
+        PacketPtr packet;
+        {
+            std::unique_lock lock(m_mutex);
+            m_wake.wait_for(lock, std::chrono::milliseconds(200), [this] { return m_stopping || !m_queue.empty(); });
+            if (m_queue.empty())
+                continue;
+            packet = m_queue.front();
+            m_queue.pop_front();
+        }
+        if (!write(packet) && !lost())
+            return;
+    }
+
+    /* Stopping: a file gets everything still queued, then its index; one
+     * stopped before it was opened (a replay save hands over everything at
+     * once) is opened now. A file that failed to open returned above. */
+    if (!m_context && !m_settings.network && !open())
+        return;
+    if (m_context && !m_settings.network) {
+        std::deque<PacketPtr> rest;
+        {
+            std::lock_guard lock(m_mutex);
+            rest.swap(m_queue);
+        }
+        for (const PacketPtr &packet : rest)
+            if (!write(packet))
+                break;
+    }
+    close(true);
+    setState(MuxerState::Stopped);
+}
+
+} // namespace flux::broadcaster::media

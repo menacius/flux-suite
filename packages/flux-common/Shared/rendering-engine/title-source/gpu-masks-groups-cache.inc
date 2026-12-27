@@ -44,6 +44,25 @@
      * here they use the ordinary layer, Z, light and shadow pipeline. */
     std::unordered_map<std::string, RuntimeSceneMaskRaster>
         runtime_scene_mask_rasters;
+    /* The scenes chosen for surfaces (fxm::object3d::scene_surfaces) by the
+     * surface's id: the whole scene, or null while it is missing. The textures
+     * are the source's. */
+    struct SceneSurfacePicture {
+        gs_texture_t *texture = nullptr;
+        TitleSourceData::SceneMaskConfig config;
+    };
+    std::unordered_map<std::string, SceneSurfacePicture> scene_surfaces;
+    struct SurfacePlaceholder {
+        gs_texture_t *texture = nullptr;
+        std::string key;
+    };
+    std::unordered_map<std::string, SurfacePlaceholder> surface_placeholders;
+    struct SurfaceBox {
+        std::string mesh;
+        QVector3D scale;
+        QSizeF size;
+    };
+    std::unordered_map<std::string, SurfaceBox> surface_boxes; /* by the surface's id */
     gs_effect_t *runtime_scene_mask_effect = nullptr;
     uint64_t runtime_scene_mask_generation = 0;
     std::atomic<uint64_t> diagnostic_auxiliary_raster_builds {0};
@@ -328,6 +347,10 @@
      * the other cameras are drawn ahead of time while the source is idle. */
     std::vector<SplitSlot> split_slots;
     uint64_t split_clock = 0;
+    /* What a model with a live scene on a surface draws: a still picture of
+     * the rest is kept, and only the scene is drawn every frame. */
+    enum class SurfaceDraw { All, WithoutScene, SceneOnly };
+    SurfaceDraw surface_draw = SurfaceDraw::All;
     gs_texrender_t *split_dyn_color = nullptr;
     gs_texrender_t *split_dyn_depth = nullptr;
     /* Set while a camera other than the shown one is drawn ahead of time. */
@@ -366,6 +389,18 @@
      * Clock changes some of its digits. */
     std::unordered_map<std::string,
         fxm::extrusion::IndexedMesh> glyph_wall_cache;
+    /* A Clock's glyphs built ahead (prebuild_clock_glyph_walls): per layer and
+     * solid, the next of the times to lay it out at; the glyphs queued; and
+     * walls built off the graphics thread, joining glyph_wall_cache when the
+     * next text walls are built. */
+    std::unordered_map<std::string, int> clock_glyph_prebuild_step;
+    std::unordered_set<std::string> clock_glyph_prebuild_queued;
+    struct PrebuiltGlyphWalls {
+        std::mutex mutex;
+        std::vector<std::pair<std::string, fxm::extrusion::IndexedMesh>> ready;
+    };
+    std::shared_ptr<PrebuiltGlyphWalls> prebuilt_glyph_walls =
+        std::make_shared<PrebuiltGlyphWalls>();
     gs_effect_t *shadow_effect = nullptr;
     gs_effect_t *motion_composite_effect = nullptr;
     gs_effect_t *motion_integrate_effect = nullptr;

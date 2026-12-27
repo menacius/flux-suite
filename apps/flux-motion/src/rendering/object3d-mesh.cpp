@@ -1,6 +1,7 @@
 #include "object3d-mesh.h"
 
 #include "blend-file.h"
+#include "model-package.h"
 
 #include <QByteArray>
 #include <QDateTime>
@@ -289,6 +290,63 @@ void build_plane(Builder &b)
     const auto e = b.vertex({-0.5, 0.0, 0.5}, n, 0.0, 1.0);
     b.triangle(a, c, d);
     b.triangle(a, d, e);
+}
+
+/* A screen around the vertical axis, hollow towards the camera, 1 wide. */
+struct CurvedScreen {
+    double half;   /* of its angle */
+    double inner;  /* radius of the picture */
+    double outer;  /* of the back */
+    double nearest, farthest; /* from the axis, away from the camera */
+
+    explicit CurvedScreen(double arc_degrees)
+    {
+        constexpr double kThickness = 0.012;
+        half = std::clamp(arc_degrees, kMinObject3DArcAngle, kMaxObject3DArcAngle) * kPi / 360.0;
+        outer = 0.5 / (half < kPi * 0.5 ? std::sin(half) : 1.0);
+        inner = outer - kThickness;
+        farthest = outer;
+        nearest = std::cos(half) * (half < kPi * 0.5 ? inner : outer);
+    }
+};
+
+/* The picture is on the hollow side, uv 0..1 along the curve. The back and the
+ * edges have no part of it: their uv is far outside. */
+void build_curved_screen(Builder &b, int segments, double arc_degrees)
+{
+    constexpr double kNoPicture = -1000.0;
+    const CurvedScreen shape(arc_degrees);
+    const auto at = [&](double u, double radius, double y) {
+        const double angle = (u * 2.0 - 1.0) * shape.half;
+        return V3{std::sin(angle) * radius, y, -std::cos(angle) * radius};
+    };
+    const auto quad = [&](std::uint32_t p, std::uint32_t q, std::uint32_t r, std::uint32_t s) {
+        b.triangle(p, q, r);
+        b.triangle(p, r, s);
+    };
+    const auto plain = [&](V3 p, V3 n) { return b.vertex(p, n, kNoPicture, kNoPicture); };
+    for (int i = 0; i < segments; ++i) {
+        const double u0 = double(i) / segments, u1 = double(i + 1) / segments;
+        const V3 out0 = normalized(at(u0, 1.0, 0.0)), out1 = normalized(at(u1, 1.0, 0.0));
+        const V3 in0 = out0 * -1.0, in1 = out1 * -1.0;
+        quad(b.vertex(at(u0, shape.inner, 0.5), in0, u0, 0.0),
+             b.vertex(at(u1, shape.inner, 0.5), in1, u1, 0.0),
+             b.vertex(at(u1, shape.inner, -0.5), in1, u1, 1.0),
+             b.vertex(at(u0, shape.inner, -0.5), in0, u0, 1.0));
+        quad(plain(at(u1, shape.outer, 0.5), out1), plain(at(u0, shape.outer, 0.5), out0),
+             plain(at(u0, shape.outer, -0.5), out0), plain(at(u1, shape.outer, -0.5), out1));
+        for (const double y : {0.5, -0.5}) {
+            const V3 n{0.0, y * 2.0, 0.0};
+            quad(plain(at(u0, shape.inner, y), n), plain(at(u0, shape.outer, y), n),
+                 plain(at(u1, shape.outer, y), n), plain(at(u1, shape.inner, y), n));
+        }
+    }
+    for (const double u : {0.0, 1.0}) {
+        const double angle = (u * 2.0 - 1.0) * shape.half;
+        const V3 n = V3{std::cos(angle), 0.0, std::sin(angle)} * (u * 2.0 - 1.0);
+        quad(plain(at(u, shape.inner, 0.5), n), plain(at(u, shape.outer, 0.5), n),
+             plain(at(u, shape.outer, -0.5), n), plain(at(u, shape.inner, -0.5), n));
+    }
 }
 
 /* Stretches the mesh so its bounds fill the unit box. A flat axis stays
@@ -616,10 +674,22 @@ std::string read_mtl(const QString &mtl_path,
                     ? std::clamp(strength, 0.0, 4.0) : 1.0;
             }
         } else if (keyword == "Ke") {
-            const std::uint32_t ke = read_colour(words);
-            if ((ke & 0x00FFFFFFu) != 0) {
+            /* Lamps are brighter than 1: the colour keeps its hue and the
+             * rest is its strength. */
+            double r = 0.0;
+            words >> r;
+            double g = r, b = r;
+            if (!(words >> g >> b))
+                g = b = r;
+            const double peak = std::max({r, g, b});
+            if (std::isfinite(peak) && peak > 0.0) {
+                const double strength = std::max(1.0, peak);
                 info.has_emission = true;
-                info.emission_color = ke;
+                info.emission_strength = strength;
+                info.emission_color = 0xFF000000u |
+                    (static_cast<std::uint32_t>(colour_channel(r / strength)) << 16) |
+                    (static_cast<std::uint32_t>(colour_channel(g / strength)) << 8) |
+                    colour_channel(b / strength);
             }
         } else if (keyword == "map_Ke") {
             info.emission_map = map_file(words, dir);
@@ -666,6 +736,18 @@ void measure_model(ObjData &data)
         data.info.center_z = (lo[2] + hi[2]) * 0.5;
     }
 }
+
+/* For packed titles: what a scene has not packed goes beside it, where the
+ * reader looks for it. */
+[[maybe_unused]] const bool g_blend_textures_known = [] {
+    model_package::blend_textures = [](const QString &path) {
+        QList<model_package::File> out;
+        for (const auto &[name, found] : blend::external_files(path))
+            out.append({QStringLiteral("textures/") + name, found, QByteArray()});
+        return out;
+    };
+    return true;
+}();
 
 /* A Blender scene, or one of its objects, as the same data an OBJ gives. */
 std::shared_ptr<const ObjData> parse_blend(const QString &path, const std::string &object)
@@ -1111,7 +1193,7 @@ std::unordered_map<std::string, std::shared_ptr<const Mesh>> &mesh_cache()
 
 Mesh build_primitive(Object3DPrimitive primitive, int segments,
                      double torus_thickness_percent, int axis, int shade,
-                     double /*crease_degrees*/)
+                     double /*crease_degrees*/, double arc_degrees)
 {
     segments = std::clamp(segments, 3, 256);
     axis = std::clamp(axis, 0, 2);
@@ -1142,6 +1224,11 @@ Mesh build_primitive(Object3DPrimitive primitive, int segments,
     case Object3DPrimitive::Custom:
         build_plane(b);
         break;
+    case Object3DPrimitive::CurvedScreen:
+        /* Always upright. */
+        b = Builder(1);
+        build_curved_screen(b, segments, arc_degrees);
+        break;
     }
     /* Primitives are generated with their sharp edges already split, so
      * Smooth and Auto Smooth give the same mesh. */
@@ -1149,6 +1236,12 @@ Mesh build_primitive(Object3DPrimitive primitive, int segments,
         flatten(b.mesh);
     fit_unit_box(b.mesh);
     return std::move(b.mesh);
+}
+
+double curved_screen_depth(double arc_degrees)
+{
+    const CurvedScreen shape(arc_degrees);
+    return shape.farthest - shape.nearest;
 }
 
 std::shared_ptr<const Mesh> load_obj_mesh(const std::string &path, int shade,
@@ -1171,7 +1264,81 @@ ModelInfo read_model_info(const std::string &path, const std::string &object)
 
 ModelInfo read_layer_model_info(const Layer &layer)
 {
-    return read_model_info(layer.object3d_model_path, layer.object3d_model_object);
+    ModelInfo info = read_model_info(layer.object3d_model_path, layer.object3d_model_object);
+    if (!layer.object3d_material_edits.empty())
+        for (ModelMaterial &material : info.materials)
+            if (const ObjectMaterialEdit *edit = material.has_material
+                    ? find_material_edit(layer, material.material_name) : nullptr)
+                apply_material_edit(material, *edit);
+    return info;
+}
+
+const ObjectMaterialEdit *find_material_edit(const Layer &layer, const std::string &name)
+{
+    for (const ObjectMaterialEdit &edit : layer.object3d_material_edits)
+        if (edit.name == name)
+            return &edit;
+    return nullptr;
+}
+
+std::uint32_t shown_color(std::uint32_t argb, bool edited)
+{
+    if (edited)
+        return argb;
+    std::uint32_t out = argb & 0xFF000000u;
+    for (int shift : {16, 8, 0}) {
+        const double value = ((argb >> shift) & 0xFFu) / 255.0;
+        const double encoded = value <= 0.0031308
+            ? value * 12.92 : 1.055 * std::pow(value, 1.0 / 2.4) - 0.055;
+        out |= static_cast<std::uint32_t>(std::lround(encoded * 255.0)) << shift;
+    }
+    return out;
+}
+
+void apply_material_edit(ModelMaterial &material, const ObjectMaterialEdit &edit)
+{
+    const auto number = [](const std::optional<double> &from, bool &has, double &to) {
+        if (from) {
+            has = true;
+            to = *from;
+        }
+    };
+    const auto map = [](const std::optional<std::string> &from, std::string &to) {
+        if (from)
+            to = *from;
+    };
+    if (edit.color) {
+        material.has_diffuse_color = material.diffuse_edited = true;
+        material.diffuse_color = *edit.color;
+    }
+    number(edit.specular, material.has_specular, material.specular);
+    number(edit.metallic, material.has_metallic, material.metallic);
+    number(edit.roughness, material.has_roughness, material.roughness);
+    number(edit.alpha, material.has_alpha, material.alpha);
+    number(edit.ior, material.has_ior, material.ior);
+    if (edit.normal_strength)
+        material.normal_strength = *edit.normal_strength;
+    map(edit.diffuse_map, material.diffuse_map);
+    map(edit.specular_map, material.specular_map);
+    map(edit.metallic_map, material.metallic_map);
+    map(edit.roughness_map, material.roughness_map);
+    map(edit.normal_map, material.normal_map);
+    map(edit.emission_map, material.emission_map);
+    /* A colour alone lights nothing that does not glow yet: the strength
+     * does. At zero the surface is as one without emission. */
+    if (edit.emission_color) {
+        material.emission_color = *edit.emission_color;
+        material.emission_color_edited = true;
+        material.has_emission = material.has_emission || !material.emission_map.empty();
+    }
+    if (edit.emission_strength) {
+        material.emission_strength = *edit.emission_strength;
+        material.emission_strength_edited = true;
+        material.has_emission = *edit.emission_strength > 0.0;
+        if (!material.has_emission)
+            material.emission_map.clear();
+    }
+    material.emission_scene = edit.emission_scene;
 }
 
 bool model_has_objects(const std::string &path)
@@ -1212,6 +1379,8 @@ std::shared_ptr<const Mesh> layer_unit_mesh(const Layer &layer, std::string *key
         stream << '|' << std::clamp(layer.object3d_segments, 3, 256) << '|'
                << layer.object3d_torus_thickness << '|'
                << std::clamp(layer.object3d_axis, 0, 2);
+        if (layer.object3d_primitive == Object3DPrimitive::CurvedScreen)
+            stream << '|' << layer.object3d_arc_angle;
     }
     const std::string mesh_key = stream.str();
     if (key)
@@ -1228,7 +1397,7 @@ std::shared_ptr<const Mesh> layer_unit_mesh(const Layer &layer, std::string *key
         : std::make_shared<Mesh>(build_primitive(
               layer.object3d_primitive, layer.object3d_segments,
               layer.object3d_torus_thickness, layer.object3d_axis, shade,
-              layer.geometry_facet_angle));
+              layer.geometry_facet_angle, layer.object3d_arc_angle));
     if (!mesh)
         return nullptr;
     std::lock_guard<std::mutex> lock(cache_mutex());
@@ -1344,7 +1513,9 @@ bool layer_uses_model_materials(const Layer &layer)
         layer.object3d_primitive != Object3DPrimitive::Custom ||
         layer.object3d_model_path.empty())
         return false;
-    const ModelInfo info = read_layer_model_info(layer);
+    const std::shared_ptr<const ObjData> data =
+        cached_obj(layer.object3d_model_path, layer.object3d_model_object);
+    const ModelInfo &info = data->info;
     return info.loaded && std::any_of(info.materials.begin(), info.materials.end(),
         [](const ModelMaterial &material) { return material.has_material; });
 }
@@ -1362,9 +1533,40 @@ double model_min_alpha(const Layer &layer)
     return lowest;
 }
 
+std::vector<SceneSurface> scene_surfaces(const Layer &layer)
+{
+    std::vector<SceneSurface> out;
+    if (layer.type != LayerType::Object3D || layer.use_as_scene_mask)
+        return out;
+    const std::string name = layer.name.empty() ? layer.id : layer.name;
+    const bool edited = std::any_of(layer.object3d_material_edits.begin(), layer.object3d_material_edits.end(),
+                                    [](const ObjectMaterialEdit &edit) { return edit.emission_scene; });
+    if (!layer.material_emissive_scene && !edited)
+        return out;
+    if (!layer_uses_model_materials(layer)) {
+        if (layer.material_emissive_scene)
+            out.push_back({layer.id, name, layer.id, {}});
+        return out;
+    }
+    if (!edited)
+        return out;
+    const std::shared_ptr<const ObjData> data =
+        cached_obj(layer.object3d_model_path, layer.object3d_model_object);
+    for (const ObjectMaterialEdit &edit : layer.object3d_material_edits)
+        if (edit.emission_scene &&
+            std::any_of(data->info.materials.begin(), data->info.materials.end(),
+                        [&edit](const ModelMaterial &material) {
+                            return material.has_material && material.material_name == edit.name;
+                        }))
+            out.push_back({layer.id + '/' + edit.name, name + " \xC2\xB7 " + edit.name, layer.id, edit.name});
+    return out;
+}
+
 double layer_mesh_depth(const Layer &layer, double box_width,
                         double box_height, double stored_depth)
 {
+    if (layer.object3d_primitive == Object3DPrimitive::CurvedScreen)
+        return std::max(0.0001, box_width * curved_screen_depth(layer.object3d_arc_angle));
     if (layer.object3d_primitive != Object3DPrimitive::Custom ||
         layer.object3d_model_path.empty())
         return stored_depth;
@@ -1393,6 +1595,7 @@ const char *primitive_name(Object3DPrimitive primitive)
     case Object3DPrimitive::Pyramid: return "Pyramid";
     case Object3DPrimitive::Plane: return "Plane";
     case Object3DPrimitive::Custom: return "3D Model";
+    case Object3DPrimitive::CurvedScreen: return "Curved Screen";
     }
     return "3D Object";
 }

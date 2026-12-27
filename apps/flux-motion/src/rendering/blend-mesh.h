@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 /* The mesh the Blender scene reader works on, in the object's own space, and
@@ -28,6 +29,8 @@ struct RawMesh {
     std::vector<std::uint8_t> face_smooth; /* or empty: all smooth */
     /* Subdivision creases, 0..1, keyed by edge_key(). */
     std::unordered_map<std::uint64_t, float> creases;
+    /* Edges smooth shading stops at, keyed the same. */
+    std::unordered_set<std::uint64_t> sharp_edges;
     double smooth_angle = 3.14159265358979323846; /* legacy auto smooth */
     std::string error;
 
@@ -92,6 +95,10 @@ struct SubdivisionSettings {
 };
 void apply_subdivision(RawMesh &mesh, const SubdivisionSettings &settings,
                        std::size_t max_triangles);
+
+/* Blender's Smooth by Angle: edges whose faces turn by more than `angle`
+ * (radians) are sharp. `anew` forgets the shading the mesh has. */
+void apply_smooth_by_angle(RawMesh &mesh, double angle, bool anew);
 
 std::size_t triangle_count(const RawMesh &mesh);
 

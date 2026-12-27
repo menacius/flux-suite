@@ -1,0 +1,60 @@
+<resources>
+    <string name="app_name" translatable="false">Remote for Flux Broadcaster Teleprompter</string>
+    <string name="title_short">Teleprompter Remote</string>
+
+    <string name="connect_title">Connect to Flux Broadcaster</string>
+    <string name="connect_help">On the computer, open Settings → Teleprompter and turn on “Allow remote control on the network”. Both devices must be on the same network.</string>
+    <string name="scan">Find computers</string>
+    <string name="scanning">Searching…</string>
+    <string name="none_found">No computer found. Check that remote control is on, or type the address below.</string>
+    <string name="address">Computer IP address</string>
+    <string name="port">Port</string>
+    <string name="code">Pairing code</string>
+    <string name="code_help">The 6 digits shown in Settings → Teleprompter</string>
+    <string name="connect">Connect</string>
+    <string name="untitled">Untitled script</string>
+
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_lost">Connection lost, retrying…</string>
+    <string name="error_unreachable">Cannot reach the computer. Check the address, the network and that remote control is on.</string>
+    <string name="error_code">Wrong pairing code.</string>
+
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="stop">Stop</string>
+    <string name="restart">Restart</string>
+    <string name="previous_marker">Previous marker</string>
+    <string name="next_marker">Next marker</string>
+    <string name="speed">Speed</string>
+    <string name="speed_value">%d px/s</string>
+    <string name="slower">Slower</string>
+    <string name="faster">Faster</string>
+    <string name="text_size">Text size</string>
+    <string name="size_value">%d px</string>
+    <string name="smaller">Smaller text</string>
+    <string name="larger">Larger text</string>
+    <string name="progress">Progress</string>
+    <string name="mode_buttons">Buttons</string>
+    <string name="mode_slider">Slider</string>
+    <string name="hold_back">Hold to go back</string>
+    <string name="hold_forward">Hold to go forward</string>
+    <string name="slider_help">Drag to scroll. Release to stop.</string>
+
+    <string name="settings">Settings</string>
+    <string name="back">Back</string>
+    <string name="load_script">Load a script</string>
+    <string name="script_url">Etherpad or plain text address</string>
+    <string name="load">Load</string>
+    <string name="load_sent">Sent to Flux Broadcaster</string>
+    <string name="keep_awake">Keep screen on</string>
+    <string name="keep_awake_help">The screen does not turn off while this app is open</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="version">Version %s</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="full_screen">Full screen</string>
+    <string name="full_screen_help">Hides the status and navigation bars. Swipe from an edge to show them.</string>
+</resources>

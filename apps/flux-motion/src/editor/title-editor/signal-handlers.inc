@@ -316,6 +316,30 @@ static bool editor_focus_accepts_text(QWidget *widget)
            qobject_cast<QComboBox *>(widget);
 }
 
+/* Whether the Undo/Redo keys belong to the focused field rather than to the
+ * title. Text fields keep their own history. A number field has one only while
+ * it holds typed text that is not its value yet, and a plain list never has. */
+static bool editor_field_owns_undo(QWidget *widget)
+{
+    if (auto *spin = qobject_cast<QDoubleSpinBox *>(widget)) {
+        if (spin->cleanText() == spin->textFromValue(spin->value()))
+            return false;
+        return std::abs(spin->valueFromText(spin->text()) - spin->value()) >
+            0.5 * std::pow(10.0, -spin->decimals());
+    }
+    if (auto *spin = qobject_cast<QSpinBox *>(widget)) {
+        if (!spin->specialValueText().isEmpty() &&
+            spin->text() == spin->specialValueText())
+            return false;
+        bool number = false;
+        const int typed = spin->locale().toInt(spin->cleanText(), &number);
+        return !number || typed != spin->value();
+    }
+    if (auto *combo = qobject_cast<QComboBox *>(widget))
+        return combo->isEditable();
+    return editor_focus_accepts_text(widget);
+}
+
 void TitleEditor::show_about()
 {
     QDialog dialog(this);
@@ -450,6 +474,43 @@ static QStringList fxm_reset_all_user_data()
 
     failures.removeDuplicates();
     return failures;
+}
+
+/* A row of choices, one picked, as in Flux Broadcaster's settings. An id of -1
+ * has none picked. */
+static QButtonGroup *fxm_choice_row(QWidget *parent, QBoxLayout *into,
+                                    const std::vector<std::pair<int, QString>> &choices, int current)
+{
+    auto *row = new QHBoxLayout();
+    row->setSpacing(4);
+    auto *group = new QButtonGroup(parent);
+    group->setExclusive(true);
+    const QPalette pal = parent->palette();
+    const QColor accent = pal.color(QPalette::Highlight), button = pal.color(QPalette::Button);
+    const QColor hover = button.lightness() < 128 ? button.lighter(125) : button.darker(108);
+    const QString style =
+        QStringLiteral("QPushButton{background:%1;border:1px solid %2;border-radius:4px;color:%3;padding:4px 9px;"
+                       "min-width:0px;font-weight:normal;}"
+                       "QPushButton:hover{background:%4;}"
+                       "QPushButton:checked{background:%5;border-color:%5;color:%6;}"
+                       "QPushButton:disabled{color:%7;}"
+                       "QPushButton:checked:disabled{background:%1;border-color:%2;color:%7;}")
+            .arg(button.name(), pal.color(QPalette::Mid).name(), pal.color(QPalette::ButtonText).name(), hover.name(),
+                 accent.name(), pal.color(QPalette::HighlightedText).name(),
+                 pal.color(QPalette::Disabled, QPalette::WindowText).name());
+    for (const auto &[id, label] : choices) {
+        auto *choice = new QPushButton(label, parent);
+        choice->setCheckable(true);
+        choice->setAutoDefault(false);
+        choice->setCursor(Qt::PointingHandCursor);
+        choice->setStyleSheet(style);
+        choice->setChecked(id == current);
+        group->addButton(choice, id);
+        row->addWidget(choice);
+    }
+    row->addStretch(1);
+    into->addLayout(row);
+    return group;
 }
 
 void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
@@ -816,6 +877,78 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
         three_d_layout->addWidget(group);
         return std::make_pair(group, form);
     };
+    /* First what Flux Broadcaster's Settings, 3D has too: the same settings, in
+     * the same order and words. The groups under it are Flux Motion's own. */
+    auto *ray_group = new QGroupBox(fxm_tr("OBSTitles.RayTracingGroup"), three_d_page);
+    ray_group->setStyleSheet(group_style);
+    auto *ray_layout = new QVBoxLayout(ray_group);
+    ray_layout->setContentsMargins(10, 12, 10, 10);
+    ray_layout->setSpacing(6);
+    three_d_layout->addWidget(ray_group);
+    const QString hint_style = QStringLiteral("color:%1;font-weight:normal;").arg(disabled_text.name(QColor::HexRgb));
+    const auto add_ray_hint = [&](const QString &hint) {
+        auto *label = new QLabel(hint, ray_group);
+        label->setWordWrap(true);
+        label->setStyleSheet(hint_style);
+        ray_layout->addWidget(label);
+        return label;
+    };
+    auto *ray_tracing = new FxmSwitch(fxm_tr("OBSTitles.RayTracing"), ray_group);
+    ray_tracing->setChecked(TitlePreferences::ray_tracing_enabled());
+    ray_layout->addWidget(ray_tracing);
+    add_ray_hint(fxm_tr("OBSTitles.RayTracingHint"));
+    ray_layout->addSpacing(6);
+    const bool can_reconstruct = title_source_ray_reconstruction_installed();
+    auto *ray_reconstruction = new FxmSwitch(fxm_tr("OBSTitles.RayReconstruction"), ray_group);
+    ray_reconstruction->setEnabled(can_reconstruct);
+    ray_reconstruction->setChecked(can_reconstruct && TitlePreferences::ray_reconstruction_enabled());
+    ray_layout->addWidget(ray_reconstruction);
+    add_ray_hint(can_reconstruct ? fxm_tr("OBSTitles.RayReconstructionHint")
+                                 : fxm_tr("OBSTitles.RayReconstructionMissing"));
+    ray_layout->addSpacing(6);
+    ray_layout->addWidget(new QLabel(fxm_tr("OBSTitles.RayUpscaler"), ray_group));
+    auto *ray_upscaler = fxm_choice_row(ray_group, ray_layout,
+                                        {{0, fxm_tr("OBSTitles.RayUpscalerOff")},
+                                         {1, fxm_tr("OBSTitles.RayUpscalerDlss")},
+                                         {2, fxm_tr("OBSTitles.RayUpscalerFsr")}},
+                                        TitlePreferences::ray_upscaler());
+    QString upscaler_hint = fxm_tr("OBSTitles.RayUpscalerHint");
+    for (const int upscaler : {1, 2}) {
+        if (title_source_upscaler_installed(upscaler))
+            continue;
+        ray_upscaler->button(upscaler)->setEnabled(false);
+        upscaler_hint += QLatin1Char(' ') + fxm_tr(upscaler == 1 ? "OBSTitles.RayUpscalerDlssMissing"
+                                                                 : "OBSTitles.RayUpscalerFsrMissing");
+    }
+    add_ray_hint(upscaler_hint);
+    ray_layout->addSpacing(6);
+    ray_layout->addWidget(new QLabel(fxm_tr("OBSTitles.RayUpscaleQualityLabel"), ray_group));
+    auto *ray_upscale_quality = fxm_choice_row(ray_group, ray_layout,
+                                               {{0, fxm_tr("OBSTitles.RayUpscaleFull")},
+                                                {1, fxm_tr("OBSTitles.RayUpscaleQuality")},
+                                                {2, fxm_tr("OBSTitles.RayUpscaleBalanced")},
+                                                {3, fxm_tr("OBSTitles.RayUpscalePerformance")},
+                                                {4, fxm_tr("OBSTitles.RayUpscaleUltra")}},
+                                               TitlePreferences::ray_upscale_quality());
+    auto *ray_quality_hint = add_ray_hint(QString());
+    /* What goes together, as in Flux Broadcaster. */
+    const auto sync_ray = [=]() {
+        static const char *const sizes[] = {"1920 × 1080", "1280 × 720", "1129 × 635", "960 × 540", "640 × 360"};
+        const bool traced = TitlePreferences::ray_tracing_enabled();
+        ray_reconstruction->setEnabled(traced && can_reconstruct);
+        for (QAbstractButton *choice : ray_upscaler->buttons()) {
+            const int id = ray_upscaler->id(choice);
+            choice->setEnabled(traced && (id == 0 || title_source_upscaler_installed(id)));
+        }
+        for (QAbstractButton *choice : ray_upscale_quality->buttons())
+            choice->setEnabled(traced && TitlePreferences::ray_upscaler() != 0);
+        QString hint = fxm_tr("OBSTitles.RayUpscaleSize").arg(QString::fromUtf8(sizes[TitlePreferences::ray_upscale_quality()]));
+        if (can_reconstruct && TitlePreferences::ray_reconstruction_enabled())
+            hint += QLatin1Char(' ') + fxm_tr("OBSTitles.RayUpscaleReconstruction");
+        ray_quality_hint->setText(hint);
+    };
+    sync_ray();
+
     const auto [quality_group, quality_form] =
         make_three_d_group(QStringLiteral("Quality"));
     const auto [occlusion_group, occlusion_form] =
@@ -1095,7 +1228,14 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
 
     pages->addWidget(editor_page);
     pages->addWidget(colors_page);
-    pages->addWidget(three_d_page);
+    /* Taller than the window: it scrolls. */
+    auto *three_d_scroll = new QScrollArea(pages);
+    three_d_scroll->setWidgetResizable(true);
+    three_d_scroll->setFrameShape(QFrame::NoFrame);
+    three_d_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    three_d_layout->setContentsMargins(0, 0, 8, 0);
+    three_d_scroll->setWidget(three_d_page);
+    pages->addWidget(three_d_scroll);
     pages->addWidget(advanced_page);
     pages->addWidget(logging_page);
     content_layout->addWidget(tabs);
@@ -1226,6 +1366,34 @@ void TitleEditor::show_preferences_dialog(QWidget *parent, TitleEditor *editor)
             [refresh_previews](bool enabled) {
                 TitlePreferences::set_screen_space_reflections_enabled(enabled);
                 FXM_LOG_INFO("Preferences", QStringLiteral("Set screen-space reflections=%1").arg(enabled ? 1 : 0));
+                refresh_previews();
+            });
+    connect(ray_tracing, &QCheckBox::toggled, dialog,
+            [refresh_previews, sync_ray](bool enabled) {
+                TitlePreferences::set_ray_tracing_enabled(enabled);
+                FXM_LOG_INFO("Preferences", QStringLiteral("Set ray tracing=%1").arg(enabled ? 1 : 0));
+                sync_ray();
+                refresh_previews();
+            });
+    connect(ray_reconstruction, &QCheckBox::toggled, dialog,
+            [refresh_previews, sync_ray](bool enabled) {
+                TitlePreferences::set_ray_reconstruction_enabled(enabled);
+                FXM_LOG_INFO("Preferences", QStringLiteral("Set ray reconstruction=%1").arg(enabled ? 1 : 0));
+                sync_ray();
+                refresh_previews();
+            });
+    connect(ray_upscaler, &QButtonGroup::idClicked, dialog,
+            [refresh_previews, sync_ray](int upscaler) {
+                TitlePreferences::set_ray_upscaler(upscaler);
+                FXM_LOG_INFO("Preferences", QStringLiteral("Set ray upscaler=%1").arg(upscaler));
+                sync_ray();
+                refresh_previews();
+            });
+    connect(ray_upscale_quality, &QButtonGroup::idClicked, dialog,
+            [refresh_previews, sync_ray](int quality) {
+                TitlePreferences::set_ray_upscale_quality(quality);
+                FXM_LOG_INFO("Preferences", QStringLiteral("Set ray upscale quality=%1").arg(quality));
+                sync_ray();
                 refresh_previews();
             });
     connect(disk_path, &QLineEdit::editingFinished, dialog, [disk_path]() {
@@ -1430,6 +1598,9 @@ bool TitleEditor::eventFilter(QObject *watched, QEvent *event)
 {
     if (shutting_down_)
         return QMainWindow::eventFilter(watched, event);
+    /* Every key and movement is the canvas' while it flies. */
+    if (canvas_ && canvas_->flying())
+        return QMainWindow::eventFilter(watched, event);
 
     const QEvent::Type type = event->type();
     switch (type) {
@@ -1599,6 +1770,16 @@ bool TitleEditor::eventFilter(QObject *watched, QEvent *event)
                         spin->setProperty("fxmDefaultValue", int_spin->value());
                 }
             }
+            /* With keyboard tracking on, Enter announces the value again even
+             * when it is already applied, and each announcement would become an
+             * undo step that changes nothing. Off, only a new value is sent. */
+            if (type == QEvent::KeyPress && spin->keyboardTracking()) {
+                const int key = static_cast<QKeyEvent *>(event)->key();
+                if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+                    spin->setKeyboardTracking(false);
+                    QTimer::singleShot(0, spin, [spin]() { spin->setKeyboardTracking(true); });
+                }
+            }
             if (type == QEvent::Wheel && spin->isEnabled()) {
                 auto *wheel = static_cast<QWheelEvent *>(event);
                 const int steps = wheel->angleDelta().y() / 120;
@@ -1656,6 +1837,7 @@ bool TitleEditor::eventFilter(QObject *watched, QEvent *event)
             (watched_widget &&
              (watched_widget == this || isAncestorOf(watched_widget)));
         const bool editing_value = editor_focus_accepts_text(focused_widget);
+        const bool field_owns_undo = editor_field_owns_undo(focused_widget);
         const Qt::KeyboardModifiers shortcut_modifiers =
             key_event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier |
                                       Qt::AltModifier | Qt::MetaModifier);

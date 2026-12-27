@@ -111,33 +111,33 @@ std::shared_ptr<Layer> model(Builder &b, const std::string &name, const char *fi
     return layer;
 }
 
-/* Flat surface: floors (horizontal) and walls (facing the camera). */
-std::shared_ptr<Layer> surface(Builder &b, const std::string &name, double x,
-                               double y, double z, double w, double h,
-                               uint32_t tint, bool horizontal,
-                               const char *diffuse = nullptr,
-                               const char *roughness_map = nullptr,
-                               double roughness = 0.6, bool mirror = false,
-                               const char *normal = nullptr)
+/* A material of a model that can show a scene (a screen, the view of a
+ * window). It keeps its own picture while none is chosen. */
+void live_material(const std::shared_ptr<Layer> &layer, const char *material)
 {
-    const V3 p = world(x, y, z);
-    auto layer = b.rect(name, p.x, p.y, w * kUnit, h * kUnit, tint);
+    ObjectMaterialEdit edit;
+    edit.name = material;
+    edit.emission_scene = true;
+    layer->object3d_material_edits.push_back(edit);
+}
+
+/* A polished studio floor, one sheet around (0, z). `roughness` scales its
+ * map: lower is more like a mirror. */
+void polished_floor(Builder &b, double z, double w, double depth, const std::string &sheet,
+                    double roughness)
+{
+    const V3 p = world(0, 0, z);
+    auto layer = b.rect("Floor", p.x, p.y, w * kUnit, depth * kUnit, kWhite);
     hold_whole(b, *layer);
     place_3d(*layer, p.x, p.y, p.z);
     layer->double_sided = true;
     layer->backface_culling = false;
-    if (horizontal)
-        layer->rotation_x.static_value = 90.0;
-    if (diffuse)
-        layer->material_diffuse_map = asset((std::string("textures/") + diffuse).c_str());
-    if (roughness_map)
-        layer->material_roughness_map = asset((std::string("textures/") + roughness_map).c_str());
-    if (normal)
-        layer->material_normal_map = asset((std::string("textures/") + normal).c_str());
+    layer->rotation_x.static_value = 90.0;
+    layer->material_diffuse_map = asset(("textures/" + sheet + ".jpg").c_str());
+    layer->material_roughness_map = asset(("textures/" + sheet + "_roughness.jpg").c_str());
     layer->material_roughness.static_value = roughness;
     layer->material_specular.static_value = 0.5;
-    layer->material_planar_reflector = mirror;
-    return layer;
+    layer->material_planar_reflector = true;
 }
 
 /* A talent position: the keyed camera scene shows inside this upright plane.
@@ -148,7 +148,7 @@ std::shared_ptr<Layer> talent(Builder &b, const std::string &name, double x,
 {
     const V3 p = world(x, (bottom + top) * 0.5, z);
     auto layer = b.rect(name, p.x, p.y, width * kUnit, (top - bottom) * kUnit,
-                        0xFF2D3A55, width * kUnit * 0.08);
+                        0xFF2D3A55);
     hold_whole(b, *layer);
     place_3d(*layer, p.x, p.y, p.z);
     layer->double_sided = true;
@@ -167,10 +167,7 @@ std::shared_ptr<Layer> screen(Builder &b, const std::string &name, double x,
                               double y_bottom, double z, double w, double h,
                               double turn = 0.0)
 {
-    auto layer = talent(b, name, x, z, y_bottom, y_bottom + h, w, turn);
-    layer->corner_radius = layer->corner_radius_tl = layer->corner_radius_tr =
-        layer->corner_radius_br = layer->corner_radius_bl = 0.0f;
-    return layer;
+    return talent(b, name, x, z, y_bottom, y_bottom + h, w, turn);
 }
 
 /* Branding text standing in the set. */
@@ -279,25 +276,25 @@ void lighting(Title &title, uint32_t ambient, double ambient_percent)
 void build_newsroom(Builder &b, const std::string &main)
 {
     Title &t = b.title;
-    surface(b, "Floor", 0, 0, 3.0, 20, 16, 0xFF5E6470, true, "news_floor.jpg",
-            "news_floor_roughness.jpg", 0.3, true, "news_floor_normal.jpg");
-    surface(b, "Back Wall", 0, 4.0, 5.6, 24, 8, 0xFF6C7686, false, "news_wall.jpg",
-            "news_wall_roughness.jpg", 1.0, false, "news_wall_normal.jpg");
-    model(b, "Video Wall", "news_videowall", 0, 0, 0);
+    polished_floor(b, 3.0, 20, 16, "news_floor", 0.55);
+    model(b, "Studio", "news_room", 0, 0, 0);
+    live_material(model(b, "Video Wall", "news_videowall", 0, 0, 0), "News_Wall");
     screen(b, "Wall Screen", 0, 1.2, 4.62, 2.65, 1.49);
     sign(b, "Programme Name", main, 0, 3.0, 4.6, 0.28, kBroadcastFont, "Bold", kWhite, 8.0);
     model(b, "Pillar Left", "news_pillar", -5.2, 0, 3.4);
     model(b, "Pillar Right", "news_pillar", 5.2, 0, 3.4);
-    model(b, "Lighting Grid", "news_ceiling", 0, 4.6, 0.5);
+    model(b, "Ring Light", "news_ceiling", 0, 4.1, 0);
     talent(b, "Presenter (Video Wall)", -2.7, 3.1, 0.0, 1.95, 0.95);
     talent(b, "Anchor 1 (Left)", -0.75, 1.15, 0.5, 1.62, 1.0);
     talent(b, "Anchor 2 (Right)", 0.75, 1.15, 0.5, 1.62, 1.0);
     model(b, "Anchor Desk", "news_desk", 0, 0, 0);
 
-    lighting(t, 0xFFDDE6FF, 32.0);
-    light(b, "Key Light", TitleLightType::Spot, world(-2.0, 5.5, -5.0), world(0, 1.0, 1.0), 0xFFFFF4E8, 72.0, true, 70.0);
-    light(b, "Fill Light", TitleLightType::Point, world(4.0, 3.0, -4.0), world(0, 1.0, 1.0), 0xFFE6EEFF, 35.0);
-    light(b, "Back Light", TitleLightType::Point, world(0.0, 4.5, 4.0), world(0, 1.0, 1.0), 0xFF7FB2FF, 45.0);
+    lighting(t, 0xFFDDE6FF, 28.0);
+    light(b, "Key Light", TitleLightType::Spot, world(-2.6, 4.7, -4.0), world(0, 0.9, 0.9), 0xFFFFF4E8, 85.0, true, 62.0);
+    light(b, "Fill Light", TitleLightType::Point, world(4.0, 3.2, -4.0), world(0, 1.0, 1.0), 0xFFE6EEFF, 26.0);
+    light(b, "Back Light", TitleLightType::Spot, world(0.0, 4.7, 4.4), world(0, 1.0, 1.0), 0xFFBBD4FF, 60.0, false, 70.0);
+    light(b, "Wall Wash Left", TitleLightType::Spot, world(-7.0, 4.8, 4.0), world(-6.9, 2.0, 5.6), 0xFFFFC98F, 170.0, false, 95.0);
+    light(b, "Wall Wash Right", TitleLightType::Spot, world(7.0, 4.8, 4.0), world(6.9, 2.0, 5.6), 0xFFFFC98F, 170.0, false, 95.0);
 
     cameras(t, {
         {"default", "Wide", {0.0, 1.75, -7.6}, {0.0, 1.35, 2.0}, 40.0},
@@ -309,33 +306,65 @@ void build_newsroom(Builder &b, const std::string &main)
     dolly_in(t, 1.6);
 }
 
+/* ── News Studio ─────────────────────────────────────────────────── */
+void build_news_studio(Builder &b, const std::string &main)
+{
+    Title &t = b.title;
+    polished_floor(b, 0.4, 14, 11, "studio_floor", 0.6);
+    live_material(model(b, "Studio", "studio_room", 0, 0, 0), "Morning_View");
+    sign(b, "Programme Name", main, 0, 4.03, 5.2, 0.22, kBroadcastFont, "Bold", 0xFF1B2A44, 10.0);
+    model(b, "Plant Left", "lounge_plant", -4.35, 0, 3.35, 20.0);
+    model(b, "Plant Right", "lounge_plant", 4.55, 0, 3.35, 130.0);
+    model(b, "Low Plant", "lounge_plant_low", 3.75, 0, 3.75, 40.0);
+    model(b, "Display", "studio_screen", 2.9, 0, 2.4, 20.0);
+    screen(b, "Live Screen", 2.886, 1.0, 2.36, 2.2, 1.2375, 20.0);
+    talent(b, "Presenter (Screen)", 1.35, 2.0, 0.0, 1.95, 0.95);
+    talent(b, "Anchor 1 (Left)", -1.5, 1.15, 0.5, 1.62, 1.0);
+    talent(b, "Anchor 2 (Right)", -0.3, 1.15, 0.5, 1.62, 1.0);
+    model(b, "Anchor Desk", "studio_desk", -0.9, 0, 0);
+
+    lighting(t, 0xFFF2F4F8, 46.0);
+    light(b, "Key Light", TitleLightType::Spot, world(-2.8, 4.0, -4.2), world(-0.3, 0.9, 1.0), 0xFFFFF6EA, 80.0, true, 70.0);
+    light(b, "Fill Light", TitleLightType::Point, world(3.6, 3.0, -3.6), world(0, 1.0, 1.0), 0xFFF0F4FF, 32.0);
+    light(b, "Morning Sun", TitleLightType::Spot, world(1.6, 2.6, 5.0), world(-0.4, 0.6, 0.6), 0xFFFFD9A6, 45.0, true, 80.0);
+    light(b, "Wall Wash Left", TitleLightType::Spot, world(-4.6, 3.9, 0.8), world(-6.0, 1.8, 2.6), 0xFFFFE2BC, 45.0, false, 100.0);
+    light(b, "Wall Wash Right", TitleLightType::Spot, world(4.6, 3.9, 0.8), world(6.0, 1.8, 2.6), 0xFFFFE2BC, 45.0, false, 100.0);
+
+    cameras(t, {
+        {"default", "Wide", {0.0, 1.7, -7.0}, {0.0, 1.5, 2.0}, 38.0},
+        {"two-shot", "Two-Shot", {-0.9, 1.35, -3.4}, {-0.9, 1.22, 1.15}, 32.0},
+        {"anchor-1", "Anchor 1 Close", {-0.4, 1.3, -2.2}, {-1.5, 1.25, 1.15}, 20.0},
+        {"anchor-2", "Anchor 2 Close", {-1.5, 1.3, -2.2}, {-0.3, 1.25, 1.15}, 20.0},
+        {"screen", "Presenter and Screen", {0.7, 1.5, -2.7}, {2.15, 1.35, 2.2}, 32.0},
+    });
+    dolly_in(t, 1.4);
+}
+
 /* ── Talk Lounge ─────────────────────────────────────────────────── */
 void build_lounge(Builder &b, const std::string &main)
 {
     Title &t = b.title;
-    surface(b, "Floor", 0, 0, 2.0, 16, 12, 0xFFE6E0D8, true, "lounge_floor.jpg",
-            "lounge_floor_roughness.jpg", 0.5, true, "lounge_floor_normal.jpg");
-    surface(b, "Rug", 0, 0.01, 0.9, 4.6, 3.4, 0xFFFFFFFF, true, "lounge_rug.jpg",
-            "lounge_rug_roughness.jpg", 1.0, false, "lounge_rug_normal.jpg");
-    surface(b, "Back Wall", 0, 2.6, 3.4, 18, 5.2, 0xFF5A5650, false, "lounge_wall.jpg",
-            "lounge_wall_roughness.jpg", 1.0, false, "lounge_wall_normal.jpg");
-    model(b, "Window", "lounge_window", -4.7, 0, 2.7, -18.0);
-    model(b, "Slat Wall", "lounge_slat_wall", 0.4, 0, 3.15);
-    sign(b, "Show Name", main, 0.2, 3.55, 3.04, 0.24, "Georgia", "Bold", 0xFFFFE2B8, 6.0, 5.0);
-    model(b, "Floor Lamp", "lounge_floor_lamp", -2.6, 0, 1.7, 30.0);
-    model(b, "Plant", "lounge_plant", 2.9, 0, 2.3);
-    model(b, "Plant Left", "lounge_plant", -3.0, 0, 2.35, 70.0);
+    live_material(model(b, "Room", "lounge_room", 0, 0, 0), "City_View");
+    model(b, "Rug", "lounge_rug", 0, 0, 0.9);
+    model(b, "Window", "lounge_window", -4.75, 0, 3.4);
+    model(b, "Slat Wall", "lounge_slat_wall", 0.4, 0, 3.24);
+    sign(b, "Show Name", main, 0.2, 3.62, 3.36, 0.24, "Georgia", "Bold", 0xFFFFE2B8, 6.0, 5.0);
+    model(b, "Floor Lamp", "lounge_floor_lamp", -2.6, 0, 1.9, 20.0);
+    model(b, "Plant", "lounge_plant", 3.35, 0, 2.35);
+    model(b, "Low Plant", "lounge_plant_low", -3.0, 0, 2.75, 70.0);
     talent(b, "Host (Left Chair)", -1.25, 0.9, 0.45, 1.55, 0.95, -32.0);
     talent(b, "Guest (Right Chair)", 1.25, 0.9, 0.45, 1.55, 0.95, 32.0);
-    model(b, "Host Chair", "lounge_armchair", -1.25, 0, 0.8, -32.0);
-    model(b, "Guest Chair", "lounge_armchair", 1.25, 0, 0.8, 32.0);
-    model(b, "Coffee Table", "lounge_coffee_table", 0, 0, 0.35);
+    model(b, "Host Chair", "lounge_armchair", -1.25, 0.012, 0.8, -32.0);
+    model(b, "Guest Chair", "lounge_armchair", 1.25, 0.012, 0.8, 32.0);
+    model(b, "Coffee Table", "lounge_coffee_table", 0, 0.012, 0.35);
 
-    lighting(t, 0xFFFFEAD6, 40.0);
-    light(b, "Key Light", TitleLightType::Spot, world(-1.5, 4.5, -4.5), world(0, 0.8, 0.8), 0xFFFFF0DC, 90.0, true, 75.0);
-    light(b, "Fill Light", TitleLightType::Point, world(3.5, 2.5, -3.5), world(0, 0.8, 0.8), 0xFFEAF0FF, 30.0);
-    light(b, "Lamp Glow", TitleLightType::Point, world(-1.5, 1.9, 1.7), world(-1.5, 0.5, 1.7), 0xFFFFB46A, 35.0);
-    light(b, "Wall Wash", TitleLightType::Spot, world(0.5, 4.5, 1.0), world(0.5, 1.2, 3.2), 0xFFFFD6A8, 45.0, false, 80.0);
+    lighting(t, 0xFFFFEAD6, 24.0);
+    light(b, "Key Light", TitleLightType::Spot, world(-1.8, 3.9, -3.8), world(0, 0.7, 0.8), 0xFFFFF0DC, 78.0, true, 60.0);
+    light(b, "Fill Light", TitleLightType::Point, world(3.5, 2.5, -3.5), world(0, 0.8, 0.8), 0xFFEAF0FF, 16.0);
+    light(b, "Lamp Glow", TitleLightType::Spot, world(-1.52, 1.62, 1.51), world(-1.52, 0.0, 1.51), 0xFFFFB46A, 55.0, false, 130.0);
+    light(b, "Wall Wash", TitleLightType::Spot, world(0.4, 4.0, 1.9), world(0.4, 1.5, 3.2), 0xFFFFD6A8, 48.0, false, 100.0);
+    light(b, "Pendant Glow", TitleLightType::Point, world(5.3, 1.95, 2.3), world(5.3, 1.2, 3.3), 0xFFFFC488, 26.0);
+    light(b, "Window Wash", TitleLightType::Spot, world(-4.7, 4.0, 1.6), world(-4.7, 1.6, 3.3), 0xFFFFD6A8, 16.0, false, 100.0);
 
     cameras(t, {
         {"default", "Wide", {0.0, 1.45, -6.2}, {0.0, 0.95, 1.2}, 38.0},
@@ -351,17 +380,15 @@ void build_stage(Builder &b, const std::string &main)
 {
     Title &t = b.title;
     constexpr double deck = 0.44; /* riser height */
-    surface(b, "Floor", 0, 0, 2.0, 22, 18, 0xFFFFFFFF, true, "stage_floor.jpg",
-            "stage_floor_roughness.jpg", 0.3, true, "stage_floor_normal.jpg");
-    surface(b, "Back Wall", 0, 4.5, 4.3, 24, 9, 0xFFFFFFFF, false, "stage_wall.jpg",
-            "stage_wall_roughness.jpg", 1.0, false, "stage_wall_normal.jpg");
+    polished_floor(b, 2.0, 22, 18, "stage_floor", 0.6);
+    model(b, "Drapes", "stage_room", 0, 0, 0);
     model(b, "Stage Riser", "stage_riser", 0, 0, 1.6);
-    model(b, "LED Column Left", "stage_led_column", -4.1, deck, 3.4);
-    model(b, "LED Column Right", "stage_led_column", 4.1, deck, 3.4);
+    model(b, "LED Column Left", "stage_led_column", -3.75, deck, 3.4);
+    model(b, "LED Column Right", "stage_led_column", 3.75, deck, 3.4);
     model(b, "Screen Frame", "stage_screen_frame", 0, deck, 3.6);
-    screen(b, "Slides", 0, deck + 1.25, 3.58, 5.2, 2.925);
-    sign(b, "Event Name", main, 0, deck + 4.7, 3.6, 0.36, kEventFont, "Bold", kWhite, 10.0, 8.0);
-    model(b, "Lighting Truss", "stage_truss", 0, 5.6, 1.8);
+    screen(b, "Slides", 0, deck + 1.25, 3.57, 5.2, 2.925);
+    sign(b, "Event Name", main, 0, deck + 4.6, 3.6, 0.34, kEventFont, "Bold", kWhite, 10.0, 8.0);
+    model(b, "Lighting Truss", "stage_truss", 0, 5.75, 1.8);
     talent(b, "Speaker (Lectern)", -2.6, 1.75, deck, deck + 1.95, 0.9, -20.0);
     model(b, "Lectern", "stage_lectern", -2.6, deck, 1.4, -20.0);
     const double seats[3] = {0.85, 1.65, 2.45};
@@ -372,11 +399,13 @@ void build_stage(Builder &b, const std::string &main)
     }
     model(b, "Panel Table", "panel_table", 1.65, deck, 2.0);
 
-    lighting(t, 0xFFD8DCFF, 46.0);
-    light(b, "Key Light", TitleLightType::Spot, world(0.0, 6.5, -6.0), world(0, 1.4, 2.0), 0xFFFFF6EE, 92.0, true, 60.0);
-    light(b, "Magenta Rim", TitleLightType::Spot, world(-5.0, 5.5, 4.0), world(-1.0, 1.0, 2.0), 0xFFFF4FA6, 38.0, false, 70.0);
-    light(b, "Blue Rim", TitleLightType::Spot, world(5.0, 5.5, 4.0), world(1.0, 1.0, 2.0), 0xFF4F8BFF, 55.0, false, 70.0);
-    light(b, "House Fill", TitleLightType::Point, world(0.0, 3.0, -8.0), world(0, 1.0, 2.0), 0xFFEFF2FF, 30.0);
+    lighting(t, 0xFFD8DCFF, 26.0);
+    light(b, "Key Light", TitleLightType::Spot, world(0.0, 6.5, -6.0), world(0, 1.2, 1.8), 0xFFFFF6EE, 72.0, true, 42.0);
+    light(b, "Magenta Rim", TitleLightType::Spot, world(-4.6, 5.2, 3.2), world(-1.0, 0.4, 1.4), 0xFFFF4FA6, 45.0, false, 70.0);
+    light(b, "Blue Rim", TitleLightType::Spot, world(4.6, 5.2, 3.2), world(1.0, 0.4, 1.4), 0xFF4F8BFF, 45.0, false, 70.0);
+    light(b, "Drape Left", TitleLightType::Spot, world(-6.6, 0.3, 1.2), world(-5.6, 3.2, 4.3), 0xFFE03C9C, 230.0, false, 95.0);
+    light(b, "Drape Right", TitleLightType::Spot, world(6.6, 0.3, 1.2), world(5.6, 3.2, 4.3), 0xFF3F6DFF, 260.0, false, 95.0);
+    light(b, "House Fill", TitleLightType::Point, world(0.0, 3.0, -8.0), world(0, 1.0, 2.0), 0xFFEFF2FF, 14.0);
 
     cameras(t, {
         {"default", "Wide", {0.0, 2.3, -9.5}, {0.0, 2.0, 2.5}, 42.0},
@@ -409,6 +438,7 @@ void build_virtual_set(Builder &b, int id, const std::string &main)
     case 1801: build_newsroom(b, main); break;
     case 1802: build_lounge(b, main); break;
     case 1803: build_stage(b, main); break;
+    case 1804: build_news_studio(b, main); break;
     }
 }
 

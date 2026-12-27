@@ -7,6 +7,7 @@ Flux Suite uses one Git repository with explicit component boundaries.
 | Flux Motion | `apps/flux-motion` | `apps/flux-motion/VERSION.txt` |
 | Flux Encoder | `apps/flux-encoder` | `apps/flux-encoder/VERSION.txt` |
 | Flux Suite Installer | `apps/flux-suite-installer` | `apps/flux-suite-installer/VERSION.txt` |
+| Flux Broadcaster | `apps/flux-broadcaster` | `apps/flux-broadcaster/VERSION.txt` |
 | Flux Motion Plugin for OBS | `plugins/obs/flux-motion` | `plugins/obs/flux-motion/VERSION.txt` |
 | Flux Common | `packages/flux-common` | `packages/flux-common/VERSION.txt` |
 

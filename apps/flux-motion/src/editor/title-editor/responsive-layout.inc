@@ -231,6 +231,7 @@ void TitleEditor::create_object3d_layer_from_canvas(Object3DPrimitive primitive,
     case Object3DPrimitive::Torus: name = fxm_tr("OBSTitles.Object3DTorus"); break;
     case Object3DPrimitive::Pyramid: name = fxm_tr("OBSTitles.Object3DPyramid"); break;
     case Object3DPrimitive::Plane: name = fxm_tr("OBSTitles.Object3DPlane"); break;
+    case Object3DPrimitive::CurvedScreen: name = fxm_tr("OBSTitles.Object3DCurvedScreen"); break;
     case Object3DPrimitive::Custom:
         name = pending_object3d_model_object_.empty()
                 || pending_object3d_model_object_.find('\n') != std::string::npos
@@ -262,6 +263,24 @@ void TitleEditor::create_object3d_layer_from_canvas(Object3DPrimitive primitive,
             else if (layer->object3d_axis == 1) size.setY(1.0f);
             else size.setZ(1.0f);
         }
+    }
+    if (primitive == Object3DPrimitive::CurvedScreen) {
+        /* Upright, its width across what was drawn; a scene is what it shows. */
+        layer->material_emissive_scene = true;
+        layer->fill_color = 0xFF101014u;
+        set_channel_statics(*layer, false, layer->fill_color);
+        if (!has_size) {
+            /* A 16:9 picture fits along the curve. */
+            const double half = layer->object3d_arc_angle * 3.14159265358979 / 360.0;
+            const double width = std::clamp(title_->width * 0.45, 40.0, 1600.0);
+            size.setX(static_cast<float>(width));
+            size.setY(static_cast<float>(width * half / std::sin(half) * 9.0 / 16.0));
+        } else if (layer->object3d_axis == 0) {
+            size.setX(size.z());
+            layer->rotation_y.static_value = 90.0;
+        }
+        layer->object3d_axis = 1;
+        size.setZ(static_cast<float>(size.x() * fxm::object3d::curved_screen_depth(layer->object3d_arc_angle)));
     }
     size = QVector3D(std::max(1.0f, size.x()), std::max(1.0f, size.y()),
                      std::max(1.0f, size.z()));

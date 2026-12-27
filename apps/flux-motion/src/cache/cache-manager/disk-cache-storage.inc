@@ -898,6 +898,12 @@ QString CacheManager::serializeVisualState(
     add(TitlePreferences::ambient_occlusion_radius_px());
     add(TitlePreferences::planar_reflections_enabled());
     add(TitlePreferences::screen_space_reflections_enabled());
+    if (!TitlePreferences::ray_tracing_enabled())
+        add(QStringLiteral("no-ray-tracing"));
+    if (TitlePreferences::ray_reconstruction_enabled())
+        add(QStringLiteral("ray-reconstruction"));
+    if (const int upscaler = TitlePreferences::ray_upscaler())
+        add(QStringLiteral("ray-upscaler-%1-%2").arg(upscaler).arg(TitlePreferences::ray_upscale_quality()));
     add((quint64)title.lights.size());
     for (const TitleLight &light : title.lights) {
         add(QString::fromStdString(light.id));
@@ -1013,6 +1019,16 @@ QString CacheManager::serializeVisualState(
         }
         add(layer->geometry_extrusion_direction);
         add(layer->geometry_facet_angle);
+        if (layer->type == LayerType::Object3D) {
+            add((int)layer->object3d_primitive);
+            add(layer->object3d_segments);
+            add(layer->object3d_torus_thickness);
+            add(layer->object3d_axis);
+            add(layer->object3d_arc_angle);
+            add(QString::fromStdString(layer->object3d_model_path));
+            add(QString::fromStdString(layer->object3d_model_object));
+            add(layer->material_emissive_scene);
+        }
         add(layer->material_self_shadow);
         add(layer->material_alpha_shadows);
         add(layer->material_planar_reflector);
@@ -1026,6 +1042,16 @@ QString CacheManager::serializeVisualState(
             add(QString::fromStdString(*map));
             if (!map->empty()) {
                 const QFileInfo map_info(QString::fromStdString(*map));
+                add(map_info.exists()); add(map_info.size());
+                add(map_info.lastModified().toMSecsSinceEpoch());
+            }
+        }
+        for (const ObjectMaterialEdit &edit : layer->object3d_material_edits) {
+            add(QString::fromStdString(edit.key()));
+            for (const auto *map : edit.maps()) {
+                if (!*map || (*map)->empty())
+                    continue;
+                const QFileInfo map_info(QString::fromStdString(**map));
                 add(map_info.exists()); add(map_info.size());
                 add(map_info.lastModified().toMSecsSinceEpoch());
             }
@@ -1480,6 +1506,12 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
     add(TitlePreferences::ambient_occlusion_radius_px());
     add(TitlePreferences::planar_reflections_enabled());
     add(TitlePreferences::screen_space_reflections_enabled());
+    if (!TitlePreferences::ray_tracing_enabled())
+        add(QStringLiteral("no-ray-tracing"));
+    if (TitlePreferences::ray_reconstruction_enabled())
+        add(QStringLiteral("ray-reconstruction"));
+    if (const int upscaler = TitlePreferences::ray_upscaler())
+        add(QStringLiteral("ray-upscaler-%1-%2").arg(upscaler).arg(TitlePreferences::ray_upscale_quality()));
     for (const TitleLight &light : title.lights) {
         add(light.enabled); add((int)light.type); add((int)light.falloff);
         add_vec3(light.position); add_vec3(light.target);
@@ -1560,6 +1592,16 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
         }
         add(layer->geometry_extrusion_direction);
         add(layer->geometry_facet_angle);
+        if (layer->type == LayerType::Object3D) {
+            add((int)layer->object3d_primitive);
+            add(layer->object3d_segments);
+            add(layer->object3d_torus_thickness);
+            add(layer->object3d_axis);
+            add(layer->object3d_arc_angle);
+            add(QString::fromStdString(layer->object3d_model_path));
+            add(QString::fromStdString(layer->object3d_model_object));
+            add(layer->material_emissive_scene);
+        }
         add(layer->material_self_shadow);
         add(layer->material_alpha_shadows);
         add(layer->material_planar_reflector);
@@ -1573,6 +1615,16 @@ QString CacheManager::evaluatedVisualStateHash(const Title &title, double time,
             add(QString::fromStdString(*map));
             if (!map->empty()) {
                 const QFileInfo map_info(QString::fromStdString(*map));
+                add(map_info.exists()); add(map_info.size());
+                add(map_info.lastModified().toMSecsSinceEpoch());
+            }
+        }
+        for (const ObjectMaterialEdit &edit : layer->object3d_material_edits) {
+            add(QString::fromStdString(edit.key()));
+            for (const auto *map : edit.maps()) {
+                if (!*map || (*map)->empty())
+                    continue;
+                const QFileInfo map_info(QString::fromStdString(**map));
                 add(map_info.exists()); add(map_info.size());
                 add(map_info.lastModified().toMSecsSinceEpoch());
             }

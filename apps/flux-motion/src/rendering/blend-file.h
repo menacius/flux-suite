@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 /* Reads Blender scenes (.blend) for Custom 3D models, without Blender.
@@ -91,6 +92,10 @@ struct Geometry {
     std::vector<std::string> missing_textures;  /* file names */
     std::string error;                          /* empty on success */
 };
+
+/* The images and fonts the scene reads from other files: the file name it
+ * also looks for in "textures" beside it, and the file found. */
+std::vector<std::pair<QString, QString>> external_files(const QString &path);
 
 /* Reads the named objects (names separated by line breaks), or with an
  * empty string every mesh and text object the scene renders. Gives up past

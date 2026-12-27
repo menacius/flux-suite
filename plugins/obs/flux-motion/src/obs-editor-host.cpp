@@ -575,6 +575,50 @@ ObsEditorHost::title_sources() const
     return result;
 }
 
+/* Cuer (a separate OBS plugin) turns scene changes and these cues into the
+ * recording's Premiere log. It registers a global procedure; looking it up on
+ * every call means neither plugin has to load first, and nothing happens when
+ * Cuer is not installed. */
+void ObsEditorHost::notify_live_cue(const editor_host::LiveCueEvent &event)
+{
+    proc_handler_t *procs = obs_get_proc_handler();
+    if (!procs)
+        return;
+
+    std::string source_name;
+    for (const auto &binding : title_sources()) {
+        if (binding.title_id == event.title_id) {
+            source_name = binding.source_name;
+            if (binding.active)
+                break;
+        }
+    }
+
+    obs_data_t *data = obs_data_create();
+    obs_data_set_string(data, "kind", event.uncue ? "uncue" : "text_cue");
+    obs_data_set_string(data, "title", event.title_name.c_str());
+    obs_data_set_string(data, "source", source_name.c_str());
+    obs_data_set_string(data, "title_id", event.title_id.c_str());
+    obs_data_set_int(data, "row", event.row);
+    obs_data_set_bool(data, "waits_for_outro", event.waits_for_outro);
+    obs_data_array_t *columns = obs_data_array_create();
+    for (const std::string &text : event.columns) {
+        obs_data_t *item = obs_data_create();
+        obs_data_set_string(item, "value", text.c_str());
+        obs_data_array_push_back(columns, item);
+        obs_data_release(item);
+    }
+    obs_data_set_array(data, "columns", columns);
+    obs_data_array_release(columns);
+
+    calldata_t params;
+    calldata_init(&params);
+    calldata_set_string(&params, "event", obs_data_get_json(data));
+    proc_handler_call(procs, "cuer_log_event", &params);
+    calldata_free(&params);
+    obs_data_release(data);
+}
+
 bool ObsEditorHost::title_has_pending_program_changes(const std::string &title_id, int row) const
 {
     return title_source_has_pending_program_changes(title_id, row);

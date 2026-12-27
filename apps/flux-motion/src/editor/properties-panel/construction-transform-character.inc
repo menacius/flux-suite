@@ -759,7 +759,12 @@
             QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
             [this, can_edit, emit_change](double value) {
                 if (!can_edit()) return;
-                layer_->material_normal_strength = value / 100.0;
+                if (editing_model_material())
+                    edit_model_material([value](ObjectMaterialEdit &edit) {
+                        edit.normal_strength = value / 100.0;
+                    });
+                else
+                    layer_->material_normal_strength = value / 100.0;
                 emit_change();
             });
     {
@@ -784,16 +789,30 @@
             if (!button)
                 continue;
             connect(button, &QToolButton::clicked, this,
-                    [this, slot, button, can_edit, local_time, emit_change]() {
+                    [this, i, slot, button, can_edit, local_time, emit_change]() {
                 if (!can_edit()) { load_values(); return; }
+                if (editing_model_material()) {
+                    choose_model_material_map(i, button);
+                    return;
+                }
                 const QString current = QString::fromStdString((*layer_).*slot.path);
-                if (!current.isEmpty()) {
+                /* The emission of a 3D Object can be a live scene. */
+                const bool may_be_scene = i == 5 && layer_->type == LayerType::Object3D;
+                if (!current.isEmpty() || may_be_scene) {
                     QMenu menu(this);
-                    QAction *choose = menu.addAction(fxm_tr("OBSTitles.ChooseAnotherMap"));
-                    QAction *remove = menu.addAction(fxm_tr("OBSTitles.RemoveMap"));
+                    const MapMenu actions = fill_map_menu(
+                        menu, !current.isEmpty(), may_be_scene, layer_->material_emissive_scene);
+                    QAction *choose = actions.choose, *remove = actions.remove;
                     QAction *picked = menu.exec(button->mapToGlobal(
                         QPoint(0, button->height())));
-                    if (picked == remove && can_edit()) {
+                    if (picked && picked == actions.scene && can_edit()) {
+                        layer_->material_emissive_scene = actions.scene->isChecked();
+                        layer_->material_accepts_lights = true;
+                        load_values();
+                        emit_change();
+                        return;
+                    }
+                    if (picked && picked == remove && can_edit()) {
                         ((*layer_).*slot.path).clear();
                         load_values();
                         emit_change();
@@ -845,21 +864,33 @@
             });
     auto connect_material_property = [this, can_edit, local_time, emit_change](
                                          QDoubleSpinBox *spin,
-                                         AnimatedProperty Layer::*member) {
+                                         AnimatedProperty Layer::*member,
+                                         std::optional<double> ObjectMaterialEdit::*of_model) {
         connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
-                this, [this, can_edit, local_time, emit_change, member](double value) {
+                this, [this, can_edit, local_time, emit_change, member, of_model](double value) {
                     if (!can_edit()) return;
-                    set_animated_value(layer_.get()->*member, local_time(), value);
+                    if (editing_model_material())
+                        edit_model_material([of_model, value](ObjectMaterialEdit &edit) {
+                            edit.*of_model = value;
+                        });
+                    else
+                        set_animated_value(layer_.get()->*member, local_time(), value);
                     emit_change();
                 });
     };
-    connect_material_property(spn_material_specular_, &Layer::material_specular);
-    connect_material_property(spn_material_metallic_, &Layer::material_metallic);
-    connect_material_property(spn_material_roughness_, &Layer::material_roughness);
-    connect_material_property(spn_material_alpha_, &Layer::material_alpha);
-    connect_material_property(spn_material_ior_, &Layer::material_ior);
+    connect_material_property(spn_material_specular_, &Layer::material_specular,
+                              &ObjectMaterialEdit::specular);
+    connect_material_property(spn_material_metallic_, &Layer::material_metallic,
+                              &ObjectMaterialEdit::metallic);
+    connect_material_property(spn_material_roughness_, &Layer::material_roughness,
+                              &ObjectMaterialEdit::roughness);
+    connect_material_property(spn_material_alpha_, &Layer::material_alpha,
+                              &ObjectMaterialEdit::alpha);
+    connect_material_property(spn_material_ior_, &Layer::material_ior,
+                              &ObjectMaterialEdit::ior);
     connect_material_property(spn_material_emissive_intensity_,
-                              &Layer::material_emissive_intensity);
+                              &Layer::material_emissive_intensity,
+                              &ObjectMaterialEdit::emission_strength);
     connect(chk_geometry_extrusion_, &QCheckBox::toggled, this,
             [this, can_edit, local_time, emit_change](bool value) {
                 if (!can_edit()) return;
@@ -941,6 +972,10 @@
                     }
                 }
                 layer_->object3d_primitive = primitive;
+                if (primitive == Object3DPrimitive::CurvedScreen) {
+                    layer_->material_emissive_scene = true;
+                    load_values();
+                }
                 if (primitive == Object3DPrimitive::Custom)
                     fxm::object3d::apply_model_base_size(
                         *layer_, fxm::object3d::read_layer_model_info(*layer_));
@@ -1020,6 +1055,12 @@
                 layer_->object3d_torus_thickness = value;
                 emit_change();
             });
+    connect(spn_object3d_arc_angle_, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this, can_edit, emit_change](double value) {
+                if (!can_edit()) return;
+                layer_->object3d_arc_angle = value;
+                emit_change();
+            });
     connect(seg_object3d_axis_, &FxmSegmentedControl::selected,
             this, [this, can_edit, emit_change](int index) {
                 if (!can_edit()) return;
@@ -1092,6 +1133,22 @@
     connect(btn_material_emissive_color_, &QPushButton::clicked, this,
             [this, can_edit, local_time, emit_change]() {
                 if (!can_edit()) return;
+                fxm::object3d::ModelMaterial material;
+                if (shown_model_material(material)) {
+                    const std::string layer_id = layer_->id;
+                    const QColor picked = fxm_pick_color(
+                        model_material_emission(material), this,
+                        fxm_tr("OBSTitles.EmissiveColor"));
+                    if (!picked.isValid() || !layer_ || layer_->id != layer_id) return;
+                    edit_model_material([&](ObjectMaterialEdit &edit) {
+                        edit.emission_color = 0xFF000000u | static_cast<uint32_t>(picked.rgb());
+                        /* A colour for a surface that does not glow yet. */
+                        if (!model_material_glows(material))
+                            edit.emission_strength = 1.0;
+                    });
+                    emit_change();
+                    return;
+                }
                 const double t = local_time();
                 const QColor initial = QColor::fromRgba(static_cast<QRgb>(
                     evaluated_material_emissive_color(*layer_, t)));
@@ -1203,6 +1260,7 @@
                 layer_->material_normal_map.clear();
                 layer_->material_emissive_map.clear();
                 layer_->material_emissive_strength_map.clear();
+                layer_->material_emissive_scene = false;
                 layer_->material_normal_strength = 1.0;
                 set_animated_value(layer_->material_specular, t, 0.5);
                 set_animated_value(layer_->material_metallic, t, 0.0);

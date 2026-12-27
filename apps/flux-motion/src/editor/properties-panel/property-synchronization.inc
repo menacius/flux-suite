@@ -2047,7 +2047,8 @@ void PropertiesPanel::refresh_object3d_controls()
     const bool custom = object3d &&
         layer_->object3d_primitive == Object3DPrimitive::Custom;
     const Object3DPrimitive primitive = layer_->object3d_primitive;
-    const bool round = primitive == Object3DPrimitive::Sphere ||
+    const bool curved = object3d && primitive == Object3DPrimitive::CurvedScreen;
+    const bool round = curved || primitive == Object3DPrimitive::Sphere ||
         primitive == Object3DPrimitive::Cylinder ||
         primitive == Object3DPrimitive::Cone ||
         primitive == Object3DPrimitive::Torus;
@@ -2065,14 +2066,16 @@ void PropertiesPanel::refresh_object3d_controls()
     geometry_form_->setRowVisible(spn_object3d_segments_, object3d && round);
     geometry_form_->setRowVisible(spn_object3d_torus_thickness_,
                                   object3d && primitive == Object3DPrimitive::Torus);
+    geometry_form_->setRowVisible(spn_object3d_arc_angle_, curved);
     geometry_form_->setRowVisible(seg_object3d_axis_, object3d && has_axis);
     /* The mesh replaces the extrusion and bevel of flat layers. */
     geometry_form_->setRowVisible(chk_geometry_extrusion_, !object3d);
     geometry_form_->setRowVisible(seg_geometry_extrusion_direction_, !object3d);
     geometry_form_->setRowVisible(chk_geometry_bevel_, !object3d);
-    /* A Custom model has no depth of its own to edit: Scale sizes it. */
+    /* A Custom model has no depth of its own to edit: Scale sizes it. That of
+     * a curved screen comes from its curve. */
     if (geometry_extrusion_depth_row_)
-        geometry_form_->setRowVisible(geometry_extrusion_depth_row_, !custom);
+        geometry_form_->setRowVisible(geometry_extrusion_depth_row_, !custom && !curved);
     if (geometry_extrusion_depth_row_) {
         if (auto *label = qobject_cast<QLabel *>(
                 geometry_form_->labelForField(geometry_extrusion_depth_row_)))
@@ -2087,6 +2090,8 @@ void PropertiesPanel::refresh_object3d_controls()
         spn_object3d_segments_->setValue(layer_->object3d_segments);
         QSignalBlocker thickness_blocker(spn_object3d_torus_thickness_);
         spn_object3d_torus_thickness_->setValue(layer_->object3d_torus_thickness);
+        QSignalBlocker arc_blocker(spn_object3d_arc_angle_);
+        spn_object3d_arc_angle_->setValue(layer_->object3d_arc_angle);
         QSignalBlocker axis_blocker(seg_object3d_axis_);
         seg_object3d_axis_->setCurrentIndex(std::clamp(layer_->object3d_axis, 0, 2));
         const QString path = QString::fromStdString(layer_->object3d_model_path);
@@ -2129,40 +2134,39 @@ void PropertiesPanel::refresh_material_controls()
 {
     if (!material_form_ || !layer_)
         return;
-    /* A custom model that brings its own materials shows them as they are:
-     * their values and maps are read from the file, not edited here. */
+    /* A custom model that brings its own materials: the rows show and edit
+     * the one picked in the list (model-material-controls.inc). */
     const bool from_model = fxm::object3d::layer_uses_model_materials(*layer_);
     if (lbl_material_from_model_)
         lbl_material_from_model_->setVisible(from_model);
     const bool lit = layer_->material_accepts_lights;
-    const bool editable = lit && !from_model;
-    if (spn_material_alpha_) {
-        if (QWidget *row = spn_material_alpha_->parentWidget()) {
-            row->setEnabled(!from_model);
-            if (QWidget *label = material_form_->labelForField(row))
-                label->setEnabled(!from_model);
-        }
-    }
-    for (QToolButton *button : btn_material_maps_) {
-        if (button)
-            button->setEnabled(!from_model);
-    }
-    if (appearance_content_)
-        appearance_content_->setEnabled(!from_model);
-    /* Layers that do not accept lights have no surface response. Alpha
-     * still applies to them. */
-    for (QWidget *control : std::initializer_list<QWidget *> {
-             spn_material_specular_,
-             spn_material_metallic_, spn_material_roughness_,
-             spn_material_ior_,
-             spn_material_normal_strength_, btn_material_emissive_color_,
-             spn_material_emissive_intensity_}) {
+    /* A model's rows are set once, below: a field that is disabled even for a
+     * moment loses the focus, and with it what is being typed or dragged. */
+    const auto enable_row = [this](QWidget *control, bool enabled) {
         QWidget *row = control ? control->parentWidget() : nullptr;
         if (!row)
-            continue;
-        row->setEnabled(editable);
+            return;
+        row->setEnabled(enabled);
         if (QWidget *label = material_form_->labelForField(row))
-            label->setEnabled(editable);
+            label->setEnabled(enabled);
+    };
+    if (appearance_content_)
+        appearance_content_->setEnabled(!from_model);
+    if (!from_model) {
+        enable_row(spn_material_alpha_, true);
+        for (QToolButton *button : btn_material_maps_) {
+            if (button)
+                button->setEnabled(true);
+        }
+        /* Layers that do not accept lights have no surface response. Alpha
+         * still applies to them. */
+        for (QWidget *control : std::initializer_list<QWidget *> {
+                 spn_material_specular_,
+                 spn_material_metallic_, spn_material_roughness_,
+                 spn_material_ior_,
+                 spn_material_normal_strength_, btn_material_emissive_color_,
+                 spn_material_emissive_intensity_})
+            enable_row(control, lit);
     }
     if (chk_material_accepts_shadows_)
         chk_material_accepts_shadows_->setEnabled(lit);
@@ -2173,6 +2177,7 @@ void PropertiesPanel::refresh_material_controls()
             layer_->material_accepts_shadows && layer_->material_casts_shadows);
     if (chk_material_alpha_shadows_)
         chk_material_alpha_shadows_->setEnabled(layer_->material_casts_shadows);
+    refresh_model_material_controls(from_model, lit);
 }
 
 void PropertiesPanel::refresh_material_preview()
@@ -2221,6 +2226,23 @@ void PropertiesPanel::refresh_material_preview()
     for (std::size_t i = 0; i < maps.size(); ++i)
         state.maps[i] = QString::fromUtf8(maps[i]->c_str());
     state.normal_strength = layer.material_normal_strength;
+    fxm::object3d::ModelMaterial material;
+    if (shown_model_material(material)) {
+        QImage albedo(8, 8, QImage::Format_ARGB32_Premultiplied);
+        albedo.fill(material.diffuse_map.empty() || material.diffuse_edited
+                        ? model_material_color(material) : QColor(Qt::white));
+        state.albedo_path.clear();
+        state.albedo = albedo;
+        state.specular = material.specular;
+        state.metallic = material.has_metallic ? material.metallic : 0.0;
+        state.roughness = material.roughness;
+        state.emissive = model_material_emission(material);
+        state.emissive_intensity = model_material_glows(material) ? material.emission_strength : 0.0;
+        state.normal_strength = material.normal_strength;
+        state.maps.fill(QString());
+        for (std::size_t i = 0; i < kModelMapSlots.size(); ++i)
+            state.maps[i] = QString::fromUtf8((material.*kModelMapSlots[i].map).c_str());
+    }
     material_preview_->set_state(state);
 }
 

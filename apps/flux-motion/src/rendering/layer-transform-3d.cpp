@@ -20,6 +20,10 @@
 namespace fxm::transform3d {
 namespace {
 
+/* What ScopedCameraPlayback set for this thread. */
+thread_local const std::vector<CameraPlayback> *t_camera_playback = nullptr;
+
+
 constexpr double kEpsilon = 1.0e-8;
 
 const Layer *find_layer(const Title &title, const std::string &id)
@@ -260,6 +264,34 @@ struct CameraMatrices {
     float ortho_half_height = 1.0f;
 };
 
+/* The operator's adjustment of a camera: moved as it faces (up stays up, as on
+ * a pedestal), then turned. The same as flux::render::adjusted(). */
+void adjust_camera(const CameraPlayback &by, QVector3D &position,
+                   QVector3D &forward, QVector3D &up)
+{
+    const float yaw = std::atan2(forward.x(), forward.z());
+    position += QVector3D(std::cos(yaw), 0.0f, -std::sin(yaw)) * by.right;
+    position += forward * by.forward;
+    position.setY(position.y() - by.up);
+    if (by.pan != 0.0f) {
+        const float c = std::cos(qDegreesToRadians(by.pan));
+        const float s = std::sin(qDegreesToRadians(by.pan));
+        const auto turned = [c, s](const QVector3D &v) {
+            return QVector3D(v.x() * c + v.z() * s, v.y(), v.z() * c - v.x() * s);
+        };
+        forward = turned(forward);
+        up = turned(up);
+    }
+    if (by.tilt != 0.0f) {
+        const float c = std::cos(qDegreesToRadians(by.tilt));
+        const float s = std::sin(qDegreesToRadians(by.tilt));
+        const QVector3D level =
+            (up - forward * QVector3D::dotProduct(forward, up)).normalized();
+        up = level * c - forward * s;
+        forward = (forward * c + level * s).normalized();
+    }
+}
+
 CameraMatrices camera_matrices(const Title &title, const TitleCamera &camera,
                                double title_time, int canvas_width = 0,
                                int canvas_height = 0,
@@ -272,7 +304,8 @@ CameraMatrices camera_matrices(const Title &title, const TitleCamera &camera,
 
     const double w = std::max(1, canvas_width > 0 ? canvas_width : title.width);
     const double h = std::max(1, canvas_height > 0 ? canvas_height : title.height);
-    const double t = std::max(0.0, title_time);
+    const CameraPlayback *play = camera_playback(camera.id);
+    const double t = std::max(0.0, play && play->timed ? play->time : title_time);
     const double authored_focal = std::max(1.0, camera.focal_length.evaluate(t));
     const double zoom = std::max(0.0001, camera.zoom.evaluate(t));
     const double focal = authored_focal * zoom;
@@ -337,6 +370,9 @@ CameraMatrices camera_matrices(const Title &title, const TitleCamera &camera,
         forward = axis_orientation.rotatedVector(forward);
         up = axis_orientation.rotatedVector(up);
     }
+    if (play)
+        adjust_camera(*play, position, forward, up);
+    const double closer = play ? std::max(0.05f, play->zoom) : 1.0;
     result.view.lookAt(position, position + forward, up);
     result.position = position;
 
@@ -354,8 +390,8 @@ CameraMatrices camera_matrices(const Title &title, const TitleCamera &camera,
     result.near_clip = near_plane;
     result.far_clip = far_plane;
     if (result.projection_mode == CameraProjection::Orthographic) {
-        const float half_w = static_cast<float>(w / (2.0 * zoom));
-        const float half_h = static_cast<float>(h / (2.0 * zoom));
+        const float half_w = static_cast<float>(w / (2.0 * zoom * closer));
+        const float half_h = static_cast<float>(h / (2.0 * zoom * closer));
         result.ortho_half_width = half_w;
         result.ortho_half_height = half_h;
         result.projection.ortho(-half_w, half_w, -half_h, half_h,
@@ -364,10 +400,13 @@ CameraMatrices camera_matrices(const Title &title, const TitleCamera &camera,
         const double exact_fov = qRadiansToDegrees(
             2.0 * std::atan(h / (2.0 * focal)));
         const double requested_fov = camera.field_of_view.evaluate(t);
-        const double fov = camera.use_canvas_default
+        double fov = camera.use_canvas_default
             ? exact_fov
             : std::clamp(requested_fov > 0.0 ? requested_fov : exact_fov,
                          0.1, 179.0);
+        if (closer != 1.0)
+            fov = qRadiansToDegrees(2.0 * std::atan(
+                std::tan(qDegreesToRadians(fov * 0.5)) / closer));
         result.vertical_fov = static_cast<float>(fov);
         result.projection.perspective(result.vertical_fov,
                                       result.aspect,
@@ -834,6 +873,27 @@ std::string resolved_layer_camera_id(const Title &title, const Layer &layer,
         : local_time(title, layer, title_time);
     const std::string evaluated = layer.camera_assignment.evaluate(t);
     return evaluated.empty() ? layer.camera_id : evaluated;
+}
+
+ScopedCameraPlayback::ScopedCameraPlayback(
+    const std::vector<CameraPlayback> &cameras)
+    : before_(t_camera_playback)
+{
+    t_camera_playback = cameras.empty() ? nullptr : &cameras;
+}
+
+ScopedCameraPlayback::~ScopedCameraPlayback()
+{
+    t_camera_playback = before_;
+}
+
+const CameraPlayback *camera_playback(const std::string &camera_id)
+{
+    if (t_camera_playback)
+        for (const CameraPlayback &play : *t_camera_playback)
+            if (play.camera_id == camera_id)
+                return &play;
+    return nullptr;
 }
 
 CameraProjection evaluated_camera_projection(const TitleCamera &camera,

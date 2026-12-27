@@ -30,6 +30,7 @@
 *.pdb
 *.ilk
 *.obj
+!apps/flux-motion/data/virtual-sets/models/*.obj
 *.o
 *.zip
 *.tar

@@ -21,6 +21,157 @@ bool title_source_uncue(obs_source_t *source)
     return true;
 }
 
+bool title_source_join(obs_source_t *source, obs_source_t *other)
+{
+    TitleSourceData *to = nullptr;
+    const TitleSourceData *from = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_title_source_instances_mutex);
+        const auto a = g_title_source_instances.find(source);
+        const auto b = g_title_source_instances.find(other);
+        if (a == g_title_source_instances.end() || b == g_title_source_instances.end())
+            return false;
+        to = a->second;
+        from = b->second;
+    }
+    if (to == from || to->title_id != from->title_id || to->editor_transport_controlled ||
+        from->editor_transport_controlled || from->initial_title_state_pending)
+        return false;
+    to->playhead = from->playhead;
+    to->playing = from->playing;
+    to->playback_reverse = from->playback_reverse;
+    to->playback_state.store(from->playback_state.load());
+    to->cue_phase = from->cue_phase;
+    to->cue_outro_end = from->cue_outro_end;
+    to->cue_intro_end = from->cue_intro_end;
+    to->manual_uncue = from->manual_uncue;
+    to->manual_uncue_floor = from->manual_uncue_floor;
+    to->waiting_for_cue = from->waiting_for_cue;
+    to->active_cue_row = from->active_cue_row;
+    to->cue_timer_row = from->cue_timer_row;
+    to->cue_timer_elapsed_seconds = from->cue_timer_elapsed_seconds;
+    to->cue_timer_started_at = from->cue_timer_started_at;
+    to->seen_cue_revision = from->seen_cue_revision;
+    to->force_cue_state_sync = from->force_cue_state_sync;
+    to->initial_title_state_pending = to->activation_cue_pending = false;
+    to->local_cue_control = clone_title_snapshot(from->local_cue_control);
+    to->local_cue_authored_revision = from->local_cue_authored_revision;
+    to->local_cue_model_revision = from->local_cue_model_revision;
+    /* The version on air, not one saved since. */
+    to->program_state = from->program_state;
+    to->program_state.title = clone_title_snapshot(from->program_state.title);
+    to->program_title_generation = from->program_title_generation;
+    to->program_identity_cue_revision = from->program_identity_cue_revision;
+    to->program_identity_cue_row = from->program_identity_cue_row;
+    to->program_identity_revision = from->program_identity_revision;
+    to->program_authored_identity = from->program_authored_identity;
+    to->program_authored_instance = from->program_authored_instance;
+    to->program_render_dirty = true;
+    to->external_cue_command.store(from->external_cue_command.load());
+    to->external_cue_active.store(from->external_cue_active.load());
+    to->external_cue_ending.store(from->external_cue_ending.load());
+    to->external_cue_remaining.store(from->external_cue_remaining.load());
+    set_source_output_visible(to, from->output_visible.load(), "joined");
+    to->dirty = to->first_frame_pending = true;
+    return true;
+}
+
+#ifdef FXM_HAS_FLUX_RENDER
+/* -1: the user's preference; a host's choice, or FLUX_MOTION_RAYTRACE=0. */
+static std::atomic<int> g_ray_tracing{qEnvironmentVariable("FLUX_MOTION_RAYTRACE") == QStringLiteral("0") ? 0 : -1};
+static bool ray_tracing_on()
+{
+    const int choice = g_ray_tracing.load(std::memory_order_relaxed);
+    return choice < 0 ? TitlePreferences::ray_tracing_enabled() : choice == 1;
+}
+static std::atomic<int> g_ray_reconstruction{-1}; /* -1: the preference */
+static std::atomic<int> g_upscaling{-1};          /* likewise: upscaler * 8 + quality */
+#endif
+
+void title_source_set_live_host()
+{
+    g_live_host.store(true);
+}
+
+void title_source_set_drawn(obs_source_t *source, bool drawn)
+{
+    std::lock_guard<std::mutex> lock(g_title_source_instances_mutex);
+    for (const auto &[instance, data] : g_title_source_instances)
+        if (instance == source)
+            data->host_draws.store(drawn, std::memory_order_release);
+}
+
+void title_source_set_ray_tracing(bool on)
+{
+#ifdef FXM_HAS_FLUX_RENDER
+    if (g_ray_tracing.exchange(on ? 1 : 0) == (on ? 1 : 0))
+        return;
+    std::lock_guard<std::mutex> lock(g_title_source_instances_mutex);
+    for (const auto &[source, data] : g_title_source_instances)
+        data->dirty = true;
+#else
+    UNUSED_PARAMETER(on);
+#endif
+}
+
+void title_source_set_ray_reconstruction(bool on)
+{
+#ifdef FXM_HAS_FLUX_RENDER
+    if (g_ray_reconstruction.exchange(on ? 1 : 0) == (on ? 1 : 0))
+        return;
+    std::lock_guard<std::mutex> lock(g_title_source_instances_mutex);
+    for (const auto &[source, data] : g_title_source_instances)
+        data->dirty = true;
+#else
+    UNUSED_PARAMETER(on);
+#endif
+}
+
+bool title_source_ray_reconstruction_installed()
+{
+#ifdef FXM_HAS_FLUX_RENDER
+    return flux::render::Renderer::reconstructionInstalled();
+#else
+    return false;
+#endif
+}
+
+void title_source_set_upscaling(int upscaler, int quality)
+{
+#ifdef FXM_HAS_FLUX_RENDER
+    const int wanted = std::clamp(upscaler, 0, 2) * 8 + std::clamp(quality, 0, 4);
+    if (g_upscaling.exchange(wanted) == wanted)
+        return;
+    std::lock_guard<std::mutex> lock(g_title_source_instances_mutex);
+    for (const auto &[source, data] : g_title_source_instances)
+        data->dirty = true;
+#else
+    UNUSED_PARAMETER(upscaler);
+    UNUSED_PARAMETER(quality);
+#endif
+}
+
+bool title_source_upscaler_installed(int upscaler)
+{
+#ifdef FXM_HAS_FLUX_RENDER
+    return flux::render::Renderer::upscalerInstalled(static_cast<flux::render::Upscaler>(upscaler));
+#else
+    UNUSED_PARAMETER(upscaler);
+    return false;
+#endif
+}
+
+bool title_source_is_preparing(obs_source_t *source)
+{
+    std::lock_guard<std::mutex> lock(g_title_source_instances_mutex);
+    const auto it = g_title_source_instances.find(source);
+    if (it == g_title_source_instances.end())
+        return false;
+    const auto *data = it->second;
+    return data->shown_on_display.load(std::memory_order_acquire) &&
+           data->output_visible.load(std::memory_order_acquire) && data->diagnostic_successful_render_serial == 0;
+}
+
 TitleSourceCueStatus title_source_cue_status(obs_source_t *source)
 {
     std::lock_guard<std::mutex> lock(g_title_source_instances_mutex);
@@ -29,7 +180,8 @@ TitleSourceCueStatus title_source_cue_status(obs_source_t *source)
         return {};
     auto *data = it->second;
     return {true, data->external_cue_active.load(), data->external_cue_ending.load(),
-            (data->external_cue_command.load() != 0 || data->external_command_in_flight.load()), data->external_cue_remaining.load()};
+            (data->external_cue_command.load() != 0 || data->external_command_in_flight.load()), data->external_cue_remaining.load(),
+            data->pending_program_changes.load(std::memory_order_acquire)};
 }
 
 static std::shared_ptr<Title> source_external_cue_control(

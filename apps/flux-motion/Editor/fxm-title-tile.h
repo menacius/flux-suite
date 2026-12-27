@@ -40,8 +40,9 @@ inline int title_scene_window_count(const Title &title)
 {
     int count = 0;
     for (const auto &layer : title.layers)
-        if (layer && layer->use_as_scene_mask &&
-            layer_type_can_be_scene_mask(layer->type))
+        if (layer && ((layer->use_as_scene_mask &&
+                       layer_type_can_be_scene_mask(layer->type)) ||
+                      layer_has_scene_surface(*layer)))
             ++count;
     return count;
 }
@@ -183,6 +184,7 @@ inline QString title_tile_type_label(const Title &title)
     case TitleGraphicType::Graphic: return fxm_tr("OBSTitles.GraphicTypeGraphic");
     case TitleGraphicType::Mask: return fxm_tr("OBSTitles.GraphicTypeMask");
     case TitleGraphicType::Stinger: return fxm_tr("OBSTitles.GraphicTypeStinger");
+    case TitleGraphicType::VirtualSet: return fxm_tr("OBSTitles.GraphicTypeVirtualSet");
     default: return QStringLiteral("Title");
     }
 }

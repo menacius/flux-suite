@@ -221,7 +221,7 @@ QString locate_obs_data_directory(const QString &graphics_module_path)
 StandaloneObsGraphicsRuntime::StandaloneObsGraphicsRuntime(
     QString obs_bin_root, std::uint32_t canvas_width,
     std::uint32_t canvas_height, std::uint32_t fps_num,
-    std::uint32_t fps_den)
+    std::uint32_t fps_den, std::uint32_t adapter)
 {
     graphics_module_path_ = locate_obs_graphics_module(std::move(obs_bin_root));
     if (graphics_module_path_.isEmpty()) {
@@ -286,7 +286,9 @@ StandaloneObsGraphicsRuntime::StandaloneObsGraphicsRuntime(
         graphics_module_path_).toUtf8();
     obs_video_info video{};
     video.graphics_module = module_path.constData();
-    video.adapter = 0;
+    /* DXGI adapter index; a host sharing textures with this device passes
+     * the index of its own GPU. */
+    video.adapter = adapter;
     video.fps_num = std::max<std::uint32_t>(1, fps_num);
     video.fps_den = std::max<std::uint32_t>(1, fps_den);
     /* This reset exists only to create libobs's graphics device; individual

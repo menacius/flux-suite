@@ -690,6 +690,8 @@ void CanvasPreview::draw_ruler_mouse_indicators(QPainter &p, const QRectF &canva
 
 void CanvasPreview::mouseDoubleClickEvent(QMouseEvent *ev)
 {
+    if (ev && begin_editor_3d_navigation(ev)) /* a drag begun twice in a row */
+        return;
     if (ev->button() == Qt::LeftButton &&
         !inline_text_layer_id_.empty() &&
         !inline_text_suspended_for_gradient_ &&
@@ -839,7 +841,7 @@ void CanvasPreview::mousePressEvent(QMouseEvent *ev)
         return;
     }
 
-    if (begin_3d_gizmo_drag(ev))
+    if (begin_3d_gizmo_drag(ev) || choose_scene_camera(ev))
         return;
 
     /*

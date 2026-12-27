@@ -43,6 +43,8 @@ struct ModelMaterial {
     std::string material_name;
     bool has_diffuse_color = false;          /* Kd */
     std::uint32_t diffuse_color = 0xFFFFFFFFu; /* ARGB */
+    /* Chosen in Flux: sRGB, and it tints the map. A file's is linear. */
+    bool diffuse_edited = false;
     std::string diffuse_map;                 /* map_Kd */
     bool has_specular = false;               /* Ks, as Specular 0-1 */
     double specular = 0.5;
@@ -57,7 +59,13 @@ struct ModelMaterial {
     double normal_strength = 1.0;            /* their -bm */
     bool has_emission = false;               /* Ke, not black */
     std::uint32_t emission_color = 0xFFFFFFFFu; /* ARGB */
+    bool emission_color_edited = false;      /* sRGB, as diffuse_edited */
+    bool srgb_colors = false;                /* the file's are sRGB: Blender scenes */
+    double emission_strength = 1.0;          /* times the colour; a file's
+                                              * counts in ray tracing only */
+    bool emission_strength_edited = false;
     std::string emission_map;                /* map_Ke */
+    bool emission_scene = false;             /* Layer::material_emissive_scene */
     bool has_alpha = false;                  /* d, or 1 - Tr */
     double alpha = 1.0;
     bool has_ior = false;                    /* Ni */
@@ -85,8 +93,29 @@ struct ModelInfo : ModelMaterial {
     std::vector<std::string> missing_textures;
 };
 
-/* A Custom model whose file brings its own materials. Those are drawn as
- * they are and are not edited in Flux. */
+/* Puts the user's changes over a material of a model file. */
+void apply_material_edit(ModelMaterial &material, const ObjectMaterialEdit &edit);
+
+/* The colour as the pickers show it: a file's linear one in sRGB. */
+std::uint32_t shown_color(std::uint32_t argb, bool edited);
+
+/* The changes to the material of this name; null when there are none. */
+const ObjectMaterialEdit *find_material_edit(const Layer &layer, const std::string &name);
+
+/* A surface that shows a live scene. It is one of the graphic's scene masks to
+ * whoever shows it: `id` is unique among them. */
+struct SceneSurface {
+    std::string id;
+    std::string name;     /* for the user */
+    std::string layer_id;
+    std::string material; /* of the model; empty: the layer's own */
+};
+
+/* Those of a layer. Safe on any thread; may read the model file. */
+std::vector<SceneSurface> scene_surfaces(const Layer &layer);
+
+/* A Custom model whose file brings its own materials. They are drawn instead
+ * of the layer's, with Layer::object3d_material_edits over them. */
 bool layer_uses_model_materials(const Layer &layer);
 
 /* Lowest alpha among the model's materials (1 when it has none). */
@@ -105,7 +134,8 @@ void apply_model_base_size(Layer &layer, const ModelInfo &info);
 void apply_model_material(Layer &layer, const ModelInfo &info);
 
 /* Z size of a 3D Object layer's mesh for a layer box. A Custom model keeps
- * its own proportions; other primitives use the stored depth. */
+ * its own proportions and a curved screen is as deep as its curve; other
+ * primitives use the stored depth. */
 double layer_mesh_depth(const Layer &layer, double box_width,
                         double box_height, double stored_depth);
 
@@ -113,7 +143,10 @@ double layer_mesh_depth(const Layer &layer, double box_width,
  * edges, 2 flat facets. crease_degrees is the sharp-edge limit for 1. */
 Mesh build_primitive(Object3DPrimitive primitive, int segments,
                      double torus_thickness_percent, int axis, int shade,
-                     double crease_degrees);
+                     double crease_degrees, double arc_degrees = 90.0);
+
+/* Depth of a curved screen over its width. */
+double curved_screen_depth(double arc_degrees);
 
 /* Reads a model file (cached by path, object, size and modification time):
  * a Wavefront OBJ, or a Blender scene (.blend) of which `object` names the
@@ -131,7 +164,8 @@ std::shared_ptr<const Mesh> load_obj_mesh(const std::string &path, int shade,
 /* Reads only what the editor shows about a model. */
 ModelInfo read_model_info(const std::string &path, const std::string &object = {});
 
-/* The same for a Custom layer's model and scene object. */
+/* The same for a Custom layer's model and scene object, with the layer's
+ * changes in `materials`. */
 ModelInfo read_layer_model_info(const Layer &layer);
 
 /* A mesh object a model file offers (Blender scenes). */

@@ -1,32 +1,64 @@
-# Blender 4.5.3 LTS MTL File: 'None'
+# Blender 5.3.1 MTL File: 'None'
 # www.blender.org
 
 newmtl Black_Metal
-Kd 0.035000 0.037000 0.042000
+Kd 0.022000 0.023000 0.026000
 Ks 0.500000 0.500000 0.500000
 Ke 0.000000 0.000000 0.000000
 Ni 1.500000
 d 1.000000
 illum 3
-Pr 0.350000
-Pm 0.800000
+Pr 0.380000
+Pm 0.300000
 Ps 0.000000
 Pc 0.000000
 Pcr 0.030000
 aniso 0.000000
 anisor 0.000000
 
-newmtl City_View
-Kd 0.000000 0.000000 0.000000
+newmtl Brass
+Kd 0.720000 0.500000 0.240000
 Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+Pr 0.280000
+Pm 1.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+
+newmtl Cream_Fabric
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
 Ni 1.500000
 d 1.000000
 illum 2
-Pr 1.000000
 Pm 0.000000
 Ps 0.000000
 Pc 0.000000
 Pcr 0.030000
 aniso 0.000000
 anisor 0.000000
-map_Ke ../textures/city_dusk.jpg
+map_Kd ../textures/fabric_cream.jpg
+map_Pr ../textures/fabric_cream_roughness.jpg
+map_Bump -bm 0.500000 ../textures/fabric_cream_normal.jpg
+
+newmtl Walnut
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/walnut.jpg
+map_Pr ../textures/walnut_roughness.jpg
+map_Bump -bm 0.800000 ../textures/walnut_normal.jpg

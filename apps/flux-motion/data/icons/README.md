@@ -6,7 +6,7 @@ The exception is the paragraph set Tabler has no glyphs for: `text-justify-*`, `
 
 `variable-font.svg` is also drawn for Flux Motion, as Tabler has no variable-font glyph.
 
-The title type icons, `title-type-{graphic,mask,text,stinger}.svg`, are supplied Flux Motion artwork (64 px grid, filled), recolored like the rest.
+The title type icons, `title-type-{graphic,mask,text,stinger}.svg`, are supplied Flux Motion artwork (64 px grid, filled), recolored like the rest; `title-type-virtual-set.svg` is drawn to match them.
 
 The timeline icons (layer switches, `layer-dimension-*`, matte modes, `play`, `pause`, keyframe and frame stepping) are likewise supplied Flux Motion artwork.
 

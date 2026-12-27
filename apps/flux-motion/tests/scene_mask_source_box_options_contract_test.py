@@ -21,10 +21,10 @@ def test_scene_mask_source_options_are_persistent():
     ):
         assert field in RUNTIME
     for suffix in ("box_mode", "box_anchor"):
-        assert f'scene_mask_key(layer->id, "{suffix}")' in RUNTIME
-        assert f'scene_mask_key(layer->id, "{suffix}")' in SOURCE
-    assert 'scene_mask_key(layer->id, "crop_when_outside_box")' not in RUNTIME
-    assert 'scene_mask_key(layer->id, "crop_when_outside_box")' not in SOURCE
+        assert f'scene_mask_key(target.id, "{suffix}")' in RUNTIME
+        assert f'scene_mask_key(target.id, "{suffix}")' in SOURCE
+    assert 'scene_mask_key(layer->id, "crop_when_outside_box")' not in RUNTIME.replace("target.id", "layer->id")
+    assert 'crop_when_outside_box' not in SOURCE
 
 
 def test_all_requested_fit_modes_are_exposed():

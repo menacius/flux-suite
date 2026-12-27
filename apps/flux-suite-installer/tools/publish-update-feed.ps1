@@ -122,6 +122,7 @@ foreach ($Product in $Offline.products) {
         } else { $null }
         archives = @($Published.archives)
     }
+    if ($Product.PSObject.Properties['platforms']) { $Products[-1]['platforms'] = @($Product.platforms) }
 }
 
 $PublishedInstaller = Publish-CurrentArtifact 'installer' $InstallerVersion $InstallerPath '.exe'

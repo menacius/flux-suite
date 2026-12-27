@@ -1,0 +1,59 @@
+<resources>
+    <string name="title_short">Τηλεχειριστήριο Teleprompter</string>
+
+    <string name="connect_title">Σύνδεση με το Flux Broadcaster</string>
+    <string name="connect_help">Στον υπολογιστή, άνοιξε Ρυθμίσεις → Teleprompter και ενεργοποίησε τον απομακρυσμένο έλεγχο στο δίκτυο. Οι δύο συσκευές πρέπει να είναι στο ίδιο δίκτυο.</string>
+    <string name="scan">Εύρεση υπολογιστών</string>
+    <string name="scanning">Αναζήτηση…</string>
+    <string name="none_found">Δεν βρέθηκε υπολογιστής. Έλεγξε ότι ο απομακρυσμένος έλεγχος είναι ενεργός ή γράψε τη διεύθυνση παρακάτω.</string>
+    <string name="address">Διεύθυνση IP υπολογιστή</string>
+    <string name="port">Θύρα</string>
+    <string name="code">Κωδικός σύζευξης</string>
+    <string name="code_help">Τα 6 ψηφία στις Ρυθμίσεις → Teleprompter</string>
+    <string name="connect">Σύνδεση</string>
+    <string name="untitled">Κείμενο χωρίς τίτλο</string>
+
+    <string name="status_connecting">Σύνδεση…</string>
+    <string name="status_connected">Συνδεδεμένο</string>
+    <string name="status_lost">Η σύνδεση χάθηκε, νέα προσπάθεια…</string>
+    <string name="error_unreachable">Ο υπολογιστής δεν απαντά. Έλεγξε τη διεύθυνση, το δίκτυο και ότι ο απομακρυσμένος έλεγχος είναι ενεργός.</string>
+    <string name="error_code">Λάθος κωδικός σύζευξης.</string>
+
+    <string name="play">Αναπαραγωγή</string>
+    <string name="pause">Παύση</string>
+    <string name="stop">Διακοπή</string>
+    <string name="restart">Από την αρχή</string>
+    <string name="previous_marker">Προηγούμενος δείκτης</string>
+    <string name="next_marker">Επόμενος δείκτης</string>
+    <string name="speed">Ταχύτητα</string>
+    <string name="speed_value">%d px/s</string>
+    <string name="slower">Πιο αργά</string>
+    <string name="faster">Πιο γρήγορα</string>
+    <string name="text_size">Μέγεθος κειμένου</string>
+    <string name="size_value">%d px</string>
+    <string name="smaller">Μικρότερο κείμενο</string>
+    <string name="larger">Μεγαλύτερο κείμενο</string>
+    <string name="progress">Πρόοδος</string>
+    <string name="mode_buttons">Κουμπιά</string>
+    <string name="mode_slider">Ρυθμιστικό</string>
+    <string name="hold_back">Κράτα για πίσω</string>
+    <string name="hold_forward">Κράτα για μπροστά</string>
+    <string name="slider_help">Σύρε για κύλιση. Άφησε για να σταματήσει.</string>
+
+    <string name="settings">Ρυθμίσεις</string>
+    <string name="back">Πίσω</string>
+    <string name="load_script">Φόρτωση κειμένου</string>
+    <string name="script_url">Διεύθυνση Etherpad ή απλού κειμένου</string>
+    <string name="load">Φόρτωση</string>
+    <string name="load_sent">Στάλθηκε στο Flux Broadcaster</string>
+    <string name="keep_awake">Η οθόνη μένει αναμμένη</string>
+    <string name="keep_awake_help">Η οθόνη δεν σβήνει όσο η εφαρμογή είναι ανοιχτή</string>
+    <string name="disconnect">Αποσύνδεση</string>
+    <string name="version">Έκδοση %s</string>
+    <string name="theme">Θέμα</string>
+    <string name="theme_system">Συστήματος</string>
+    <string name="theme_light">Φωτεινό</string>
+    <string name="theme_dark">Σκοτεινό</string>
+    <string name="full_screen">Πλήρης οθόνη</string>
+    <string name="full_screen_help">Κρύβει τις γραμμές κατάστασης και πλοήγησης. Σύρε από την άκρη για να εμφανιστούν.</string>
+</resources>

@@ -539,6 +539,10 @@ void title_gpu_render_session_destroy(TitleGpuRenderSession *session)
         pair.second.transform_grid_key.clear();
     }
     clear_runtime_scene_mask_rasters_locked(session);
+    session->scene_surfaces.clear();
+    for (auto &entry : session->surface_placeholders)
+        gs_texture_destroy(entry.second.texture);
+    session->surface_placeholders.clear();
     /* After every raster has dropped its borrowed frame. */
     release_chart_mesh_prebuilds(session);
     session->effect_cache_bytes = 0;
@@ -940,12 +944,10 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
     live_ids.reserve(needed_ids.size());
     const qint64 clock_second = QDateTime::currentSecsSinceEpoch();
 
-    for (const auto &layer_ptr : session->title.layers) {
-        if (!layer_ptr)
-            continue;
-        const Layer &source_layer = *layer_ptr;
-        Layer runtime_layer;
-        const Layer *runtime_layer_ptr = &source_layer;
+    /* The layer with its text transitions as animators; null: it is as it
+     * was authored. */
+    const auto with_text_transitions = [](const Layer &source_layer) {
+        std::unique_ptr<Layer> runtime_layer;
         const bool has_text_transition_descriptor = std::any_of(
             source_layer.transitions.begin(), source_layer.transitions.end(),
             [](const LayerTransition &transition) {
@@ -955,21 +957,15 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
             (source_layer.type == LayerType::Text ||
              source_layer.type == LayerType::Clock ||
              source_layer.type == LayerType::Ticker)) {
-            runtime_layer = source_layer;
-            runtime_layer.text_animators =
+            runtime_layer = std::make_unique<Layer>(source_layer);
+            runtime_layer->text_animators =
                 resolved_text_transition_animator_stack(
                     source_layer.transitions, source_layer.text_animators,
                     source_layer.in_time, source_layer.out_time);
-            runtime_layer_ptr = &runtime_layer;
         }
-        const Layer &layer = *runtime_layer_ptr;
-        const std::string id = gpu_session_layer_id(layer);
-        if (needed_ids.find(id) == needed_ids.end())
-            continue;
-        live_ids.insert(id);
-        auto &entry = session->layers[id];
-        const double layer_time = gpu_layer_render_time(
-            session->title, layer, session->time);
+        return runtime_layer;
+    };
+    const auto base_layer_of = [](const Layer &layer) {
         Layer base_key_layer = layer;
         /* Pixel effects are evaluated after the reusable base raster and must
          * not invalidate that raster. Trim Paths is different: it changes the
@@ -984,13 +980,56 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
                     return effect.type != LayerEffectType::TrimPaths;
                 }),
             base_key_layer.effects.end());
+        return base_key_layer;
+    };
+
+    /* A changed model (each cue is one) has every layer's content read again:
+     * several at a time, or a large title takes longer than a frame. */
+    std::unordered_map<std::string, std::string> fingerprints;
+    if (model_changed && needed_ids.size() > 3) {
+        std::vector<std::pair<const Layer *, std::string *>> work;
+        fingerprints.reserve(needed_ids.size());
+        for (const auto &layer : session->title.layers) {
+            if (!layer)
+                continue;
+            const std::string id = gpu_session_layer_id(*layer);
+            if (needed_ids.find(id) == needed_ids.end())
+                continue;
+            const auto added = fingerprints.try_emplace(id);
+            if (added.second)
+                work.push_back({layer.get(), &added.first->second});
+        }
+        std::for_each(std::execution::par, work.begin(), work.end(),
+                      [&](const auto &item) {
+                          const auto runtime = with_text_transitions(*item.first);
+                          *item.second = layer_render_fingerprint(
+                              base_layer_of(runtime ? *runtime : *item.first));
+                      });
+    }
+
+    for (const auto &layer_ptr : session->title.layers) {
+        if (!layer_ptr)
+            continue;
+        const auto runtime_layer = with_text_transitions(*layer_ptr);
+        const Layer &layer = runtime_layer ? *runtime_layer : *layer_ptr;
+        const std::string id = gpu_session_layer_id(layer);
+        if (needed_ids.find(id) == needed_ids.end())
+            continue;
+        live_ids.insert(id);
+        auto &entry = session->layers[id];
+        const double layer_time = gpu_layer_render_time(
+            session->title, layer, session->time);
+        const Layer base_key_layer = base_layer_of(layer);
         /* Authored content belongs to the immutable model snapshot. Reusing
          * its fingerprint avoids serializing every layer on every time tick.
          * Evaluated properties, media clocks and file revisions still enter
          * the time-dependent key below on each update. */
         if (model_changed || entry.content_fingerprint.empty() ||
             entry.content_fingerprint_revision != session->model_revision) {
-            entry.content_fingerprint = layer_render_fingerprint(base_key_layer);
+            const auto known = fingerprints.find(id);
+            entry.content_fingerprint = known != fingerprints.end()
+                ? std::move(known->second)
+                : layer_render_fingerprint(base_key_layer);
             entry.content_fingerprint_revision = session->model_revision;
             entry.effect_fingerprint.clear();
         }
@@ -1094,8 +1133,10 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
         }
         if (layer.use_as_scene_mask)
             key += session->scene_mask_placeholder_preview_enabled
-                ? "|scene-mask-placeholder-preview=1"
-                : "|scene-mask-placeholder-preview=0";
+                ? "|scene-mask-placeholder-preview=1|color=" +
+                      std::to_string(scene_mask_placeholder_color()) +
+                      "|name=" + layer.name
+                : std::string("|scene-mask-placeholder-preview=0");
 
         /* Moving/rotating a layer or one of its parents changes only the GPU
          * world matrix. Keep the existing transform-neutral raster and avoid
@@ -1594,6 +1635,14 @@ void title_gpu_render_session_set_camera_override(
      * stay valid. */
     session->model_revision = std::numeric_limits<uint64_t>::max();
     session->frame_dirty = true;
+}
+
+void title_gpu_render_session_camera_moved(TitleGpuRenderSession *session)
+{
+    if (!session || session->destroying.load())
+        return;
+    std::lock_guard<std::mutex> lock(session->mutex);
+    session->frame_dirty = true; ++session->static_epoch;
 }
 
 void title_gpu_render_session_update(TitleGpuRenderSession *session,
