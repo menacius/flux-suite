@@ -393,12 +393,34 @@ AVBufferRef *MediaSource::hardwareDevice()
     return ref;
 }
 
-MediaSource::MediaSource(MediaSettings settings, D3D12Context *gpu)
-    : m_settings(std::move(settings)), m_network(isNetwork(m_settings.path)), m_d3d12(gpu)
+namespace {
+/* What the settings play: the playlist, or the one file; sections put right. */
+std::vector<MediaItem> items_of(const MediaSettings &settings)
 {
+    std::vector<MediaItem> items = settings.playlist;
+    if (items.empty())
+        items.push_back({settings.path, settings.in, settings.out});
+    for (MediaItem &item : items) {
+        item.in = std::max(0.0, item.in);
+        if (item.out <= item.in || MediaSource::isNetwork(item.path))
+            item.out = 0;
+        else
+            item.out = std::max(item.out, item.in + 0.1); /* a few pictures at least */
+        if (MediaSource::isNetwork(item.path))
+            item.in = 0;
+    }
+    return items;
+}
+} // namespace
+
+MediaSource::MediaSource(MediaSettings settings, D3D12Context *gpu)
+    : m_settings(std::move(settings)), m_network(false), m_items(items_of(m_settings)), m_d3d12(gpu)
+{
+    openItemLocked(0);
+    m_network = isNetwork(m_playing.path);
     /* Not in the mixer until the file shows it has sound. */
     m_audio->setHasSound(false);
-    setGpuName("the media file " + m_settings.path);
+    setGpuName("the media file " + m_playing.path);
     m_thread = std::thread([this] { run(); });
 }
 
@@ -426,7 +448,7 @@ std::string MediaSource::status() const
     if (!m_info.empty() && m_status != "Playing")
         text += " · " + m_status;
     if (playlistLocked())
-        text += " · " + std::to_string(m_item + 1) + "/" + std::to_string(m_settings.playlist.size());
+        text += " · " + (m_detached ? std::string("–") : std::to_string(m_item + 1)) + "/" + std::to_string(m_items.size());
     if (m_waiting)
         text += " · Ready";
     else if (m_paused)
@@ -440,7 +462,9 @@ MediaSource::State MediaSource::state() const
 {
     std::lock_guard lock(m_mutex);
     State s;
-    s.duration = m_duration;
+    s.in = m_playing.in;
+    s.fileDuration = m_duration;
+    s.duration = std::max(0.0, endLocked() - m_playing.in);
     s.waiting = m_waiting;
     s.preloaded = m_memory ? m_memory->loaded() : -1.0;
     s.decoded = m_decodedShare;
@@ -448,26 +472,110 @@ MediaSource::State MediaSource::state() const
     s.ended = m_ended;
     s.live = m_network;
     if (playlistLocked()) {
-        s.index = m_item;
-        s.count = int(m_settings.playlist.size());
+        s.index = m_detached ? -1 : m_item;
+        s.count = int(m_items.size());
     }
     s.hasVideo = m_hasVideo;
     s.hasAudio = m_hasAudio;
     s.fileVideo = m_fileVideo;
     s.fileAudio = m_fileAudio;
-    if (m_waiting)
-        s.position = 0;
-    else if (m_paused)
-        s.position = m_pausedPosition;
-    else if (m_pauseAt > 0)
-        s.position = m_pauseAtPosition;
-    else if (m_ended)
-        s.position = m_duration;
-    else
-        s.position = std::max(0.0, media::now_seconds() - m_base);
-    if (m_duration > 0)
-        s.position = std::min(s.position, m_duration);
+    s.position = m_waiting && !m_looking ? 0.0 : std::max(0.0, placeLocked() - m_playing.in);
+    if (s.duration > 0)
+        s.position = std::min(s.position, s.duration);
     return s;
+}
+
+double MediaSource::placeLocked() const
+{
+    if (m_waiting)
+        return m_waitClock - m_base;
+    if (m_paused)
+        return m_pausedPosition;
+    if (m_pauseAt > 0)
+        return m_pauseAtPosition;
+    if (m_ended)
+        return endLocked();
+    return std::max(0.0, media::now_seconds() - m_base);
+}
+
+double MediaSource::endLocked() const
+{
+    if (m_playing.out <= 0)
+        return m_duration;
+    return m_duration > 0 ? std::min(m_playing.out, m_duration) : m_playing.out;
+}
+
+void MediaSource::openItemLocked(int index)
+{
+    m_item = std::clamp(index, 0, int(m_items.size()) - 1);
+    m_detached = false;
+    m_playing = m_items[std::size_t(m_item)];
+}
+
+void MediaSource::takeSectionLocked()
+{
+    if (!m_detached && m_items[std::size_t(m_item)].path == m_playing.path)
+        m_playing = m_items[std::size_t(m_item)];
+    /* The file is another now, shorter than where its section starts. */
+    if (m_duration > 0 && m_playing.in > m_duration - 0.1)
+        m_playing.in = m_playing.out = 0;
+}
+
+void MediaSource::changeItemsLocked(std::vector<MediaItem> items)
+{
+    const MediaItem before = m_detached ? m_playing : m_items[std::size_t(m_item)];
+    const std::vector<MediaItem> old = std::exchange(m_items, std::move(items));
+    m_history.clear();
+    /* What plays, wherever it is now: the same section of the same file, else
+     * the file with a section that was not in the list (its section was
+     * changed), nearest to where it was. */
+    const auto find = [&](bool section) {
+        int best = -1;
+        for (int i = 0; i < int(m_items.size()); ++i) {
+            const MediaItem &item = m_items[std::size_t(i)];
+            if ((section ? item == before
+                         : item.path == before.path && std::find(old.begin(), old.end(), item) == old.end()) &&
+                (best < 0 || std::abs(i - m_item) < std::abs(best - m_item)))
+                best = i;
+        }
+        return best;
+    };
+    int at = find(true);
+    if (at < 0)
+        at = find(false);
+    if (at < 0) {
+        /* Taken off the list. On air it plays out, and then comes the item
+         * that is in its place now; off air that one opens at once. */
+        m_detached = true;
+        if (!m_onAir) {
+            m_target = m_item < int(m_items.size()) ? m_item : 0;
+            m_command = Command::Item;
+        }
+        return;
+    }
+    m_item = at;
+    m_detached = false;
+    const MediaItem &now = m_items[std::size_t(at)];
+    if (now == m_playing)
+        return;
+    if (m_waiting) {
+        m_playing = now;
+        if (!m_looking) {
+            m_waitAt = 0;
+            m_command = Command::Wait;
+        }
+        return;
+    }
+    const double place = placeLocked();
+    /* Sound and pictures up to a second ahead may be handed over already. */
+    const double margin = pausedLocked() ? 0.0 : 1.0;
+    if (m_ended || (place >= now.in - 0.01 && (now.out <= 0 || place <= now.out - margin))) {
+        m_playing = now;
+    } else if (!m_onAir) {
+        m_playing = now;
+        m_keepPaused = pausedLocked();
+        m_command = Command::Restart;
+    } /* else this pass plays on as it was; the next one takes it */
 }
 
 double MediaSource::clockLocked() const
@@ -495,38 +603,32 @@ void MediaSource::startLocked(double time)
 
 void MediaSource::setOnAir(OnAir state, double timeSeconds)
 {
-    if (m_network)
-        return;
     {
         std::lock_guard lock(m_mutex);
-        /* It stops by the same rule it starts by: as the transition away
-         * starts, at its transition point, or when it is over. */
-        const bool leaving = state == OnAir::Leaving || state == OnAir::LeavingPastPoint;
+        m_onAir = state != OnAir::Off;
+        if (m_network)
+            return;
+        /* Once in the program it plays until the transition away is over. */
         bool on = state != OnAir::Off;
-        if (m_settings.start == MediaStart::WithProgram)
-            on = on && !leaving;
-        else if (m_settings.start == MediaStart::AfterTransition)
-            on = state == OnAir::On || leaving;
+        if (m_settings.start == MediaStart::AfterTransition)
+            on = state == OnAir::On;
         else if (m_settings.start == MediaStart::AtTransitionPoint)
             /* Once started it goes on, also if the T-bar is taken back. */
             on = state == OnAir::On || state == OnAir::PastPoint ||
-                 (m_started && (state == OnAir::Entering || state == OnAir::Leaving));
-        const bool gone = m_leaving && state == OnAir::Off;
-        if (on == m_started && !gone)
+                 (m_started && state == OnAir::Entering);
+        if (on == m_started)
             return;
         m_started = on;
         if (on) {
             m_keepPaused = false;
             if (m_held)
                 m_pauseAt = -1; /* sought while held: it goes on from there */
-            if (m_leaving) {
-                /* Taken back while still in sight: on from where it stopped. */
-                if (m_held)
-                    m_command = m_paused ? Command::Play : Command::None;
-            } else if (m_looking) {
+            if (m_looking) {
                 m_looking = m_held = false;
                 m_command = Command::Restart;
-            } else if (m_waiting)
+            } else if (m_waiting && m_command == Command::Wait)
+                m_command = Command::Restart; /* on its way to a new start */
+            else if (m_waiting)
                 /* A little before the frame's time, so that pictures at the
                  * canvas's own rate fall clearly inside their frames. */
                 startLocked(timeSeconds - 0.002);
@@ -536,12 +638,9 @@ void MediaSource::setOnAir(OnAir state, double timeSeconds)
                 m_command = Command::None; /* not paused yet: just go on */
             else if (m_settings.restartOnActive)
                 m_command = Command::Restart;
-            m_held = m_leaving = false;
+            m_held = false;
         } else if (m_settings.start != MediaStart::Always) {
-            /* Still in sight it stops on its picture; back to the start
-             * only once it is gone. */
-            m_leaving = state != OnAir::Off;
-            if (!m_leaving && m_settings.restartOnActive) {
+            if (m_settings.restartOnActive) {
                 m_held = false;
                 m_waitAt = 0;
                 m_command = Command::Wait;
@@ -583,7 +682,11 @@ void MediaSource::apply(const MediaSettings &settings)
         m_settings.start = settings.start;
         m_settings.bufferSeconds = settings.bufferSeconds;
         m_settings.playlistMode = settings.playlistMode;
-        if (startNow)
+        if (std::vector<MediaItem> items = items_of(settings); items != m_items)
+            changeItemsLocked(std::move(items));
+        if (startNow && m_command == Command::Wait)
+            m_command = Command::Restart;
+        else if (startNow)
             startLocked(media::now_seconds());
         if (closedLocked())
             m_command = Command::Close;
@@ -604,7 +707,9 @@ void MediaSource::play()
          * not to be replaced by going on from the old place. */
         if (m_command == Command::Seek || m_command == Command::Restart)
             return;
-        if (m_waiting)
+        if (m_command == Command::Wait) /* on its way to stand somewhere */
+            m_command = m_looking ? Command::Seek : Command::Restart;
+        else if (m_waiting)
             startLocked(media::now_seconds());
         else if (m_paused)
             m_command = Command::Play;
@@ -622,7 +727,9 @@ void MediaSource::play()
 
 int MediaSource::nextItemLocked()
 {
-    const int count = int(m_settings.playlist.size());
+    const int count = int(m_items.size());
+    if (m_detached)
+        return m_item < count ? m_item : count > 1 && m_settings.playlistMode == PlaylistMode::Once ? -1 : 0;
     if (count < 2)
         return -1;
     switch (m_settings.playlistMode) {
@@ -643,9 +750,9 @@ int MediaSource::nextItemLocked()
 
 int MediaSource::previousItemLocked()
 {
-    const int count = int(m_settings.playlist.size());
+    const int count = int(m_items.size());
     if (count < 2)
-        return -1;
+        return m_detached ? 0 : -1;
     if (m_settings.playlistMode == PlaylistMode::Shuffle && !m_history.empty()) {
         const int back = m_history.back();
         m_history.pop_back();
@@ -658,10 +765,13 @@ void MediaSource::next()
 {
     {
         std::lock_guard lock(m_mutex);
-        const int item = nextItemLocked();
+        /* Asked for, it is the next one also while an item repeats. */
+        const int item = m_settings.playlistMode == PlaylistMode::RepeatOne && playlistLocked() && !m_detached
+                             ? (m_item + 1) % int(m_items.size())
+                             : nextItemLocked();
         if (item < 0)
             return;
-        if (m_settings.playlistMode == PlaylistMode::Shuffle)
+        if (m_settings.playlistMode == PlaylistMode::Shuffle && !m_detached)
             m_history.push_back(m_item);
         m_target = item;
         m_command = Command::Item;
@@ -686,9 +796,9 @@ void MediaSource::select(int index)
 {
     {
         std::lock_guard lock(m_mutex);
-        if (!playlistLocked() || index < 0 || index >= int(m_settings.playlist.size()))
+        if (!playlistLocked() || index < 0 || index >= int(m_items.size()))
             return;
-        if (m_settings.playlistMode == PlaylistMode::Shuffle)
+        if (m_settings.playlistMode == PlaylistMode::Shuffle && !m_detached)
             m_history.push_back(m_item);
         m_target = index;
         m_command = Command::Item;
@@ -726,7 +836,7 @@ void MediaSource::seek(double seconds, bool keepPaused)
         m_keepPaused = keepPaused && pausedLocked();
         m_looking = false;
         m_command = Command::Seek;
-        m_seekTo = std::max(0.0, seconds);
+        m_seekTo = m_playing.in + std::max(0.0, seconds);
     }
     m_wake.notify_all();
 }
@@ -878,7 +988,7 @@ bool MediaSource::decodeAll(Decoder &d, Decoded &out)
         m_decodedShare = -1;
         if (!m_stop && out.bytes > budget)
             std::fprintf(stderr, "Flux Broadcaster: %s does not fit in memory decoded; it plays from the file\n",
-                         m_settings.path.c_str());
+                         m_playing.path.c_str());
         return false;
     }
     /* Each sound a little ahead of the pictures, as read live. */
@@ -900,6 +1010,7 @@ void MediaSource::hold(double seconds)
         m_keepPaused = false;
         m_looking = true;
         m_waitAt = std::max(0.0, seconds);
+        m_seekTo = m_playing.in + m_waitAt; /* for a play() that comes before it stands there */
         m_command = Command::Wait;
     }
     m_wake.notify_all();
@@ -933,8 +1044,10 @@ void MediaSource::run()
                 m_status = "Closed while inactive";
                 m_resume = false;
                 m_command = Command::None;
-                m_paused = m_ended = m_waiting = m_held = m_leaving = false;
+                m_paused = m_ended = m_waiting = m_held = false;
                 m_pauseAt = -1;
+                if (m_detached)
+                    openItemLocked(m_item < int(m_items.size()) ? m_item : 0);
                 lock.unlock();
                 clearPicture();
                 clearFrames();
@@ -952,12 +1065,12 @@ void MediaSource::run()
             std::lock_guard lock(m_mutex);
             settings = m_settings;
             m_advance = false;
-            m_network = isNetwork(m_settings.path);
+            m_network = isNetwork(m_playing.path);
             /* A stream's stamps (whole milliseconds, a sender's clock)
              * jitter; a file's are exact. */
             setRegularize(m_network);
             if (m_network)
-                describeLive(m_settings.path, 0, "the network or the sender");
+                describeLive(m_playing.path, 0, "the network or the sender");
             resume = m_resume;
             if (!settings.preload)
                 m_memory.reset();
@@ -973,7 +1086,7 @@ void MediaSource::run()
         if (m_network) {
             av_dict_set(&options, "rw_timeout", "5000000", 0);
             av_dict_set(&options, "timeout", "5000000", 0);
-            if (m_settings.path.rfind("rtsp", 0) == 0)
+            if (m_playing.path.rfind("rtsp", 0) == 0)
                 av_dict_set(&options, "rtsp_transport", "tcp", 0);
         }
         if (!resume)
@@ -986,7 +1099,7 @@ void MediaSource::run()
             decoder.abort = true;
         });
         if (!m_network && settings.preload) {
-            auto memory = FileInMemory::open(m_settings.path);
+            auto memory = FileInMemory::open(m_playing.path);
             {
                 std::lock_guard lock(m_mutex);
                 m_memory = memory;
@@ -996,7 +1109,7 @@ void MediaSource::run()
                 decoder.format->pb = decoder.io;
             }
         }
-        int result = avformat_open_input(&decoder.format, m_settings.path.c_str(), nullptr, &options);
+        int result = avformat_open_input(&decoder.format, m_playing.path.c_str(), nullptr, &options);
         av_dict_free(&options);
         if (result >= 0)
             result = avformat_find_stream_info(decoder.format, nullptr);
@@ -1063,8 +1176,12 @@ void MediaSource::run()
                 decoder.video = ctx;
                 char line[160];
                 const double fps = av_q2d(stream->avg_frame_rate);
-                std::snprintf(line, sizeof line, "%d×%d%s%.4g fps · %s%s", ctx->width, ctx->height,
-                              fps > 0 ? " · " : "", fps > 0 ? fps : 0.0, codec->name, hardware ? " (GPU)" : "");
+                char rate[32] = "";
+                const bool cover = stream->disposition & AV_DISPOSITION_ATTACHED_PIC;
+                if (fps > 0 && !cover)
+                    std::snprintf(rate, sizeof rate, " · %.4g fps", fps);
+                std::snprintf(line, sizeof line, "%d×%d%s · %s%s", ctx->width, ctx->height, rate, codec->name,
+                              hardware && !cover ? " (GPU)" : "");
                 info = line;
             }
             if (!decoder.video)
@@ -1134,15 +1251,32 @@ void MediaSource::run()
             m_command = Command::None;
         } else if (m_command == Command::Item) {
             m_command = Command::None;
-            m_item = m_target;
-            m_settings.path = m_settings.playlist[std::size_t(m_item)];
+            openItemLocked(m_target);
         } else if (skip && !m_stop && !closedLocked()) {
-            if (m_settings.playlistMode == PlaylistMode::Shuffle)
+            const int item = nextItemLocked();
+            if (m_settings.playlistMode == PlaylistMode::Shuffle && !m_detached)
                 m_history.push_back(m_item);
-            m_item = nextItemLocked();
-            m_settings.path = m_settings.playlist[std::size_t(m_item)];
+            if (item >= 0) /* the list may be another by now */
+                openItemLocked(item);
         }
     }
+}
+
+MediaFileInfo probe_media(const std::string &path)
+{
+    MediaFileInfo info;
+    AVFormatContext *format = nullptr;
+    if (avformat_open_input(&format, path.c_str(), nullptr, nullptr) < 0)
+        return info;
+    if (avformat_find_stream_info(format, nullptr) >= 0) {
+        info.video = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0) >= 0;
+        info.audio = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0) >= 0;
+        info.opened = info.video || info.audio;
+        if (format->duration != AV_NOPTS_VALUE && format->duration > 0)
+            info.duration = double(format->duration) / AV_TIME_BASE;
+    }
+    avformat_close_input(&format);
+    return info;
 }
 
 bool MediaSource::playOnce(Decoder &d)
@@ -1186,9 +1320,6 @@ bool MediaSource::playOnce(Decoder &d)
     /* Where the stream ends: the picture's end when there is a picture (the
      * sound of AAC runs a little longer), else the sound's. */
     double endPts = startPts, endVideoPts = startPts;
-    /* Where the pass starts, likewise: a loop lasts from the first to the
-     * last timestamp, which need not be the file's start time. */
-    double firstPts = 1e300, firstVideoPts = 1e300;
     double lastVideo = -1e300, lastAudioEnd = -1e300;
     bool anchored = !m_network;
     bool resume = false;
@@ -1197,6 +1328,7 @@ bool MediaSource::playOnce(Decoder &d)
         resume = std::exchange(m_resume, false);
         /* Opened again where it was: its clock goes on as it is. */
         if (!resume) {
+            takeSectionLocked();
             if (!m_network && m_settings.start != MediaStart::Always && !m_started)
                 waitLocked();
             else
@@ -1218,9 +1350,14 @@ bool MediaSource::playOnce(Decoder &d)
         std::lock_guard lock(m_mutex);
         return m_base;
     };
+    /* The cover of a sound file: one picture, whatever the time. The sound
+     * sets the pace there. */
+    const bool still =
+        d.video && d.videoStream >= 0 && (d.format->streams[d.videoStream]->disposition & AV_DISPOSITION_ATTACHED_PIC);
+    const bool moving = d.video && !still;
     /* A file with both: picture packets wait here while the sound is
      * decoded ahead of them. */
-    const bool readsAhead = !cached && !m_network && d.video && d.audio;
+    const bool readsAhead = !cached && !m_network && moving && d.audio;
     std::deque<AVPacket *> pictures;
     const auto dropPictures = [&] {
         for (AVPacket *&packet : pictures)
@@ -1233,16 +1370,58 @@ bool MediaSource::playOnce(Decoder &d)
     } guard{dropPictures};
     bool atEnd = false;
 
-    /* Plays from a position, seconds from the start, or waits there. */
-    const auto seekTo = [&](double to, bool wait = false) {
+    /* Where the section ends, a time stamp; and which streams have come to it
+     * (in a pass that has begun to end it stays where it is). */
+    double sectionEnd = 1e300;
+    bool videoDone = false, audioDone = false, pastEnd = false;
+    const auto newPass = [&] { videoDone = audioDone = pastEnd = false; };
+    /* The first time stamp of the stream that sets the pace, seen when the
+     * file was played from its start. */
+    bool fromStart = !resume;
+    double head = 1e300;
+
+    /* A new place in the file: its first picture may take a moment to decode
+     * (all since the key frame before it). Until it is there the sound is
+     * held, and if it comes late the clock starts with it, so neither loses
+     * its beginning. */
+    const bool anchors = !cached && !m_network && moving;
+    bool anchoring = anchors && !resume;
+    struct HeldSound {
+        std::vector<float> samples;
+        std::uint32_t frames;
+        double pts;
+    };
+    std::vector<HeldSound> held;
+    double heldSeconds = 0;
+    /* With m_mutex held. pts: of what is there first. */
+    const auto anchorLocked = [&](double pts) {
+        if (!anchoring)
+            return;
+        anchoring = false;
+        const double late = media::now_seconds() + 0.02 - (m_base + std::max(pts, skipUntil) - startPts);
+        if (late > 0 && !m_waiting) {
+            m_base += late;
+            if (m_pauseAt > 0)
+                m_pauseAt += late;
+        }
+        for (const HeldSound &sound : held)
+            m_audio->pushSamples(sound.samples.data(), sound.frames, m_base + sound.pts - startPts);
+        held.clear();
+        heldSeconds = 0;
+    };
+
+    /* Plays from a position, seconds from the start, or waits there; ByRule:
+     * waits if the program has yet to start it. */
+    enum class Then { Play, Wait, ByRule };
+    const auto seekTo = [&](double to, Then then = Then::Play) {
         double position = to;
-        double duration;
+        double end;
         {
             std::lock_guard lock(m_mutex);
-            duration = m_duration;
+            end = endLocked();
         }
-        if (duration > 0)
-            position = std::min(position, std::max(0.0, duration - 0.05));
+        if (end > 0)
+            position = std::min(position, std::max(0.0, end - 0.05));
         position = std::max(0.0, position);
         const std::int64_t target = std::int64_t((startPts + position) * AV_TIME_BASE);
         avformat_seek_file(d.format, -1, INT64_MIN, target, target, 0);
@@ -1256,7 +1435,14 @@ bool MediaSource::playOnce(Decoder &d)
         skipAudio = -1e300;
         lastVideo = lastAudioEnd = -1e300;
         showFirst = true;
+        newPass();
+        held.clear();
+        heldSeconds = 0;
+        anchoring = anchors;
+        fromStart = position <= 0;
         std::lock_guard lock(m_mutex);
+        const bool wait =
+            then == Then::Wait || (then == Then::ByRule && m_settings.start != MediaStart::Always && !m_started);
         m_waiting = false;
         m_base = media::now_seconds() + kPreroll - position;
         if (wait) {
@@ -1269,7 +1455,7 @@ bool MediaSource::playOnce(Decoder &d)
         /* A restart or seek of a paused file leaves it paused, once the
          * picture of the new place has been shown. */
         m_pauseAt = m_keepPaused && !wait ? media::now_seconds() + kPreroll + 0.25 : -1;
-        m_pauseAtPosition = to;
+        m_pauseAtPosition = position;
         m_keepPaused = false;
     };
     /* Waits until `lead` seconds before a time stamp plays; false when a
@@ -1310,6 +1496,7 @@ bool MediaSource::playOnce(Decoder &d)
     const auto submitPicture = [&](QueuedFrame q, double pts) {
         std::lock_guard lock(m_mutex);
         if (!m_network) {
+            anchorLocked(pts);
             q.time = fileTime(pts);
             if (m_waiting && showFirst) {
                 QueuedFrame first = q;
@@ -1410,7 +1597,7 @@ bool MediaSource::playOnce(Decoder &d)
     /* A looping file with a picture ends where the picture ends: the sound
      * past it (AAC padding) would push the next pass's sound late. */
     double audioCut = 1e300;
-    if (d.video && d.videoStream >= 0) {
+    if (moving && d.videoStream >= 0) {
         const AVStream *vs = d.format->streams[d.videoStream];
         if (vs->duration > 0 && vs->duration != AV_NOPTS_VALUE)
             audioCut = double((vs->start_time != AV_NOPTS_VALUE ? vs->start_time : 0) + vs->duration) * av_q2d(vs->time_base);
@@ -1440,38 +1627,63 @@ bool MediaSource::playOnce(Decoder &d)
         const int converted = swr_convert(d.swr, out, capacity, const_cast<const std::uint8_t **>(f->extended_data),
                                           f->nb_samples);
         std::lock_guard lock(m_mutex);
-        const double cut = ((m_settings.loop ? audioCut : 1e300) - (pts - delay)) * media::kAudioRate;
-        const int keep = cut < double(converted) ? std::max(0, int(std::lround(cut))) : converted;
+        const double cut =
+            (std::min(sectionEnd, m_settings.loop ? audioCut : 1e300) - (pts - delay)) * media::kAudioRate;
+        int keep = cut < double(converted) ? std::max(0, int(std::lround(cut))) : converted;
         if (keep <= 0)
             return;
+        /* The part of a block before the place sought (a block of FLAC is a
+         * tenth of a second). */
+        const double early = (std::max(skipUntil + 0.001, skipAudio) - (pts - delay)) * media::kAudioRate;
+        if (early >= 1.0) {
+            const int skipped = early < double(keep) ? int(std::lround(early)) : keep;
+            if (skipped >= keep)
+                return;
+            samples.erase(samples.begin(), samples.begin() + std::ptrdiff_t(skipped) * media::kAudioChannels);
+            keep -= skipped;
+            pts += double(skipped) / media::kAudioRate;
+            if (m_network)
+                time += double(skipped) / media::kAudioRate;
+        }
+        m_audioEnd = pts - delay + double(keep) / media::kAudioRate - startPts;
+        if (anchoring) {
+            held.push_back({std::move(samples), std::uint32_t(keep), pts - delay});
+            heldSeconds += double(keep) / media::kAudioRate;
+            /* No picture in sight: the sound does not wait for ever. */
+            if (heldSeconds > 2.0)
+                anchorLocked(held.front().pts);
+            return;
+        }
         if (!m_network)
             time = fileTime(pts);
         m_audio->pushSamples(samples.data(), std::uint32_t(keep), time - delay);
-        m_audioEnd = pts - delay + double(keep) / media::kAudioRate - startPts;
     };
 
     /* Takes the decoded frames out of a decoder. False: a command came. */
     /* One frame, at its time stamp: handed over when it is due. False: a
      * command came. */
     const auto process = [&](AVFrame *frame, bool video, double pts, double length) {
+            if (pts >= sectionEnd - 0.0005) {
+                (video ? videoDone : audioDone) = true;
+                return true;
+            }
+            if (fromStart && (video || !moving))
+                head = std::min(head, pts);
             if (video)
                 lastVideo = pts;
             else
                 lastAudioEnd = pts + length;
             endPts = std::max(endPts, pts + length);
-            firstPts = std::min(firstPts, pts);
-            if (video) {
+            if (video)
                 endVideoPts = std::max(endVideoPts, pts + length);
-                firstVideoPts = std::min(firstVideoPts, pts);
-            }
-            if (pts < (video ? skipUntil : std::max(skipUntil, skipAudio)))
+            if (video ? pts < skipUntil && !still : pts + length <= std::max(skipUntil, skipAudio))
                 return true;
             const double time = clockOf(pts);
             /* Files keep only a little ahead of the clock. The picture sets
              * the pace when there is one: a video decoder holds frames back
              * (reordering), so the sound, read alongside, runs ahead of it,
              * and waiting on the sound would starve the picture. */
-            if (!m_network && (video || !d.video) && !waitUntil(pts, video ? kLead : 2 * kLead))
+            if (!m_network && (video || !moving) && !waitUntil(pts, video ? kLead : 2 * kLead))
                 return false;
             if (video)
                 deliverVideo(frame, time, pts);
@@ -1513,7 +1725,9 @@ bool MediaSource::playOnce(Decoder &d)
             waiting = m_waiting;
             paused = m_paused;
             /* What was decoded ahead plays on; go on from where it ends. */
-            position = paused ? m_pausedPosition : std::max(0.0, media::now_seconds() + kLead - m_base);
+            position = waiting  ? m_waitClock - m_base
+                       : paused ? m_pausedPosition
+                                : std::max(0.0, media::now_seconds() + kLead - m_base);
             if (m_duration > 0)
                 position = std::min(position, std::max(0.0, m_duration - 0.05));
             if (paused)
@@ -1522,15 +1736,18 @@ bool MediaSource::playOnce(Decoder &d)
         if (waiting) {
             clearFrames();
             m_audio->clear();
-        } else if (position > 0) {
+        }
+        if (position > 0) {
             const std::int64_t target = std::int64_t((startPts + position) * AV_TIME_BASE);
             avformat_seek_file(d.format, -1, INT64_MIN, target, target, 0);
             skipUntil = startPts + position - 0.001;
-            if (!paused) {
+            if (!paused && !waiting) {
                 std::lock_guard lock(m_mutex);
-                skipAudio = startPts + m_audioEnd - 0.001;
+                skipAudio = startPts + m_audioEnd;
             }
         }
+    } else if (!m_network && m_playing.in > 0) {
+        seekTo(m_playing.in, Then::ByRule);
     }
 
     while (!m_stop) {
@@ -1542,8 +1759,13 @@ bool MediaSource::playOnce(Decoder &d)
                 return false;
             command = m_command;
             m_command = Command::None;
-            if (command == Command::None && m_pauseAt > 0 && media::now_seconds() >= m_pauseAt)
+            if (command == Command::None && m_pauseAt > 0 && media::now_seconds() >= m_pauseAt && !anchoring)
                 command = Command::Pause;
+            /* A pass begins: with the section as it is set now. */
+            if (command == Command::Restart || command == Command::Wait)
+                takeSectionLocked();
+            if (!videoDone && !audioDone && !pastEnd)
+                sectionEnd = m_playing.out > 0 && !m_network ? startPts + m_playing.out : 1e300;
             /* Paused from here on, for a play() that comes right now. */
             if (command == Command::Pause) {
                 if (!m_paused) {
@@ -1558,7 +1780,8 @@ bool MediaSource::playOnce(Decoder &d)
         if (command == Command::Restart) {
             if (m_network)
                 return false;
-            seekTo(0);
+            seekTo(m_playing.in);
+            continue;
         } else if (command == Command::Seek) {
             double to;
             {
@@ -1566,14 +1789,22 @@ bool MediaSource::playOnce(Decoder &d)
                 to = m_seekTo;
             }
             seekTo(to);
+            continue;
         } else if (command == Command::Item) {
-            std::lock_guard lock(m_mutex);
-            if (m_target < 0 || m_target >= int(m_settings.playlist.size()))
-                continue;
-            m_item = m_target;
-            m_settings.path = m_settings.playlist[std::size_t(m_item)];
-            m_advance = true;
-            return false;
+            {
+                std::lock_guard lock(m_mutex);
+                if (m_target < 0 || m_target >= int(m_items.size()))
+                    continue;
+                const bool same = !m_network && m_items[std::size_t(m_target)].path == m_playing.path;
+                openItemLocked(m_target);
+                if (!same) {
+                    m_advance = true;
+                    return false;
+                }
+            }
+            /* Another section of the file that is open. */
+            seekTo(m_playing.in, Then::ByRule);
+            continue;
         } else if (command == Command::Reload) {
             std::lock_guard lock(m_mutex);
             m_resume = !m_network;
@@ -1596,9 +1827,19 @@ bool MediaSource::playOnce(Decoder &d)
             double at;
             {
                 std::lock_guard lock(m_mutex);
-                at = m_waitAt;
+                at = m_playing.in + m_waitAt;
             }
-            seekTo(at, true);
+            seekTo(at, Then::Wait);
+            continue;
+        }
+
+        /* The section has played out: its end is the file's. */
+        if (videoDone)
+            dropPictures();
+        if ((videoDone || audioDone) && (videoDone || !moving) && (audioDone || !d.audio)) {
+            atEnd = true;
+            if (cached)
+                cacheIndex = cached->entries.size();
         }
 
         /* Decoded into memory: the next frame from there. */
@@ -1611,7 +1852,7 @@ bool MediaSource::playOnce(Decoder &d)
         /* Read on while the sound is not far enough ahead; else the next
          * picture, which waits for its time. */
         if (readsAhead && !pictures.empty()) {
-            bool enough = atEnd || pictures.size() >= kMaxPicturePackets;
+            bool enough = atEnd || audioDone || pictures.size() >= kMaxPicturePackets;
             if (!enough && lastAudioEnd > -1e299) {
                 std::lock_guard lock(m_mutex);
                 enough = m_base + lastAudioEnd - startPts - clockLocked() >= kAudioAhead;
@@ -1654,53 +1895,83 @@ bool MediaSource::playOnce(Decoder &d)
             }
             if (interrupted)
                 continue;
+            if (!held.empty()) {
+                std::lock_guard lock(m_mutex);
+                anchorLocked(held.front().pts);
+            }
+            /* Where this pass ends: at the section's end, unless the picture
+             * ended just before it. */
+            const bool byVideo = moving && endVideoPts > startPts;
+            double passEnd = byVideo ? endVideoPts : endPts;
+            const bool cut = videoDone || audioDone || pastEnd;
+            if (cut && (videoDone || !byVideo || sectionEnd - endVideoPts > 0.5))
+                passEnd = sectionEnd;
+            /* Never far ahead of the clock, also where a section has sound
+             * only and no picture sets the pace. */
+            if (!waitUntil(passEnd, 1.0))
+                continue;
             bool loop;
             int following = -1;
             {
                 std::lock_guard lock(m_mutex);
                 loop = m_settings.loop;
-                if (playlistLocked()) {
+                if (playlistLocked() || m_detached) {
                     /* A playlist goes on to its next item; the same item again
                      * is a loop. */
-                    loop = m_settings.playlistMode == PlaylistMode::RepeatOne;
+                    loop = m_settings.playlistMode == PlaylistMode::RepeatOne && !m_detached;
                     if (!loop)
                         following = nextItemLocked();
+                    /* The next item is a section of this file: no need to open it. */
+                    if (following >= 0 && m_items[std::size_t(following)].path == m_playing.path) {
+                        if (m_settings.playlistMode == PlaylistMode::Shuffle && !m_detached)
+                            m_history.push_back(m_item);
+                        openItemLocked(following);
+                        loop = true;
+                    }
                 }
+                if (loop)
+                    takeSectionLocked();
             }
             if (loop) {
-                const bool byVideo = d.video && firstVideoPts < 1e299;
-                const double loopLength = byVideo ? endVideoPts - firstVideoPts : endPts - std::min(firstPts, endPts);
-                /* The next pass's first timestamp lands where this pass ends:
+                /* The next pass's first time stamp lands where this pass ends:
                  * base' + first - start = base + end - start. */
-                avformat_seek_file(d.format, -1, INT64_MIN, std::int64_t(startPts * AV_TIME_BASE),
-                                   std::int64_t(startPts * AV_TIME_BASE), 0);
+                const double in = m_playing.in;
+                const double first = in > 0 ? startPts + in : head < 1e299 ? head : startPts;
+                const std::int64_t target = std::int64_t((startPts + in) * AV_TIME_BASE);
+                avformat_seek_file(d.format, -1, INT64_MIN, target, target, 0);
                 d.flush();
                 cacheIndex = 0;
                 endPts = endVideoPts = startPts;
-                firstPts = firstVideoPts = 1e300;
                 lastVideo = lastAudioEnd = -1e300;
-                skipUntil = skipAudio = -1e300;
+                skipUntil = in > 0 ? startPts + in - 0.001 : -1e300;
+                skipAudio = -1e300;
+                newPass();
+                anchoring = anchors;
+                fromStart = in <= 0;
                 /* The next pass starts where this one ends, or now if that is past. */
                 std::lock_guard lock(m_mutex);
-                m_base = std::max(m_base + loopLength, clockLocked() + kPreroll);
+                m_base = std::max(m_base + passEnd - first, clockLocked() + kPreroll - (first - startPts));
                 continue;
             }
             if (following >= 0) {
                 /* The last picture plays out, then the next item opens. */
-                if (!waitUntil(endPts, 0.0))
+                if (!waitUntil(cut ? passEnd : endPts, 0.0))
                     continue;
                 std::lock_guard lock(m_mutex);
                 if (m_command != Command::None)
                     continue;
-                if (m_settings.playlistMode == PlaylistMode::Shuffle)
+                following = nextItemLocked(); /* the list may be another by now */
+                if (following < 0)
+                    continue;
+                if (m_settings.playlistMode == PlaylistMode::Shuffle && !m_detached)
                     m_history.push_back(m_item);
-                m_item = following;
-                m_settings.path = m_settings.playlist[std::size_t(m_item)];
+                openItemLocked(following);
                 m_advance = true;
                 return false;
             }
             /* The last picture stays until it is played again. */
-            waitUntil(endPts, 0.0);
+            if (!waitUntil(cut ? passEnd : endPts, 0.0))
+                continue;
             std::unique_lock lock(m_mutex);
             m_ended = true;
             m_pauseAt = -1;
@@ -1710,8 +1981,23 @@ bool MediaSource::playOnce(Decoder &d)
             continue;
         }
 
+        /* Well past the section's end, whatever a stream has left to say
+         * (one that is shorter, or packed unevenly). */
+        if (sectionEnd < 1e299) {
+            const std::int64_t ts = d.packet->dts != AV_NOPTS_VALUE ? d.packet->dts : d.packet->pts;
+            if (ts != AV_NOPTS_VALUE &&
+                double(ts) * av_q2d(d.format->streams[d.packet->stream_index]->time_base) > sectionEnd + 3.0) {
+                av_packet_unref(d.packet);
+                atEnd = pastEnd = true;
+                continue;
+            }
+        }
+
         bool ok = true;
-        if (readsAhead && d.packet->stream_index == d.videoStream) {
+        if ((videoDone && d.packet->stream_index == d.videoStream) ||
+            (audioDone && d.packet->stream_index == d.audioStream)) {
+            /* Not needed any more. */
+        } else if (readsAhead && d.packet->stream_index == d.videoStream) {
             AVPacket *packet = av_packet_alloc();
             av_packet_move_ref(packet, d.packet);
             pictures.push_back(packet);

@@ -392,10 +392,16 @@ struct ActiveTransition {
     bool invert = false;           /* LumaWipe */
     SourceId media = 0;            /* Stinger: the video */
     float point = 0.5f;            /* Stinger: the share at which the scenes are cut */
-    /* Stinger: its sound. Out to the point and then in; crossfaded; out to
-     * the point and then cut in; or cut at the point and then faded in. */
-    enum class AudioFade { OutThenIn, Crossfade, OutThenCut, CutThenIn };
-    AudioFade audioFade = AudioFade::OutThenIn;
+    /* The sound of any kind but a cut. Own: as the kind does by itself (a
+     * stinger and a fade to colour out and then in, the rest crossfaded).
+     * Out to the transition point and then in; crossfaded; out to the point
+     * and then cut in; or cut at the point and then faded in. */
+    enum class AudioFade { Own, OutThenIn, Crossfade, OutThenCut, CutThenIn };
+    AudioFade audioFade = AudioFade::Own;
+    /* Stinger: the share of its time that its sound takes from out to in,
+     * around the point (half before it and half after; all before it for
+     * OutThenCut, all after it for CutThenIn). 0: the whole transition. */
+    float audioShare = 0;
     /* Stinger with a track matte (OBS's): the scenes mix by the matte's
      * brightness instead of cutting at the point (which is then the sound's
      * only). Horizontal: the stinger on the left of the video, the matte on
@@ -409,12 +415,12 @@ struct ActiveTransition {
     float videoEnd = 1.0f;
 };
 
-/* The level of the sound of what leaves and what comes in, with the picture:
- * fading through a colour fades one out and then the other in; a stinger as
- * it is set; the rest crossfade at equal power, which keeps the loudness of
- * two different sounds steady. */
+/* The level of the sound of what leaves and what comes in, by the
+ * transition's AudioFade, moving as its picture does. What both scenes have
+ * stays as it is, unless a stinger has a time of its own for its sound: then
+ * it goes out and comes back in too. */
 struct TransitionLevels {
-    float out = 0, in = 1;
+    float out = 0, in = 1, both = 1;
 };
 TransitionLevels transition_levels(const ActiveTransition &transition, double progress);
 

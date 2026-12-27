@@ -50,6 +50,40 @@
     editor_status_bar_ = new QStatusBar(this);
     editor_status_bar_->setObjectName(QStringLiteral("FluxMotionEditorStatusBar"));
     editor_status_bar_->setSizeGripEnabled(true);
+    /* A set that is not ray traced looks and performs differently, and
+     * nothing on the canvas says why. The layer's name selects it. */
+    ray_tracing_warning_label_ = new QLabel(editor_status_bar_);
+    ray_tracing_warning_label_->setObjectName(QStringLiteral("FluxMotionRayTracingWarning"));
+    ray_tracing_warning_label_->setTextFormat(Qt::RichText);
+    ray_tracing_warning_label_->setStyleSheet(QStringLiteral(
+        "QLabel { background: #f9a825; color: #1b1b1b; padding: 2px 8px; border-radius: 3px; font-weight: 600; }"));
+    ray_tracing_warning_label_->setText(QStringLiteral("X"));
+    ray_tracing_warning_label_->ensurePolished();
+    /* As tall as with the warning: showing it must not resize the canvas. */
+    editor_status_bar_->setMinimumHeight(ray_tracing_warning_label_->sizeHint().height() + 6);
+    ray_tracing_warning_label_->clear();
+    ray_tracing_warning_label_->hide();
+    connect(ray_tracing_warning_label_, &QLabel::linkActivated, this, [this](const QString &layer_id) {
+        if (layers_ && title_ && title_->find_layer(layer_id.toStdString()))
+            on_layer_selected(layer_id.toStdString());
+    });
+    editor_status_bar_->addWidget(ray_tracing_warning_label_);
+    /* First compilation of shaders: which one of how many. */
+    shader_progress_label_ = new QLabel(editor_status_bar_);
+    shader_progress_label_->setObjectName(QStringLiteral("FluxMotionShaderProgressLabel"));
+    shader_progress_bar_ = new QProgressBar(editor_status_bar_);
+    shader_progress_bar_->setObjectName(QStringLiteral("FluxMotionShaderProgress"));
+    shader_progress_bar_->setRange(0, 100);
+    shader_progress_bar_->setTextVisible(false);
+    shader_progress_bar_->setFixedSize(110, 6);
+    shader_progress_label_->hide();
+    shader_progress_bar_->hide();
+    editor_status_bar_->addWidget(shader_progress_label_);
+    editor_status_bar_->addWidget(shader_progress_bar_);
+    auto *shader_timer = new QTimer(editor_status_bar_);
+    shader_timer->setInterval(100);
+    connect(shader_timer, &QTimer::timeout, this, &TitleEditor::update_shader_progress);
+    shader_timer->start();
     status_diagnostics_label_ = new QLabel(editor_status_bar_);
     status_diagnostics_label_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     status_diagnostics_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);

@@ -2,6 +2,7 @@
 #include "asset-runtime.h"
 #include "effects/effect-runtime.h"
 #include "object3d-mesh.h"
+#include "flux-render/ies.h"
 
 #include <QPolygonF>
 #include <QQuaternion>
@@ -1221,6 +1222,40 @@ QMatrix4x4 layer_world_matrix(const Title &title, const Layer &layer,
                               double title_time)
 {
     return world_matrix(title, layer, title_time);
+}
+
+QVector3D light_profile_across(const TitleLight &light, const QMatrix4x4 &world,
+                               double title_time)
+{
+    const Vec3Value p = light.position.evaluate(title_time);
+    const Vec3Value t = light.target.evaluate(title_time);
+    QVector3D aim(static_cast<float>(t.x - p.x), static_cast<float>(t.y - p.y),
+                  static_cast<float>(t.z - p.z));
+    if (aim.lengthSquared() <= 0.000001f)
+        aim = QVector3D(0.0f, 0.0f, 1.0f);
+    /* The layer's X axis, brought along the shortest way from where a new light
+     * points (+Z) to the target: no jump while a target is animated. */
+    const double angle = qDegreesToRadians(light.ies_rotation.evaluate(title_time));
+    const QVector3D local = QQuaternion::rotationTo(QVector3D(0.0f, 0.0f, 1.0f), aim)
+        .rotatedVector(QVector3D(static_cast<float>(std::cos(angle)),
+                                 static_cast<float>(std::sin(angle)), 0.0f));
+    const QVector3D direction = world.mapVector(aim).normalized();
+    QVector3D across = world.mapVector(local);
+    across -= direction * QVector3D::dotProduct(across, direction);
+    if (across.lengthSquared() <= 0.000000000001f)
+        across = QVector3D::crossProduct(direction, std::abs(direction.y()) < 0.9f
+            ? QVector3D(0.0f, 1.0f, 0.0f) : QVector3D(1.0f, 0.0f, 0.0f));
+    return across.normalized();
+}
+
+float light_profile_share(const TitleLight &light, const QVector3D &direction,
+                          const QVector3D &across, const QVector3D &away)
+{
+    if (!title_light_has_profile(light))
+        return 1.0f;
+    return light.ies->at(QVector3D::dotProduct(away, across),
+                         QVector3D::dotProduct(away, QVector3D::crossProduct(direction, across)),
+                         QVector3D::dotProduct(away, direction));
 }
 
 QMatrix4x4 layer_parent_world_matrix(const Title &title, const Layer &layer,

@@ -43,6 +43,10 @@ struct EngineStats {
      * Graphics renderer's (another process, on the same GPU). */
     double gpuFrameMs = 0;
     double gpuGraphicsMs = 0;
+    /* Shaders compiled for the first time, ours and the Graphics renderer's:
+     * done, of how many; of 0 when none are. */
+    std::uint32_t shadersDone = 0;
+    std::uint32_t shadersTotal = 0;
     std::uint32_t passes = 0;  /* passes declared */
     std::uint32_t executedPasses = 0;
     std::uint64_t frames = 0;
@@ -106,6 +110,8 @@ public:
     /* Changed settings of a media source that play on where the file is
      * (not its path, buffer or anything else). False: not a media source. */
     bool updateMediaSettings(SourceId id, const SourceSettings &settings);
+    /* A camera's colours, flip, delay and closing, likewise. */
+    bool updateCameraSettings(SourceId id, const SourceSettings &settings);
     void setSourceSyncOffset(SourceId id, double seconds);
     /* A virtual set's camera and pictures changed; the set stays loaded. */
     void configureVirtualSet(SourceId id, const SourceSettings &settings,
@@ -358,7 +364,7 @@ private:
         std::array<ComPtr<ID3D12Resource>, 3> textures;
         ComPtr<ID3D12Fence> ready;
         std::uint32_t width = 0, height = 0;
-        std::uint64_t serial = 0;
+        std::uint64_t serial = 0; /* pictures drawn; the last is in texture serial % 3 */
     };
     std::map<SceneId, SceneFeedRing> m_feedRings;
 

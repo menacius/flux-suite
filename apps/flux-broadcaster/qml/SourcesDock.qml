@@ -533,9 +533,16 @@ Panel {
                         font.weight: entry.header ? Font.DemiBold : Font.Normal
                     }
                     Text {
+                        id: stateText
                         visible: text !== ""
                         Layout.fillWidth: true
                         elide: Text.ElideRight
+                        /* A problem that does not fit is read by pointing at it. */
+                        HoverHandler { id: stateHover }
+                        ToolTip.visible: stateHover.hovered && stateText.truncated && entry.item !== null
+                                         && (entry.item.health === "warn" || entry.item.health === "bad")
+                        ToolTip.delay: 400
+                        ToolTip.text: text
                         text: entry.item ? entry.item.status || "" : ""
                         color: entry.item && entry.item.health === "bad" ? Theme.live
                              : entry.item && entry.item.health === "warn" ? Theme.warning : Theme.muted

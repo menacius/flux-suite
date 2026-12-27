@@ -89,6 +89,7 @@ class QScrollBar;
 class QMenuBar;
 class QMenu;
 class QStatusBar;
+class QProgressBar;
 class QActionGroup;
 class QVBoxLayout;
 class QTextEdit;
@@ -260,6 +261,7 @@ private:
     void perform_autosave();
     void update_autosave_timer();
     void update_statusbar_autosave_summary();
+    void update_shader_progress();
     void show_editor_activity(const QString &message, int timeout_ms = 4000);
     void set_live_editing_enabled(bool enabled);
     void save_live_edit();
@@ -562,7 +564,10 @@ private:
     QLineEdit       *title_name_edit_ = nullptr;
     QLabel          *dirty_indicator_ = nullptr;
     QStatusBar      *editor_status_bar_ = nullptr;
+    QLabel          *shader_progress_label_ = nullptr;
+    QProgressBar    *shader_progress_bar_ = nullptr;
     QLabel          *status_diagnostics_label_ = nullptr;
+    QLabel          *ray_tracing_warning_label_ = nullptr;
     QLabel          *status_activity_label_ = nullptr;
 
     QToolBar        *toolbar_   = nullptr;

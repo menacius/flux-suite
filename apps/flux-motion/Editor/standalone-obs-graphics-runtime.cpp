@@ -282,8 +282,9 @@ StandaloneObsGraphicsRuntime::StandaloneObsGraphicsRuntime(
      * not depend on OBS Studio's ../../data install layout. */
     QDir::setCurrent(obs_data_path);
 
-    const QByteArray module_path = QDir::toNativeSeparators(
-        graphics_module_path_).toUtf8();
+    /* libobs keeps the pointer, and the shader compiler asks for it later. */
+    static QByteArray module_path;
+    module_path = QDir::toNativeSeparators(graphics_module_path_).toUtf8();
     obs_video_info video{};
     video.graphics_module = module_path.constData();
     /* DXGI adapter index; a host sharing textures with this device passes

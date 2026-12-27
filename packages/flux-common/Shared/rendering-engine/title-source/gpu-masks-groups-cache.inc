@@ -312,6 +312,34 @@
         int irradiance_width = 0;
         int irradiance_height = 0;
     } environment_map;
+    /* The lights as the shaders take them, the same for every material of a
+     * draw: worked out once for a title and a time (gpu_light_slots()). */
+    struct LightSlot {
+        TitleLightType type = TitleLightType::Ambient;
+        TitleLightFalloff falloff = TitleLightFalloff::None;
+        QVector3D position;
+        QVector3D direction {0.0f, 0.0f, 1.0f};
+        QVector3D color {0.0f, 0.0f, 0.0f};
+        float intensity = 0.0f;
+        float source_size = 0.0f;
+        float falloff_start = 0.0f;
+        float falloff_distance = 1.0f;
+        float cone_outer_cos = -1.0f;
+        float cone_inner_cos = -1.0f;
+        std::shared_ptr<const flux::render::IesProfile> profile;
+        QVector3D profile_across;
+        bool enabled = false;
+    };
+    struct LightSlots {
+        std::uint64_t render_serial = 0; /* the draw they are of; 0: none */
+        const Title *title = nullptr;
+        double title_time = 0.0;
+        std::array<LightSlot, 4> lights {};
+    } light_slots;
+    /* The IES profiles of the slots as the lit effects take them (iesTable),
+     * made anew only for another profile. */
+    std::array<std::shared_ptr<const flux::render::IesProfile>, 4> ies_profiles;
+    std::array<float, 2048> ies_table {};
     /* Material image maps of one combination of files. */
     struct MaterialAtlasGpu {
         std::string state;
@@ -381,6 +409,9 @@
     /* Set while the scene is drawn mirrored: the reflection matrix and the
      * plane (normal, -offset) behind which nothing is drawn. */
     bool mirror_active = false;
+    /* What kept a set off the ray tracer, and the draw that found it. */
+    RayTracingObstacle flux_obstacle;
+    std::uint64_t flux_obstacle_serial = 0;
     QMatrix4x4 mirror_matrix;
     QVector4D mirror_clip;
     gs_texrender_t *depth_downsample_target = nullptr;
@@ -605,7 +636,8 @@ static bool queue_shader_compile_job(TitleGpuRenderSession *session,
     }
     session->shader_compile_queue.push_back(
         TitleGpuRenderSession::ShaderCompileJob{
-            id, label, std::move(run), std::move(prepare)});
+            id, label, std::move(run), std::move(prepare),
+            flux::render::ShaderProgress::instance().begin(id)});
     session->shader_compile_queued_ids.insert(id);
     ++session->shader_compile_total_jobs;
     session->shader_compile_progress_percent = shader_compile_progress_locked(session);
@@ -621,12 +653,23 @@ static bool queue_shader_compile_job(TitleGpuRenderSession *session,
     return true;
 }
 
+static std::shared_ptr<graphics_t> shader_compile_context();
+
 static void shader_compile_worker_loop(TitleGpuRenderSession *session)
 {
     if (!session)
         return;
+    /* Held while there is work, so a set's shaders share one device. */
+    std::shared_ptr<graphics_t> private_context;
     for (;;) {
         TitleGpuRenderSession::ShaderCompileJob job;
+        bool idle = false;
+        {
+            std::lock_guard<std::mutex> lock(session->shader_compile_mutex);
+            idle = session->shader_compile_queue.empty();
+        }
+        if (idle)
+            private_context.reset();
         {
             std::unique_lock<std::mutex> lock(session->shader_compile_mutex);
             session->shader_compile_cv.wait(lock, [&]() {
@@ -648,6 +691,7 @@ static void shader_compile_worker_loop(TitleGpuRenderSession *session)
         bool ok = false;
         if (job.prepare) {
             try {
+                private_context = shader_compile_context();
                 job.prepare();
             } catch (...) {
                 /* The locked compile below remains the authoritative path. */
@@ -660,6 +704,9 @@ static void shader_compile_worker_loop(TitleGpuRenderSession *session)
             ok = false;
         }
         obs_leave_graphics();
+        if (job.progress && ok)
+            job.progress->finish();
+        job.progress.reset();
         const auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - started).count();
 
@@ -728,6 +775,26 @@ static void stop_shader_compile_worker(TitleGpuRenderSession *session)
  * shaders in an on-disk cache, so compile once on a private context first. The
  * regular compile then loads from that cache. Any failure here leaves the
  * regular compile to do the whole job. */
+static std::shared_ptr<graphics_t> shader_compile_context()
+{
+    static std::mutex mutex;
+    static std::weak_ptr<graphics_t> held;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (auto context = held.lock())
+        return context;
+    struct obs_video_info video = {};
+    if (!obs_get_video_info(&video) || !video.graphics_module ||
+        !std::strstr(video.graphics_module, "d3d11"))
+        return nullptr;
+    graphics_t *context = nullptr;
+    if (gs_create(&context, video.graphics_module, video.adapter) !=
+        GS_SUCCESS)
+        return nullptr;
+    std::shared_ptr<graphics_t> made(context, gs_destroy);
+    held = made;
+    return made;
+}
+
 static void prewarm_gpu_shader_cache(const char *source, const char *filename)
 {
     static std::mutex mutex;
@@ -735,22 +802,22 @@ static void prewarm_gpu_shader_cache(const char *source, const char *filename)
     std::lock_guard<std::mutex> lock(mutex);
     if (!source || !filename || warmed.count(filename) != 0)
         return;
-    struct obs_video_info video = {};
-    if (!obs_get_video_info(&video) || !video.graphics_module ||
-        !std::strstr(video.graphics_module, "d3d11"))
-        return;
-    graphics_t *context = nullptr;
-    if (gs_create(&context, video.graphics_module, video.adapter) !=
-        GS_SUCCESS)
+    const std::shared_ptr<graphics_t> context = shader_compile_context();
+    if (!context)
         return;
     const auto started = std::chrono::steady_clock::now();
-    gs_enter_context(context);
+    gs_enter_context(context.get());
     gs_effect_t *effect = gs_effect_create(source, filename, nullptr);
     const bool ok = effect != nullptr;
-    if (effect)
+    if (effect) {
         gs_effect_destroy(effect);
+        /* The first time a cache file is opened, a virus scanner reads it:
+         * for a large effect that adds up to a second. Open them here too,
+         * not first under the shared graphics lock. */
+        if (gs_effect_t *cached = gs_effect_create(source, filename, nullptr))
+            gs_effect_destroy(cached);
+    }
     gs_leave_context();
-    gs_destroy(context);
     if (ok)
         warmed.insert(filename);
     FXM_LOG_INFO("GpuPipeline", QStringLiteral(
@@ -766,7 +833,7 @@ static bool ensure_session_shader_effect(
     TitleGpuRenderSession *session, gs_effect_t *current,
     const std::string &id, const char *label,
     const char *source, const char *filename,
-    gs_effect_t **destination, bool prewarm = false)
+    gs_effect_t **destination)
 {
     if (!session)
         return false;
@@ -794,9 +861,9 @@ static bool ensure_session_shader_effect(
             }
             return ok;
         },
-        prewarm ? std::function<void()>([source, filename]() {
+        [source, filename]() {
             prewarm_gpu_shader_cache(source, filename);
-        }) : std::function<void()>());
+        });
     if (queued)
         mark_shader_compile_pending(session, human_label.c_str());
     return false;
@@ -852,6 +919,11 @@ static gs_effect_t *session_registry_effect_or_queue(
                 session->last_error = session->last_error_storage.c_str();
             }
             return effect != nullptr;
+        },
+        [type]() {
+            std::string source, name;
+            if (TitleEffectRegistry::shader_source(type, source, name))
+                prewarm_gpu_shader_cache(source.c_str(), name.c_str());
         });
     if (queued)
         mark_shader_compile_pending(session, human_label.c_str());
@@ -891,6 +963,11 @@ static gs_effect_t *session_registry_effect_or_queue(
                 session->last_error = session->last_error_storage.c_str();
             }
             return effect != nullptr;
+        },
+        [stable_id]() {
+            std::string source, name;
+            if (TitleEffectRegistry::shader_source(stable_id, source, name))
+                prewarm_gpu_shader_cache(source.c_str(), name.c_str());
         });
     if (queued)
         mark_shader_compile_pending(session, human_label.c_str());
@@ -2057,6 +2134,11 @@ static bool render_gpu_text_raster(
                             session->last_error = error;
                     }
                     return ok;
+                },
+                []() {
+                    prewarm_gpu_shader_cache(
+                        fxm::gpu_text::Renderer::effect_source(),
+                        "obs-fxm-gpu-text.effect");
                 });
             mark_shader_compile_pending(session, "GPU text");
             entry.pending_upload = true;

@@ -1558,6 +1558,13 @@ void CanvasPreview::update_adaptive_playback_quality(
     update();
 }
 
+RayTracingObstacle CanvasPreview::ray_tracing_obstacle() const
+{
+    RayTracingObstacle obstacle;
+    title_gpu_render_session_ray_tracing_obstacle(gpu_render_session_, obstacle);
+    return obstacle;
+}
+
 CanvasPreview::DiagnosticsSample CanvasPreview::take_diagnostics_sample()
 {
     DiagnosticsSample sample;

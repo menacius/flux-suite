@@ -4,6 +4,7 @@
 #include "object3d-mesh.h"
 #include "baked-ao.h"
 #include "fxm-material-preview.h"
+#include "fxm-light-preview.h"
 #include "fxm-bevel-curve-editor.h"
 #include "title-rich-text.h"
 
@@ -638,6 +639,12 @@ private:
     QComboBox       *cmb_depth_mode_ = nullptr;
     QWidget         *three_d_controls_ = nullptr;
     QWidget         *light_options_box_ = nullptr;
+    fxm::ui::LightPreview *light_preview_ = nullptr;
+    QWidget         *row_light_ies_ = nullptr;
+    QPushButton     *btn_light_ies_ = nullptr;
+    QPushButton     *btn_light_ies_clear_ = nullptr;
+    QDoubleSpinBox  *spn_light_ies_rotation_ = nullptr;
+    QPushButton     *btn_kf_light_ies_rotation_ = nullptr;
     QCheckBox       *chk_light_enabled_ = nullptr;
     QComboBox       *cmb_light_type_ = nullptr;
     QPushButton     *btn_light_color_ = nullptr;

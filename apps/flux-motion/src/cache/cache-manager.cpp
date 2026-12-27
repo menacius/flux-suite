@@ -16,6 +16,7 @@
 #include "image-layer-utils.h"
 #include "live-text-cue-utils.h"
 #include "title-variables.h"
+#include "flux-render/ies.h"
 
 /* All Caps renders Greek without tonos (greek-caps.h). Folding a revision into
  * the key for the All Caps style retires frames cached before that rule

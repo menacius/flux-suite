@@ -786,6 +786,13 @@ std::vector<SceneSource> scene_sources(const Title &title, double title_time,
                 if (source.visibility <= 0.001)
                     continue;
             }
+            if (title_light_has_profile(light)) {
+                source.visibility *= t3::light_profile_share(
+                    light, direction, t3::light_profile_across(light, world, title_time),
+                    eye - position);
+                if (source.visibility <= 0.001)
+                    continue;
+            }
         }
         sources.push_back(source);
     }

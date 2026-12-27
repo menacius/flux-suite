@@ -331,6 +331,9 @@ set(FLUX_BROADCASTER_QML
     qml/GraphicsDock.qml
     qml/KeyerDock.qml
     qml/MediaControlsDock.qml
+    qml/MediaPlaylist.qml
+    qml/MediaSectionWindow.qml
+    qml/MediaTime.qml
     qml/CameraControls.qml
     qml/CamerasMasksDock.qml
     qml/TitleOptions.qml
@@ -410,7 +413,7 @@ foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)
     get_filename_component(qml_name "${qml_file}" NAME)
     set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_name}")
 endforeach()
-set_source_files_properties(qml/Theme.qml qml/Screens.qml qml/BlendModes.qml qml/BoundsTypes.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/Screens.qml qml/BlendModes.qml qml/BoundsTypes.qml qml/MediaTime.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 file(GLOB FLUX_BROADCASTER_ICONS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
      CONFIGURE_DEPENDS resources/icons/*.svg)

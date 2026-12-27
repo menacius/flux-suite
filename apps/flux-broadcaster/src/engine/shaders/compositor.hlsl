@@ -203,16 +203,21 @@ float4 ps_scrgb(VSOut i) : SV_Target
     return layer_output(color.y > 0.5 ? mapped : c, params.x);
 }
 
-// NV12 camera frames: Y in tex0 (R8), CbCr in tex1 (R8G8), BT.709 limited range.
+// NV12 camera and media frames: Y in tex0 (R8), CbCr in tex1 (R8G8). color.z
+// holds the picture's flags (SourcePicture::yuv): 1 full range, 2 BT.601,
+// 4 upside down; none is BT.709 limited range.
 float4 ps_nv12(VSOut i) : SV_Target
 {
-    float y = tex0.Sample(linearClamp, i.uv).r;
-    float2 cbcr = tex1.Sample(linearClamp, i.uv).rg;
-    y = (y - 16.0 / 255.0) * (255.0 / 219.0);
-    cbcr = (cbcr - 128.0 / 255.0) * (255.0 / 224.0);
-    float3 rgb = float3(y + 1.5748 * cbcr.y,
-                        y - 0.1873 * cbcr.x - 0.4681 * cbcr.y,
-                        y + 1.8556 * cbcr.x);
+    uint flags = uint(color.z + 0.5);
+    float2 uv = (flags & 4) ? float2(i.uv.x, 1.0 - i.uv.y) : i.uv;
+    float y = tex0.Sample(linearClamp, uv).r;
+    float2 cbcr = tex1.Sample(linearClamp, uv).rg - 128.0 / 255.0;
+    if (!(flags & 1)) {
+        y = (y - 16.0 / 255.0) * (255.0 / 219.0);
+        cbcr *= 255.0 / 224.0;
+    }
+    float3 rgb = (flags & 2) ? float3(y + 1.4020 * cbcr.y, y - 0.3441 * cbcr.x - 0.7141 * cbcr.y, y + 1.7720 * cbcr.x)
+                             : float3(y + 1.5748 * cbcr.y, y - 0.1873 * cbcr.x - 0.4681 * cbcr.y, y + 1.8556 * cbcr.x);
     return layer_output(srgb_to_linear(rgb), params.x);
 }
 

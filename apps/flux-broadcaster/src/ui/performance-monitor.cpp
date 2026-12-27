@@ -51,6 +51,12 @@ std::int64_t gpu_running(LUID luid, ULONG node)
 
 const std::deque<double> kNoSamples;
 
+/* 0 below `warning`, 1 above it, 2 above `limit`. */
+int level_above(double value, double warning, double limit)
+{
+    return value > limit ? 2 : value > warning ? 1 : 0;
+}
+
 QString rate_text(double kbps)
 {
     if (kbps < 0)
@@ -87,9 +93,10 @@ void PerformanceMonitor::push(std::deque<double> &list, double value, int capaci
         list.pop_front();
 }
 
-void PerformanceMonitor::add(const QString &key, double value, int capacity)
+void PerformanceMonitor::add(const QString &key, double value, int level, int capacity)
 {
     push(m_series[key], value, capacity);
+    push(m_levels[key], level, capacity);
 }
 
 const std::deque<double> &PerformanceMonitor::series(const QString &key) const
@@ -98,14 +105,19 @@ const std::deque<double> &PerformanceMonitor::series(const QString &key) const
     return it != m_series.end() ? it->second : kNoSamples;
 }
 
-bool PerformanceMonitor::recently(const QString &key, double above, int seconds) const
+const std::deque<double> &PerformanceMonitor::sampleLevels(const QString &key) const
 {
-    const std::deque<double> &list = series(key);
-    const int n = int(list.size());
-    for (int i = std::max(0, n - seconds); i < n; ++i)
-        if (list[std::size_t(i)] > above)
-            return true;
-    return false;
+    const auto it = m_levels.find(key);
+    return it != m_levels.end() ? it->second : kNoSamples;
+}
+
+int PerformanceMonitor::recentLevel(const QString &key, int seconds) const
+{
+    const std::deque<double> &list = sampleLevels(key);
+    double worst = 0;
+    for (std::size_t i = list.size() - std::min(list.size(), std::size_t(seconds)); i < list.size(); ++i)
+        worst = std::max(worst, list[i]);
+    return int(worst);
 }
 
 std::uint64_t PerformanceMonitor::since(const QString &key, std::uint64_t count)
@@ -121,6 +133,7 @@ void PerformanceMonitor::reset()
 {
     m_bases = m_counts;
     m_series.clear();
+    m_levels.clear();
     m_streamTracks.clear();
     m_lastMissed = m_lastSkipped = 0;
     sample();
@@ -164,12 +177,15 @@ void PerformanceMonitor::sample()
     add(QStringLiteral("cpu"), cpu);
     add(QStringLiteral("gpu"), std::max(0.0, m_gpu));
     add(QStringLiteral("memoryMb"), memoryMb);
-    add(QStringLiteral("systemMemoryPercent"), double(total.dwMemoryLoad));
+    add(QStringLiteral("systemMemoryPercent"), double(total.dwMemoryLoad),
+        level_above(double(total.dwMemoryLoad), 90, 97));
 
     double fps = 0, gpuMs = 0, graphicsMs = 0, cpuMs = 0;
+    double rate = 0; /* the main canvas's: its frames must fit in it */
     std::uint64_t missed = 0, frames = 0;
     if (auto *engine = EngineController::engine()) {
         const auto stats = engine->stats();
+        rate = engine->canvas().fps;
         fps = stats.fps;
         gpuMs = stats.gpuFrameMs;
         graphicsMs = stats.gpuGraphicsMs;
@@ -181,9 +197,10 @@ void PerformanceMonitor::sample()
     m_values[QStringLiteral("gpuMs")] = gpuMs;
     m_values[QStringLiteral("gpuGraphicsMs")] = graphicsMs;
     m_values[QStringLiteral("cpuMs")] = cpuMs;
-    add(QStringLiteral("fps"), fps);
-    add(QStringLiteral("gpuMs"), gpuMs);
-    add(QStringLiteral("cpuMs"), cpuMs);
+    const double budgetMs = rate > 0 ? 1000.0 / rate : 1e9;
+    add(QStringLiteral("fps"), fps, fps <= 0 ? 0 : fps < rate * 0.8 ? 2 : fps < rate * 0.95 ? 1 : 0);
+    add(QStringLiteral("gpuMs"), gpuMs, level_above(gpuMs, budgetMs * 0.9, budgetMs));
+    add(QStringLiteral("cpuMs"), cpuMs, level_above(cpuMs, budgetMs * 0.9, budgetMs));
 
     missed = since(QStringLiteral("missed"), missed);
     frames = since(QStringLiteral("frames"), frames);
@@ -220,17 +237,27 @@ void PerformanceMonitor::sample()
     m_values[QStringLiteral("skipped")] = qulonglong(skipped);
     m_values[QStringLiteral("skippedPercent")] = skipped + sent ? 100.0 * double(skipped) / double(skipped + sent) : 0.0;
     m_values[QStringLiteral("dropped")] = qulonglong(dropped);
-    add(QStringLiteral("missed"), missed > m_lastMissed ? double(missed - m_lastMissed) : 0.0);
+    /* Over the limit: a tenth of the second's frames. */
+    const double missedNow = missed > m_lastMissed ? double(missed - m_lastMissed) : 0.0;
+    add(QStringLiteral("missed"), missedNow, level_above(missedNow, 0, rate * 0.1));
     /* An encoder started again counts from zero. */
-    add(QStringLiteral("skipped"), skipped > m_lastSkipped ? double(skipped - m_lastSkipped) : 0.0);
+    const double skippedNow = skipped > m_lastSkipped ? double(skipped - m_lastSkipped) : 0.0;
+    add(QStringLiteral("skipped"), skippedNow, level_above(skippedNow, 0, rate * 0.1));
     m_lastMissed = missed;
     m_lastSkipped = skipped;
-    m_values[QStringLiteral("missedRecently")] = recently(QStringLiteral("missed"), 0);
-    m_values[QStringLiteral("skippedRecently")] = recently(QStringLiteral("skipped"), 0);
 
     sampleDisk(outputList, status, recording);
     sampleSystem();
     sampleNetwork(outputList, status);
+
+    QVariantMap levels;
+    for (const auto &[key, list] : m_levels) {
+        /* Counts are of one second: they stay in sight for five. */
+        const bool counts = key == QLatin1String("missed") || key == QLatin1String("skipped") ||
+                            key == QLatin1String("streamKbps");
+        levels.insert(key, recentLevel(key, counts ? 5 : 1));
+    }
+    m_values[QStringLiteral("levels")] = levels;
     emit sampled();
 }
 
@@ -316,10 +343,10 @@ void PerformanceMonitor::sampleSystem()
         m_systemBusy = busyNow;
     }
     m_values[QStringLiteral("systemCpu")] = systemCpu;
-    add(QStringLiteral("systemCpu"), systemCpu);
+    /* A short peak is no trouble: the least of the last five seconds counts. */
     const std::deque<double> &cpu = series(QStringLiteral("systemCpu"));
-    m_values[QStringLiteral("systemCpuHigh")] =
-        cpu.size() >= 5 && std::all_of(cpu.end() - 5, cpu.end(), [](double value) { return value > 90; });
+    const double lasting = cpu.size() >= 4 ? std::min(systemCpu, *std::min_element(cpu.end() - 4, cpu.end())) : 0.0;
+    add(QStringLiteral("systemCpu"), systemCpu, level_above(lasting, 90, 97));
 
     double vram = -1, budget = -1;
     DXGI_QUERY_VIDEO_MEMORY_INFO info{};
@@ -327,13 +354,13 @@ void PerformanceMonitor::sampleSystem()
         vram = double(info.CurrentUsage) / (1024.0 * 1024.0);
         budget = double(info.Budget) / (1024.0 * 1024.0);
     }
-    m_values[QStringLiteral("vramOwnMb")] = vram;
+    const int vramLevel = budget > 0 ? level_above(vram, budget * 0.9, budget) : 0;
     if (vram >= 0)
         vram += m_rendererVramMb;
     m_values[QStringLiteral("vramMb")] = vram;
     m_values[QStringLiteral("vramBudgetMb")] = budget;
     m_values[QStringLiteral("vramTotalMb")] = m_vramTotalMb;
-    add(QStringLiteral("vramMb"), std::max(0.0, vram));
+    add(QStringLiteral("vramMb"), std::max(0.0, vram), vramLevel);
 }
 
 /* The Graphics renderer is a process of its own (flux-motion-renderer): its
@@ -439,15 +466,17 @@ void PerformanceMonitor::sampleNetwork(const QVariantList &outputs, const QVaria
 
     m_streams.clear();
     double streamKbps = 0;
+    int streamLevel = 0; /* 1 dropping frames, 2 without its connection */
     for (const auto &[id, track] : m_streamTracks) {
         if (!track.seen)
             continue;
         streamKbps += track.kbpsNow;
         const double total = double(track.droppedTotal + track.framesTotal);
-        const int n = int(track.dropped.size());
-        bool dropping = false;
-        for (int i = std::max(0, n - 5); i < n; ++i)
-            dropping = dropping || track.dropped[std::size_t(i)] > 0;
+        if (track.reconnects.back() > 0 || track.state == QLatin1String("reconnecting") ||
+            track.state == QLatin1String("failed"))
+            streamLevel = 2;
+        else if (track.dropped.back() > 0)
+            streamLevel = std::max(streamLevel, 1);
         m_streams.append(QVariantMap{
             {QStringLiteral("id"), id},
             {QStringLiteral("name"), track.name},
@@ -459,13 +488,11 @@ void PerformanceMonitor::sampleNetwork(const QVariantList &outputs, const QVaria
             {QStringLiteral("dropped"), qulonglong(track.droppedTotal)},
             {QStringLiteral("droppedPercent"), total > 0 ? 100.0 * double(track.droppedTotal) / total : 0.0},
             {QStringLiteral("reconnects"), track.reconnectsTotal},
-            {QStringLiteral("trouble"), dropping || track.state == QLatin1String("reconnecting") ||
-                                            track.state == QLatin1String("failed")},
         });
     }
     m_values[QStringLiteral("streamKbps")] = streamKbps;
     if (!m_streams.isEmpty() || !series(QStringLiteral("streamKbps")).empty())
-        add(QStringLiteral("streamKbps"), streamKbps, kNetworkSamples);
+        add(QStringLiteral("streamKbps"), streamKbps, streamLevel, kNetworkSamples);
 
     /* The physical adapters that are up: filters and virtual adapters would
      * count the same bytes again. */
@@ -498,7 +525,7 @@ void PerformanceMonitor::sampleNetwork(const QVariantList &outputs, const QVaria
     }
     m_values[QStringLiteral("uploadKbps")] = upload;
     m_values[QStringLiteral("downloadKbps")] = download;
-    add(QStringLiteral("upload"), std::max(0.0, upload), kNetworkSamples);
+    add(QStringLiteral("upload"), std::max(0.0, upload), 0, kNetworkSamples);
 }
 
 QString PerformanceMonitor::describeNetwork(int ago) const

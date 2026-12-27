@@ -2178,6 +2178,121 @@ static bool ensure_gpu_environment_map(TitleGpuRenderSession *session,
     return true;
 }
 
+/* The title's lights at a time, evaluated once per draw. */
+static const std::array<TitleGpuRenderSession::LightSlot, 4> &gpu_light_slots(
+    TitleGpuRenderSession *session, const Title &title, double title_time)
+{
+    auto &cache = session->light_slots;
+    auto &light_slots = cache.lights;
+    if (cache.render_serial != 0 &&
+        cache.render_serial == session->diagnostics_render_serial &&
+        cache.title == &title && cache.title_time == title_time)
+        return light_slots;
+    light_slots = {};
+    std::size_t slot_count = 0;
+    auto append_light = [&](const TitleLight &light, const QVector3D &across) {
+        if (!light.enabled || slot_count >= light_slots.size())
+            return;
+        TitleGpuRenderSession::LightSlot &slot = light_slots[slot_count++];
+        if (title_light_has_profile(light)) {
+            slot.profile = light.ies;
+            slot.profile_across = across;
+            const std::size_t index = slot_count - 1;
+            if (session->ies_profiles[index] != light.ies) {
+                /* 16 x 64 samples, two of 12 bits in a number. */
+                const std::vector<float> grid = light.ies->grid(16, 64);
+                for (std::size_t i = 0; i < 512; ++i)
+                    session->ies_table[index * 512 + i] =
+                        std::round(std::clamp(grid[i * 2], 0.0f, 1.0f) * 4095.0f) * 4096.0f +
+                        std::round(std::clamp(grid[i * 2 + 1], 0.0f, 1.0f) * 4095.0f);
+                session->ies_profiles[index] = light.ies;
+            }
+        }
+        slot.type = light.type;
+        slot.falloff = light.falloff;
+        const Vec3Value position_value = evaluated_light_position(light, title_time);
+        const Vec3Value target_value = evaluated_light_target(light, title_time);
+        slot.position = QVector3D(static_cast<float>(position_value.x),
+                                  static_cast<float>(position_value.y),
+                                  static_cast<float>(position_value.z));
+        const QVector3D target(static_cast<float>(target_value.x),
+                               static_cast<float>(target_value.y),
+                               static_cast<float>(target_value.z));
+        slot.direction = target - slot.position;
+        if (slot.direction.lengthSquared() <= 0.000001f)
+            slot.direction = QVector3D(0.0f, 0.0f, 1.0f);
+        else
+            slot.direction.normalize();
+        const uint32_t color = evaluated_light_color(light, title_time);
+        const float alpha = static_cast<float>((color >> 24) & 0xFFu) / 255.0f;
+        slot.color = QVector3D(
+            static_cast<float>((color >> 16) & 0xFFu) / 255.0f,
+            static_cast<float>((color >> 8) & 0xFFu) / 255.0f,
+            static_cast<float>(color & 0xFFu) / 255.0f);
+        slot.intensity = static_cast<float>(std::max(
+            0.0, light.intensity.evaluate(title_time) / 100.0)) * alpha;
+        slot.source_size = static_cast<float>(std::clamp(
+            light.source_size.evaluate(title_time), 0.1, 100000.0));
+        /* Falloff start is no longer authored independently. It tracks the
+         * emitter Source Size so the lit core and soft source representation
+         * stay coherent. */
+        slot.falloff_start = slot.source_size;
+        slot.falloff_distance = static_cast<float>(std::max(
+            0.0001, light.falloff_distance.evaluate(title_time)));
+        const double outer_half = std::clamp(
+            light.cone_angle.evaluate(title_time), 0.1, 179.0) *
+            0.5 * 3.14159265358979323846 / 180.0;
+        const double feather = std::clamp(
+            light.cone_feather.evaluate(title_time) / 100.0, 0.0, 1.0);
+        const double inner_half = outer_half * (1.0 - feather);
+        slot.cone_outer_cos = static_cast<float>(std::cos(outer_half));
+        slot.cone_inner_cos = static_cast<float>(std::cos(inner_half));
+        slot.enabled = slot.intensity > 0.000001f;
+    };
+
+    std::size_t authored_light_count = 0;
+    for (const auto &light_layer : title.layers) {
+        if (!light_layer || light_layer->type != LayerType::Light ||
+            !gpu_layer_chain_visible(title, *light_layer, title_time))
+            continue;
+        TitleLight evaluated = light_layer->light;
+        evaluated.id = light_layer->id; evaluated.name = light_layer->name;
+        const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(title, *light_layer, title_time);
+        const QVector3D across = title_light_has_profile(evaluated)
+            ? fxm::transform3d::light_profile_across(evaluated, world, title_time) : QVector3D();
+        const QVector3D world_position = world.map(QVector3D(static_cast<float>(evaluated.position.evaluate(title_time).x), static_cast<float>(evaluated.position.evaluate(title_time).y), static_cast<float>(evaluated.position.evaluate(title_time).z)));
+        const Vec3Value local_target = evaluated.target.evaluate(title_time);
+        const QVector3D world_target = world.map(QVector3D(static_cast<float>(local_target.x), static_cast<float>(local_target.y), static_cast<float>(local_target.z)));
+        evaluated.position.static_value = {world_position.x(), world_position.y(), world_position.z()};
+        evaluated.position.keyframes.clear();
+        evaluated.target.static_value = {world_target.x(), world_target.y(), world_target.z()};
+        evaluated.target.keyframes.clear();
+        append_light(evaluated, across); ++authored_light_count;
+    }
+    for (const TitleLight &light : title.lights) { append_light(light, fxm::transform3d::light_profile_across(light, QMatrix4x4(), title_time)); ++authored_light_count; }
+    if (authored_light_count == 0 && !title.environment_enabled &&
+        title.default_light_enabled &&
+        slot_count < light_slots.size()) {
+        TitleGpuRenderSession::LightSlot &slot = light_slots[slot_count++];
+        slot.type = TitleLightType::Parallel;
+        slot.falloff = TitleLightFalloff::None;
+        slot.position = QVector3D(static_cast<float>(title.width) * 0.5f,
+                                  static_cast<float>(title.height) * 0.5f,
+                                  -1000.0f);
+        /* From the upper left, so a surface facing the camera keeps its
+         * colour without a mirror highlight washing it out. The intensity
+         * makes up for the angle. */
+        slot.direction = QVector3D(0.35f, 0.45f, 0.82f).normalized();
+        slot.color = QVector3D(1.0f, 1.0f, 1.0f);
+        slot.intensity = 1.0f / slot.direction.z();
+        slot.enabled = true;
+    }
+    cache.render_serial = session->diagnostics_render_serial;
+    cache.title = &title;
+    cache.title_time = title_time;
+    return light_slots;
+}
+
 static bool set_gpu_layer_lighting_params(
     TitleGpuRenderSession *session, gs_effect_t *effect,
     gs_texture_t *fallback_texture, const Title &title, const Layer &layer,
@@ -2308,103 +2423,7 @@ static bool set_gpu_layer_lighting_params(
              static_cast<float>((emissive >> 8) & 0xFFu) / 255.0f,
              static_cast<float>(emissive & 0xFFu) / 255.0f,
              static_cast<float>((emissive >> 24) & 0xFFu) / 255.0f);
-    struct EvaluatedLightSlot {
-        TitleLightType type = TitleLightType::Ambient;
-        TitleLightFalloff falloff = TitleLightFalloff::None;
-        QVector3D position;
-        QVector3D direction {0.0f, 0.0f, 1.0f};
-        QVector3D color {0.0f, 0.0f, 0.0f};
-        float intensity = 0.0f;
-        float source_size = 0.0f;
-        float falloff_start = 0.0f;
-        float falloff_distance = 1.0f;
-        float cone_outer_cos = -1.0f;
-        float cone_inner_cos = -1.0f;
-        bool enabled = false;
-    };
-    std::array<EvaluatedLightSlot, 4> light_slots {};
-    std::size_t slot_count = 0;
-    auto append_light = [&](const TitleLight &light) {
-        if (!light.enabled || slot_count >= light_slots.size())
-            return;
-        EvaluatedLightSlot &slot = light_slots[slot_count++];
-        slot.type = light.type;
-        slot.falloff = light.falloff;
-        const Vec3Value position_value = evaluated_light_position(light, title_time);
-        const Vec3Value target_value = evaluated_light_target(light, title_time);
-        slot.position = QVector3D(static_cast<float>(position_value.x),
-                                  static_cast<float>(position_value.y),
-                                  static_cast<float>(position_value.z));
-        const QVector3D target(static_cast<float>(target_value.x),
-                               static_cast<float>(target_value.y),
-                               static_cast<float>(target_value.z));
-        slot.direction = target - slot.position;
-        if (slot.direction.lengthSquared() <= 0.000001f)
-            slot.direction = QVector3D(0.0f, 0.0f, 1.0f);
-        else
-            slot.direction.normalize();
-        const uint32_t color = evaluated_light_color(light, title_time);
-        const float alpha = static_cast<float>((color >> 24) & 0xFFu) / 255.0f;
-        slot.color = QVector3D(
-            static_cast<float>((color >> 16) & 0xFFu) / 255.0f,
-            static_cast<float>((color >> 8) & 0xFFu) / 255.0f,
-            static_cast<float>(color & 0xFFu) / 255.0f);
-        slot.intensity = static_cast<float>(std::max(
-            0.0, light.intensity.evaluate(title_time) / 100.0)) * alpha;
-        slot.source_size = static_cast<float>(std::clamp(
-            light.source_size.evaluate(title_time), 0.1, 100000.0));
-        /* Falloff start is no longer authored independently. It tracks the
-         * emitter Source Size so the lit core and soft source representation
-         * stay coherent. */
-        slot.falloff_start = slot.source_size;
-        slot.falloff_distance = static_cast<float>(std::max(
-            0.0001, light.falloff_distance.evaluate(title_time)));
-        const double outer_half = std::clamp(
-            light.cone_angle.evaluate(title_time), 0.1, 179.0) *
-            0.5 * 3.14159265358979323846 / 180.0;
-        const double feather = std::clamp(
-            light.cone_feather.evaluate(title_time) / 100.0, 0.0, 1.0);
-        const double inner_half = outer_half * (1.0 - feather);
-        slot.cone_outer_cos = static_cast<float>(std::cos(outer_half));
-        slot.cone_inner_cos = static_cast<float>(std::cos(inner_half));
-        slot.enabled = slot.intensity > 0.000001f;
-    };
-
-    std::size_t authored_light_count = 0;
-    for (const auto &light_layer : title.layers) {
-        if (!light_layer || light_layer->type != LayerType::Light ||
-            !gpu_layer_chain_visible(title, *light_layer, title_time))
-            continue;
-        TitleLight evaluated = light_layer->light;
-        evaluated.id = light_layer->id; evaluated.name = light_layer->name;
-        const QMatrix4x4 world = fxm::transform3d::layer_world_matrix(title, *light_layer, title_time);
-        const QVector3D world_position = world.map(QVector3D(static_cast<float>(evaluated.position.evaluate(title_time).x), static_cast<float>(evaluated.position.evaluate(title_time).y), static_cast<float>(evaluated.position.evaluate(title_time).z)));
-        const Vec3Value local_target = evaluated.target.evaluate(title_time);
-        const QVector3D world_target = world.map(QVector3D(static_cast<float>(local_target.x), static_cast<float>(local_target.y), static_cast<float>(local_target.z)));
-        evaluated.position.static_value = {world_position.x(), world_position.y(), world_position.z()};
-        evaluated.position.keyframes.clear();
-        evaluated.target.static_value = {world_target.x(), world_target.y(), world_target.z()};
-        evaluated.target.keyframes.clear();
-        append_light(evaluated); ++authored_light_count;
-    }
-    for (const TitleLight &light : title.lights) { append_light(light); ++authored_light_count; }
-    if (authored_light_count == 0 && !title.environment_enabled &&
-        title.default_light_enabled &&
-        slot_count < light_slots.size()) {
-        EvaluatedLightSlot &slot = light_slots[slot_count++];
-        slot.type = TitleLightType::Parallel;
-        slot.falloff = TitleLightFalloff::None;
-        slot.position = QVector3D(static_cast<float>(title.width) * 0.5f,
-                                  static_cast<float>(title.height) * 0.5f,
-                                  -1000.0f);
-        /* From the upper left, so a surface facing the camera keeps its
-         * colour without a mirror highlight washing it out. The intensity
-         * makes up for the angle. */
-        slot.direction = QVector3D(0.35f, 0.45f, 0.82f).normalized();
-        slot.color = QVector3D(1.0f, 1.0f, 1.0f);
-        slot.intensity = 1.0f / slot.direction.z();
-        slot.enabled = true;
-    }
+    const auto &light_slots = gpu_light_slots(session, title, title_time);
 
     {
         /* A loadable map lights the scene; without one the environment adds
@@ -2468,6 +2487,11 @@ static bool set_gpu_layer_lighting_params(
         set_vec3(environment_map_tint, map_ready ? environment : QVector3D());
     }
 
+    /* Only on Direct3D: libobs takes no arrays on OpenGL. */
+    if (gs_eparam_t *ies_table = param("iesTable"))
+        gs_effect_set_val(ies_table, session->ies_table.data(),
+                          sizeof(session->ies_table));
+
     for (std::size_t index = 0; index < light_slots.size(); ++index) {
         const std::string suffix = std::to_string(index);
         gs_eparam_t *position_type = param(
@@ -2521,7 +2545,7 @@ static bool set_gpu_layer_lighting_params(
             !shadow_darkness || !shadow_bias ||
             !shadow_softness || !shadow_texel_size)
             return false;
-        const EvaluatedLightSlot &slot = light_slots[index];
+        const TitleGpuRenderSession::LightSlot &slot = light_slots[index];
         set_vec4(position_type, slot.position.x(), slot.position.y(),
                  slot.position.z(), static_cast<float>(slot.type));
         set_vec4(direction_intensity, slot.direction.x(), slot.direction.y(),
@@ -2530,6 +2554,14 @@ static bool set_gpu_layer_lighting_params(
                  slot.enabled ? 1.0f : 0.0f);
         set_vec4(light_params, slot.falloff_start, slot.falloff_distance,
                  slot.cone_outer_cos, slot.cone_inner_cos);
+        gs_eparam_t *ies_across = param((std::string("iesAcross") + suffix).c_str());
+        gs_eparam_t *ies_span = param((std::string("iesSpan") + suffix).c_str());
+        if (ies_across && ies_span) {
+            set_vec4(ies_across, slot.profile_across.x(), slot.profile_across.y(),
+                     slot.profile_across.z(), slot.profile ? 1.0f : 0.0f);
+            set_vec4(ies_span, slot.profile ? slot.profile->low : 0.0f,
+                     slot.profile ? slot.profile->high : 0.0f, 0.0f, 0.0f);
+        }
         gs_effect_set_float(source_size, slot.source_size);
         gs_effect_set_int(falloff, static_cast<int>(slot.falloff));
 
@@ -3827,7 +3859,7 @@ static bool draw_gpu_extrusion_walls(
             gpu_extrusion_mesh_effect_source(shadowed),
             shadowed ? "obs-fxm-gpu-shadowed-extrusion-mesh.effect"
                      : "obs-fxm-gpu-extrusion-mesh.effect",
-            &effect_slot, true))
+            &effect_slot))
         return false;
     gs_effect_t *effect = effect_slot;
     if (!ensure_gpu_extrusion_mesh(
@@ -4141,7 +4173,7 @@ static bool draw_gpu_layer_texture(TitleGpuRenderSession *session,
     if (!effect_slot &&
         !ensure_session_shader_effect(
             session, effect_slot, effect_id, effect_label, effect_source,
-            effect_file, &effect_slot, lighting_enabled))
+            effect_file, &effect_slot))
         return false;
     gs_effect_t *layer_effect = effect_slot;
     gs_eparam_t *image = fxm_effect_param(layer_effect, "image");
@@ -5663,6 +5695,11 @@ static bool render_gpu_layer_to_target(TitleGpuRenderSession *session,
                 return true;
             };
             auto render_temporal_sample = [&](double sample_time) -> bool {
+                /* This frame waits for a shader and is drawn again: its other
+                 * exposures would be rasterised for nothing. */
+                if (session->last_draw_deferred && session->last_error &&
+                    std::strncmp(session->last_error, "Shader compile pending:", 23) == 0)
+                    return false;
                 TitleGpuRenderSession::LayerRaster *sample_entry =
                     raster_override;
                 if (temporal_base_raster) {

@@ -76,6 +76,7 @@ bool verify_transitional_inventory(const std::filesystem::path &root)
     const std::set<std::string> expected = {
         "fxm-bevel-curve-editor.cpp",
         "fxm-material-preview.cpp",
+        "fxm-light-preview.cpp",
         "layout-properties-widget.cpp",
         "properties-panel.cpp",
         "style-presets.cpp",

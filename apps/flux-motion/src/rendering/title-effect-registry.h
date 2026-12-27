@@ -30,6 +30,10 @@ public:
 
     static const std::vector<TitleEffectDefinition> &definitions();
     static const TitleEffectDefinition *definition(LayerEffectType type);
+    /* What compile() would compile, to put it into the shader cache away
+     * from the shared graphics context; false: nothing to do beforehand. */
+    static bool shader_source(LayerEffectType type, std::string &source, std::string &name);
+    static bool shader_source(const std::string &stable_id, std::string &source, std::string &name);
 
 private:
     static constexpr std::size_t kBuiltInEffectCount =

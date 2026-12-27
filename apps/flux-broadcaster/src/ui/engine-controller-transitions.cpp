@@ -246,7 +246,7 @@ void EngineController::resetTransitionSettings(int id)
             continue;
         if (record.kind == TransitionKind::Stinger) {
             const bool preloaded = record.settings.value(QStringLiteral("preload")).toBool();
-            for (const char *key : {"pointType", "point", "audioFade", "monitor", "monitorOn", "volumeDb", "preload", "trackMatte",
+            for (const char *key : {"pointType", "point", "audioFade", "audioMs", "monitor", "monitorOn", "volumeDb", "preload", "trackMatte",
                                     "matteLayout", "invertMatte"})
                 record.settings.remove(QLatin1String(key));
             if (preloaded) {
@@ -542,6 +542,13 @@ bool EngineController::buildTransition(SceneId scene, int forced, int forcedMs, 
     out.pattern = wipePatternIndex(text_of(s, "pattern", kDefaultWipePattern));
     out.softness = float(std::clamp(number_of(s, "softness", 3) / 100.0, 0.0, 1.0)); /* OBS: 0.03 */
     out.invert = s.value(QStringLiteral("invert")).toBool();
+    using Fade = ActiveTransition::AudioFade;
+    const QString fade = text_of(s, "audioFade", "");
+    out.audioFade = fade == QLatin1String("fade_out_in") ? Fade::OutThenIn
+                    : fade == QLatin1String("crossfade") ? Fade::Crossfade
+                    : fade == QLatin1String("fade_cut")  ? Fade::OutThenCut
+                    : fade == QLatin1String("cut_fade")  ? Fade::CutThenIn
+                                                         : Fade::Own;
     if (record->kind != TransitionKind::Stinger)
         return ms > 0;
 
@@ -578,11 +585,7 @@ bool EngineController::buildTransition(SceneId scene, int forced, int forcedMs, 
     out.media = record->media;
     out.point = float(std::clamp(share, 0.001, 0.999));
     out.videoEnd = float(state.duration / duration);
-    const QString fade = text_of(s, "audioFade", "fade_out_in");
-    out.audioFade = fade == QLatin1String("crossfade")  ? ActiveTransition::AudioFade::Crossfade
-                    : fade == QLatin1String("fade_cut") ? ActiveTransition::AudioFade::OutThenCut
-                    : fade == QLatin1String("cut_fade") ? ActiveTransition::AudioFade::CutThenIn
-                                                        : ActiveTransition::AudioFade::OutThenIn;
+    out.audioShare = float(std::max(0.0, number_of(s, "audioMs", 0)) / 1000.0 / duration);
     if (s.value(QStringLiteral("trackMatte")).toBool()) {
         const QString layout = text_of(s, "matteLayout", "horizontal");
         out.matte = layout == QLatin1String("vertical") ? ActiveTransition::Matte::Vertical
@@ -775,6 +778,10 @@ void EngineController::loadTransitions(const QJsonObject &root, const std::map<S
         const QJsonObject object = value.toObject();
         TransitionRecord record;
         record.id = object.value(QStringLiteral("id")).toInt();
+        if (record.id == kFade) /* always there: only its settings are read */
+            for (TransitionRecord &own : m_transitions)
+                if (own.id == kFade)
+                    own.settings = object.value(QStringLiteral("settings")).toObject().toVariantMap();
         if (record.id <= kFade || findTransition(record.id) ||
             !transition_kind_from_id(object.value(QStringLiteral("kind")).toString().toStdString(), record.kind))
             continue;

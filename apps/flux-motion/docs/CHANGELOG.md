@@ -1,3 +1,15 @@
+# Unreleased
+
+- IES profiles for Point and Spot lights: a light can shine as a real lamp does,
+  from the IES file (LM-63) of its maker. The file is saved in the title, so
+  packages, Flux Broadcaster and OBS need nothing else. It turns with the light
+  or with its own animated IES Rotation. Ray traced sets and the ordinary
+  renderer both draw it; on OpenGL (Linux) the light shines without its profile.
+- Light Properties show the light on a flat plane, facing it or along a wall.
+- Shaders compiled for the first time show their progress in the status bar (which
+  one of how many, and the percentage), here and in Flux Broadcaster. They compile
+  in the background: the window and the graphics on air no longer wait for them.
+
 # 2027 - v0.8.80-alpha — Development Version 595
 
 - Lights, cameras and empties are drawn on the canvas as 3D objects, as in

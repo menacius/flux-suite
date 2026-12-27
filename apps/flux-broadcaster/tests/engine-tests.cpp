@@ -233,10 +233,10 @@ std::string media_source_starts_at_the_transition_point()
     return {};
 }
 
-/* A file that leaves the program stops by the rule it starts by: with the
- * transition, at its transition point, or after it; it keeps its picture
- * until it is gone. FLUX_TEST_MEDIA. */
-std::string media_source_stops_by_its_start_rule()
+/* A file that leaves the program plays until the transition is over, by
+ * whichever rule it starts, for the transition to fade its sound; then it
+ * goes back to the start. FLUX_TEST_MEDIA. */
+std::string media_source_plays_until_it_is_gone()
 {
     char path[1024] = {};
     std::size_t length = 0;
@@ -250,35 +250,17 @@ std::string media_source_stops_by_its_start_rule()
         settings.start = start;
         engine::MediaSource source(settings);
         const std::string rule = "start " + std::to_string(int(start)) + ": ";
-        const auto at = [&](engine::OnAir state) {
-            source.setOnAir(state, media::now_seconds());
-            pause(300);
-            return source.state();
-        };
-        /* Whether it stands still on a picture that is not the first. */
-        const auto stopped = [&] {
-            const auto before = source.state();
-            pause(200);
-            return before.paused && !before.waiting && before.position > 0.1 &&
-                   std::abs(source.state().position - before.position) < 0.001;
-        };
         pause(1200);
-        at(engine::OnAir::On);
+        source.setOnAir(engine::OnAir::On, media::now_seconds());
         pause(400);
-        at(engine::OnAir::Leaving);
-        if (stopped() != (start == engine::MediaStart::WithProgram))
-            return rule + "wrong as the transition away starts";
-        at(engine::OnAir::LeavingPastPoint);
-        if (stopped() != (start != engine::MediaStart::AfterTransition))
-            return rule + "wrong past the transition point";
-        /* Taken back: on from where it was. */
         const double was = source.state().position;
-        const auto back = at(engine::OnAir::On);
-        if (back.paused || back.position < was)
-            return rule + "did not go on when taken back";
-        at(engine::OnAir::LeavingPastPoint);
-        const auto gone = at(engine::OnAir::Off);
-        if (!gone.waiting || gone.position > 0.001)
+        source.setOnAir(engine::OnAir::On, media::now_seconds()); /* leaving */
+        pause(300);
+        if (const auto state = source.state(); state.paused || state.position < was + 0.1)
+            return rule + "stopped while leaving";
+        source.setOnAir(engine::OnAir::Off, media::now_seconds());
+        pause(700);
+        if (const auto state = source.state(); !state.waiting || state.position > 0.001)
             return rule + "did not go back to the start once gone";
     }
     return {};
@@ -373,6 +355,279 @@ std::string media_source_plays_after_a_paused_seek()
     if (!state.paused || std::abs(state.position - 3.0) > 0.001)
         return "sought again and again, it did not stay paused at the last place, " + std::to_string(state.position);
     return {};
+}
+
+/* The sound of a source as the mixer reads it, from now on. The test files'
+ * sound says where in the file it is: a sample at t seconds is t / 40. */
+struct PlacesHeard {
+    explicit PlacesHeard(engine::Source &source) : input(source.audio()) {}
+    std::shared_ptr<media::AudioInput> input;
+    double at = media::now_seconds() - 0.06;
+    std::vector<double> places; /* seconds in the file, 48 a millisecond; -1: silence */
+
+    void listen(double seconds)
+    {
+        std::vector<float> block(std::size_t(media::kAudioBlock) * media::kAudioChannels);
+        for (const double end = media::now_seconds() + seconds; media::now_seconds() < end;) {
+            while (media::now_seconds() - 0.06 < at + double(media::kAudioBlock) / media::kAudioRate)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            input->read(at, media::kAudioBlock, block.data());
+            at += double(media::kAudioBlock) / media::kAudioRate;
+            for (std::size_t i = 0; i < block.size(); i += media::kAudioChannels)
+                places.push_back(block[i] == 0.0f ? -1.0 : double(block[i]) * 40.0);
+        }
+    }
+    /* The stretches played without a break: {from, to}; and the longest
+     * silence after the first sound, seconds. */
+    std::vector<std::pair<double, double>> stretches(double &silence) const
+    {
+        std::vector<std::pair<double, double>> list;
+        std::size_t quiet = 0, longest = 0;
+        double last = -10;
+        for (const double place : places) {
+            if (place < 0) {
+                longest = list.empty() ? 0 : std::max(longest, ++quiet);
+                continue;
+            }
+            quiet = 0;
+            if (std::abs(place - last) > 0.003)
+                list.push_back({place, place});
+            list.back().second = last = place;
+        }
+        silence = double(longest) / media::kAudioRate;
+        /* The fade of a sound cut off is no stretch. */
+        std::erase_if(list, [](const auto &stretch) { return stretch.second - stretch.first < 0.01; });
+        return list;
+    }
+};
+
+std::string stretches_text(const std::vector<std::pair<double, double>> &list)
+{
+    std::string text;
+    for (const auto &[from, to] : list) {
+        char part[48];
+        std::snprintf(part, sizeof part, " %.3f-%.3f", from, to);
+        text += part;
+    }
+    return text;
+}
+
+/* A section of a file plays from its In to its Out, again and again without a
+ * hole; its times are the section's. FLUX_TEST_RAMP: a file whose sound is
+ * t / 40 (30 s, key frames far apart); FLUX_TEST_COVER: a sound file like it
+ * with a cover. */
+std::string media_section_plays_from_in_to_out()
+{
+    for (const char *name : {"FLUX_TEST_RAMP", "FLUX_TEST_COVER"}) {
+        char path[1024] = {};
+        std::size_t length = 0;
+        if (getenv_s(&length, path, sizeof path, name) != 0 || length == 0)
+            continue;
+        const std::string what = std::string(name) + ": ";
+        engine::MediaSettings settings;
+        settings.path = path;
+        settings.in = 5.3;
+        settings.out = 6.1;
+        {
+            engine::MediaSource source(settings);
+            PlacesHeard heard(source);
+            heard.listen(4.0);
+            const auto state = source.state();
+            double silence = 0;
+            const auto list = heard.stretches(silence);
+            std::printf("  %splays%s; silence %.3f s; %.3f of %.3f s, in %.1f of %.1f\n", what.c_str(),
+                        stretches_text(list).c_str(), silence, state.position, state.duration, state.in, state.fileDuration);
+            if (std::abs(state.duration - 0.8) > 0.001 || state.position > 0.8 || std::abs(state.fileDuration - 30) > 0.1)
+                return what + "the times are not the section's";
+            if (list.size() < 4)
+                return what + "it does not play again and again";
+            for (std::size_t i = 0; i < list.size(); ++i)
+                if (std::abs(list[i].first - 5.3) > 0.03 || (i + 1 < list.size() && std::abs(list[i].second - 6.1) > 0.002))
+                    return what + "it does not play from In to Out";
+            if (silence > 0.03)
+                return what + "a hole between two passes";
+        }
+        /* Not again: it stands at its end, and plays again from its start. */
+        settings.loop = false;
+        engine::MediaSource source(settings);
+        PlacesHeard heard(source);
+        heard.listen(1.6);
+        auto state = source.state();
+        if (!state.ended || std::abs(state.position - 0.8) > 0.001)
+            return what + "it does not end at Out";
+        source.play();
+        heard.listen(0.5);
+        source.seek(0.4);
+        heard.listen(0.2);
+        state = source.state();
+        double silence = 0;
+        const auto list = heard.stretches(silence);
+        std::printf("  %sonce%s, then at %.3f\n", what.c_str(), stretches_text(list).c_str(), state.position);
+        if (list.size() < 3 || std::abs(list[0].second - 6.1) > 0.002 || std::abs(list[1].first - 5.3) > 0.03 ||
+            std::abs(list[2].first - 5.7) > 0.03)
+            return what + "it does not play once, again, and from the place sought";
+    }
+    return {};
+}
+
+/* A playlist of sections, changed while it is on air: what plays goes on
+ * through every change. FLUX_TEST_RAMP, FLUX_TEST_COVER as another file. */
+std::string media_playlist_changes_on_air()
+{
+    char path[1024] = {}, other[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_RAMP") != 0 || length == 0 ||
+        getenv_s(&length, other, sizeof other, "FLUX_TEST_COVER") != 0 || length == 0)
+        return {};
+    using Item = engine::MediaItem;
+    const Item a{path, 3.0, 3.6}, b{path, 10.0, 10.6}, c{other, 20.0, 20.6};
+    engine::MediaSettings settings;
+    settings.playlist = {a, b};
+    double silence = 0;
+    {
+        engine::MediaSource source(settings);
+        PlacesHeard heard(source);
+        heard.listen(3.2);
+        const auto list = heard.stretches(silence);
+        std::printf("  two sections of a file:%s; silence %.3f s\n", stretches_text(list).c_str(), silence);
+        if (list.size() < 4 || std::abs(list[0].second - 3.6) > 0.002 || std::abs(list[1].first - 10.0) > 0.03 ||
+            std::abs(list[2].first - 3.0) > 0.03 || silence > 0.03)
+            return "sections of one file do not follow each other without a hole";
+    }
+    {
+        settings.playlist = {a, c};
+        engine::MediaSource source(settings);
+        PlacesHeard heard(source);
+        heard.listen(2.4);
+        const auto list = heard.stretches(silence);
+        std::printf("  sections of two files:%s; silence %.3f s\n", stretches_text(list).c_str(), silence);
+        if (list.size() < 3 || std::abs(list[1].first - 20.0) > 0.03 || std::abs(list[1].second - 20.6) > 0.002 ||
+            std::abs(list[2].first - 3.0) > 0.03)
+            return "sections of two files do not follow each other";
+    }
+    /* On air: another item in front, a section changed, the item taken off. */
+    const Item first{path, 2.0, 6.0};
+    settings.playlist = {first, b};
+    engine::MediaSource source(settings);
+    source.setOnAir(engine::OnAir::On, media::now_seconds());
+    PlacesHeard heard(source);
+    heard.listen(1.0);
+    settings.playlist = {c, b, first};
+    source.apply(settings);
+    if (source.state().index != 2 || source.state().count != 3)
+        return "the item playing was lost when the list changed";
+    heard.listen(0.4);
+    const Item longer{path, 2.5, 5.0};
+    settings.playlist = {c, b, longer};
+    source.apply(settings);
+    heard.listen(0.2);
+    if (std::abs(source.state().duration - 2.5) > 0.001 || source.state().index != 2)
+        return "a new section around the place playing did not apply";
+    settings.playlist = {c, b};
+    source.apply(settings);
+    if (source.state().index != -1)
+        return "the item taken off still counts as in the list";
+    heard.listen(3.0);
+    auto list = heard.stretches(silence);
+    std::printf("  changed on air:%s; now item %d\n", stretches_text(list).c_str(), source.state().index);
+    if (list.empty() || std::abs(list[0].first - 2.0) > 0.03 || std::abs(list[0].second - 5.0) > 0.002)
+        return "a change broke what plays on air";
+    if (list.size() < 2 || std::abs(list[1].first - 20.0) > 0.03)
+        return "after the item taken off, the list does not go on";
+
+    /* A section elsewhere: on air from the next pass, off air at once. */
+    engine::MediaSettings one;
+    one.path = path;
+    one.in = 2.0;
+    one.out = 4.0;
+    engine::MediaSource single(one);
+    single.setOnAir(engine::OnAir::On, media::now_seconds());
+    PlacesHeard sound(single);
+    sound.listen(0.6);
+    one.in = 12.0;
+    one.out = 16.0;
+    single.apply(one);
+    sound.listen(2.2);
+    list = sound.stretches(silence);
+    std::printf("  another section on air:%s\n", stretches_text(list).c_str());
+    if (list.size() != 2 || std::abs(list[0].second - 4.0) > 0.002 || std::abs(list[1].first - 12.0) > 0.03)
+        return "another section on air did not wait for this pass to end";
+    single.setOnAir(engine::OnAir::Off, media::now_seconds());
+    one.in = 22.0;
+    one.out = 24.0;
+    single.apply(one);
+    sound.listen(0.6);
+    list = sound.stretches(silence);
+    std::printf("  and off air:%s\n", stretches_text(list).c_str());
+    return list.size() >= 3 && std::abs(list[2].first - 22.0) < 0.03 ? "" : "another section off air did not play at once";
+}
+
+/* A section that waits for the program stands on its In, takes a new one
+ * while it waits, and starts there. FLUX_TEST_RAMP. */
+std::string media_section_waits_for_the_program()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_RAMP") != 0 || length == 0)
+        return {};
+    engine::MediaSettings settings;
+    settings.path = path;
+    settings.in = 9.9;
+    settings.start = engine::MediaStart::WithProgram;
+    engine::MediaSource source(settings);
+    PlacesHeard heard(source);
+    heard.listen(1.0);
+    if (!source.state().waiting || source.state().position != 0)
+        return "it does not wait at its In";
+    settings.in = 18.0;
+    settings.out = 18.5;
+    settings.loop = false;
+    source.apply(settings);
+    heard.listen(1.0);
+    source.setOnAir(engine::OnAir::On, media::now_seconds());
+    heard.listen(1.0);
+    double silence = 0;
+    const auto list = heard.stretches(silence);
+    std::printf("  heard%s\n", stretches_text(list).c_str());
+    if (list.size() != 1 || std::abs(list[0].first - 18.0) > 0.03 || std::abs(list[0].second - 18.5) > 0.002)
+        return "it does not start at the In it was given while waiting";
+    return source.state().ended ? "" : "it does not end at Out";
+}
+
+/* The mode a camera opens in: chosen, or as the user set it. */
+std::string camera_mode_rules()
+{
+    const std::vector<engine::CameraMode> modes{{1280, 720, 60, "MJPEG"}, {3840, 2160, 15, "MJPEG"},
+                                                {1920, 1080, 25, "YUY2"}, {1920, 1080, 30, "NV12"},
+                                                {1920, 1080, 60, "MJPEG"}, {1920, 1080, 29.97, "MJPEG"},
+                                                {7680, 4320, 30, "MJPEG"}};
+    bool found = false;
+    engine::CameraSettings settings;
+    if (engine::choose_camera_mode(modes, settings, found) != 4 || !found)
+        return "automatic is not the largest smooth mode";
+    if (engine::choose_camera_mode({}, settings, found) != -1)
+        return "no modes should give none";
+    const auto choose = [&](double fps, const char *format, std::uint32_t width = 1920, std::uint32_t height = 1080) {
+        settings.custom = true;
+        settings.width = width;
+        settings.height = height;
+        settings.fps = fps;
+        settings.format = format;
+        return engine::choose_camera_mode(modes, settings, found);
+    };
+    if (choose(0, "") != 4 || !found)
+        return "the highest rate of a size";
+    if (choose(25, "") != 2 || !found)
+        return "a rate of a size";
+    if (choose(30, "NV12") != 3 || choose(30, "MJPEG") != 5 || !found)
+        return "a rate in a format";
+    if (choose(50, "YUY2") != 2 || found)
+        return "the nearest rate, told as another";
+    if (choose(0, "H.264") != 4 || found)
+        return "a format the size lacks, told as another";
+    if (choose(0, "", 7680, 4320) != 6 || !found)
+        return "a size over the automatic limit";
+    return choose(0, "", 640, 480) == 4 && !found ? "" : "a size that is gone: automatic";
 }
 
 /* Preload Video to RAM (decodeToMemory): the whole file is decoded on
@@ -693,6 +948,47 @@ std::string transition_rules()
     stinger.audioFade = Fade::Crossfade;
     if (const auto l = engine::transition_levels(stinger, 0.25); std::abs(l.out - 0.75f) > 1e-4f || std::abs(l.in - 0.25f) > 1e-4f)
         return "a stinger's crossfade is not OBS's (even)";
+
+    /* The styles hold for every kind but a cut, at its own point. */
+    for (const TransitionKind of : {TransitionKind::Fade, TransitionKind::FadeColor, TransitionKind::Swipe,
+                                    TransitionKind::Slide, TransitionKind::LumaWipe}) {
+        const std::string name = engine::transition_kind_id(of);
+        for (const Fade fade : {Fade::OutThenIn, Fade::Crossfade, Fade::OutThenCut, Fade::CutThenIn}) {
+            const engine::ActiveTransition transition{.kind = of, .audioFade = fade};
+            const auto before = engine::transition_levels(transition, 0.4), after = engine::transition_levels(transition, 0.6);
+            const bool crossed = fade == Fade::Crossfade;
+            if ((before.in > 0.0f) != crossed || (after.out > 0.0f) != crossed)
+                return name + ": the wrong side of the point is heard";
+            if ((before.out == 1.0f) != (fade == Fade::CutThenIn) || (after.in == 1.0f) != (fade == Fade::OutThenCut))
+                return name + ": a cut is not a cut";
+            if (before.both != 1.0f || after.both != 1.0f)
+                return name + ": what both scenes have changes";
+        }
+    }
+    /* A stinger's own time for its sound: a fifth of it, around the point. */
+    stinger.point = 0.5f;
+    stinger.audioFade = Fade::OutThenIn;
+    if (engine::transition_levels(stinger, 0.45).both != 1.0f)
+        return "without a time for its sound, a stinger changes what both scenes have";
+    stinger.audioShare = 0.2f;
+    const auto is = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+    const auto l1 = engine::transition_levels(stinger, 0.39), l2 = engine::transition_levels(stinger, 0.45),
+               l3 = engine::transition_levels(stinger, 0.5), l4 = engine::transition_levels(stinger, 0.55),
+               l5 = engine::transition_levels(stinger, 0.61);
+    if (!is(l1.out, 1) || !is(l1.in, 0) || !is(l2.out, 0.5f) || !is(l3.out, 0) || !is(l3.in, 0) ||
+        !is(l4.in, 0.5f) || !is(l5.in, 1) || !is(l5.out, 0))
+        return "a stinger's sound does not keep to its time";
+    if (!is(l1.both, 1) || !is(l2.both, 0.5f) || !is(l3.both, 0) || !is(l4.both, 0.5f) || !is(l5.both, 1))
+        return "what both scenes have does not go out and in with a timed stinger";
+    stinger.audioFade = Fade::OutThenCut;
+    if (!is(engine::transition_levels(stinger, 0.4).out, 0.5f) || !is(engine::transition_levels(stinger, 0.501).in, 1))
+        return "a timed fade out and cut does not end at the point";
+    stinger.audioFade = Fade::CutThenIn;
+    if (!is(engine::transition_levels(stinger, 0.499).out, 1) || !is(engine::transition_levels(stinger, 0.6).in, 0.5f))
+        return "a timed cut and fade in does not start at the point";
+    stinger.audioFade = Fade::Crossfade;
+    if (!is(engine::transition_levels(stinger, 0.45).in, 0.25f) || !is(engine::transition_levels(stinger, 0.45).both, 1))
+        return "a timed crossfade is not around the point";
 
     /* Every OBS luma wipe is built in and can be read. */
     for (const char *id : {"linear_h", "clock", "iris", "stripes", "stripes_h", "watercolor"}) {
@@ -1118,6 +1414,34 @@ std::string camera_sound_follows_its_delay_whole()
     return error;
 }
 
+/* A camera that opens but gives no pictures (a virtual one nothing sends to)
+ * closes at once all the same. FLUX_TEST_SILENT_CAMERA: its name. */
+std::string camera_without_pictures_closes()
+{
+    char name[256] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, name, sizeof name, "FLUX_TEST_SILENT_CAMERA") != 0 || length == 0)
+        return {};
+    engine::D3D12Context context;
+    auto camera = std::make_unique<engine::CameraSource>(context, name);
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+    std::printf("  %s: %s\n", name, camera->status().c_str());
+    const double begin = media::now_seconds();
+    std::atomic<bool> closed{false};
+    std::thread closing([&] { camera.reset(); closed = true; });
+    while (!closed && media::now_seconds() - begin < 5)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const double took = media::now_seconds() - begin;
+    if (took >= 5) {
+        std::printf("FAIL camera without pictures closes: still open after 5 s\n");
+        std::fflush(stdout);
+        std::_Exit(1);
+    }
+    closing.join();
+    std::printf("  closed in %.2f s\n", took);
+    return {};
+}
+
 /* A real camera and its own sound, read as the mixer reads it: pictures at
  * their rate, no holes in the sound. FLUX_TEST_CAMERA: the camera's name;
  * FLUX_TEST_CAMERA_SECONDS: for how long (30). */
@@ -1384,6 +1708,61 @@ std::string frame_cadence_evens_jitter()
     return {};
 }
 
+/* FramePicker: pictures at the canvas's rate that fall due right at the ticks
+ * are shown one a tick, also while the phase drifts through the edge; other
+ * rates keep their pictures. */
+std::string frame_picker_holds_at_the_edge()
+{
+    using flux::broadcaster::engine::FramePicker;
+    const auto run = [](double fps, double phase, double drift, int &repeats, int &skips) {
+        const double period = 1.0 / fps, tick = 1.0 / 25.0;
+        unsigned seed = 99;
+        std::vector<double> due;
+        for (int i = 0; i < int(fps * 130); ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            const double jitter = (double(seed >> 8) / double(1 << 24) - 0.5) * 0.002;
+            due.push_back(i * period * (1.0 + drift) + phase + jitter);
+        }
+        FramePicker picker;
+        long last = -1;
+        repeats = skips = 0;
+        const long step = std::lround(fps / 25.0);
+        for (int k = 25; k < 3000; ++k) {
+            const double now = k * tick, latest = now - picker.leastAge(period);
+            long chosen = -1;
+            for (long i = std::max(0L, last); i < long(due.size()) && due[i] <= latest + 0.01; ++i)
+                if (due[i] <= latest)
+                    chosen = i;
+            if (chosen < 0)
+                chosen = last;
+            picker.shown(now - due[std::size_t(std::max(0L, chosen))], period);
+            if (last >= 0 && k > 50) {
+                repeats += chosen - last < step;
+                skips += chosen - last > step;
+            }
+            last = chosen;
+        }
+    };
+    int repeats = 0, skips = 0;
+    for (const double fps : {25.0, 50.0})
+        for (int phase = 0; phase < 40; phase += 2) {
+            run(fps, phase / 1000.0, 0, repeats, skips);
+            if (repeats + skips > 2)
+                return std::to_string(int(fps)) + " fps at phase " + std::to_string(phase) + " ms: " +
+                       std::to_string(repeats) + " repeats, " + std::to_string(skips) + " skips";
+        }
+    /* A clock 0.05% off drifts 60 ms in two minutes: one or two real slips. */
+    for (const double drift : {0.0005, -0.0005}) {
+        run(25, 0.001, drift, repeats, skips);
+        if (repeats + skips > 4)
+            return "drifting: " + std::to_string(repeats) + " repeats, " + std::to_string(skips) + " skips";
+    }
+    run(30, 0.001, 0, repeats, skips);
+    if (repeats > 2 || std::abs(skips - 590) > 8)
+        return "30 fps: " + std::to_string(repeats) + " repeats, " + std::to_string(skips) + " skips";
+    return {};
+}
+
 /* FrameHealth: a source that gives fewer pictures than its mode claims, loses
  * them, or stops, is told apart from one that delivers evenly. */
 std::string frame_health_judges_delivery()
@@ -1435,6 +1814,15 @@ std::string frame_health_judges_delivery()
     now = feed(fresh, 10, 1.0);
     if (fresh.health(now).level != HealthLevel::Ok)
         return "judged before enough pictures arrived";
+
+    /* What keeps a virtual set off the ray tracer. */
+    using flux::broadcaster::engine::ray_tracing_problem;
+    if (!ray_tracing_problem(0, "Floor").empty())
+        return "a ray traced set has a problem";
+    if (ray_tracing_problem(1, "Floor") != "No ray tracing: \"Floor\" has a matte")
+        return "a matte in a set: \"" + ray_tracing_problem(1, "Floor") + "\"";
+    if (ray_tracing_problem(99, "Floor") != "No ray tracing")
+        return "a reason of a newer Graphics was not told";
     return {};
 }
 
@@ -1719,7 +2107,7 @@ std::string layer_bounds_rules()
     return error;
 }
 
-int main()
+int main(int argc, char **argv)
 {
     const std::vector<std::pair<const char *, std::function<std::string()>>> tests = {
         {"noise suppression reduces noise", noise_suppression_reduces_noise},
@@ -1732,9 +2120,14 @@ int main()
         {"media source waits for the transition", media_source_waits_for_the_transition},
         {"audio cut does not thump", audio_cut_does_not_thump},
         {"media source starts at the transition point", media_source_starts_at_the_transition_point},
-        {"media source stops by its start rule", media_source_stops_by_its_start_rule},
+        {"media source plays until it is gone", media_source_plays_until_it_is_gone},
         {"media source is held for an editor", media_source_is_held_for_an_editor},
         {"media source plays after a paused seek", media_source_plays_after_a_paused_seek},
+        {"media section plays from In to Out", media_section_plays_from_in_to_out},
+        {"media playlist changes on air", media_playlist_changes_on_air},
+        {"media section waits for the program", media_section_waits_for_the_program},
+        {"camera mode rules", camera_mode_rules},
+        {"camera without pictures closes", camera_without_pictures_closes},
         {"media source plays decoded from memory", media_source_plays_decoded_from_memory},
         {"media source leaves out a stream", media_source_leaves_out_a_stream},
         {"media source holds and closes", media_source_holds_and_closes},
@@ -1750,6 +2143,7 @@ int main()
         {"teleprompter rules", teleprompter_rules},
         {"monitoring device routing", monitoring_routes},
         {"frame cadence evens jitter", frame_cadence_evens_jitter},
+        {"frame picker holds at the edge", frame_picker_holds_at_the_edge},
         {"frame health judges delivery", frame_health_judges_delivery},
         {"ASIO device captures", asio_device_captures},
         {"plugin loads and registers", plugin_loads_and_registers},
@@ -1764,6 +2158,11 @@ int main()
     };
     int failed = 0;
     for (const auto &[name, test] : tests) {
+        /* Parts of names given: only those. */
+        if (argc > 1 && std::none_of(argv + 1, argv + argc, [name = std::string(name)](const char *part) {
+                return name.find(part) != std::string::npos;
+            }))
+            continue;
         const std::string error = test();
         std::printf("%s %s%s%s\n", error.empty() ? "PASS" : "FAIL", name, error.empty() ? "" : ": ", error.c_str());
         failed += error.empty() ? 0 : 1;

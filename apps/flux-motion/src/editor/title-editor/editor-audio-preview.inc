@@ -914,11 +914,47 @@ void TitleEditor::publish_editor_audio_runtime_state()
     TitleDataStore::instance().touch_runtime_change();
 }
 
+void TitleEditor::update_shader_progress()
+{
+    const auto shaders = flux::render::ShaderProgress::instance().state();
+    const bool shown = shaders.worth_showing();
+    if (shown) {
+        shader_progress_label_->setText(fxm_tr("OBSTitles.CompilingShadersStatus")
+            .arg(shaders.current()).arg(shaders.total).arg(shaders.percent()));
+        shader_progress_bar_->setValue(shaders.percent());
+    }
+    shader_progress_label_->setVisible(shown);
+    shader_progress_bar_->setVisible(shown);
+}
+
 void TitleEditor::update_footer_diagnostics()
 {
     if (!status_diagnostics_label_ ||
         !status_diagnostics_label_->isVisibleTo(this))
         return;
+    if (ray_tracing_warning_label_) {
+        const RayTracingObstacle obstacle = canvas_ ? canvas_->ray_tracing_obstacle() : RayTracingObstacle{};
+        const QString layer = QStringLiteral("<a href=\"%1\" style=\"color:#1b1b1b\">%2</a>")
+                                  .arg(QString::fromStdString(obstacle.layer_id).toHtmlEscaped(),
+                                       QString::fromStdString(obstacle.layer_name).toHtmlEscaped());
+        QString text;
+        switch (obstacle.reason) {
+        case RayTracingObstacle::Reason::None: break;
+        case RayTracingObstacle::Reason::Mask: text = fxm_tr("OBSTitles.RayTracingOffMask").arg(layer); break;
+        case RayTracingObstacle::Reason::Effect: text = fxm_tr("OBSTitles.RayTracingOffEffect").arg(layer); break;
+        case RayTracingObstacle::Reason::Transparency:
+            text = fxm_tr("OBSTitles.RayTracingOffTransparency").arg(layer); break;
+        case RayTracingObstacle::Reason::Tilted: text = fxm_tr("OBSTitles.RayTracingOffTilted").arg(layer); break;
+        case RayTracingObstacle::Reason::Kind: text = fxm_tr("OBSTitles.RayTracingOffKind").arg(layer); break;
+        case RayTracingObstacle::Reason::TooMany: text = fxm_tr("OBSTitles.RayTracingOffTooMany"); break;
+        case RayTracingObstacle::Reason::Shape: text = fxm_tr("OBSTitles.RayTracingOffShape"); break;
+        }
+        if (ray_tracing_warning_label_->text() != text) {
+            ray_tracing_warning_label_->setText(text);
+            ray_tracing_warning_label_->setToolTip(text.isEmpty() ? QString() : fxm_tr("OBSTitles.RayTracingOffTooltip"));
+        }
+        ray_tracing_warning_label_->setVisible(!text.isEmpty());
+    }
     int total = 0, ready = 0;
     int active_waveform_percent = 100;
     QString active_waveform_label;

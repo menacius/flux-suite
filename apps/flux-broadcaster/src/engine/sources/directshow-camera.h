@@ -63,4 +63,13 @@ private:
     std::unique_ptr<Graph> m_graph;
 };
 
+/* The driver's own settings windows for a video device, as OBS's Configure
+ * Video and Configure Crossbar open them. They act on the device itself, also
+ * while something else reads it. */
+enum class CameraDialog { Video, Crossbar };
+/* Shows it and returns when the user closes it; the calling thread must have
+ * nothing else to do and no COM of its own. False: the device is not there or
+ * has no such window. */
+bool show_camera_dialog(const std::string &symbolicLink, CameraDialog dialog, const std::wstring &title);
+
 } // namespace flux::broadcaster::engine

@@ -191,10 +191,20 @@ static void title_gpu_render_session_prepare_auxiliary_layers(
             continue;
         const double layer_time = gpu_layer_render_time(
             session->title, *layer, session->time);
+        auto &entry = session->layers[gpu_scene_mask_raster_id(id)];
+        /* Serialized once per revision: this runs twice in every frame. */
+        if (model_changed || entry.auxiliary_fingerprint.empty() ||
+            entry.auxiliary_fingerprint_revision != session->model_revision ||
+            entry.auxiliary_fingerprint_title != session->title.id) {
+            entry.auxiliary_fingerprint = layer_render_fingerprint(*layer);
+            entry.auxiliary_fingerprint_revision = session->model_revision;
+            entry.auxiliary_fingerprint_title = session->title.id;
+        }
         std::string key = effect_layer_cache_key(
             nullptr, session->title, *layer, layer_time,
             std::max(1, session->title.width),
-            std::max(1, session->title.height), false, true) +
+            std::max(1, session->title.height), false, true,
+            &entry.auxiliary_fingerprint) +
             "|gpu-scene-mask-fill-only-v259";
         if (layer->type == LayerType::Clock)
             key += "|clock=" + std::to_string(clock_second);
@@ -207,7 +217,6 @@ static void title_gpu_render_session_prepare_auxiliary_layers(
                     1.0 / std::max(1e-6, source_frame_duration()));
         }
 
-        auto &entry = session->layers[gpu_scene_mask_raster_id(id)];
         if (entry.key == key)
             continue;
         /* Build only the layer's reusable visual source.  This may be an exact
@@ -607,6 +616,31 @@ bool title_gpu_render_session_refining(TitleGpuRenderSession *session)
     if (!lock_gpu_session_for_presentation(session, lock))
         return false;
     return session->flux_refining;
+}
+
+bool title_gpu_render_session_ray_tracing_obstacle(TitleGpuRenderSession *session, RayTracingObstacle &obstacle)
+{
+    std::unique_lock<std::mutex> lock;
+    if (session && !lock_gpu_session_for_presentation(session, lock))
+        return false;
+    obstacle = {};
+    /* The layer may have been removed, and the set with it. */
+    if (session && session->has_title &&
+        (session->flux_obstacle.layer_id.empty() || session->title.find_layer(session->flux_obstacle.layer_id)))
+        obstacle = session->flux_obstacle;
+    return true;
+}
+
+bool title_source_ray_tracing_obstacle(obs_source_t *source, RayTracingObstacle &obstacle)
+{
+    std::lock_guard<std::mutex> lock(g_title_source_instances_mutex);
+    const auto found = g_title_source_instances.find(source);
+    if (found == g_title_source_instances.end() || !found->second->gpu_render_session ||
+        !found->second->output_visible.load(std::memory_order_acquire)) {
+        obstacle = {};
+        return true;
+    }
+    return title_gpu_render_session_ray_tracing_obstacle(found->second->gpu_render_session, obstacle);
 }
 
 bool title_gpu_render_session_shader_compile_status(

@@ -35,15 +35,14 @@ class PerformanceMonitor : public QObject {
      * systemMemoryFreeMb, vramMb, vramBudgetMb, vramTotalMb (-1: unknown),
      * uploadKbps, downloadKbps (all the computer's network adapters, -1
      * until known), uptimeSeconds, streamKbps (the stream outputs added up);
-     * missedRecently, skippedRecently, systemCpuHigh (the last 5 seconds).
+     * levels (by series: 0 normal, 1 a warning, 2 over the limit; of missed,
+     * skipped and streamKbps the worst of the last 5 seconds).
      * cpu, memoryMb, memoryPercent and vramMb are the program's together
-     * with its Graphics renderer's; vramOwnMb is without it, to hold against
-     * the program's budget. */
+     * with its Graphics renderer's. */
     Q_PROPERTY(QVariantMap values READ values NOTIFY sampled)
     /* The stream outputs that are on or were since the reset: [{id, name,
      * state, kbps, targetKbps (0: unknown), avgKbps, peakKbps, dropped,
-     * droppedPercent, reconnects, trouble (reconnecting, failed or dropping
-     * in the last 5 seconds)}]. */
+     * droppedPercent, reconnects}]. */
     Q_PROPERTY(QVariantList streams READ streams NOTIFY sampled)
     Q_PROPERTY(int networkSamples READ networkSamples CONSTANT)
 
@@ -63,6 +62,9 @@ public:
      * systemCpu, systemMemoryPercent, fps, gpuMs, cpuMs, missed and skipped
      * (each second's), streamKbps, upload; empty when unknown. */
     const std::deque<double> &series(const QString &key) const;
+    /* The level each of those samples had when it was taken, as in `levels`
+     * above; as many as the samples. */
+    const std::deque<double> &sampleLevels(const QString &key) const;
     /* What the network graph's tool tip says `ago` seconds back: each
      * stream's rate, frames dropped and whether it reconnected, then the
      * computer's upload. */
@@ -91,14 +93,14 @@ private:
     void sampleNetwork(const QVariantList &outputs, const QVariantMap &status);
     /* A count since the last reset; one that started again counts from zero. */
     std::uint64_t since(const QString &key, std::uint64_t count);
-    void add(const QString &key, double value, int capacity = kSamples);
+    void add(const QString &key, double value, int level = 0, int capacity = kSamples);
     static void push(std::deque<double> &list, double value, int capacity);
-    /* Any of the last `seconds` samples above `above`. */
-    bool recently(const QString &key, double above, int seconds = 5) const;
+    /* The worst level of the last `seconds` samples. */
+    int recentLevel(const QString &key, int seconds = 5) const;
 
     QVariantMap m_values;
     QVariantList m_streams;
-    std::map<QString, std::deque<double>> m_series;
+    std::map<QString, std::deque<double>> m_series, m_levels;
     std::map<QString, Stream> m_streamTracks;
     QTimer m_timer;
     std::uint64_t m_cpuTime = 0, m_wallTime = 0;

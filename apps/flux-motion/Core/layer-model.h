@@ -20,6 +20,8 @@
 #include "baked-ao-data.h"
 #include <memory>
 
+namespace flux::render { struct IesProfile; } /* flux-render/ies.h */
+
 /* Lights are ordinary non-raster layers.
  * Their authored transform, parenting, ordering, visibility and timeline
  * state therefore use the same layer graph as every other scene object. */
@@ -50,16 +52,26 @@ struct TitleLight {
     AnimatedProperty falloff_distance { "light_falloff_distance", 450.0 };
     AnimatedProperty cone_angle { "light_cone_angle", 45.0 };
     AnimatedProperty cone_feather { "light_cone_feather", 25.0 };
+    /* Point and Spot: how strongly the lamp shines each way (an IES file, kept
+     * whole in the title). Its axis goes to the target; the rotation turns it
+     * around that, in degrees. The strongest direction has the intensity. */
+    std::shared_ptr<const flux::render::IesProfile> ies;
+    AnimatedProperty ies_rotation { "light_ies_rotation", 0.0 };
     bool casts_shadows = false;
     AnimatedProperty shadow_darkness { "light_shadow_darkness", 50.0 };
     AnimatedProperty shadow_softness { "light_shadow_softness", 2.0 };
     AnimatedProperty shadow_bias { "light_shadow_bias", 0.002 };
     bool timeline_expanded = false;
 };
+/* A light that shines by an IES profile. */
+inline bool title_light_has_profile(const TitleLight &light)
+{
+    return light.ies && (light.type == TitleLightType::Point || light.type == TitleLightType::Spot);
+}
 inline Vec3Value evaluated_light_position(const TitleLight &l,double t){return l.position.evaluate(t);}
 inline Vec3Value evaluated_light_target(const TitleLight &l,double t){return l.target.evaluate(t);}
 inline uint32_t evaluated_light_color(const TitleLight &l,double t){auto c=[t](const AnimatedProperty&p){return (uint32_t)std::clamp((int)std::lround(p.evaluate(t)),0,255);};return(c(l.color_a)<<24)|(c(l.color_r)<<16)|(c(l.color_g)<<8)|c(l.color_b);}
-inline bool title_light_has_authored_keyframes(const TitleLight &l){return l.position.is_animated()||l.target.is_animated()||l.color_a.is_animated()||l.color_r.is_animated()||l.color_g.is_animated()||l.color_b.is_animated()||l.intensity.is_animated()||l.source_size.is_animated()||l.falloff_distance.is_animated()||l.cone_angle.is_animated()||l.cone_feather.is_animated()||l.shadow_darkness.is_animated()||l.shadow_softness.is_animated()||l.shadow_bias.is_animated();}
+inline bool title_light_has_authored_keyframes(const TitleLight &l){return l.position.is_animated()||l.target.is_animated()||l.color_a.is_animated()||l.color_r.is_animated()||l.color_g.is_animated()||l.color_b.is_animated()||l.intensity.is_animated()||l.source_size.is_animated()||l.falloff_distance.is_animated()||l.cone_angle.is_animated()||l.cone_feather.is_animated()||l.ies_rotation.is_animated()||l.shadow_darkness.is_animated()||l.shadow_softness.is_animated()||l.shadow_bias.is_animated();}
 
 /* ══════════════════════════════════════════════════════════════════
  *  Layer type

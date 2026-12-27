@@ -48,10 +48,14 @@ enum class PixelLayout {
     Rgba, /* straight alpha */
     RgbaPremultiplied,
     Rgbx, /* alpha ignored */
-    Nv12, /* two planes of one texture, BT.709 limited */
+    Nv12, /* two planes of one texture, BT.709 limited unless SourcePicture::yuv */
     ScRgb, /* linear FP16, Rec.709 primaries (HDR capture); alpha ignored */
     Linear, /* canvas units with straight alpha (a filtered picture) */
 };
+
+/* How the values of an Nv12 picture are read: flags, none of them BT.709 in
+ * limited range the right way up. Chosen for a camera that says it wrong. */
+enum : std::uint32_t { kYuvFullRange = 1, kYuvBt601 = 2, kYuvFlipped = 4 };
 
 struct SourcePicture {
     RGHandle texture;
@@ -63,6 +67,7 @@ struct SourcePicture {
      * the source shows, in canvas units (tone mapping into SDR). */
     float scale = 1.0f;
     float peak = 1.0f;
+    std::uint32_t yuv = 0; /* Nv12: kYuv flags */
 };
 
 struct SourceFrameContext {
@@ -88,10 +93,9 @@ struct SourceFrameContext {
 using SourceSettings = std::map<std::string, std::string>;
 
 /* Where a source is as to the program, on any canvas: not in it; coming in
- * with a transition that still runs, before or past its transition point; in
- * it; or going out with a transition that still runs, before or past its
- * transition point. */
-enum class OnAir { Off, Entering, PastPoint, On, Leaving, LeavingPastPoint };
+ * with a transition that still runs, before or past its transition point; or
+ * in it (also while it leaves). */
+enum class OnAir { Off, Entering, PastPoint, On };
 
 /* How well a live source delivers: ok, or something to look at (a rate below
  * what its mode claims, lost pictures), or a fault. The message is short and

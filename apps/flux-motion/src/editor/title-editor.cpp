@@ -72,6 +72,8 @@
 #include <QLabel>
 #include <QVBoxLayout>
 #include <QStatusBar>
+#include <QProgressBar>
+#include "flux-render/shader-progress.h"
 #include <QPalette>
 #include <QStringList>
 #include <QToolButton>

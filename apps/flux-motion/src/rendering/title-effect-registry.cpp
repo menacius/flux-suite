@@ -1389,6 +1389,49 @@ static gs_effect_t *create_effect_from_file(const char *path, char **errors)
     return gs_effect_create_from_file(path, errors);
 }
 
+static bool read_effect_file(const std::string &path, std::string &source)
+{
+    QFile file(QString::fromStdString(path));
+    if (path.empty() || !file.open(QIODevice::ReadOnly))
+        return false;
+    source = file.readAll().toStdString();
+    if (source.find(kFxmBlendMarker) != std::string::npos)
+        source = fxm_shader_with_blend_modes(source);
+    return true;
+}
+
+bool TitleEffectRegistry::shader_source(LayerEffectType type, std::string &source,
+                                        std::string &name)
+{
+    const TitleEffectDefinition *def = definition(type);
+    if (!def || def->backend == EffectExecutionBackend::Cpu ||
+        !def->relative_path || !*def->relative_path)
+        return false;
+    if (const char *embedded = embedded_effect_source(type)) {
+        source = fxm_shader_with_blend_modes(embedded);
+        name = embedded_effect_name(type);
+        return true;
+    }
+    name = fxm::resolve_asset_path(def->relative_path);
+    return read_effect_file(name, source);
+}
+
+bool TitleEffectRegistry::shader_source(const std::string &stable_id,
+                                        std::string &source, std::string &name)
+{
+    LayerEffectType type{};
+    if (FxmEffectExtensionCatalog::builtInTypeForId(QString::fromStdString(stable_id), &type))
+        return shader_source(type, source, name);
+    /* The catalog is loaded by the compile itself; without it this is done there. */
+    const auto *definition = FxmEffectExtensionCatalog::instance().find(QString::fromStdString(stable_id));
+    if (!definition)
+        return false;
+    if (definition->builtIn)
+        return shader_source(definition->builtInType, source, name);
+    name = definition->shaderPath.toStdString();
+    return read_effect_file(name, source);
+}
+
 gs_effect_t *TitleEffectRegistry::find(const std::string &stable_id) const
 {
     std::lock_guard<std::recursive_mutex> lock(mutex_);

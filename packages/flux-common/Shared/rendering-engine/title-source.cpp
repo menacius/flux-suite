@@ -39,6 +39,8 @@
 #include "title-gpu-text-renderer.h"
 #include "layer-transform-3d.h"
 #include "flux-render/camera-motion.h"
+#include "flux-render/ies.h"
+#include "flux-render/shader-progress.h"
 #include "layout-engine.h"
 #include "extrusion-mesh.h"
 #include "baked-ao.h"
@@ -164,7 +166,38 @@ using fxm::live_text::exposed_text_layers;
 static inline gs_eparam_t *fxm_effect_param(gs_effect_t *effect,
                                              const char *name) noexcept
 {
-    return effect && name ? gs_effect_get_param_by_name(effect, name) : nullptr;
+    if (!effect || !name)
+        return nullptr;
+    /* libobs compares the name with every parameter's in turn, and a set asks
+     * for thousands a frame. Remembered is only where a name was found: the
+     * parameter there must still have it, so an effect made anew at the
+     * address of an old one, or two names of one hash, are found out. */
+    std::uint64_t hash = 1469598103934665603ull;
+    for (const char *c = name; *c; ++c)
+        hash = (hash ^ static_cast<unsigned char>(*c)) * 1099511628211ull;
+    hash ^= static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(effect)) * 0x9E3779B97F4A7C15ull;
+    struct Slot {
+        std::uint64_t hash = 0;
+        std::uint32_t index = 0;
+    };
+    static thread_local std::array<Slot, 4096> found;
+    Slot &slot = found[(hash ^ (hash >> 29)) & (found.size() - 1)];
+    const auto named = [name](gs_eparam_t *param) {
+        gs_effect_param_info info {};
+        if (param)
+            gs_effect_get_param_info(param, &info);
+        return info.name && std::strcmp(info.name, name) == 0;
+    };
+    if (slot.hash == hash)
+        if (gs_eparam_t *param = gs_effect_get_param_by_idx(effect, slot.index); named(param))
+            return param;
+    const std::size_t count = gs_effect_get_num_params(effect);
+    for (std::size_t i = 0; i < count; ++i)
+        if (gs_eparam_t *param = gs_effect_get_param_by_idx(effect, i); named(param)) {
+            slot = {hash, static_cast<std::uint32_t>(i)};
+            return param;
+        }
+    return nullptr;
 }
 
 /* Motion Blur accumulates fractional weighted samples. 8-bit UNORM targets

@@ -20,6 +20,7 @@
 #include "title-preview-renderer.h"
 #include "title-snapshot.h"
 #include "title-source.h"
+#include "flux-render/shader-progress.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -49,6 +50,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cmath>
 #include <cstdio>
@@ -85,8 +87,9 @@ namespace {
  *    adjusts); the cameras in "meta" carry their keyframes' range.
  * 8: "attach" takes the key of another source of the title: the new one
  *    joins it where it is in its cue (another camera of a set on air).
- * 9: "gpu" (what the titles cost the GPU, twice a second). */
-constexpr int kProtocolVersion = 9;
+ * 9: "gpu" (what the titles cost the GPU, twice a second).
+ * 10: "shaders" (how far a first compilation is). */
+constexpr int kProtocolVersion = 10;
 constexpr int kTextures = 3;
 
 std::vector<std::string> split_tabs(const std::string &line)
@@ -251,8 +254,26 @@ struct SceneFeed {
     ComPtr<ID3D11Texture2D> shared[kTextures];
     ComPtr<ID3D11Fence> ready;
     gs_texture_t *copy = nullptr;
-    std::uint64_t seen = 0;
+    std::uint64_t seen = 0;     /* the newest picture when the copy was made */
+    std::uint64_t seenTick = 0; /* the tick it was made in */
+    int copied = -1;            /* the texture it was made of */
 };
+
+/* The broadcaster tick being drawn, in microseconds (graphics thread). */
+std::uint64_t drawingTickUs = 0;
+
+/* The texture to show of a feed whose newest finished picture is value: the
+ * picture of the tick before the one being drawn. That of this very tick is
+ * finished some milliseconds into it, before or after this drawing gets to it,
+ * and taking it when it happens to be there repeats and skips pictures. A
+ * picture carries its tick (value / 3, microseconds); a broadcaster that only
+ * counts them (small values) gets its newest. */
+int feed_texture(std::uint64_t value, std::uint64_t tickUs, bool hasPrevious)
+{
+    constexpr std::uint64_t kSlackUs = 500; /* both sides round the tick */
+    const bool ofThisTick = tickUs && value / kTextures + kSlackUs >= tickUs;
+    return int((value + (ofThisTick && hasPrevious ? kTextures - 1 : 0)) % kTextures);
+}
 
 /* The feed being created, for its source's create callback (main thread). */
 SceneFeed *creatingFeed = nullptr;
@@ -275,7 +296,10 @@ void register_scene_feed_source()
         const std::uint64_t value = feed->ready->GetCompletedValue();
         if (value == 0 || value == UINT64_MAX)
             return;
-        if (value != feed->seen) {
+        /* Once a tick: every mask and title of a tick shows one picture. */
+        const int texture = feed_texture(value, drawingTickUs, feed->seen != 0);
+        if ((value != feed->seen || texture != feed->copied) &&
+            (!drawingTickUs || drawingTickUs != feed->seenTick)) {
             auto *target = static_cast<ID3D11Texture2D *>(gs_texture_get_obj(feed->copy));
             ComPtr<ID3D11Device> device;
             ComPtr<ID3D11DeviceContext> context;
@@ -283,8 +307,10 @@ void register_scene_feed_source()
                 return;
             target->GetDevice(&device);
             device->GetImmediateContext(&context);
-            context->CopyResource(target, feed->shared[value % kTextures].Get());
+            context->CopyResource(target, feed->shared[texture].Get());
             feed->seen = value;
+            feed->seenTick = drawingTickUs;
+            feed->copied = texture;
         }
         obs_source_draw(feed->copy, 0, 0, 0, 0, false);
     };
@@ -441,6 +467,11 @@ struct Attached {
     std::uint64_t values[2] = {}; /* the last two frames' values, newest first */
     std::uint64_t lastTickUs = 0;
     std::string lastStatus;
+    /* What keeps its set off the ray tracer, once it has for a second: a fade
+     * of a moment is not worth a word. Under mutex_. */
+    RayTracingObstacle obstacle;
+    std::uint64_t obstacleSince = 0; /* ns; 0 without one */
+    std::string lastObstacle;
     int lastState = 0; /* 0 off, 1 on air, 2 outro */
     /* Shown somewhere in the broadcaster (program, preview, a projector, a
      * source preview). One that is not keeps its last frame and is not
@@ -511,7 +542,9 @@ public:
         if (!origin_ || !fps_)
             return false;
         const double period = 1e9 / double(fps_);
-        const QByteArray module = QDir::toNativeSeparators(module_).toUtf8();
+        /* libobs keeps the pointer, and the shader compiler asks for it later. */
+        static QByteArray module;
+        module = QDir::toNativeSeparators(module_).toUtf8();
         const QString previous = QDir::currentPath();
         QDir::setCurrent(QFileInfo(module_).absolutePath());
         aligning_ = true;
@@ -705,6 +738,18 @@ public:
             send_line(last_gpu_ = line);
     }
 
+    void publish_shaders()
+    {
+        const auto shaders = flux::render::ShaderProgress::instance().state();
+        const std::string progress = shaders.worth_showing()
+            ? "shaders\t" + std::to_string(shaders.done) + "\t" + std::to_string(shaders.total)
+            : std::string("shaders\t0\t0");
+        if (progress != last_shaders_) {
+            send_line(last_shaders_ = progress);
+            std::fprintf(stderr, "[title server] %.3f %s\n", os_gettime_ns() / 1e9, progress.c_str());
+        }
+    }
+
     /* Main thread, every 50 ms: cue state of every title, when it changed. */
     void publish_status()
     {
@@ -725,6 +770,16 @@ public:
                     title->lastStatus = line;
                     lines.push_back(line);
                     std::fprintf(stderr, "[title server] %.3f %s\n", os_gettime_ns() / 1e9, line.c_str());
+                }
+                const bool blocked = title->obstacle &&
+                                     os_gettime_ns() - title->obstacleSince > 1000000000ull;
+                const std::string raytracing =
+                    "raytracing\t" + key + "\t" + std::to_string(blocked ? int(title->obstacle.reason) : 0) + "\t" +
+                    (blocked ? clean(title->obstacle.layer_name) : std::string());
+                if (raytracing != title->lastObstacle && (blocked || !title->lastObstacle.empty())) {
+                    title->lastObstacle = raytracing;
+                    lines.push_back(raytracing);
+                    std::fprintf(stderr, "[title server] %.3f %s\n", os_gettime_ns() / 1e9, raytracing.c_str());
                 }
             }
         }
@@ -951,6 +1006,8 @@ private:
             texture.Reset();
         feed.ready.Reset();
         feed.seen = 0;
+        feed.seenTick = 0;
+        feed.copied = -1;
     }
 
     template <typename F> void with_source(const std::string &key, F &&action)
@@ -2012,6 +2069,7 @@ private:
             tick = origin_ + std::int64_t(std::llround(k * period));
         }
         const std::uint64_t tick_us = std::uint64_t(std::max<std::int64_t>(tick / 1000, 1));
+        drawingTickUs = origin_ && fps_ ? tick_us : 0;
         /* Timing diagnostics: libobs skipped ticks (its video thread ran
          * late), on the clock of this log (QPC seconds). */
         if (origin_ && fps_ && last_frame_time_) {
@@ -2097,6 +2155,11 @@ private:
             if (title_source_is_loading(entry->source) && ++entry->loading < 600)
                 continue;
             entry->loading = 0;
+            title_source_ray_tracing_obstacle(entry->source, entry->obstacle); /* busy: as it was */
+            if (!entry->obstacle)
+                entry->obstacleSince = 0;
+            else if (!entry->obstacleSince)
+                entry->obstacleSince = os_gettime_ns();
             entry->warm = entry->warm || d.live;
 
             gs_texture_t *texture = gs_texrender_get_texture(entry->texrender);
@@ -2167,6 +2230,8 @@ private:
     std::uint64_t warm_revision_ = 0;
     GpuTimer gpu_;
     std::string last_gpu_; /* main thread */
+    /* publish_shaders() alone */
+    std::string last_shaders_ = "shaders\t0\t0";
     std::mutex mutex_;
     /* Per title, the text of each column as it was cued (main thread). */
     std::map<std::string, std::vector<std::string>> cued_values_;
@@ -2275,6 +2340,15 @@ int run_broadcaster_title_server(const QString &obs_bin_root, const QString &con
                 });
                 reader.detach();
 
+                /* On its own: the main thread waits for shaders too, for the
+                 * pictures of the cameras. */
+                std::atomic<bool> publishing{true};
+                std::thread shaders([&server, &publishing] {
+                    while (publishing) {
+                        server.publish_shaders();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    }
+                });
                 QTimer status;
                 QObject::connect(&status, &QTimer::timeout, [&server] { server.publish_status(); });
                 status.start(50);
@@ -2286,6 +2360,8 @@ int run_broadcaster_title_server(const QString &obs_bin_root, const QString &con
                 phase.start(10000);
                 send_line("ready\t" + std::to_string(kProtocolVersion));
                 QCoreApplication::exec();
+                publishing = false;
+                shaders.join();
                 status.stop();
                 gpu.stop();
                 server.stop();

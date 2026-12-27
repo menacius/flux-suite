@@ -1019,7 +1019,14 @@ void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
         auto &entry = session->layers[id];
         const double layer_time = gpu_layer_render_time(
             session->title, layer, session->time);
-        const Layer base_key_layer = base_layer_of(layer);
+        /* A copy only when there are effects to leave out. */
+        std::optional<Layer> without_effects;
+        if (std::any_of(layer.effects.begin(), layer.effects.end(),
+                        [](const LayerEffect &effect) {
+                            return effect.type != LayerEffectType::TrimPaths;
+                        }))
+            without_effects.emplace(base_layer_of(layer));
+        const Layer &base_key_layer = without_effects ? *without_effects : layer;
         /* Authored content belongs to the immutable model snapshot. Reusing
          * its fingerprint avoids serializing every layer on every time tick.
          * Evaluated properties, media clocks and file revisions still enter
