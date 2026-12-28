@@ -1806,7 +1806,9 @@ static bool gpu_layer_requires_self_depth_geometry(
  * no multisampled render targets. At exactly 2x one bilinear tap per canvas
  * pixel lands between four samples, so the resolve is a single textured quad;
  * 3x and 4x first resolve with a box filter. The factor is a preference and
- * drops while the surface would exceed the texture limit. */
+ * drops while the surface would exceed the texture limit. Live output draws
+ * every frame and does not supersample: at 4x a virtual set cost more GPU
+ * time than ray tracing it. It smooths the edges of the finished pass. */
 static uint32_t gpu_depth_supersample_factor(uint32_t width, uint32_t height)
 {
     constexpr uint32_t kMaxTextureExtent = 16384;
@@ -2252,8 +2254,10 @@ static gs_texture_t *render_gpu_hardware_depth_run_impl(
         return drawn;
     };
 
-    uint32_t supersample =
-        gpu_depth_supersample_factor(session->width, session->height);
+    const bool live_output =
+        session->realtime_output.load(std::memory_order_relaxed);
+    uint32_t supersample = live_output
+        ? 1u : gpu_depth_supersample_factor(session->width, session->height);
     bool target_active = false;
     /* Copies the supersampled color 1:1; it must not pass through a
      * canvas-sized surface or the earlier layers would lose their samples. */
@@ -2509,6 +2513,43 @@ static gs_texture_t *render_gpu_hardware_depth_run_impl(
         gs_texrender_end(session->depth_downsample_target);
         pass_color = gs_texrender_get_texture(session->depth_downsample_target);
         return pass_color != nullptr;
+    };
+
+    /* One sample per pixel: the finished pass gets its edges smoothed. The
+     * downsample target is free, as nothing is resolved at this size. */
+    auto smooth_edges = [&]() {
+        gs_eparam_t *image = fxm_effect_param(session->blit_effect, "image");
+        gs_eparam_t *texel = fxm_effect_param(session->blit_effect,
+                                              "sourceTexel");
+        if (!session->depth_downsample_target)
+            session->depth_downsample_target =
+                gs_texrender_create(session->color_format, GS_ZS_NONE);
+        if (!pass_color || !session->depth_downsample_target || !image ||
+            !texel)
+            return;
+        gs_texrender_reset(session->depth_downsample_target);
+        if (!gs_texrender_begin(session->depth_downsample_target,
+                                session->width, session->height))
+            return;
+        gs_ortho(0.0f, static_cast<float>(session->width),
+                 0.0f, static_cast<float>(session->height), -100.0f, 100.0f);
+        gs_enable_color(true, true, true, true);
+        gs_enable_depth_test(false);
+        gs_enable_blending(false);
+        gs_set_cull_mode(GS_NEITHER);
+        struct vec2 value;
+        vec2_set(&value, 1.0f / static_cast<float>(session->width),
+                 1.0f / static_cast<float>(session->height));
+        gs_effect_set_texture(image, pass_color);
+        gs_effect_set_vec2(texel, &value);
+        gs_matrix_push();
+        gs_matrix_identity();
+        while (gs_effect_loop(session->blit_effect, "EdgeSmooth"))
+            gs_draw_sprite(pass_color, 0, session->width, session->height);
+        gs_matrix_pop();
+        gs_enable_blending(true);
+        gs_texrender_end(session->depth_downsample_target);
+        pass_color = gs_texrender_get_texture(session->depth_downsample_target);
     };
 
     struct ReflectionPass {
@@ -3104,6 +3145,8 @@ static gs_texture_t *render_gpu_hardware_depth_run_impl(
                     reflections.mirror, reflections.planar, pass_color))
                 pass_color = reflected;
         }
+        if (live_output)
+            smooth_edges();
         return true;
     };
 

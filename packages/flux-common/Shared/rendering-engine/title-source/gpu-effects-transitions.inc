@@ -1200,6 +1200,82 @@ float4 PSBox4(VertDataOut v) : TARGET
         image.Sample(textureSampler, v.uv + float2(-1.0, 1.0) * sourceTexel) +
         image.Sample(textureSampler, v.uv + float2(1.0, 1.0) * sourceTexel));
 }
+/* Edge antialiasing of a surface drawn once per canvas pixel (live output).
+ * Where the contrast is that of an edge, the pixel is mixed with its
+ * neighbour across the edge by the place it has along the edge's step. */
+float edge_luma(float2 uv)
+{
+    float4 c = image.SampleLevel(textureSampler, uv, 0.0);
+    return sqrt(max(dot(c.rgb, float3(0.299, 0.587, 0.114)), 0.0)) + c.a * 0.5;
+}
+float4 PSEdgeSmooth(VertDataOut v) : TARGET
+{
+    float2 t = sourceTexel;
+    float m = edge_luma(v.uv);
+    float n = edge_luma(v.uv + float2(0.0, -t.y));
+    float s = edge_luma(v.uv + float2(0.0, t.y));
+    float w = edge_luma(v.uv + float2(-t.x, 0.0));
+    float e = edge_luma(v.uv + float2(t.x, 0.0));
+    float low = min(m, min(min(n, s), min(w, e)));
+    float high = max(m, max(max(n, s), max(w, e)));
+    float range = high - low;
+    if (range < max(0.04, high * 0.11))
+        return image.SampleLevel(pointSampler, v.uv, 0.0);
+    float nw = edge_luma(v.uv + float2(-t.x, -t.y));
+    float ne = edge_luma(v.uv + float2(t.x, -t.y));
+    float sw = edge_luma(v.uv + float2(-t.x, t.y));
+    float se = edge_luma(v.uv + float2(t.x, t.y));
+    float across = abs(nw + sw - 2.0 * w) + 2.0 * abs(n + s - 2.0 * m) +
+        abs(ne + se - 2.0 * e);
+    float along = abs(nw + ne - 2.0 * n) + 2.0 * abs(w + e - 2.0 * m) +
+        abs(sw + se - 2.0 * s);
+    bool horizontal = across >= along;
+    float one = horizontal ? n : w;
+    float two = horizontal ? s : e;
+    bool first = abs(one - m) >= abs(two - m);
+    float other = first ? one : two;
+    float2 normal = horizontal ? float2(0.0, t.y) : float2(t.x, 0.0);
+    if (first)
+        normal = -normal;
+    float2 tangent = horizontal ? float2(t.x, 0.0) : float2(0.0, t.y);
+    float edge = (m + other) * 0.5;
+    float limit = abs(other - m) * 0.25;
+    float2 start = v.uv + normal * 0.5;
+    float2 back = start;
+    float2 ahead = start;
+    float backLuma = 0.0;
+    float aheadLuma = 0.0;
+    bool backDone = false;
+    bool aheadDone = false;
+    [loop] for (int i = 0; i < 12; ++i) {
+        float step = i < 4 ? 1.0 : i < 8 ? 2.0 : 4.0;
+        if (!backDone) {
+            back -= tangent * step;
+            backLuma = edge_luma(back) - edge;
+            backDone = abs(backLuma) >= limit;
+        }
+        if (!aheadDone) {
+            ahead += tangent * step;
+            aheadLuma = edge_luma(ahead) - edge;
+            aheadDone = abs(aheadLuma) >= limit;
+        }
+        if (backDone && aheadDone)
+            break;
+    }
+    float toBack = horizontal ? (v.uv.x - back.x) : (v.uv.y - back.y);
+    float toAhead = horizontal ? (ahead.x - v.uv.x) : (ahead.y - v.uv.y);
+    float nearest = min(toBack, toAhead);
+    float nearLuma = toBack < toAhead ? backLuma : aheadLuma;
+    float blend = 0.0;
+    if ((nearLuma < 0.0) != (m - edge < 0.0))
+        blend = 0.5 - nearest / max(toBack + toAhead, 0.000001);
+    /* Single pixels and lines thinner than a step. */
+    float around = (2.0 * (n + s + w + e) + nw + ne + sw + se) / 12.0;
+    float spot = saturate(abs(around - m) / range);
+    spot = spot * spot * (3.0 - 2.0 * spot);
+    blend = max(blend, spot * spot * 0.6);
+    return image.SampleLevel(textureSampler, v.uv + normal * blend, 0.0);
+}
 /* Merges the cached static scene with the live layers of the frame by view
  * depth. Depth 0 means no surface. Premultiplied colour throughout. */
 uniform texture2d mergeStaticDepth;
@@ -1220,6 +1296,7 @@ float4 PSDepthMerge(VertDataOut v) : TARGET
     return statics + dyn * (1.0 - statics.a);
 }
 technique DepthMerge { pass { vertex_shader = VSDefault(v); pixel_shader = PSDepthMerge(v); } }
+technique EdgeSmooth { pass { vertex_shader = VSDefault(v); pixel_shader = PSEdgeSmooth(v); } }
 technique Box3 { pass { vertex_shader = VSDefault(v); pixel_shader = PSBox3(v); } }
 technique Box4 { pass { vertex_shader = VSDefault(v); pixel_shader = PSBox4(v); } }
 technique Draw
