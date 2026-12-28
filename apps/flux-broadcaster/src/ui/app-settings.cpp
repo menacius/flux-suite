@@ -13,6 +13,8 @@
 #include <QUrl>
 #include <QtQml/qqmlengine.h>
 
+#include <windows.h>
+
 namespace {
 
 AppSettings *g_settings = nullptr;
@@ -23,6 +25,7 @@ QVariantMap defaults()
         {QStringLiteral("confirmExit"), true},
         {QStringLiteral("recordFolder"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation)},
         {QStringLiteral("startMaximized"), true},
+        {QStringLiteral("keepAwake"), false},
         {QStringLiteral("theme"), QStringLiteral("dark")}, /* ThemeManager: system, dark, light, user:<name> */
         {QStringLiteral("uiScale"), 1.0},                 /* the interface's size, from the next start */
         {QStringLiteral("language"), QString()},          /* Languages: "en", "el", or empty for Windows' */
@@ -31,6 +34,7 @@ QVariantMap defaults()
         {QStringLiteral("previewSnapCenter"), true},  /* its middles, */
         {QStringLiteral("previewSnapSources"), true}, /* and the other sources */
         {QStringLiteral("previewSnapDistance"), 10},  /* from so many screen pixels */
+        {QStringLiteral("previewBothCanvases"), false}, /* Monitor: the main and the vertical canvas side by side */
         {QStringLiteral("previewSpacing"), true},     /* the distances of the chosen source to the canvas's edges */
         {QStringLiteral("previewLocked"), false},     /* nothing on the preview is moved */
         {QStringLiteral("addSourceView"), QString()}, /* ViewButton: JSON {mode, listSize, gridSize} */
@@ -90,11 +94,19 @@ QVariantMap defaults()
         {QStringLiteral("reconnectOnPoor"), false},
         {QStringLiteral("reconnectPoorSeconds"), 20},
         {QStringLiteral("pluginsDisabled"), QVariantMap{}},
+        {QStringLiteral("speedTest"), QVariantMap{}}, /* the last one: SpeedTest */
         {QStringLiteral("remoteEnabled"), false},
         {QStringLiteral("remotePort"), 4455},
         {QStringLiteral("remoteAuth"), true},
         {QStringLiteral("remotePassword"), QString()},
     };
+}
+
+/* The request is the calling thread's and ends with it: always the
+ * interface's, which lives as long as the app. */
+void apply_keep_awake(bool on)
+{
+    SetThreadExecutionState(on ? ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED : ES_CONTINUOUS);
 }
 
 } // namespace
@@ -123,6 +135,7 @@ AppSettings::AppSettings()
         m_values.insert(QStringLiteral("standardHotkeys"), false);
         save();
     }
+    apply_keep_awake(value(QStringLiteral("keepAwake")).toBool());
 }
 
 QString AppSettings::dataFolder() const
@@ -152,6 +165,8 @@ void AppSettings::setValue(const QString &key, const QVariant &value)
     else
         m_values.insert(key, value);
     save();
+    if (key == QLatin1String("keepAwake"))
+        apply_keep_awake(value.toBool());
     emit changed();
 }
 
@@ -160,6 +175,8 @@ void AppSettings::resetValue(const QString &key)
     if (m_values.remove(key) == 0)
         return;
     save();
+    if (key == QLatin1String("keepAwake"))
+        apply_keep_awake(value(key).toBool());
     emit changed();
 }
 

@@ -22,6 +22,7 @@
 #include "object3d-mesh.h"
 #include "model-object-picker.h"
 #include "title-snapshot.h"
+#include "title-format.h"
 #include "title-source.h"
 #include "build-info.h"
 #include "mogrt-export-dialog.h"

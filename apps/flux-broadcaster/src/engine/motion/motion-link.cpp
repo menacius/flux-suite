@@ -714,7 +714,7 @@ std::vector<MotionTitle> MotionLink::titles(int timeoutMs, std::string *error)
 
 bool MotionLink::attach(const std::string &key, const std::string &titleId, HANDLE releaseFence,
                         const std::string &join, Listener listener,
-                        std::string *error)
+                        std::string *error, bool portrait)
 {
     if (!ensureRunning(error))
         return false;
@@ -730,7 +730,8 @@ bool MotionLink::attach(const std::string &key, const std::string &titleId, HAND
         m_listeners[key] = std::move(listener);
     }
     send("attach\t" + clean(key) + "\t" + clean(titleId) + "\t" +
-         std::to_string(reinterpret_cast<std::uintptr_t>(serverHandle)) + (join.empty() ? "" : "\t" + clean(join)));
+         std::to_string(reinterpret_cast<std::uintptr_t>(serverHandle)) +
+         (portrait ? "\t" + clean(join) + "\tportrait" : join.empty() ? "" : "\t" + clean(join)));
     return true;
 }
 

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 
 namespace flux::broadcaster::media {
 
@@ -151,7 +152,70 @@ template <typename Vui> void set_vui(Vui &vui, VideoColor color)
     vui.colourMatrix = tags.matrix;
 }
 
+/* A D3D11 device on the adapter with this LUID. */
+void create_device(std::uint64_t gpu, ComPtr<ID3D11Device> &device, ComPtr<ID3D11DeviceContext> &context)
+{
+    LUID luid;
+    luid.LowPart = DWORD(gpu & 0xffffffffu);
+    luid.HighPart = LONG(gpu >> 32);
+    ComPtr<IDXGIFactory4> factory;
+    engine::throw_if_failed(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "CreateDXGIFactory1");
+    ComPtr<IDXGIAdapter1> adapter;
+    engine::throw_if_failed(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter)), "EnumAdapterByLuid");
+    const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+    engine::throw_if_failed(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, levels, 2,
+                                              D3D11_SDK_VERSION, &device, nullptr, &context),
+                            "D3D11CreateDevice (encoder)");
+}
+
 } // namespace
+
+std::vector<std::string> NvencEncoder::codecs(std::uint64_t gpu)
+{
+    std::vector<std::string> result;
+    HMODULE module = load_library(nullptr);
+    if (!module)
+        return result;
+    try {
+        auto create = reinterpret_cast<CreateInstance>(GetProcAddress(module, "NvEncodeAPICreateInstance"));
+        NV_ENCODE_API_FUNCTION_LIST fn{};
+        fn.version = NV_ENCODE_API_FUNCTION_LIST_VER;
+        if (create && driver_supports_api(module, nullptr) && create(&fn) == NV_ENC_SUCCESS) {
+            ComPtr<ID3D11Device> device;
+            ComPtr<ID3D11DeviceContext> context;
+            create_device(gpu, device, context);
+            NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS open{};
+            open.version = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER;
+            open.deviceType = NV_ENC_DEVICE_TYPE_DIRECTX;
+            open.device = device.Get();
+            open.apiVersion = NVENCAPI_VERSION;
+            void *session = nullptr;
+            const NVENCSTATUS opened = fn.nvEncOpenEncodeSessionEx(&open, &session);
+            if (opened == NV_ENC_SUCCESS) {
+                std::uint32_t count = 0;
+                if (fn.nvEncGetEncodeGUIDCount(session, &count) == NV_ENC_SUCCESS && count > 0) {
+                    std::vector<GUID> guids(count);
+                    const NVENCSTATUS listed = fn.nvEncGetEncodeGUIDs(session, guids.data(), count, &count);
+                    if (listed == NV_ENC_SUCCESS)
+                        for (const char *codec : {"h264", "hevc", "av1"}) {
+                            const GUID wanted = codec_guid(codec);
+                            for (std::uint32_t i = 0; i < count && i < guids.size(); ++i)
+                                if (IsEqualGUID(guids[i], wanted)) {
+                                    result.emplace_back(codec);
+                                    break;
+                                }
+                        }
+                }
+            }
+            if (session)
+                fn.nvEncDestroyEncoder(session);
+        }
+    } catch (const std::exception &) {
+        result.clear();
+    }
+    FreeLibrary(module);
+    return result;
+}
 
 bool NvencEncoder::available(std::string *reason)
 {
@@ -193,9 +257,15 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
         open.version = NV_ENC_OPEN_ENCODE_SESSION_EX_PARAMS_VER;
         open.deviceType = NV_ENC_DEVICE_TYPE_DIRECTX;
         open.device = context.device();
-        if (settings.codec == "av1") {
+        if (settings.gpu != 0) {
+            m_readback = std::make_unique<FrameReadback>(context, settings.width, settings.height, tenBit, kSlots);
+            create_device(settings.gpu, m_device11, m_context11);
+            open.device = m_device11.Get();
+        } else if (settings.codec == "av1") {
             m_d3d11 = std::make_unique<engine::D3D11Bridge>(context);
-            open.device = m_d3d11->device();
+            m_device11 = m_d3d11->device();
+            m_context11 = m_d3d11->context();
+            open.device = m_device11.Get();
         }
         open.apiVersion = NVENCAPI_VERSION;
         check(fn.nvEncOpenEncodeSessionEx(&open, &m_session), "open session");
@@ -286,7 +356,7 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
         init.maxEncodeWidth = settings.width;
         init.maxEncodeHeight = settings.height;
         init.tuningInfo = tuning;
-        if (!m_d3d11) /* D3D12 only */
+        if (!m_device11) /* D3D12 only */
             init.bufferFormat = bufferFormat;
         check(fn.nvEncInitializeEncoder(m_session, &init), "initialize");
 
@@ -319,12 +389,16 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
         const std::uint64_t bitstreamSize = std::uint64_t(settings.width) * settings.height * 2 + 1024 * 1024;
         for (int i = 0; i < kSlots; ++i) {
             auto slot = std::make_unique<Slot>();
-            if (m_d3d11) {
+            if (m_device11) {
                 const DXGI_FORMAT format = tenBit ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
-                const auto texture = m_d3d11->createSharedTexture(settings.width, settings.height, format,
-                                                                  L"Flux Broadcaster encoder input (shared)");
-                slot->input = texture.d3d12;
-                slot->shared = texture.d3d11;
+                if (m_readback) {
+                    slot->input = m_readback->texture(i);
+                } else {
+                    const auto texture = m_d3d11->createSharedTexture(settings.width, settings.height, format,
+                                                                      L"Flux Broadcaster encoder input (shared)");
+                    slot->input = texture.d3d12;
+                    slot->shared = texture.d3d11;
+                }
                 D3D11_TEXTURE2D_DESC desc{};
                 desc.Width = settings.width;
                 desc.Height = settings.height;
@@ -333,7 +407,7 @@ NvencEncoder::NvencEncoder(D3D12Context &context, const VideoEncoderSettings &se
                 desc.Format = format;
                 desc.SampleDesc.Count = 1;
                 desc.BindFlags = D3D11_BIND_RENDER_TARGET;
-                engine::throw_if_failed(m_d3d11->device()->CreateTexture2D(&desc, nullptr, &slot->copy),
+                engine::throw_if_failed(m_device11->CreateTexture2D(&desc, nullptr, &slot->copy),
                                         "CreateTexture2D (encoder input)");
                 NV_ENC_REGISTER_RESOURCE reg{};
                 reg.version = NV_ENC_REGISTER_RESOURCE_VER;
@@ -460,7 +534,10 @@ void NvencEncoder::destroySession()
     }
     for (auto &slot : m_slots)
         slot.reset();
+    m_context11.Reset();
+    m_device11.Reset();
     m_d3d11.reset();
+    m_readback.reset();
     if (m_outputEvent) {
         CloseHandle(m_outputEvent);
         m_outputEvent = nullptr;
@@ -545,6 +622,11 @@ void NvencEncoder::endFrame(ID3D12Fence *fence, std::uint64_t value)
 void NvencEncoder::run()
 {
     SetThreadDescription(GetCurrentThread(), L"Flux Broadcaster NVENC");
+    /* The last picture, its slot still taken. */
+    Pending previous;
+    const double frameSeconds = double(m_settings.fpsDen) / double(m_settings.fpsNum);
+    /* Longer pauses than this (the computer slept) stay gaps. */
+    const std::int64_t longest = std::int64_t(10.0 / frameSeconds);
     for (;;) {
         Pending pending;
         {
@@ -555,12 +637,32 @@ void NvencEncoder::run()
             pending = m_queue.front();
             m_queue.pop_front();
         }
+        const std::int64_t gap = previous.slot < 0 ? 0 : pending.pts - previous.pts - 1;
+        if (gap > 0) {
+            {
+                std::lock_guard lock(m_statsMutex);
+                m_stats.repeated += std::uint64_t(gap);
+            }
+            for (std::int64_t i = 1; i <= std::min(gap, longest); ++i) {
+                Pending again = previous;
+                again.pts += i;
+                again.time += double(i) * frameSeconds;
+                try {
+                    encode(again);
+                } catch (const std::exception &e) {
+                    std::fprintf(stderr, "[encoder] %s\n", e.what());
+                    break;
+                }
+            }
+        }
         try {
             encode(pending);
         } catch (const std::exception &e) {
             std::fprintf(stderr, "[encoder] %s\n", e.what());
         }
-        m_slots[pending.slot]->busy = false;
+        if (previous.slot >= 0)
+            m_slots[previous.slot]->busy = false;
+        previous = pending;
     }
 }
 
@@ -570,7 +672,12 @@ void NvencEncoder::encode(const Pending &pending, bool deliver)
     Slot &slot = *m_slots[pending.slot];
     const std::int64_t start = qpc_now();
 
-    if (m_d3d11) {
+    if (m_readback) {
+        const FrameReadback::Planes planes = m_readback->read(pending.slot, pending.fence, pending.fenceValue);
+        /* A planar texture takes both planes at once, chroma after luma. */
+        m_context11->UpdateSubresource(slot.copy.Get(), 0, nullptr, planes.y, UINT(planes.pitch), 0);
+        m_context11->Flush();
+    } else if (m_d3d11) {
         ID3D11DeviceContext4 *context = m_d3d11->context();
         /* The warm-up picture's fence is its own, and complete. */
         if (pending.fence == m_context.frameFence())
@@ -592,7 +699,8 @@ void NvencEncoder::encode(const Pending &pending, bool deliver)
     slot.inputResource.inputFencePoint.waitValue = pending.fenceValue;
     slot.inputResource.inputFencePoint.bWait = 1;
 
-    const std::uint64_t signal = m_d3d11 ? 0 : ++m_outputFenceValue;
+    const bool dx11 = m_device11 != nullptr;
+    const std::uint64_t signal = dx11 ? 0 : ++m_outputFenceValue;
     slot.outputResource = {};
     slot.outputResource.version = NV_ENC_OUTPUT_RESOURCE_D3D12_VER;
     slot.outputResource.pOutputBuffer = slot.outputMapped;
@@ -606,8 +714,8 @@ void NvencEncoder::encode(const Pending &pending, bool deliver)
     pic.inputWidth = m_settings.width;
     pic.inputHeight = m_settings.height;
     pic.inputPitch = m_settings.width;
-    pic.inputBuffer = m_d3d11 ? map.mappedResource : static_cast<void *>(&slot.inputResource);
-    pic.outputBitstream = m_d3d11 ? slot.buffer : static_cast<void *>(&slot.outputResource);
+    pic.inputBuffer = dx11 ? map.mappedResource : static_cast<void *>(&slot.inputResource);
+    pic.outputBitstream = dx11 ? slot.buffer : static_cast<void *>(&slot.outputResource);
     pic.bufferFmt = NV_ENC_BUFFER_FORMAT(m_bufferFormat);
     pic.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
     pic.inputTimeStamp = std::uint64_t(pending.pts);

@@ -886,6 +886,8 @@ void TitleEditor::publish_editor_audio_runtime_state()
 {
     if (!title_) return;
     editor_audio_snapshot_dirty_ = true;
+    /* The stored layers of these ids are the landscape design's. */
+    if (title_->portrait_active) return;
     auto stored = TitleDataStore::instance().get_title(title_->id);
     if (!stored) return;
     for (const auto &src : title_->layers) {

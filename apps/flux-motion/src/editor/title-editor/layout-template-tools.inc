@@ -1168,6 +1168,148 @@ void TitleEditor::redo_title_change()
         restore_undo_snapshot(undo_index_ + 1);
 }
 
+static std::string linked_text_of(const Layer &layer)
+{
+    return layer.rich_text.empty() ? layer.text_content : layer.rich_text.plain_text;
+}
+
+void TitleEditor::remember_linked_text()
+{
+    linked_text_.clear();
+    if (!title_) return;
+    for (const auto &layer : title_->layers)
+        if (layer && fxm::title_format::is_text_layer(*layer))
+            linked_text_[layer->id] = {layer->name, linked_text_of(*layer)};
+}
+
+bool TitleEditor::mirror_linked_text()
+{
+    if (!title_ || restoring_undo_ || !fxm::title_format::has_portrait(*title_))
+        return false;
+    bool changed = false, relinked = false;
+    const auto layers = title_->layers; /* linking changes ids in it */
+    for (const auto &layer : layers) {
+        if (!layer || !fxm::title_format::is_text_layer(*layer))
+            continue;
+        const std::pair<std::string, std::string> now{layer->name, linked_text_of(*layer)};
+        const auto was = linked_text_.find(layer->id);
+        const bool added = was == linked_text_.end();
+        const bool renamed = !added && was->second.first != now.first;
+        const bool retyped = !added && was->second.second != now.second;
+        if (!added && !renamed && !retyped)
+            continue;
+        auto other = fxm::title_format::find_by_id(title_->portrait_layers, layer->id);
+        if (!other && (added || renamed)) {
+            const std::string id = layer->id;
+            if (fxm::title_format::link_by_name(*title_, layer)) {
+                changed = true;
+                if (layer->id != id) {
+                    relinked = true;
+                    if (sel_layer_id_ == id)
+                        sel_layer_id_ = layer->id;
+                }
+            } else if (added) {
+                fxm::title_format::add_counterpart(*title_, *layer);
+                changed = true;
+            }
+        } else if (other) {
+            if (renamed) {
+                other->name = now.first;
+                changed = true;
+            }
+            if (retyped) {
+                other->text_content = now.second;
+                if (!other->rich_text.empty()) {
+                    rich_text_document_replace_text(other->rich_text, now.second);
+                    rich_text_document_sync_layer_mirrors(*other);
+                }
+                changed = true;
+            }
+        }
+    }
+    remember_linked_text();
+    if (relinked) {
+        layers_->set_title(title_);
+        timeline_->set_title(title_);
+    }
+    return changed;
+}
+
+void TitleEditor::set_portrait_editing(bool portrait)
+{
+    if (!title_ || title_->portrait_active == portrait) {
+        update_title_bar();
+        return;
+    }
+    const bool create = portrait && !fxm::title_format::has_portrait(*title_);
+    if (create && QMessageBox::question(this, fxm_tr("OBSTitles.PortraitDesign"),
+                                        fxm_tr("OBSTitles.CreatePortraitDesign"),
+                                        QMessageBox::Yes | QMessageBox::Cancel,
+                                        QMessageBox::Yes) != QMessageBox::Yes) {
+        update_title_bar();
+        return;
+    }
+    /* A text still being typed is finished in the design it belongs to. */
+    if (canvas_)
+        canvas_->accept_text_edit();
+    if (mirror_linked_text())
+        set_dirty(true);
+    if (create)
+        fxm::title_format::create_portrait(*title_);
+    fxm::title_format::swap_designs(*title_);
+    show_edited_design();
+    if (create) {
+        push_undo_snapshot();
+        set_dirty(true);
+    }
+}
+
+void TitleEditor::remove_portrait_design()
+{
+    if (!title_ || (!title_->portrait_active && !fxm::title_format::has_portrait(*title_)))
+        return;
+    if (QMessageBox::question(this, fxm_tr("OBSTitles.PortraitDesign"),
+                              fxm_tr("OBSTitles.RemovePortraitDesignQuestion"),
+                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+        return;
+    const bool shown = title_->portrait_active;
+    fxm::title_format::remove_portrait(*title_);
+    if (shown)
+        show_edited_design();
+    push_undo_snapshot();
+    set_dirty(true);
+}
+
+/* The layers and size of title_ became those of the other design. */
+void TitleEditor::show_edited_design()
+{
+    play_timer_->stop();
+    playing_ = false;
+    if (canvas_) canvas_->set_playback_active(false);
+    act_play_->setText("▶");
+    act_play_->setIcon(obs_icon("play.svg"));
+    active_text_edit_layer_id_.clear();
+    inline_text_changed_since_undo_snapshot_ = false;
+    text_property_transaction_active_ = false;
+    text_property_transaction_layer_id_.clear();
+    sel_layer_id_.clear();
+    remember_linked_text();
+    reconcile_new_table_children(true);
+    apply_editor_title_layout(*title_);
+    update_title_bar();
+    force_next_title_visual_update();
+    schedule_cache_invalidation();
+    canvas_->set_title(title_, true, false);
+    layers_->set_title(title_);
+    timeline_->set_title(title_);
+    props_->set_title(title_);
+    title_props_->set_title(title_);
+    synchronize_layer_selection({});
+    update_layer_panels(nullptr, playhead_);
+    canvas_->fit_canvas(true);
+    canvas_->refresh_preview();
+}
+
 void TitleEditor::restore_undo_snapshot(int index)
 {
     if (!title_ || index < 0 || index >= (int)undo_stack_.size()) return;
@@ -1178,8 +1320,10 @@ void TitleEditor::restore_undo_snapshot(int index)
     inline_text_changed_since_undo_snapshot_ = false;
     text_property_transaction_active_ = false;
     text_property_transaction_layer_id_.clear();
+    const bool was_portrait = title_->portrait_active;
     restore_title_authoring_snapshot(*title_, *snapshot);
     reconcile_new_table_children(true);
+    remember_linked_text();
     if (project_panel_) project_panel_->updateTitleType(*title_);
     undo_index_ = index;
     /* The one that was chosen may be gone; none stays none. */
@@ -1195,6 +1339,8 @@ void TitleEditor::restore_undo_snapshot(int index)
      * immediately overwrite the canonical RichTextDocument restored from the
      * undo snapshot, especially for mixed inline properties. */
     canvas_->set_title(title_, true, false);
+    if (was_portrait != title_->portrait_active)
+        canvas_->fit_canvas(true);
     layers_->set_title(title_);
     timeline_->set_title(title_);
     props_->set_title(title_);
@@ -1273,6 +1419,26 @@ void TitleEditor::update_title_bar()
             : fxm_tr("OBSTitles.Properties");
         if (graphic_props_dock_->windowTitle() != dock_title)
             graphic_props_dock_->setWindowTitle(dock_title);
+    }
+    if (landscape_button_ && portrait_button_) {
+        const bool portrait = title_ && title_->portrait_active;
+        landscape_button_->setChecked(!portrait);
+        portrait_button_->setChecked(portrait);
+        /* A filled dot: there is a graphic in that design. */
+        const auto state = [](QToolButton *button, const QString &name, bool filled, const char *tooltip) {
+            const QString text = (filled ? QStringLiteral("\u25CF ") : QStringLiteral("\u25CB ")) + name;
+            if (button->text() == text)
+                return;
+            button->setText(text);
+            button->setToolTip(fxm_tr(tooltip) + QLatin1Char('\n') +
+                               fxm_tr(filled ? "OBSTitles.DesignHasGraphic" : "OBSTitles.DesignEmpty"));
+        };
+        const bool main = title_ && !(portrait ? title_->portrait_layers : title_->layers).empty();
+        const bool vertical = title_ && !(portrait ? title_->layers : title_->portrait_layers).empty();
+        state(landscape_button_, fxm_tr("OBSTitles.MainDesign"), main, "OBSTitles.LandscapeDesignTooltip");
+        state(portrait_button_, fxm_tr("OBSTitles.VerticalDesign"), vertical, "OBSTitles.PortraitDesignTooltip");
+        landscape_button_->setEnabled(title_ != nullptr);
+        portrait_button_->setEnabled(title_ != nullptr);
     }
     if (dirty_indicator_ && dirty_indicator_->isVisible() != dirty_)
         dirty_indicator_->setVisible(dirty_);

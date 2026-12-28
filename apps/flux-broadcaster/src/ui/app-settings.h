@@ -7,6 +7,8 @@
  *   recordFolder    where new recording and replay outputs save (default:
  *                   the Videos folder)
  *   startMaximized  open the window maximised (default true)
+ *   keepAwake       while the app runs the computer does not sleep and the
+ *                   screens stay on (default false)
  *   motionRayTracing  virtual sets of graphics are ray traced (default true)
  *   rayReconstruction  ray traced sets leave their noise to DLSS Ray
  *                   Reconstruction (default false)
@@ -32,6 +34,8 @@
  *   pluginsDisabled the plugins that are not loaded, by DLL name: {name:
  *                   {title, version, author, description, offers, icon}},
  *                   as they were when turned off (EngineController::plugins)
+ *   speedTest       the last internet speed test: {downloadKbps, uploadKbps,
+ *                   latencyMs, jitterMs, at} (SpeedTest)
  *   remoteEnabled, remotePort, remoteAuth, remotePassword
  *                   the remote API (RemoteServer): off, 4455, on, made on
  *                   first use

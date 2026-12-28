@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QWindow>
 #include <QInputMethodQueryEvent>
 #include <QKeyEvent>
 #include <QMetaObject>
@@ -270,7 +271,10 @@ bool Hotkeys::allowed(const Binding &binding) const
     const QString mode = AppSettings::instance()->values().value(QStringLiteral("hotkeyFocus")).toString();
     if ((mode == QLatin1String("background") && !focused) || (mode == QLatin1String("focused") && focused))
         return false;
-    if (!binding.anywhere && !(m_mainWindow && m_mainWindow->isActive()))
+    /* A window of docks counts as the main one. */
+    const QWindow *front = QGuiApplication::focusWindow();
+    if (!binding.anywhere && !(m_mainWindow && m_mainWindow->isActive())
+        && !(front && front->property("dockWindow").toBool()))
         return false;
     return !(focused && writes(binding.key, binding.modifiers) && typing());
 }

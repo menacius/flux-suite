@@ -11,6 +11,7 @@
 #include "live-text-cue-utils.h"
 #include "object3d-mesh.h"
 #include "title-data.h"
+#include "title-format.h"
 #include "title-preview-renderer.h"
 #include "title-snapshot.h"
 #include "title-source.h"
@@ -674,6 +675,7 @@ std::string BroadcasterTitleData::title_meta(const Title &title)
                        {"dataEnabled", title.external_data_enabled},
                        {"mappings", title.live_text_table_bindings.size()},
                        {"playbackMode", title.playback_mode},
+                       {"portrait", fxm::title_format::has_portrait(title)},
                        {"cameras", cameras},
                        /* Empty: its own timeline switches the cameras. */
                        {"camera", title.active_camera.is_animated() ? std::string() : title.active_camera_id},
@@ -1222,16 +1224,23 @@ std::optional<std::pair<bool, std::string>> BroadcasterTitleData::handle(const s
         return ok();
     }
     if (command == "preview-image") {
-        /* preview-image <title> <row> <width>: the row at the title's hold
-         * point, on a copy, without touching what is on air. */
+        /* preview-image <title> <row> <width> [portrait]: the row at the
+         * title's hold point, on a copy, without touching what is on air. */
         const auto copy = clone_title_snapshot(title);
         const int row = std::atoi(arg(1).c_str());
-        const auto exposed = fxm::live_text::exposed_text_layers(copy);
-        if (!exposed.empty()) {
+        auto exposed = fxm::live_text::exposed_text_layers(copy);
+        if (!exposed.empty())
             fxm::live_text::normalize_live_text_rows(copy, exposed);
-            if (row >= 0 && row < int(copy->live_text_rows.size()))
-                title_source_apply_cue_row(copy, row);
+        /* The columns are matched by id in the other design. */
+        if (arg(3) == "portrait") {
+            if (!fxm::title_format::project_portrait(*copy))
+                return fail("The title has no portrait design.");
+            exposed = fxm::live_text::exposed_text_layers(copy);
+            if (!exposed.empty())
+                fxm::live_text::normalize_live_text_rows(copy, exposed);
         }
+        if (!exposed.empty() && row >= 0 && row < int(copy->live_text_rows.size()))
+            title_source_apply_cue_row(copy, row);
         static std::uint64_t revision = 1u << 30;
         QImage image = render_title_to_image(*copy, hold_time(*copy), ++revision);
         if (image.isNull())

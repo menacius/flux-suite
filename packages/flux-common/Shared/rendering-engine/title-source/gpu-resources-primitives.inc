@@ -1352,6 +1352,7 @@ static void *source_create(obs_data_t *settings, obs_source_t *source)
         data->camera_override_setting =
             obs_data_get_string(settings, PROP_CAMERA_OVERRIDE);
         data->camera_plays = read_source_camera_plays(settings);
+        data->portrait = std::strcmp(obs_data_get_string(settings, PROP_TITLE_FORMAT), "portrait") == 0;
     }
     reload_source_project(data, true);
     if (settings)
@@ -1643,7 +1644,7 @@ static bool cue_first_live_text_row_on_activation(
     title->cue_persistence_transition = false;
     title->cue_persistent_text_columns.clear();
     ++title->cue_revision;
-    TitleDataStore::instance().touch_runtime_change();
+    source_touch_runtime(data);
 
     data->force_cue_state_sync = true;
     data->waiting_for_cue = true;
@@ -1700,7 +1701,7 @@ static void source_activate(void *priv)
         title->cue_persistence_transition = false;
         title->cue_persistent_text_columns.clear();
         ++title->cue_revision;
-        TitleDataStore::instance().touch_runtime_change();
+        source_touch_runtime(data);
     } else {
         /* Row zero is already active. Continue a forward playlist from the
          * following row; reverse mode keeps its configured reverse start. */
@@ -1741,7 +1742,7 @@ static void source_deactivate(void *priv)
     title->playlist_active = false;
     title->playlist_next_due_ms = 0;
     title->playlist_stop_after_due = false;
-    TitleDataStore::instance().touch_runtime_change();
+    source_touch_runtime(data);
 }
 
 static void source_show(void *priv)

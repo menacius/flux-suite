@@ -602,7 +602,8 @@ OutputTotals totals(OutputController *outputs, const QString &kind)
         t.reconnecting |= s.value(QStringLiteral("state")).toString() == QLatin1String("reconnecting");
         t.seconds = std::max(t.seconds, s.value(QStringLiteral("seconds")).toDouble());
         t.bytes += qint64(s.value(QStringLiteral("megabytes")).toDouble() * 1024 * 1024);
-        t.skipped += s.value(QStringLiteral("dropped")).toLongLong();
+        t.skipped += s.value(QStringLiteral("dropped")).toLongLong() +
+                     s.value(QStringLiteral("repeated")).toLongLong();
         t.frames += s.value(QStringLiteral("frames")).toLongLong();
     }
     return t;
@@ -742,12 +743,15 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
         PROCESS_MEMORY_COUNTERS memory{};
         GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory));
         const QStorageInfo disk(AppSettings::instance()->value(QStringLiteral("recordFolder")).toString());
-        qint64 skipped = 0, frames = 0;
+        qint64 skipped = 0, frames = 0, repeated = 0;
         const QVariantMap status = outputs->status();
         for (auto it = status.begin(); it != status.end(); ++it) {
             skipped += it.value().toMap().value(QStringLiteral("dropped")).toLongLong();
             frames += it.value().toMap().value(QStringLiteral("frames")).toLongLong();
+            /* A late tick is missed by every output: counted once. */
+            repeated = std::max(repeated, it.value().toMap().value(QStringLiteral("repeated")).toLongLong());
         }
+        skipped += repeated;
         const Session session = m_sessions.value(sessionId);
         r.data = QJsonObject{{QStringLiteral("cpuUsage"), 0.0},
                              {QStringLiteral("memoryUsage"), double(memory.WorkingSetSize) / (1024.0 * 1024.0)},
@@ -1285,7 +1289,8 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
             t.reconnecting = s.value(QStringLiteral("state")).toString() == QLatin1String("reconnecting");
             t.seconds = active ? s.value(QStringLiteral("seconds")).toDouble() : 0;
             t.bytes = qint64(s.value(QStringLiteral("megabytes")).toDouble() * 1024 * 1024);
-            t.skipped = s.value(QStringLiteral("dropped")).toLongLong();
+            t.skipped = s.value(QStringLiteral("dropped")).toLongLong() +
+                        s.value(QStringLiteral("repeated")).toLongLong();
             t.frames = s.value(QStringLiteral("frames")).toLongLong();
             r.data = output_status(t);
             return r;

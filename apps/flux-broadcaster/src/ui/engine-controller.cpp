@@ -3552,6 +3552,12 @@ void EngineController::pushState()
         for (const SourceRecord &record : m_sources)
             if (has_enabled(record.filters))
                 state->sourceFilters[record.id] = record.filters;
+        for (const SourceRecord &record : m_sources)
+            if (const auto tall = m_views.find(tallViewKey(record.id)); tall != m_views.end()) {
+                state->tallViews[record.id] = tall->second.record.id;
+                if (has_enabled(record.filters))
+                    state->sourceFilters[tall->second.record.id] = record.filters;
+            }
         /* Layers on another camera of their source draw its view, with the
          * source's filters. */
         const auto view = [&](std::vector<Layer> &layers) {
@@ -4029,6 +4035,7 @@ void EngineController::refreshMotionTitles()
             self->m_motionState = state;
             emit self->motionTitlesChanged();
             self->updateTitleCues();
+            self->syncCameraViews(); /* a graphic may have gained or lost its 9:16 design */
             if (std::exchange(self->m_motionRefreshAgain, false))
                 self->refreshMotionTitles();
         });

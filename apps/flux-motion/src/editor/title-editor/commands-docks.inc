@@ -139,6 +139,29 @@
         commit_title_name_edit(true);
     });
     title_bar_layout->addWidget(title_name_edit_, 0, Qt::AlignVCenter);
+    title_bar_layout->addSpacing(12);
+    const auto design_button = [this, title_bar, title_bar_layout](const QString &text, bool portrait) {
+        auto *button = new QToolButton(title_bar);
+        button->setText(text);
+        button->setCheckable(true);
+        button->setChecked(!portrait);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setToolTip(fxm_tr(portrait ? "OBSTitles.PortraitDesignTooltip"
+                                           : "OBSTitles.LandscapeDesignTooltip"));
+        connect(button, &QToolButton::clicked, this, [this, portrait]() { set_portrait_editing(portrait); });
+        title_bar_layout->addWidget(button, 0, Qt::AlignVCenter);
+        return button;
+    };
+    landscape_button_ = design_button(fxm_tr("OBSTitles.MainDesign"), false);
+    portrait_button_ = design_button(fxm_tr("OBSTitles.VerticalDesign"), true);
+    portrait_button_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(portrait_button_, &QWidget::customContextMenuRequested, this, [this](const QPoint &at) {
+        QMenu menu(this);
+        QAction *remove = menu.addAction(fxm_tr("OBSTitles.RemovePortraitDesign"));
+        remove->setEnabled(title_ && (title_->portrait_active || fxm::title_format::has_portrait(*title_)));
+        if (menu.exec(portrait_button_->mapToGlobal(at)) == remove)
+            remove_portrait_design();
+    });
     title_bar_layout->addStretch(1);
     root->addWidget(title_bar);
 

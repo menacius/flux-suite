@@ -1372,7 +1372,7 @@ Click to measure the integrated loudness again.</source>
 <context>
     <name>DockManager</name>
     <message>
-        <location filename="../qml/DockManager.qml" line="+36"/>
+        <location filename="../qml/DockManager.qml" line="+51"/>
         <source>Scenes</source>
         <translation>Σκηνές</translation>
     </message>
@@ -1435,6 +1435,278 @@ Click to measure the integrated loudness again.</source>
         <location line="+0"/>
         <source>Media Controls</source>
         <translation>Χειρισμός πολυμέσων</translation>
+    </message>
+    <message>
+        <location line="+732"/>
+        <source>%1 → new window</source>
+        <translation>%1 → νέο παράθυρο</translation>
+    </message>
+</context>
+<context>
+    <name>EncodingProfiles</name>
+    <message>
+        <location filename="../src/ui/encoding-profile-store.cpp" line="+177"/>
+        <source>Recording: high quality</source>
+        <translation>Εγγραφή: υψηλή ποιότητα</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Recording: smaller files (HEVC)</source>
+        <translation>Εγγραφή: μικρότερα αρχεία (HEVC)</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Recording: near lossless</source>
+        <translation>Εγγραφή: σχεδόν χωρίς απώλειες</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Recording: smallest files (AV1)</source>
+        <translation>Εγγραφή: τα μικρότερα αρχεία (AV1)</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Vertical 1080×1920</source>
+        <translation>Κάθετο 1080×1920</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Source size</source>
+        <translation>Μέγεθος πηγής</translation>
+    </message>
+    <message>
+        <source>%1 fps</source>
+        <translation type="vanished">%1 fps</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>10-bit</source>
+        <translation>10-bit</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>CQ %1</source>
+        <translation>CQ %1</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>%1 %2 kbps</source>
+        <translation>%1 %2 kbps</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>(%1 at 60 fps)</source>
+        <translation>(%1 στα 60 fps)</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>audio %1 kbps</source>
+        <translation>ήχος %1 kbps</translation>
+    </message>
+    <message>
+        <location line="+21"/>
+        <source>My profile</source>
+        <translation>Το προφίλ μου</translation>
+    </message>
+</context>
+<context>
+    <name>EncodingProfilesWindow</name>
+    <message>
+        <location filename="../qml/EncodingProfilesWindow.qml" line="+12"/>
+        <source>Encoding profiles</source>
+        <translation>Προφίλ κωδικοποίησης</translation>
+    </message>
+    <message>
+        <location line="+134"/>
+        <source>A built-in profile. Duplicate it to change it.</source>
+        <translation>Έτοιμο προφίλ. Κάντε διπλασιασμό για να το αλλάξετε.</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>For</source>
+        <translation>Χρήση</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Streaming</source>
+        <translation>Μετάδοση</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Recording</source>
+        <translation>Εγγραφή</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Platform</source>
+        <translation>Πλατφόρμα</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Any</source>
+        <translation>Οποιαδήποτε</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Size</source>
+        <translation>Μέγεθος</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Same as the source</source>
+        <translation>Ίδια με την πηγή</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>1080×1920 (vertical)</source>
+        <translation>1080×1920 (κάθετο)</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>720×1280 (vertical)</source>
+        <translation>720×1280 (κάθετο)</translation>
+    </message>
+    <message>
+        <source>Made for</source>
+        <translation type="vanished">Σχεδιασμένο για</translation>
+    </message>
+    <message>
+        <source>Any frame rate</source>
+        <translation type="vanished">Κάθε ρυθμό καρέ</translation>
+    </message>
+    <message>
+        <source>30 fps</source>
+        <translation type="vanished">30 fps</translation>
+    </message>
+    <message>
+        <source>60 fps</source>
+        <translation type="vanished">60 fps</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Codec</source>
+        <translation>Codec</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Colour</source>
+        <translation>Χρώμα</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>SDR (Rec.709, 8-bit)</source>
+        <translation>SDR (Rec.709, 8-bit)</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>SDR 10-bit</source>
+        <translation>SDR 10-bit</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>HDR10 (PQ)</source>
+        <translation>HDR10 (PQ)</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>HDR HLG</source>
+        <translation>HDR HLG</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Rate control</source>
+        <translation>Έλεγχος ρυθμού δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>CBR (streaming)</source>
+        <translation>CBR (μετάδοση)</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>VBR</source>
+        <translation>VBR</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Constant quality (recording)</source>
+        <translation>Σταθερή ποιότητα (εγγραφή)</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Bitrate</source>
+        <translation>Ρυθμός δεδομένων</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Bitrate at 50/60 fps (0: the same)</source>
+        <translation>Ρυθμός στα 50/60 fps (0: ίδιος)</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>Quality (CQ, lower is better)</source>
+        <translation>Ποιότητα (CQ, χαμηλότερο = καλύτερο)</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Preset</source>
+        <translation>Preset</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>P1 (fastest)</source>
+        <translation>P1 (ταχύτερο)</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>P5 (default)</source>
+        <translation>P5 (προεπιλογή)</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>P7 (best quality)</source>
+        <translation>P7 (καλύτερη ποιότητα)</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Keyframe interval</source>
+        <translation>Διάστημα keyframe</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Audio bitrate</source>
+        <translation>Ρυθμός δεδομένων ήχου</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>New</source>
+        <translation>Νέο</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>My profile</source>
+        <translation>Το προφίλ μου</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Duplicate</source>
+        <translation>Διπλασιασμός</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <location line="+11"/>
+        <source>Remove</source>
+        <translation>Αφαίρεση</translation>
+    </message>
+    <message>
+        <location line="-1"/>
+        <source>Remove this profile?</source>
+        <translation>Αφαίρεση αυτού του προφίλ;</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>&quot;%1&quot; will be removed. Outputs keep the settings it gave them.</source>
+        <translation>Το «%1» θα αφαιρεθεί. Οι έξοδοι κρατούν τις ρυθμίσεις που πήραν από αυτό.</translation>
     </message>
 </context>
 <context>
@@ -2428,7 +2700,7 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+207"/>
-        <location filename="../src/ui/engine-controller.cpp" line="+1958"/>
+        <location filename="../src/ui/engine-controller.cpp" line="+1960"/>
         <source>%1: %2</source>
         <translation>%1: %2</translation>
     </message>
@@ -2458,7 +2730,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Stinger: %1</translation>
     </message>
     <message>
-        <location filename="../src/ui/engine-controller.cpp" line="-3706"/>
+        <location filename="../src/ui/engine-controller.cpp" line="-3708"/>
         <location line="+27"/>
         <source>Missing source</source>
         <translation>Λείπει η πηγή</translation>
@@ -2481,12 +2753,12 @@ Click to measure the integrated loudness again.</source>
     <message>
         <location line="+42"/>
         <location line="+1776"/>
-        <location line="+2061"/>
+        <location line="+2063"/>
         <source>Vertical</source>
         <translation>Κάθετος</translation>
     </message>
     <message>
-        <location line="-3708"/>
+        <location line="-3710"/>
         <source>ISO: %1</source>
         <translation>ISO: %1</translation>
     </message>
@@ -3638,7 +3910,7 @@ Click to measure the integrated loudness again.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+1107"/>
+        <location line="+1109"/>
         <location line="+189"/>
         <source>The Graphics editor was not found.</source>
         <translation>Ο επεξεργαστής Graphics δεν βρέθηκε.</translation>
@@ -3700,7 +3972,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Σκηνή</translation>
     </message>
     <message>
-        <location line="-3296"/>
+        <location line="-3298"/>
         <source>Anchor 1 (left)</source>
         <translation>Παρουσιαστής 1 (αριστερά)</translation>
     </message>
@@ -5347,7 +5619,17 @@ Click to measure the integrated loudness again.</source>
         <translation>Πάνελ</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="+18"/>
+        <source>Back to the main window</source>
+        <translation>Πίσω στο κύριο παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Move to a new window</source>
+        <translation>Σε νέο παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+8"/>
         <source>Layouts</source>
         <translation>Διατάξεις</translation>
     </message>
@@ -5389,29 +5671,38 @@ Click to measure the integrated loudness again.</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Both</source>
+        <translation>Και τα δύο</translation>
+    </message>
+    <message>
+        <source>Show both canvases</source>
+        <translation>Εμφάνιση και των δύο καμβάδων</translation>
+    </message>
+    <message>
+        <location filename="../qml/Main.qml" line="+1269"/>
         <source>Compiling shaders %1 of %2 (%3%)</source>
         <translation>Μεταγλώττιση shaders %1 από %2 (%3%)</translation>
     </message>
     <message>
-        <location filename="../qml/Main.qml" line="+42"/>
+        <location line="-1227"/>
         <source>Command palette</source>
         <translation>Παλέτα εντολών</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+372"/>
+        <location line="+376"/>
         <source>Settings</source>
         <translation>Ρυθμίσεις</translation>
     </message>
     <message>
-        <location line="-371"/>
-        <location line="+190"/>
+        <location line="-375"/>
+        <location line="+194"/>
         <location line="+174"/>
         <source>Full screen</source>
         <translation>Πλήρης οθόνη</translation>
     </message>
     <message>
-        <location line="-363"/>
+        <location line="-367"/>
         <location line="+124"/>
         <source>Add source</source>
         <translation>Προσθήκη πηγής</translation>
@@ -5439,12 +5730,12 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+633"/>
+        <location line="+637"/>
         <source>Stop</source>
         <translation>Διακοπή</translation>
     </message>
     <message>
-        <location line="-632"/>
+        <location line="-636"/>
         <source>Start again</source>
         <translation>Από την αρχή</translation>
     </message>
@@ -5490,12 +5781,12 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+303"/>
+        <location line="+307"/>
         <source>Stop recording</source>
         <translation>Διακοπή εγγραφής</translation>
     </message>
     <message>
-        <location line="-303"/>
+        <location line="-307"/>
         <source>Start recording</source>
         <translation>Έναρξη εγγραφής</translation>
     </message>
@@ -5687,12 +5978,12 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+202"/>
+        <location line="+206"/>
         <source>Layout</source>
         <translation>Διάταξη</translation>
     </message>
     <message>
-        <location line="-198"/>
+        <location line="-202"/>
         <source>Show the %1 dock</source>
         <translation>Εμφάνιση του πάνελ %1</translation>
     </message>
@@ -5717,7 +6008,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Μετακίνηση του πάνελ %1 κάτω</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+9"/>
         <source>Use the layout %1</source>
         <translation>Χρήση της διάταξης %1</translation>
     </message>
@@ -5732,7 +6023,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Συντομεύσεις…</translation>
     </message>
     <message>
-        <location line="-66"/>
+        <location line="-70"/>
         <source>Scene Automations…</source>
         <translation>Αυτοματισμοί σκηνών…</translation>
     </message>
@@ -5747,7 +6038,12 @@ Click to measure the integrated loudness again.</source>
         <translation>Συνέχιση αυτοματισμών σκηνών</translation>
     </message>
     <message>
-        <location line="+66"/>
+        <location line="+64"/>
+        <source>Move %1 to a new window</source>
+        <translation>«%1» σε νέο παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <location line="+501"/>
         <source>Settings…</source>
         <translation>Ρυθμίσεις…</translation>
@@ -6027,12 +6323,17 @@ Click to measure the integrated loudness again.</source>
         <translation>Στατιστικά απόδοσης</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
+        <source>Speed test</source>
+        <translation type="unfinished">Speedtest</translation>
+    </message>
+    <message>
+        <location line="+9"/>
         <source>Reset stats</source>
         <translation>Μηδενισμός στατιστικών</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+13"/>
         <source>Audio mixer</source>
         <translation>Μίκτης ήχου</translation>
     </message>
@@ -6087,7 +6388,7 @@ Click to measure the integrated loudness again.</source>
         <translation>Μνήμη επανάληψης</translation>
     </message>
     <message>
-        <location line="+133"/>
+        <location line="+140"/>
         <source>Close Flux Broadcaster?</source>
         <translation>Κλείσιμο του Flux Broadcaster;</translation>
     </message>
@@ -6485,6 +6786,10 @@ Drop video or audio files on the Sources list to add them.</source>
 <context>
     <name>Monitor</name>
     <message>
+        <source>Click to edit this canvas</source>
+        <translation>Κλικ για επεξεργασία αυτού του καμβά</translation>
+    </message>
+    <message>
         <location filename="../qml/Monitor.qml" line="+51"/>
         <source>Choose an image</source>
         <translation>Επιλογή εικόνας</translation>
@@ -6858,7 +7163,7 @@ Drop video or audio files on the Sources list to add them.</source>
 <context>
     <name>OutputController</name>
     <message>
-        <location filename="../src/ui/output-controller.cpp" line="+83"/>
+        <location filename="../src/ui/output-controller.cpp" line="+85"/>
         <source>Desktop audio</source>
         <translation>Ήχος υπολογιστή</translation>
     </message>
@@ -6873,7 +7178,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <location line="+168"/>
+        <location line="+170"/>
         <source>Recording</source>
         <translation>Εγγραφή</translation>
     </message>
@@ -6888,22 +7193,27 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>Ροή</translation>
     </message>
     <message>
-        <location line="+209"/>
+        <location line="+215"/>
         <source>No server set</source>
         <translation>Δεν έχει οριστεί διακομιστής</translation>
     </message>
     <message>
-        <location line="+117"/>
+        <location line="+121"/>
         <source> (clean)</source>
         <translation> (καθαρή)</translation>
     </message>
     <message>
-        <location line="+217"/>
+        <location line="+220"/>
         <source>%1 is disabled: turn it on first.</source>
         <translation>Το %1 είναι απενεργοποιημένο: ενεργοποιήστε το πρώτα.</translation>
     </message>
     <message>
-        <location line="+29"/>
+        <location line="+15"/>
+        <source>%1: the graphics card %2 is not in this computer: choose another in the output&apos;s settings.</source>
+        <translation>%1: η κάρτα γραφικών %2 δεν υπάρχει σε αυτόν τον υπολογιστή: διαλέξτε άλλη στις ρυθμίσεις της εξόδου.</translation>
+    </message>
+    <message>
+        <location line="+19"/>
         <source>%1: set the server in the output&apos;s settings first.</source>
         <translation>%1: ορίστε πρώτα τον διακομιστή στις ρυθμίσεις της εξόδου.</translation>
     </message>
@@ -6933,7 +7243,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>%1: %2</translation>
     </message>
     <message>
-        <location line="+171"/>
+        <location line="+383"/>
         <source>Monitor %1</source>
         <translation>Monitor %1</translation>
     </message>
@@ -6961,7 +7271,22 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>Έξοδος: %1</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+57"/>
+        <source>Save as a profile</source>
+        <translation>Αποθήκευση ως προφίλ</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Save</source>
+        <translation>Αποθήκευση</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>My profile</source>
+        <translation>Το προφίλ μου</translation>
+    </message>
+    <message>
+        <location line="+10"/>
         <location line="+140"/>
         <source>Folder</source>
         <translation>Φάκελος</translation>
@@ -7004,12 +7329,12 @@ Drop video or audio files on the Sources list to add them.</source>
     <message>
         <location line="+4"/>
         <source>RTMP / RTMPS</source>
-        <translation type="unfinished"></translation>
+        <translation>RTMP / RTMPS</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>SRT</source>
-        <translation type="unfinished"></translation>
+        <translation>SRT</translation>
     </message>
     <message>
         <location line="+0"/>
@@ -7139,11 +7464,85 @@ Drop video or audio files on the Sources list to add them.</source>
     </message>
     <message>
         <location line="+5"/>
-        <source>Video encoder (NVENC)</source>
-        <translation>Κωδικοποιητής βίντεο (NVENC)</translation>
+        <source>Video encoder</source>
+        <translation>Κωδικοποιητής βίντεο</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+3"/>
+        <source>Encoder</source>
+        <translation>Κωδικοποιητής</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Graphics card through Windows (AMD, Intel, NVIDIA)</source>
+        <translation>Κάρτα γραφικών μέσω Windows (AMD, Intel, NVIDIA)</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>x264 (processor, H.264)</source>
+        <translation>x264 (επεξεργαστής, H.264)</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Automatic</source>
+        <translation>Αυτόματα</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Graphics card</source>
+        <translation>Κάρτα γραφικών</translation>
+    </message>
+    <message>
+        <location line="+9"/>
+        <source>The one that renders (%1)</source>
+        <translation>Αυτή που αποδίδει (%1)</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>This encoder cannot encode the chosen codec on this computer: the output will not start.</source>
+        <translation>Αυτός ο κωδικοποιητής δεν υποστηρίζει το επιλεγμένο codec σε αυτόν τον υπολογιστή: η έξοδος δεν θα ξεκινήσει.</translation>
+    </message>
+    <message>
+        <location line="+95"/>
+        <source>1 (fastest)</source>
+        <translation>1 (ταχύτερο)</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>5 (default)</source>
+        <translation>5 (προεπιλογή)</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>7 (best quality)</source>
+        <translation>7 (καλύτερη ποιότητα)</translation>
+    </message>
+    <message>
+        <source>Video encoder (NVENC)</source>
+        <translation type="vanished">Κωδικοποιητής βίντεο (NVENC)</translation>
+    </message>
+    <message>
+        <location line="-86"/>
+        <source>Profile</source>
+        <translation>Προφίλ</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Custom</source>
+        <translation>Προσαρμοσμένο</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>Save as…</source>
+        <translation>Αποθήκευση ως…</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Manage…</source>
+        <translation>Διαχείριση…</translation>
+    </message>
+    <message>
+        <location line="+6"/>
         <source>Codec</source>
         <translation>Codec</translation>
     </message>
@@ -7155,22 +7554,22 @@ Drop video or audio files on the Sources list to add them.</source>
     <message>
         <location line="+4"/>
         <source>SDR (Rec.709, 8-bit)</source>
-        <translation type="unfinished"></translation>
+        <translation>SDR (Rec.709, 8-bit)</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>SDR 10-bit</source>
-        <translation type="unfinished"></translation>
+        <translation>SDR 10-bit</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>HDR10 (PQ)</source>
-        <translation type="unfinished"></translation>
+        <translation>HDR10 (PQ)</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>HDR HLG</source>
-        <translation type="unfinished"></translation>
+        <translation>HDR HLG</translation>
     </message>
     <message>
         <location line="+5"/>
@@ -7190,7 +7589,7 @@ Drop video or audio files on the Sources list to add them.</source>
     <message>
         <location line="+0"/>
         <source>VBR</source>
-        <translation type="unfinished"></translation>
+        <translation>VBR</translation>
     </message>
     <message>
         <location line="+0"/>
@@ -7199,12 +7598,12 @@ Drop video or audio files on the Sources list to add them.</source>
     </message>
     <message>
         <location line="+6"/>
-        <location line="+32"/>
+        <location line="+36"/>
         <source>Bitrate</source>
         <translation>Ρυθμός δεδομένων</translation>
     </message>
     <message>
-        <location line="-24"/>
+        <location line="-28"/>
         <source>Quality (CQ, lower is better)</source>
         <translation>Ποιότητα (CQ, χαμηλότερο = καλύτερο)</translation>
     </message>
@@ -7214,22 +7613,19 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>Preset</translation>
     </message>
     <message>
-        <location line="+4"/>
         <source>P1 (fastest)</source>
-        <translation>P1 (ταχύτερο)</translation>
+        <translation type="vanished">P1 (ταχύτερο)</translation>
     </message>
     <message>
-        <location line="+0"/>
         <source>P5 (default)</source>
-        <translation>P5 (προεπιλογή)</translation>
+        <translation type="vanished">P5 (προεπιλογή)</translation>
     </message>
     <message>
-        <location line="+0"/>
         <source>P7 (best quality)</source>
-        <translation>P7 (καλύτερη ποιότητα)</translation>
+        <translation type="vanished">P7 (καλύτερη ποιότητα)</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+13"/>
         <source>Keyframe interval</source>
         <translation>Διάστημα keyframe</translation>
     </message>
@@ -7302,7 +7698,17 @@ Drop video or audio files on the Sources list to add them.</source>
 <context>
     <name>Panel</name>
     <message>
-        <location filename="../qml/Panel.qml" line="+72"/>
+        <location filename="../qml/Panel.qml" line="+75"/>
+        <source>Back to the main window</source>
+        <translation>Πίσω στο κύριο παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Move to a new window</source>
+        <translation>Σε νέο παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+10"/>
         <source>Close</source>
         <translation>Κλείσιμο</translation>
     </message>
@@ -7310,7 +7716,7 @@ Drop video or audio files on the Sources list to add them.</source>
 <context>
     <name>PerformanceMonitor</name>
     <message>
-        <location filename="../src/ui/performance-monitor.cpp" line="+509"/>
+        <location filename="../src/ui/performance-monitor.cpp" line="+536"/>
         <source>Streams: %1</source>
         <translation>Ροές: %1</translation>
     </message>
@@ -7333,7 +7739,7 @@ Drop video or audio files on the Sources list to add them.</source>
 <context>
     <name>PerformanceView</name>
     <message>
-        <location filename="../qml/PerformanceView.qml" line="+24"/>
+        <location filename="../qml/PerformanceView.qml" line="+30"/>
         <source>%1 Mb/s</source>
         <translation type="unfinished"></translation>
     </message>
@@ -7393,7 +7799,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>Μνήμη GPU</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+5"/>
         <source>The video memory Flux Broadcaster and its Graphics renderer hold on the GPU. Windows lets Flux Broadcaster use %1 MB; the card has %2 MB.</source>
         <translation>Η μνήμη βίντεο που κρατούν ο Flux Broadcaster και ο renderer των Γραφικών στη GPU. Τα Windows επιτρέπουν στον Flux Broadcaster %1 MB· η κάρτα έχει %2 MB.</translation>
     </message>
@@ -7403,7 +7809,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>CPU συστήματος</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+5"/>
         <source>All the programs on the computer together. A processor near 100 % delays frames and encodes.</source>
         <translation>Όλα τα προγράμματα του υπολογιστή μαζί. Επεξεργαστής κοντά στο 100 % καθυστερεί καρέ και κωδικοποιήσεις.</translation>
     </message>
@@ -7413,7 +7819,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>Μνήμη συστήματος</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+5"/>
         <source>All the programs on the computer together; %1 MB free.</source>
         <translation>Όλα τα προγράμματα του υπολογιστή μαζί· %1 MB ελεύθερα.</translation>
     </message>
@@ -7423,7 +7829,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>FPS μηχανής</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+4"/>
         <source>Frames the engine draws a second, and the canvas&apos;s rate.</source>
         <translation>Καρέ που σχεδιάζει η μηχανή το δευτερόλεπτο, και ο ρυθμός του καμβά.</translation>
     </message>
@@ -7433,7 +7839,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>GPU / καρέ</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+5"/>
         <source>The GPU&apos;s time to draw one frame. A frame may take %1 ms; the graph&apos;s top is that, at least.</source>
         <translation>Ο χρόνος της GPU για ένα καρέ. Ένα καρέ μπορεί να πάρει %1 ms· η κορυφή του γραφήματος είναι τουλάχιστον τόσο.</translation>
     </message>
@@ -7448,7 +7854,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>CPU / καρέ</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+5"/>
         <source>The render thread&apos;s time to build and submit one frame (of %1 ms).</source>
         <translation>Ο χρόνος του νήματος απόδοσης για τη δημιουργία και υποβολή ενός καρέ (από %1 ms).</translation>
     </message>
@@ -7463,7 +7869,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>%1 χάθηκαν</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+3"/>
         <source>Frames the engine did not draw in time. The graph shows each second&apos;s.</source>
         <translation>Καρέ που η μηχανή δεν σχεδίασε εγκαίρως. Το γράφημα δείχνει κάθε δευτερόλεπτο.</translation>
     </message>
@@ -7474,14 +7880,14 @@ Drop video or audio files on the Sources list to add them.</source>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+91"/>
+        <location line="+97"/>
         <source>%1 skipped</source>
         <translation>%1 παραλείφθηκαν</translation>
     </message>
     <message>
-        <location line="-87"/>
-        <source>Frames an encoder could not keep up with. Lost on the network: %1.</source>
-        <translation>Καρέ που ένας κωδικοποιητής δεν πρόλαβε. Χαμένα στο δίκτυο: %1.</translation>
+        <location line="-94"/>
+        <source>Frames that did not reach the outputs, because the app was late or an encoder could not keep up; the picture before is repeated in their place. Lost on the network: %1.</source>
+        <translation>Καρέ που δεν έφτασαν στις εξόδους, επειδή η εφαρμογή άργησε ή ένας encoder δεν πρόλαβε· στη θέση τους επαναλαμβάνεται η προηγούμενη εικόνα. Χαμένα στο δίκτυο: %1.</translation>
     </message>
     <message>
         <location line="+4"/>
@@ -7489,7 +7895,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>Ροή στο δίκτυο</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+7"/>
         <source>No stream output has been on since the stats were reset.</source>
         <translation>Καμία έξοδος ροής δεν ήταν ενεργή από τον μηδενισμό των στατιστικών.</translation>
     </message>
@@ -7538,6 +7944,33 @@ Drop video or audio files on the Sources list to add them.</source>
         <location line="+3"/>
         <source>What all the computer&apos;s network adapters send and receive. Other uploads compete with the stream.</source>
         <translation>Όσα στέλνουν και λαμβάνουν όλες οι κάρτες δικτύου του υπολογιστή. Άλλες αποστολές ανταγωνίζονται τη ροή.</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Internet (last speed test)</source>
+        <translation>Internet (τελευταίο speedtest)</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>What the line carried in the last speed test (the stopwatch button above).</source>
+        <translation>Όσα μετέφερε η γραμμή στο τελευταίο speedtest (κουμπί με το χρονόμετρο πάνω).</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Not measured yet: the stopwatch button above runs a speed test.</source>
+        <translation>Δεν έχει μετρηθεί ακόμη: το κουμπί με το χρονόμετρο πάνω εκτελεί speedtest.</translation>
+    </message>
+    <message>
+        <source>Internet: ↑ %1  ↓ %2</source>
+        <translation type="vanished">Internet: ↑ %1  ↓ %2</translation>
+    </message>
+    <message>
+        <source>Internet speed: not measured</source>
+        <translation type="vanished">Ταχύτητα internet: δεν έχει μετρηθεί</translation>
+    </message>
+    <message>
+        <source>Speed test</source>
+        <translation type="vanished">Speedtest</translation>
     </message>
     <message>
         <location line="+3"/>
@@ -7914,7 +8347,7 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>Παρουσίαση εικόνων</translation>
     </message>
     <message>
-        <location filename="../src/ui/performance-monitor.cpp" line="-463"/>
+        <location filename="../src/ui/performance-monitor.cpp" line="-484"/>
         <source>%1 Mb/s</source>
         <translation type="unfinished"></translation>
     </message>
@@ -9946,6 +10379,16 @@ Drop video or audio files on the Sources list to add them.</source>
 </context>
 <context>
     <name>SettingsDialog</name>
+    <message>
+        <location filename="../qml/SettingsDialog.qml"/>
+        <source>Never let the computer sleep</source>
+        <translation>Να μην πέφτει ποτέ ο υπολογιστής σε αναστολή</translation>
+    </message>
+    <message>
+        <location filename="../qml/SettingsDialog.qml"/>
+        <source>While Flux Broadcaster runs, the computer does not go to sleep by itself and the screens stay on. Sleep chosen by hand still works.</source>
+        <translation>Όσο τρέχει το Flux Broadcaster, ο υπολογιστής δεν πέφτει μόνος του σε αναστολή και οι οθόνες μένουν αναμμένες. Η αναστολή που διαλέγεις εσύ λειτουργεί κανονικά.</translation>
+    </message>
     <message>
         <location filename="../qml/SettingsDialog.qml" line="-84"/>
         <source>Ray tracing in graphics virtual sets</source>
@@ -12278,7 +12721,7 @@ Drop video or audio files on the Sources list to add them.</source>
 <context>
     <name>Sparkline</name>
     <message>
-        <location filename="../qml/Sparkline.qml" line="+57"/>
+        <location filename="../qml/Sparkline.qml" line="+60"/>
         <source>Now</source>
         <translation>Τώρα</translation>
     </message>
@@ -12286,6 +12729,142 @@ Drop video or audio files on the Sources list to add them.</source>
         <location line="+0"/>
         <source>%1 s ago</source>
         <translation>πριν από %1 δ</translation>
+    </message>
+</context>
+<context>
+    <name>SpeedTest</name>
+    <message>
+        <location filename="../src/ui/speed-test.cpp" line="+46"/>
+        <source>A stream started: the test stopped, to leave it the connection.</source>
+        <translation>Ξεκίνησε μετάδοση: η μέτρηση σταμάτησε, για να της αφήσει τη σύνδεση.</translation>
+    </message>
+    <message>
+        <location line="+42"/>
+        <source>Stop the streams first: the test would take their bandwidth.</source>
+        <translation>Σταματήστε πρώτα τις μεταδόσεις: η μέτρηση θα τους έπαιρνε το bandwidth.</translation>
+    </message>
+    <message>
+        <location line="+69"/>
+        <source>The test server cannot be reached: %1</source>
+        <translation>Δεν γίνεται σύνδεση με τον διακομιστή της μέτρησης: %1</translation>
+    </message>
+    <message>
+        <location line="+72"/>
+        <source>The test server asks to wait a while before another test.</source>
+        <translation>Ο διακομιστής της μέτρησης ζητά να περιμένετε λίγο πριν από νέα μέτρηση.</translation>
+    </message>
+    <message>
+        <location line="+37"/>
+        <source>No data went through.</source>
+        <translation>Δεν πέρασαν δεδομένα.</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>The test did not finish: %1</source>
+        <translation>Η μέτρηση δεν ολοκληρώθηκε: %1</translation>
+    </message>
+</context>
+<context>
+    <name>SpeedTestWindow</name>
+    <message>
+        <location filename="../qml/SpeedTestWindow.qml" line="+10"/>
+        <source>Internet speed test</source>
+        <translation>Μέτρηση ταχύτητας internet</translation>
+    </message>
+    <message>
+        <location line="+72"/>
+        <source>Upload</source>
+        <translation>Αποστολή</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Download</source>
+        <translation>Λήψη</translation>
+    </message>
+    <message>
+        <location line="+6"/>
+        <source>Latency</source>
+        <translation>Καθυστέρηση</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>ms · jitter %1</source>
+        <translation>ms · jitter %1</translation>
+    </message>
+    <message>
+        <location line="+26"/>
+        <source>Last test: %1</source>
+        <translation>Τελευταία μέτρηση: %1</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Stop</source>
+        <translation>Διακοπή</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Start test</source>
+        <translation>Έναρξη μέτρησης</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Suggest encoding profiles</source>
+        <translation>Πρόταση προφίλ κωδικοποίησης</translation>
+    </message>
+    <message>
+        <location line="+8"/>
+        <source>Stop the streams first: the test would take their bandwidth.</source>
+        <translation>Σταματήστε πρώτα τις μεταδόσεις: η μέτρηση θα τους έπαιρνε το bandwidth.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>The test takes about 20 seconds against speed.cloudflare.com and can transfer a few GB on a fast connection. Your platform&apos;s server may be slower than what is measured here.</source>
+        <translation>Η μέτρηση διαρκεί περίπου 20 δευτερόλεπτα με τον speed.cloudflare.com και σε γρήγορη σύνδεση μπορεί να μεταφέρει μερικά GB. Ο διακομιστής της πλατφόρμας σας μπορεί να είναι πιο αργός από ό,τι μετριέται εδώ.</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>For %1 streams at once, each may use up to %2 Mb/s (70 % of the upload, shared).</source>
+        <translation>Για %1 ταυτόχρονες μεταδόσεις, η καθεμία μπορεί να χρησιμοποιεί έως %2 Mb/s (το 70 % της αποστολής, μοιρασμένο).</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>A stream may use up to %1 Mb/s (70 % of the upload).</source>
+        <translation>Μια μετάδοση μπορεί να χρησιμοποιεί έως %1 Mb/s (το 70 % της αποστολής).</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>The upload is too slow for any stream profile.</source>
+        <translation>Η ταχύτητα αποστολής δεν φτάνει για κανένα προφίλ μετάδοσης.</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>recommended</source>
+        <translation>προτείνεται</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Set the canvas to %1 fps (Settings, Video) for this one.</source>
+        <translation>Για αυτό, βάλτε τον καμβά στα %1 fps (Ρυθμίσεις, Βίντεο).</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Applied</source>
+        <translation>Εφαρμόστηκε</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Apply</source>
+        <translation>Εφαρμογή</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Apply sets the profile on every stream output that starts with Go Live.</source>
+        <translation>Η «Εφαρμογή» βάζει το προφίλ σε κάθε έξοδο μετάδοσης που ξεκινά με το Go Live.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>No stream output starts with Go Live: add one, or choose the profile in its settings.</source>
+        <translation>Καμία έξοδος μετάδοσης δεν ξεκινά με το Go Live: προσθέστε μία ή διαλέξτε το προφίλ στις ρυθμίσεις της.</translation>
     </message>
 </context>
 <context>
@@ -12409,7 +12988,17 @@ Drop video or audio files on the Sources list to add them.</source>
         <translation>Αποκόλληση του %1</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+8"/>
+        <source>Back to the main window</source>
+        <translation>Πίσω στο κύριο παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Move to a new window</source>
+        <translation>Σε νέο παράθυρο</translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>Out of the stack</source>
         <translation>Έξω από τη στοίβα</translation>
     </message>

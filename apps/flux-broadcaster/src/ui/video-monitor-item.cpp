@@ -1,6 +1,8 @@
 #include "video-monitor-item.h"
 
 #include "engine-controller.h"
+#include "../engine/late-frame-log.h"
+#include "../engine/media/media-clock.h"
 
 #include <QFile>
 #include <QQuickWindow>
@@ -11,6 +13,7 @@
 #include <rhi/qshader.h>
 
 #include <array>
+#include <atomic>
 #include <memory>
 
 using flux::broadcaster::engine::Engine;
@@ -95,14 +98,15 @@ public:
     {
         auto *monitor = static_cast<VideoMonitorItem *>(item);
         m_projector = monitor->projector();
+        m_readProjector->store(m_projector);
         if (!m_frameEndConnected && monitor->window() && m_shared) {
             /* After Qt submits a frame, tell the engine which slots it read. */
             m_frameEndConnected = true;
             ID3D12CommandQueue *queue = m_queue;
-            const int projector = m_projector;
+            const auto projector = m_readProjector;
             QObject::connect(monitor->window(), &QQuickWindow::afterFrameEnd, monitor->window(), [queue, projector] {
                 if (Engine *engine = EngineController::engine())
-                    engine->completeInterfaceReads(projector, queue);
+                    engine->completeInterfaceReads(projector->load(), queue);
             }, Qt::DirectConnection);
         }
         m_output = monitor->output() == VideoMonitorItem::Output::Program ? EngineOutput::Program
@@ -131,7 +135,10 @@ public:
         QRhiShaderResourceBindings *srb = nullptr;
         if (m_shared && engine) {
             const Engine::OutputFrame frame = engine->latest(m_output, m_projector);
-            if (frame.generation != m_generation || m_wrappedOutput != m_output)
+            /* The outputs and the projectors number their rings apart, so
+             * the same generation can mean another ring: a texture of the one
+             * wrapped before may be gone. */
+            if (frame.generation != m_generation || m_wrappedOutput != m_output || m_wrappedProjector != m_projector)
                 wrapRing(rhi, engine, frame);
             if (frame.slot >= 0 && m_slots[frame.slot].texture) {
                 engine->beginInterfaceRead(frame.slot, m_projector);
@@ -140,6 +147,8 @@ public:
                 /* The engine leaves every slot in PIXEL_SHADER_RESOURCE. */
                 m_slots[frame.slot].texture->setNativeLayout(int(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
                 srb = m_slots[frame.slot].srb.get();
+                if (m_output == EngineOutput::Program && !m_projector)
+                    noteShown(frame.serial);
             }
         }
 
@@ -159,16 +168,47 @@ public:
         }
         cb->endPass();
 
+        /* The next display frame draws the newest picture too, asked for
+         * here, on the scene graph's thread: it then does not wait for the
+         * interface thread, which a resized or rearranged window keeps busy.
+         * A hidden window stops this; the window's FrameAnimation starts it
+         * again. */
+        update();
+
         const double seconds = cb->lastCompletedGpuTime();
         if (seconds > 0.0)
             m_reportGpuMs = seconds * 1000.0;
     }
 
 private:
+    /* FLUX_BROADCASTER_MONITOR_LOG=file: a line whenever the program monitor
+     * left out pictures of the engine or kept one for over 60 ms. */
+    void noteShown(std::uint64_t serial)
+    {
+        static const QByteArray path = qgetenv("FLUX_BROADCASTER_MONITOR_LOG");
+        if (path.isEmpty() || serial == m_shownSerial)
+            return;
+        static flux::broadcaster::engine::BackgroundLog log(path.toStdString());
+        const double now = flux::broadcaster::media::now_seconds();
+        const double held = now - m_shownAt;
+        if (m_shownSerial && serial > m_shownSerial && (serial - m_shownSerial > 1 || held > 0.06)) {
+            char line[96];
+            std::snprintf(line, sizeof line, "%.3f\tleft out %llu\theld %.0f ms\n", now,
+                          static_cast<unsigned long long>(serial - m_shownSerial - 1), held * 1000.0);
+            log.add(line);
+        }
+        m_shownSerial = serial;
+        m_shownAt = now;
+    }
+
+    std::uint64_t m_shownSerial = 0;
+    double m_shownAt = 0;
+
     void wrapRing(QRhi *rhi, Engine *engine, const Engine::OutputFrame &frame)
     {
         m_generation = frame.generation;
         m_wrappedOutput = m_output;
+        m_wrappedProjector = m_projector;
         for (int slot = 0; slot < Engine::kOutputSlots; ++slot) {
             Slot &s = m_slots[slot];
             s.srb.reset();
@@ -205,7 +245,10 @@ private:
     std::uint64_t m_generation = 0;
     EngineOutput m_output = EngineOutput::Program;
     EngineOutput m_wrappedOutput = EngineOutput::Program;
-    int m_projector = 0; /* set once, before the first frame */
+    int m_projector = 0;
+    int m_wrappedProjector = 0;
+    /* For the frame-end signal, which outlives a change of projector. */
+    std::shared_ptr<std::atomic<int>> m_readProjector = std::make_shared<std::atomic<int>>(0);
     bool m_checkedDevice = false;
     bool m_frameEndConnected = false;
     ID3D12CommandQueue *m_queue = nullptr;

@@ -1945,6 +1945,13 @@ if(OBS_FXM_BUILD_TESTS)
   target_include_directories(animation_model_test PRIVATE Core ${FLUX_SUITE_COMMON_DIR}/Shared src/timeline src/core)
   add_test(NAME animation_model_test COMMAND animation_model_test)
 
+  add_executable(title_format_test
+      tests/title_format_test.cpp
+      Core/animation.cpp)
+  target_include_directories(title_format_test PRIVATE Core ${FLUX_SUITE_COMMON_DIR}/Shared
+      src/timeline src/core src/effects src/text)
+  add_test(NAME title_format_test COMMAND title_format_test)
+
   add_executable(spatial_motion_path_3d_test
       tests/spatial_motion_path_3d_test.cpp
       Core/animation.cpp)

@@ -16,7 +16,7 @@ struct OutputManager::Group {
     std::uint32_t audioBitrateKbps = 0;
     int audioTrack = 0;
 
-    std::shared_ptr<NvencEncoder> encoder;
+    std::shared_ptr<VideoEncoder> encoder;
     std::unique_ptr<AudioEncoder> audio;
     int audioListener = 0;
 
@@ -27,6 +27,7 @@ struct OutputManager::Group {
         std::shared_ptr<Muxer> muxer;
         std::shared_ptr<ReplayBuffer> replay;
         double startedAt = 0;
+        std::uint64_t repeatedAtStart = 0;
     };
     std::map<std::string, Member> members;
 
@@ -84,18 +85,18 @@ void OutputManager::setExtraSinks(std::vector<std::shared_ptr<VideoFrameSink>> s
     updateSinks();
 }
 
-std::string OutputManager::encoderLabel(const VideoEncoderSettings &v)
+std::string OutputManager::encoderLabel(const VideoEncoderSettings &v, const std::string &encoder)
 {
     const std::string codec = v.codec == "hevc" ? "HEVC" : v.codec == "av1" ? "AV1" : "H.264";
     const char *color = v.color == VideoColor::Pq ? " · HDR PQ" : v.color == VideoColor::Hlg ? " · HDR HLG"
                         : v.color == VideoColor::Sdr10 ? " · 10-bit" : "";
     char text[160];
     if (v.rateControl == "cqp")
-        std::snprintf(text, sizeof(text), "NVENC %s%s · %u×%u · CQ %u · P%d", codec.c_str(), color, v.width,
-                      v.height, v.cq, v.preset);
+        std::snprintf(text, sizeof(text), "%s %s%s · %u×%u · CQ %u · P%d", encoder.c_str(), codec.c_str(), color,
+                      v.width, v.height, v.cq, v.preset);
     else
-        std::snprintf(text, sizeof(text), "NVENC %s%s · %u×%u · %u kbps %s · P%d", codec.c_str(), color, v.width,
-                      v.height, v.bitrateKbps, v.rateControl == "vbr" ? "VBR" : "CBR", v.preset);
+        std::snprintf(text, sizeof(text), "%s %s%s · %u×%u · %u kbps %s · P%d", encoder.c_str(), codec.c_str(),
+                      color, v.width, v.height, v.bitrateKbps, v.rateControl == "vbr" ? "VBR" : "CBR", v.preset);
     return text;
 }
 
@@ -110,8 +111,8 @@ std::shared_ptr<OutputManager::Group> OutputManager::startGroup(const OutputConf
     try {
         group->audio = std::make_unique<AudioEncoder>(config.audioCodec, config.audioBitrateKbps,
                                                       [raw](const PacketPtr &p) { raw->dispatch(p); });
-        group->encoder = std::make_shared<NvencEncoder>(m_engine.context(), config.video,
-                                                        [raw](const PacketPtr &p) { raw->dispatch(p); });
+        group->encoder = create_video_encoder(m_engine.context(), config.video,
+                                              [raw](const PacketPtr &p) { raw->dispatch(p); });
     } catch (const std::exception &e) {
         error = e.what();
         return nullptr;
@@ -175,12 +176,13 @@ bool OutputManager::start(const std::string &id, const OutputConfig &requested, 
     Group::Member member;
     member.kind = config.kind;
     member.startedAt = now_seconds();
+    member.repeatedAtStart = group->encoder->stats().repeated;
     if (config.kind == OutputKind::Replay) {
         member.replay =
             std::make_shared<ReplayBuffer>(config.replaySeconds, group->encoder->info(), group->audio->info());
         group->encoder->requestKeyframe();
     } else {
-        NvencEncoder *encoder = group->encoder.get();
+        VideoEncoder *encoder = group->encoder.get();
         member.muxer = std::make_shared<Muxer>(config.target, group->encoder->info(), group->audio->info(),
                                                [encoder] { encoder->requestKeyframe(); });
     }
@@ -280,6 +282,7 @@ OutputStatus OutputManager::status(const std::string &id) const
         status.kind = member.kind;
         status.startedAt = member.startedAt;
         status.encode = int(index);
+        status.repeated = group->encoder->stats().repeated - member.repeatedAtStart;
         status.audioTrack = group->audioTrack;
         if (member.muxer) {
             status.target = member.muxer->settings();
@@ -299,7 +302,7 @@ std::vector<EncodeInfo> OutputManager::encodes() const
     std::vector<EncodeInfo> list;
     for (const auto &group : m_groups) {
         EncodeInfo info;
-        info.label = encoderLabel(group->video);
+        info.label = encoderLabel(group->video, group->encoder->name());
         info.feed = group->video.feed;
         info.width = group->video.width;
         info.height = group->video.height;

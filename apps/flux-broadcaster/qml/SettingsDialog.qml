@@ -251,6 +251,12 @@ FluxWindow {
                         checked: dialog.values.startMaximized === true
                         onToggled: (on) => AppSettings.setValue("startMaximized", on)
                     }
+                    Toggle {
+                        text: qsTr("Never let the computer sleep")
+                        hint: qsTr("While Flux Broadcaster runs, the computer does not go to sleep by itself and the screens stay on. Sleep chosen by hand still works.")
+                        checked: dialog.values.keepAwake === true
+                        onToggled: (on) => AppSettings.setValue("keepAwake", on)
+                    }
                     Divider {}
                     ColumnLayout {
                         Layout.fillWidth: true

@@ -24,7 +24,13 @@ FluxWindow {
     minimumHeight: 320
     padding: 0
 
-    function edit(id) { outputId = id; feedChoices = EngineController.feedChoices(); open() }
+    function edit(id) {
+        outputId = id
+        feedChoices = EngineController.feedChoices()
+        if (encoders.length === 0)
+            encoders = OutputController.encoderChoices()
+        open()
+    }
 
     readonly property var s: {
         const list = OutputController.outputs
@@ -36,8 +42,41 @@ FluxWindow {
     readonly property var st: OutputController.status[outputId] || ({})
     readonly property bool running: (st.state || "off") !== "off"
     property var feedChoices: []
+    /* The profiles of this kind of output first; then the others. */
+    /* Of the output only its kind: a list made anew would lose its choice. */
+    readonly property bool recordingKind: (s.kind || "stream") !== "stream"
+    readonly property var profiles: {
+        const recording = recordingKind
+        const all = EncodingProfiles.profiles
+        return all.filter(p => p.recording === recording).concat(all.filter(p => p.recording !== recording))
+    }
     function set(key, value) { OutputController.setOutputSetting(outputId, key, value) }
+    /* Asked for when the window first opens: finding them takes a moment. */
+    property var encoders: []
+    readonly property var encoderIds: ["auto"].concat(encoders.map(e => e.id).filter((id, i, all) => all.indexOf(id) === i))
+    readonly property var encoderGpus: encoders.filter(e => e.gpu !== "" && (!s.encoder || s.encoder === "auto" || e.id === s.encoder))
+        .map(e => e.gpu).filter((name, i, all) => all.indexOf(name) === i)
+    readonly property bool codecMissing: encoders.length > 0 && s.codec !== undefined && !encoders.some(e =>
+        (!s.encoder || s.encoder === "auto" || e.id === s.encoder) && (!s.gpu || e.gpu === s.gpu || e.id === "x264")
+        && e.codecs.indexOf(s.codec) >= 0)
 
+
+    EncodingProfilesWindow {
+        id: profilesWindow
+        transientParent: settingsPopup
+    }
+    FluxDialog {
+        id: saveProfileDialog
+        title: qsTr("Save as a profile")
+        acceptText: qsTr("Save")
+        acceptEnabled: profileName.text.trim() !== ""
+        onAboutToShow: { profileName.text = qsTr("My profile"); profileName.selectAll(); profileName.forceActiveFocus() }
+        onAccepted: OutputController.saveProfile(settingsPopup.outputId, profileName.text)
+        contentItem: Field {
+            id: profileName
+            onAccepted: if (text.trim() !== "") saveProfileDialog.accept()
+        }
+    }
 
     FolderDialog {
         id: folderDialog
@@ -244,15 +283,76 @@ FluxWindow {
                 onToggled: (on) => settingsPopup.set("downstreamKeys", on)
             }
 
-            SectionTitle { text: Theme.capitals(qsTr("Video encoder (NVENC)")) }
+            SectionTitle { text: Theme.capitals(qsTr("Video encoder")) }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: qsTr("Encoder") }
+                Choice { iconName: "encode"
+                    settingKey: "encoder"
+                    values: settingsPopup.encoderIds
+                    model: values.map(id => id === "nvenc" ? "NVIDIA NVENC"
+                        : id === "mf" ? qsTr("Graphics card through Windows (AMD, Intel, NVIDIA)")
+                        : id === "x264" ? qsTr("x264 (processor, H.264)") : qsTr("Automatic"))
+                }
+            }
+            RowLayout {
+                visible: settingsPopup.s.encoder !== "x264"
+                Layout.fillWidth: true
+                Label { text: qsTr("Graphics card") }
+                Choice { iconName: "settings"
+                    settingKey: "gpu"
+                    /* A card that is gone stays listed until another is chosen. */
+                    values: {
+                        const names = settingsPopup.encoderGpus
+                        const chosen = settingsPopup.s.gpu || ""
+                        return [""].concat(chosen === "" || names.indexOf(chosen) >= 0 ? names : names.concat([chosen]))
+                    }
+                    model: values.map(name => name === "" ? qsTr("The one that renders (%1)").arg(GpuStatus.adapterName) : name)
+                }
+            }
             Text {
-                visible: !OutputController.encoderAvailable
-                text: OutputController.encoderProblem
+                visible: settingsPopup.codecMissing
+                text: qsTr("This encoder cannot encode the chosen codec on this computer: the output will not start.")
                 color: Theme.warning
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Label { text: qsTr("Profile") }
+                FormChoice {
+                    id: profileChoice
+                    Layout.fillWidth: true
+                    iconName: "settings"
+                    /* The names are wider than the box beside the buttons. */
+                    popup.width: Math.max(width, 300)
+                    readonly property int found: settingsPopup.profiles.findIndex(p => p.id === settingsPopup.s.profile)
+                    /* Settings of its own: an entry for them, at the top. */
+                    readonly property bool custom: found < 0
+                    model: (custom ? [qsTr("Custom")] : []).concat(settingsPopup.profiles.map(p => p.name))
+                    /* A new model starts at its first entry: choose again. */
+                    function sync() { currentIndex = Math.max(0, found) }
+                    onModelChanged: Qt.callLater(sync)
+                    onFoundChanged: Qt.callLater(sync)
+                    Component.onCompleted: sync()
+                    onActivated: (i) => {
+                        const p = settingsPopup.profiles[i - (found < 0 ? 1 : 0)]
+                        if (p)
+                            OutputController.applyProfile(settingsPopup.outputId, p.id)
+                    }
+                }
+                FluxButton {
+                    compact: true
+                    text: qsTr("Save as…")
+                    onClicked: saveProfileDialog.open()
+                }
+                FluxButton {
+                    compact: true
+                    text: qsTr("Manage…")
+                    onClicked: profilesWindow.edit(settingsPopup.s.profile)
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -307,11 +407,15 @@ FluxWindow {
                 Choice { iconName: "clock";
                     settingKey: "preset"
                     values: [1, 2, 3, 4, 5, 6, 7]
-                    model: [qsTr("P1 (fastest)"), "P2", "P3", "P4", qsTr("P5 (default)"), "P6", qsTr("P7 (best quality)")]
+                    model: [qsTr("1 (fastest)"), "2", "3", "4", qsTr("5 (default)"), "6", qsTr("7 (best quality)")]
                 }
             }
             NumberField {
                 Layout.fillWidth: true
+                decimals: 1
+                step: 0.5
+                from: 0.5
+                to: 10
                 label: qsTr("Keyframe interval")
                 suffix: "s"
                 value: settingsPopup.s.keyframeSeconds || 2

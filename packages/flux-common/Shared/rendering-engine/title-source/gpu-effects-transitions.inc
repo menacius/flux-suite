@@ -270,6 +270,7 @@ static void source_video_tick(void *priv, float seconds)
         bool cache_gate_ready = true;
         if (!is_uncue_request && requested_cue_row >= 0 &&
             requested_cue_row < static_cast<int>(title->live_text_rows.size()) &&
+            !data->portrait &&
             CacheManager::instance().cacheEnabled() &&
             CacheManager::instance().titleCacheability(title) != TitleCacheability::NonCacheable) {
             const auto now = std::chrono::steady_clock::now();
@@ -407,7 +408,7 @@ static void source_video_tick(void *priv, float seconds)
                                    << " playbackMode=" << title->playback_mode;
                             return stream.str();
                         });
-                    TitleDataStore::instance().touch_runtime_change();
+                    source_touch_runtime(data);
                 }
                 if (!is_uncue)
                     data->playhead = 0.0;
@@ -555,7 +556,7 @@ static void source_video_tick(void *priv, float seconds)
                 }
                 data->manual_uncue = false;
                 data->manual_uncue_floor = -1.0;
-                TitleDataStore::instance().touch_runtime_change();
+                source_touch_runtime(data);
             } else {
                 if (title->pending_cue_row >= 0 && title->pending_cue_row < (int)title->live_text_rows.size()) {
                     const int committed_row = title->pending_cue_row;
@@ -574,7 +575,7 @@ static void source_video_tick(void *priv, float seconds)
                                    << " playbackMode=" << title->playback_mode;
                             return stream.str();
                         });
-                    TitleDataStore::instance().touch_runtime_change();
+                    source_touch_runtime(data);
                 }
                 if (title->playback_mode == 1) {
                     if (loop_end > loop_start && next_intro_time >= loop_end) {
@@ -652,7 +653,7 @@ static void source_video_tick(void *priv, float seconds)
                     title->cue_uncue_requested = false;
                     data->manual_uncue = false;
                     data->manual_uncue_floor = -1.0;
-                    TitleDataStore::instance().touch_runtime_change();
+                    source_touch_runtime(data);
                 }
             }
         }
@@ -859,7 +860,7 @@ static void source_video_tick(void *priv, float seconds)
          * layers must be evaluated against the actual canvas/scene backdrop. */
         /* Prerendered frames are keyed by the authored title and therefore
          * show the authored camera; a selected camera renders live. */
-        if (!destination_composite && cache.cacheEnabled() &&
+        if (!destination_composite && !data->portrait && cache.cacheEnabled() &&
             data->applied_camera_override.empty() &&
             data->camera_playback.empty() &&
             cacheability != TitleCacheability::NonCacheable) {

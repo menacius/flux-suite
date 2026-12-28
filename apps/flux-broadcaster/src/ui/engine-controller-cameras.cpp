@@ -424,7 +424,7 @@ void EngineController::applyCameras(SourceId id)
         apply(*record);
     const QString prefix = QStringLiteral("view:%1:").arg(id);
     for (const auto &[key, view] : m_views)
-        if (key.startsWith(prefix))
+        if (key.startsWith(prefix) || key == tallViewKey(id))
             apply(view.record);
 }
 
@@ -434,8 +434,8 @@ void EngineController::cueViews(SourceId id, bool on, int row, bool reload)
     const std::map<QString, SourceId> layered = layerViews();
     const QString prefix = QStringLiteral("view:%1:").arg(id);
     for (const auto &[key, view] : m_views)
-        if (key.startsWith(prefix) && view.record.kind == SourceKind::Title && layered.count(key) &&
-            (on || !view.window))
+        if (view.record.kind == SourceKind::Title &&
+            (key == tallViewKey(id) || (key.startsWith(prefix) && layered.count(key) && (on || !view.window))))
             engine()->cueTitle(view.record.id, on, row, reload);
 }
 

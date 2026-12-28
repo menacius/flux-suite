@@ -18,6 +18,12 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar {}
 
+    SpeedTestWindow {
+        id: speedTest
+        transientParent: root.Window.window
+    }
+
+    function openSpeedTest() { speedTest.open() }
     function number(value, digits) { return value !== undefined ? Number(value).toFixed(digits) : "—" }
     function rate(kbps) {
         if (kbps === undefined || kbps < 0) return "—"
@@ -155,7 +161,7 @@ Flickable {
                 format: (x) => qsTr("%1 skipped").arg(x)
                 value: (root.v.skipped || 0) + " (" + root.number(root.v.skippedPercent, 1) + " %)"
                 series: "skipped"
-                tip: qsTr("Frames an encoder could not keep up with. Lost on the network: %1.").arg(root.v.dropped || 0)
+                tip: qsTr("Frames that did not reach the outputs, because the app was late or an encoder could not keep up; the picture before is repeated in their place. Lost on the network: %1.").arg(root.v.dropped || 0)
             }
             StatTile {
                 Layout.fillWidth: true
@@ -214,6 +220,14 @@ Flickable {
             value: root.v.uploadKbps >= 0
                    ? "↑ " + root.rate(root.v.uploadKbps) + "  ↓ " + root.rate(root.v.downloadKbps) : "—"
             tip: qsTr("What all the computer's network adapters send and receive. Other uploads compete with the stream.")
+        }
+        Line {
+            readonly property var last: SpeedTest.last
+            readonly property bool measured: last.uploadKbps !== undefined
+            label: qsTr("Internet (last speed test)")
+            value: measured ? "↑ " + root.rate(last.uploadKbps) + "  ↓ " + root.rate(last.downloadKbps) : "—"
+            tip: measured ? qsTr("What the line carried in the last speed test (the stopwatch button above).")
+                          : qsTr("Not measured yet: the stopwatch button above runs a speed test.")
         }
         Line {
             label: qsTr("Running for")
