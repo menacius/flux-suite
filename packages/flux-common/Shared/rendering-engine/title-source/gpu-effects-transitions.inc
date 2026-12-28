@@ -270,6 +270,7 @@ static void source_video_tick(void *priv, float seconds)
         bool cache_gate_ready = true;
         if (!is_uncue_request && requested_cue_row >= 0 &&
             requested_cue_row < static_cast<int>(title->live_text_rows.size()) &&
+            !data->portrait &&
             CacheManager::instance().cacheEnabled() &&
             CacheManager::instance().titleCacheability(title) != TitleCacheability::NonCacheable) {
             const auto now = std::chrono::steady_clock::now();
@@ -407,7 +408,7 @@ static void source_video_tick(void *priv, float seconds)
                                    << " playbackMode=" << title->playback_mode;
                             return stream.str();
                         });
-                    TitleDataStore::instance().touch_runtime_change();
+                    source_touch_runtime(data);
                 }
                 if (!is_uncue)
                     data->playhead = 0.0;
@@ -555,7 +556,7 @@ static void source_video_tick(void *priv, float seconds)
                 }
                 data->manual_uncue = false;
                 data->manual_uncue_floor = -1.0;
-                TitleDataStore::instance().touch_runtime_change();
+                source_touch_runtime(data);
             } else {
                 if (title->pending_cue_row >= 0 && title->pending_cue_row < (int)title->live_text_rows.size()) {
                     const int committed_row = title->pending_cue_row;
@@ -574,7 +575,7 @@ static void source_video_tick(void *priv, float seconds)
                                    << " playbackMode=" << title->playback_mode;
                             return stream.str();
                         });
-                    TitleDataStore::instance().touch_runtime_change();
+                    source_touch_runtime(data);
                 }
                 if (title->playback_mode == 1) {
                     if (loop_end > loop_start && next_intro_time >= loop_end) {
@@ -652,7 +653,7 @@ static void source_video_tick(void *priv, float seconds)
                     title->cue_uncue_requested = false;
                     data->manual_uncue = false;
                     data->manual_uncue_floor = -1.0;
-                    TitleDataStore::instance().touch_runtime_change();
+                    source_touch_runtime(data);
                 }
             }
         }
@@ -859,7 +860,7 @@ static void source_video_tick(void *priv, float seconds)
          * layers must be evaluated against the actual canvas/scene backdrop. */
         /* Prerendered frames are keyed by the authored title and therefore
          * show the authored camera; a selected camera renders live. */
-        if (!destination_composite && cache.cacheEnabled() &&
+        if (!destination_composite && !data->portrait && cache.cacheEnabled() &&
             data->applied_camera_override.empty() &&
             data->camera_playback.empty() &&
             cacheability != TitleCacheability::NonCacheable) {
@@ -1199,6 +1200,82 @@ float4 PSBox4(VertDataOut v) : TARGET
         image.Sample(textureSampler, v.uv + float2(-1.0, 1.0) * sourceTexel) +
         image.Sample(textureSampler, v.uv + float2(1.0, 1.0) * sourceTexel));
 }
+/* Edge antialiasing of a surface drawn once per canvas pixel (live output).
+ * Where the contrast is that of an edge, the pixel is mixed with its
+ * neighbour across the edge by the place it has along the edge's step. */
+float edge_luma(float2 uv)
+{
+    float4 c = image.SampleLevel(textureSampler, uv, 0.0);
+    return sqrt(max(dot(c.rgb, float3(0.299, 0.587, 0.114)), 0.0)) + c.a * 0.5;
+}
+float4 PSEdgeSmooth(VertDataOut v) : TARGET
+{
+    float2 t = sourceTexel;
+    float m = edge_luma(v.uv);
+    float n = edge_luma(v.uv + float2(0.0, -t.y));
+    float s = edge_luma(v.uv + float2(0.0, t.y));
+    float w = edge_luma(v.uv + float2(-t.x, 0.0));
+    float e = edge_luma(v.uv + float2(t.x, 0.0));
+    float low = min(m, min(min(n, s), min(w, e)));
+    float high = max(m, max(max(n, s), max(w, e)));
+    float range = high - low;
+    if (range < max(0.04, high * 0.11))
+        return image.SampleLevel(pointSampler, v.uv, 0.0);
+    float nw = edge_luma(v.uv + float2(-t.x, -t.y));
+    float ne = edge_luma(v.uv + float2(t.x, -t.y));
+    float sw = edge_luma(v.uv + float2(-t.x, t.y));
+    float se = edge_luma(v.uv + float2(t.x, t.y));
+    float across = abs(nw + sw - 2.0 * w) + 2.0 * abs(n + s - 2.0 * m) +
+        abs(ne + se - 2.0 * e);
+    float along = abs(nw + ne - 2.0 * n) + 2.0 * abs(w + e - 2.0 * m) +
+        abs(sw + se - 2.0 * s);
+    bool horizontal = across >= along;
+    float one = horizontal ? n : w;
+    float two = horizontal ? s : e;
+    bool first = abs(one - m) >= abs(two - m);
+    float other = first ? one : two;
+    float2 normal = horizontal ? float2(0.0, t.y) : float2(t.x, 0.0);
+    if (first)
+        normal = -normal;
+    float2 tangent = horizontal ? float2(t.x, 0.0) : float2(0.0, t.y);
+    float edge = (m + other) * 0.5;
+    float limit = abs(other - m) * 0.25;
+    float2 start = v.uv + normal * 0.5;
+    float2 back = start;
+    float2 ahead = start;
+    float backLuma = 0.0;
+    float aheadLuma = 0.0;
+    bool backDone = false;
+    bool aheadDone = false;
+    [loop] for (int i = 0; i < 12; ++i) {
+        float step = i < 4 ? 1.0 : i < 8 ? 2.0 : 4.0;
+        if (!backDone) {
+            back -= tangent * step;
+            backLuma = edge_luma(back) - edge;
+            backDone = abs(backLuma) >= limit;
+        }
+        if (!aheadDone) {
+            ahead += tangent * step;
+            aheadLuma = edge_luma(ahead) - edge;
+            aheadDone = abs(aheadLuma) >= limit;
+        }
+        if (backDone && aheadDone)
+            break;
+    }
+    float toBack = horizontal ? (v.uv.x - back.x) : (v.uv.y - back.y);
+    float toAhead = horizontal ? (ahead.x - v.uv.x) : (ahead.y - v.uv.y);
+    float nearest = min(toBack, toAhead);
+    float nearLuma = toBack < toAhead ? backLuma : aheadLuma;
+    float blend = 0.0;
+    if ((nearLuma < 0.0) != (m - edge < 0.0))
+        blend = 0.5 - nearest / max(toBack + toAhead, 0.000001);
+    /* Single pixels and lines thinner than a step. */
+    float around = (2.0 * (n + s + w + e) + nw + ne + sw + se) / 12.0;
+    float spot = saturate(abs(around - m) / range);
+    spot = spot * spot * (3.0 - 2.0 * spot);
+    blend = max(blend, spot * spot * 0.6);
+    return image.SampleLevel(textureSampler, v.uv + normal * blend, 0.0);
+}
 /* Merges the cached static scene with the live layers of the frame by view
  * depth. Depth 0 means no surface. Premultiplied colour throughout. */
 uniform texture2d mergeStaticDepth;
@@ -1219,6 +1296,7 @@ float4 PSDepthMerge(VertDataOut v) : TARGET
     return statics + dyn * (1.0 - statics.a);
 }
 technique DepthMerge { pass { vertex_shader = VSDefault(v); pixel_shader = PSDepthMerge(v); } }
+technique EdgeSmooth { pass { vertex_shader = VSDefault(v); pixel_shader = PSEdgeSmooth(v); } }
 technique Box3 { pass { vertex_shader = VSDefault(v); pixel_shader = PSBox3(v); } }
 technique Box4 { pass { vertex_shader = VSDefault(v); pixel_shader = PSBox4(v); } }
 technique Draw
@@ -1639,10 +1717,10 @@ float4 PSDepthLayer(VertDataOut v) : TARGET
 {
     float4 color = layer_color(v);
     if (depthOutput.x > 0.5) {
-        clip(color.a - 0.5);
+        if ((color.a - 0.5) < 0.0) discard;
         return view_depth(v.clipPos);
     }
-    clip(color.a - 0.0039215686);
+    if ((color.a - 0.0039215686) < 0.0) discard;
     return color;
 }
 technique Draw { pass { vertex_shader = VSDefault(v); pixel_shader = PSLayer(v); } }
@@ -3001,9 +3079,9 @@ float4 reflection_surface(float4 clipPos, float3 worldPosition,
     float strength = saturate(dot(environment_brdf(f0, roughness,
         saturate(dot(normal, viewDirection))),
         float3(0.2126, 0.7152, 0.0722)) * saturate((0.85 - roughness) * 4.0));
-    float packed = floor(strength * 255.0 + 0.5) +
+    float packedValue = floor(strength * 255.0 + 0.5) +
         saturate(materialPbr.y) * 0.9;
-    if (packed < 1.0)
+    if (packedValue < 1.0)
         return result;
     float3 n = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z));
     float2 encoded = n.xy;
@@ -3011,7 +3089,7 @@ float4 reflection_surface(float4 clipPos, float3 worldPosition,
         encoded = (1.0 - abs(n.yx)) *
             float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
     result.gb = encoded;
-    result.a = depthOutput.x > 2.5 ? -packed : packed;
+    result.a = depthOutput.x > 2.5 ? -packedValue : packedValue;
     return result;
 }
 float4 PSLayer(VertDataOut v) : TARGET
@@ -3024,11 +3102,11 @@ float4 PSDepthLayer(VertDataOut v) : TARGET
         planeAxisV * v.uv.y;
     if (depthOutput.x > 0.5) {
         float4 surface = surface_color(v);
-        clip(surface.a - 0.5);
+        if ((surface.a - 0.5) < 0.0) discard;
         return reflection_surface(v.clipPos, facePosition, worldNormal,
                                   surface);
     }
-    clip(dot(mirrorClip.xyz, facePosition) + mirrorClip.w);
+    if ((dot(mirrorClip.xyz, facePosition) + mirrorClip.w) < 0.0) discard;
     float4 color = layer_color(v);
     if (color.a < 0.0039215686)
         discard;
@@ -3042,6 +3120,26 @@ technique DepthDraw { pass { vertex_shader = VSDefault(v); pixel_shader = PSDept
  * the variant without shadow kernels, which D3DCompiler builds in well under a
  * second. The [loop] attributes stop fxc from unrolling every shadow tap, which
  * took minutes while the graphics lock was held. They are HLSL-only. */
+/* The loop attributes are HLSL-only: the OpenGL shader converter of libobs
+ * takes them as a syntax error. */
+static void strip_hlsl_attributes(std::string &source)
+{
+    const std::string attribute = "[loop] ";
+    for (std::size_t at = source.find(attribute); at != std::string::npos;
+         at = source.find(attribute, at))
+        source.erase(at, attribute.size());
+}
+
+/* The source of an effect for the device in use. Requires an active graphics
+ * context. */
+static std::string gpu_effect_source_for_device(const char *effect)
+{
+    std::string source = effect;
+    if (gs_get_device_type() != GS_DEVICE_DIRECT3D_11)
+        strip_hlsl_attributes(source);
+    return source;
+}
+
 static std::string build_gpu_lit_layer_copy_effect_source(bool with_shadows)
 {
     std::string source = kGpuLitLayerCopyEffect;
@@ -3055,10 +3153,7 @@ static std::string build_gpu_lit_layer_copy_effect_source(bool with_shadows)
             source.erase(begin, end + end_marker.size() - begin);
     }
     if (gs_get_device_type() != GS_DEVICE_DIRECT3D_11) {
-        const std::string attribute = "[loop] ";
-        for (std::size_t at = source.find(attribute); at != std::string::npos;
-             at = source.find(attribute, at))
-            source.erase(at, attribute.size());
+        strip_hlsl_attributes(source);
         /* libobs takes no uniform arrays on OpenGL: there a light with an IES
          * profile shines without it. */
         const std::string ies_begin = "/*FXM_IES_BEGIN*/";
@@ -3146,10 +3241,10 @@ float2 mesh_repeat_uv(float2 uv)
 }
 float4 PSMeshShaded(MeshDataOut v) : TARGET
 {
-    VertDataOut flat;
-    flat.pos = v.pos;
-    flat.uv = v.uv;
-    flat.clipPos = v.clipPos;
+    VertDataOut flatIn;
+    flatIn.pos = v.pos;
+    flatIn.uv = v.uv;
+    flatIn.clipPos = v.clipPos;
     float mapLod = material_lod(v.mapUv);
     float3 worldDx = ddx(v.worldPosition);
     float3 worldDy = ddy(v.worldPosition);
@@ -3182,13 +3277,13 @@ float4 PSMeshShaded(MeshDataOut v) : TARGET
         texel = float4(texel.aaa, texel.a);
     texel = float4(texel.rgb * meshTint.rgb, texel.a) * meshTint.a;
     float4 color = texel *
-        (weight * transition_alpha(v.uv) * projected_mask_alpha(flat));
+        (weight * transition_alpha(v.uv) * projected_mask_alpha(flatIn));
     if (depthOutput.x > 0.5) {
-        clip(color.a - 0.5);
+        if ((color.a - 0.5) < 0.0) discard;
         return reflection_surface(v.clipPos, v.worldPosition,
                                   v.surfaceNormal, color);
     }
-    clip(dot(mirrorClip.xyz, v.worldPosition) + mirrorClip.w);
+    if ((dot(mirrorClip.xyz, v.worldPosition) + mirrorClip.w) < 0.0) discard;
     if (color.a < 0.0039215686)
         discard;
     float3 normal = normalize(v.surfaceNormal);
@@ -3238,9 +3333,9 @@ uniform float surfaceDark = 0.0;   /* the scene has no picture yet */
 uniform float2 surfaceTexels;
 float4 PSSurface(MeshDataOut v) : TARGET
 {
-    clip(dot(mirrorClip.xyz, v.worldPosition) + mirrorClip.w);
+    if ((dot(mirrorClip.xyz, v.worldPosition) + mirrorClip.w) < 0.0) discard;
     /* The housing of a curved screen has its uv far outside. */
-    clip(v.mapUv.x + 0.5);
+    if ((v.mapUv.x + 0.5) < 0.0) discard;
     if (depthOutput.x > 0.5)
         return view_depth(v.clipPos);
     float2 at = (v.mapUv - 0.5) * surfacePicture.xy + 0.5 - surfacePicture.zw;
@@ -3266,12 +3361,12 @@ float4 PSSurface(MeshDataOut v) : TARGET
         }
         color *= inside.x * inside.y;
     }
-    VertDataOut flat;
-    flat.pos = v.pos;
-    flat.uv = v.uv;
-    flat.clipPos = v.clipPos;
+    VertDataOut flatIn;
+    flatIn.pos = v.pos;
+    flatIn.uv = v.uv;
+    flatIn.clipPos = v.clipPos;
     return float4(color.rgb, 1.0) *
-        (weight * transition_alpha(v.uv) * projected_mask_alpha(flat));
+        (weight * transition_alpha(v.uv) * projected_mask_alpha(flatIn));
 }
 technique Surface { pass { vertex_shader = VSMesh(v); pixel_shader = PSSurface(v); } }
 )";
@@ -3509,7 +3604,7 @@ float4 PSMix(VertDataOut v):TARGET{float4 a=originalImage.Sample(textureSampler,
 coverage use the effected alpha as well as its color, otherwise blur kernels
 are clipped back to the original per-pixel alpha and crossing text/shapes only
 blur partially. Color-only effects keep the same alpha naturally. */float4 inside=float4(blended*ba,ba);float t=clamp(amount*coverage*transition_alpha(v.uv),0.0,1.0);float4 result=lerp(a,inside,t);/* Preserve effect-generated pixels that expand beyond the adjustment bounds (drop shadow, glow, bloom, blur tails). Only the alpha newly created by the effect is admitted outside coverage, so opaque background pixels outside the adjustment region are not recolored. */float halo=0.0;return lerp(result,b,halo);}
-technique Draw{pass{vertex_shader=VSDefault(v);pixel_shader=PSMix(v);}}
+technique Draw{pass{vertex_shader = VSDefault(v);pixel_shader = PSMix(v);}}
 )";
 
 static constexpr const char *kGpuAdjustmentCoverageEffect = R"(
@@ -3518,7 +3613,7 @@ struct VertDataIn { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 struct VertDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 VertDataOut VSDefault(VertDataIn v){VertDataOut o;o.pos=mul(float4(v.pos.xyz,1.0),ViewProj);o.uv=v.uv;return o;}
 float4 PSCoverage(VertDataOut v):TARGET{return float4(1.0,1.0,1.0,1.0);}
-technique Draw{pass{vertex_shader=VSDefault(v);pixel_shader=PSCoverage(v);}}
+technique Draw{pass{vertex_shader = VSDefault(v);pixel_shader = PSCoverage(v);}}
 )";
 
 static constexpr const char *kGpuPrimitiveShapeEffect = R"(

@@ -5,7 +5,9 @@
 
 #include "engine-controller.h"
 #include "app-settings.h"
+#include "encoding-profile-store.h"
 #include "workspace.h"
+#include "engine/engine.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -141,9 +143,6 @@ OutputController *OutputController::instance()
 OutputController::OutputController(QObject *parent) : QObject(parent)
 {
     g_outputs = this;
-    std::string problem;
-    m_encoderAvailable = media::NvencEncoder::available(&problem);
-    m_encoderProblem = QString::fromStdString(problem);
     m_manager = std::make_unique<media::OutputManager>(*EngineController::engine());
 
     m_defaultFolder = AppSettings::instance()->value(QStringLiteral("recordFolder")).toString();
@@ -151,7 +150,12 @@ OutputController::OutputController(QObject *parent) : QObject(parent)
         m_defaultFolder = AppSettings::instance()->value(QStringLiteral("recordFolder")).toString();
     });
     /* Feed labels carry the canvas size: list the outputs again when it changes. */
-    connect(EngineController::instance(), &EngineController::canvasesChanged, this, &OutputController::outputsChanged);
+    connect(EngineController::instance(), &EngineController::canvasesChanged, this, [this] {
+        followCanvasRate();
+        emit outputsChanged();
+    });
+    /* A profile edited or removed changes which one an output shows. */
+    connect(EncodingProfiles::instance(), &EncodingProfiles::changed, this, &OutputController::outputsChanged);
     /* Sources with sound change with every scene edit: gather them once per turn. */
     m_channelTimer.setSingleShot(true);
     m_channelTimer.setInterval(0);
@@ -337,7 +341,10 @@ void OutputController::load()
             output.preset = o.value(QStringLiteral("preset")).toInt(output.preset);
             output.keyframeSeconds = o.value(QStringLiteral("keyframeSeconds")).toDouble(output.keyframeSeconds);
             output.audioBitrate = o.value(QStringLiteral("audioBitrate")).toInt(output.audioBitrate);
+            output.encoder = o.value(QStringLiteral("encoder")).toString(output.encoder);
+            output.gpu = o.value(QStringLiteral("gpu")).toString();
             output.audioTrack = std::clamp(o.value(QStringLiteral("audioTrack")).toInt(1), 1, media::kAudioTracks);
+            output.profile = o.value(QStringLiteral("encodingProfile")).toString();
             m_outputs.push_back(std::move(output));
         }
     }
@@ -395,6 +402,9 @@ void OutputController::save()
             {QStringLiteral("keyframeSeconds"), o.keyframeSeconds},
             {QStringLiteral("audioBitrate"), o.audioBitrate},
             {QStringLiteral("audioTrack"), o.audioTrack},
+            {QStringLiteral("encodingProfile"), o.profile},
+            {QStringLiteral("encoder"), o.encoder},
+            {QStringLiteral("gpu"), o.gpu},
         });
     }
     QJsonArray monitors;
@@ -477,6 +487,7 @@ QVariantList OutputController::outputs() const
 {
     EngineController *engine = EngineController::instance();
     QVariantList list;
+    const std::vector<media::EncodingProfile> profiles = EncodingProfiles::instance()->all();
     for (const Output &o : m_outputs) {
         list.append(QVariantMap{
             {QStringLiteral("id"), o.id},
@@ -505,6 +516,9 @@ QVariantList OutputController::outputs() const
             {QStringLiteral("keyframeSeconds"), o.keyframeSeconds},
             {QStringLiteral("audioBitrate"), o.audioBitrate},
             {QStringLiteral("audioTrack"), o.audioTrack},
+            {QStringLiteral("profile"), profileOf(o, profiles)},
+            {QStringLiteral("encoder"), o.encoder},
+            {QStringLiteral("gpu"), o.gpu},
             {QStringLiteral("target"), targetText(o)},
         });
     }
@@ -543,6 +557,7 @@ QVariantMap OutputController::status() const
         map[QStringLiteral("kbps")] = qRound(stats.kbps);
         map[QStringLiteral("frames")] = qulonglong(stats.frames);
         map[QStringLiteral("dropped")] = qulonglong(stats.droppedFrames);
+        map[QStringLiteral("repeated")] = qulonglong(status.repeated);
         const double total = double(stats.frames + stats.droppedFrames);
         map[QStringLiteral("droppedPercent")] = total > 0 ? 100.0 * double(stats.droppedFrames) / total : 0.0;
         map[QStringLiteral("reconnects")] = stats.reconnects;
@@ -591,7 +606,8 @@ QVariantList OutputController::encodes() const
             {QStringLiteral("feedLabel"), feedLabel},
             {QStringLiteral("outputs"), names.join(QStringLiteral(", "))},
             {QStringLiteral("encodeMs"), encode.stats.encodeMs},
-            {QStringLiteral("skipped"), qulonglong(encode.stats.skipped)},
+            /* Pictures that did not reach the outputs, whatever held them up. */
+            {QStringLiteral("skipped"), qulonglong(std::max(encode.stats.skipped, encode.stats.repeated))},
         });
     }
     return list;
@@ -780,6 +796,9 @@ QString OutputController::addOutput(const QString &kind)
         output.preset = first.preset;
         output.keyframeSeconds = first.keyframeSeconds;
         output.audioBitrate = first.audioBitrate;
+        output.profile = first.profile;
+        output.encoder = first.encoder;
+        output.gpu = first.gpu;
     }
     const QString id = output.id;
     m_outputs.push_back(std::move(output));
@@ -804,10 +823,6 @@ bool OutputController::startOutput(Output &o)
         setError(tr("%1 is disabled: turn it on first.").arg(o.name));
         return false;
     }
-    if (!m_encoderAvailable) {
-        setError(m_encoderProblem);
-        return false;
-    }
     media::OutputConfig config;
     config.kind = output_kind(o.kind);
     media::VideoEncoderSettings &v = config.video;
@@ -816,6 +831,15 @@ bool OutputController::startOutput(Output &o)
     v.width = std::uint32_t(std::max(0, o.width));
     v.height = std::uint32_t(std::max(0, o.height));
     v.codec = o.codec.toStdString();
+    v.encoder = o.encoder.toStdString();
+    if (!o.gpu.isEmpty() && o.encoder != QLatin1String("x264")) {
+        v.gpu = media::video_encoder_gpu(o.gpu.toStdString());
+        if (v.gpu == 0) {
+            setError(tr("%1: the graphics card %2 is not in this computer: choose another in the output's settings.")
+                         .arg(o.name, o.gpu));
+            return false;
+        }
+    }
     v.color = media::video_color_from_id(o.color.toStdString());
     v.rateControl = o.rateControl.toStdString();
     v.bitrateKbps = std::uint32_t(std::clamp(o.bitrate, 500, 200000));
@@ -1010,7 +1034,18 @@ void OutputController::setOutputSetting(const QString &id, const QString &key, c
         const QStringList parts = value.toString().split(QLatin1Char('x'));
         o->width = parts.size() == 2 ? parts[0].toInt() : 0;
         o->height = parts.size() == 2 ? parts[1].toInt() : 0;
-    } else if (key == QLatin1String("codec")) {
+    } else if (key == QLatin1String("encoder")) {
+        o->encoder = value.toString();
+        /* x264 encodes 8-bit H.264 only. */
+        if (o->encoder == QLatin1String("x264")) {
+            if (o->codec != QLatin1String("h264") || o->color != QLatin1String("sdr"))
+                o->profile.clear();
+            o->codec = QStringLiteral("h264");
+            o->color = QStringLiteral("sdr");
+        }
+    } else if (key == QLatin1String("gpu"))
+        o->gpu = value.toString();
+    else if (key == QLatin1String("codec")) {
         o->codec = value.toString();
         /* 10-bit and HDR need HEVC or AV1. */
         if (o->codec == QLatin1String("h264"))
@@ -1036,8 +1071,209 @@ void OutputController::setOutputSetting(const QString &id, const QString &key, c
         o->audioTrack = std::clamp(value.toInt(), 1, media::kAudioTracks);
     else
         return;
+    /* Set by hand: no longer what the profile gave. */
+    static const QStringList encoder{QStringLiteral("size"),     QStringLiteral("codec"),
+                                     QStringLiteral("color"),    QStringLiteral("rateControl"),
+                                     QStringLiteral("bitrate"),  QStringLiteral("cq"),
+                                     QStringLiteral("preset"),   QStringLiteral("keyframeSeconds"),
+                                     QStringLiteral("audioBitrate")};
+    if (encoder.contains(key))
+        o->profile.clear();
     scheduleSave();
     emit outputsChanged();
+}
+
+std::pair<int, int> OutputController::sourceSize(const Output &o) const
+{
+    flux::broadcaster::engine::Engine *engine = EngineController::engine();
+    if (!engine)
+        return {0, 0};
+    const auto size = engine->feedSize(parse_feed(o.feed));
+    return {int(size.first), int(size.second)};
+}
+
+QVariantList OutputController::encoderChoices() const
+{
+    QVariantList list;
+    for (const media::VideoEncoderChoice &choice : media::video_encoder_choices()) {
+        QStringList codecs;
+        for (const std::string &codec : choice.codecs)
+            codecs << QString::fromStdString(codec);
+        list.append(QVariantMap{{QStringLiteral("id"), QString::fromStdString(choice.id)},
+                                {QStringLiteral("gpu"), QString::fromStdString(choice.gpuName)},
+                                {QStringLiteral("codecs"), codecs}});
+    }
+    return list;
+}
+
+void OutputController::copyProfile(Output &o, const media::EncodingProfile &p, const std::pair<int, int> &source)
+{
+    media::profile_size(p, source.first, source.second, o.width, o.height);
+    o.codec = QString::fromStdString(p.codec);
+    o.color = QString::fromStdString(p.color);
+    o.rateControl = QString::fromStdString(p.rateControl);
+    if (p.rateControl == "cqp")
+        o.cq = p.cq;
+    else
+        o.bitrate = media::profile_bitrate(p, canvasFps());
+    o.preset = p.preset;
+    o.keyframeSeconds = p.keyframeSeconds;
+    if (o.encoder == QLatin1String("x264") && (p.codec != "h264" || p.color != "sdr"))
+        o.encoder = QStringLiteral("auto");
+    o.audioBitrate = p.audioBitrate;
+    o.profile = QString::fromStdString(p.id);
+}
+
+int OutputController::canvasFps()
+{
+    EngineController *engine = EngineController::instance();
+    return engine ? engine->video().value(QStringLiteral("fps")).toInt() : 60;
+}
+
+void OutputController::followCanvasRate()
+{
+    const int fps = canvasFps();
+    bool changed = false;
+    for (Output &o : m_outputs) {
+        media::EncodingProfile p;
+        if (o.profile.isEmpty() || !EncodingProfiles::instance()->find(o.profile, p) || p.rateControl == "cqp")
+            continue;
+        const int wanted = media::profile_bitrate(p, fps);
+        /* Only from the profile's other rate: anything else was not its. */
+        if (o.bitrate != wanted && (o.bitrate == p.bitrate || o.bitrate == p.highBitrate)) {
+            o.bitrate = wanted;
+            changed = true;
+        }
+    }
+    if (changed)
+        scheduleSave();
+}
+
+media::EncodingSettings OutputController::encodingSettings(const Output &o)
+{
+    return {o.width,
+            o.height,
+            o.codec.toStdString(),
+            o.color.toStdString(),
+            o.rateControl.toStdString(),
+            o.bitrate,
+            o.cq,
+            o.preset,
+            o.keyframeSeconds,
+            o.audioBitrate};
+}
+
+QString OutputController::profileOf(const Output &o, const std::vector<media::EncodingProfile> &profiles) const
+{
+    const media::EncodingSettings settings = encodingSettings(o);
+    const auto [width, height] = sourceSize(o);
+    QString first;
+    for (const media::EncodingProfile &p : profiles) {
+        if (!media::profile_matches(p, settings, width, height, canvasFps()))
+            continue;
+        const QString id = QString::fromStdString(p.id);
+        if (id == o.profile)
+            return id;
+        /* Not a recording's profile for a stream, nor the other way. */
+        if (first.isEmpty() && p.recording == (o.kind != QLatin1String("stream")))
+            first = id;
+    }
+    return first;
+}
+
+void OutputController::applyProfile(const QString &id, const QString &profileId)
+{
+    Output *o = find(id);
+    media::EncodingProfile profile;
+    if (!o || !EncodingProfiles::instance()->find(profileId, profile))
+        return;
+    copyProfile(*o, profile, sourceSize(*o));
+    scheduleSave();
+    emit outputsChanged();
+}
+
+QString OutputController::saveProfile(const QString &id, const QString &name)
+{
+    Output *o = find(id);
+    if (!o)
+        return {};
+    media::EncodingProfile p;
+    p.name = name.trimmed().toStdString();
+    p.recording = o->kind != QLatin1String("stream");
+    if (!p.recording)
+        p.platform = media::platform_of_server(o->server.toStdString());
+    p.width = o->width;
+    p.height = o->height;
+    p.codec = o->codec.toStdString();
+    p.color = o->color.toStdString();
+    p.rateControl = o->rateControl.toStdString();
+    p.bitrate = o->bitrate;
+    p.cq = o->cq;
+    p.preset = o->preset;
+    p.keyframeSeconds = o->keyframeSeconds;
+    p.audioBitrate = o->audioBitrate;
+    o->profile = EncodingProfiles::instance()->addProfile(std::move(p));
+    scheduleSave();
+    emit outputsChanged();
+    return o->profile;
+}
+
+QVariantMap OutputController::suggestProfiles(double uploadKbps) const
+{
+    media::ProfileRequest request;
+    request.uploadKbps = uploadKbps;
+    if (EngineController *engine = EngineController::instance()) {
+        const QVariantMap video = engine->video();
+        request.canvasWidth = video.value(QStringLiteral("width")).toInt();
+        request.canvasHeight = video.value(QStringLiteral("height")).toInt();
+        request.fps = video.value(QStringLiteral("fps")).toInt();
+    }
+    bool sized = false;
+    for (const Output &o : m_outputs) {
+        if (o.kind != QLatin1String("stream") || !o.goLive || !o.enabled)
+            continue;
+        request.platforms.push_back(media::platform_of_server(o.server.toStdString()));
+        /* The first such stream's picture: it may show another canvas. */
+        const auto size = sourceSize(o);
+        if (!sized && size.first > 0 && size.second > 0) {
+            request.canvasWidth = size.first;
+            request.canvasHeight = size.second;
+            sized = true;
+        }
+    }
+
+    const EncodingProfiles *store = EncodingProfiles::instance();
+    const std::vector<media::EncodingProfile> profiles = store->all();
+    QVariantList list;
+    for (const media::ProfileSuggestion &s : media::suggest_encoding_profiles(profiles, request)) {
+        const media::EncodingProfile &p = profiles[std::size_t(s.index)];
+        list.append(QVariantMap{{QStringLiteral("id"), QString::fromStdString(p.id)},
+                                {QStringLiteral("name"), store->displayName(p)},
+                                {QStringLiteral("summary"), EncodingProfiles::summary(p, s.needsFps > 0 ? s.needsFps : request.fps)},
+                                {QStringLiteral("needsFps"), s.needsFps}});
+    }
+    return {{QStringLiteral("streams"), int(request.platforms.size())},
+            {QStringLiteral("budgetKbps"), media::upload_budget_kbps(request)},
+            {QStringLiteral("profiles"), list}};
+}
+
+int OutputController::applyProfileToStreams(const QString &profileId)
+{
+    media::EncodingProfile profile;
+    if (!EncodingProfiles::instance()->find(profileId, profile))
+        return 0;
+    int count = 0;
+    for (Output &o : m_outputs) {
+        if (o.kind != QLatin1String("stream") || !o.goLive || !o.enabled)
+            continue;
+        copyProfile(o, profile, sourceSize(o));
+        ++count;
+    }
+    if (count > 0) {
+        scheduleSave();
+        emit outputsChanged();
+    }
+    return count;
 }
 
 void OutputController::setOutputHotkeys(const QString &id, const QString &action, const QStringList &keys)

@@ -467,6 +467,9 @@ void TitleEditor::copy_title_to_store(const std::shared_ptr<Title> &source,
     for (const auto &layer : source->layers) {
         if (layer) dest->layers.push_back(std::make_shared<Layer>(*layer));
     }
+    for (auto &layer : dest->portrait_layers)
+        if (layer) layer = std::make_shared<Layer>(*layer);
+    fxm::title_format::make_canonical(*dest);
 }
 
 bool fxm::editor::prompt_standalone_new_title_settings(
@@ -971,7 +974,8 @@ bool TitleEditor::persist_title_changes(bool update_preview_screenshot, bool sho
         title_->id = stored->id;
     }
     copy_title_to_store(title_, stored);
-    if (update_preview_screenshot) {
+    /* The thumbnail is the landscape design's. */
+    if (update_preview_screenshot && !title_->portrait_active) {
         // Reuse the already rendered editor frame instead of performing another
         // full title render during Save. This removes the largest UI-thread spike
         // for complex titles. Fall back only when no canvas frame exists yet.
@@ -1493,6 +1497,7 @@ void TitleEditor::open_title(const std::string &tid)
      * first paint, so stacks/tables/pins match the measured content. */
     reconcile_new_table_children(true);
     apply_editor_title_layout(*title_);
+    remember_linked_text();
     reset_playback_timer_cadence();
     ensure_editor_audio_preview();
     external_data_visual_hash_ =
@@ -1572,6 +1577,8 @@ std::shared_ptr<Title> TitleEditor::clone_title(const Title &title) const
     for (const auto &layer : title.layers) {
         if (layer) clone->layers.push_back(std::make_shared<Layer>(*layer));
     }
+    for (auto &layer : clone->portrait_layers)
+        if (layer) layer = std::make_shared<Layer>(*layer);
     return clone;
 }
 

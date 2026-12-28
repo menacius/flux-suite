@@ -462,6 +462,9 @@ struct RenderState {
     std::vector<DownstreamKey> keys; /* bottom first */
     /* Filters of sources, wherever they are drawn. */
     std::map<SourceId, std::vector<VideoFilter>> sourceFilters;
+    /* Graphics with a 9:16 design: the hidden source drawing it, which
+     * canvases taller than wide draw in the graphic's place. */
+    std::map<SourceId, SourceId> tallViews;
     SceneId program = 0;
     SceneId preview = 0;
     /* Scenes still loading when the collection opened: black until ready. */

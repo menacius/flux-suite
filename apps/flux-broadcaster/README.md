@@ -478,6 +478,51 @@ square, 1 as built in); `icons.folder` holds SVG files that replace the
 built-in icons of the same name (`resources/icons`), and `icons.stroke` is the
 width of their lines (built in: 2). See `src/ui/theme-manager.h`.
 
+## Online themes and plugins
+
+Settings > Appearance > Online themes and Settings > Plugins > Online plugins
+download, update and remove what Flux Suite publishes. The list is signed with
+the update feed's key and each package is checked against its SHA-256. A theme
+is ready at once; a plugin is put in place at the next start. Publishing and
+testing a list: `infrastructure/content-catalog/README.md`.
+
+## Video encoders and graphics cards
+
+Each output chooses its video encoder and the graphics card it encodes on, in
+its settings. Automatic uses NVENC on the card that renders, then the other
+hardware encoders, then x264.
+
+- NVENC: H.264, HEVC, AV1. On the rendering card no frame leaves the GPU.
+- Through Windows (Media Foundation): the hardware encoder of an AMD, Intel or
+  NVIDIA card.
+- x264: H.264, 8-bit SDR, on the processor.
+
+Encoding on another card than the rendering one copies each frame through
+system memory, on a copy queue and a thread of the encoder's own.
+
+## Windows of docks
+
+A dock opens in a window of its own from the Layout menu (also from its tab's
+menu and the command palette), or by dragging it outside every window. The
+window opens over the main one; its place is kept with the layout. Closing it
+takes its docks back. It draws with a graphics device of its own.
+
+## Encoding profiles and the speed test
+
+An output's settings offer encoding profiles: built-in ones for YouTube,
+Twitch, Facebook, Kick, vertical video and recording, and the user's own
+("Save as…" keeps an output's settings, "Manage…" makes, copies, changes and
+removes them; `encoding-profiles.json` in the data folder). Choosing one copies
+its size, codec, rate control, preset, keyframe interval and audio bitrate
+into the output. The frame rate stays the canvas's: a profile has a bitrate
+for up to 30 fps and one for 50/60, and an output still as its profile made it
+follows the canvas when its rate changes.
+
+The Performance stats have a "Speed test" button: latency, download and upload
+against speed.cloudflare.com (only made-up bytes are sent; never beside a
+stream). On request it suggests stream profiles that fit 70 % of the upload,
+shared between the streams that start with Go Live, and applies one to them.
+
 ## Build (Windows)
 
 Needs Qt 6.7 or newer (MSVC 2022 x64) with Qt Quick and Qt Quick Controls,

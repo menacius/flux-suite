@@ -59,6 +59,7 @@
 #include <utility>
 #include <string>
 #include <vector>
+#include <map>
 #include <set>
 #include <unordered_map>
 
@@ -230,6 +231,14 @@ private:
     void update_3d_toolbar_visibility();
     void update_alignment_toolbar();
     void update_title_bar();
+    /* The 16:9 | 9:16 switch: which of the graphic's two designs is edited. */
+    void set_portrait_editing(bool portrait);
+    void remove_portrait_design();
+    void show_edited_design();
+    /* Text layers added, renamed or retyped in the edited design are carried
+     * to the other (fxm::title_format); true if that one was changed. */
+    bool mirror_linked_text();
+    void remember_linked_text();
     void set_dirty(bool dirty);
     void begin_title_name_edit();
     void commit_title_name_edit(bool accept);
@@ -447,6 +456,8 @@ private:
 
     /* Current editing state */
     std::shared_ptr<Title> title_;
+    QToolButton *landscape_button_ = nullptr;
+    QToolButton *portrait_button_ = nullptr;
     std::string            editing_title_id_;
     std::string            sel_layer_id_;
     std::string            text_path_pick_layer_id_;
@@ -681,6 +692,8 @@ private:
     std::vector<TitleCamera> layer_clipboard_cameras_;
     std::string layer_clipboard_source_title_id_;
     std::set<std::string> pending_text_layer_auto_names_;
+    /* Name and text of the edited design's text layers as last mirrored. */
+    std::map<std::string, std::pair<std::string, std::string>> linked_text_;
     /* Table id -> child ids seen at the last reconcile; new children are
      * moved into the next free cell instead of stacking on one cell. */
     std::unordered_map<std::string, std::set<std::string>> known_table_children_;

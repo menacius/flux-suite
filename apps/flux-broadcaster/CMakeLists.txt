@@ -100,6 +100,16 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/video-frame-sink.h
     src/engine/media/nvenc-encoder.cpp
     src/engine/media/nvenc-encoder.h
+    src/engine/media/video-encoder.cpp
+    src/engine/media/video-encoder.h
+    src/engine/media/frame-readback.cpp
+    src/engine/media/frame-readback.h
+    src/engine/media/readback-encoder.cpp
+    src/engine/media/readback-encoder.h
+    src/engine/media/mf-encoder.cpp
+    src/engine/media/mf-encoder.h
+    src/engine/media/x264-encoder.cpp
+    src/engine/media/x264-encoder.h
     src/engine/media/audio-input.cpp
     src/engine/media/audio-input.h
     src/engine/media/asio-input.cpp
@@ -117,6 +127,8 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/muxer.cpp
     src/engine/media/muxer.h
     src/engine/media/connection-quality.h
+    src/engine/media/encoding-profiles.cpp
+    src/engine/media/encoding-profiles.h
     src/engine/media/output-manager.cpp
     src/engine/media/output-manager.h
     src/engine/media/replay-buffer.cpp
@@ -182,6 +194,12 @@ target_link_libraries(flux-broadcaster-engine PUBLIC "${FLUX_RNNOISE_LIBRARY}" "
 target_link_libraries(flux-broadcaster-engine PUBLIC
     "${FLUX_avformat_LIBRARY}" "${FLUX_avcodec_LIBRARY}" "${FLUX_avutil_LIBRARY}"
     "${FLUX_swscale_LIBRARY}" "${FLUX_swresample_LIBRARY}")
+# x264: the software H.264 encoder (GPL), from obs-deps. Its header is in
+# obs-deps' include folder, which only the files that need it see.
+find_library(FLUX_X264_LIBRARY libx264 PATHS "${FLUX_BROADCASTER_DEPS}/lib" NO_DEFAULT_PATH REQUIRED)
+set_source_files_properties(src/engine/media/x264-encoder.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${FLUX_BROADCASTER_DEPS}/include")
+target_link_libraries(flux-broadcaster-engine PUBLIC "${FLUX_X264_LIBRARY}" mfplat mfuuid mf)
 # WHIP input: libdatachannel (WebRTC), from obs-deps.
 find_library(FLUX_DATACHANNEL_LIBRARY datachannel PATHS "${FLUX_BROADCASTER_DEPS}/lib" NO_DEFAULT_PATH REQUIRED)
 set_source_files_properties(src/engine/sources/whip-server.cpp PROPERTIES
@@ -291,7 +309,9 @@ target_link_libraries(flux-broadcaster PRIVATE
     Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2
     Qt6::Widgets Qt6::Svg   # the Flux Suite splash card (flux-brand-card.h)
     Qt6::GuiPrivate   # <rhi/qrhi.h> before Qt 6.9 is exported from the private include tree
-    crypt32)          # DPAPI for the stream key
+    crypt32           # DPAPI for the stream key
+    bcrypt            # the signature of the online list
+    Qt6::CorePrivate) # QZipReader, for downloaded packages
 target_compile_definitions(flux-broadcaster PRIVATE
     FLUX_BROADCASTER_SEMANTIC_VERSION="${FLUX_BROADCASTER_SEMANTIC_VERSION}"
     FLUX_BROADCASTER_DEVELOPMENT_VERSION="${FLUX_BROADCASTER_DEVELOPMENT_VERSION}")
@@ -328,6 +348,8 @@ set(FLUX_BROADCASTER_QML
     qml/FluxSlider.qml
     qml/FluxRangeSlider.qml
     qml/OutputSettingsPopup.qml
+    qml/EncodingProfilesWindow.qml
+    qml/SpeedTestWindow.qml
     qml/GraphicsDock.qml
     qml/KeyerDock.qml
     qml/MediaControlsDock.qml
@@ -355,6 +377,7 @@ set(FLUX_BROADCASTER_QML
     qml/PluginDock.qml
     qml/FluxWindow.qml
     qml/DockStack.qml
+        qml/DockWindow.qml
     qml/FluxSwitch.qml
     qml/SourceSettingsWindow.qml
     qml/SceneSettingsWindow.qml
@@ -371,6 +394,8 @@ set(FLUX_BROADCASTER_QML
     qml/FormDial.qml
     qml/FormLabel.qml
     qml/FormNumberBox.qml
+    qml/ContentList.qml
+    qml/Relief.qml
     qml/FormTabs.qml
     qml/FormTableRow.qml
     qml/GraphicsCalls.qml
@@ -434,6 +459,10 @@ qt_add_qml_module(flux-broadcaster
         src/ui/sparkline-graph.h
         src/ui/output-controller.cpp
         src/ui/output-controller.h
+        src/ui/encoding-profile-store.cpp
+        src/ui/encoding-profile-store.h
+        src/ui/speed-test.cpp
+        src/ui/speed-test.h
         src/ui/engine-controller.cpp
         src/ui/engine-controller-keys.cpp
         src/ui/engine-controller-sources.cpp
@@ -451,6 +480,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/language.h
         src/ui/plugin-bridge.cpp
         src/ui/plugin-bridge.h
+        src/ui/content-store.cpp
+        src/ui/content-store.h
         src/ui/theme-manager.cpp
         src/ui/theme-manager.h
         src/ui/screen-picker.cpp
@@ -525,6 +556,12 @@ qt_add_resources(flux-broadcaster "flux_broadcaster_themes"
     PREFIX "/themes"
     BASE resources/themes
     FILES resources/themes/dark.json resources/themes/light.json)
+# The key the online list of themes and plugins is signed with: the update
+# feed's (ui/content-store.h).
+qt_add_resources(flux-broadcaster "flux_broadcaster_content_key"
+    PREFIX "/content"
+    BASE ../flux-suite-installer/resources
+    FILES ../flux-suite-installer/resources/update-public-key.json)
 # The app icon (window, taskbar, header): the Flux Suite icon in the
 # Broadcaster's blue, from apps/flux-suite-installer/tools/generate_brand_icons.py.
 qt_add_resources(flux-broadcaster "flux_broadcaster_app_icon"
@@ -560,7 +597,8 @@ endforeach()
 
 foreach(target IN ITEMS flux-broadcaster flux-broadcaster-tests)
     add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${FLUX_BROADCASTER_DEPS}/bin/datachannel.dll" "$<TARGET_FILE_DIR:${target}>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${FLUX_BROADCASTER_DEPS}/bin/datachannel.dll"
+                "${FLUX_BROADCASTER_DEPS}/bin/libx264-164.dll" "$<TARGET_FILE_DIR:${target}>"
         VERBATIM)
 endforeach()
 

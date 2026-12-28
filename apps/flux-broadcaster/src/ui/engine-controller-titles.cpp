@@ -144,6 +144,23 @@ void EngineController::syncCameraViews()
             want(view, *set);
         }
     }
+    /* A graphic with a 9:16 design has a second source drawing that one, as
+     * long as there is a canvas taller than wide. */
+    const auto isTall = [](const auto &canvas) { return canvas.height > canvas.width; };
+    if (isTall(m_canvas) || std::any_of(m_canvases.begin(), m_canvases.end(), [&](const CanvasInfo &info) {
+            return isTall(info);
+        }))
+        for (const SourceRecord &record : m_sources) {
+            if (record.kind != SourceKind::Title)
+                continue;
+            const QVariantMap title = motionTitle(QString::fromStdString(value(record.settings, "title")));
+            if (!title.value(QStringLiteral("meta")).toMap().value(QStringLiteral("portrait")).toBool())
+                continue;
+            SourceRecord copy = record;
+            copy.settings["format"] = "portrait";
+            copy.settings.erase("cueOnActive");
+            wanted.emplace(tallViewKey(record.id), std::move(copy));
+        }
     bool changed = false;
     for (auto it = m_views.begin(); it != m_views.end();) {
         const auto entry = wanted.find(it->first);

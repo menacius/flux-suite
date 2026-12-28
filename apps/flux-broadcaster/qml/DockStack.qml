@@ -13,7 +13,7 @@ SplitView {
     property real size: -1
     readonly property bool isStack: true
 
-    readonly property bool horizontal: area === "bottom"
+    readonly property bool horizontal: manager ? manager.isRow(area) : area === "bottom"
     orientation: horizontal ? Qt.Vertical : Qt.Horizontal
     SplitView.fillWidth: horizontal && fill
     SplitView.fillHeight: !horizontal && fill

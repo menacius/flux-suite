@@ -67,6 +67,23 @@ bool title_source_join(obs_source_t *source, obs_source_t *other)
     to->program_authored_identity = from->program_authored_identity;
     to->program_authored_instance = from->program_authored_instance;
     to->program_render_dirty = true;
+    if (to->portrait && !from->portrait) {
+        /* What it took over is the landscape design: the same, projected. */
+        if (to->local_cue_control)
+            if (auto view = project_portrait_title(*to->local_cue_control))
+                to->local_cue_control = std::move(view);
+        if (to->program_state.title)
+            if (auto view = project_portrait_title(*to->program_state.title)) {
+                to->program_state.title = std::move(view);
+                const int row = to->program_state.title->current_cue_row;
+                const auto &ids = to->program_state.title->live_text_row_ids;
+                to->program_state.authored_identity = program_cue_identity(
+                    to->program_state.title, row,
+                    row >= 0 && row < static_cast<int>(ids.size()) ? ids[std::size_t(row)] : std::string());
+                to->program_authored_instance = nullptr;
+                to->program_identity_revision = std::numeric_limits<uint64_t>::max();
+            }
+    }
     to->external_cue_command.store(from->external_cue_command.load());
     to->external_cue_active.store(from->external_cue_active.load());
     to->external_cue_ending.store(from->external_cue_ending.load());
@@ -86,6 +103,7 @@ static bool ray_tracing_on()
 }
 static std::atomic<int> g_ray_reconstruction{-1}; /* -1: the preference */
 static std::atomic<int> g_upscaling{-1};          /* likewise: upscaler * 8 + quality */
+static std::atomic<int> g_ray_passes{2};          /* a program's passes per unfinished frame */
 #endif
 
 void title_source_set_live_host()
@@ -148,6 +166,15 @@ void title_source_set_upscaling(int upscaler, int quality)
 #else
     UNUSED_PARAMETER(upscaler);
     UNUSED_PARAMETER(quality);
+#endif
+}
+
+void title_source_set_ray_passes(int passes)
+{
+#ifdef FXM_HAS_FLUX_RENDER
+    g_ray_passes.store(std::clamp(passes, 1, 4), std::memory_order_relaxed);
+#else
+    UNUSED_PARAMETER(passes);
 #endif
 }
 

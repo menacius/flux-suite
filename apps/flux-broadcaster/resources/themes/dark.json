@@ -47,7 +47,8 @@
     "shape": {
         "roundness": 1.0,
         "radius": 6,
-        "menuRadius": 10
+        "menuRadius": 10,
+        "relief": 0
     },
     "icons": {
         "folder": "",

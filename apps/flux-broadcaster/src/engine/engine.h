@@ -16,6 +16,7 @@
 #include "compositor.h"
 #include "d3d12/d3d11-bridge.h"
 #include "d3d12/d3d12-context.h"
+#include "late-frame-log.h"
 #include "media/video-frame-sink.h"
 #include "motion/motion-link.h"
 #include "render-graph.h"
@@ -106,6 +107,8 @@ public:
     /* "ok", "warn" or "bad", and the message when it is not ok. */
     SourceHealth sourceHealth(SourceId id) const;
     std::shared_ptr<Source> source(SourceId id) const;
+    /* How many sources are still starting (Source::starting). */
+    int startingSources() const;
     /* Extra delay for a live source (camera), seconds; see Source. */
     /* Changed settings of a media source that play on where the file is
      * (not its path, buffer or anything else). False: not a media source. */
@@ -132,6 +135,8 @@ public:
     void setRayReconstruction(bool on);
     /* Both draw fewer pixels and upscale them (flux-render's Settings). */
     void setUpscaling(flux::render::Upscaler upscaler, flux::render::UpscaleQuality quality);
+    /* Passes a frame of a graphics set whose picture is not finished, 1 to 4. */
+    void setRayPasses(int passes);
     std::vector<MotionTitle> motionTitles(std::string *error);
     /* MotionLink::storeChanges() of a running link; 0 before one starts. */
     std::uint64_t motionStoreChanges();
@@ -260,6 +265,7 @@ private:
     bool m_motionRayTracing = true;           /* likewise */
     bool m_rayReconstruction = false;         /* likewise */
     std::pair<int, int> m_upscaling{0, 1};    /* likewise: upscaler, quality */
+    int m_rayPasses = 2;                      /* likewise */
     std::weak_ptr<MotionLink> m_feedLink;     /* render thread: who has the mask scenes */
     mutable std::mutex m_motionMutex;
     std::unique_ptr<D3D11Bridge> m_bridge;
@@ -290,9 +296,10 @@ private:
     /* Render thread: where the last frame's time went, for the log line
      * of a late frame. */
     struct LateNote {
-        double onAirMs = 0, waitMs = 0, buildMs = 0, submitMs = 0;
+        double onAirMs = 0, waitMs = 0, buildMs = 0, sourcesMs = 0, submitMs = 0;
         Compositor::SlowestSource slowest;
     } m_lateNote;
+    LateFrameLog m_lateLog;
     std::mutex m_reaperMutex;
     std::condition_variable m_reaperWake;
     std::vector<std::shared_ptr<Source>> m_reaperQueue;
@@ -328,6 +335,15 @@ private:
         std::uint64_t interfaceReads = 0; /* interface fence value */
     };
     std::vector<RetiredOutput> m_retiredOutputs;
+    /* With m_ringMutex held. The slot to draw next: after the newest, not the
+     * newest itself, and one the interface has finished reading; -1 when
+     * there is none. The engine never waits for the interface: a window that
+     * is slow to say it has read misses pictures, the outputs none. */
+    int freeSlotLocked(const std::array<SlotState, kOutputSlots> &states, int latest) const;
+    /* With m_ringMutex held: a line for the log when a window's pictures were
+     * held back long enough to be seen. */
+    void noteHeldLocked(double &since, int slot, double time, int projector);
+    double m_monitorHeldSince = 0; /* render thread */
     /* With m_ringMutex held: the interface fence value after which no read
      * begun so far is still running. */
     std::uint64_t interfaceReadsDoneLocked() const;
@@ -341,6 +357,7 @@ private:
         std::uint64_t generation = 0;
         int latest = -1;
         double nextDue = 0; /* render thread */
+        double heldSince = 0;
     };
     std::map<int, std::shared_ptr<Projector>> m_projectors;
     std::vector<std::shared_ptr<Projector>> m_removedProjectors;

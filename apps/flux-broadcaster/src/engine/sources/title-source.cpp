@@ -3,6 +3,7 @@
 
 #include "../motion/titles-audio.h"
 
+#include "../late-frame-log.h"
 #include "../media/media-clock.h"
 
 #include <algorithm>
@@ -11,14 +12,14 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <share.h>
 #include <thread>
 #include <utility>
 
 namespace flux::broadcaster::engine {
 
-TitleSource::TitleSource(D3D12Context &context, std::shared_ptr<MotionLink> link, std::string titleId)
-    : m_context(context), m_link(std::move(link)), m_titleId(std::move(titleId))
+TitleSource::TitleSource(D3D12Context &context, std::shared_ptr<MotionLink> link, std::string titleId,
+                         bool portrait)
+    : m_context(context), m_link(std::move(link)), m_titleId(std::move(titleId)), m_portrait(portrait)
 {
     static std::atomic<std::uint64_t> counter{0};
     m_key = "t" + std::to_string(++counter);
@@ -59,7 +60,7 @@ void TitleSource::requestAttach()
     m_attaching = true;
 
     std::weak_ptr<TitleSource> weak = weak_from_this();
-    std::thread([weak, link = m_link, key = m_key, titleId = m_titleId, join = m_join, releaseHandle] {
+    std::thread([weak, link = m_link, key = m_key, titleId = m_titleId, join = m_join, portrait = m_portrait, releaseHandle] {
         MotionLink::Listener listener;
         listener.attached = [weak](const MotionLink::Attachment &attachment) {
             if (auto self = weak.lock())
@@ -113,7 +114,7 @@ void TitleSource::requestAttach()
             }
         };
         std::string error;
-        const bool sent = link->attach(key, titleId, releaseHandle, join, std::move(listener), &error);
+        const bool sent = link->attach(key, titleId, releaseHandle, join, std::move(listener), &error, portrait);
         CloseHandle(releaseHandle);
         if (sent)
             if (auto self = weak.lock()) {
@@ -155,7 +156,8 @@ void TitleSource::onAttached(const MotionLink::Attachment &attachment)
         return;
     }
     /* Its sound goes to its own mixer channel. */
-    if (!attachment.audio || !TitlesAudioHub::instance().add(m_key, attachment.audio, m_audio))
+    /* The 9:16 design is not heard: the 16:9 one's source is. */
+    if (!attachment.audio || m_portrait || !TitlesAudioHub::instance().add(m_key, attachment.audio, m_audio))
         TitlesAudioHub::instance().remove(m_key);
 
     std::lock_guard lock(m_mutex);
@@ -349,29 +351,17 @@ void TitleSource::finishWait(SourceFrameContext &frame, const Wait &wait)
 
 namespace {
 
-/* One file for every title source; lines are short and rare. */
+/* One file for every title source; lines are short and rare. Written on a
+ * thread of its own: this is called while a frame is built. */
 void timingLog(const char *format, ...)
 {
-    static std::mutex mutex;
-    static FILE *file = nullptr;
-    static bool opened = false;
-    std::lock_guard lock(mutex);
-    if (!opened) {
-        opened = true;
-        char path[MAX_PATH];
-        const DWORD length = GetTempPathA(MAX_PATH, path);
-        if (length > 0 && length < MAX_PATH - 40) {
-            strcat_s(path, "flux-broadcaster-title-timing.log");
-            file = _fsopen(path, "a", _SH_DENYNO);
-        }
-    }
-    if (!file)
-        return;
+    static BackgroundLog log(BackgroundLog::inTemp("flux-broadcaster-title-timing.log"));
+    char line[512];
     va_list args;
     va_start(args, format);
-    std::vfprintf(file, format, args);
+    std::vsnprintf(line, sizeof line, format, args);
     va_end(args);
-    std::fflush(file);
+    log.add(line);
 }
 
 double qpcSeconds()
@@ -438,6 +428,19 @@ bool TitleSource::loading() const
     if (!m_attached)
         return m_attaching;
     return m_ready && m_ready->GetCompletedValue() == 0;
+}
+
+bool TitleSource::starting() const
+{
+    std::lock_guard lock(m_mutex);
+    if (m_attaching)
+        return true;
+    /* One shown nowhere is not drawn: nothing to wait for. */
+    if (!m_attached || !m_inUse)
+        return false;
+    /* The first picture, then a second of pictures in time. */
+    return (m_ready && m_ready->GetCompletedValue() == 0) ||
+           (!m_lateTimes.empty() && media::now_seconds() - m_lateTimes.back() < 1.0);
 }
 
 SourceHealth TitleSource::health() const

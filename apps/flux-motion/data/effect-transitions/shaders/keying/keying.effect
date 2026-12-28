@@ -139,9 +139,9 @@ float4 PSMatteChoker(VertDataOut v_in) : TARGET
     float output_alpha = lerp(base.a, adjusted, saturate(opacity));
     return float4(key_straight(base) * output_alpha, output_alpha);
 }
-technique ChromaKey { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSChromaKey(v_in); } }
-technique LumaKey { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSLumaKey(v_in); } }
-technique ColorRange { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSColorRange(v_in); } }
-technique SpillSuppression { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSSpillSuppression(v_in); } }
-technique MatteChoker { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSMatteChoker(v_in); } }
-technique Draw { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSChromaKey(v_in); } }
+technique ChromaKey { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSChromaKey(v_in); } }
+technique LumaKey { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSLumaKey(v_in); } }
+technique ColorRange { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSColorRange(v_in); } }
+technique SpillSuppression { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSSpillSuppression(v_in); } }
+technique MatteChoker { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSMatteChoker(v_in); } }
+technique Draw { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSChromaKey(v_in); } }

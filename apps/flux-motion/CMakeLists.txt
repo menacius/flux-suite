@@ -1945,6 +1945,13 @@ if(OBS_FXM_BUILD_TESTS)
   target_include_directories(animation_model_test PRIVATE Core ${FLUX_SUITE_COMMON_DIR}/Shared src/timeline src/core)
   add_test(NAME animation_model_test COMMAND animation_model_test)
 
+  add_executable(title_format_test
+      tests/title_format_test.cpp
+      Core/animation.cpp)
+  target_include_directories(title_format_test PRIVATE Core ${FLUX_SUITE_COMMON_DIR}/Shared
+      src/timeline src/core src/effects src/text src/transitions)
+  add_test(NAME title_format_test COMMAND title_format_test)
+
   add_executable(spatial_motion_path_3d_test
       tests/spatial_motion_path_3d_test.cpp
       Core/animation.cpp)
@@ -2588,10 +2595,13 @@ if(OBS_FXM_BUILD_TESTS)
   add_test(NAME title_snapshot_test COMMAND title_snapshot_test)
 
   add_executable(source_settings_buttons_ui_test tests/source_settings_buttons_ui_test.cpp
-      ${FLUX_SUITE_COMMON_DIR}/Shared/title-localization.cpp)
+      ${FLUX_SUITE_COMMON_DIR}/Shared/title-localization.cpp
+      Editor/title-assets.cpp
+      ${FLUX_SUITE_COMMON_DIR}/Shared/asset-path-provider.cpp)
   target_include_directories(source_settings_buttons_ui_test PRIVATE ${OBS_FXM_OBS_PLUGIN_DIR}
-      "${FLUX_SUITE_COMMON_DIR}/Shared")
-  target_link_libraries(source_settings_buttons_ui_test PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
+      "${FLUX_SUITE_COMMON_DIR}/Shared" Editor)
+  target_link_libraries(source_settings_buttons_ui_test PRIVATE
+      Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Svg OBS::libobs)
   add_test(NAME source_settings_buttons_ui_test COMMAND source_settings_buttons_ui_test)
   set_tests_properties(source_settings_buttons_ui_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=minimal")
   if(WIN32)
@@ -2621,8 +2631,10 @@ if(OBS_FXM_BUILD_TESTS)
     set_tests_properties(collection_store_transfer_test PROPERTIES ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt${QT_VERSION_MAJOR}::Core>")
   endif()
-  add_executable(variables_dialog_ui_test tests/variables_dialog_ui_test.cpp)
-  target_include_directories(variables_dialog_ui_test PRIVATE Editor src/core)
+  add_executable(variables_dialog_ui_test tests/variables_dialog_ui_test.cpp
+      ${FLUX_SUITE_COMMON_DIR}/Shared/title-localization.cpp)
+  target_include_directories(variables_dialog_ui_test PRIVATE Editor src/core
+      "${FLUX_SUITE_COMMON_DIR}/Shared")
   target_link_libraries(variables_dialog_ui_test PRIVATE
     Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Svg)
   add_test(NAME variables_dialog_ui_test COMMAND variables_dialog_ui_test)

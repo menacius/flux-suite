@@ -233,6 +233,13 @@ public:
         percent_ = percent; determinate_ = determinate; status_ = status; sweep_ = sweep;
     }
 protected:
+    /* QSplashScreen waits on Show for its window to be exposed, which it
+     * cannot be before it is shown: a second lost at every start. The first
+     * setProgress paints it. */
+    bool event(QEvent *e) override
+    {
+        return e->type() == QEvent::Show ? QWidget::event(e) : QSplashScreen::event(e);
+    }
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);

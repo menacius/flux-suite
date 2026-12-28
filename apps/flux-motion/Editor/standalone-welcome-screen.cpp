@@ -102,6 +102,11 @@ StandaloneWelcomeScreen::StandaloneWelcomeScreen(QWidget *parent)
                                              sidebar);
     auto *import_button = make_action_button(
         fxm_tr("OBSTitles.ImportProjectComingSoon"), sidebar);
+#ifdef Q_OS_LINUX
+    // The usual Linux fonts are wider: one line would be clipped.
+    import_button->setText(import_button->text().replace(
+        QStringLiteral("  ("), QStringLiteral("\n(")));
+#endif
     import_button->setEnabled(false);
     import_button->setToolTip(QStringLiteral(
         "Project import is reserved for a future Flux Motion release."));

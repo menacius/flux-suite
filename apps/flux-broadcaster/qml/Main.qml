@@ -18,6 +18,10 @@ ApplicationWindow {
     readonly property var stats: EngineController.stats
     readonly property bool anyLive: OutputController.streaming || OutputController.recording
 
+    /* Set once the window is shown, when the sources are ready: the other
+     * windows open then. */
+    property bool appReady: false
+
     /* Redraw the monitors every display frame; the engine runs at its own
      * rate and the monitors show its newest frame. */
     FrameAnimation {
@@ -48,8 +52,8 @@ ApplicationWindow {
         { id: "redo", label: qsTr("Redo"), run: () => window.undoRedo(true) }
     ]
     /* In a text field Ctrl+Z belongs to the text. */
-    function undoRedo(again) {
-        const item = window.activeFocusItem
+    function undoRedo(again, focusItem) {
+        const item = focusItem || window.activeFocusItem
         if (item && typeof item.selectAll === "function")
             return
         if (again)
@@ -176,8 +180,12 @@ ApplicationWindow {
             const index = i
             add(qsTr("Canvas"), i === 0 ? "canvas-main" : "canvas-vertical",
                 qsTr("Show the %1 canvas").arg(canvases[i].name || canvases[i].label || (i + 1)),
-                () => EngineController.viewCanvas(index), "", i !== EngineController.viewCanvasIndex)
+                () => { AppSettings.setValue("previewBothCanvases", false); EngineController.viewCanvas(index) }, "",
+                i !== EngineController.viewCanvasIndex || AppSettings.values.previewBothCanvases === true)
         }
+        add(qsTr("Canvas"), "canvas-main", qsTr("Show both canvases"),
+            () => AppSettings.setValue("previewBothCanvases", true), "",
+            canvases.length > 1 && AppSettings.values.previewBothCanvases !== true)
 
         const outputs = OutputController.outputs
         const outputGroup = qsTr("Output")
@@ -226,6 +234,10 @@ ApplicationWindow {
                 if (dockManager.areaOf(id) !== area[0])
                     add(layoutGroup, "layout", area[1].arg(name), () => dockManager.moveDock(id, area[0], 9999))
         }
+        for (const id of Object.keys(dockManager.dockNames))
+            if (!dockManager.inWindow(id))
+                add(layoutGroup, "app-window", qsTr("Move %1 to a new window").arg(dockManager.dockNames[id]),
+                    () => dockManager.popOut(id), "", !dockManager.locked)
         for (const name of dockManager.profileNames)
             add(layoutGroup, "layout", qsTr("Use the layout %1").arg(name), () => dockManager.applyProfile(name))
         add(layoutGroup, "refresh", qsTr("Reset to the default layout"), () => dockManager.resetLayout())
@@ -289,6 +301,7 @@ ApplicationWindow {
     header: Rectangle {
         height: 52
         color: Theme.window
+        Relief {}
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
 
         RowLayout {
@@ -527,6 +540,9 @@ ApplicationWindow {
 
                 /* Canvases: the monitors show and the Sources list edits the chosen one. */
                 RowLayout {
+                    id: canvasRow
+                    readonly property bool both: AppSettings.values.previewBothCanvases === true
+                                                 && EngineController.canvases.length > 1
                     Layout.fillWidth: true
                     spacing: 4
                     Repeater {
@@ -536,6 +552,7 @@ ApplicationWindow {
                             required property int index
                             required property var modelData
                             readonly property bool current: index === EngineController.viewCanvasIndex
+                                                            && !(canvasRow.both && index < 2)
                             height: 26
                             width: tabRow.implicitWidth + 20
                             radius: Theme.r(13)
@@ -555,12 +572,36 @@ ApplicationWindow {
                                 hoverEnabled: true
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 onClicked: (mouse) => {
-                                    if (mouse.button === Qt.RightButton && canvasTab.index > 0)
+                                    if (mouse.button === Qt.RightButton && canvasTab.index > 0) {
                                         canvasMenu.popupFor(canvasTab.index)
-                                    else
+                                    } else {
+                                        AppSettings.setValue("previewBothCanvases", false)
                                         EngineController.viewCanvas(canvasTab.index)
+                                    }
                                 }
                             }
+                        }
+                    }
+                    Rectangle {
+                        visible: EngineController.canvases.length > 1
+                        implicitHeight: 26
+                        implicitWidth: bothRow.implicitWidth + 20
+                        radius: Theme.r(13)
+                        color: canvasRow.both ? Theme.selection : bothMouse.containsMouse ? Theme.hover : "transparent"
+                        border.color: canvasRow.both ? Theme.accent : Theme.border
+                        Row {
+                            id: bothRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            FluxIcon { name: "canvas-main"; size: 14; color: canvasRow.both ? Theme.accentText : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
+                            FluxIcon { name: "canvas-vertical"; size: 14; color: canvasRow.both ? Theme.accentText : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: qsTr("Both"); color: canvasRow.both ? Theme.bright : Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+                        }
+                        MouseArea {
+                            id: bothMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: AppSettings.setValue("previewBothCanvases", true)
                         }
                     }
                     FluxButton {
@@ -855,16 +896,27 @@ ApplicationWindow {
             id: performanceDock
             dockId: "performance"
             title: qsTr("Performance stats")
-            actions: FluxButton {
-                iconName: "refresh"
-                compact: true
-                tone: "transparent"
-                textColor: Theme.muted
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Reset stats")
-                onClicked: PerformanceMonitor.reset()
-            }
-            PerformanceView { anchors.fill: parent }
+            actions: [
+                FluxButton {
+                    iconName: "stopwatch"
+                    compact: true
+                    tone: "transparent"
+                    textColor: Theme.muted
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Speed test")
+                    onClicked: performanceView.openSpeedTest()
+                },
+                FluxButton {
+                    iconName: "refresh"
+                    compact: true
+                    tone: "transparent"
+                    textColor: Theme.muted
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Reset stats")
+                    onClicked: PerformanceMonitor.reset()
+                }
+            ]
+            PerformanceView { id: performanceView; anchors.fill: parent }
         }
         CamerasMasksDock {
             id: camerasDock
@@ -1106,10 +1158,15 @@ ApplicationWindow {
         centre: centreSplit
         workspace: workspace
         holder: dockHolder
+        mainWindow: window
+        ready: window.appReady
+        shortcutCommands: window.interfaceCommands
+        shortcutKeys: hotkeyActions.byId
+        onShortcutUndoRedo: (again, focusItem) => window.undoRedo(again, focusItem)
         pluginDocks: EngineController.pluginDocks
         dockBadges: EngineController.pluginDockBadges
     }
-    ProjectorManager { id: projectorManager }
+    ProjectorManager { id: projectorManager; ready: window.appReady }
     LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: window.openHotkeys() }
     SceneSwitcherWindow { id: switcherWindow }
     SourceSettingsWindow { id: sourceSettings }
@@ -1138,8 +1195,8 @@ ApplicationWindow {
             const dock = dockManager.docks[id]
             dock.closeRequested.connect(() => dockManager.setHidden(id, true))
             dock.locked = Qt.binding(() => dockManager.locked)
-            dock.dragMoved.connect(p => dockManager.dragMoved(id, p))
-            dock.dragFinished.connect(p => dockManager.dragFinished(id, p))
+            dock.dragMoved.connect(p => dockManager.dragMoved(id, p, dock.Window.window))
+            dock.dragFinished.connect(p => dockManager.dragFinished(id, p, dock.Window.window))
         }
         dockManager.load()
     }
@@ -1151,7 +1208,7 @@ ApplicationWindow {
             exitConfirm.open()
             return
         }
-        dockManager.capture(); dockManager.store()
+        dockManager.shutdown()
         projectorManager.shutdown()
         /* Their windows go only later: they would keep the program running. */
         Qt.quit()
@@ -1233,11 +1290,6 @@ ApplicationWindow {
                 visible: OutputController.encodes.length > 0
                 text: window.encodesSummary()
                 color: Theme.muted; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize
-            }
-            Text {
-                visible: !OutputController.encoderAvailable
-                text: OutputController.encoderProblem
-                color: Theme.warning; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
             }
             /* Shaders compiled for the first time: here and in the renderer
              * of the graphics. */

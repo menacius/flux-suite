@@ -774,6 +774,9 @@ private:
         std::vector<flux::broadcaster::media::AudioFilterSpec> audioFilters;
     };
 
+    /* The key in m_views of a graphic's 9:16 view. */
+    static QString tallViewKey(flux::broadcaster::engine::SourceId source) { return QStringLiteral("tall:%1").arg(source); }
+
     /* A virtual set seen from one of its cameras, as the input of a panel
      * graphic's window ("view:<source>:<camera>"): a hidden copy of the set's
      * source in a hidden scene, neither listed nor saved. */
@@ -789,6 +792,10 @@ private:
      * pictures standing in a virtual set). */
     std::vector<flux::broadcaster::engine::SceneId> inputScenes(const SourceRecord &record) const;
     bool isVirtualSet(const SourceRecord &record) const;
+    /* A source's icon and kind as shown: a graphic that is a virtual set goes
+     * as one. */
+    QString iconOf(const SourceRecord &record) const;
+    QString labelOf(const SourceRecord &record) const;
     void syncCameraViews();
     void closeCameraViews();
 

@@ -458,6 +458,12 @@ std::string MediaSource::status() const
     return text;
 }
 
+bool MediaSource::starting() const
+{
+    const State now = state();
+    return (now.preloaded >= 0 && now.preloaded < 1) || (now.decoded >= 0 && now.decoded < 1);
+}
+
 MediaSource::State MediaSource::state() const
 {
     std::lock_guard lock(m_mutex);

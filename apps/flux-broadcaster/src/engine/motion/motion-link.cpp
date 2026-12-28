@@ -524,6 +524,7 @@ void MotionLink::handleLine(const std::string &line)
         send(std::string("raytrace\t") + (m_rayTracing ? "1" : "0"));
         send(std::string("reconstruct\t") + (m_rayReconstruction ? "1" : "0"));
         send("upscale\t" + std::to_string(m_upscaling.first) + "\t" + std::to_string(m_upscaling.second));
+        send("passes\t" + std::to_string(m_rayPasses));
         m_changed.notify_all();
     } else if (type == "title" && fields.size() >= 6) {
         std::lock_guard lock(m_mutex);
@@ -714,7 +715,7 @@ std::vector<MotionTitle> MotionLink::titles(int timeoutMs, std::string *error)
 
 bool MotionLink::attach(const std::string &key, const std::string &titleId, HANDLE releaseFence,
                         const std::string &join, Listener listener,
-                        std::string *error)
+                        std::string *error, bool portrait)
 {
     if (!ensureRunning(error))
         return false;
@@ -730,7 +731,8 @@ bool MotionLink::attach(const std::string &key, const std::string &titleId, HAND
         m_listeners[key] = std::move(listener);
     }
     send("attach\t" + clean(key) + "\t" + clean(titleId) + "\t" +
-         std::to_string(reinterpret_cast<std::uintptr_t>(serverHandle)) + (join.empty() ? "" : "\t" + clean(join)));
+         std::to_string(reinterpret_cast<std::uintptr_t>(serverHandle)) +
+         (portrait ? "\t" + clean(join) + "\tportrait" : join.empty() ? "" : "\t" + clean(join)));
     return true;
 }
 
@@ -772,6 +774,16 @@ void MotionLink::setUpscaling(int upscaler, int quality)
     m_upscaling = {upscaler, quality};
     if (m_readyProtocol)
         send("upscale\t" + std::to_string(upscaler) + "\t" + std::to_string(quality));
+}
+
+void MotionLink::setRayPasses(int passes)
+{
+    std::lock_guard lock(m_mutex);
+    if (m_rayPasses == passes)
+        return;
+    m_rayPasses = passes;
+    if (m_readyProtocol)
+        send("passes\t" + std::to_string(passes));
 }
 
 void MotionLink::setGrid(std::pair<std::int64_t, std::uint32_t> grid)

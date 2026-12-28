@@ -1,6 +1,7 @@
 #include "ui/transition-preview.h"
 #include "engine/engine.h"
 #include "engine/plugins/plugin-manager.h"
+#include "ui/content-store.h"
 #include "engine/sources/browser-source.h"
 #include "remote/remote-server.h"
 #include "ui/app-settings.h"
@@ -19,6 +20,9 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickGraphicsConfiguration>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QTimer>
 #include <QQuickGraphicsDevice>
 #include <QQuickStyle>
 #include <QMouseEvent>
@@ -161,6 +165,43 @@ private:
 
 } // namespace
 
+/* A line with the time since the program was started, for measuring it. */
+void startup_note(const char *what)
+{
+    FILETIME created{}, exited, kernel, user, now{};
+    GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
+    GetSystemTimeAsFileTime(&now);
+    const auto ticks = [](const FILETIME &t) { return (std::uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+    std::fprintf(stderr, "[startup] %.2f s: %s\n", double(ticks(now) - ticks(created)) / 1e7, what);
+    std::fflush(stderr);
+}
+
+/* Runs the interface's events until no source has been starting for a second,
+ * at most 45 s: one that never gets there must not keep the program shut. */
+void wait_for_sources(const flux::broadcaster::engine::Engine &engine, flux::brand::SplashScreen *splash)
+{
+    QEventLoop loop;
+    QElapsedTimer since, quiet;
+    since.start();
+    quiet.start();
+    int shown = -1;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
+        const int count = engine.startingSources();
+        if (count > 0)
+            quiet.restart();
+        if (quiet.elapsed() >= 1000 || since.elapsed() >= 45000) {
+            loop.quit();
+        } else if (splash && count > 0 && count != shown) {
+            shown = count;
+            splash->setProgress(92, QCoreApplication::translate("main", "Loading sources and graphics… (%1 left)")
+                                        .arg(count));
+        }
+    });
+    poll.start(100);
+    loop.exec(QEventLoop::ExcludeUserInputEvents);
+}
+
 int main(int argc, char *argv[])
 {
     const QSGRendererInterface::GraphicsApi api = requested_graphics_api();
@@ -194,6 +235,7 @@ int main(int argc, char *argv[])
         splash->setPumpEvents(true);
         splash->show();
         splash->setProgress(5, QCoreApplication::translate("main", "Starting the GPU engine…"));
+        startup_note("splash shown");
     }
     const auto progress = [&splash](int percent, const QString &status) {
         if (splash)
@@ -229,6 +271,8 @@ int main(int argc, char *argv[])
         for (const QString &name : disabled)
             off.push_back(name.toStdString());
         plugins.setDisabled(off);
+        /* Downloaded or removed since the last start (ui/content-store.h). */
+        ContentStore::applyPending();
         plugins.loadFolder((QCoreApplication::applicationDirPath() + QStringLiteral("/plugins")).toStdString());
         plugins.loadFolder((Workspace::instance()->dataRoot() + QStringLiteral("/plugins")).toStdString());
     }
@@ -273,6 +317,12 @@ int main(int argc, char *argv[])
             QQuickGraphicsConfiguration config = window->graphicsConfiguration();
             config.setTimestamps(true);
             window->setGraphicsConfiguration(config);
+            /* No window before the sources are ready: nothing can be put on
+             * air, or watched stuttering, while they still load. */
+            progress(92, QCoreApplication::translate("main", "Loading sources and graphics…"));
+            startup_note("interface loaded");
+            wait_for_sources(*engine, splash.get());
+            startup_note("sources ready");
             /* FLUX_BROADCASTER_START_MINIMIZED=1: long unattended test runs. */
             if (qEnvironmentVariableIntValue("FLUX_BROADCASTER_START_MINIMIZED") == 1)
                 window->showMinimized();
@@ -280,6 +330,8 @@ int main(int argc, char *argv[])
                 window->showMaximized();
             else
                 window->show();
+            /* The projectors and dock windows follow. */
+            window->setProperty("appReady", true);
         }
 
         /* The remote API, now that the controllers exist. */

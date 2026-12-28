@@ -8,6 +8,7 @@
 #include "title-variables-settings.h"
 #include "collection-store-transfer.h"
 #include "title-snapshot.h"
+#include "title-format.h"
 #include "title-serialization-schema.h"
 #include "extensions/effect-extension-catalog.h"
 #include "effects/effect-preset-catalog.h"
@@ -7447,6 +7448,12 @@ static json title_to_json(const Title &t, bool include_embedded_assets = true,
                           bool require_embedded_assets = false, std::string *error = nullptr,
                           bool sources_stored_separately = false)
 {
+    if (t.portrait_active) {
+        Title canonical = t;
+        fxm::title_format::swap_designs(canonical);
+        return title_to_json(canonical, include_embedded_assets, require_embedded_assets, error,
+                             sources_stored_separately);
+    }
     json jt = passthrough_json_object(t.serialization_passthrough_json);
     const json source_passthrough = jt;
     jt["schema_version"] = fxm::serialization::kCurrentTitleSchemaVersion;
@@ -7581,6 +7588,26 @@ static json title_to_json(const Title &t, bool include_embedded_assets = true,
         }
     }
     jt["layers"] = layers;
+    if (fxm::title_format::has_portrait(t)) {
+        json portrait_layers = json::array();
+        for (const auto &l : t.portrait_layers) {
+            if (!l)
+                continue;
+            bool asset_embed_failed = false;
+            portrait_layers.push_back(layer_to_json(*l, include_embedded_assets, require_embedded_assets, error,
+                                                    &asset_embed_failed));
+            if (require_embedded_assets && asset_embed_failed) {
+                if (error && error->empty())
+                    *error = "Could not embed an image asset in the template file.";
+                return {};
+            }
+        }
+        jt["portrait"] = {{"width", t.portrait_width},
+                          {"height", t.portrait_height},
+                          {"layers", std::move(portrait_layers)}};
+    } else {
+        jt.erase("portrait");
+    }
     json live_rows = json::array();
     for (const auto &row : t.live_text_rows)
         live_rows.push_back(row);
@@ -7673,6 +7700,7 @@ static std::shared_ptr<Title> title_from_json(const json &input, bool regenerate
     {
         json title_passthrough = jt;
         title_passthrough.erase("layers");
+        title_passthrough.erase("portrait");
         title_passthrough.erase("cameras");
         title_passthrough.erase("lights");
         t->serialization_passthrough_json = title_passthrough.dump();
@@ -8244,6 +8272,25 @@ static std::shared_ptr<Title> title_from_json(const json &input, bool regenerate
         t->asset_animated = fxm::asset_runtime::title_has_timeline_animation(*t);
 
     synchronize_video_audio_streams(*t);
+
+    /* The portrait design is read as a title of its own, so its layers get the
+     * same repairs, and only they are kept. */
+    if (jt.contains("portrait") && jt["portrait"].is_object()) {
+        const json &portrait = jt["portrait"];
+        const int width = std::clamp(json_int(portrait, "width", 0), 0, 16384);
+        const int height = std::clamp(json_int(portrait, "height", 0), 0, 16384);
+        if (width > 0 && height > 0 && portrait.contains("layers") && portrait["layers"].is_array()) {
+            json design = jt;
+            design.erase("portrait");
+            design["width"] = width;
+            design["height"] = height;
+            design["layers"] = portrait["layers"];
+            const auto read = title_from_json(design, false, require_embedded_assets, error, diagnostics);
+            t->portrait_layers = std::move(read->layers);
+            t->portrait_width = width;
+            t->portrait_height = height;
+        }
+    }
     return t;
 }
 
@@ -8343,9 +8390,14 @@ std::size_t quantize_title_keyframes_to_frame_rate(Title &title,
     if (moved_keyframes == 0)
         return 0;
     try {
-        if (auto quantized = title_from_json(document, false))
+        if (auto quantized = title_from_json(document, false)) {
+            /* The document was written landscape first; the editor's stays
+             * on the design it works on. */
+            const bool portrait = title.portrait_active;
             title = std::move(*quantized);
-        else
+            if (portrait)
+                fxm::title_format::swap_designs(title);
+        } else
             moved_keyframes = 0;
     } catch (...) {
         moved_keyframes = 0;
@@ -8726,7 +8778,9 @@ std::vector<std::string> TitleDataStore::append_project(
     }
     for (const auto &copy : copies) {
         if (!copy) continue;
-        for (const auto &layer : copy->layers) {
+        std::vector<std::shared_ptr<Layer>> layers = copy->layers;
+        layers.insert(layers.end(), copy->portrait_layers.begin(), copy->portrait_layers.end());
+        for (const auto &layer : layers) {
             if (!layer || layer->asset_title_id.empty()) continue;
             const auto replacement = remapped_ids.find(layer->asset_title_id);
             if (replacement != remapped_ids.end())
@@ -8997,7 +9051,9 @@ static std::vector<PackedFontRequest> packed_font_requests(const Title &title)
         append_packed_font_request(requests, format.font_family,
                                    format.font_style);
     };
-    for (const auto &layer : title.layers) {
+    std::vector<std::shared_ptr<Layer>> layers = title.layers;
+    layers.insert(layers.end(), title.portrait_layers.begin(), title.portrait_layers.end());
+    for (const auto &layer : layers) {
         if (!layer || (layer->type != LayerType::Text &&
                        layer->type != LayerType::Clock &&
                        layer->type != LayerType::Ticker))
@@ -9271,6 +9327,8 @@ bool TitleDataStore::export_packed_title(
     copy.layers.reserve(title->layers.size());
     for (const auto &layer : title->layers)
         copy.layers.push_back(layer ? std::make_shared<Layer>(*layer) : nullptr);
+    for (auto &layer : copy.portrait_layers)
+        layer = layer ? std::make_shared<Layer>(*layer) : nullptr;
     prepare_template_export_copy(copy, export_metadata);
 
     QList<fxm::packed_title::SourceEntry> sources;
@@ -9384,7 +9442,9 @@ bool TitleDataStore::export_packed_title(
             return false;
     }
 
-    for (auto &layer : copy.layers) {
+    std::vector<std::shared_ptr<Layer>> packed_layers = copy.layers;
+    packed_layers.insert(packed_layers.end(), copy.portrait_layers.begin(), copy.portrait_layers.end());
+    for (auto &layer : packed_layers) {
         if (!layer)
             continue;
         if (options.pack_images) {

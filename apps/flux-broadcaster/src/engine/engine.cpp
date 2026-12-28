@@ -436,7 +436,8 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
             source = std::make_shared<PluginSource>(setting(settings, "plugin"), settings);
             break;
         case SourceKind::Title: {
-            auto title = std::make_shared<TitleSource>(*m_context, motion(), setting(settings, "title"));
+            auto title = std::make_shared<TitleSource>(*m_context, motion(), setting(settings, "title"),
+                                                      setting(settings, "format") == "portrait");
             title->start();
             source = std::move(title);
             break;
@@ -492,6 +493,17 @@ std::shared_ptr<Source> Engine::source(SourceId id) const
     std::lock_guard lock(m_sourceMutex);
     const auto found = m_sources.find(id);
     return found == m_sources.end() ? nullptr : found->second;
+}
+
+int Engine::startingSources() const
+{
+    std::map<SourceId, std::shared_ptr<Source>> sources;
+    {
+        std::lock_guard lock(m_sourceMutex);
+        sources = m_sources;
+    }
+    return int(std::count_if(sources.begin(), sources.end(),
+                             [](const auto &entry) { return entry.second->starting(); }));
 }
 
 std::string Engine::sourceStatus(SourceId id) const
@@ -556,6 +568,14 @@ void Engine::setUpscaling(flux::render::Upscaler upscaler, flux::render::Upscale
         m_motion->setUpscaling(m_upscaling.first, m_upscaling.second);
 }
 
+void Engine::setRayPasses(int passes)
+{
+    std::lock_guard lock(m_motionMutex);
+    m_rayPasses = passes;
+    if (m_motion)
+        m_motion->setRayPasses(passes);
+}
+
 std::shared_ptr<MotionLink> Engine::motion()
 {
     std::lock_guard lock(m_motionMutex);
@@ -571,6 +591,7 @@ std::shared_ptr<MotionLink> Engine::motion()
         m_motion->setRayTracing(m_motionRayTracing);
         m_motion->setRayReconstruction(m_rayReconstruction);
         m_motion->setUpscaling(m_upscaling.first, m_upscaling.second);
+        m_motion->setRayPasses(m_rayPasses);
         m_motion->setGrid(tickGrid());
     }
     return m_motion;
@@ -693,6 +714,34 @@ void Engine::updateOnAir(const RenderState &state, double time)
         return std::find(previewed.begin(), previewed.end(), id) != previewed.end();
     };
 
+    /* The 9:16 designs run only while a tall canvas is looked at or sent. */
+    bool tall = false;
+    if (!state.tallViews.empty()) {
+        const auto isTall = [&](CanvasId id) {
+            const Canvas size = state.canvasSize(state.hasCanvas(id) ? id : kMainCanvas);
+            return size.height > size.width;
+        };
+        tall = isTall(state.viewCanvas);
+        {
+            std::lock_guard lock(m_sinkMutex);
+            for (const auto &sink : m_sinks) {
+                const media::VideoFeed feed = sink->feed();
+                tall = tall || (feed.kind == media::VideoFeed::Kind::Canvas && isTall(CanvasId(feed.id)));
+            }
+        }
+        std::lock_guard lock(m_ringMutex);
+        for (const auto &[id, projector] : m_projectors)
+            tall = tall || (projector->spec.kind != ProjectorSpec::Kind::Scene && isTall(projector->spec.canvas));
+    }
+    if (tall)
+        for (const auto &[base, view] : state.tallViews) {
+            for (std::set<SourceId> *set : {&program, &leaving, &preview, &previewNext, &projected, &drawn})
+                if (set->count(base))
+                    set->insert(view);
+            if (const auto found = keyed.find(base); found != keyed.end())
+                keyed[view] = found->second;
+        }
+
     std::lock_guard lock(m_sourceMutex);
     /* Inputs nest (a camera view in a window, pictures in that set): a few
      * rounds reach the innermost. */
@@ -718,7 +767,13 @@ void Engine::updateOnAir(const RenderState &state, double time)
         }
         for (const auto &[scene, users] : feeds) {
             bool onProgram = false, wasOnProgram = false, onPreview = false, nextOnPreview = false;
+            /* A title shown nowhere keeps nothing running: its windows (set
+             * cameras, live scenes) would be drawn every frame for nobody. */
+            bool shownSomewhere = false;
             for (const SourceId user : users) {
+                shownSomewhere = shownSomewhere || program.count(user) || keyed.count(user) || leaving.count(user) ||
+                                 preview.count(user) || previewNext.count(user) || projected.count(user) ||
+                                 isPreviewed(user);
                 const auto found = m_sources.find(user);
                 const auto *title =
                     found == m_sources.end() ? nullptr : dynamic_cast<const TitleSource *>(found->second.get());
@@ -739,7 +794,8 @@ void Engine::updateOnAir(const RenderState &state, double time)
                 program.insert(inScene.begin(), inScene.end());
             if (wasOnProgram)
                 leaving.insert(inScene.begin(), inScene.end());
-            projected.merge(inScene);
+            if (shownSomewhere)
+                projected.merge(inScene);
         }
     }
     for (const auto &[id, source] : m_sources) {
@@ -940,6 +996,34 @@ void Engine::beginInterfaceRead(int slot, int projector)
         found->second->states[slot].interfacePending = true;
 }
 
+int Engine::freeSlotLocked(const std::array<SlotState, kOutputSlots> &states, int latest) const
+{
+    const std::uint64_t done = m_interfaceFence->GetCompletedValue();
+    for (int i = 1; i <= kOutputSlots; ++i) {
+        const int slot = (latest + i + kOutputSlots) % kOutputSlots;
+        if (slot != latest && !states[slot].interfacePending && states[slot].interfaceValue <= done)
+            return slot;
+    }
+    return -1;
+}
+
+void Engine::noteHeldLocked(double &since, int slot, double time, int projector)
+{
+    if (slot < 0) {
+        if (since <= 0)
+            since = time;
+        return;
+    }
+    if (since > 0 && time - since > 0.2) {
+        const std::string what = projector ? "projector " + std::to_string(projector) : std::string("preview and program monitors");
+        char line[256];
+        std::snprintf(line, sizeof line, "window pictures held back %.1f s (%s): the interface had not finished reading",
+                      time - since, what.c_str());
+        m_lateLog.add(line);
+    }
+    since = 0;
+}
+
 std::uint64_t Engine::interfaceReadsDoneLocked() const
 {
     /* A read may have begun and not been signalled yet: the interface's next
@@ -1054,12 +1138,10 @@ std::vector<Engine::ProjectorDraw> Engine::dueProjectors(const RenderState &stat
             p.states = {};
             p.generation = ++m_projectorGeneration;
         }
-        int slot = (p.latest + 1 + kOutputSlots) % kOutputSlots;
-        for (int i = 0; i < kOutputSlots && p.states[slot].interfacePending; ++i)
-            slot = (slot + 1) % kOutputSlots;
-        if (p.states[slot].interfaceValue)
-            m_context->waitOnQueue(m_interfaceFence.Get(), p.states[slot].interfaceValue,
-                                   "the interface to finish reading a projector picture", true);
+        const int slot = freeSlotLocked(p.states, p.latest);
+        noteHeldLocked(p.heldSince, slot, time, id);
+        if (slot < 0)
+            continue;
         draws.push_back({projector, p.spec, p.ring.textures[slot].Get(), width, height, slot});
     }
     return draws;
@@ -1602,26 +1684,24 @@ void Engine::renderFrame(const RenderState &state, double time)
 
     RenderGraph graph(*m_context, *m_pool);
 
-    /* The next slot after the newest that the interface is not in the
-     * middle of reading; the GPU waits until its submitted reads are done. */
-    int slot = (m_latestSlot.load() + 1 + kOutputSlots) % kOutputSlots;
+    /* The monitors' picture this frame, when the interface has one free. */
+    int slot = -1;
     {
         std::lock_guard lock(m_ringMutex);
-        for (int i = 0; i < kOutputSlots && m_slotStates[slot].interfacePending; ++i)
-            slot = (slot + 1) % kOutputSlots;
-        if (m_slotStates[slot].interfaceValue)
-            m_context->waitOnQueue(m_interfaceFence.Get(), m_slotStates[slot].interfaceValue,
-                                   "the interface to finish reading the preview", true);
+        slot = freeSlotLocked(m_slotStates, m_latestSlot.load());
+        noteHeldLocked(m_monitorHeldSince, slot, time, 0);
     }
     /* The monitors are 8-bit sRGB views of linear canvases composited in
      * the frame. */
     const RGTextureDesc monitorDesc{m_ringWidth, m_ringHeight, kSdrFormat};
-    const RGHandle programMonitor = graph.importTexture(m_rings[0].textures[slot].Get(), monitorDesc,
-                                                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Program monitor");
-    const RGHandle previewMonitor = graph.importTexture(m_rings[1].textures[slot].Get(), monitorDesc,
-                                                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Preview monitor");
+    const auto importMonitor = [&](int ring, const char *name) {
+        return slot < 0 ? RGHandle{}
+                        : graph.importTexture(m_rings[ring].textures[slot].Get(), monitorDesc,
+                                              D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                              D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, name);
+    };
+    const RGHandle programMonitor = importMonitor(0, "Program monitor");
+    const RGHandle previewMonitor = importMonitor(1, "Preview monitor");
     const RGTextureDesc canvasDesc{m_ringWidth, m_ringHeight, kCanvasFormat};
     Compositor::Targets targets;
     targets.program = graph.createTexture(canvasDesc, "Program");
@@ -1637,8 +1717,9 @@ void Engine::renderFrame(const RenderState &state, double time)
     m_compositor.beginFrame(state);
     /* The monitors are SDR: HDR sources are tone mapped in this canvas. */
     m_compositor.buildCanvas(frame, state, view, targets, m_ringWidth, m_ringHeight, lookup, true);
-    addMonitorPass(graph, targets.program, programMonitor);
-    if (targets.preview.valid())
+    if (programMonitor.valid())
+        addMonitorPass(graph, targets.program, programMonitor);
+    if (previewMonitor.valid() && targets.preview.valid())
         addMonitorPass(graph, targets.preview, previewMonitor);
     ThumbSlot *thumbSlot = addThumbnailPass(graph, frame, state, view, lookup);
     const std::vector<ThumbSlot *> previewSlots = addSourcePreviewPasses(graph, frame, sources, lookup);
@@ -1772,11 +1853,14 @@ void Engine::renderFrame(const RenderState &state, double time)
     m_lateNote.slowest = m_compositor.slowestSource();
     for (const auto &finish : frame.beforeExecute)
         finish();
+    /* Mostly the wait for the title server's frames. */
+    const long long sourcesEnd = qpc();
+    m_lateNote.sourcesMs = double(sourcesEnd - buildEnd) * 1000.0 / double(m_tickFrequency);
     graph.execute(list);
     if (thumbSlot)
         copyToReadback(list, *thumbSlot);
-    for (const ThumbSlot *slot : previewSlots)
-        copyToReadback(list, *slot);
+    for (const ThumbSlot *used : previewSlots)
+        copyToReadback(list, *used);
     PluginVideoFilters::instance().record(list);
 
     m_context->endGpuTimer(list);
@@ -1799,8 +1883,10 @@ void Engine::renderFrame(const RenderState &state, double time)
      * queue waits for before sampling. */
     {
         std::lock_guard lock(m_ringMutex);
-        m_slotStates[slot].producedValue = fence;
-        m_latestSlot = slot;
+        if (slot >= 0) {
+            m_slotStates[slot].producedValue = fence;
+            m_latestSlot = slot;
+        }
         for (const ProjectorDraw &draw : projected) {
             draw.projector->states[draw.slot].producedValue = fence;
             draw.projector->latest = draw.slot;
@@ -1809,7 +1895,7 @@ void Engine::renderFrame(const RenderState &state, double time)
     ++m_serial;
 
     const double cpuMs = double(qpc() - cpuStart) * 1000.0 / double(m_tickFrequency);
-    m_lateNote.submitMs = double(qpc() - buildEnd) * 1000.0 / double(m_tickFrequency);
+    m_lateNote.submitMs = double(qpc() - sourcesEnd) * 1000.0 / double(m_tickFrequency);
     std::lock_guard lock(m_statsMutex);
     m_stats.cpuFrameMs = m_stats.cpuFrameMs * 0.9 + cpuMs * 0.1;
     m_stats.gpuFrameMs = m_context->lastGpuFrameMs();
@@ -1871,7 +1957,10 @@ void Engine::run()
         }
 
         const long long frameStart = qpc();
+        /* How late the thread woke for this tick. */
+        const double wokeLateMs = double(std::max(0ll, frameStart - next)) * 1000.0 / double(m_tickFrequency);
         m_lateNote = {};
+        t_slowSourceNote.clear();
         try {
             /* The nominal time of the tick, not the time the thread woke:
              * encoders stamp frames with it. */
@@ -1882,6 +1971,7 @@ void Engine::run()
         } catch (const std::exception &) {
             /* A failed frame (device removed, out of memory) is skipped;
              * stats show the drop. */
+            m_lateLog.add("a frame failed (device removed or out of memory)");
             std::lock_guard lock(m_statsMutex);
             ++m_stats.lateFrames;
         }
@@ -1906,20 +1996,29 @@ void Engine::run()
             const long long missed = target - tick;
             tick = target;
             next = tickTime(tick);
-            /* Long stalls are rare and worth a line: which tick, how long the
-             * frame itself took, and how many ticks were lost. */
-            /* Where the frame's time went: on-air update, waiting for the
-             * GPU to free a frame, building (and the slowest source in it),
-             * executing and submitting the graph. */
-            if (missed > 1)
-                std::fprintf(stderr,
-                             "[engine] %.3f s: %lld ticks missed (frame took %.1f ms: on air %.1f, GPU wait %.1f, "
-                             "build %.1f [slowest source %llu %s %.1f], execute %.1f)\n",
-                             media::seconds_from_qpc(frameStart), missed,
-                             double(now - frameStart) * 1000.0 / double(m_tickFrequency), m_lateNote.onAirMs,
-                             m_lateNote.waitMs, m_lateNote.buildMs, (unsigned long long)m_lateNote.slowest.id,
-                             m_lateNote.slowest.id ? source_kind_id(m_lateNote.slowest.kind) : "-",
-                             m_lateNote.slowest.ms, m_lateNote.submitMs);
+            /* One line for each: which tick, how long the frame took and
+             * where the time went: waking, on-air update, waiting for the GPU
+             * to free a frame, building (and the slowest source in it),
+             * waiting for sources' pictures, executing and submitting. */
+            if (missed > 0) {
+                double gpuMs = 0;
+                {
+                    std::lock_guard lock(m_statsMutex);
+                    gpuMs = m_stats.gpuFrameMs;
+                }
+                char line[384];
+                std::snprintf(line, sizeof line,
+                              "%.3f s\t%lld missed\tframe %.1f ms (woke late %.1f, on air %.1f, GPU wait %.1f, "
+                              "build %.1f [slowest source %llu %s %.1f], sources wait %.1f, execute %.1f)\t"
+                              "GPU frame %.1f ms",
+                              media::seconds_from_qpc(frameStart), missed,
+                              double(now - frameStart) * 1000.0 / double(m_tickFrequency), wokeLateMs,
+                              m_lateNote.onAirMs, m_lateNote.waitMs, m_lateNote.buildMs,
+                              (unsigned long long)m_lateNote.slowest.id,
+                              m_lateNote.slowest.id ? source_kind_id(m_lateNote.slowest.kind) : "-",
+                              m_lateNote.slowest.ms, m_lateNote.sourcesMs, m_lateNote.submitMs, gpuMs);
+                m_lateLog.add(t_slowSourceNote.empty() ? line : (std::string(line) + "\t" + t_slowSourceNote).c_str());
+            }
             std::lock_guard lock(m_statsMutex);
             m_stats.lateFrames += std::uint64_t(missed);
         }

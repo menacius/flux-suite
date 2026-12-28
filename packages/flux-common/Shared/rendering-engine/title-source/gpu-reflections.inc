@@ -116,9 +116,11 @@ float4 trace(float3 position, float3 normal, float depth)
             float3 hit = start + direction * high;
             float hitDepth = dot(hit - cameraEye, cameraForward);
             float2 hitUv = uv_of(hit, hitDepth);
-            float found = surfaceImage.SampleLevel(pointSampler, hitUv, 0.0).r;
-            /* The ray only passed behind a silhouette: keep marching. */
-            if (found <= 0.0 || abs(hitDepth - found) > depth * 0.006) {
+            float4 seen = surfaceImage.SampleLevel(pointSampler, hitUv, 0.0);
+            /* The ray only passed behind a silhouette, or came from the
+             * back of what is seen there: keep marching. */
+            if (seen.r <= 0.0 || abs(hitDepth - seen.r) > depth * 0.006 ||
+                dot(decode_normal(seen.gb), direction) > -0.05) {
                 previous = t;
                 continue;
             }
@@ -135,8 +137,8 @@ float4 PSTrace(VertDataOut v) : TARGET
 {
     float4 surface = surfaceImage.SampleLevel(pointSampler, v.uv, 0.0);
     float depth = surface.r;
-    float packed = abs(surface.a);
-    float strength = floor(packed) / 255.0;
+    float packedValue = abs(surface.a);
+    float strength = floor(packedValue) / 255.0;
     if (depth <= 0.0 || strength <= 0.0)
         return float4(0.0, 0.0, 0.0, 0.0);
     float3 normal = decode_normal(surface.gb);
@@ -155,10 +157,10 @@ float4 PSTrace(VertDataOut v) : TARGET
 float4 soften(float2 uv, float2 axis)
 {
     float4 surface = surfaceImage.SampleLevel(pointSampler, uv, 0.0);
-    float packed = abs(surface.a);
-    if (surface.r <= 0.0 || packed < 1.0)
+    float packedValue = abs(surface.a);
+    if (surface.r <= 0.0 || packedValue < 1.0)
         return float4(0.0, 0.0, 0.0, 0.0);
-    float roughness = saturate(frac(packed) / 0.9);
+    float roughness = saturate(frac(packedValue) / 0.9);
     /* A planar mirror has no hit border to hide and may stay crisp. */
     float radius = ((surface.a < 0.0 ? 1.0 : 6.0) + roughness * 70.0) *
         canvasSize.y / 1080.0;
@@ -273,10 +275,12 @@ static gs_texture_t *composite_gpu_reflections(
     const fxm::transform3d::CameraRenderState &camera,
     const GpuPlanarMirror &mirror, gs_texture_t *planar, gs_texture_t *color)
 {
+    static const std::string reflection_source =
+        gpu_effect_source_for_device(kGpuReflectionEffect);
     if (!session->reflection_effect &&
         !ensure_session_shader_effect(
             session, session->reflection_effect, "core:reflections",
-            "GPU reflections", kGpuReflectionEffect,
+            "GPU reflections", reflection_source.c_str(),
             "obs-fxm-gpu-reflections.effect", &session->reflection_effect))
         return nullptr;
     gs_effect_t *effect = session->reflection_effect;

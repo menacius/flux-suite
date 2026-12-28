@@ -1699,8 +1699,8 @@ float4 PSRuntimeSceneMask(VertDataOut v) : TARGET {
         sceneUv.x < 0.0 || sceneUv.y < 0.0 ||
         sceneUv.x > 1.0 || sceneUv.y > 1.0)
         return float4(0.0, 0.0, 0.0, 0.0);
-    int countX = (int)clamp(ceil(length(stepX * sceneCapturePixels) - 0.01), 1.0, 8.0);
-    int countY = (int)clamp(ceil(length(stepY * sceneCapturePixels) - 0.01), 1.0, 8.0);
+    int countX = int(clamp(ceil(length(stepX * sceneCapturePixels) - 0.01), 1.0, 8.0));
+    int countY = int(clamp(ceil(length(stepY * sceneCapturePixels) - 0.01), 1.0, 8.0));
     float4 rgba = float4(0.0, 0.0, 0.0, 0.0);
     for (int y = 0; y < countY; y++) {
         for (int x = 0; x < countX; x++) {
@@ -1709,7 +1709,7 @@ float4 PSRuntimeSceneMask(VertDataOut v) : TARGET {
             rgba += sceneImage.SampleLevel(linearSampler, uv, 0.0);
         }
     }
-    rgba /= (float)(countX * countY);
+    rgba /= float(countX * countY);
     float coverage = maskImage.Sample(linearSampler, v.uv).a;
     rgba.rgb *= (rgba.a > 0.0) ? (1.0 / rgba.a) : 0.0;
     rgba.a *= coverage;

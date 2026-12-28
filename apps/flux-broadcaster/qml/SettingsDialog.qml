@@ -251,6 +251,12 @@ FluxWindow {
                         checked: dialog.values.startMaximized === true
                         onToggled: (on) => AppSettings.setValue("startMaximized", on)
                     }
+                    Toggle {
+                        text: qsTr("Never let the computer sleep")
+                        hint: qsTr("While Flux Broadcaster runs, the computer does not go to sleep by itself and the screens stay on. Sleep chosen by hand still works.")
+                        checked: dialog.values.keepAwake === true
+                        onToggled: (on) => AppSettings.setValue("keepAwake", on)
+                    }
                     Divider {}
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -384,46 +390,52 @@ FluxWindow {
                     id: appearancePage
                     spacing: 14
                     readonly property var scales: [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+                    property int tab: 0
                     Heading { text: qsTr("Appearance") }
                     Where { text: qsTr("Kept for the app, whatever the scene collection and profile.") }
+                    FormTabs {
+                        labels: [qsTr("Installed"), qsTr("Online themes")]
+                        current: appearancePage.tab
+                        controlled: true
+                        onPicked: (index) => appearancePage.tab = index
+                    }
+                    ContentList {
+                        visible: appearancePage.tab === 1
+                        Layout.fillWidth: true
+                        type: "theme"
+                    }
+                    ColumnLayout {
+                        visible: appearancePage.tab === 0
+                        Layout.fillWidth: true
+                        spacing: 14
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 6
                         Label { text: qsTr("Theme") }
-                        Flow {
+                        Rectangle {
                             Layout.fillWidth: true
-                            spacing: 4
-                            Repeater {
-                                model: Themes.themes
-                                delegate: Rectangle {
-                                    id: themeChoice
-                                    required property var modelData
-                                    readonly property bool picked: Themes.selected === modelData.id
-                                    width: themeRow.implicitWidth + 20
-                                    height: 28
-                                    radius: Theme.r(4)
-                                    color: picked ? Theme.selection : themeHover.hovered ? Theme.hover : Theme.button
-                                    border.color: picked ? Theme.accent : Theme.border
-                                    HoverHandler { id: themeHover; cursorShape: Qt.PointingHandCursor }
-                                    TapHandler { onTapped: Themes.select(themeChoice.modelData.id) }
-                                    Row {
-                                        id: themeRow
-                                        anchors.centerIn: parent
-                                        spacing: 6
-                                        FluxIcon {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            visible: !themeChoice.modelData.builtin
-                                            name: "palette"
-                                            size: 14
-                                            color: themeChoice.picked ? Theme.bright : Theme.muted
-                                        }
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: themeChoice.modelData.name
-                                            color: themeChoice.picked ? Theme.bright : Theme.text
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.fontSize
-                                        }
+                            implicitHeight: themeList.implicitHeight + 8
+                            radius: Theme.r(6)
+                            color: Theme.raised
+                            border.color: Theme.border
+                            ColumnLayout {
+                                id: themeList
+                                x: 4
+                                y: 4
+                                width: parent.width - 8
+                                spacing: 2
+                                Repeater {
+                                    model: Themes.themes
+                                    delegate: SelectableRow {
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        height: 30
+                                        Layout.preferredHeight: 30
+                                        iconName: "palette"
+                                        label: modelData.name
+                                        detail: modelData.builtin ? qsTr("Built in") : qsTr("In the themes folder")
+                                        selected: Themes.selected === modelData.id
+                                        onClicked: Themes.select(modelData.id)
                                     }
                                 }
                             }
@@ -546,6 +558,7 @@ FluxWindow {
                         }
                         Hint { text: qsTr("Dots that a plugin puts on its dock's tab, such as a call in progress.") }
                     }
+                    }
                     Item { Layout.fillHeight: true }
                 }
 
@@ -636,6 +649,18 @@ FluxWindow {
                         enabled: available
                         checked: available && dialog.values.rayReconstruction === true
                         onToggled: (on) => AppSettings.setValue("rayReconstruction", on)
+                    }
+                    Divider {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Passes per frame in graphics virtual sets") }
+                        Choices {
+                            options: [1, 2, 3, 4].map(n => ({ value: n, label: String(n) }))
+                            current: Number(dialog.values.rayPasses ?? 2)
+                            onChosen: (value) => AppSettings.setValue("rayPasses", value)
+                        }
+                        Hint { text: qsTr("While a camera moves, each frame is ray traced this many times: more passes give less noise and cost the GPU more. A still picture only takes them until it is finished. With Ray Reconstruction or upscaling on, one pass is used.") }
                     }
                     Divider {}
                     ColumnLayout {
@@ -1157,7 +1182,25 @@ FluxWindow {
                     property string log: ""
                     function refresh() { list = EngineController.plugins(); log = EngineController.pluginLog() }
                     Component.onCompleted: refresh()
+                    property int tab: 0
                     Heading { text: qsTr("Plugins") }
+                    FormTabs {
+                        labels: [qsTr("Installed"), qsTr("Online plugins")]
+                        current: pluginsPage.tab
+                        controlled: true
+                        onPicked: (index) => { pluginsPage.tab = index; pluginsPage.refresh() }
+                    }
+                    ContentList {
+                        visible: pluginsPage.tab === 1
+                        Layout.fillWidth: true
+                        type: "plugin"
+                    }
+                    Item { Layout.fillHeight: true; visible: pluginsPage.tab === 1 }
+                    ColumnLayout {
+                        visible: pluginsPage.tab === 0
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 10
                     Where { text: qsTr("DLLs in the plugins folder of the data folder, or next to the program, load at start-up. They add sources, filters, docks and remote control requests (the Flux Broadcaster plugin SDK, a C interface). One that is off is not loaded.") }
                     RowLayout {
                         spacing: 6
@@ -1268,6 +1311,7 @@ FluxWindow {
                         }
                     }
                     Item { Layout.fillHeight: true; visible: pluginsPage.log === "" }
+                    }
                 }
 
                 /* About */

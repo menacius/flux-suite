@@ -10,15 +10,21 @@ Slider {
         x: control.leftPadding
         y: control.topPadding + control.availableHeight / 2 - height / 2
         width: control.availableWidth
-        height: 3
-        radius: Theme.r(1.5)
+        height: Theme.relief > 0 ? 6 : 3
+        radius: Theme.r(height / 2)
         color: Theme.border
-        Rectangle { width: control.visualPosition * parent.width; height: parent.height; radius: Theme.r(1.5); color: control.enabled ? Theme.accent : Theme.disabled }
+        Relief { sunken: true }
+        Rectangle {
+            width: control.visualPosition * parent.width; height: parent.height; radius: parent.radius
+            color: control.enabled ? Theme.accent : Theme.disabled
+            Relief {}
+        }
     }
     handle: Rectangle {
         x: control.leftPadding + control.visualPosition * (control.availableWidth - width)
         y: control.topPadding + control.availableHeight / 2 - height / 2
-        width: 12; height: 12; radius: Theme.r(6)
+        width: Theme.relief > 0 ? 15 : 12; height: width; radius: Theme.r(width / 2)
         color: control.pressed ? Theme.handlePressed : Theme.handle; border.color: Theme.handleBorder
+        Relief {}
     }
 }

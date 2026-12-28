@@ -26,17 +26,17 @@ int main(int argc, char **argv)
         QObject::connect(uncue, &QPushButton::clicked, [&] { ++uncues; });
         view.resize(500, 180); view.show();
         QApplication::processEvents(); QApplication::processEvents();
-        require(form->rowCount() == 3, "The native buttons must share one form row");
-        auto *label = qobject_cast<QLabel *>(form->itemAt(1, QFormLayout::LabelRole)->widget());
+        require(form->rowCount() == 4, "The native buttons must share one form row");
+        auto *label = qobject_cast<QLabel *>(form->itemAt(2, QFormLayout::LabelRole)->widget());
         require(label && label->text() == fxm_tr("OBSTitles.SettingsButtons"), "Left-side label");
         require(cue->parentWidget() == uncue->parentWidget(), "Both buttons share a container");
         require(cue->isVisible() && uncue->isVisible(), "Both buttons remain visible");
         require(cue->y() == uncue->y() && cue->x() < uncue->x(), "Cue and Uncue are horizontal");
-        require(form->itemAt(2, QFormLayout::FieldRole)->widget() == following, "Preserve following properties");
+        require(form->itemAt(3, QFormLayout::FieldRole)->widget() == following, "Preserve following properties");
         cue->click(); uncue->click();
         require(cues == 1 && uncues == 1, "Preserve original signal handlers");
         SourceSettingsButtonsLayout::arrange(&view);
-        require(form->rowCount() == 3, "Refresh must not duplicate the controls");
+        require(form->rowCount() == 4, "Refresh must not duplicate the controls");
     }
     // Same button text in another source/plugin must not be rearranged.
     QWidget unrelated;

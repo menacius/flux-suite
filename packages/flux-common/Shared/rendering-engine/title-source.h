@@ -93,6 +93,11 @@ bool title_source_ray_reconstruction_installed();
  * 0 (full size) to 4 (a third of it). */
 void title_source_set_upscaling(int upscaler, int quality);
 bool title_source_upscaler_installed(int upscaler);
+/* How many passes a program's ray traced set gets each frame until its picture
+ * is finished (1 to 4; 2 without a host's choice). More of them: less noise in
+ * a moving camera's picture, more GPU. Ray Reconstruction and the upscalers
+ * always take one. */
+void title_source_set_ray_passes(int passes);
 /* The process only feeds a live program: no draw may take long. */
 void title_source_set_live_host();
 /* Whether the host draws the source at all. One it does not only keeps its
@@ -392,6 +397,9 @@ bool title_gpu_render_session_submit_gpu_cached_prefix(
 #define PROP_SCENE_MASK_PREFIX "scene_mask_"
 #define PROP_SCENE_MASK_CLIP_TO_BOUNDS "scene_masks_clip_to_bounds"
 #define PROP_CAMERA_OVERRIDE "camera_override"
+/* "portrait": the source draws the title's portrait design. It follows the
+ * cues of a source of the same title that draws the landscape one. */
+#define PROP_TITLE_FORMAT "title_format"
 /* Cameras the host plays and adjusts: an array of {id, timed, mode (0 once,
  * 1 loop, 2 bounce), start (seconds of the video clock), from, rate, length,
  * begin (title time of the move's start), right, up, forward, pan, tilt, zoom,

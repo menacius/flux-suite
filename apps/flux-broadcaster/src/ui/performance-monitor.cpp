@@ -220,7 +220,8 @@ void PerformanceMonitor::sample()
             const std::uint64_t count = since(QStringLiteral("encode ") + letter,
                                               map.value(QStringLiteral("skipped")).toULongLong());
             encodeSkipped.insert(letter, qulonglong(count));
-            skipped += count;
+            /* A late tick is missed by every encode: not added up. */
+            skipped = std::max<std::uint64_t>(skipped, count);
         }
         for (const QVariant &output : status) {
             const QVariantMap map = output.toMap();

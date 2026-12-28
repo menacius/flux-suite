@@ -1,0 +1,33 @@
+{
+    "name": "Studio Graphite",
+    "extends": "dark",
+    "dark": true,
+    "colors": {
+        "gutter": "#1d1d1f",
+        "input": "#242427",
+        "window": "#3a3a3e",
+        "raised": "#46464b",
+        "button": "#505056",
+        "hover": "#5f5f66",
+        "border": "#28282b",
+        "borderStrong": "#18181a",
+        "disabled": "#7b7b82",
+        "muted": "#b8b8bf",
+        "text": "#e8e8ec",
+        "bright": "#ffffff",
+        "accent": "#3d8bf2",
+        "accentHover": "#57a0ff",
+        "accentPressed": "#2c6fca",
+        "accentText": "#a5caff",
+        "accentBright": "#6aacff",
+        "selection": "#2a4a74",
+        "onAccent": "#ffffff",
+        "knob": "#f4f4f6",
+        "handle": "#d6d6dc",
+        "handleBorder": "#17171a"
+    },
+    "shape": {
+        "roundness": 1.0,
+        "relief": 0.85
+    }
+}

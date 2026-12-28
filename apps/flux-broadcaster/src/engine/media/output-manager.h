@@ -4,7 +4,7 @@
  *
  * An output is a stream, a recording or a replay buffer of one feed (a
  * canvas, or one source for an ISO recording). Outputs whose feed, size and
- * encoder settings are the same share one encode: one NVENC session and
+ * encoder settings are the same share one encode: one video encoder and
  * one audio encoder, whose packets every output of the group muxes. The
  * first output of a group brings its encoders up; the last one to stop
  * shuts them down. Within a group, video and audio share time zero: the
@@ -13,7 +13,7 @@
 #include "audio-encoder.h"
 #include "audio-mixer.h"
 #include "muxer.h"
-#include "nvenc-encoder.h"
+#include "video-encoder.h"
 #include "replay-buffer.h"
 
 #include <map>
@@ -49,6 +49,8 @@ struct OutputStatus {
     int encode = -1;      /* index into encodes() */
     std::string lastSaved; /* replay */
     int audioTrack = 0;
+    /* Pictures repeated (see VideoEncoderStats) since the output started. */
+    std::uint64_t repeated = 0;
 };
 
 struct EncodeInfo {
@@ -90,7 +92,7 @@ public:
     /* Replay buffer `id`: writes the buffered seconds to target. */
     bool saveReplay(const std::string &id, const MuxerSettings &target, std::string &error);
 
-    static std::string encoderLabel(const VideoEncoderSettings &video);
+    static std::string encoderLabel(const VideoEncoderSettings &video, const std::string &encoder);
 
 private:
     struct Group;

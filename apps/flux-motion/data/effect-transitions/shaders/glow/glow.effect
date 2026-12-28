@@ -24,4 +24,4 @@ float4 PSGlow(VertDataOut v) : TARGET
     return float4(base.rgb + glow.rgb * remaining, base.a + glow.a * remaining);
 }
 
-technique Draw { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSGlow(v_in); } }
+technique Draw { pass { vertex_shader = VSDefault(v); pixel_shader = PSGlow(v); } }

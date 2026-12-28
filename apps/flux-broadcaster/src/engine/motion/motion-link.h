@@ -87,7 +87,7 @@ public:
      * join: the key of another source of the title, which the new one joins
      * where it is in its cue (protocol 8). */
     bool attach(const std::string &key, const std::string &titleId, HANDLE releaseFence, const std::string &join, Listener listener,
-                std::string *error);
+                std::string *error, bool portrait = false);
     void detach(const std::string &key);
     void cue(const std::string &key, int row = -1, bool reload = false);
 
@@ -100,6 +100,8 @@ public:
     void setRayReconstruction(bool on);
     /* And upscaled: 0 not, 1 DLSS, 2 FSR; quality 0 (full size) to 4. */
     void setUpscaling(int upscaler, int quality);
+    /* Passes a frame of an unfinished ray traced set, 1 to 4. */
+    void setRayPasses(int passes);
     void setGrid(std::pair<std::int64_t, std::uint32_t> grid);
     void uncue(const std::string &key);
     /* Whether the title under key is shown anywhere (protocol 5): the server
@@ -180,6 +182,7 @@ private:
     bool m_rayTracing = true;
     bool m_rayReconstruction = false;
     std::pair<int, int> m_upscaling{0, 1};
+    int m_rayPasses = 2;
     std::int64_t m_launchedOrigin = 0; /* the grid the running server was started with */
     std::uint32_t m_launchedFps = 0;
 

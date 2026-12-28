@@ -18,7 +18,7 @@ Item {
     property bool inStack: false
 
     /* Along its split: the area's direction, or across it in a stack. */
-    readonly property bool horizontal: (area === "bottom") !== inStack
+    readonly property bool horizontal: (manager ? manager.isRow(area) : area === "bottom") !== inStack
     SplitView.fillWidth: horizontal && fill
     SplitView.fillHeight: !horizontal && fill
     SplitView.preferredWidth: horizontal ? (size > 0 ? size : 300) : -1
@@ -121,6 +121,7 @@ Item {
                         height: 26
                         radius: Theme.r(4)
                         color: active ? Theme.window : tabHover.hovered ? Theme.hover : "transparent"
+                        Relief { visible: Theme.relief > 0 && tab.active }
                         /* The active tab's mark, on the side facing the dock. */
                         Rectangle {
                             visible: tab.active
@@ -187,8 +188,8 @@ Item {
                         DragHandler {
                             enabled: !slot.manager.locked
                             target: null
-                            onCentroidChanged: if (active) slot.manager.dragMoved(tab.modelData, centroid.scenePosition)
-                            onActiveChanged: if (!active) slot.manager.dragFinished(tab.modelData, centroid.scenePosition)
+                            onCentroidChanged: if (active) slot.manager.dragMoved(tab.modelData, centroid.scenePosition, slot.Window.window)
+                            onActiveChanged: if (!active) slot.manager.dragFinished(tab.modelData, centroid.scenePosition, slot.Window.window)
                         }
                     }
                 }
@@ -262,6 +263,18 @@ Item {
                 iconName: "layout"
                 label: qsTr("Detach %1").arg(slot.manager.dockNames[slot.current] || "")
                 onClicked: { tabMenu.close(); slot.manager.detach(slot.current) }
+            }
+            SelectableRow {
+                width: 210
+                visible: !slot.manager.locked
+                iconName: "app-window"
+                readonly property bool away: (slot.manager.revision, slot.manager.inWindow(slot.current))
+                label: away ? qsTr("Back to the main window") : qsTr("Move to a new window")
+                onClicked: {
+                    tabMenu.close()
+                    if (away) slot.manager.dockBack(slot.current)
+                    else slot.manager.popOut(slot.current)
+                }
             }
             SelectableRow {
                 width: 210

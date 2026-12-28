@@ -15,12 +15,27 @@ sudo apt install build-essential cmake ninja-build pkg-config \
   qt6-base-dev qt6-svg-dev qt6-websockets-dev qt6-multimedia-dev libqt6sql6-sqlite \
   libcairo2-dev libpango1.0-dev libobs-dev \
   libavcodec-dev libavformat-dev libavutil-dev libswscale-dev \
-  libswresample-dev libgl1-mesa-dev ffmpeg unzip
+  libswresample-dev libssl-dev libgl1-mesa-dev ffmpeg unzip
 ```
 
 Qt 6.5 or newer is required by Flux Encoder and Flux Suite. A distro with an
 older Qt can use an official Qt SDK by adding its prefix to
 `CMAKE_PREFIX_PATH`.
+
+## What Linux does not have yet
+
+- Flux Broadcaster is Windows only (Direct3D 12, Media Foundation, WASAPI).
+- Flux Render (ray tracing of virtual sets, its denoiser and upscalers) is
+  Direct3D 12 only; Flux Motion and the OBS plugin build without it.
+- IES light profiles are not applied: libobs takes no uniform arrays on OpenGL.
+
+## Shaders
+
+libobs translates the effects to GLSL, and takes less HLSL than Direct3D does.
+In shader text write `float(x)` and not `(float)x`, `if (x < 0.0) discard;`
+and not `clip(x)`, keep GLSL reserved words (`active`, `flat`, `packed`) out
+of variable names, and give `VSDefault(...)` in a technique the name of the
+function's parameter. Loop attributes are stripped at run time.
 
 ## Clean suite build
 

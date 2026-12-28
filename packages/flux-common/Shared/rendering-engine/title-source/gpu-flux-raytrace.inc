@@ -947,7 +947,7 @@ static gs_texture_t *render_gpu_flux_run(TitleGpuRenderSession *session, const T
     const bool finished = !moved && !loaded && state->bridge->converged(settings);
     const int passes = finished                                               ? 1
                        : loaded && !g_live_host.load(std::memory_order_relaxed) ? 16
-                       : program || dragged                                   ? (reconstructing ? 1 : 2)
+                       : program || dragged ? (reconstructing ? 1 : g_ray_passes.load(std::memory_order_relaxed))
                        : !moved                                               ? 4
                        : session->scene_mask_placeholder_preview_enabled      ? 6
                        : reconstructing                                       ? 8

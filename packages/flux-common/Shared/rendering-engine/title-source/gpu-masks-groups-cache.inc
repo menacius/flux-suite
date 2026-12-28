@@ -2013,9 +2013,12 @@ static bool ensure_gpu_session_objects(TitleGpuRenderSession *session,
         session->last_error = "Could not allocate GPU render targets.";
         return false;
     }
+    /* Static: a queued compile job keeps the pointer. */
+    static const std::string blit_source =
+        gpu_effect_source_for_device(kGpuFrameBlitEffect);
     if (!ensure_session_shader_effect(
             session, session->blit_effect, "core:frame-blit",
-            "GPU frame blit", kGpuFrameBlitEffect,
+            "GPU frame blit", blit_source.c_str(),
             "obs-fxm-gpu-frame-blit.effect", &session->blit_effect))
         return false;
     if (!session->effect_registry)

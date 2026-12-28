@@ -41,6 +41,12 @@ Lohmann) and Mbed TLS (copyright the Mbed TLS Contributors). The license texts a
 `LICENSES/usrsctp-BSD-3-Clause.txt`, `LICENSES/nlohmann-json-MIT.txt` and
 `LICENSES/mbedTLS-License.txt`.
 
+Flux Broadcaster can encode H.264 on the processor with x264 (core 164,
+https://code.videolan.org/videolan/x264), copyright (C) 2003-2025 x264 project,
+GNU General Public License version 2 or later, shipped as built by obs-deps
+(https://github.com/obsproject/obs-deps) in `libx264-164.dll`; used here under
+`LICENSES/GPL-3.0-or-later.txt`.
+
 Ray traced virtual sets can be upscaled by AMD FSR 3.1, from the AMD FidelityFX
 SDK 1.1.4 (https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK),
 copyright (C) 2024 Advanced Micro Devices, Inc., MIT License, shipped unmodified

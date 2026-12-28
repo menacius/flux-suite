@@ -14,6 +14,7 @@
 #include "engine/media/audio-filters.h"
 
 #include "engine/media/audio-mixer.h"
+#include "engine/media/encoding-profiles.h"
 
 #include <QObject>
 #include <array>
@@ -39,8 +40,8 @@ class OutputController : public QObject {
     /* Each output's settings (no secrets): id, name, kind, goLive, protocol,
      * server, hasKey, folder, format, feed, feedLabel, width, height, codec, color,
      * rateControl, bitrate, cq, preset, keyframeSeconds, audioBitrate,
-     * replaySeconds,
-     * enabled, downstreamKeys, hotkeys. */
+     * replaySeconds, profile (the encoding profile its settings are, "" for
+     * settings of its own), enabled, downstreamKeys, hotkeys. */
     Q_PROPERTY(QVariantList outputs READ outputs NOTIFY outputsChanged)
     /* Output id -> state (off, connecting, live, reconnecting, failed), time,
      * kbps, dropped, droppedPercent, megabytes, error, target, encode
@@ -58,8 +59,6 @@ class OutputController : public QObject {
     /* The worst connection of the Go Live streams that run: 4 excellent,
      * 3 good, 2 fair, 1 poor, 0 no connection, -1 none runs or not known. */
     Q_PROPERTY(int connectionQuality READ connectionQuality NOTIFY statusChanged)
-    Q_PROPERTY(bool encoderAvailable READ encoderAvailable CONSTANT)
-    Q_PROPERTY(QString encoderProblem READ encoderProblem CONSTANT)
     /* The mixer: every source with sound that is in the program or the
      * preview, and the global audio sources: [{id, source, kind, name, icon,
      * volumeDb, muted, monitor, monitorFeedback, offsetMs, active (in the
@@ -104,8 +103,6 @@ public:
     bool live() const;
     QString liveTime() const;
     int connectionQuality() const;
-    bool encoderAvailable() const { return m_encoderAvailable; }
-    QString encoderProblem() const { return m_encoderProblem; }
     QVariantList channels() const;
     QVariantMap channelStatus() const;
     QVariantMap monoSounds() const;
@@ -166,6 +163,21 @@ public:
 
     /* Keys as in `outputs`. Encoder settings apply the next time the output starts. */
     Q_INVOKABLE void setOutputSetting(const QString &id, const QString &key, const QVariant &value);
+    /* The video encoders of this computer, one entry for each on each GPU:
+     * [{id: "nvenc" | "mf" | "x264", gpu: name ("" for x264), codecs}]. */
+    Q_INVOKABLE QVariantList encoderChoices() const;
+    /* Copies an encoding profile (EncodingProfiles) into the output. */
+    Q_INVOKABLE void applyProfile(const QString &id, const QString &profile);
+    /* Keeps the output's encoder settings as a profile of the user's;
+     * returns its id. */
+    Q_INVOKABLE QString saveProfile(const QString &id, const QString &name);
+    /* What a measured upload speed can carry, for the Go Live streams that
+     * run at once: {streams, budgetKbps, profiles: [{id, name, summary,
+     * needsFps}]}. */
+    Q_INVOKABLE QVariantMap suggestProfiles(double uploadKbps) const;
+    /* The profile to every stream output that starts with Go Live; how many
+     * got it (running ones use it from their next start). */
+    Q_INVOKABLE int applyProfileToStreams(const QString &profile);
     /* Stream key, SRT stream id or WHIP bearer token. */
     Q_INVOKABLE void setOutputSecret(const QString &id, const QString &secret);
     Q_INVOKABLE void openOutputFolder(const QString &id) const;
@@ -224,9 +236,12 @@ private:
         int cq = 20;
         int preset = 5;
         double keyframeSeconds = 2.0;
+        QString encoder = QStringLiteral("auto"); /* auto, nvenc, mf, x264 */
+        QString gpu;                              /* "": the one that renders */
         int audioBitrate = 160;
         int audioTrack = 1; /* 1..6: the mixer track it carries */
 
+        QString profile;   /* the encoding profile last chosen */
         QString path;      /* the file being recorded */
         QString lastError; /* surfaced once */
     };
@@ -302,13 +317,23 @@ private:
     const Output *find(const QString &id) const;
     Output makeOutput(const QString &kind);
     bool startOutput(Output &output);
+    /* The size of what the output shows, {0, 0} when unknown. */
+    std::pair<int, int> sourceSize(const Output &output) const;
+    static void copyProfile(Output &output, const flux::broadcaster::media::EncodingProfile &profile,
+                            const std::pair<int, int> &source);
+    static int canvasFps();
+    /* A new canvas rate: outputs still as their chosen profile made them get
+     * its bitrate for that rate. */
+    void followCanvasRate();
+    static flux::broadcaster::media::EncodingSettings encodingSettings(const Output &output);
+    /* The profile the output's settings are: the one last chosen if they
+     * still are, else the first that fits; "" when none does. */
+    QString profileOf(const Output &output, const std::vector<flux::broadcaster::media::EncodingProfile> &profiles) const;
     QVariantList channelList(bool all, bool visibleOnly = true) const;
     QString stateName(const flux::broadcaster::media::OutputStatus &status) const;
     QString targetText(const Output &output) const;
 
     std::unique_ptr<flux::broadcaster::media::OutputManager> m_manager;
-    bool m_encoderAvailable = false;
-    QString m_encoderProblem;
     QString m_defaultFolder;
 
     std::vector<Output> m_outputs;

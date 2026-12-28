@@ -423,19 +423,19 @@ float4 PSScanlines(VertDataOut v_in) : TARGET
     float darken=1.0-saturate(amount)*(1.0-stripe);
     return mix_base(base,float4(base.rgb*darken,base.a));
 }
-technique LensDistortion { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSLensDistortion(v_in); } }
-technique ChromaticAberration { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSChromaticAberration(v_in); } }
-technique DirectionalBlur { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSDirectionalBlur(v_in); } }
-technique ZoomBlur { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSZoomBlur(v_in); } }
-technique RadialBlur { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSRadialBlur(v_in); } }
-technique Ripple { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSRipple(v_in); } }
-technique WaveWarp { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSWaveWarp(v_in); } }
-technique Pixelate { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSPixelate(v_in); } }
-technique EdgeDetect { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSEdgeDetect(v_in); } }
-technique Posterize { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSPosterize(v_in); } }
-technique Threshold { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSThreshold(v_in); } }
-technique Scanlines { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSScanlines(v_in); } }
-technique Draw { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSLensDistortion(v_in); } }
+technique LensDistortion { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSLensDistortion(v_in); } }
+technique ChromaticAberration { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSChromaticAberration(v_in); } }
+technique DirectionalBlur { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSDirectionalBlur(v_in); } }
+technique ZoomBlur { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSZoomBlur(v_in); } }
+technique RadialBlur { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSRadialBlur(v_in); } }
+technique Ripple { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSRipple(v_in); } }
+technique WaveWarp { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSWaveWarp(v_in); } }
+technique Pixelate { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSPixelate(v_in); } }
+technique EdgeDetect { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSEdgeDetect(v_in); } }
+technique Posterize { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSPosterize(v_in); } }
+technique Threshold { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSThreshold(v_in); } }
+technique Scanlines { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSScanlines(v_in); } }
+technique Draw { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSLensDistortion(v_in); } }
 )FXMFX";
 static constexpr const char *kEmbeddedVignetteEffect = R"FXMFX(uniform float4x4 ViewProj;
 uniform texture2d image;
@@ -724,7 +724,7 @@ float organic_noise(float2 p, float octaves)
     float norm = 0.0;
     float2 q = p;
     for (int i = 0; i < 5; ++i) {
-        if ((float)i >= octaves)
+        if (float(i) >= octaves)
             break;
         sum += grain_hash(q) * amp;
         norm += amp;
@@ -749,8 +749,8 @@ float film_vertical_scratch(float2 luv, float2 px, float frame, float id, float 
     float width = (0.0009 + 0.0065 * softness) * (1.0 + strength * (0.6 + id * 0.11));
     float broken = gate(hash1(float2(floor(px.y / max(12.0, scale * (3.0 + id))), floor(frame * 0.5) + id)),
                         0.42 + strength * 0.08, 0.16 + softness * 0.16);
-    float active = gate(hash1(float2(id, floor(frame * 0.12) + seed)), 0.64 - strength * 0.28, 0.05 + softness * 0.08);
-    return line_mask(luv.x, center, width) * broken * active;
+    float isActive = gate(hash1(float2(id, floor(frame * 0.12) + seed)), 0.64 - strength * 0.28, 0.05 + softness * 0.08);
+    return line_mask(luv.x, center, width) * broken * isActive;
 }
 
 float film_hair_fiber(float2 luv, float2 px, float frame, float strength)
@@ -759,8 +759,8 @@ float film_hair_fiber(float2 luv, float2 px, float frame, float strength)
     float wave = sin((luv.x * 15.0 + frame * 0.04 + seed) * (0.7 + falloff)) * 0.018 * strength;
     float fiber = line_mask(luv.y, y + wave, 0.0018 + 0.010 * softness);
     float segment = gate(hash1(float2(floor(luv.x * 18.0), floor(frame * 0.4) + seed)), 0.28, 0.12);
-    float active = gate(hash1(float2(floor(frame * 0.08), seed + 99.0)), 0.78 - strength * 0.28, 0.05);
-    return fiber * segment * active;
+    float isActive = gate(hash1(float2(floor(frame * 0.08), seed + 99.0)), 0.78 - strength * 0.28, 0.05);
+    return fiber * segment * isActive;
 }
 
 float film_dust_blob(float2 luv, float2 px, float frame, float strength)
@@ -782,8 +782,8 @@ float film_blotch(float2 luv, float frame, float strength)
     float2 d = (luv - stain_pos) * float2(1.0, 1.35);
     float shape = 1.0 - smoothstep(0.035, 0.28 + falloff * 0.22, length(d));
     float edge = organic_noise(luv * (18.0 + complexity * 3.0) + frame * 0.05, 4.0);
-    float active = gate(hash1(float2(floor(frame * 0.05), seed + 37.0)), 0.86 - strength * 0.20, 0.05);
-    return shape * gate(edge, 0.38, 0.22) * active;
+    float isActive = gate(hash1(float2(floor(frame * 0.05), seed + 37.0)), 0.86 - strength * 0.20, 0.05);
+    return shape * gate(edge, 0.38, 0.22) * isActive;
 }
 
 float4 composite_film(VertDataOut v_in, float2 luv, float2 px, float strength)

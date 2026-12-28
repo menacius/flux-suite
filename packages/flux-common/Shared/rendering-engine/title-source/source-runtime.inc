@@ -750,6 +750,18 @@ struct TitleSourceData {
      * and the validated id currently pushed to the GPU session. */
     std::string camera_override_setting;
     std::string applied_camera_override;
+    /* PROP_TITLE_FORMAT, fixed when the source is made. The views are the
+     * document's portrait design with the cue rows put in it; the mutex
+     * guards the snapshot, which drawing and size queries share. */
+    bool portrait = false;
+    std::shared_ptr<Title> portrait_view;
+    const Title *portrait_view_of = nullptr;
+    uint64_t portrait_view_revision = 0;
+    uint64_t portrait_view_cue_revision = 0;
+    std::mutex portrait_mutex;
+    std::shared_ptr<Title> portrait_snapshot;
+    std::shared_ptr<Title> portrait_snapshot_of;
+    uint64_t portrait_snapshot_revision = 0;
     /* Cameras played by the host, and where each is in this frame. */
     std::vector<SourceCameraPlay> camera_plays;
     std::vector<fxm::transform3d::CameraPlayback> camera_playback;
@@ -880,7 +892,29 @@ static std::shared_ptr<Title> source_project_title(
     return nullptr;
 }
 
+static std::shared_ptr<Title> project_portrait_title(const Title &full);
+static std::shared_ptr<Title> source_portrait_snapshot(TitleSourceData *data,
+                                                       const std::shared_ptr<Title> &document);
+static std::shared_ptr<Title> source_portrait_view(TitleSourceData *data,
+                                                   const std::shared_ptr<Title> &document);
+static std::shared_ptr<Title> source_document_snapshot(TitleSourceData *data);
+static std::shared_ptr<Title> source_document_mutable(TitleSourceData *data);
+
+/* The title the source draws and plays: the document, or for a portrait
+ * source of a title with a portrait design, that design. */
 static std::shared_ptr<Title> source_title_snapshot(TitleSourceData *data)
+{
+    auto title = source_document_snapshot(data);
+    return data && data->portrait ? source_portrait_snapshot(data, title) : title;
+}
+
+static std::shared_ptr<Title> source_title_mutable(TitleSourceData *data)
+{
+    auto title = source_document_mutable(data);
+    return data && data->portrait ? source_portrait_view(data, title) : title;
+}
+
+static std::shared_ptr<Title> source_document_snapshot(TitleSourceData *data)
 {
     if (!data) return nullptr;
     if (data->scene_mask_foreground_active &&
@@ -903,7 +937,7 @@ static std::shared_ptr<Title> source_title_snapshot(TitleSourceData *data)
     return title;
 }
 
-static std::shared_ptr<Title> source_title_mutable(TitleSourceData *data)
+static std::shared_ptr<Title> source_document_mutable(TitleSourceData *data)
 {
     if (!data) return nullptr;
     if (data->editor_transport_controlled)
@@ -935,6 +969,88 @@ static uint64_t source_model_revision(const TitleSourceData *data)
 
 static void apply_live_text_row(const std::shared_ptr<Title> &title, int row,
                                 const std::vector<std::string> *only_variables = nullptr);
+
+static void resolve_runtime_title_layout(Title &title);
+
+static std::shared_ptr<Title> project_portrait_title(const Title &full)
+{
+    if (!fxm::title_format::has_portrait(full))
+        return nullptr;
+    auto view = std::make_shared<Title>(clone_title_snapshot(full));
+    fxm::title_format::project_portrait(*view);
+    /* The rows' cells are in the landscape design's column order; the
+     * portrait design may leave columns out, so they are matched by id. */
+    std::vector<std::string> order = full.live_text_column_order;
+    if (order.empty()) {
+        Title landscape = full;
+        fxm::title_format::make_canonical(landscape);
+        const auto columns = exposed_text_layers(landscape);
+        for (std::size_t col = 0; col < columns.size(); ++col)
+            order.push_back(fxm::live_text::cue_column_id(columns, col));
+    }
+    view->live_text_column_order = order;
+    const auto exposed = exposed_text_layers(view);
+    if (!view->cue_persistent_text_columns.empty()) {
+        std::vector<bool> held(exposed.size(), false);
+        for (std::size_t col = 0; col < exposed.size(); ++col) {
+            const auto found = std::find(order.begin(), order.end(),
+                                         fxm::live_text::cue_column_id(exposed, col));
+            const auto at = static_cast<std::size_t>(found - order.begin());
+            if (found != order.end() && at < view->cue_persistent_text_columns.size())
+                held[col] = view->cue_persistent_text_columns[at];
+        }
+        view->cue_persistent_text_columns = std::move(held);
+    }
+    fxm::live_text::normalize_live_text_rows(view, exposed);
+    if (view->current_cue_row >= 0 &&
+        view->current_cue_row < static_cast<int>(view->live_text_rows.size()))
+        apply_live_text_row(view, view->current_cue_row);
+    else
+        resolve_runtime_title_layout(*view);
+    return view;
+}
+
+static std::shared_ptr<Title> source_portrait_snapshot(TitleSourceData *data,
+                                                       const std::shared_ptr<Title> &document)
+{
+    if (!document || !fxm::title_format::has_portrait(*document))
+        return document;
+    const uint64_t revision = source_model_revision(data);
+    std::lock_guard<std::mutex> lock(data->portrait_mutex);
+    if (data->portrait_snapshot_of != document || data->portrait_snapshot_revision != revision) {
+        data->portrait_snapshot = project_portrait_title(*document);
+        data->portrait_snapshot_of = document;
+        data->portrait_snapshot_revision = revision;
+    }
+    return data->portrait_snapshot;
+}
+
+/* The portrait counterpart of the document the video tick plays. It is made
+ * again when the document or its cue changes, and stays the same object while
+ * the document does, as an editor save is what makes a new one. What the tick
+ * writes into it stays there: the landscape source of the title, which runs
+ * the same cue in step, is the one that writes the document. */
+static std::shared_ptr<Title> source_portrait_view(TitleSourceData *data,
+                                                   const std::shared_ptr<Title> &document)
+{
+    if (!document || !fxm::title_format::has_portrait(*document))
+        return document;
+    const uint64_t revision = source_model_revision(data);
+    const bool same_document = data->portrait_view && data->portrait_view_of == document.get() &&
+        data->portrait_view->id == document->id;
+    if (same_document && data->portrait_view_revision == revision &&
+        data->portrait_view_cue_revision == document->cue_revision)
+        return data->portrait_view;
+    auto view = project_portrait_title(*document);
+    if (same_document)
+        *data->portrait_view = std::move(*view);
+    else
+        data->portrait_view = std::move(view);
+    data->portrait_view_of = document.get();
+    data->portrait_view_revision = revision;
+    data->portrait_view_cue_revision = document->cue_revision;
+    return data->portrait_view;
+}
 
 /* Applies on-air variable requests to the document on program. Only the cells
  * showing a requested variable are replaced; other pending edits stay held. */
@@ -1046,6 +1162,15 @@ static std::shared_ptr<Title> source_program_playback_title(
     return data->program_state.title;
 }
 
+/* Tells the other users of the store that the source moved its title's cue on.
+ * A portrait source writes to its own view only and tells nobody: the
+ * landscape source of the title runs the same cue on the document. */
+static void source_touch_runtime(const TitleSourceData *data)
+{
+    if (!data || !data->portrait)
+        TitleDataStore::instance().touch_runtime_change();
+}
+
 struct SourceProgramRuntimeCommit {
     TitleSourceData *data;
     std::shared_ptr<Title> authored;
@@ -1061,7 +1186,7 @@ struct SourceProgramRuntimeCommit {
             !title_cue_runtime_equal(*authored, *playback);
         if (runtime_changed) {
             copy_title_cue_runtime_state(*authored, *playback);
-            TitleDataStore::instance().touch_runtime_change();
+            source_touch_runtime(data);
         }
         if (runtime_changed || data->program_render_dirty) {
             std::atomic_store(&data->program_render_title, clone_title_snapshot(playback));

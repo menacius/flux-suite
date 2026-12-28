@@ -2,12 +2,16 @@
  * the WebSocket API's framing, and the like. Each test returns an error
  * message, empty when it passed. */
 
+#include "engine/engine.h"
+#include "engine/late-frame-log.h"
 #include "engine/media/asio-input.h"
 #include "engine/media/audio-filters.h"
 #include "engine/media/audio-mixer.h"
 #include "engine/media/connection-quality.h"
+#include "engine/media/encoding-profiles.h"
 #include "engine/media/media-clock.h"
 #include "engine/media/muxer.h"
+#include "engine/media/video-encoder.h"
 #include "engine/luma-wipes.h"
 #include "engine/scene.h"
 #include "engine/transition-table.h"
@@ -1945,6 +1949,76 @@ std::string gpu_stall_names_the_missing_signal()
     return {};
 }
 
+std::string background_log_writes_and_starts_over()
+{
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "flux-background-log-test.log";
+    const std::filesystem::path old = file.string() + ".old";
+    std::filesystem::remove(file);
+    std::filesystem::remove(old);
+    const auto read = [](const std::filesystem::path &path) {
+        std::ifstream in(path);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    {
+        flux::broadcaster::engine::BackgroundLog log(file.string());
+        log.add("one\n");
+        log.add("two\n");
+    } /* closing writes what is queued */
+    if (!(read(file) == "one\ntwo\n"))
+        return "the lines are written in order: not so";
+    std::ofstream(file, std::ios::app) << std::string(6u << 20, 'x');
+    {
+        flux::broadcaster::engine::BackgroundLog log(file.string());
+        log.add("three\n");
+    }
+    if (!(read(file) == "three\n"))
+        return "a large file starts over: not so";
+    if (!(std::filesystem::file_size(old) > (5u << 20)))
+        return "the one before is kept: not so";
+    std::filesystem::remove(file);
+    std::filesystem::remove(old);
+    return {};
+}
+
+/* A window that never says it has read a picture (its queue stuck) holds back
+ * only the windows' pictures: the engine goes on at its rate. */
+std::string engine_does_not_wait_for_windows()
+{
+    using Microsoft::WRL::ComPtr;
+    engine::Engine engine;
+    engine.start();
+    ID3D12Device *device = engine.context().device();
+    ComPtr<ID3D12CommandQueue> queue;
+    ComPtr<ID3D12Fence> gate;
+    D3D12_COMMAND_QUEUE_DESC desc{};
+    if (FAILED(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue))) ||
+        FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&gate))))
+        return "no queue";
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+    queue->Wait(gate.Get(), 1);
+    const auto before = engine.stats();
+    for (int i = 0; i < 200; ++i) {
+        const auto picture = engine.latest(engine::EngineOutput::Program, 0);
+        engine.beginInterfaceRead(picture.slot, 0);
+        engine.completeInterfaceReads(0, queue.Get());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    const auto stuck = engine.stats();
+    gate->Signal(1);
+    const auto held = engine.latest(engine::EngineOutput::Program, 0).fenceValue;
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    const auto after = engine.latest(engine::EngineOutput::Program, 0).fenceValue;
+    engine.stop();
+    const auto drawn = stuck.frames - before.frames;
+    if (drawn < 100)
+        return "only " + std::to_string(drawn) + " frames while the window was stuck";
+    if (stuck.lateFrames - before.lateFrames > 5)
+        return std::to_string(stuck.lateFrames - before.lateFrames) + " frames lost";
+    if (held == after)
+        return "the monitor did not go on after the window came back";
+    return {};
+}
+
 std::string connection_quality_rules()
 {
     using media::MuxerState;
@@ -2107,9 +2181,157 @@ std::string layer_bounds_rules()
     return error;
 }
 
+std::string encoding_profile_rules()
+{
+    const auto &profiles = media::builtin_encoding_profiles();
+    std::map<std::string, int> ids;
+    for (const media::EncodingProfile &p : profiles) {
+        if (++ids[p.id] > 1)
+            return "two profiles named " + p.id;
+        media::EncodingSettings s{p.width,   p.height, p.codec,           p.color,       p.rateControl,
+                                  p.bitrate, p.cq,     p.preset,          p.keyframeSeconds, p.audioBitrate};
+        if (!media::profile_matches(p, s, 1920, 1080, 30))
+            return p.id + " does not match its own settings";
+        /* The canvas's rate picks the bitrate. */
+        s.bitrate = media::profile_bitrate(p, 60);
+        if (!media::profile_matches(p, s, 1920, 1080, 60))
+            return p.id + " does not match itself at 60 fps";
+        /* A portrait source turns a landscape size. */
+        int width = 0, height = 0;
+        media::profile_size(p, 1080, 1920, width, height);
+        if (width > height)
+            return p.id + " is landscape on a portrait source";
+    }
+    if (media::platform_of_server("rtmps://a.rtmp.youtube.com:443/live2") != "youtube" ||
+        media::platform_of_server("rtmp://live.twitch.tv/app") != "twitch" ||
+        media::platform_of_server("rtmp://notyoutube.com/youtube.com") != "" ||
+        media::platform_of_server("srt://user@my.server:9000?streamid=twitch.tv") != "")
+        return "wrong platform of a server";
+    return {};
+}
+
+std::string encoding_profile_suggestions()
+{
+    const auto &profiles = media::builtin_encoding_profiles();
+    const auto first = [&](double upload, std::vector<std::string> platforms, int width = 1920, int height = 1080,
+                           int fps = 60) {
+        media::ProfileRequest request;
+        request.uploadKbps = upload;
+        request.canvasWidth = width;
+        request.canvasHeight = height;
+        request.fps = fps;
+        request.platforms = std::move(platforms);
+        const auto found = media::suggest_encoding_profiles(profiles, request);
+        return found.empty() ? std::string("none")
+                             : profiles[std::size_t(found.front().index)].id +
+                                   (found.front().needsFps ? "@" + std::to_string(found.front().needsFps) : "");
+    };
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {first(100000, {"youtube"}), "youtube-1080p"},
+        {first(100000, {"twitch"}), "twitch-1080p"},
+        {first(100000, {""}), "1080p"},
+        {first(100000, {"youtube"}, 3840, 2160), "youtube-2160p-hevc"},
+        /* Two streams share the upload: 14 Mb/s is 4.9 for each. */
+        {first(14000, {"youtube", "twitch"}), "720p"}, /* two platforms: the generic one */
+        {first(5000, {""}), "480p"},
+        {first(5000, {""}, 1920, 1080, 30), "720p"},
+        {first(1500, {""}), "360p@30"},
+        {first(500, {""}), "none"},
+        {first(20000, {""}, 1080, 1920, 30), "vertical-1080p"},
+        {first(100000, {""}, 640, 360), "360p"},
+    };
+    for (std::size_t i = 0; i < cases.size(); ++i)
+        if (cases[i].first != cases[i].second)
+            return "case " + std::to_string(i) + ": " + cases[i].first + " instead of " + cases[i].second;
+    return {};
+}
+
+/* Every encoder of this computer, on every GPU, with each of its codecs:
+ * two seconds of frames give packets that start with a keyframe.
+ * FLUX_BROADCASTER_TEST_DUMP=<folder> keeps each stream, to check with
+ * ffprobe. */
+std::string every_video_encoder_encodes()
+{
+    engine::D3D12Context context;
+    engine::ComPtr<ID3D12Fence> fence;
+    if (FAILED(context.device()->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
+        return "no fence";
+    std::uint64_t value = 0;
+    const char *dump = std::getenv("FLUX_BROADCASTER_TEST_DUMP");
+    std::string problems;
+    int number = 0;
+    for (const media::VideoEncoderChoice &choice : media::video_encoder_choices()) {
+        for (const std::string &codec : choice.codecs) {
+            const std::string what = choice.id + " " + codec + (choice.gpuName.empty() ? "" : " on " + choice.gpuName);
+            media::VideoEncoderSettings settings;
+            settings.encoder = choice.id;
+            settings.gpu = choice.gpu;
+            settings.codec = codec;
+            settings.bitrateKbps = 4000;
+            settings.width = 1280;
+            settings.height = 720;
+            settings.fpsNum = 30;
+            std::mutex mutex;
+            std::vector<media::PacketPtr> packets;
+            std::string name;
+            try {
+                auto encoder = media::create_video_encoder(context, settings, [&](const media::PacketPtr &p) {
+                    std::lock_guard lock(mutex);
+                    packets.push_back(p);
+                });
+                name = encoder->name();
+                if (encoder->info().extradata.empty())
+                    problems += what + ": no stream headers; ";
+                for (int frame = 0; frame < 60; ++frame) {
+                    /* Five late ticks: no picture for them. */
+                    if (frame >= 20 && frame < 25)
+                        continue;
+                    if (encoder->beginFrame(frame / 30.0)) {
+                        context.queue()->Signal(fence.Get(), ++value);
+                        encoder->endFrame(fence.Get(), value);
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                const media::VideoEncoderStats stats = encoder->stats();
+                encoder.reset();
+                std::printf("    %s (%s): %zu packets, %.2f ms, %lld bytes, %llu skipped, %llu repeated\n", what.c_str(),
+                            name.c_str(), packets.size(), stats.encodeMs, static_cast<long long>(stats.bytes),
+                            static_cast<unsigned long long>(stats.skipped),
+                            static_cast<unsigned long long>(stats.repeated));
+                if (stats.repeated < 5)
+                    problems += what + ": the gap was not filled; ";
+                for (std::size_t i = 0; i < packets.size(); ++i)
+                    if (packets[i]->pts != std::int64_t(i)) {
+                        problems += what + ": a gap before picture " + std::to_string(i) + "; ";
+                        break;
+                    }
+            } catch (const std::exception &e) {
+                problems += what + ": " + e.what() + "; ";
+                continue;
+            }
+            if (packets.size() < 50)
+                problems += what + ": only " + std::to_string(packets.size()) + " packets; ";
+            else if (!packets.front()->keyframe)
+                problems += what + ": does not start with a keyframe; ";
+            if (dump) {
+                const std::string path = std::string(dump) + "/" + std::to_string(number++) + "-" + choice.id + "." +
+                                         (codec == "av1" ? "obu" : codec);
+                if (std::FILE *file = std::fopen(path.c_str(), "wb")) {
+                    for (const auto &packet : packets)
+                        std::fwrite(packet->data.data(), 1, packet->data.size(), file);
+                    std::fclose(file);
+                }
+            }
+        }
+    }
+    return problems;
+}
+
 int main(int argc, char **argv)
 {
     const std::vector<std::pair<const char *, std::function<std::string()>>> tests = {
+        {"every video encoder encodes", every_video_encoder_encodes},
         {"noise suppression reduces noise", noise_suppression_reduces_noise},
         {"noise suppression delay is 10 ms", noise_suppression_delay_is_10ms},
         {"filter changes do not click", filter_changes_do_not_click},
@@ -2136,7 +2358,11 @@ int main(int argc, char **argv)
         {"transition sound follows the picture", transition_sound_follows_the_picture},
         {"transition rules", transition_rules},
         {"transition table rules", transition_table_rules},
+        {"background log writes and starts over", background_log_writes_and_starts_over},
+        {"engine does not wait for windows", engine_does_not_wait_for_windows},
         {"connection quality rules", connection_quality_rules},
+        {"encoding profile rules", encoding_profile_rules},
+        {"encoding profile suggestions", encoding_profile_suggestions},
         {"stream gives up as told", stream_gives_up_as_told},
         {"mixer mono and pan", mixer_mono_and_pan},
         {"projector timer rules", projector_timer_rules},
