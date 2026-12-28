@@ -25,8 +25,13 @@ struct FilePair {
 
 inline QString backup_name(const QString &path, const char *reason)
 {
-    return path + QLatin1Char('.') + QString::fromLatin1(reason) + QLatin1Char('-') +
-           QString::number(QDateTime::currentMSecsSinceEpoch());
+    const QString base = path + QLatin1Char('.') + QString::fromLatin1(reason) +
+                         QLatin1Char('-') + QString::number(QDateTime::currentMSecsSinceEpoch());
+    /* Two backups can fall in the same millisecond. */
+    QString name = base;
+    for (int i = 2; QFile::exists(name); ++i)
+        name = base + QLatin1Char('-') + QString::number(i);
+    return name;
 }
 
 /* Copies every source over its target. Files a deleted collection left at a

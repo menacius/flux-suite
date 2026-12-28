@@ -20,4 +20,4 @@ float4 PSBloom(VertDataOut v) : TARGET
     return float4(min(base.rgb + added, float3(1.0, 1.0, 1.0)), max(base.a, addedAlpha));
 }
 
-technique Draw { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSBloom(v_in); } }
+technique Draw { pass { vertex_shader = VSDefault(v); pixel_shader = PSBloom(v); } }

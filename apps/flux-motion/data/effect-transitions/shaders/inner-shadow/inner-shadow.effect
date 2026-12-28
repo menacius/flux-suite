@@ -26,4 +26,4 @@ float4 PSInnerShadow(VertDataOut v) : TARGET
     return float4(straight * base.a, base.a);
 }
 
-technique Draw { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSInnerShadow(v_in); } }
+technique Draw { pass { vertex_shader = VSDefault(v); pixel_shader = PSInnerShadow(v); } }

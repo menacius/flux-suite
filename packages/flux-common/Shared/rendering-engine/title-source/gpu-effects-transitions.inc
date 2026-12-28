@@ -1717,10 +1717,10 @@ float4 PSDepthLayer(VertDataOut v) : TARGET
 {
     float4 color = layer_color(v);
     if (depthOutput.x > 0.5) {
-        clip(color.a - 0.5);
+        if ((color.a - 0.5) < 0.0) discard;
         return view_depth(v.clipPos);
     }
-    clip(color.a - 0.0039215686);
+    if ((color.a - 0.0039215686) < 0.0) discard;
     return color;
 }
 technique Draw { pass { vertex_shader = VSDefault(v); pixel_shader = PSLayer(v); } }
@@ -3079,9 +3079,9 @@ float4 reflection_surface(float4 clipPos, float3 worldPosition,
     float strength = saturate(dot(environment_brdf(f0, roughness,
         saturate(dot(normal, viewDirection))),
         float3(0.2126, 0.7152, 0.0722)) * saturate((0.85 - roughness) * 4.0));
-    float packed = floor(strength * 255.0 + 0.5) +
+    float packedValue = floor(strength * 255.0 + 0.5) +
         saturate(materialPbr.y) * 0.9;
-    if (packed < 1.0)
+    if (packedValue < 1.0)
         return result;
     float3 n = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z));
     float2 encoded = n.xy;
@@ -3089,7 +3089,7 @@ float4 reflection_surface(float4 clipPos, float3 worldPosition,
         encoded = (1.0 - abs(n.yx)) *
             float2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
     result.gb = encoded;
-    result.a = depthOutput.x > 2.5 ? -packed : packed;
+    result.a = depthOutput.x > 2.5 ? -packedValue : packedValue;
     return result;
 }
 float4 PSLayer(VertDataOut v) : TARGET
@@ -3102,11 +3102,11 @@ float4 PSDepthLayer(VertDataOut v) : TARGET
         planeAxisV * v.uv.y;
     if (depthOutput.x > 0.5) {
         float4 surface = surface_color(v);
-        clip(surface.a - 0.5);
+        if ((surface.a - 0.5) < 0.0) discard;
         return reflection_surface(v.clipPos, facePosition, worldNormal,
                                   surface);
     }
-    clip(dot(mirrorClip.xyz, facePosition) + mirrorClip.w);
+    if ((dot(mirrorClip.xyz, facePosition) + mirrorClip.w) < 0.0) discard;
     float4 color = layer_color(v);
     if (color.a < 0.0039215686)
         discard;
@@ -3120,6 +3120,26 @@ technique DepthDraw { pass { vertex_shader = VSDefault(v); pixel_shader = PSDept
  * the variant without shadow kernels, which D3DCompiler builds in well under a
  * second. The [loop] attributes stop fxc from unrolling every shadow tap, which
  * took minutes while the graphics lock was held. They are HLSL-only. */
+/* The loop attributes are HLSL-only: the OpenGL shader converter of libobs
+ * takes them as a syntax error. */
+static void strip_hlsl_attributes(std::string &source)
+{
+    const std::string attribute = "[loop] ";
+    for (std::size_t at = source.find(attribute); at != std::string::npos;
+         at = source.find(attribute, at))
+        source.erase(at, attribute.size());
+}
+
+/* The source of an effect for the device in use. Requires an active graphics
+ * context. */
+static std::string gpu_effect_source_for_device(const char *effect)
+{
+    std::string source = effect;
+    if (gs_get_device_type() != GS_DEVICE_DIRECT3D_11)
+        strip_hlsl_attributes(source);
+    return source;
+}
+
 static std::string build_gpu_lit_layer_copy_effect_source(bool with_shadows)
 {
     std::string source = kGpuLitLayerCopyEffect;
@@ -3133,10 +3153,7 @@ static std::string build_gpu_lit_layer_copy_effect_source(bool with_shadows)
             source.erase(begin, end + end_marker.size() - begin);
     }
     if (gs_get_device_type() != GS_DEVICE_DIRECT3D_11) {
-        const std::string attribute = "[loop] ";
-        for (std::size_t at = source.find(attribute); at != std::string::npos;
-             at = source.find(attribute, at))
-            source.erase(at, attribute.size());
+        strip_hlsl_attributes(source);
         /* libobs takes no uniform arrays on OpenGL: there a light with an IES
          * profile shines without it. */
         const std::string ies_begin = "/*FXM_IES_BEGIN*/";
@@ -3224,10 +3241,10 @@ float2 mesh_repeat_uv(float2 uv)
 }
 float4 PSMeshShaded(MeshDataOut v) : TARGET
 {
-    VertDataOut flat;
-    flat.pos = v.pos;
-    flat.uv = v.uv;
-    flat.clipPos = v.clipPos;
+    VertDataOut flatIn;
+    flatIn.pos = v.pos;
+    flatIn.uv = v.uv;
+    flatIn.clipPos = v.clipPos;
     float mapLod = material_lod(v.mapUv);
     float3 worldDx = ddx(v.worldPosition);
     float3 worldDy = ddy(v.worldPosition);
@@ -3260,13 +3277,13 @@ float4 PSMeshShaded(MeshDataOut v) : TARGET
         texel = float4(texel.aaa, texel.a);
     texel = float4(texel.rgb * meshTint.rgb, texel.a) * meshTint.a;
     float4 color = texel *
-        (weight * transition_alpha(v.uv) * projected_mask_alpha(flat));
+        (weight * transition_alpha(v.uv) * projected_mask_alpha(flatIn));
     if (depthOutput.x > 0.5) {
-        clip(color.a - 0.5);
+        if ((color.a - 0.5) < 0.0) discard;
         return reflection_surface(v.clipPos, v.worldPosition,
                                   v.surfaceNormal, color);
     }
-    clip(dot(mirrorClip.xyz, v.worldPosition) + mirrorClip.w);
+    if ((dot(mirrorClip.xyz, v.worldPosition) + mirrorClip.w) < 0.0) discard;
     if (color.a < 0.0039215686)
         discard;
     float3 normal = normalize(v.surfaceNormal);
@@ -3316,9 +3333,9 @@ uniform float surfaceDark = 0.0;   /* the scene has no picture yet */
 uniform float2 surfaceTexels;
 float4 PSSurface(MeshDataOut v) : TARGET
 {
-    clip(dot(mirrorClip.xyz, v.worldPosition) + mirrorClip.w);
+    if ((dot(mirrorClip.xyz, v.worldPosition) + mirrorClip.w) < 0.0) discard;
     /* The housing of a curved screen has its uv far outside. */
-    clip(v.mapUv.x + 0.5);
+    if ((v.mapUv.x + 0.5) < 0.0) discard;
     if (depthOutput.x > 0.5)
         return view_depth(v.clipPos);
     float2 at = (v.mapUv - 0.5) * surfacePicture.xy + 0.5 - surfacePicture.zw;
@@ -3344,12 +3361,12 @@ float4 PSSurface(MeshDataOut v) : TARGET
         }
         color *= inside.x * inside.y;
     }
-    VertDataOut flat;
-    flat.pos = v.pos;
-    flat.uv = v.uv;
-    flat.clipPos = v.clipPos;
+    VertDataOut flatIn;
+    flatIn.pos = v.pos;
+    flatIn.uv = v.uv;
+    flatIn.clipPos = v.clipPos;
     return float4(color.rgb, 1.0) *
-        (weight * transition_alpha(v.uv) * projected_mask_alpha(flat));
+        (weight * transition_alpha(v.uv) * projected_mask_alpha(flatIn));
 }
 technique Surface { pass { vertex_shader = VSMesh(v); pixel_shader = PSSurface(v); } }
 )";
@@ -3587,7 +3604,7 @@ float4 PSMix(VertDataOut v):TARGET{float4 a=originalImage.Sample(textureSampler,
 coverage use the effected alpha as well as its color, otherwise blur kernels
 are clipped back to the original per-pixel alpha and crossing text/shapes only
 blur partially. Color-only effects keep the same alpha naturally. */float4 inside=float4(blended*ba,ba);float t=clamp(amount*coverage*transition_alpha(v.uv),0.0,1.0);float4 result=lerp(a,inside,t);/* Preserve effect-generated pixels that expand beyond the adjustment bounds (drop shadow, glow, bloom, blur tails). Only the alpha newly created by the effect is admitted outside coverage, so opaque background pixels outside the adjustment region are not recolored. */float halo=0.0;return lerp(result,b,halo);}
-technique Draw{pass{vertex_shader=VSDefault(v);pixel_shader=PSMix(v);}}
+technique Draw{pass{vertex_shader = VSDefault(v);pixel_shader = PSMix(v);}}
 )";
 
 static constexpr const char *kGpuAdjustmentCoverageEffect = R"(
@@ -3596,7 +3613,7 @@ struct VertDataIn { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 struct VertDataOut { float4 pos : POSITION; float2 uv : TEXCOORD0; };
 VertDataOut VSDefault(VertDataIn v){VertDataOut o;o.pos=mul(float4(v.pos.xyz,1.0),ViewProj);o.uv=v.uv;return o;}
 float4 PSCoverage(VertDataOut v):TARGET{return float4(1.0,1.0,1.0,1.0);}
-technique Draw{pass{vertex_shader=VSDefault(v);pixel_shader=PSCoverage(v);}}
+technique Draw{pass{vertex_shader = VSDefault(v);pixel_shader = PSCoverage(v);}}
 )";
 
 static constexpr const char *kGpuPrimitiveShapeEffect = R"(

@@ -17,11 +17,23 @@ require_file() {
   [[ -f "$1" ]] || { echo "Required artifact not found: $1" >&2; exit 1; }
 }
 
+# "2027 - v.0.8.50-alpha" in the component's VERSION.txt is package 0.8.50~alpha
+# (a ~ sorts before the final 0.8.50).
+package_version() {
+  local component="${1%-obs-plugin}"
+  local label version
+  label="$(head -n1 "$REPOSITORY_ROOT/apps/$component/VERSION.txt" | tr -d '\r')"
+  version="$(sed -nE 's/.*v\.?([0-9]+\.[0-9]+\.[0-9]+)(-([A-Za-z]+))?.*/\1~\3/p' <<<"$label")"
+  [[ -n "$version" ]] || { echo "No version in apps/$component/VERSION.txt" >&2; exit 1; }
+  printf '%s\n' "${version%~}"
+}
+
 prepare_package() {
   local package="$1"
   local stage="$STAGE_ROOT/$package"
   install -d "$stage/DEBIAN"
   install -m 0644 "$SCRIPT_DIR/$package/DEBIAN/control" "$stage/DEBIAN/control"
+  sed -i "s/^Version:.*/Version: $(package_version "$package")/" "$stage/DEBIAN/control"
   printf '%s\n' "$stage"
 }
 

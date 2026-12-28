@@ -26,4 +26,4 @@ float4 PSDropShadow(VertDataOut v) : TARGET
     return float4(base.rgb + shadow.rgb * remaining, base.a + shadow.a * remaining);
 }
 
-technique Draw { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSDropShadow(v_in); } }
+technique Draw { pass { vertex_shader = VSDefault(v); pixel_shader = PSDropShadow(v); } }
