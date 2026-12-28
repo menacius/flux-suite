@@ -559,6 +559,11 @@ public:
     void setPluginDockBadge(const QString &key, int badge, int alternate);
     Q_INVOKABLE QObject *pluginDockBackend(const QString &plugin, const QString &id) const;
     /* Plugin pages of Settings: [{plugin, id, title, icon, url ("" without QML of its own)}], and one page's fields. */
+    /* The plugins' own commands for hotkeys: [{plugin, id, group, label, keys,
+     * holds}]. */
+    Q_PROPERTY(QVariantList pluginHotkeys READ pluginHotkeys CONSTANT)
+    QVariantList pluginHotkeys() const;
+    Q_INVOKABLE void runPluginHotkey(const QString &plugin, const QString &id, bool pressed);
     Q_PROPERTY(QVariantList pluginSettingsPages READ pluginSettingsPages CONSTANT)
     QVariantList pluginSettingsPages() const;
     /* A page's own QML (url) gets this as `backend`. */

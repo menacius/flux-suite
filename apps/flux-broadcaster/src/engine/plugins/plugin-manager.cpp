@@ -218,6 +218,11 @@ int host_register_automation(const FluxHost *host, const FluxAutomationInfo *inf
     return host && plugin_of(host)->manager->registerAutomation(plugin_of(host), info) ? 1 : 0;
 }
 
+int host_register_action(const FluxHost *host, const FluxActionInfo *info)
+{
+    return host && plugin_of(host)->manager->registerAction(plugin_of(host), info) ? 1 : 0;
+}
+
 void host_automation_changed(const FluxHost *host)
 {
     if (!host)
@@ -448,6 +453,7 @@ void PluginManager::loadOne(const std::wstring &path)
     host.automation_changed = host_automation_changed;
     host.collection = host_collection;
     host.data_folder = host_data_folder;
+    host.register_action = host_register_action;
 
     /* Its own folder first for its dependencies. */
     plugin->module = LoadLibraryExW(path.c_str(), nullptr,
@@ -494,6 +500,7 @@ void PluginManager::loadOne(const std::wstring &path)
         std::erase_if(m_docks, [raw](const DockEntry &d) { return d.plugin == raw; });
         std::erase_if(m_settingsPages, [raw](const SettingsEntry &p) { return p.plugin == raw; });
         std::erase_if(m_automations, [raw](const AutomationEntry &a) { return a.plugin == raw; });
+        std::erase_if(m_hotkeys, [raw](const HotkeyEntry &h) { return h.plugin == raw; });
         raw->info.error = version == -1 ? std::string("It failed while loading")
                           : version == 0 ? std::string("It declined to load")
                                          : "It is built for API version " + std::to_string(version) + ", this is " +
@@ -522,6 +529,7 @@ void PluginManager::unloadAll()
         m_docks.clear();
         m_settingsPages.clear();
         m_automations.clear();
+        m_hotkeys.clear();
         plugins.swap(m_plugins);
     }
     for (auto &plugin : plugins) {
@@ -692,6 +700,47 @@ void *PluginManager::dockBackend(const std::string &plugin, const std::string &i
             }
     }
     return backend ? backend(data) : nullptr;
+}
+
+bool PluginManager::registerAction(Plugin *plugin, const FluxActionInfo *info)
+{
+    if (!plugin->loading || !info || info->size < sizeof(FluxActionInfo) || !info->id || !*info->id || !info->run)
+        return false;
+    std::lock_guard lock(m_mutex);
+    for (const HotkeyEntry &entry : m_hotkeys)
+        if (entry.plugin == plugin && entry.what.id == info->id)
+            return false;
+    const std::string label = info->label && *info->label ? info->label : info->id;
+    m_hotkeys.push_back({plugin,
+                         {plugin->info.name, info->id, label, info->default_keys ? info->default_keys : "",
+                          info->holds != 0},
+                         info->run});
+    return true;
+}
+
+std::vector<PluginHotkey> PluginManager::hotkeys() const
+{
+    std::lock_guard lock(m_mutex);
+    std::vector<PluginHotkey> list;
+    for (const HotkeyEntry &entry : m_hotkeys)
+        list.push_back(entry.what);
+    return list;
+}
+
+void PluginManager::runHotkey(const std::string &plugin, const std::string &id, bool pressed) const
+{
+    void (*run)(void *, const char *, int) = nullptr;
+    void *data = nullptr;
+    {
+        std::lock_guard lock(m_mutex);
+        for (const HotkeyEntry &entry : m_hotkeys)
+            if (entry.what.plugin == plugin && entry.what.id == id) {
+                run = entry.run;
+                data = entry.plugin->data;
+            }
+    }
+    if (run)
+        run(data, id.c_str(), pressed ? 1 : 0);
 }
 
 bool PluginManager::registerSettingsPage(Plugin *plugin, const FluxSettingsPageInfo *info)
