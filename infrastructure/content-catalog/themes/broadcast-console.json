@@ -1,0 +1,43 @@
+{
+    "name": "Broadcast Console",
+    "extends": "dark",
+    "dark": true,
+    "colors": {
+        "gutter": "#16181a",
+        "input": "#1b1d20",
+        "window": "#34383d",
+        "raised": "#43484e",
+        "button": "#4a5057",
+        "hover": "#596068",
+        "border": "#202327",
+        "borderStrong": "#14161a",
+        "disabled": "#767c84",
+        "muted": "#b4bac2",
+        "text": "#e6e9ed",
+        "bright": "#ffffff",
+        "accent": "#e8871e",
+        "accentHover": "#f79a33",
+        "accentPressed": "#c56f10",
+        "accentText": "#ffc27a",
+        "accentBright": "#ffa53d",
+        "selection": "#5c4021",
+        "onAccent": "#1d1003",
+        "live": "#d32b1e",
+        "liveHover": "#ea3a2c",
+        "liveDim": "#5c1a16",
+        "success": "#62c46c",
+        "warning": "#f0bf3c",
+        "knob": "#e3e6ea",
+        "handle": "#c9ced5",
+        "handlePressed": "#eef1f4",
+        "handleBorder": "#121316",
+        "stripe": "#0affffff"
+    },
+    "shape": {
+        "roundness": 0.7,
+        "relief": 1.0
+    },
+    "icons": {
+        "stroke": 2.2
+    }
+}

@@ -495,6 +495,17 @@ std::shared_ptr<Source> Engine::source(SourceId id) const
     return found == m_sources.end() ? nullptr : found->second;
 }
 
+int Engine::startingSources() const
+{
+    std::map<SourceId, std::shared_ptr<Source>> sources;
+    {
+        std::lock_guard lock(m_sourceMutex);
+        sources = m_sources;
+    }
+    return int(std::count_if(sources.begin(), sources.end(),
+                             [](const auto &entry) { return entry.second->starting(); }));
+}
+
 std::string Engine::sourceStatus(SourceId id) const
 {
     std::lock_guard lock(m_sourceMutex);
@@ -557,6 +568,14 @@ void Engine::setUpscaling(flux::render::Upscaler upscaler, flux::render::Upscale
         m_motion->setUpscaling(m_upscaling.first, m_upscaling.second);
 }
 
+void Engine::setRayPasses(int passes)
+{
+    std::lock_guard lock(m_motionMutex);
+    m_rayPasses = passes;
+    if (m_motion)
+        m_motion->setRayPasses(passes);
+}
+
 std::shared_ptr<MotionLink> Engine::motion()
 {
     std::lock_guard lock(m_motionMutex);
@@ -572,6 +591,7 @@ std::shared_ptr<MotionLink> Engine::motion()
         m_motion->setRayTracing(m_motionRayTracing);
         m_motion->setRayReconstruction(m_rayReconstruction);
         m_motion->setUpscaling(m_upscaling.first, m_upscaling.second);
+        m_motion->setRayPasses(m_rayPasses);
         m_motion->setGrid(tickGrid());
     }
     return m_motion;
@@ -747,7 +767,13 @@ void Engine::updateOnAir(const RenderState &state, double time)
         }
         for (const auto &[scene, users] : feeds) {
             bool onProgram = false, wasOnProgram = false, onPreview = false, nextOnPreview = false;
+            /* A title shown nowhere keeps nothing running: its windows (set
+             * cameras, live scenes) would be drawn every frame for nobody. */
+            bool shownSomewhere = false;
             for (const SourceId user : users) {
+                shownSomewhere = shownSomewhere || program.count(user) || keyed.count(user) || leaving.count(user) ||
+                                 preview.count(user) || previewNext.count(user) || projected.count(user) ||
+                                 isPreviewed(user);
                 const auto found = m_sources.find(user);
                 const auto *title =
                     found == m_sources.end() ? nullptr : dynamic_cast<const TitleSource *>(found->second.get());
@@ -768,7 +794,8 @@ void Engine::updateOnAir(const RenderState &state, double time)
                 program.insert(inScene.begin(), inScene.end());
             if (wasOnProgram)
                 leaving.insert(inScene.begin(), inScene.end());
-            projected.merge(inScene);
+            if (shownSomewhere)
+                projected.merge(inScene);
         }
     }
     for (const auto &[id, source] : m_sources) {

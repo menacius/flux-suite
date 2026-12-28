@@ -309,7 +309,9 @@ target_link_libraries(flux-broadcaster PRIVATE
     Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2
     Qt6::Widgets Qt6::Svg   # the Flux Suite splash card (flux-brand-card.h)
     Qt6::GuiPrivate   # <rhi/qrhi.h> before Qt 6.9 is exported from the private include tree
-    crypt32)          # DPAPI for the stream key
+    crypt32           # DPAPI for the stream key
+    bcrypt            # the signature of the online list
+    Qt6::CorePrivate) # QZipReader, for downloaded packages
 target_compile_definitions(flux-broadcaster PRIVATE
     FLUX_BROADCASTER_SEMANTIC_VERSION="${FLUX_BROADCASTER_SEMANTIC_VERSION}"
     FLUX_BROADCASTER_DEVELOPMENT_VERSION="${FLUX_BROADCASTER_DEVELOPMENT_VERSION}")
@@ -392,6 +394,8 @@ set(FLUX_BROADCASTER_QML
     qml/FormDial.qml
     qml/FormLabel.qml
     qml/FormNumberBox.qml
+    qml/ContentList.qml
+    qml/Relief.qml
     qml/FormTabs.qml
     qml/FormTableRow.qml
     qml/GraphicsCalls.qml
@@ -476,6 +480,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/language.h
         src/ui/plugin-bridge.cpp
         src/ui/plugin-bridge.h
+        src/ui/content-store.cpp
+        src/ui/content-store.h
         src/ui/theme-manager.cpp
         src/ui/theme-manager.h
         src/ui/screen-picker.cpp
@@ -550,6 +556,12 @@ qt_add_resources(flux-broadcaster "flux_broadcaster_themes"
     PREFIX "/themes"
     BASE resources/themes
     FILES resources/themes/dark.json resources/themes/light.json)
+# The key the online list of themes and plugins is signed with: the update
+# feed's (ui/content-store.h).
+qt_add_resources(flux-broadcaster "flux_broadcaster_content_key"
+    PREFIX "/content"
+    BASE ../flux-suite-installer/resources
+    FILES ../flux-suite-installer/resources/update-public-key.json)
 # The app icon (window, taskbar, header): the Flux Suite icon in the
 # Broadcaster's blue, from apps/flux-suite-installer/tools/generate_brand_icons.py.
 qt_add_resources(flux-broadcaster "flux_broadcaster_app_icon"

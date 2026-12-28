@@ -47,6 +47,7 @@ public:
      * because the server's frame for the tick came too late. */
     SourceHealth health() const override;
     bool loading() const override;
+    bool starting() const override;
     void setInUse(bool inUse) override;
 
     /* Live control, any thread. row -1 takes the current cue row. */

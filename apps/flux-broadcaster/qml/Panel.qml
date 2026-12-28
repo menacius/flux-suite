@@ -36,6 +36,16 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 34
 
+            /* The title bar of a theme with relief. */
+            Rectangle {
+                visible: Theme.relief > 0
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: Math.max(0, panel.radius - 1)
+                color: Theme.raised
+                Relief {}
+            }
+
             DragHandler {
                 id: titleDrag
                 enabled: panel.dockId !== "" && !panel.locked

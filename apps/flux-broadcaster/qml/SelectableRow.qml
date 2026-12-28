@@ -20,6 +20,7 @@ Rectangle {
     radius: Theme.r(6)
     color: selected ? Theme.selection : mouse.containsMouse ? Theme.hover : "transparent"
 
+    Relief { visible: Theme.relief > 0 && row.selected }
     MouseArea {
         id: mouse
         anchors.fill: parent

@@ -121,6 +121,7 @@ Item {
                         height: 26
                         radius: Theme.r(4)
                         color: active ? Theme.window : tabHover.hovered ? Theme.hover : "transparent"
+                        Relief { visible: Theme.relief > 0 && tab.active }
                         /* The active tab's mark, on the side facing the dock. */
                         Rectangle {
                             visible: tab.active

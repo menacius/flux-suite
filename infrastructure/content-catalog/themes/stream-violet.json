@@ -1,0 +1,37 @@
+{
+    "name": "Stream Violet",
+    "extends": "dark",
+    "dark": true,
+    "colors": {
+        "gutter": "#0e0e10",
+        "input": "#0b0b0d",
+        "window": "#18181b",
+        "raised": "#1f1f23",
+        "button": "#2a2a30",
+        "hover": "#35353b",
+        "border": "#2c2c31",
+        "borderStrong": "#48484f",
+        "disabled": "#6a6a72",
+        "muted": "#adadb8",
+        "text": "#dedee3",
+        "bright": "#efeff1",
+        "accent": "#9147ff",
+        "accentHover": "#a970ff",
+        "accentPressed": "#772ce8",
+        "accentText": "#bf94ff",
+        "accentBright": "#a970ff",
+        "selection": "#3a2166",
+        "onAccent": "#ffffff",
+        "live": "#eb0400",
+        "liveHover": "#ff2420",
+        "liveDim": "#5a0f0e",
+        "success": "#00c787",
+        "warning": "#ffb31a"
+    },
+    "shape": {
+        "roundness": 0.8
+    },
+    "icons": {
+        "stroke": 2
+    }
+}

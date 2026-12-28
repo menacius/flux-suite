@@ -478,6 +478,14 @@ square, 1 as built in); `icons.folder` holds SVG files that replace the
 built-in icons of the same name (`resources/icons`), and `icons.stroke` is the
 width of their lines (built in: 2). See `src/ui/theme-manager.h`.
 
+## Online themes and plugins
+
+Settings > Appearance > Online themes and Settings > Plugins > Online plugins
+download, update and remove what Flux Suite publishes. The list is signed with
+the update feed's key and each package is checked against its SHA-256. A theme
+is ready at once; a plugin is put in place at the next start. Publishing and
+testing a list: `infrastructure/content-catalog/README.md`.
+
 ## Video encoders and graphics cards
 
 Each output chooses its video encoder and the graphics card it encodes on, in

@@ -365,6 +365,7 @@ EngineController::EngineController(QObject *parent) : QObject(parent)
         const QVariantMap values = AppSettings::instance()->values();
         g_engine->setMotionRayTracing(values.value(QStringLiteral("motionRayTracing"), true).toBool());
         g_engine->setRayReconstruction(values.value(QStringLiteral("rayReconstruction"), false).toBool());
+        g_engine->setRayPasses(std::clamp(values.value(QStringLiteral("rayPasses"), 2).toInt(), 1, 4));
         const QString upscaler = values.value(QStringLiteral("upscaler")).toString();
         g_engine->setUpscaling(upscaler == QLatin1String("dlss")  ? flux::render::Upscaler::Dlss
                                : upscaler == QLatin1String("fsr") ? flux::render::Upscaler::Fsr
@@ -644,8 +645,8 @@ QVariantList EngineController::layers() const
                     status = status.isEmpty() ? camera.name : camera.name + QStringLiteral(" · ") + status;
         list.append(QVariantMap{
             {QStringLiteral("name"), source ? source->name : tr("Missing source")},
-            {QStringLiteral("kind"), source ? source_label(source->kind, source->settings) : QString()},
-            {QStringLiteral("icon"), source ? source_icon(source->kind, source->settings) : QStringLiteral("scene")},
+            {QStringLiteral("kind"), source ? labelOf(*source) : QString()},
+            {QStringLiteral("icon"), source ? iconOf(*source) : QStringLiteral("scene")},
             {QStringLiteral("status"), status},
             {QStringLiteral("health"), healthOf(layer.source)},
             {QStringLiteral("source"), int(layer.source)},
@@ -671,7 +672,7 @@ QVariantMap EngineController::layer() const
     const LayerTransform t = placedTransform(layer);
     return QVariantMap{
         {QStringLiteral("name"), source ? source->name : tr("Missing source")},
-        {QStringLiteral("kind"), source ? source_label(source->kind, source->settings) : QString()},
+        {QStringLiteral("kind"), source ? labelOf(*source) : QString()},
         {QStringLiteral("status"), statusOf(layer.source)},
         {QStringLiteral("health"), healthOf(layer.source)},
         {QStringLiteral("locked"), isLocked(layer)},
@@ -1264,6 +1265,16 @@ void EngineController::transition()
 
 /* ---- sources ---- */
 
+QString EngineController::iconOf(const SourceRecord &record) const
+{
+    return isVirtualSet(record) ? kind_icon(SourceKind::VirtualSet) : source_icon(record.kind, record.settings);
+}
+
+QString EngineController::labelOf(const SourceRecord &record) const
+{
+    return isVirtualSet(record) ? kind_label(SourceKind::VirtualSet) : source_label(record.kind, record.settings);
+}
+
 QVariantList EngineController::targets(const QString &kind) const
 {
     QVariantList list;
@@ -1638,9 +1649,9 @@ QVariantMap EngineController::sourceInfo(int source) const
         {QStringLiteral("pluginParams"), pluginParams},
         {QStringLiteral("source"), source},
         {QStringLiteral("name"), record->name},
-        {QStringLiteral("kind"), source_label(record->kind, record->settings)},
+        {QStringLiteral("kind"), labelOf(*record)},
         {QStringLiteral("kindId"), QString::fromLatin1(source_kind_id(record->kind))},
-        {QStringLiteral("icon"), source_icon(record->kind, record->settings)},
+        {QStringLiteral("icon"), iconOf(*record)},
         /* The plugin (DLL name) of a plugin source, empty when not loaded. */
         {QStringLiteral("plugin"), record->kind == SourceKind::Plugin
                                        ? QString::fromStdString(PluginFaces::instance().pluginOf(record->settings))
@@ -2306,7 +2317,7 @@ QVariantList EngineController::mediaSources() const
         const bool live = program.count(record.id) > 0;
         (live ? onAir : others).append(QVariantMap{{QStringLiteral("source"), int(record.id)},
                                                    {QStringLiteral("name"), record.name},
-                                                   {QStringLiteral("icon"), source_icon(record.kind, record.settings)},
+                                                   {QStringLiteral("icon"), iconOf(record)},
                                                    {QStringLiteral("onAir"), live},
                                                    {QStringLiteral("shown"), live || visible.count(record.id) > 0}});
     }
@@ -2902,7 +2913,7 @@ std::vector<EngineController::AudioSourceInfo> EngineController::audioSources() 
         info.id = record.id;
         info.name = record.name;
         info.kind = QString::fromLatin1(source_kind_id(record.kind));
-        info.icon = source_icon(record.kind, record.settings);
+        info.icon = iconOf(record);
         info.device = QString::fromStdString(setting_or(record.settings, "device", ""));
         info.global = is_global(record.settings);
         info.inProgram = info.global || program.count(record.id) > 0;
@@ -2950,7 +2961,7 @@ QVariantList EngineController::globalAudio() const
             list.append(QVariantMap{{QStringLiteral("source"), int(record.id)},
                                     {QStringLiteral("name"), record.name},
                                     {QStringLiteral("kind"), QString::fromLatin1(source_kind_id(record.kind))},
-                                    {QStringLiteral("icon"), source_icon(record.kind, record.settings)},
+                                    {QStringLiteral("icon"), iconOf(record)},
                                     {QStringLiteral("device"), QString::fromStdString(setting_or(record.settings, "device", ""))},
                                     {QStringLiteral("status"), statusOf(record.id)}});
     return list;
@@ -3376,7 +3387,7 @@ QVariantList EngineController::allSources() const
             {QStringLiteral("source"), int(record.id)},
             {QStringLiteral("name"), record.name},
             {QStringLiteral("kind"), QString::fromLatin1(source_kind_id(record.kind))},
-            {QStringLiteral("kindLabel"), source_label(record.kind, record.settings)},
+            {QStringLiteral("kindLabel"), labelOf(record)},
             {QStringLiteral("audio"), audio},
         });
     }
@@ -4031,9 +4042,23 @@ void EngineController::refreshMotionTitles()
             /* Another scene collection since it was asked. */
             if (!self || listing != self->m_motionListing)
                 return;
+            /* Graphics that are virtual sets show as such: their icons
+             * follow the list. */
+            const auto setsOf = [](const EngineController &controller) {
+                std::set<SourceId> sets;
+                for (const SourceRecord &record : controller.m_sources)
+                    if (record.kind == SourceKind::Title && controller.isVirtualSet(record))
+                        sets.insert(record.id);
+                return sets;
+            };
+            const std::set<SourceId> before = setsOf(*self);
             self->m_motionTitles = list;
             self->m_motionState = state;
             emit self->motionTitlesChanged();
+            if (before != setsOf(*self)) {
+                emit self->layersChanged();
+                emit self->selectionChanged();
+            }
             self->updateTitleCues();
             self->syncCameraViews(); /* a graphic may have gained or lost its 9:16 design */
             if (std::exchange(self->m_motionRefreshAgain, false))

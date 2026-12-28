@@ -16,6 +16,8 @@
  *                   (default), "dlss" or "fsr"
  *   upscaleQuality  by how much: 0 full size, 1 quality (default), 2 balanced,
  *                   3 performance, 4 ultra performance
+ *   rayPasses       passes a frame of a graphics virtual set whose picture is
+ *                   not finished, 1 to 4 (default 2)
  *   theme, uiScale  the look and the size of the interface (ThemeManager)
  *   thumbnailInterval  seconds between redraws of a scene thumbnail (default
  *                   0: whenever its turn comes; -1: once, when the app opens,

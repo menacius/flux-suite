@@ -1,0 +1,34 @@
+{
+    "name": "Social Blue",
+    "extends": "dark",
+    "dark": true,
+    "colors": {
+        "gutter": "#18191a",
+        "input": "#3a3b3c",
+        "window": "#242526",
+        "raised": "#2f3031",
+        "button": "#3a3b3c",
+        "hover": "#4e4f50",
+        "border": "#393a3b",
+        "borderStrong": "#55565a",
+        "disabled": "#6f7175",
+        "muted": "#b0b3b8",
+        "text": "#e4e6eb",
+        "bright": "#ffffff",
+        "accent": "#2374e1",
+        "accentHover": "#3c87ea",
+        "accentPressed": "#1b5fbd",
+        "accentText": "#75b6ff",
+        "accentBright": "#4599ff",
+        "selection": "#263951",
+        "onAccent": "#ffffff",
+        "live": "#f02849",
+        "liveHover": "#ff4361",
+        "liveDim": "#5e1a26",
+        "success": "#45bd62",
+        "warning": "#f7b928"
+    },
+    "shape": {
+        "roundness": 1.2
+    }
+}

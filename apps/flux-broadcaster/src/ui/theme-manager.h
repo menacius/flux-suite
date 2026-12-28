@@ -12,7 +12,8 @@
  *             (and titleBar, titleText, titleBorder: the windows' title bars
  *             on Windows 11, by default window, text and border)
  *   fonts     { family, mono, size, small, tiny, title } (sizes in pixels)
- *   shape     { roundness, radius, menuRadius }: roundness multiplies
+ *   shape     { roundness, radius, menuRadius, relief (0 to 1: buttons, bars
+ *             and knobs stand out, lit from above) }: roundness multiplies
  *             every corner (0 square, 1 as the built-in themes, 2 rounder)
  *   icons     { folder, stroke }: a folder (next to the theme file) of SVG
  *             icons that replace the built-in ones of the same name, and
