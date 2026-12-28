@@ -1,0 +1,37 @@
+{
+    "name": "Short Neon",
+    "extends": "dark",
+    "dark": true,
+    "colors": {
+        "gutter": "#000000",
+        "input": "#0a0a0c",
+        "window": "#121214",
+        "raised": "#1c1c20",
+        "button": "#24242a",
+        "hover": "#33333b",
+        "border": "#2a2a31",
+        "borderStrong": "#46464f",
+        "disabled": "#66666e",
+        "muted": "#9a9aa4",
+        "text": "#e6e6ea",
+        "bright": "#ffffff",
+        "accent": "#fe2c55",
+        "accentHover": "#ff5274",
+        "accentPressed": "#d91f44",
+        "accentText": "#25f4ee",
+        "accentBright": "#25f4ee",
+        "selection": "#3d1422",
+        "onAccent": "#ffffff",
+        "live": "#fe2c55",
+        "liveHover": "#ff5274",
+        "liveDim": "#55101f",
+        "success": "#25f4ee",
+        "warning": "#ffc83d"
+    },
+    "shape": {
+        "roundness": 1.4
+    },
+    "icons": {
+        "stroke": 2.2
+    }
+}

@@ -1,0 +1,34 @@
+{
+    "name": "Lime Green",
+    "extends": "dark",
+    "dark": true,
+    "colors": {
+        "gutter": "#07090a",
+        "input": "#0b0e0f",
+        "window": "#111517",
+        "raised": "#191e21",
+        "button": "#22282c",
+        "hover": "#2e363b",
+        "border": "#252c30",
+        "borderStrong": "#3d474d",
+        "disabled": "#5d696f",
+        "muted": "#8f9ca3",
+        "text": "#dce3e6",
+        "bright": "#ffffff",
+        "accent": "#53fc18",
+        "accentHover": "#77ff48",
+        "accentPressed": "#3fc710",
+        "accentText": "#8cff66",
+        "accentBright": "#53fc18",
+        "selection": "#17370e",
+        "onAccent": "#08130a",
+        "live": "#ff3b30",
+        "liveHover": "#ff5a50",
+        "liveDim": "#571714",
+        "success": "#53fc18",
+        "warning": "#ffd023"
+    },
+    "shape": {
+        "roundness": 0.5
+    }
+}

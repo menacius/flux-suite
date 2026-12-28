@@ -48,7 +48,10 @@ Button {
         color: control.checked ? Theme.selection
              : control.down ? Qt.darker(control.toneHover, 1.15)
              : control.hovered ? control.toneHover : control.tone
-        border.color: control.checked ? Theme.accent : "transparent"
+        border.color: control.checked ? Theme.accent : Theme.relief > 0 && solid ? Theme.borderStrong : "transparent"
+        /* Not on buttons that are only their icon until the pointer is over them. */
+        readonly property bool solid: control.hovered || control.down || control.checked || control.tone.a > 0
+        Relief { visible: Theme.relief > 0 && parent.solid; sunken: control.down || control.checked }
         Behavior on color { ColorAnimation { duration: 90 } }
     }
 }

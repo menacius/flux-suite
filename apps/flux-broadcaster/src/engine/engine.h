@@ -107,6 +107,8 @@ public:
     /* "ok", "warn" or "bad", and the message when it is not ok. */
     SourceHealth sourceHealth(SourceId id) const;
     std::shared_ptr<Source> source(SourceId id) const;
+    /* How many sources are still starting (Source::starting). */
+    int startingSources() const;
     /* Extra delay for a live source (camera), seconds; see Source. */
     /* Changed settings of a media source that play on where the file is
      * (not its path, buffer or anything else). False: not a media source. */
@@ -133,6 +135,8 @@ public:
     void setRayReconstruction(bool on);
     /* Both draw fewer pixels and upscale them (flux-render's Settings). */
     void setUpscaling(flux::render::Upscaler upscaler, flux::render::UpscaleQuality quality);
+    /* Passes a frame of a graphics set whose picture is not finished, 1 to 4. */
+    void setRayPasses(int passes);
     std::vector<MotionTitle> motionTitles(std::string *error);
     /* MotionLink::storeChanges() of a running link; 0 before one starts. */
     std::uint64_t motionStoreChanges();
@@ -261,6 +265,7 @@ private:
     bool m_motionRayTracing = true;           /* likewise */
     bool m_rayReconstruction = false;         /* likewise */
     std::pair<int, int> m_upscaling{0, 1};    /* likewise: upscaler, quality */
+    int m_rayPasses = 2;                      /* likewise */
     std::weak_ptr<MotionLink> m_feedLink;     /* render thread: who has the mask scenes */
     mutable std::mutex m_motionMutex;
     std::unique_ptr<D3D11Bridge> m_bridge;

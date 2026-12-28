@@ -524,6 +524,7 @@ void MotionLink::handleLine(const std::string &line)
         send(std::string("raytrace\t") + (m_rayTracing ? "1" : "0"));
         send(std::string("reconstruct\t") + (m_rayReconstruction ? "1" : "0"));
         send("upscale\t" + std::to_string(m_upscaling.first) + "\t" + std::to_string(m_upscaling.second));
+        send("passes\t" + std::to_string(m_rayPasses));
         m_changed.notify_all();
     } else if (type == "title" && fields.size() >= 6) {
         std::lock_guard lock(m_mutex);
@@ -773,6 +774,16 @@ void MotionLink::setUpscaling(int upscaler, int quality)
     m_upscaling = {upscaler, quality};
     if (m_readyProtocol)
         send("upscale\t" + std::to_string(upscaler) + "\t" + std::to_string(quality));
+}
+
+void MotionLink::setRayPasses(int passes)
+{
+    std::lock_guard lock(m_mutex);
+    if (m_rayPasses == passes)
+        return;
+    m_rayPasses = passes;
+    if (m_readyProtocol)
+        send("passes\t" + std::to_string(passes));
 }
 
 void MotionLink::setGrid(std::pair<std::int64_t, std::uint32_t> grid)

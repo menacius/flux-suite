@@ -350,7 +350,7 @@ QJsonObject ThemeManager::merged(const QString &id, int depth, QStringList *icon
                 {QStringLiteral("tiny"), 6, 28}, {QStringLiteral("title"), 8, 40}});
     mergeGroup(QStringLiteral("shape"), {},
                {{QStringLiteral("roundness"), 0, 4}, {QStringLiteral("radius"), 0, 24},
-                {QStringLiteral("menuRadius"), 0, 24}});
+                {QStringLiteral("menuRadius"), 0, 24}, {QStringLiteral("relief"), 0, 1}});
     mergeGroup(QStringLiteral("icons"), {}, {{QStringLiteral("stroke"), 0.5, 3}});
 
     const QString iconFolder = own.value(QStringLiteral("icons")).toObject().value(QStringLiteral("folder")).toString();
@@ -414,6 +414,7 @@ void ThemeManager::resolve()
     tokens.insert(QStringLiteral("roundness"), shape.value(QStringLiteral("roundness")).toDouble(1));
     tokens.insert(QStringLiteral("radius"), shape.value(QStringLiteral("radius")).toDouble(6));
     tokens.insert(QStringLiteral("menuRadius"), shape.value(QStringLiteral("menuRadius")).toDouble(10));
+    tokens.insert(QStringLiteral("relief"), shape.value(QStringLiteral("relief")).toDouble(0));
     tokens.insert(QStringLiteral("iconStroke"), icons.value(QStringLiteral("stroke")).toDouble(2));
 
     {

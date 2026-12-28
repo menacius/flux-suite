@@ -58,6 +58,8 @@ QtObject {
     readonly property real radius: tokens.radius * roundness
     readonly property real menuRadius: tokens.menuRadius * roundness /* menus and drop-downs */
     function r(px) { return px * roundness }
+    /* How raised buttons, bars and knobs look: 0 flat, 1 as machines'. */
+    readonly property real relief: tokens.relief
 
     readonly property int spacing: 8
     readonly property int fontSize: tokens.fontSize

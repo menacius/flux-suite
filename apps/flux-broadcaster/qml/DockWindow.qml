@@ -40,7 +40,7 @@ ApplicationWindow {
     function reveal(wanted) {
         if (!wanted)
             hide()
-        else if (!visible) {
+        else if (!visible && manager.ready) {
             if (wantsMaximized)
                 showMaximized()
             else

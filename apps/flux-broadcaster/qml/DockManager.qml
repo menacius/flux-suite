@@ -21,6 +21,12 @@ Item {
     /* Set by the window. */
     property var docks: ({})            // id -> Panel
     property var areas: ({})            // "left" | "right" | "bottom" -> SplitView
+    /* The dock windows are shown only once the app is (Main.appReady). */
+    property bool ready: false
+    onReadyChanged: {
+        for (const area in dockWindows)
+            dockWindows[area].reveal(idsOf(layout.areas[area]).some(id => !isHidden(id)))
+    }
     property Item centre                // the monitors and the bottom area, for drop zones
     property Item workspace             // the whole workspace, for drop zones
     property Item holder                // where docks that are not shown wait

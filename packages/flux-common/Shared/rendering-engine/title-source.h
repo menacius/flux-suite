@@ -93,6 +93,11 @@ bool title_source_ray_reconstruction_installed();
  * 0 (full size) to 4 (a third of it). */
 void title_source_set_upscaling(int upscaler, int quality);
 bool title_source_upscaler_installed(int upscaler);
+/* How many passes a program's ray traced set gets each frame until its picture
+ * is finished (1 to 4; 2 without a host's choice). More of them: less noise in
+ * a moving camera's picture, more GPU. Ray Reconstruction and the upscalers
+ * always take one. */
+void title_source_set_ray_passes(int passes);
 /* The process only feeds a live program: no draw may take long. */
 void title_source_set_live_host();
 /* Whether the host draws the source at all. One it does not only keeps its

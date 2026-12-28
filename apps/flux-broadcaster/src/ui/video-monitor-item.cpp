@@ -12,6 +12,8 @@
 #include <rhi/qrhi_platform.h>
 #include <rhi/qshader.h>
 
+#include <windows.h>
+
 #include <array>
 #include <atomic>
 #include <memory>
@@ -170,10 +172,13 @@ public:
 
         /* The next display frame draws the newest picture too, asked for
          * here, on the scene graph's thread: it then does not wait for the
-         * interface thread, which a resized or rearranged window keeps busy.
-         * A hidden window stops this; the window's FrameAnimation starts it
-         * again. */
-        update();
+         * interface thread, which a rearranged window keeps busy. It costs
+         * the interface thread a wait for every frame, felt as slow hovering
+         * and clicking: not while the mouse or keyboard is in use, and not in
+         * projector windows, each of which would add its own wait. A hidden
+         * window stops it; the window's FrameAnimation starts it again. */
+        if (!m_projector && inputIdle())
+            update();
 
         const double seconds = cb->lastCompletedGpuTime();
         if (seconds > 0.0)
@@ -181,6 +186,13 @@ public:
     }
 
 private:
+    /* No mouse or keyboard input, in any program, for a second. */
+    static bool inputIdle()
+    {
+        LASTINPUTINFO last{sizeof(LASTINPUTINFO), 0};
+        return GetLastInputInfo(&last) && GetTickCount() - last.dwTime > 1000;
+    }
+
     /* FLUX_BROADCASTER_MONITOR_LOG=file: a line whenever the program monitor
      * left out pictures of the engine or kept one for over 60 ms. */
     void noteShown(std::uint64_t serial)

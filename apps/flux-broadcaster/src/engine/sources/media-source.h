@@ -161,6 +161,7 @@ public:
         int count = 0;         /* playlist: how many items; 0: not a playlist */
     };
     State state() const;
+    bool starting() const override;
 
     static bool isNetwork(const std::string &path);
 

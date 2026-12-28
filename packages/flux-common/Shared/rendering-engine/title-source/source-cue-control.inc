@@ -103,6 +103,7 @@ static bool ray_tracing_on()
 }
 static std::atomic<int> g_ray_reconstruction{-1}; /* -1: the preference */
 static std::atomic<int> g_upscaling{-1};          /* likewise: upscaler * 8 + quality */
+static std::atomic<int> g_ray_passes{2};          /* a program's passes per unfinished frame */
 #endif
 
 void title_source_set_live_host()
@@ -165,6 +166,15 @@ void title_source_set_upscaling(int upscaler, int quality)
 #else
     UNUSED_PARAMETER(upscaler);
     UNUSED_PARAMETER(quality);
+#endif
+}
+
+void title_source_set_ray_passes(int passes)
+{
+#ifdef FXM_HAS_FLUX_RENDER
+    g_ray_passes.store(std::clamp(passes, 1, 4), std::memory_order_relaxed);
+#else
+    UNUSED_PARAMETER(passes);
 #endif
 }
 

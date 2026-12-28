@@ -61,7 +61,21 @@ FluxWindow {
     readonly property bool listKind: pluginKind
                                      || ["audio_app", "audio_input", "audio_output", "display", "title", "ndi",
                                          "camera", "virtual_set", "window"].indexOf(kind) >= 0
-    readonly property var options: kind === "title" ? EngineController.motionTitles : choices
+    /* Graphics that are virtual sets are chosen with the virtual sets; their
+     * ids are told apart from the built-in sets' by "title:". */
+    function isSet(title) { return !!title.meta && title.meta.typeIcon === "title-type-virtual-set" }
+    readonly property var options: kind === "title" ? EngineController.motionTitles.filter(t => !isSet(t))
+        : kind === "virtual_set" ? choices.concat(EngineController.motionTitles.filter(t => isSet(t))
+              .map(t => ({ id: "title:" + t.id, label: t.label })))
+        : choices
+    readonly property var choice: picked()
+    /* As it is now: a binding may not have caught up when the list's row changes. */
+    function picked() {
+        return listKind && listChoice.currentIndex >= 0 ? options[listChoice.currentIndex] || null : null
+    }
+    /* The graphic chosen for a new source, if it is one. */
+    readonly property string chosenTitle: !choice ? "" : kind === "title" ? choice.id
+        : kind === "virtual_set" && choice.id.startsWith("title:") ? choice.id.substring(6) : ""
 
     /* Every scene is a source already, whether or not another one shows it. */
     readonly property var entries: {
@@ -97,7 +111,7 @@ FluxWindow {
         pathField.text = ""
         nameField.text = ""
         grid.contentY = 0
-        if (k === "title")
+        if (k === "title" || k === "virtual_set")
             EngineController.refreshMotionTitles()
         refreshChoices()
         listChoice.currentIndex = options.length > 0 ? 0 : -1
@@ -111,7 +125,9 @@ FluxWindow {
         if (kind !== "title" && (listKind || kind === "scene"))
             choices = EngineController.targets(kind)
     }
-    function kindOf(e) { return e.kind === "plugin" && e.plugin ? "plugin:" + e.plugin : e.kind }
+    function kindOf(e) {
+        return e.virtualSet ? "virtual_set" : e.kind === "plugin" && e.plugin ? "plugin:" + e.plugin : e.kind
+    }
     function countOf(k) { return existing.filter(e => kindOf(e) === k).length }
     function labelOf(k) { return (kinds.find(entry => entry.k === k) || {}).label || (k === "plugin" ? qsTr("Plugin Source") : "") }
     function localPath(url) {
@@ -132,8 +148,10 @@ FluxWindow {
         }
         if (pathKind)
             return pathField.text.trim()
-        const choice = listKind ? options[listChoice.currentIndex] : null
-        return choice ? choice.id : ""
+        const choice = picked()
+        if (!choice)
+            return ""
+        return kind === "virtual_set" && choice.id.startsWith("title:") ? choice.id.substring(6) : choice.id
     }
     /* The name it gets by itself: its file's, page's or device's. */
     function ownName() {
@@ -145,7 +163,7 @@ FluxWindow {
             const path = pathField.text.trim()
             return path === "" ? current.name : /^[a-z][a-z0-9+.-]+:\/\//i.test(path) ? path : path.split(/[\\\/]/).pop()
         }
-        const choice = listKind ? options[listChoice.currentIndex] : null
+        const choice = picked()
         if (!choice)
             return current.name || ""
         if (choice.id === "" && kind === "audio_input")
@@ -169,10 +187,11 @@ FluxWindow {
             return
         const what = target()
         const name = nameField.text.trim() !== "" ? nameField.text.trim() : ownName()
-        const source = EngineController.addSource(pluginKind ? "plugin" : kind, what, name, name, visibleCheck.checked)
+        const made = chosenTitle !== "" ? "title" : pluginKind ? "plugin" : kind
+        const source = EngineController.addSource(made, what, name, name, visibleCheck.checked)
         if (source <= 0)
             return
-        const done = kind === "image" || kind === "title" || (kind === "media" && what !== "")
+        const done = kind === "image" || made === "title" || (kind === "media" && what !== "")
         close()
         if (!done)
             added(source)
@@ -204,7 +223,8 @@ FluxWindow {
         enabled: win.visible
         function onLayersChanged() { win.existing = EngineController.existingSources() }
         function onMotionTitlesChanged() {
-            if (win.kind !== "title")
+            win.existing = EngineController.existingSources()
+            if (win.kind !== "title" && win.kind !== "virtual_set")
                 return
             if (listChoice.currentIndex < 0 && win.options.length > 0)
                 listChoice.currentIndex = 0
@@ -440,7 +460,7 @@ FluxWindow {
                             required property int index
                             readonly property var entry: win.entries[index] || ({ key: "", name: "", icon: "add", kind: "", scenes: [] })
                             readonly property bool current: win.chosenKeys.indexOf(entry.key) >= 0
-                            readonly property string note: entry.here ? qsTr("Already in this scene") : win.labelOf(entry.kind)
+                            readonly property string note: entry.here ? qsTr("Already in this scene") : win.labelOf(win.kindOf(entry))
                             width: grid.cellWidth
                             height: grid.cellHeight
                             Rectangle {
@@ -559,9 +579,8 @@ FluxWindow {
                         iconSize: 40
                         HoverHandler { id: newShotHover }
                         playing: newShotHover.hovered && win.visible
-                        entry: win.creating ? { icon: win.current.icon, kind: win.kind, video: false,
-                                                title: win.kind === "title" && listChoice.currentIndex >= 0 && win.options[listChoice.currentIndex]
-                                                       ? win.options[listChoice.currentIndex].id : "" } : null
+                        entry: win.creating ? { icon: win.current.icon, video: false, title: win.chosenTitle,
+                                                kind: win.chosenTitle !== "" ? "title" : win.kind } : null
                     }
                     FormLabel { text: qsTr("Name") }
                     FormField {

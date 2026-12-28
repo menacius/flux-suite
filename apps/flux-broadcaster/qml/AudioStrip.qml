@@ -157,7 +157,7 @@ Item {
                     x: (fader.width - width) / 2
                     y: fader.topPadding + fader.visualPosition * (fader.availableHeight - height)
                     width: 16; height: 9; radius: Theme.r(2)
-                    color: fader.pressed ? Theme.handlePressed : Theme.handle
+                    color: fader.pressed ? Theme.handlePressed : Theme.handle; Relief {}
                     border.color: Theme.handleBorder
                 }
                 /* Double-click: back to 0 dB. */

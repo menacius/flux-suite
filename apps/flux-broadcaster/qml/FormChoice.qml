@@ -22,6 +22,7 @@ ComboBox {
         border.color: combo.activeFocus || combo.popup.visible ? Theme.accent
                     : combo.hovered ? Theme.borderStrong : Theme.border
         Behavior on color { ColorAnimation { duration: 90 } }
+        Relief {}
     }
     contentItem: Item {
         implicitWidth: measure.advanceWidth + 44

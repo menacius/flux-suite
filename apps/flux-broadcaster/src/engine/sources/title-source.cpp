@@ -430,6 +430,19 @@ bool TitleSource::loading() const
     return m_ready && m_ready->GetCompletedValue() == 0;
 }
 
+bool TitleSource::starting() const
+{
+    std::lock_guard lock(m_mutex);
+    if (m_attaching)
+        return true;
+    /* One shown nowhere is not drawn: nothing to wait for. */
+    if (!m_attached || !m_inUse)
+        return false;
+    /* The first picture, then a second of pictures in time. */
+    return (m_ready && m_ready->GetCompletedValue() == 0) ||
+           (!m_lateTimes.empty() && media::now_seconds() - m_lateTimes.back() < 1.0);
+}
+
 SourceHealth TitleSource::health() const
 {
     std::lock_guard lock(m_mutex);

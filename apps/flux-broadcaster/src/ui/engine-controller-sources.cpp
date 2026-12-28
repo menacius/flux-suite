@@ -564,6 +564,7 @@ QVariantList EngineController::existingSources() const
             {QStringLiteral("plugin"), info.value(QStringLiteral("plugin"))},
             {QStringLiteral("icon"), info.value(QStringLiteral("icon"))},
             {QStringLiteral("video"), info.value(QStringLiteral("video"))},
+            {QStringLiteral("virtualSet"), isVirtualSet(*record)},
             {QStringLiteral("title"), info.value(QStringLiteral("settings")).toMap().value(QStringLiteral("title"))},
             {QStringLiteral("scenes"), scenes[record->id]},
             {QStringLiteral("here"), here.count(record->id) > 0},

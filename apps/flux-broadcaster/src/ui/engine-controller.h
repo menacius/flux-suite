@@ -792,6 +792,10 @@ private:
      * pictures standing in a virtual set). */
     std::vector<flux::broadcaster::engine::SceneId> inputScenes(const SourceRecord &record) const;
     bool isVirtualSet(const SourceRecord &record) const;
+    /* A source's icon and kind as shown: a graphic that is a virtual set goes
+     * as one. */
+    QString iconOf(const SourceRecord &record) const;
+    QString labelOf(const SourceRecord &record) const;
     void syncCameraViews();
     void closeCameraViews();
 

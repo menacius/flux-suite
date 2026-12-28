@@ -716,6 +716,8 @@ public:
             title_source_set_ray_reconstruction(fields[1] == "1");
         else if (command == "upscale" && fields.size() >= 3)
             title_source_set_upscaling(std::atoi(fields[1].c_str()), std::atoi(fields[2].c_str()));
+        else if (command == "passes" && fields.size() >= 2)
+            title_source_set_ray_passes(std::atoi(fields[1].c_str()));
         else if (command == "incremental" && fields.size() >= 2)
             incremental_ = fields[1] == "1";
         else if (command == "grid" && fields.size() >= 3)

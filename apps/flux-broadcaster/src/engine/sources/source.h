@@ -131,6 +131,11 @@ public:
      * such a source is not switched to until it has. */
     virtual bool loading() const { return false; }
 
+    /* Any thread: not yet at its best after being made (still decoding into
+     * memory, its graphics still late): the app opens its windows when no
+     * source is. */
+    virtual bool starting() const { return loading(); }
+
     /* Any thread: it is about to be shown; what it let go of while it was not
      * may be opened again (loading() until then). */
     virtual void prepare() {}

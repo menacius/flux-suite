@@ -18,6 +18,10 @@ ApplicationWindow {
     readonly property var stats: EngineController.stats
     readonly property bool anyLive: OutputController.streaming || OutputController.recording
 
+    /* Set once the window is shown, when the sources are ready: the other
+     * windows open then. */
+    property bool appReady: false
+
     /* Redraw the monitors every display frame; the engine runs at its own
      * rate and the monitors show its newest frame. */
     FrameAnimation {
@@ -297,6 +301,7 @@ ApplicationWindow {
     header: Rectangle {
         height: 52
         color: Theme.window
+        Relief {}
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
 
         RowLayout {
@@ -1154,13 +1159,14 @@ ApplicationWindow {
         workspace: workspace
         holder: dockHolder
         mainWindow: window
+        ready: window.appReady
         shortcutCommands: window.interfaceCommands
         shortcutKeys: hotkeyActions.byId
         onShortcutUndoRedo: (again, focusItem) => window.undoRedo(again, focusItem)
         pluginDocks: EngineController.pluginDocks
         dockBadges: EngineController.pluginDockBadges
     }
-    ProjectorManager { id: projectorManager }
+    ProjectorManager { id: projectorManager; ready: window.appReady }
     LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: window.openHotkeys() }
     SceneSwitcherWindow { id: switcherWindow }
     SourceSettingsWindow { id: sourceSettings }

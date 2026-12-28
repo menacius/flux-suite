@@ -1,0 +1,37 @@
+{
+    "name": "Video Red",
+    "extends": "dark",
+    "dark": true,
+    "colors": {
+        "gutter": "#0f0f0f",
+        "input": "#121212",
+        "window": "#181818",
+        "raised": "#212121",
+        "button": "#272727",
+        "hover": "#3f3f3f",
+        "border": "#303030",
+        "borderStrong": "#4a4a4a",
+        "disabled": "#717171",
+        "muted": "#aaaaaa",
+        "text": "#e4e4e4",
+        "bright": "#ffffff",
+        "accent": "#ff0033",
+        "accentHover": "#ff335c",
+        "accentPressed": "#cc0029",
+        "accentText": "#ff8aa0",
+        "accentBright": "#ff4d6d",
+        "selection": "#4a1620",
+        "onAccent": "#ffffff",
+        "live": "#cc0000",
+        "liveHover": "#ff1a1a",
+        "liveDim": "#520a0a",
+        "success": "#2ba640",
+        "warning": "#f9ab00"
+    },
+    "shape": {
+        "roundness": 1.6
+    },
+    "fonts": {
+        "family": "Segoe UI Variable Text"
+    }
+}

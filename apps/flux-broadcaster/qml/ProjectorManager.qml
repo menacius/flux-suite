@@ -142,6 +142,8 @@ Item {
                 projectors.append({ number: nextNumber++, kind: p.kind, sceneId: p.sceneId, canvas: p.canvas,
                                     screenIndex: p.screenIndex })
     }
+    /* No window before the app's own (Main.appReady). */
+    property bool ready: false
     Component.onCompleted: Qt.callLater(restore)
 
     /* A removed scene takes its projectors. */
@@ -168,6 +170,7 @@ Item {
         function onScreensChanged() { Qt.callLater(manager.sync) }
     }
     Instantiator {
+        active: manager.ready
         model: assigned
         delegate: ProjectorWindow {
             onCloseRequested: manager.unassign(screenIndex)
@@ -179,6 +182,7 @@ Item {
     }
 
     Instantiator {
+        active: manager.ready
         model: prompters
         delegate: TeleprompterWindow {
             onCloseRequested: manager.unassign(screenIndex)
@@ -186,6 +190,7 @@ Item {
     }
 
     Instantiator {
+        active: manager.ready
         model: projectors
         delegate: ProjectorWindow {
             onCloseRequested: manager.close(number)
