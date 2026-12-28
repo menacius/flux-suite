@@ -70,6 +70,10 @@ struct SourcePicture {
     std::uint32_t yuv = 0; /* Nv12: kYuv flags */
 };
 
+/* Render thread: a source that took long says where the time went, for the
+ * log line of a late frame. */
+inline thread_local std::string t_slowSourceNote;
+
 struct SourceFrameContext {
     D3D12Context &context;
     ID3D12GraphicsCommandList *list;

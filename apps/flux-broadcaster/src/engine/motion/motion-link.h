@@ -87,7 +87,7 @@ public:
      * join: the key of another source of the title, which the new one joins
      * where it is in its cue (protocol 8). */
     bool attach(const std::string &key, const std::string &titleId, HANDLE releaseFence, const std::string &join, Listener listener,
-                std::string *error);
+                std::string *error, bool portrait = false);
     void detach(const std::string &key);
     void cue(const std::string &key, int row = -1, bool reload = false);
 

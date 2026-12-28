@@ -16,6 +16,7 @@
 #include "obs-title-preview-renderer.h"
 #include "title-assets.h"
 #include "title-data.h"
+#include "title-format.h"
 #include "title-localization.h"
 #include "title-preview-renderer.h"
 #include "title-snapshot.h"
@@ -88,8 +89,11 @@ namespace {
  * 8: "attach" takes the key of another source of the title: the new one
  *    joins it where it is in its cue (another camera of a set on air).
  * 9: "gpu" (what the titles cost the GPU, twice a second).
- * 10: "shaders" (how far a first compilation is). */
-constexpr int kProtocolVersion = 10;
+ * 10: "shaders" (how far a first compilation is).
+ * 11: a sixth field of "attach", "portrait", draws the title's portrait
+ *    design (it follows the cues of the landscape one's source); "portrait"
+ *    in "meta"; a fourth field of "preview-image" likewise. */
+constexpr int kProtocolVersion = 11;
 constexpr int kTextures = 3;
 
 std::vector<std::string> split_tabs(const std::string &line)
@@ -480,6 +484,7 @@ struct Attached {
     /* The store was reloaded: renew the source once the title is off air. */
     bool stale = false;
     std::string camera; /* of its options; empty: the title's */
+    bool portrait = false; /* it draws the title's portrait design */
     /* What it draws with is made: it opens without a wait. */
     bool warm = false;
 };
@@ -674,7 +679,8 @@ public:
             list();
         else if (command == "attach" && fields.size() >= 4)
             attach(fields[1], fields[2], std::strtoull(fields[3].c_str(), nullptr, 10),
-                   fields.size() >= 5 ? fields[4] : std::string());
+                   fields.size() >= 5 ? fields[4] : std::string(),
+                   fields.size() >= 6 && fields[5] == "portrait");
         else if (command == "detach" && fields.size() >= 2)
             detach(fields[1]);
         else if (command == "options" && fields.size() >= 3)
@@ -798,11 +804,13 @@ public:
     {
         std::string titleId;
         std::string options;
+        bool portrait = false;
         {
             std::lock_guard lock(mutex_);
             const auto found = attached_.find(key);
             if (found == attached_.end())
                 return;
+            portrait = found->second->portrait;
             titleId = found->second->titleId;
             options = found->second->options;
         }
@@ -810,6 +818,8 @@ public:
         if (!settings)
             settings = obs_data_create();
         obs_data_set_string(settings, PROP_TITLE_ID, titleId.c_str());
+        if (portrait)
+            obs_data_set_string(settings, PROP_TITLE_FORMAT, "portrait");
         const std::string name = "Flux Broadcaster " + key;
         obs_source_t *fresh = obs_source_create("flux_motion_source", name.c_str(), settings, nullptr);
         obs_data_release(settings);
@@ -909,8 +919,8 @@ private:
             std::lock_guard lock(mutex_);
             for (const auto &[key, entry] : attached_) {
                 const std::shared_ptr<Title> title = TitleDataStore::instance().get_title_snapshot(entry->titleId);
-                if (title && (std::uint32_t(std::max(1, title->width)) != entry->width ||
-                              std::uint32_t(std::max(1, title->height)) != entry->height))
+                if (title && (drawn_size(*title, entry->portrait) != std::pair(entry->width, entry->height) ||
+                              (entry->portrait && !fxm::title_format::has_portrait(*title))))
                     resized.push_back(key);
                 else
                     entry->stale = true;
@@ -1672,7 +1682,16 @@ private:
         send_line("titles-end");
     }
 
-    void attach(const std::string &key, const std::string &titleId, std::uint64_t releaseHandle, const std::string &join)
+    /* The size a source of the title draws at. */
+    static std::pair<std::uint32_t, std::uint32_t> drawn_size(const Title &title, bool portrait)
+    {
+        const bool other = portrait && fxm::title_format::has_portrait(title);
+        return {std::uint32_t(std::max(1, other ? title.portrait_width : title.width)),
+                std::uint32_t(std::max(1, other ? title.portrait_height : title.height))};
+    }
+
+    void attach(const std::string &key, const std::string &titleId, std::uint64_t releaseHandle, const std::string &join,
+                bool portrait)
     {
         detach(key);
         const auto fail = [&](const std::string &message) {
@@ -1699,8 +1718,8 @@ private:
         entry->key = key;
         entry->titleId = title->id;
         entry->join = join;
-        entry->width = std::uint32_t(std::max(1, title->width));
-        entry->height = std::uint32_t(std::max(1, title->height));
+        entry->portrait = portrait && fxm::title_format::has_portrait(*title);
+        std::tie(entry->width, entry->height) = drawn_size(*title, entry->portrait);
 
         /* The device takes calls from any thread: the graphics context, which
          * the titles on air are drawn in, is not needed for this. */
@@ -1738,6 +1757,8 @@ private:
 
         obs_data_t *settings = obs_data_create();
         obs_data_set_string(settings, PROP_TITLE_ID, title->id.c_str());
+        if (entry->portrait)
+            obs_data_set_string(settings, PROP_TITLE_FORMAT, "portrait");
         const std::string name = "Flux Broadcaster " + key;
         entry->source = obs_source_create("flux_motion_source", name.c_str(), settings, nullptr);
         obs_data_release(settings);
@@ -1918,7 +1939,8 @@ private:
      * camera's when there is that one. */
     void take_view(Attached &entry)
     {
-        const auto found = entry.warm ? pools_.end() : pools_.find(entry.titleId);
+        /* The views made ahead are of the landscape design. */
+        const auto found = entry.warm || entry.portrait ? pools_.end() : pools_.find(entry.titleId);
         if (found == pools_.end())
             return;
         ViewPool &pool = found->second;

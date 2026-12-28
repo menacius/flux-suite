@@ -26,6 +26,7 @@
 #include "external-data-log.h"
 #include "live-text-cue-utils.h"
 #include "title-snapshot.h"
+#include "title-format.h"
 #include "plugin-main.h"
 #include "title-localization.h"
 #include "title-effect-registry.h"

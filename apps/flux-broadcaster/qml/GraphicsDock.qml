@@ -530,22 +530,29 @@ Panel {
 
     /* ── Cue preview: the selected row at the title's hold point ── */
     property string previewImage: ""
+    property string previewTallImage: "" // the 9:16 design's, where the title has one
     property string previewKey: ""
+    readonly property bool previewTall: !!(selected && selected.meta && selected.meta.portrait)
     readonly property int previewRow: view.selectBeforeCue ? armedRow : -1
     readonly property string wantedPreview: view.cuePreview && selected && previewRow >= 0
-                                            ? selected.id + "/" + previewRow + "/" + JSON.stringify(cells[previewRow] || []) : ""
+                                            ? selected.id + "/" + previewRow + "/" + previewTall + "/" + JSON.stringify(cells[previewRow] || []) : ""
     onWantedPreviewChanged: previewTimer.restart()
     Timer {
         id: previewTimer
         interval: 150
         onTriggered: {
             const wanted = dock.wantedPreview
-            if (wanted === "") { dock.previewImage = ""; dock.previewKey = ""; return }
+            if (wanted === "") { dock.previewImage = ""; dock.previewTallImage = ""; dock.previewKey = ""; return }
             if (wanted === dock.previewKey) return
             calls.call("preview-image", [dock.selected.id, dock.previewRow, 640], (ok, png) => {
                 if (wanted !== dock.wantedPreview) return
                 dock.previewKey = wanted
                 dock.previewImage = ok && png !== "" ? "data:image/png;base64," + png : ""
+            })
+            if (!dock.previewTall) { dock.previewTallImage = ""; return }
+            calls.call("preview-image", [dock.selected.id, dock.previewRow, 360, "portrait"], (ok, png) => {
+                if (wanted !== dock.wantedPreview) return
+                dock.previewTallImage = ok && png !== "" ? "data:image/png;base64," + png : ""
             })
         }
     }
@@ -2146,11 +2153,28 @@ Panel {
                 Layout.topMargin: 0
                 radius: Theme.r(4)
                 color: Theme.gutter
-                Image {
+                RowLayout {
                     anchors.fill: parent
-                    source: dock.previewImage
-                    fillMode: Image.PreserveAspectFit
-                    mipmap: true
+                    spacing: 6
+                    Image {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: 16 * 16
+                        Layout.preferredHeight: 0
+                        source: dock.previewImage
+                        fillMode: Image.PreserveAspectFit
+                        mipmap: true
+                    }
+                    Image {
+                        visible: dock.previewTall
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: 9 * 9
+                        Layout.preferredHeight: 0
+                        source: dock.previewTallImage
+                        fillMode: Image.PreserveAspectFit
+                        mipmap: true
+                    }
                 }
             }
         }

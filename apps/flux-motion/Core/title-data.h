@@ -317,6 +317,17 @@ struct Title {
 
     std::vector<std::shared_ptr<Layer>> layers;  /* bottom → top order */
 
+    /* A second design of the graphic for portrait (9:16) canvases: its own
+     * size and layers. Cue rows, data and timing are the title's, so layers
+     * copied from the landscape design keep their ids and take the same
+     * columns. See title-format.h. */
+    std::vector<std::shared_ptr<Layer>> portrait_layers;
+    int portrait_width = 0;
+    int portrait_height = 0;
+    /* Runtime-only, the editor's: `layers` and the size hold the portrait
+     * design and the fields above the landscape one. Saving puts them back. */
+    bool portrait_active = false;
+
     /* Provider-neutral external-data schema authored with this title. Current
      * values, timestamps and connection state are runtime-only manager state. */
     std::vector<ExternalDataSourceDefinition> external_data_sources;

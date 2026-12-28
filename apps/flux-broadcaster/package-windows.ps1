@@ -97,6 +97,11 @@ $datachannel = Join-Path (Get-CacheValue 'FLUX_BROADCASTER_DEPS') 'bin\datachann
 if (-not (Test-Path -LiteralPath $datachannel)) { throw "Not found: $datachannel" }
 Copy-Item -LiteralPath $datachannel -Destination $PackageDir
 
+# The x264 software encoder, from obs-deps.
+$x264 = Join-Path (Get-CacheValue 'FLUX_BROADCASTER_DEPS') 'bin\libx264-164.dll'
+if (-not (Test-Path -LiteralPath $x264)) { throw "Not found: $x264" }
+Copy-Item -LiteralPath $x264 -Destination $PackageDir -Force
+
 # FSR upscaling of ray traced sets: AMD's DLL, MIT licence. NVIDIA's DLLs
 # (DLSS) are left out: their licence and the GPL do not go together.
 $fidelityFx = Join-Path (Get-CacheValue 'FLUX_FIDELITYFX_ROOT') 'bin\amd_fidelityfx_dx12.dll'

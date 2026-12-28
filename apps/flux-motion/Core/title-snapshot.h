@@ -38,6 +38,9 @@ inline Title clone_title_snapshot(const Title &title)
         if (layer)
             snapshot.layers.push_back(std::make_shared<Layer>(*layer));
     }
+    for (auto &layer : snapshot.portrait_layers)
+        if (layer)
+            layer = std::make_shared<Layer>(*layer);
     return snapshot;
 }
 

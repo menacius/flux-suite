@@ -1190,7 +1190,8 @@ void TitleEditor::on_title_modified(bool push_undo)
     update_3d_toolbar_visibility();
     update_alignment_toolbar(); /* locking changes what can be aligned */
     if (title_ && project_panel_) project_panel_->updateTitleType(*title_);
-    const bool force_visual_update = force_next_visual_update_;
+    /* A change of the other design alone leaves the drawn one as it was. */
+    const bool force_visual_update = mirror_linked_text() || force_next_visual_update_;
     force_next_visual_update_ = false;
     /* Several Qt controls emit value-changed signals while a newly selected
      * layer is being reflected into the properties/effects panels. Selection

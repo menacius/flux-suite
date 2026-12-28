@@ -35,7 +35,19 @@ Popup {
                 width: menu.width - 12
                 iconName: menu.manager.dockIcons[modelData]
                 label: menu.manager.dockNames[modelData]
-                trailing: FluxIcon { visible: shown; name: "check"; size: 14; color: Theme.accentText }
+                readonly property bool away: menu.manager && (menu.manager.revision, menu.manager.inWindow(modelData))
+                trailing: Row {
+                    spacing: 6
+                    FluxIcon { visible: shown; name: "check"; size: 14; color: Theme.accentText; anchors.verticalCenter: parent.verticalCenter }
+                    FluxButton {
+                        visible: menu.manager !== null && !menu.manager.locked
+                        iconName: "app-window"; compact: true; tone: "transparent"
+                        textColor: away ? Theme.accentText : Theme.muted
+                        ToolTip.visible: hovered
+                        ToolTip.text: away ? qsTr("Back to the main window") : qsTr("Move to a new window")
+                        onClicked: away ? menu.manager.dockBack(modelData) : menu.manager.popOut(modelData)
+                    }
+                }
                 onClicked: menu.manager.setHidden(modelData, shown)
             }
         }

@@ -6,6 +6,10 @@ import Flux.Broadcaster
  * what order, which are hidden and how big they are; named layout profiles;
  * the hotkeys. Everything is kept in layouts.json (LayoutStore).
  *
+ * Docks can also live in windows of their own (DockWindow), for another
+ * screen: each window is one more area, named in layout.windows ({ id, x, y,
+ * width, height, maximized }) and laid out as the bottom one is.
+ *
  * The docks are created once (in `holder`) and moved into slots: an area is
  * a SplitView, and apply() fills it with one slot per group of docks (tabs).
  * Groups can stack: one under the other in the bottom area, side by side in
@@ -20,6 +24,11 @@ Item {
     property Item centre                // the monitors and the bottom area, for drop zones
     property Item workspace             // the whole workspace, for drop zones
     property Item holder                // where docks that are not shown wait
+    property Window mainWindow
+    /* The interface's shortcuts, for the windows of docks. */
+    property var shortcutCommands: []
+    property var shortcutKeys: ({})
+    signal shortcutUndoRedo(bool again, Item focusItem)
 
     /* The plugins' docks ({key, title, icon}), beside our own. */
     property var pluginDocks: []
@@ -31,7 +40,13 @@ Item {
         return all
     }
 
-    readonly property var areaNames: ["left", "right", "bottom"]
+    readonly property var areaNames: ["left", "right", "bottom"]   // the main window's
+    function areasOf(l) { return areaNames.concat((l.windows || []).map(w => w.id)) }
+    /* Groups side by side (the bottom area, a window) or one under the other. */
+    function isRow(area) { return area === "bottom" || areaNames.indexOf(area) < 0 }
+    property var dockWindows: ({})      // area id -> DockWindow
+    function splitOf(area) { return areas[area] || (dockWindows[area] ? dockWindows[area].split : null) }
+    function inWindow(id) { const f = find(id); return f !== null && areaNames.indexOf(f.area) < 0 }
     readonly property var dockNames: withPlugins({
         scenes: qsTr("Scenes"), sources: qsTr("Sources"), properties: qsTr("Properties"),
         performance: qsTr("Performance stats"), mixer: qsTr("Audio mixer"), titles: qsTr("Graphics"),
@@ -62,6 +77,7 @@ Item {
                      bottom: [group(["scenes", "transitions"]), group(["sources", "media"]), group(["mixer"]), group(["outputs"]),
                               group(["performance"], { stacked: true })] },
             hidden: ["properties"],
+            windows: [],
             sizes: { left: 366, right: 480, bottom: 592,
                      cross: { mixer: 284, outputs: 385, sources: 339 },
                      docks: { scenes: 273, mixer: 599, outputs: 598, performance: 598, properties: 300, masks: 240,
@@ -151,13 +167,19 @@ Item {
     function normalized(candidate) {
         const base = defaultLayout()
         candidate = candidate || base
-        const result = { areas: { left: [], right: [], bottom: [] }, hidden: [],
+        const result = { areas: { left: [], right: [], bottom: [] }, hidden: [], windows: [],
                          sizes: Object.assign({}, base.sizes, (candidate && candidate.sizes) || {}) }
         result.sizes.docks = Object.assign({}, (candidate && candidate.sizes && candidate.sizes.docks) || {})
         result.sizes.cross = Object.assign({}, (candidate && candidate.sizes && candidate.sizes.cross) || {})
         const placed = {}
         const source = (candidate && candidate.areas) || base.areas
-        for (const area of areaNames) {
+        for (const w of ((candidate && candidate.windows) || [])) {
+            if (!/^w[0-9]+$/.test(w.id) || result.areas[w.id]) continue
+            result.areas[w.id] = []
+            result.windows.push({ id: w.id, x: w.x || 0, y: w.y || 0, width: w.width || 480, height: w.height || 420,
+                                  maximized: w.maximized === true })
+        }
+        for (const area of areasOf(result)) {
             /* A dropped group that headed a stack: the next one heads it now. */
             let newHead = false
             for (const entry of (source[area] || [])) {
@@ -187,7 +209,7 @@ Item {
                      * Graphics (as the teleprompter does), and the live text
                      * cues below Graphics. */
                     const holding = other => {
-                        for (const a of areaNames) {
+                        for (const a of areasOf(result)) {
                             const at = result.areas[a].findIndex(g => g.docks.indexOf(other) >= 0)
                             if (at >= 0) return { groups: result.areas[a], at: at }
                         }
@@ -205,13 +227,17 @@ Item {
                 }
         for (const id of ((candidate && candidate.hidden) || []))
             if (docks[id] && result.hidden.indexOf(id) < 0) result.hidden.push(id)
+        /* A window with no docks left is gone. */
+        for (const w of result.windows)
+            if (result.areas[w.id].length === 0) delete result.areas[w.id]
+        result.windows = result.windows.filter(w => result.areas[w.id] !== undefined)
         return result
     }
 
     /* { area, group, index } of a dock in a layout (default: the current one). */
     function find(id, l) {
         l = l || layout
-        for (const area of areaNames)
+        for (const area of areasOf(l))
             for (let g = 0; g < l.areas[area].length; ++g) {
                 const index = l.areas[area][g].docks.indexOf(id)
                 if (index >= 0) return { area: area, group: g, index: index }
@@ -230,11 +256,13 @@ Item {
         if (areas.right && areas.right.visible) next.sizes.right = Math.round(areas.right.width)
         if (areas.bottom && areas.bottom.visible) next.sizes.bottom = Math.round(areas.bottom.height)
         next.sizes.cross = next.sizes.cross || {}
-        for (const area of areaNames) {
-            const split = areas[area]
+        for (const w of next.windows)
+            if (dockWindows[w.id]) dockWindows[w.id].remember(w)
+        for (const area of areasOf(next)) {
+            const split = splitOf(area)
             if (!split) continue
-            const along = item => Math.round(area === "bottom" ? item.width : item.height)
-            const across = item => Math.round(area === "bottom" ? item.height : item.width)
+            const along = item => Math.round(isRow(area) ? item.width : item.height)
+            const across = item => Math.round(isRow(area) ? item.height : item.width)
             for (let i = 0; i < split.count; ++i) {
                 const slot = split.itemAt(i)
                 if (!slot) continue
@@ -266,15 +294,14 @@ Item {
     }
 
     function apply() {
-        for (const area of areaNames) {
-            const split = areas[area]
-            while (split.count > 0)
-                split.takeItem(0).destroy()
-        }
+        const empty = split => { while (split.count > 0) split.takeItem(0).destroy() }
+        for (const area of areaNames) empty(areas[area])
+        for (const area in dockWindows) empty(dockWindows[area].split)
         for (const id in docks) releaseDock(id)
+        syncWindows()
         const base = defaultLayout()
-        for (const area of areaNames) {
-            const split = areas[area]
+        for (const area of areasOf(layout)) {
+            const split = splitOf(area)
             const groups = layout.areas[area]
             let fill = -1
             for (const id of fillOrder) {
@@ -287,7 +314,7 @@ Item {
                 let size = -1
                 for (const id of groups[g].docks) {
                     let own = layout.sizes.docks[id] || -1
-                    if (own < 0 && idsOf(base.areas[area]).indexOf(id) >= 0) own = base.sizes.docks[id] || -1
+                    if (own < 0 && idsOf(base.areas[area] || []).indexOf(id) >= 0) own = base.sizes.docks[id] || -1
                     size = Math.max(size, own)
                 }
                 return size
@@ -325,9 +352,88 @@ Item {
         areas.left.SplitView.preferredWidth = layout.sizes.left
         areas.right.SplitView.preferredWidth = layout.sizes.right
         areas.bottom.SplitView.preferredHeight = layout.sizes.bottom
-        for (const area of areaNames)
-            areas[area].hasDocks = areas[area].count > 0
+        for (const area of areasOf(layout))
+            splitOf(area).hasDocks = splitOf(area).count > 0
         ++revision
+        for (const area in dockWindows)
+            dockWindows[area].reveal(idsOf(layout.areas[area]).some(id => !isHidden(id)))
+    }
+
+    /* A window for each of the layout's, kept while it stays. */
+    function syncWindows() {
+        const next = {}
+        for (const w of layout.windows)
+            next[w.id] = dockWindows[w.id] || windowComponent.createObject(null, { manager: manager, area: w.id })
+        for (const area in dockWindows)
+            if (!next[area]) { dockWindows[area].hide(); dockWindows[area].destroy() }
+        dockWindows = next
+        for (const w of layout.windows)
+            next[w.id].place(w)
+    }
+    function windowGeometry(area) { return layout.windows.find(w => w.id === area) || null }
+    function windowTitle(area) {
+        const groups = layout.areas[area] || []
+        return groups.map(g => dockNames[g.current] || "").filter(n => n).join(", ")
+    }
+
+    /* The dock into a window of its own: at `at` (screen coordinates), else
+     * over the main window. */
+    function popOut(id, at) {
+        const dock = docks[id]
+        if (!dock || locked) return
+        const shown = dock.parent !== holder
+        const width = Math.max(420, shown ? Math.round(dock.width) + 16 : 0)
+        const height = Math.max(360, shown ? Math.round(dock.height) + 16 : 0)
+        let x, y
+        if (at) {
+            x = at.x - 60
+            y = at.y - 12
+        } else {
+            /* Over the main window, where it was asked for: which other screen
+             * is free for it only the user knows (one may show the program). */
+            x = mainWindow.x + Math.max(40, (mainWindow.width - width) / 2)
+            y = mainWindow.y + Math.max(40, (mainWindow.height - height) / 2)
+        }
+        change(next => {
+            takeOut(next, id)
+            let n = 1
+            while (next.areas["w" + n]) ++n
+            next.windows.push({ id: "w" + n, x: Math.round(x), y: Math.round(y), width: width, height: height,
+                                maximized: false })
+            next.areas["w" + n] = [newGroup(id)]
+            next.hidden = next.hidden.filter(h => h !== id)
+        })
+        /* In front of the main window, also on the same screen. */
+        Qt.callLater(() => {
+            const win = docks[id] ? docks[id].Window.window : null
+            if (win && win !== mainWindow) { win.raise(); win.requestActivate() }
+        })
+    }
+    /* Back to the area the dock starts in. */
+    function homeArea(id) {
+        const f = find(id, defaultLayout())
+        return f ? f.area : "right"
+    }
+    function dockBack(id) {
+        if (inWindow(id)) moveDock(id, homeArea(id), 9999)
+    }
+    function closeWindow(area) {
+        if (!layout.areas[area]) return
+        change(next => {
+            for (const g of next.areas[area]) {
+                g.stacked = false
+                next.areas[homeArea(g.docks[0])].push(g)
+            }
+            next.areas[area] = []
+        })
+    }
+    /* The program is closing: the windows stay as they are saved. */
+    property bool shuttingDown: false
+    function shutdown() {
+        capture()
+        store()
+        shuttingDown = true
+        saveTimer.stop()
     }
 
     /* Changes go through here: take the dragged sizes, change, rebuild, keep. */
@@ -364,6 +470,8 @@ Item {
             const from = takeOut(next, id)
             if (from && from.area === area && from.removedGroup && from.group < index) --index
             if (!from || from.area !== area) delete next.sizes.docks[id]
+            /* A window that emptied takes no dock back. */
+            if (!next.areas[area]) return
             index = Math.max(0, Math.min(index, next.areas[area].length))
             next.areas[area].splice(index, 0, newGroup(id))
             next.hidden = next.hidden.filter(h => h !== id)
@@ -551,14 +659,15 @@ Item {
      * a group, { tab: other dock, line: its rectangle } to join its tabs
      * (the middle of a dock), or { stack: other dock, after, line } to stack
      * with it (the edges across the area: top and bottom in the bottom
-     * area, left and right in the others). */
-    function targetAt(p) {
-        for (const area of areaNames) {
-            const split = areas[area]
+     * area, left and right in the others). `win` is the window p is in. */
+    function targetAt(p, win) {
+        const dockArea = Object.keys(dockWindows).find(a => dockWindows[a] === win)
+        for (const area of (dockArea ? [dockArea] : areaNames)) {
+            const split = splitOf(area)
             if (!split.visible || split.count === 0) continue
             const r = rectOf(split)
             if (!inside(r, p)) continue
-            const horizontal = area === "bottom"
+            const horizontal = isRow(area)
             for (let i = 0; i < split.count; ++i) {
                 const item = split.itemAt(i)
                 const slots = []
@@ -600,6 +709,7 @@ Item {
             const index = i < split.count ? split.itemAt(i).headIndex : layout.areas[area].length
             return { area: area, index: index, line: line }
         }
+        if (dockArea) return null
         /* An empty area: drop on the edge where it would be. */
         const w = rectOf(workspace)
         const edge = 56
@@ -612,19 +722,38 @@ Item {
             return { area: "bottom", index: 0, line: Qt.rect(c.x, c.y + c.height - 6, c.width, 6) }
         return null
     }
-    function dragMoved(id, p) {
-        if (locked) return
-        dragging = id
-        const target = targetAt(p)
-        dropTarget = target && (target.tab === id || target.stack === id) ? null : target
-        ghost.x = p.x + 14
-        ghost.y = p.y + 10
+    /* The window under a point of `from`, and the point in it; null outside
+     * every window of the program. The windows of docks come first. */
+    function windowAt(p, from) {
+        const x = from.x + p.x, y = from.y + p.y
+        const all = Object.values(dockWindows).concat([mainWindow])
+        const win = all.find(w => w.visible && w.visibility !== Window.Minimized
+                                  && x >= w.x && x < w.x + w.width && y >= w.y && y < w.y + w.height)
+        return { win: win || null, point: win ? Qt.point(x - win.x, y - win.y) : p, global: Qt.point(x, y) }
     }
-    function dragFinished(id, p) {
+    property Item dragOverlay: null
+    function dragMoved(id, p, from) {
         if (locked) return
-        const target = targetAt(p)
+        from = from || mainWindow
+        const at = windowAt(p, from)
+        dragging = id
+        const target = at.win ? targetAt(at.point, at.win) : null
+        dropTarget = target && (target.tab === id || target.stack === id) ? null : target
+        const over = at.win || from
+        dragOverlay = over.contentItem.Overlay.overlay
+        outside = at.win === null
+        ghost.x = Math.max(0, Math.min(at.point.x + 14, over.width - ghost.width))
+        ghost.y = Math.max(0, Math.min(at.point.y + 10, over.height - ghost.height))
+    }
+    property bool outside: false
+    function dragFinished(id, p, from) {
+        if (locked) return
+        const at = windowAt(p, from || mainWindow)
+        const target = at.win ? targetAt(at.point, at.win) : null
         dragging = ""
         dropTarget = null
+        outside = false
+        if (!at.win) { popOut(id, at.global); return }
         if (!target) return
         if (target.strip) insertTab(id, target.strip, target.before)
         else if (target.tab) tabWith(id, target.tab)
@@ -633,7 +762,7 @@ Item {
     }
 
     Rectangle {
-        parent: Overlay.overlay
+        parent: manager.dragOverlay
         visible: manager.dropTarget !== null
         x: manager.dropTarget ? manager.dropTarget.line.x : 0
         y: manager.dropTarget ? manager.dropTarget.line.y : 0
@@ -646,24 +775,29 @@ Item {
     }
     Rectangle {
         id: ghost
-        parent: Overlay.overlay
+        parent: manager.dragOverlay
         visible: manager.dragging !== ""
         width: ghostText.implicitWidth + 20
         height: 26
         radius: Theme.radius
         color: Theme.raised
-        border.color: manager.dropTarget ? Theme.accent : Theme.borderStrong
+        border.color: manager.dropTarget || manager.outside ? Theme.accent : Theme.borderStrong
         opacity: 0.95
         Text {
             id: ghostText
             anchors.centerIn: parent
-            text: manager.dockNames[manager.dragging] || ""
+            text: manager.outside ? qsTr("%1 → new window").arg(manager.dockNames[manager.dragging] || "")
+                                  : manager.dockNames[manager.dragging] || ""
             color: Theme.bright
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSize
         }
     }
 
+    Component {
+        id: windowComponent
+        DockWindow {}
+    }
     Component {
         id: groupComponent
         TabGroup {}

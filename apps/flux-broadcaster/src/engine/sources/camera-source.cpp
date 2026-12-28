@@ -1044,7 +1044,26 @@ double CameraSource::sharedLatency()
 
 bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
 {
-    std::erase_if(m_retired, [&](const auto &entry) { return entry.second <= frame.context.completedFrameValue(); });
+    /* Seconds at the end of each step; said when the whole took long. */
+    struct Steps {
+        double start = media::now_seconds(), released = 0, locked = 0, queued = 0;
+        std::size_t releasedCount = 0;
+        ~Steps()
+        {
+            const double end = media::now_seconds();
+            if (end - start < 0.03)
+                return;
+            char note[200];
+            std::snprintf(note, sizeof note,
+                          "camera steps ms: release %zu textures %.1f, lock %.1f, queue %.1f, rest %.1f",
+                          releasedCount, (released - start) * 1000.0, (locked - released) * 1000.0,
+                          (queued - locked) * 1000.0, (end - queued) * 1000.0);
+            t_slowSourceNote = note;
+        }
+    } steps;
+    steps.releasedCount = std::erase_if(
+        m_retired, [&](const auto &entry) { return entry.second <= frame.context.completedFrameValue(); });
+    steps.released = steps.locked = steps.queued = media::now_seconds();
 
     std::deque<Pending> arrived;
     std::uint32_t width = 0, height = 0;
@@ -1058,6 +1077,7 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
         height = m_frameHeight;
         fps = m_fps;
     }
+    steps.locked = steps.queued = media::now_seconds();
     if (width == 0 || height == 0)
         return false;
 
@@ -1108,6 +1128,7 @@ bool CameraSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
         m_retired.emplace_back(m_gpuRing.front().gpu->texture, frame.frameFenceValue);
         m_gpuRing.pop_front();
     }
+    steps.queued = media::now_seconds();
     /* Frames on the GPU have taken over: the upload ring is not needed. */
     if (!m_gpuRing.empty() && arrived.empty() && !m_ring.empty() &&
         std::all_of(m_ring.begin(), m_ring.end(),

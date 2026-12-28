@@ -32,7 +32,9 @@ namespace flux::broadcaster::engine {
 
 class TitleSource final : public Source, public std::enable_shared_from_this<TitleSource> {
 public:
-    TitleSource(D3D12Context &context, std::shared_ptr<MotionLink> link, std::string titleId);
+    /* portrait: the title's 9:16 design, which follows the cues of a source
+     * of its 16:9 one. */
+    TitleSource(D3D12Context &context, std::shared_ptr<MotionLink> link, std::string titleId, bool portrait = false);
     ~TitleSource() override;
 
     /* After make_shared: asks the server for the title. */
@@ -100,6 +102,7 @@ private:
     D3D12Context &m_context;
     std::shared_ptr<MotionLink> m_link;
     std::string m_titleId;
+    const bool m_portrait;
     std::string m_key;
     std::string m_join; /* the key it joins when it attaches */
     std::string m_options;

@@ -867,8 +867,20 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             };
             pic = scenePicture(frame, layer->source, sources, toneMapHdr, step(W * shows, state.canvas.width),
                                step(H * shows, state.canvas.height), layer->shownScene);
-        } else {
-            pic = shown(frame, layer->pictured(), sources, toneMapHdr);
+        }
+        /* A graphic's 9:16 design on a tall canvas. Without a layout of the
+         * canvas's own, it takes the whole of it: it was made for it. */
+        bool fill = false;
+        if (!nested) {
+            if (canvas.height > canvas.width) {
+                const auto tall = state.tallViews.find(layer->source);
+                if (tall != state.tallViews.end()) {
+                    pic = shown(frame, tall->second, sources, toneMapHdr);
+                    fill = pic && !own && !inset;
+                }
+            }
+            if (!pic)
+                pic = shown(frame, layer->pictured(), sources, toneMapHdr);
         }
         if (!pic)
             continue;
@@ -884,8 +896,15 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
         };
         LayerTransform transform = layer->transform;
         transform.opacity *= opacity;
-        transform = content_transform(layout, pic->width, pic->height, transform);
-        LayerTransform placed = place(transform, total);
+        LayerTransform placed;
+        if (fill) {
+            transform = fit_to_canvas(canvas, pic->width, pic->height);
+            transform.opacity = layer->transform.opacity * opacity;
+            placed = place(transform, contain(canvas, targetSize));
+        } else {
+            transform = content_transform(layout, pic->width, pic->height, transform);
+            placed = place(transform, total);
+        }
         if (progress < 1.0) {
             const ItemTransition &item = layer->transitionNow();
             /* OBS's timing: Fade evenly, Slide and Swipe eased in and out. */
@@ -1177,7 +1196,14 @@ void Compositor::buildCanvas(SourceFrameContext &frame, const RenderState &state
                             keyed.push_back(std::move(draw));
                     }
                 }
-            } else if (const SourcePicture *pic = shown(frame, key.source, sources, toneMapHdr)) {
+            } else if (const SourcePicture *pic = [&]() -> const SourcePicture * {
+                           const Canvas size = state.canvasSize(canvas);
+                           if (size.height > size.width)
+                               if (const auto tall = state.tallViews.find(key.source); tall != state.tallViews.end())
+                                   if (const SourcePicture *of = shown(frame, tall->second, sources, toneMapHdr))
+                                       return of;
+                           return shown(frame, key.source, sources, toneMapHdr);
+                       }()) {
                 LayerTransform transform = fit_to_canvas(targetSize, pic->width, pic->height);
                 if (travels)
                     apply_item_transition(item, cubic_ease_in_out(level), targetSize, *pic, transform);

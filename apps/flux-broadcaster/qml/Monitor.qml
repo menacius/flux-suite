@@ -33,7 +33,33 @@ Item {
     }
 
     signal projectorRequested()
-    function refresh() { video.update() }
+    function refresh() {
+        video.update()
+        if (both)
+            otherVideo.update()
+    }
+
+    /* Main and vertical side by side: the edited canvas is on the monitor
+     * itself, the other one is drawn by a projector of the engine beside it.
+     * The main canvas stays on the left. */
+    readonly property bool both: AppSettings.values.previewBothCanvases === true
+                                 && EngineController.canvases.length > 1 && EngineController.viewCanvasIndex < 2
+    readonly property int otherIndex: EngineController.viewCanvasIndex === 0 ? 1 : 0
+    readonly property var otherCanvas: both ? EngineController.canvases[otherIndex] : null
+    readonly property int otherNumber: output === VideoMonitorItem.Preview ? 200000 : 200001
+    function pushOther() {
+        if (!both || !otherCanvas || !visible || otherFrame.width < 16) {
+            EngineController.removeProjector(otherNumber)
+            return
+        }
+        EngineController.setProjector(otherNumber, output === VideoMonitorItem.Preview ? "preview" : "program", 0,
+                                      otherCanvas.id, Math.round(otherVideo.width * Screen.devicePixelRatio),
+                                      Math.round(otherVideo.height * Screen.devicePixelRatio), 0)
+    }
+    onBothChanged: Qt.callLater(pushOther)
+    onOtherCanvasChanged: Qt.callLater(pushOther)
+    onVisibleChanged: Qt.callLater(pushOther)
+    Component.onDestruction: EngineController.removeProjector(otherNumber)
 
     /* The chosen source, for the bar under the picture. */
     readonly property int selSource: sources && sources.layers && sources.current >= 0 && sources.current < sources.layers.length
@@ -169,10 +195,14 @@ Item {
             Rectangle {
                 id: frame
                 readonly property real aspect: EngineController.canvasAspect > 0 ? EngineController.canvasAspect : 16 / 9
-                readonly property real fit: Math.max(16, Math.min((parent.width - 2 * stage.edge) / aspect, parent.height - 2 * stage.edge))
+                readonly property real otherAspect: root.otherCanvas ? root.otherCanvas.width / root.otherCanvas.height : 0
+                readonly property real gap: root.both ? stage.edge : 0
+                readonly property real fit: Math.max(16, Math.min((parent.width - 2 * stage.edge - gap) / (aspect + otherAspect), parent.height - 2 * stage.edge))
+                readonly property real start: (parent.width - fit * (aspect + otherAspect) - gap) / 2
                 width: fit * aspect
                 height: fit
-                anchors.centerIn: parent
+                x: root.both && EngineController.viewCanvasIndex === 1 ? start + fit * otherAspect + gap : start
+                y: (parent.height - height) / 2
                 color: "black"
                 border.width: 2
                 border.color: root.onAir ? Theme.live : Theme.border
@@ -207,6 +237,36 @@ Item {
                 visible: root.editable
                 sources: root.sources
                 onMenuRequested: previewMenu.popup()
+            }
+            /* The other canvas, above the editor's handles; a click edits it. */
+            Rectangle {
+                id: otherFrame
+                visible: root.both
+                width: frame.fit * frame.otherAspect
+                height: frame.fit
+                x: EngineController.viewCanvasIndex === 1 ? frame.start : frame.start + frame.width + frame.gap
+                y: frame.y
+                color: "black"
+                border.width: 2
+                border.color: root.onAir ? Theme.live : Theme.border
+                onWidthChanged: Qt.callLater(root.pushOther)
+                onHeightChanged: Qt.callLater(root.pushOther)
+
+                VideoMonitorItem {
+                    id: otherVideo
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    /* Always the projector: never an output's picture. */
+                    projector: root.otherNumber
+                }
+                MouseArea {
+                    id: otherMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: EngineController.viewCanvas(root.otherIndex)
+                    ToolTip.visible: containsMouse; ToolTip.delay: 600
+                    ToolTip.text: qsTr("Click to edit this canvas")
+                }
             }
             /* Right click beside the sources. */
             FluxMenu {

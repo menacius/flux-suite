@@ -392,6 +392,9 @@ bool title_gpu_render_session_submit_gpu_cached_prefix(
 #define PROP_SCENE_MASK_PREFIX "scene_mask_"
 #define PROP_SCENE_MASK_CLIP_TO_BOUNDS "scene_masks_clip_to_bounds"
 #define PROP_CAMERA_OVERRIDE "camera_override"
+/* "portrait": the source draws the title's portrait design. It follows the
+ * cues of a source of the same title that draws the landscape one. */
+#define PROP_TITLE_FORMAT "title_format"
 /* Cameras the host plays and adjusts: an array of {id, timed, mode (0 once,
  * 1 loop, 2 bounce), start (seconds of the video clock), from, rate, length,
  * begin (title time of the move's start), right, up, forward, pan, tilt, zoom,
