@@ -49,6 +49,10 @@ For control surfaces and anything else that drives the application (check that `
 
 All of them are for the interface thread. The Logitech G plugin (`flux-broadcaster-logitech`) uses every one.
 
+## Added in 0.8.90
+
+`register_action` (check that `host->size` covers it): a command of your own, listed in Settings → Hotkeys under the plugin's name. `default_keys` (for example `PgDown`) are its keys until the user sets others, and act while the main window is active. Control surfaces get the command from `list_actions` too.
+
 ## Build a plugin
 
 Any compiler that makes a 64-bit Windows DLL will do. With Visual Studio's command prompt:

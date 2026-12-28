@@ -3168,6 +3168,24 @@ QObject *EngineController::pluginDockBackend(const QString &plugin, const QStrin
     return object;
 }
 
+QVariantList EngineController::pluginHotkeys() const
+{
+    QVariantList list;
+    for (const PluginHotkey &h : PluginManager::instance().hotkeys())
+        list.append(QVariantMap{{QStringLiteral("plugin"), QString::fromStdString(h.plugin)},
+                                {QStringLiteral("id"), QString::fromStdString(h.id)},
+                                {QStringLiteral("group"), PluginFaces::instance().of(h.plugin).title},
+                                {QStringLiteral("label"), QString::fromStdString(h.label)},
+                                {QStringLiteral("keys"), QString::fromStdString(h.keys)},
+                                {QStringLiteral("holds"), h.holds}});
+    return list;
+}
+
+void EngineController::runPluginHotkey(const QString &plugin, const QString &id, bool pressed)
+{
+    PluginManager::instance().runHotkey(plugin.toStdString(), id.toStdString(), pressed);
+}
+
 QVariantList EngineController::pluginSettingsPages() const
 {
     QVariantList list;

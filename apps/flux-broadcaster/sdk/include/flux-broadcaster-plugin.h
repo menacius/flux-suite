@@ -42,6 +42,8 @@
  *   - conditions and actions of its own in Scene Automations
  *     (register_automation);
  *   - a page of Settings drawn by the plugin's own QML.
+ * And, from Flux Broadcaster 0.8.90:
+ *   - commands of its own that keys can be set for (register_action).
  *
  * Every structure starts with its size, so later versions can add fields
  * at the end: set it to sizeof the structure. Strings are UTF-8 and only
@@ -387,6 +389,20 @@ typedef int (*FluxVendorRequestHandler)(void *plugin_data, const char *request_t
 
 /* ---- The host ---- */
 
+/* A command of the plugin's own that keys can be set for, in Settings >
+ * Hotkeys under the plugin's name. From Flux Broadcaster 0.8.90. */
+typedef struct FluxActionInfo {
+    uint32_t size;
+    const char *id;           /* the plugin's own, e.g. "next" */
+    const char *label;
+    /* The keys it has until the user sets others, e.g. "PgDown" or
+     * "Ctrl+Alt+N"; null for none. They act while the main window is active. */
+    const char *default_keys;
+    /* On the interface thread: 1 pressed, 0 let go (when `holds`). */
+    void (*run)(void *plugin_data, const char *id, int pressed);
+    uint32_t holds;
+} FluxActionInfo;
+
 struct FluxHost {
     uint32_t size;        /* sizeof(FluxHost) as the host knows it */
     uint32_t api_version; /* FLUX_PLUGIN_API_VERSION of the host */
@@ -493,6 +509,9 @@ struct FluxHost {
     /* A folder of the plugin's own for what it saves; it exists. The text
      * lasts until the next call. */
     const char *(*data_folder)(const FluxHost *host);
+
+    /* Since 0.8.90: check that size covers it. During flux_plugin_load. */
+    int (*register_action)(const FluxHost *host, const FluxActionInfo *info);
 };
 
 /* What the DLL exports. */

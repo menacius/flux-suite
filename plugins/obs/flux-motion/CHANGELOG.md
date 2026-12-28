@@ -1,3 +1,13 @@
+# 2027 - v0.8.90-alpha — Development Version 596
+
+- IES profiles for Point and Spot lights: graphics made in Flux Motion shine by
+  them in OBS too. The profile is saved in the title.
+- Responsive graphics: a title with a 16:9 and a 9:16 design shares its cues.
+- The log file is written by a thread of its own, so graphics no longer freeze
+  while the disk is busy.
+- Less processor work for scene mask layers, and even frame pacing for cameras
+  and scene masks.
+
 # 2027 - v0.8.80-alpha — Development Version 595
 
 - Live scenes on the surfaces of 3D models: a material of a model, or a Curved

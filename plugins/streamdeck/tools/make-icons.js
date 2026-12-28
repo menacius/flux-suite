@@ -9,7 +9,7 @@ const path = require("node:path");
 const root = path.join(__dirname, "..", "com.fluxsuite.broadcaster.sdPlugin");
 const { svg } = require(path.join(root, "bin", "icons.js"));
 const ID = "com.fluxsuite.broadcaster";
-const VERSION = "0.8.80.0";
+const VERSION = "0.8.90.0";
 
 const OFF = "#d8d8dd";
 const RED = "#d92d20";

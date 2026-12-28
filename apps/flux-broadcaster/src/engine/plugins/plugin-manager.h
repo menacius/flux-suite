@@ -79,6 +79,12 @@ struct PluginAction {
     bool holds = false;
 };
 
+/* A command a plugin registered for hotkeys. keys: its default, or empty. */
+struct PluginHotkey {
+    std::string plugin, id, label, keys;
+    bool holds = false;
+};
+
 struct PluginState {
     std::string id, group, label;
 };
@@ -154,6 +160,8 @@ public:
                                                         const SourceSettings &settings) const;
     bool testAutomation(const std::string &plugin, const std::string &id, const SourceSettings &settings) const;
     void runAutomation(const std::string &plugin, const std::string &id, const SourceSettings &settings) const;
+    std::vector<PluginHotkey> hotkeys() const;
+    void runHotkey(const std::string &plugin, const std::string &id, bool pressed) const;
     void setAppServices(PluginAppServices services) { m_services = std::move(services); }
     const PluginAppServices &appServices() const { return m_services; }
 
@@ -184,6 +192,7 @@ public:
     bool registerVideoFilter(Plugin *plugin, const FluxVideoFilterInfo *info);
     bool describePlugin(Plugin *plugin, const FluxPluginInfo *info);
     bool registerAutomation(Plugin *plugin, const FluxAutomationInfo *info);
+    bool registerAction(Plugin *plugin, const FluxActionInfo *info);
 
 private:
     PluginManager();
@@ -222,6 +231,12 @@ private:
     /* A copy: its callbacks run without the mutex. No plugin: not there. */
     AutomationEntry automation(const std::string &plugin, const std::string &id, bool action) const;
     std::vector<AutomationEntry> m_automations;
+    struct HotkeyEntry {
+        Plugin *plugin;
+        PluginHotkey what;
+        void (*run)(void *, const char *, int);
+    };
+    std::vector<HotkeyEntry> m_hotkeys;
     PluginAppServices m_services;
     VendorEventSink m_vendorSink;
     std::vector<std::string> m_log;

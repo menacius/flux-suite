@@ -328,6 +328,18 @@ Item {
         app("prompterSlower", prompter, qsTr("Slower"), () => Teleprompter.changeSpeed(-5))
         app("prompterNext", prompter, qsTr("Next marker"), () => Teleprompter.nextMarker())
         app("prompterPrevious", prompter, qsTr("Previous marker"), () => Teleprompter.previousMarker())
+
+        /* The plugins' own, each with the keys it asks for until others are set. */
+        for (const own of EngineController.pluginHotkeys) {
+            const id = "plugin:" + own.plugin + "/" + own.id
+            const run = pressed => EngineController.runPluginHotkey(own.plugin, own.id, pressed)
+            app(id, own.group, own.label, () => run(true))
+            const entry = list[list.length - 1]
+            if (own.holds)
+                entry.release = () => run(false)
+            if (!entry.stored && own.keys)
+                entry.keys = [own.keys]
+        }
         return list
     }
 

@@ -25,5 +25,8 @@
     "source": "../flux-broadcaster-logitech/build/RelWithDebInfo", "files": ["flux-logitech.dll"] },
   { "type": "plugin", "id": "nextcloud-talk", "name": "Nextcloud Talk", "version": "0.2.1",
     "description": "Join a Nextcloud Talk call, with the participants as sources.",
-    "source": "../flux-broadcaster-nextcloud-talk/build/RelWithDebInfo", "files": ["flux-nextcloud-talk.dll"] }
+    "source": "../flux-broadcaster-nextcloud-talk/build/RelWithDebInfo", "files": ["flux-nextcloud-talk.dll"] },
+  { "type": "plugin", "id": "presentation", "name": "Presentation", "version": "0.1.0",
+    "description": "Plays PowerPoint, Impress and PDF presentations.",
+    "source": "../flux-broadcaster-presentation/build/RelWithDebInfo", "files": ["flux-presentation.dll"] }
 ]
