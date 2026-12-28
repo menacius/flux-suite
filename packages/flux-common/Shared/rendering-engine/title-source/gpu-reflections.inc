@@ -116,9 +116,11 @@ float4 trace(float3 position, float3 normal, float depth)
             float3 hit = start + direction * high;
             float hitDepth = dot(hit - cameraEye, cameraForward);
             float2 hitUv = uv_of(hit, hitDepth);
-            float found = surfaceImage.SampleLevel(pointSampler, hitUv, 0.0).r;
-            /* The ray only passed behind a silhouette: keep marching. */
-            if (found <= 0.0 || abs(hitDepth - found) > depth * 0.006) {
+            float4 seen = surfaceImage.SampleLevel(pointSampler, hitUv, 0.0);
+            /* The ray only passed behind a silhouette, or came from the
+             * back of what is seen there: keep marching. */
+            if (seen.r <= 0.0 || abs(hitDepth - seen.r) > depth * 0.006 ||
+                dot(decode_normal(seen.gb), direction) > -0.05) {
                 previous = t;
                 continue;
             }
