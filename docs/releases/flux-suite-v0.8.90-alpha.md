@@ -46,6 +46,8 @@ production.
   themes chosen from a list.
 - Virtual set graphics have their own category in Add Source.
 - Performance stats keep warnings visible in their graphs.
+- Plugins can have hotkeys of their own. The new Presentation plugin (Online
+  plugins) plays PowerPoint, Impress and PDF files.
 
 ### Performance and fixes
 

@@ -105,8 +105,8 @@
       "icon": ":/flux/icons/flux-broadcaster.svg",
       "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v0.8.90-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "89385b5651cb7484ba012cb744e3029a03ed84ca76943d33e275380236500e77",
-      "size": 89504148,
+      "sha256": "c064b4c216ba051169fbc883822e8ddad731bbe312521555012a7654650c6caf",
+      "size": 89514367,
       "installFolder": "Flux Broadcaster",
       "executable": "Flux Broadcaster.exe",
       "platforms": [
@@ -123,6 +123,7 @@
           "Playlists and file sections in media sources; camera settings as in OBS; audio fades in transitions.",
           "Docks in windows of their own; online themes and plugins.",
           "Fewer lost and repeated frames, and a faster start.",
+          "Plugins can have hotkeys of their own (the new Presentation plugin uses them).",
           "Update together with Flux Motion."
         ]
       }
