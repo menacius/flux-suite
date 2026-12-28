@@ -171,7 +171,7 @@ int main(int argc, char **argv)
     QContextMenuEvent context(QContextMenuEvent::Mouse, where, field->viewport()->mapToGlobal(where));
     QApplication::sendEvent(field->viewport(), &context);
     QApplication::processEvents();
-    require(entries.contains(QStringLiteral("Insert Variable")), "Insert Variable is offered");
+    require(entries.contains(fxm_tr("OBSTitles.InsertVariable")), "Insert Variable is offered");
     require(entries.contains(fxm_tr("OBSTitles.NewVariable")), "New Variable is offered");
     require(entries.contains(QStringLiteral("Bind external data")), "The owner's action is offered");
     require(owner_ran, "The owner's action runs");

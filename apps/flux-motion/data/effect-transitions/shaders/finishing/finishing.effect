@@ -162,16 +162,16 @@ float4 PSScanlines(VertDataOut v_in) : TARGET
     float darken=1.0-saturate(amount)*(1.0-stripe);
     return mix_base(base,float4(base.rgb*darken,base.a));
 }
-technique LensDistortion { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSLensDistortion(v_in); } }
-technique ChromaticAberration { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSChromaticAberration(v_in); } }
-technique DirectionalBlur { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSDirectionalBlur(v_in); } }
-technique ZoomBlur { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSZoomBlur(v_in); } }
-technique RadialBlur { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSRadialBlur(v_in); } }
-technique Ripple { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSRipple(v_in); } }
-technique WaveWarp { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSWaveWarp(v_in); } }
-technique Pixelate { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSPixelate(v_in); } }
-technique EdgeDetect { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSEdgeDetect(v_in); } }
-technique Posterize { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSPosterize(v_in); } }
-technique Threshold { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSThreshold(v_in); } }
-technique Scanlines { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSScanlines(v_in); } }
-technique Draw { pass { vertex_shader=VSDefault(v_in); pixel_shader=PSLensDistortion(v_in); } }
+technique LensDistortion { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSLensDistortion(v_in); } }
+technique ChromaticAberration { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSChromaticAberration(v_in); } }
+technique DirectionalBlur { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSDirectionalBlur(v_in); } }
+technique ZoomBlur { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSZoomBlur(v_in); } }
+technique RadialBlur { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSRadialBlur(v_in); } }
+technique Ripple { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSRipple(v_in); } }
+technique WaveWarp { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSWaveWarp(v_in); } }
+technique Pixelate { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSPixelate(v_in); } }
+technique EdgeDetect { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSEdgeDetect(v_in); } }
+technique Posterize { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSPosterize(v_in); } }
+technique Threshold { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSThreshold(v_in); } }
+technique Scanlines { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSScanlines(v_in); } }
+technique Draw { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSLensDistortion(v_in); } }

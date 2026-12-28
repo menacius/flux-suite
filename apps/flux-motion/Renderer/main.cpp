@@ -12,6 +12,7 @@
 #include "title-assets.h"
 #include "title-data.h"
 #include "title-localization.h"
+#include "title-logger.h"
 #include "title-preview-renderer.h"
 #include "obs-title-preview-renderer.h"
 #include "title-source.h"
@@ -339,6 +340,11 @@ void print_inspection(const Title &title)
 int main(int argc, char **argv)
 {
     QApplication application(argc, argv);
+    /* Joins the log writer on every way out: left running, it writes while the
+     * process is being torn down (a crash on Linux). */
+    const struct LogSession {
+        ~LogSession() { TitleLogger::endSession(); }
+    } log_session;
     QCoreApplication::setOrganizationName(QStringLiteral("FluxMotion"));
     QCoreApplication::setApplicationName(QStringLiteral("Flux Motion Renderer"));
     QCoreApplication::setApplicationVersion(QStringLiteral(FXM_VERSION_LABEL));

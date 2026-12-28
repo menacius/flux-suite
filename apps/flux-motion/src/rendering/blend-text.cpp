@@ -39,6 +39,13 @@ QByteArray font_bytes(const TextSettings &settings)
         candidates << settings.font_path << windows + QFileInfo(settings.font_path).fileName();
     /* Blender's built-in font, or a missing one. */
     candidates << windows + QStringLiteral("arial.ttf") << windows + QStringLiteral("segoeui.ttf");
+#ifndef Q_OS_WIN
+    /* The fonts Linux distributions ship. */
+    candidates << QStringLiteral("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
+               << QStringLiteral("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+               << QStringLiteral("/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf")
+               << QStringLiteral("/usr/share/fonts/TTF/DejaVuSans.ttf");
+#endif
     for (const QString &candidate : candidates) {
         QFile file(candidate);
         if (file.open(QIODevice::ReadOnly))

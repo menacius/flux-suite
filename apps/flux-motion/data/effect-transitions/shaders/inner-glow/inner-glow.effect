@@ -24,4 +24,4 @@ float4 PSInnerGlow(VertDataOut v) : TARGET
     return float4(straight * base.a, base.a);
 }
 
-technique Draw { pass { vertex_shader = VSDefault(v_in); pixel_shader = PSInnerGlow(v_in); } }
+technique Draw { pass { vertex_shader = VSDefault(v); pixel_shader = PSInnerGlow(v); } }

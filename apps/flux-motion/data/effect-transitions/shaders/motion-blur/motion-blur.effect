@@ -39,9 +39,9 @@ float4 PSMotionBlur(VertDataOut v_in) : TARGET
 
     const int max_samples = 32;
     for (int i = 0; i < max_samples; ++i) {
-        if ((float)i >= sample_count)
+        if (float(i) >= sample_count)
             break;
-        float u = sample_count <= 1.0 ? 0.0 : ((float)i / (sample_count - 1.0)) - 0.5;
+        float u = sample_count <= 1.0 ? 0.0 : (float(i) / (sample_count - 1.0)) - 0.5;
         sum += image.Sample(textureSampler, v_in.uv + dir * texelSize * u);
         weight += 1.0;
     }
@@ -54,7 +54,7 @@ float4 PSMotionBlur(VertDataOut v_in) : TARGET
     // Motion Blur does not make the object itself semi-transparent.  Pixels
     // outside the original coverage can still receive the blurred trail.
     result.a = max(center.a, result.a);
-    result.rgb = min(result.rgb, result.a.xxx);
+    result.rgb = min(result.rgb, float3(result.a, result.a, result.a));
     return result;
 }
 

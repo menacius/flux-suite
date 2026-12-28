@@ -41,7 +41,7 @@ float long_shadow_mask(float2 uv)
     float shadow = 0.0;
     const int sampleCount = 24;
     for (int i = 1; i <= sampleCount; ++i) {
-        float u = (float)i / (float)sampleCount;
+        float u = float(i) / float(sampleCount);
         float fade = pow(1.0 - u, max(falloff, 0.0));
         shadow = max(shadow, image.Sample(textureSampler,
             uv - dir * texelSize * shadowLength * u).a * fade);
