@@ -168,6 +168,7 @@ public:
 private:
     void run();
     void mixBlock(double time);
+    void orderChannels();
 
     std::mutex m_mutex;
     std::vector<AudioChannel> m_channels;
@@ -198,6 +199,12 @@ private:
     std::array<std::vector<float>, kMonitorBuses> m_monitorMix;
     std::vector<float> m_scratch;
     std::vector<float> m_fadeScratch;
+    /* The sound after filters of the channels others listen to (sidechain),
+     * by id; the order that mixes them first; silence for one that is not there. */
+    std::map<std::string, std::vector<float>> m_keys;
+    std::vector<std::size_t> m_order;
+    std::vector<std::vector<std::uint64_t>> m_listensTo;
+    std::vector<float> m_silence;
     std::thread m_thread;
     std::atomic<bool> m_stopping{false};
 };

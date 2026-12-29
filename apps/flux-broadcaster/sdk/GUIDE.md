@@ -1,7 +1,7 @@
 # Flux Broadcaster developer guide
 
 How to extend and control Flux Broadcaster. Written for plugin API version 1,
-as of Flux Broadcaster 0.8.91.
+as of Flux Broadcaster 0.8.92.
 
 There are two interfaces. Choose by where your code runs:
 

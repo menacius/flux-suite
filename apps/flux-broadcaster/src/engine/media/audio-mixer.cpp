@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "media-clock.h"
+#include "vst3-host.h"
 
 #include <windows.h>
 
@@ -19,6 +20,7 @@ AudioMixer::AudioMixer()
     m_mix.resize(std::size_t(kAudioBlock) * kAudioChannels);
     m_scratch.resize(m_mix.size());
     m_fadeScratch.resize(m_mix.size());
+    m_silence.resize(m_mix.size());
     for (auto &mix : m_monitorMix)
         mix.resize(m_mix.size());
     for (auto &track : m_trackMix)
@@ -247,6 +249,57 @@ AudioLevels AudioMixer::takeMasterLevels()
     return levels;
 }
 
+/* Channels that are listened to go before those that listen. In a circle
+ * (two listening to each other) one hears the other a block late. */
+void AudioMixer::orderChannels()
+{
+    const std::size_t count = m_channels.size();
+    m_listensTo.resize(count);
+    std::set<std::string> wanted;
+    for (std::size_t i = 0; i < count; ++i) {
+        m_listensTo[i].clear();
+        if (m_channels[i].filters)
+            m_channels[i].filters->sidechains(m_listensTo[i]);
+        for (const std::uint64_t source : m_listensTo[i])
+            wanted.insert(std::to_string(source));
+    }
+    std::erase_if(m_keys, [&](const auto &key) { return !wanted.count(key.first); });
+    for (const AudioChannel &channel : m_channels)
+        if (wanted.count(channel.id) && !m_keys.count(channel.id))
+            m_keys[channel.id].assign(m_mix.size(), 0.0f);
+    m_order.clear();
+    if (wanted.empty()) {
+        for (std::size_t i = 0; i < count; ++i)
+            m_order.push_back(i);
+        return;
+    }
+    std::vector<bool> placed(count, false);
+    std::set<std::string> done;
+    const auto place = [&](std::size_t i) {
+        placed[i] = true;
+        done.insert(m_channels[i].id);
+        m_order.push_back(i);
+    };
+    for (bool moved = true; moved;) {
+        moved = false;
+        for (std::size_t i = 0; i < count; ++i) {
+            if (placed[i])
+                continue;
+            const bool ready = std::all_of(m_listensTo[i].begin(), m_listensTo[i].end(), [&](std::uint64_t source) {
+                const std::string id = std::to_string(source);
+                return done.count(id) || !m_keys.count(id) || id == m_channels[i].id;
+            });
+            if (ready) {
+                place(i);
+                moved = true;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < count; ++i)
+        if (!placed[i])
+            place(i);
+}
+
 void AudioMixer::mixBlock(double time)
 {
     std::fill(m_mix.begin(), m_mix.end(), 0.0f);
@@ -258,7 +311,14 @@ void AudioMixer::mixBlock(double time)
     std::array<bool, kMonitorBuses> monitored{};
     for (auto &[id, tap] : m_taps)
         std::fill(tap.mix.begin(), tap.mix.end(), 0.0f);
-    for (AudioChannel &channel : m_channels) {
+    vst3_next_block();
+    orderChannels();
+    const AudioKeys keys = [this](std::uint64_t source) -> const float * {
+        const auto found = m_keys.find(std::to_string(source));
+        return found == m_keys.end() ? m_silence.data() : found->second.data();
+    };
+    for (const std::size_t next : m_order) {
+        AudioChannel &channel = m_channels[next];
         /* Muted and inactive inputs are still read, so their buffers stay
          * current; the filters run too, so they never start from stale state. */
         channel.input->read(time - channel.offset, kAudioBlock, m_scratch.data());
@@ -270,10 +330,10 @@ void AudioMixer::mixBlock(double time)
              * the old chain's sound fades into the new one's. */
             std::copy(m_scratch.begin(), m_scratch.end(), m_fadeScratch.begin());
             if (channel.fadeFrom)
-                channel.fadeFrom->process(m_fadeScratch.data(), kAudioBlock);
+                channel.fadeFrom->process(m_fadeScratch.data(), kAudioBlock, keys);
         }
         if (channel.filters)
-            channel.filters->process(m_scratch.data(), kAudioBlock);
+            channel.filters->process(m_scratch.data(), kAudioBlock, keys);
         if (channel.fadeLeft > 0) {
             for (std::uint32_t f = 0; f < kAudioBlock; ++f) {
                 const std::uint32_t left = channel.fadeLeft > f ? channel.fadeLeft - f : 0;
@@ -286,6 +346,13 @@ void AudioMixer::mixBlock(double time)
             channel.fadeLeft = channel.fadeLeft > kAudioBlock ? channel.fadeLeft - kAudioBlock : 0;
             if (channel.fadeLeft == 0)
                 channel.fadeFrom.reset();
+        }
+        /* What a sidechain hears of it: after its filters, before the fader;
+         * nothing while it is muted or off the program. */
+        if (const auto key = m_keys.find(channel.id); key != m_keys.end()) {
+            const float heard = channel.muted ? 0.0f : channel.presence ? channel.presence->program.at(time) : 1.0f;
+            for (std::size_t i = 0; i < m_scratch.size(); ++i)
+                key->second[i] = m_scratch[i] * heard;
         }
         /* The fader, pan and mute move across the block, not in one step.
          * A mono channel is mixed down after all of it: the sides never

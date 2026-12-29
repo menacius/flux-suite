@@ -894,6 +894,39 @@ FluxWindow {
                         onChosen: (id) => win.set("start", id)
                     }
                 }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
+                    label: qsTr("Speed")
+                    NumberField {
+                        wheelNeedsFocus: true
+                        Layout.fillWidth: true
+                        suffix: "%"
+                        from: 10; to: 400
+                        value: Number(win.settings.speed || 100)
+                        onCommitted: (v) => win.set("speed", String(Math.round(v)))
+                    }
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive
+                             && Number(win.settings.speed || 100) !== 100 && win.media.fileAudio !== false
+                    text: qsTr("Keep the pitch of the sound")
+                    hint: checked ? qsTr("Voices sound as they are, faster or slower.")
+                                  : qsTr("The sound goes higher or lower with the speed, as on a tape.")
+                    checked: (win.settings.keepPitch || "1") === "1"
+                    onToggled: (on) => win.set("keepPitch", on ? "1" : "0")
+                }
+                SettingRow {
+                    visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive && win.media.fileVideo !== false
+                    label: qsTr("Frame blending")
+                    SettingChoice { icons: ["photo", "transition", "source-media"];
+                        Layout.fillWidth: true
+                        options: [{id: "off", label: qsTr("Off: each picture as it is")},
+                                  {id: "blend", label: qsTr("Blend: a mix of the two nearest pictures")},
+                                  {id: "smooth", label: qsTr("Smooth: a shorter mix, less ghosting")}]
+                        value: win.settings.frameBlend || "off"
+                        onChosen: (id) => win.set("frameBlend", id)
+                    }
+                }
                 FluxSwitch {
                     visible: win.tab === "general" && win.kindId === "media" && !win.mediaLive && !win.inTurn
                     text: qsTr("Loop")

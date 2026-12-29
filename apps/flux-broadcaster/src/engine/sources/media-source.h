@@ -95,6 +95,10 @@ struct MediaSettings {
     bool closeWhenInactive = false;
     double bufferSeconds = 0.2; /* network streams: how long after arrival a picture shows */
     SubtitleSettings subtitles; /* files with a picture */
+    double speed = 1.0;    /* files: 0.1 to 4 times */
+    bool keepPitch = true; /* at another speed, the sound keeps its pitch */
+    /* Files: a canvas frame between two of the file's shows a mix of them. */
+    FrameBlend frameBlend = FrameBlend::Off;
 };
 
 /* The sound of a media source: samples pushed by the decoder thread. */
@@ -215,6 +219,13 @@ private:
      * a playlist that stops there. */
     int nextItemLocked();
     int previousItemLocked();
+
+    /* With m_mutex held: times here (the section, the length, the place) are
+     * in played seconds, the file's divided by this. */
+    double m_speed = 1.0;
+    bool m_speedChanged = false; /* opened again for it */
+    void changeSpeedLocked(const MediaSettings &settings);
+    void blendLocked();
 
     MediaSettings m_settings;
     std::atomic<bool> m_network;

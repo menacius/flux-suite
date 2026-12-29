@@ -84,3 +84,8 @@ Flux Broadcaster's browser sources use the loader of the Microsoft WebView2 SDK,
 (C) Microsoft Corporation, under the license in
 `LICENSES/WebView2-SDK-License.txt`. The WebView2 runtime itself is part of
 Windows and is not distributed here.
+
+Flux Broadcaster hosts VST3 effects with Steinberg's VST 3 SDK 3.8.1
+(https://github.com/steinbergmedia/vst3sdk), copyright (c) Steinberg Media
+Technologies GmbH, MIT License (`LICENSES/VST3-SDK-MIT.txt`). VST is a
+trademark of Steinberg Media Technologies GmbH.

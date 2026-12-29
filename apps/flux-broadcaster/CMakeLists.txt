@@ -129,6 +129,10 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/audio-mixer.cpp
     src/engine/media/audio-filters.cpp
     src/engine/media/audio-filters.h
+    src/engine/media/time-stretch.cpp
+    src/engine/media/time-stretch.h
+    src/engine/media/vst3-host.cpp
+    src/engine/media/vst3-host.h
     src/engine/media/loudness-meter.cpp
     src/engine/media/loudness-meter.h
     src/engine/media/audio-monitor.cpp
@@ -202,6 +206,47 @@ target_include_directories(flux-broadcaster-engine SYSTEM PRIVATE "${FLUX_FFMPEG
 find_library(FLUX_RNNOISE_LIBRARY rnnoise PATHS "${FLUX_BROADCASTER_DEPS}/lib" NO_DEFAULT_PATH REQUIRED)
 find_library(FLUX_SPEEXDSP_LIBRARY speexdsp PATHS "${FLUX_BROADCASTER_DEPS}/lib" NO_DEFAULT_PATH REQUIRED)
 # Only the filters see obs-deps' include folder: it has another FFmpeg's headers.
+# VST3 effects: Steinberg's SDK (MIT), its three repositories base,
+# pluginterfaces and public.sdk in one folder. Without it, no VST3.
+set(FLUX_VST3_SDK "${CMAKE_CURRENT_SOURCE_DIR}/../../../Deps/vst3sdk" CACHE PATH "VST3 SDK folder")
+if(EXISTS "${FLUX_VST3_SDK}/pluginterfaces/base/funknown.h")
+    set(vst3 "${FLUX_VST3_SDK}")
+    add_library(flux-vst3sdk STATIC
+        "${vst3}/base/source/fbuffer.cpp"
+        "${vst3}/base/source/fdebug.cpp"
+        "${vst3}/base/source/fobject.cpp"
+        "${vst3}/base/source/fstring.cpp"
+        "${vst3}/base/source/updatehandler.cpp"
+        "${vst3}/base/thread/source/flock.cpp"
+        "${vst3}/pluginterfaces/base/conststringtable.cpp"
+        "${vst3}/pluginterfaces/base/coreiids.cpp"
+        "${vst3}/pluginterfaces/base/funknown.cpp"
+        "${vst3}/pluginterfaces/base/ustring.cpp"
+        "${vst3}/public.sdk/source/common/commoniids.cpp"
+        "${vst3}/public.sdk/source/common/commonstringconvert.cpp"
+        "${vst3}/public.sdk/source/common/memorystream.cpp"
+        "${vst3}/public.sdk/source/common/threadchecker_win32.cpp"
+        "${vst3}/public.sdk/source/vst/vstinitiids.cpp"
+        "${vst3}/public.sdk/source/vst/utility/stringconvert.cpp"
+        "${vst3}/public.sdk/source/vst/hosting/connectionproxy.cpp"
+        "${vst3}/public.sdk/source/vst/hosting/hostclasses.cpp"
+        "${vst3}/public.sdk/source/vst/hosting/module.cpp"
+        "${vst3}/public.sdk/source/vst/hosting/module_win32.cpp"
+        "${vst3}/public.sdk/source/vst/hosting/parameterchanges.cpp"
+        "${vst3}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp"
+        "${vst3}/public.sdk/source/vst/hosting/plugprovider.cpp")
+    target_include_directories(flux-vst3sdk SYSTEM PUBLIC "${vst3}")
+    target_compile_definitions(flux-vst3sdk PUBLIC "$<$<CONFIG:Debug>:DEVELOPMENT=1>"
+                                                   "$<$<NOT:$<CONFIG:Debug>>:RELEASE=1>" PRIVATE UNICODE _UNICODE)
+    target_compile_options(flux-vst3sdk PRIVATE /w)
+    # The SDK's paths are C++17's: C++20 changed u8string().
+    set_target_properties(flux-vst3sdk PROPERTIES CXX_STANDARD 17)
+    target_link_libraries(flux-broadcaster-engine PRIVATE flux-vst3sdk)
+    target_compile_definitions(flux-broadcaster-engine PRIVATE FLUX_HAVE_VST3)
+else()
+    message(STATUS "VST3 SDK not found in ${FLUX_VST3_SDK}: built without VST3")
+endif()
+
 set_source_files_properties(src/engine/media/audio-filters.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${FLUX_BROADCASTER_DEPS}/include")
 target_link_libraries(flux-broadcaster-engine PUBLIC "${FLUX_RNNOISE_LIBRARY}" "${FLUX_SPEEXDSP_LIBRARY}")
@@ -495,6 +540,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/sparkline-graph.h
         src/ui/file-name.cpp
         src/ui/file-name.h
+        src/ui/vst3-catalog.cpp
+        src/ui/vst3-catalog.h
         src/ui/output-controller.cpp
         src/ui/output-controller.h
         src/ui/encoding-profile-store.cpp

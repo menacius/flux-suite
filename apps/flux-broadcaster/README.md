@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v0.8.91-alpha.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v0.8.92-alpha.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -226,6 +226,12 @@ Outputs (phase 2):
 - Recordings split by length or size, with nothing lost between the files;
   MKV to MP4 remux, automatic or for chosen files.
 - Stream delay, up to 900 s.
+- VST3 effects as audio filters, with their own windows (the SDK in
+  `Deps/vst3sdk`, or `FLUX_VST3_SDK`; VST2 is not supported).
+- Sidechain: the compressor, expander, noise gate and VST3 effects can listen
+  to another source (music ducking under a microphone).
+- Media playback speed, 10 to 400%, with or without the pitch kept, and frame
+  blending between a file's pictures.
 - File names from a template: date, time, output, scene, collection, profile,
   resolution, part number and the fields of graphics (`{Graphic.Field}`); a
   `/` makes a folder.

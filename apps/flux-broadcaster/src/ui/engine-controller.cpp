@@ -1,3 +1,4 @@
+#include "vst3-catalog.h"
 #include "engine-controller.h"
 #include "language.h"
 
@@ -242,10 +243,16 @@ QJsonArray audio_filters_to_json(const std::vector<flux::broadcaster::media::Aud
         QJsonObject values;
         for (const auto &[key, value] : f.values)
             values.insert(QString::fromStdString(key), value);
-        array.append(QJsonObject{{QStringLiteral("kind"), QString::fromStdString(f.kind)},
-                                 {QStringLiteral("name"), QString::fromStdString(f.name)},
-                                 {QStringLiteral("enabled"), f.enabled},
-                                 {QStringLiteral("values"), values}});
+        QJsonObject saved{{QStringLiteral("kind"), QString::fromStdString(f.kind)},
+                          {QStringLiteral("name"), QString::fromStdString(f.name)},
+                          {QStringLiteral("enabled"), f.enabled},
+                          {QStringLiteral("values"), values}};
+        QJsonObject text;
+        for (const auto &[key, value] : f.text)
+            text.insert(QString::fromStdString(key), QString::fromStdString(value));
+        if (!text.isEmpty())
+            saved.insert(QStringLiteral("text"), text);
+        array.append(saved);
     }
     return array;
 }
@@ -264,6 +271,9 @@ std::vector<flux::broadcaster::media::AudioFilterSpec> audio_filters_from_json(c
         const QJsonObject values = object.value(QStringLiteral("values")).toObject();
         for (auto it = values.begin(); it != values.end(); ++it)
             f.values[it.key().toStdString()] = it.value().toDouble();
+        const QJsonObject text = object.value(QStringLiteral("text")).toObject();
+        for (auto it = text.begin(); it != text.end(); ++it)
+            f.text[it.key().toStdString()] = it.value().toString().toStdString();
         filters.push_back(std::move(f));
     }
     return filters;
@@ -1768,7 +1778,8 @@ void EngineController::setSourceSettings(int source, const QVariantMap &wanted)
                 g_engine->setSourceSyncOffset(record->id, it.value().toDouble() / 1000.0);
         } else if (record->kind == SourceKind::Media &&
                    (key == "loop" || key == "playlistMode" || key == "restartOnActive" || key == "closeWhenInactive" || key == "preload" ||
-                    key == "hardware" || key == "start" || it.key().startsWith(QLatin1String("subtitle")))) {
+                    key == "hardware" || key == "start" || key == "speed" || key == "keepPitch" || key == "frameBlend" ||
+                    it.key().startsWith(QLatin1String("subtitle")))) {
             /* The file plays on where it is. */
             media = true;
         } else if (record->kind == SourceKind::VirtualSet && key != "set") {
@@ -2429,6 +2440,24 @@ static QVariantList pluginAudioFilterKinds()
     return list;
 }
 
+/* The VST3 effects installed, in a group of their own. */
+static QVariantList vst3FilterKinds(const QString &group, const QString &sidechain)
+{
+    QVariantList list;
+    for (const Vst3Entry &entry : vst3Catalog()) {
+        QVariantMap kind = filter_kind(
+            QStringLiteral("vst3:") + entry.id,
+            entry.vendor.isEmpty() ? entry.name : QStringLiteral("%1 (%2)").arg(entry.name, entry.vendor),
+            {param(QStringLiteral("editor"), QString(), QStringLiteral("vsteditor"), 0, 0, 1, 0),
+             param(QStringLiteral("sidechain"), sidechain, QStringLiteral("sidechain"), 0, 0, 1, 0)});
+        kind.insert(QStringLiteral("group"), group);
+        kind.insert(QStringLiteral("plugin"), true);
+        kind.insert(QStringLiteral("text"), QVariantMap{{QStringLiteral("path"), entry.path}});
+        list.append(kind);
+    }
+    return list;
+}
+
 /* Video filters from plugins, after the built-in ones. */
 static QVariantList pluginVideoFilterKinds()
 {
@@ -2713,13 +2742,15 @@ QVariantList EngineController::filterKinds(const QString &type) const
                   param(QStringLiteral("open_db"), tr("Open threshold"), number, -96, 0, 0.5, -26, QStringLiteral("dB")),
                   param(QStringLiteral("attack_ms"), tr("Attack"), number, 1, 1000, 1, 25, QStringLiteral("ms")),
                   param(QStringLiteral("hold_ms"), tr("Hold"), number, 0, 5000, 10, 200, QStringLiteral("ms")),
-                  param(QStringLiteral("release_ms"), tr("Release"), number, 1, 5000, 10, 150, QStringLiteral("ms"))}),
+                  param(QStringLiteral("release_ms"), tr("Release"), number, 1, 5000, 10, 150, QStringLiteral("ms")),
+                  param(QStringLiteral("sidechain"), tr("Sidechain (listen to)"), QStringLiteral("sidechain"), 0, 0, 1, 0)}),
             filter_kind(QStringLiteral("compressor"), tr("Compressor"),
                  {param(QStringLiteral("ratio"), tr("Ratio"), number, 1, 32, 0.5, 10, QStringLiteral(":1")),
                   param(QStringLiteral("threshold_db"), tr("Threshold"), number, -60, 0, 0.5, -18, QStringLiteral("dB")),
                   param(QStringLiteral("attack_ms"), tr("Attack"), number, 1, 500, 1, 6, QStringLiteral("ms")),
                   param(QStringLiteral("release_ms"), tr("Release"), number, 1, 1000, 1, 60, QStringLiteral("ms")),
-                  param(QStringLiteral("output_db"), tr("Output gain"), number, -32, 32, 0.5, 0, QStringLiteral("dB"))}),
+                  param(QStringLiteral("output_db"), tr("Output gain"), number, -32, 32, 0.5, 0, QStringLiteral("dB")),
+                  param(QStringLiteral("sidechain"), tr("Sidechain (listen to)"), QStringLiteral("sidechain"), 0, 0, 1, 0)}),
             filter_kind(QStringLiteral("limiter"), tr("Limiter"),
                  {param(QStringLiteral("threshold_db"), tr("Threshold"), number, -60, 0, 0.5, -6, QStringLiteral("dB")),
                   param(QStringLiteral("release_ms"), tr("Release"), number, 1, 1000, 1, 60, QStringLiteral("ms"))}),
@@ -2728,7 +2759,8 @@ QVariantList EngineController::filterKinds(const QString &type) const
                   param(QStringLiteral("threshold_db"), tr("Threshold"), number, -60, 0, 0.5, -40, QStringLiteral("dB")),
                   param(QStringLiteral("attack_ms"), tr("Attack"), number, 1, 100, 1, 10, QStringLiteral("ms")),
                   param(QStringLiteral("release_ms"), tr("Release"), number, 1, 1000, 1, 50, QStringLiteral("ms")),
-                  param(QStringLiteral("output_db"), tr("Output gain"), number, -32, 32, 0.5, 0, QStringLiteral("dB"))}),
+                  param(QStringLiteral("output_db"), tr("Output gain"), number, -32, 32, 0.5, 0, QStringLiteral("dB")),
+                  param(QStringLiteral("sidechain"), tr("Sidechain (listen to)"), QStringLiteral("sidechain"), 0, 0, 1, 0)}),
             filter_kind(QStringLiteral("eq3"), tr("3-band equaliser"),
                  {param(QStringLiteral("low_db"), tr("Low"), number, -20, 20, 0.1, 0, QStringLiteral("dB")),
                   param(QStringLiteral("mid_db"), tr("Mid"), number, -20, 20, 0.1, 0, QStringLiteral("dB")),
@@ -2738,7 +2770,7 @@ QVariantList EngineController::filterKinds(const QString &type) const
                  {param(QStringLiteral("mix"), tr("Amount"), number, 0, 1, 0.01, 1)}),
             filter_kind(QStringLiteral("noise_suppress_speex"), tr("Noise suppression (Speex)"),
                  {param(QStringLiteral("suppress_db"), tr("Suppression"), number, -60, 0, 1, -30, QStringLiteral("dB"))}),
-        } + pluginAudioFilterKinds();
+        } + pluginAudioFilterKinds() + vst3FilterKinds(tr("VST3 plugins"), tr("Plugin sidechain"));
     return grouped(tr("Colour"), {
             filter_kind(QStringLiteral("color_correction"), tr("Colour correction"),
                  {param(QStringLiteral("gamma"), tr("Gamma"), number, -3, 3, 0.01, 0),
@@ -2887,6 +2919,19 @@ const LayerGroup *EngineController::groupByTarget(const QString &target) const
     return nullptr;
 }
 
+void EngineController::setAudioFilterState(SourceId id, std::uint64_t uid, const std::string &state)
+{
+    SourceRecord *record = findSourceRecord(id);
+    if (!record)
+        return;
+    for (auto &filter : record->audioFilters)
+        if (filter.values.count("_uid") && std::uint64_t(filter.values.at("_uid")) == uid &&
+            filter.text["state"] != state) {
+            filter.text["state"] = state;
+            touched();
+        }
+}
+
 QVariantList EngineController::filters(const QString &target) const
 {
     const QString type = target.section(QLatin1Char(':'), 0, 0);
@@ -2927,7 +2972,16 @@ void EngineController::setFilters(const QString &target, const QVariantList &lis
         if (!record)
             return;
         if (type == QLatin1String("audio")) {
-            record->audioFilters = audio_filters_from_json(array);
+            std::vector<flux::broadcaster::media::AudioFilterSpec> next = audio_filters_from_json(array);
+            /* A plugin's state is the host's: the list the interface holds
+             * may be older. */
+            for (auto &filter : next)
+                for (const auto &old : record->audioFilters)
+                    if (old.kind == filter.kind && old.values.count("_uid") && filter.values.count("_uid") &&
+                        old.values.at("_uid") == filter.values.at("_uid"))
+                        if (const auto state = old.text.find("state"); state != old.text.end())
+                            filter.text["state"] = state->second;
+            record->audioFilters = std::move(next);
             /* The mixer takes the filters from the channels. */
             emit audioSourcesChanged();
             if (!live)

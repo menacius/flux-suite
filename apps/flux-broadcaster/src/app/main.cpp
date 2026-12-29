@@ -9,10 +9,13 @@
 #include "ui/language.h"
 #include "ui/plugin-bridge.h"
 #include "ui/theme-manager.h"
+#include "ui/vst3-catalog.h"
 #include "ui/workspace.h"
 
 #include "flux-brand-card.h"
 #include "flux-theme-tokens.h"
+
+#include <cstring>
 
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
@@ -204,6 +207,10 @@ void wait_for_sources(const flux::broadcaster::engine::Engine &engine, flux::bra
 
 int main(int argc, char *argv[])
 {
+    /* Asked what a VST3 file holds (see vst3-catalog). */
+    if (argc == 3 && std::strcmp(argv[1], "--vst3-scan") == 0)
+        return vst3ScanMain(QString::fromLocal8Bit(argv[2]));
+
     const QSGRendererInterface::GraphicsApi api = requested_graphics_api();
     QQuickWindow::setGraphicsApi(api);
 

@@ -189,6 +189,12 @@ MediaSettings media_settings(const SourceSettings &settings)
                   : start == "transition" ? MediaStart::AfterTransition
                                           : MediaStart::Always;
     media.bufferSeconds = std::atof(setting(settings, "bufferMs", "200").c_str()) / 1000.0;
+    media.speed = std::atof(setting(settings, "speed", "100").c_str()) / 100.0;
+    media.keepPitch = setting(settings, "keepPitch", "1") == "1";
+    const std::string blend = setting(settings, "frameBlend", "off");
+    media.frameBlend = blend == "blend"    ? FrameBlend::Blend
+                       : blend == "smooth" ? FrameBlend::Smooth
+                                           : FrameBlend::Off;
     media.in = std::atof(setting(settings, "in", "0").c_str());
     media.out = std::atof(setting(settings, "out", "0").c_str());
     /* The playlist: one entry a line; two or more make one. An entry that

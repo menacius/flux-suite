@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace flux::broadcaster::engine {
 
@@ -67,6 +68,121 @@ void QueuedVideoSource::dropGpuPicture(std::uint64_t frameFence)
         return;
     m_retired.emplace_back(m_gpu->texture, frameFence);
     m_gpu.reset();
+}
+
+void QueuedVideoSource::setBlend(FrameBlend blend, double interval)
+{
+    std::lock_guard lock(m_mutex);
+    m_blend = blend;
+    m_interval = interval;
+}
+
+void QueuedVideoSource::forgetBefore(std::uint64_t frameFence)
+{
+    if (m_before.gpu)
+        m_retired.emplace_back(m_before.gpu->texture, frameFence);
+    m_before.gpu.reset();
+    m_before.have = false;
+}
+
+void QueuedVideoSource::keepBefore(std::uint64_t frameFence)
+{
+    forgetBefore(frameFence);
+    m_before.time = m_time;
+    m_before.have = true;
+    if (m_gpu) {
+        m_before.gpu = std::move(m_gpu);
+        return;
+    }
+    /* The two textures take turns. */
+    std::swap(m_before.texture, m_texture);
+    std::swap(m_before.format, m_format);
+    std::swap(m_before.width, m_textureWidth);
+    std::swap(m_before.height, m_textureHeight);
+}
+
+bool QueuedVideoSource::blend(SourceFrameContext &frame, SourcePicture &picture)
+{
+    FrameBlend mode;
+    double interval;
+    {
+        std::lock_guard lock(m_mutex);
+        mode = m_blend;
+        interval = m_interval;
+    }
+    const double span = m_time - m_before.time;
+    if (mode == FrameBlend::Off || !m_before.have || span <= 0 || span > interval * 1.6)
+        return false;
+    /* NV12 files only: with alpha, one over another is not a mix. */
+    ID3D12Resource *from = m_before.gpu ? m_before.gpu->texture.Get() : m_before.texture.Get();
+    const std::uint32_t width = m_before.gpu ? m_before.gpu->width : m_before.width;
+    const std::uint32_t height = m_before.gpu ? m_before.gpu->height : m_before.height;
+    if (!from || picture.layout != PixelLayout::Nv12 || (!m_before.gpu && m_before.format != QueuedFrame::Format::Nv12) ||
+        width != picture.width || height != picture.height)
+        return false;
+    float share = float(std::clamp((frame.timeSeconds - m_before.time) / span, 0.0, 1.0));
+    if (mode == FrameBlend::Smooth) {
+        const float t = std::clamp((share - 0.2f) / 0.6f, 0.0f, 1.0f);
+        share = t * t * (3.0f - 2.0f * t);
+    }
+    if (share > 0.995f)
+        return false;
+    if (m_before.gpu)
+        m_before.gpu->readUntil = frame.frameFenceValue;
+    if (m_blendedFrame != frame.frameFenceValue) {
+        const D3D12_RESOURCE_STATES state =
+            m_before.gpu ? D3D12_RESOURCE_STATE_COMMON : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        const RGHandle before =
+            frame.graph.importTexture(from, {width, height, DXGI_FORMAT_NV12}, state, state, "Frame before");
+        const RGHandle current = picture.texture;
+        const RGHandle mixed = frame.graph.createTexture({width, height, kCanvasFormat}, "Blended frames");
+        DrawConstants k{};
+        k.row0[0] = 2.0f; k.row0[2] = -1.0f;
+        k.row1[1] = -2.0f; k.row1[2] = 1.0f;
+        k.uvRect[2] = 1.0f; k.uvRect[3] = 1.0f;
+        k.params[0] = 1.0f;
+        k.color[0] = picture.scale;
+        k.color[2] = float(picture.yuv);
+        DrawConstants over = k;
+        over.params[0] = share;
+        const CompositorPipelines &pipelines = frame.pipelines;
+        frame.graph
+            .addPass("Frame blend",
+                     [before, current, mixed, k, over, width, height, &pipelines](PassContext &pass) {
+                         ID3D12GraphicsCommandList *list = pass.list();
+                         const D3D12_CPU_DESCRIPTOR_HANDLE rtv = pass.rtv(mixed);
+                         list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+                         const D3D12_VIEWPORT viewport{0, 0, float(width), float(height), 0, 1};
+                         const D3D12_RECT scissor{0, 0, LONG(width), LONG(height)};
+                         list->RSSetViewports(1, &viewport);
+                         list->RSSetScissorRects(1, &scissor);
+                         list->SetGraphicsRootSignature(pipelines.rootSignature());
+                         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                         const auto draw = [&](Pipeline pipeline, RGHandle from, const DrawConstants &constants) {
+                             ID3D12Resource *source = pass.resource(from);
+                             list->SetPipelineState(pipelines.get(pipeline));
+                             list->SetGraphicsRootDescriptorTable(
+                                 CompositorPipelines::kTextureTableParameter,
+                                 pass.srvTable({{source, DXGI_FORMAT_R8_UNORM, 0}, {source, DXGI_FORMAT_R8G8_UNORM, 1}}));
+                             list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
+                                                                 sizeof(DrawConstants) / 4, &constants, 0);
+                             list->DrawInstanced(4, 1, 0, 0);
+                         };
+                         draw(Pipeline::DecodeNv12, before, k);
+                         draw(Pipeline::LayerNv12, current, over);
+                     })
+            .read(before)
+            .read(current)
+            .write(mixed);
+        m_blended = mixed;
+        m_blendedFrame = frame.frameFenceValue;
+    }
+    picture.texture = m_blended;
+    picture.layout = PixelLayout::Linear;
+    picture.format = kCanvasFormat;
+    picture.scale = 1.0f;
+    picture.yuv = 0;
+    return true;
 }
 
 void QueuedVideoSource::submitFrame(QueuedFrame frame)
@@ -142,6 +258,7 @@ void QueuedVideoSource::clearFrames()
     for (QueuedFrame &old : m_queue)
         recycleLocked(std::move(old.data));
     m_queue.clear();
+    m_cut = true;
     m_cadence.reset();
     m_health.reset();
 }
@@ -171,6 +288,7 @@ bool QueuedVideoSource::addToGraph(SourceFrameContext &frame, SourcePicture &pic
         QueuedFrame due;
         bool found = false;
         bool clear = false;
+        bool blending = false, cut = false;
         {
             std::lock_guard lock(m_mutex);
             if (m_clearPicture) {
@@ -178,7 +296,10 @@ bool QueuedVideoSource::addToGraph(SourceFrameContext &frame, SourcePicture &pic
                 m_havePicture = false;
                 clear = true;
             }
-            while (!m_queue.empty() && m_queue.front().time <= frame.timeSeconds) {
+            /* Blending looks one picture ahead. */
+            blending = m_blend != FrameBlend::Off && m_interval > 0;
+            const double until = frame.timeSeconds + (blending ? std::min(m_interval, 0.5) : 0.0);
+            while (!m_queue.empty() && m_queue.front().time <= until) {
                 if (found)
                     recycleLocked(std::move(due.data));
                 due = std::move(m_queue.front());
@@ -186,8 +307,21 @@ bool QueuedVideoSource::addToGraph(SourceFrameContext &frame, SourcePicture &pic
                 found = true;
             }
         }
+        {
+            std::lock_guard lock(m_mutex);
+            /* After a seek the next picture does not follow the one shown. */
+            if (found || clear)
+                cut = std::exchange(m_cut, false);
+        }
         if (clear)
             dropGpuPicture(frame.frameFenceValue);
+        if (clear || cut || !blending)
+            forgetBefore(frame.frameFenceValue);
+        if (found) {
+            if (blending && m_havePicture && !cut)
+                keepBefore(frame.frameFenceValue);
+            m_time = due.time;
+        }
         if (found)
             m_shownPlace = due.place;
         if (found && due.gpu) {
@@ -217,6 +351,7 @@ bool QueuedVideoSource::addToGraph(SourceFrameContext &frame, SourcePicture &pic
         picture.format = DXGI_FORMAT_NV12;
         picture.width = m_gpu->width;
         picture.height = m_gpu->height;
+        blend(frame, picture);
         return true;
     }
     if (!m_havePicture || !m_texture)
@@ -249,6 +384,7 @@ bool QueuedVideoSource::addToGraph(SourceFrameContext &frame, SourcePicture &pic
     picture.format = format;
     picture.width = m_textureWidth;
     picture.height = m_textureHeight;
+    blend(frame, picture);
     return true;
 }
 

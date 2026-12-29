@@ -185,6 +185,9 @@ public:
     /* The mixer's strips: those with sound, and with visibleOnly those of
      * the sources on the program or in the preview (and the global ones). */
     Q_INVOKABLE QVariantList channelsFor(bool visibleOnly) const;
+    /* The window of a VST3 filter (target "audio:<source>", its _uid);
+     * false: the plugin has none or could not be started. */
+    Q_INVOKABLE bool openVstEditor(const QString &target, double uid, const QString &title);
 
     /* Keys as in `outputs`. Encoder settings apply the next time the output starts. */
     Q_INVOKABLE void setOutputSetting(const QString &id, const QString &key, const QVariant &value);
@@ -352,6 +355,8 @@ private:
     void setError(const QString &error);
     void updateLevels();
     void pollStatus();
+    void keepVstStates();
+    int m_vstPolls = 0;
     Output *find(const QString &id);
     const Output *find(const QString &id) const;
     Output makeOutput(const QString &kind);

@@ -5,6 +5,7 @@
 
 #include "engine-controller.h"
 
+#include <QRandomGenerator>
 #include <QColor>
 #include <QFileInfo>
 #include <QTimer>
@@ -732,8 +733,12 @@ void EngineController::pasteFilters()
         if (SourceRecord *record = findSourceRecord(layers[std::size_t(index)].source)) {
             record->filters.insert(record->filters.end(), m_copiedFilters->first.begin(),
                                    m_copiedFilters->first.end());
-            record->audioFilters.insert(record->audioFilters.end(), m_copiedFilters->second.begin(),
-                                        m_copiedFilters->second.end());
+            for (auto filter : m_copiedFilters->second) {
+                /* A plugin's copy is an instance of its own. */
+                if (filter.values.count("_uid"))
+                    filter.values["_uid"] = double(QRandomGenerator::global()->bounded(1, 2147483646));
+                record->audioFilters.push_back(std::move(filter));
+            }
             emit filtersChanged(QStringLiteral("video:%1").arg(record->id));
             emit filtersChanged(QStringLiteral("audio:%1").arg(record->id));
         }

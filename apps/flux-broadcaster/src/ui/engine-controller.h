@@ -649,6 +649,8 @@ public:
         std::vector<flux::broadcaster::media::AudioFilterSpec> filters;
     };
     std::vector<AudioSourceInfo> audioSources() const;
+    /* What a VST3 filter's plugin keeps (by the filter's _uid). */
+    void setAudioFilterState(flux::broadcaster::engine::SourceId id, std::uint64_t uid, const std::string &state);
     /* The mixer's settings of a source (volumeDb, muted, monitor,
      * audioOffsetMs), kept in the collection; does not reopen it. */
     void setSourceAudio(flux::broadcaster::engine::SourceId id, const QString &key, const QString &value);

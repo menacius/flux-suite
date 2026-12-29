@@ -1,4 +1,5 @@
 #include "output-controller.h"
+#include "../engine/media/vst3-host.h"
 #include "file-name.h"
 #include "engine/media/remux.h"
 #include "engine/media/connection-quality.h"
@@ -11,6 +12,8 @@
 #include "workspace.h"
 #include "engine/engine.h"
 
+#include <QGuiApplication>
+#include <QWindow>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -96,7 +99,9 @@ bool same_filters(const std::vector<media::AudioFilterSpec> &a, const std::vecto
     if (a.size() != b.size())
         return false;
     for (std::size_t i = 0; i < a.size(); ++i)
-        if (a[i].kind != b[i].kind || a[i].enabled != b[i].enabled || a[i].values != b[i].values)
+        if (a[i].kind != b[i].kind || a[i].enabled != b[i].enabled || a[i].values != b[i].values ||
+            (a[i].text.count("path") ? a[i].text.at("path") : std::string()) !=
+                (b[i].text.count("path") ? b[i].text.at("path") : std::string()))
             return false;
     return true;
 }
@@ -177,6 +182,10 @@ OutputController::OutputController(QObject *parent) : QObject(parent)
     m_statusTimer.setInterval(250);
     connect(&m_statusTimer, &QTimer::timeout, this, &OutputController::pollStatus);
     m_statusTimer.start();
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        keepVstStates();
+        media::vst3_shutdown();
+    });
 
     m_levelTimer.setInterval(33);
     connect(&m_levelTimer, &QTimer::timeout, this, &OutputController::updateLevels);
@@ -798,8 +807,29 @@ void OutputController::watchRun(const Output &output, const media::OutputStatus 
     }
 }
 
+bool OutputController::openVstEditor(const QString &target, double uid, const QString &title)
+{
+    QWindow *window = QGuiApplication::focusWindow();
+    return media::vst3_open_editor(target.section(QLatin1Char(':'), 1, 1).toStdString(), std::uint64_t(uid),
+                                   window ? reinterpret_cast<void *>(window->winId()) : nullptr, title.toStdString());
+}
+
+/* What was changed in plugins' own windows goes into the collection; the
+ * instances of filters removed are let go. */
+void OutputController::keepVstStates()
+{
+    if (EngineController *engine = EngineController::instance())
+        for (const media::Vst3Change &change : media::vst3_take_changes())
+            engine->setAudioFilterState(QString::fromStdString(change.owner).toULongLong(), change.uid, change.state);
+    media::vst3_collect();
+}
+
 void OutputController::pollStatus()
 {
+    if (++m_vstPolls >= 4) {
+        m_vstPolls = 0;
+        keepVstStates();
+    }
     /* A source shows in the mixer once it is known to have sound. */
     QStringList silent;
     for (const Channel &channel : m_channels) {
@@ -1689,7 +1719,7 @@ void OutputController::applyChannels()
                 old->filters->update(channel.filterSpecs);
                 channel.filters = old->filters;
             } else if (!channel.filterSpecs.empty())
-                channel.filters = std::make_shared<media::AudioFilterChain>(channel.filterSpecs);
+                channel.filters = std::make_shared<media::AudioFilterChain>(channel.filterSpecs, channel.id.toStdString());
             channels.push_back(std::move(channel));
         }
     }

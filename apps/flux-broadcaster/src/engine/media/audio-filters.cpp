@@ -1,5 +1,7 @@
 #include "audio-filters.h"
 
+#include "vst3-host.h"
+
 #include <rnnoise.h>
 #include <speex/speex_preprocess.h>
 
@@ -83,9 +85,12 @@ class NoiseGate final : public AudioFilter {
 public:
     explicit NoiseGate(const AudioFilterSpec &spec) : m_decay(coefficient(10.0)) { update(spec); }
     bool updatable() const override { return true; }
+    std::uint64_t sidechain() const override { return m_source; }
+    void setKey(const float *key) override { m_key = key; }
     /* The gate already ramps its attenuation, so new values apply at once. */
     void update(const AudioFilterSpec &spec) override
     {
+        m_source = std::uint64_t(value(spec, "sidechain", 0.0));
         m_open = db_to_gain(value(spec, "open_db", -26.0));
         m_close = db_to_gain(value(spec, "close_db", -32.0));
         m_attack = 1.0f / std::max(1.0f, float(value(spec, "attack_ms", 25.0) * kAudioRate / 1000.0));
@@ -96,7 +101,8 @@ public:
     {
         for (std::uint32_t i = 0; i < frames; ++i) {
             float *frame = samples + std::size_t(i) * kAudioChannels;
-            const float level = std::max(std::abs(frame[0]), std::abs(frame[1]));
+            const float *heard = m_key ? m_key + std::size_t(i) * kAudioChannels : frame;
+            const float level = std::max(std::abs(heard[0]), std::abs(heard[1]));
             m_envelope = std::max(level, m_envelope * m_decay);
             if (!m_isOpen && m_envelope >= m_open) {
                 m_isOpen = true;
@@ -122,6 +128,8 @@ private:
     const float m_decay;
     float m_envelope = 0.0f, m_attenuation = 0.0f, m_heldFor = 0.0f;
     bool m_isOpen = false;
+    std::uint64_t m_source = 0;
+    const float *m_key = nullptr;
 };
 
 /* Feed-forward compressor on the louder channel (linked stereo). ratio 0
@@ -130,10 +138,17 @@ private:
  * envelope; the gain moves from the old values' to the new ones' over 10 ms. */
 class Dynamics final : public AudioFilter {
 public:
-    explicit Dynamics(const AudioFilterSpec &spec) : m_expander(spec.kind == "expander") { m_params = params(spec); }
+    explicit Dynamics(const AudioFilterSpec &spec)
+        : m_expander(spec.kind == "expander"), m_source(std::uint64_t(value(spec, "sidechain", 0.0)))
+    {
+        m_params = params(spec);
+    }
     bool updatable() const override { return true; }
+    std::uint64_t sidechain() const override { return m_source; }
+    void setKey(const float *key) override { m_key = key; }
     void update(const AudioFilterSpec &spec) override
     {
+        m_source = std::uint64_t(value(spec, "sidechain", 0.0));
         m_from = m_params;
         m_params = params(spec);
         m_change = kChangeFrames;
@@ -142,7 +157,8 @@ public:
     {
         for (std::uint32_t i = 0; i < frames; ++i) {
             float *frame = samples + std::size_t(i) * kAudioChannels;
-            const float level = std::max(std::abs(frame[0]), std::abs(frame[1]));
+            const float *heard = m_key ? m_key + std::size_t(i) * kAudioChannels : frame;
+            const float level = std::max(std::abs(heard[0]), std::abs(heard[1]));
             const float k = level > m_envelope ? m_params.attack : m_params.release;
             m_envelope = level + k * (m_envelope - level);
             const double db = gain_to_db(m_envelope);
@@ -202,6 +218,8 @@ private:
     Params m_params, m_from;
     std::uint32_t m_change = 0;
     float m_envelope = 0.0f;
+    std::uint64_t m_source = 0;
+    const float *m_key = nullptr;
 };
 
 /* RBJ biquad, one per channel. */
@@ -418,11 +436,61 @@ private:
     std::array<std::deque<float>, kAudioChannels> m_in, m_out;
 };
 
+bool is_vst3(const std::string &kind)
+{
+    return kind.rfind("vst3:", 0) == 0;
+}
+
+class Vst3Filter final : public AudioFilter {
+public:
+    Vst3Filter(const AudioFilterSpec &spec, const std::string &owner)
+        : m_uid(std::uint64_t(value(spec, "_uid", 0.0)))
+    {
+        const auto path = spec.text.find("path"), state = spec.text.find("state");
+        if (path != spec.text.end())
+            m_plugin = vst3_acquire(owner, m_uid, path->second, spec.kind.substr(5),
+                                    state == spec.text.end() ? std::string() : state->second);
+        update(spec);
+        /* Here, on the UI thread: the plugin starts again for it. */
+        if (m_plugin)
+            m_plugin->useSidechain(m_source != 0);
+    }
+    bool updatable() const override { return true; }
+    /* Its input switched on or off makes a new chain (see above). */
+    bool accepts(const AudioFilterSpec &spec) const override
+    {
+        return std::uint64_t(value(spec, "_uid", 0.0)) == m_uid &&
+               (value(spec, "sidechain", 0.0) != 0.0) == (m_source != 0);
+    }
+    std::uint64_t sidechain() const override { return m_source; }
+    void setKey(const float *key) override { m_key = key; }
+    /* The plugin's settings are its own; only what it listens to is ours.
+     */
+    void update(const AudioFilterSpec &spec) override
+    {
+        m_source = std::uint64_t(value(spec, "sidechain", 0.0));
+    }
+    void process(float *samples, std::uint32_t frames) override
+    {
+        if (!m_plugin)
+            return;
+        m_plugin->process(samples, frames, m_key);
+    }
+
+private:
+    const std::uint64_t m_uid;
+    std::shared_ptr<Vst3Plugin> m_plugin;
+    std::uint64_t m_source = 0;
+    const float *m_key = nullptr;
+};
+
 std::function<std::unique_ptr<AudioFilter>(const AudioFilterSpec &)> g_extraMake;
 std::function<bool(const std::string &)> g_extraKnown;
 
-std::unique_ptr<AudioFilter> make_filter(const AudioFilterSpec &spec)
+std::unique_ptr<AudioFilter> make_filter(const AudioFilterSpec &spec, const std::string &owner)
 {
+    if (is_vst3(spec.kind))
+        return std::make_unique<Vst3Filter>(spec, owner);
     if (spec.kind == "gain")
         return std::make_unique<Gain>(spec);
     if (spec.kind == "invert")
@@ -456,6 +524,9 @@ bool audio_filter_kind_known(const std::string &kind)
 
 bool audio_filter_kind_known_builtin(const std::string &kind)
 {
+    /* Kept also when the plugin is not installed here. */
+    if (is_vst3(kind))
+        return true;
     for (const char *known : {"gain", "invert", "noise_gate", "compressor", "limiter", "expander", "eq3",
                               "noise_suppress", "noise_suppress_speex"})
         if (kind == known)
@@ -463,13 +534,13 @@ bool audio_filter_kind_known_builtin(const std::string &kind)
     return false;
 }
 
-AudioFilterChain::AudioFilterChain(const std::vector<AudioFilterSpec> &specs)
+AudioFilterChain::AudioFilterChain(const std::vector<AudioFilterSpec> &specs, const std::string &owner)
 {
     for (const AudioFilterSpec &spec : specs) {
         if (!spec.enabled)
             continue;
         Slot slot{spec.kind, nullptr};
-        if (auto filter = make_filter(spec)) {
+        if (auto filter = make_filter(spec, owner)) {
             slot.filter = filter.get();
             m_filters.push_back(std::move(filter));
         }
@@ -485,7 +556,7 @@ bool AudioFilterChain::canUpdate(const std::vector<AudioFilterSpec> &specs) cons
             continue;
         if (at >= m_slots.size() || m_slots[at].kind != spec.kind)
             return false;
-        if (m_slots[at].filter && !m_slots[at].filter->updatable())
+        if (m_slots[at].filter && (!m_slots[at].filter->updatable() || !m_slots[at].filter->accepts(spec)))
             return false;
         ++at;
     }
@@ -499,7 +570,14 @@ void AudioFilterChain::update(const std::vector<AudioFilterSpec> &specs)
     m_hasPending.store(true, std::memory_order_release);
 }
 
-void AudioFilterChain::process(float *samples, std::uint32_t frames)
+void AudioFilterChain::sidechains(std::vector<std::uint64_t> &out) const
+{
+    for (const auto &filter : m_filters)
+        if (const std::uint64_t source = filter->sidechain())
+            out.push_back(source);
+}
+
+void AudioFilterChain::process(float *samples, std::uint32_t frames, const AudioKeys &keys)
 {
     if (m_hasPending.load(std::memory_order_acquire)) {
         std::optional<std::vector<AudioFilterSpec>> pending;
@@ -519,8 +597,11 @@ void AudioFilterChain::process(float *samples, std::uint32_t frames)
             }
         }
     }
-    for (const auto &filter : m_filters)
+    for (const auto &filter : m_filters) {
+        const std::uint64_t source = filter->sidechain();
+        filter->setKey(source && keys ? keys(source) : nullptr);
         filter->process(samples, frames);
+    }
 }
 
 } // namespace flux::broadcaster::media

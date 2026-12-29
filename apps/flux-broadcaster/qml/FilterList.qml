@@ -60,7 +60,7 @@ ColumnLayout {
         const k = kindOf(kind)
         const values = {}
         for (const p of k.params)
-            if (p.type !== "file" && p.type !== "heading") {
+            if (p.type !== "file" && p.type !== "heading" && p.type !== "vsteditor") {
                 values[p.key] = p.value
                 if (p.keyHigh)
                     values[p.keyHigh] = p.valueHigh
@@ -76,7 +76,10 @@ ColumnLayout {
         while (list.some(f => f.name === name))
             name = k.label + " " + n++
         const next = copy()
-        next.push({ kind: kind, name: name, enabled: true, values: values })
+        const filter = { kind: kind, name: name, enabled: true, values: values }
+        if (k.text)
+            filter.text = k.text
+        next.push(filter)
         store(next)
         current = next.length - 1
         picked()

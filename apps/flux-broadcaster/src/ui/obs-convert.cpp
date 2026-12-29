@@ -656,6 +656,8 @@ private:
             set("start", QStringLiteral("always"));
             on("restartOnActive", flag(s, "restart_on_activate", true));
             on("closeWhenInactive", flag(s, "close_when_inactive"));
+            if (const double speed = num(s, "speed_percent", 100); speed != 100)
+                set("speed", QString::number(speed));
             if (local && !path.isEmpty() && !QFileInfo::exists(path))
                 note(ObsImport::tr("Missing file: %1").arg(path));
             if (num(s, "speed_percent", 100) != 100)

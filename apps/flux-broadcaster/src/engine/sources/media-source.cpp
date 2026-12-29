@@ -1,4 +1,5 @@
 #include "media-source.h"
+#include "../media/time-stretch.h"
 
 #include <emmintrin.h>
 #include <utility>
@@ -223,6 +224,10 @@ struct MediaSource::Decoder {
     SwrContext *swr = nullptr;
     AVChannelLayout swrLayout{};
     int swrRate = 0, swrFormat = -1;
+    double speed = 1.0; /* of the pass being played */
+    bool keepPitch = true;
+    media::TimeStretch stretch;
+    double stretchTime = -1e300; /* of the next sample it gives; unset: -1e300 */
     AVPacket *packet = av_packet_alloc();
     AVFrame *frame = av_frame_alloc();
     AVFrame *transfer = av_frame_alloc();
@@ -247,6 +252,7 @@ struct MediaSource::Decoder {
         sws_freeContext(sws);
         sws = nullptr;
         resetAudio();
+        resetStretch();
         videoStream = audioStream = -1;
     }
     void resetAudio()
@@ -256,8 +262,16 @@ struct MediaSource::Decoder {
         swrRate = 0;
         swrFormat = -1;
     }
-    void flush()
+    void resetStretch()
     {
+        stretch.reset();
+        stretchTime = -1e300;
+    }
+    /* A loop keeps the stretcher: its sound carries on over it. */
+    void flush(bool loop = false)
+    {
+        if (!loop)
+            resetStretch();
         if (video)
             avcodec_flush_buffers(video);
         if (audio)
@@ -395,6 +409,11 @@ AVBufferRef *MediaSource::hardwareDevice()
 
 namespace {
 /* What the settings play: the playlist, or the one file; sections put right. */
+double speed_of(const MediaSettings &settings)
+{
+    return std::clamp(settings.speed, 0.1, 4.0);
+}
+
 std::vector<MediaItem> items_of(const MediaSettings &settings)
 {
     std::vector<MediaItem> items = settings.playlist;
@@ -408,6 +427,10 @@ std::vector<MediaItem> items_of(const MediaSettings &settings)
             item.out = std::max(item.out, item.in + 0.1); /* a few pictures at least */
         if (MediaSource::isNetwork(item.path))
             item.in = 0;
+        else {
+            item.in /= speed_of(settings);
+            item.out /= speed_of(settings);
+        }
     }
     return items;
 }
@@ -418,6 +441,7 @@ MediaSource::MediaSource(MediaSettings settings, D3D12Context *gpu)
 {
     openItemLocked(0);
     m_network = isNetwork(m_playing.path);
+    m_speed = m_network ? 1.0 : speed_of(m_settings);
     /* Not in the mixer until the file shows it has sound. */
     m_audio->setHasSound(false);
     setGpuName("the media file " + m_playing.path);
@@ -483,7 +507,7 @@ bool MediaSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
         std::lock_guard lock(m_mutex);
         if (m_network)
             return true;
-        place = m_still ? placeLocked() : shownPlace();
+        place = m_still ? placeLocked() * m_speed : shownPlace();
     }
     if (m_composedFrame != frame.frameFenceValue) {
         const auto line = m_subtitles.at(place, picture.width, picture.height);
@@ -569,7 +593,9 @@ bool MediaSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
                              list->DrawInstanced(4, 1, 0, 0);
                          };
                          ID3D12Resource *video = pass.resource(base.texture);
-                         if (base.layout == PixelLayout::Nv12)
+                         if (base.layout == PixelLayout::Linear)
+                             draw(Pipeline::Copy, {{video, base.format, 0}, {video, base.format, 0}}, whole);
+                         else if (base.layout == PixelLayout::Nv12)
                              draw(Pipeline::DecodeNv12,
                                   {{video, DXGI_FORMAT_R8_UNORM, 0}, {video, DXGI_FORMAT_R8G8_UNORM, 1}}, whole);
                          else
@@ -597,8 +623,8 @@ MediaSource::State MediaSource::state() const
 {
     std::lock_guard lock(m_mutex);
     State s;
-    s.in = m_playing.in;
-    s.fileDuration = m_duration;
+    s.in = m_playing.in * m_speed;
+    s.fileDuration = m_duration * m_speed;
     s.duration = std::max(0.0, endLocked() - m_playing.in);
     s.waiting = m_waiting;
     s.preloaded = m_memory ? m_memory->loaded() : -1.0;
@@ -617,6 +643,8 @@ MediaSource::State MediaSource::state() const
     s.position = m_waiting && !m_looking ? 0.0 : std::max(0.0, placeLocked() - m_playing.in);
     if (s.duration > 0)
         s.position = std::min(s.position, s.duration);
+    s.position *= m_speed;
+    s.duration *= m_speed;
     return s;
 }
 
@@ -818,6 +846,14 @@ void MediaSource::apply(const MediaSettings &settings)
         m_settings.bufferSeconds = settings.bufferSeconds;
         m_settings.playlistMode = settings.playlistMode;
         m_settings.subtitles = settings.subtitles;
+        m_settings.frameBlend = settings.frameBlend;
+        bool faster = false;
+        if (!m_network && (speed_of(settings) != m_speed || settings.keepPitch != m_settings.keepPitch)) {
+            changeSpeedLocked(settings);
+            faster = true;
+        }
+        m_settings.speed = settings.speed;
+        m_settings.keepPitch = settings.keepPitch;
         m_subtitles.setSettings(settings.subtitles);
         if (std::vector<MediaItem> items = items_of(settings); items != m_items)
             changeItemsLocked(std::move(items));
@@ -828,10 +864,45 @@ void MediaSource::apply(const MediaSettings &settings)
             startLocked(media::now_seconds());
         if (closedLocked())
             m_command = Command::Close;
-        else if (reload)
+        else if (reload || (faster && m_command == Command::None))
             m_command = Command::Reload;
+        blendLocked();
     }
     m_wake.notify_all();
+}
+
+/* The same place in the file at another speed: every time in played seconds
+ * changes with it, and what was decoded ahead is dropped. */
+void MediaSource::changeSpeedLocked(const MediaSettings &settings)
+{
+    const double speed = speed_of(settings);
+    const double scale = m_speed / speed;
+    const double clock = clockLocked();
+    m_base = clock - (clock - m_base) * scale;
+    for (double *time : {&m_duration, &m_startPts, &m_playing.in, &m_playing.out, &m_waitAt, &m_seekTo,
+                         &m_pausedPosition, &m_pauseAtPosition, &m_audioEnd})
+        *time *= scale;
+    for (MediaItem &item : m_items) {
+        item.in *= scale;
+        item.out *= scale;
+    }
+    /* The same numbers as items_of() gives, so the list is seen as it was. */
+    MediaSettings before = m_settings;
+    before.speed = speed;
+    if (std::vector<MediaItem> exact = items_of(before); exact.size() == m_items.size()) {
+        m_items = std::move(exact);
+        if (!m_detached && m_item < int(m_items.size()) && m_items[std::size_t(m_item)].path == m_playing.path)
+            m_playing = m_items[std::size_t(m_item)];
+    }
+    m_speed = speed;
+    m_speedChanged = true;
+    clearFrames();
+    m_audio->clear();
+}
+
+void MediaSource::blendLocked()
+{
+    setBlend(m_network ? FrameBlend::Off : m_settings.frameBlend, m_fps > 0 ? 1.0 / (m_fps * m_speed) : 0.0);
 }
 
 void MediaSource::play()
@@ -979,7 +1050,7 @@ void MediaSource::seek(double seconds, bool keepPaused)
         m_keepPaused = keepPaused && pausedLocked();
         m_looking = false;
         m_command = Command::Seek;
-        m_seekTo = m_playing.in + std::max(0.0, seconds);
+        m_seekTo = m_playing.in + std::max(0.0, seconds) / m_speed;
     }
     m_wake.notify_all();
 }
@@ -1120,7 +1191,7 @@ bool MediaSource::decodeAll(Decoder &d, Decoded &out)
         av_packet_unref(d.packet);
         if (duration > 0 && lastVideo > -1e299) {
             std::lock_guard lock(m_mutex);
-            m_decodedShare = std::clamp((lastVideo - m_startPts) / duration, 0.0, 0.99);
+            m_decodedShare = std::clamp((lastVideo / d.speed - m_startPts) / duration, 0.0, 0.99);
         }
     }
     av_packet_unref(d.packet);
@@ -1152,7 +1223,7 @@ void MediaSource::hold(double seconds)
         /* Waiting there: the picture at that place, and no further. */
         m_keepPaused = false;
         m_looking = true;
-        m_waitAt = std::max(0.0, seconds);
+        m_waitAt = std::max(0.0, seconds) / m_speed;
         m_seekTo = m_playing.in + m_waitAt; /* for a play() that comes before it stands there */
         m_command = Command::Wait;
     }
@@ -1357,15 +1428,18 @@ void MediaSource::run()
                 m_audio->setHasSound(decoder.audio != nullptr);
                 m_hasVideo = decoder.video != nullptr;
                 m_hasAudio = decoder.audio != nullptr;
+                decoder.speed = m_speed;
+                decoder.keepPitch = m_settings.keepPitch;
                 m_duration = !m_network && decoder.format->duration > 0
-                                 ? double(decoder.format->duration) / AV_TIME_BASE
+                                 ? double(decoder.format->duration) / AV_TIME_BASE / m_speed
                                  : 0.0;
                 m_startPts = decoder.format->start_time != AV_NOPTS_VALUE
-                                 ? double(decoder.format->start_time) / AV_TIME_BASE
+                                 ? double(decoder.format->start_time) / AV_TIME_BASE / m_speed
                                  : 0.0;
                 m_still = !decoder.video || (decoder.format->streams[decoder.videoStream]->disposition &
                                              AV_DISPOSITION_ATTACHED_PIC);
                 subtitleMediaLocked();
+                blendLocked();
             }
             playOnce(decoder);
         } else {
@@ -1453,8 +1527,8 @@ bool MediaSource::playOnce(Decoder &d)
                 if (stop)
                     return false;
                 /* Too large: played from the file, from its start. */
-                avformat_seek_file(d.format, -1, INT64_MIN, std::int64_t(m_startPts * AV_TIME_BASE),
-                                   std::int64_t(m_startPts * AV_TIME_BASE), 0);
+                const std::int64_t start = std::int64_t(m_startPts * d.speed * AV_TIME_BASE);
+                avformat_seek_file(d.format, -1, INT64_MIN, start, start, 0);
                 d.flush();
             }
         }
@@ -1569,7 +1643,7 @@ bool MediaSource::playOnce(Decoder &d)
         if (end > 0)
             position = std::min(position, std::max(0.0, end - 0.05));
         position = std::max(0.0, position);
-        const std::int64_t target = std::int64_t((startPts + position) * AV_TIME_BASE);
+        const std::int64_t target = std::int64_t((startPts + position) * d.speed * AV_TIME_BASE);
         avformat_seek_file(d.format, -1, INT64_MIN, target, target, 0);
         d.flush();
         dropPictures();
@@ -1641,7 +1715,7 @@ bool MediaSource::playOnce(Decoder &d)
     /* Queues a picture; a file's time is taken here (see fileTime). */
     const auto submitPicture = [&](QueuedFrame q, double pts) {
         std::lock_guard lock(m_mutex);
-        q.place = std::max(0.0, pts - startPts);
+        q.place = std::max(0.0, pts - startPts) * d.speed;
         if (!m_network) {
             anchorLocked(pts);
             q.time = fileTime(pts);
@@ -1747,15 +1821,19 @@ bool MediaSource::playOnce(Decoder &d)
     if (moving && d.videoStream >= 0) {
         const AVStream *vs = d.format->streams[d.videoStream];
         if (vs->duration > 0 && vs->duration != AV_NOPTS_VALUE)
-            audioCut = double((vs->start_time != AV_NOPTS_VALUE ? vs->start_time : 0) + vs->duration) * av_q2d(vs->time_base);
+            audioCut = double((vs->start_time != AV_NOPTS_VALUE ? vs->start_time : 0) + vs->duration) *
+                       av_q2d(vs->time_base) / d.speed;
     }
     const auto deliverAudio = [&](AVFrame *f, double time, double pts) {
+        const bool stretched = d.keepPitch && d.speed != 1.0;
         if (!d.swr || d.swrRate != f->sample_rate || d.swrFormat != f->format ||
             av_channel_layout_compare(&d.swrLayout, &f->ch_layout) != 0) {
             d.resetAudio();
             AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+            /* Pitch not kept: read as faster or slower sound. */
+            const int rate = stretched ? f->sample_rate : int(std::lround(f->sample_rate * d.speed));
             if (swr_alloc_set_opts2(&d.swr, &stereo, AV_SAMPLE_FMT_FLT, int(media::kAudioRate), &f->ch_layout,
-                                    AVSampleFormat(f->format), f->sample_rate, 0, nullptr) < 0 ||
+                                    AVSampleFormat(f->format), rate, 0, nullptr) < 0 ||
                 swr_init(d.swr) < 0) {
                 swr_free(&d.swr);
                 return;
@@ -1765,34 +1843,57 @@ bool MediaSource::playOnce(Decoder &d)
             d.swrRate = f->sample_rate;
             d.swrFormat = f->format;
         }
-        const double delay = double(swr_get_delay(d.swr, media::kAudioRate)) / media::kAudioRate;
+        double delay = double(swr_get_delay(d.swr, media::kAudioRate)) / media::kAudioRate;
         const int capacity = swr_get_out_samples(d.swr, f->nb_samples);
         if (capacity <= 0)
             return;
         std::vector<float> samples(std::size_t(capacity) * media::kAudioChannels);
         std::uint8_t *out[1] = {reinterpret_cast<std::uint8_t *>(samples.data())};
-        const int converted = swr_convert(d.swr, out, capacity, const_cast<const std::uint8_t **>(f->extended_data),
-                                          f->nb_samples);
+        int converted = swr_convert(d.swr, out, capacity, const_cast<const std::uint8_t **>(f->extended_data),
+                                    f->nb_samples);
+        if (converted <= 0)
+            return;
+        /* Stretched after trimming: until then a sample is 1 / speed of a
+         * played one. */
+        const double perSecond = media::kAudioRate * (stretched ? d.speed : 1.0);
+        if (stretched)
+            delay /= d.speed;
         std::lock_guard lock(m_mutex);
         const double cut =
-            (std::min(sectionEnd, m_settings.loop ? audioCut : 1e300) - (pts - delay)) * media::kAudioRate;
+            (std::min(sectionEnd, m_settings.loop ? audioCut : 1e300) - (pts - delay)) * perSecond;
         int keep = cut < double(converted) ? std::max(0, int(std::lround(cut))) : converted;
         if (keep <= 0)
             return;
         /* The part of a block before the place sought (a block of FLAC is a
          * tenth of a second). */
-        const double early = (std::max(skipUntil + 0.001, skipAudio) - (pts - delay)) * media::kAudioRate;
+        const double early = (std::max(skipUntil + 0.001, skipAudio) - (pts - delay)) * perSecond;
         if (early >= 1.0) {
             const int skipped = early < double(keep) ? int(std::lround(early)) : keep;
             if (skipped >= keep)
                 return;
             samples.erase(samples.begin(), samples.begin() + std::ptrdiff_t(skipped) * media::kAudioChannels);
             keep -= skipped;
-            pts += double(skipped) / media::kAudioRate;
+            pts += double(skipped) / perSecond;
             if (m_network)
                 time += double(skipped) / media::kAudioRate;
         }
-        m_audioEnd = pts - delay + double(keep) / media::kAudioRate - startPts;
+        m_audioEnd = pts - delay + double(keep) / perSecond - startPts;
+        if (stretched) {
+            /* What comes out is later than what goes in: its own times, on
+             * from the last ones unless the place jumped. */
+            const double first = pts - delay - d.stretch.pending(d.speed) / media::kAudioRate;
+            if (std::abs(first - d.stretchTime) > 0.05)
+                d.stretchTime = first;
+            std::vector<float> ready;
+            d.stretch.process(samples.data(), std::uint32_t(keep), d.speed, ready);
+            if (ready.empty())
+                return;
+            samples = std::move(ready);
+            keep = int(samples.size() / media::kAudioChannels);
+            pts = d.stretchTime;
+            delay = 0;
+            d.stretchTime += double(keep) / media::kAudioRate;
+        }
         if (anchoring) {
             held.push_back({std::move(samples), std::uint32_t(keep), pts - delay});
             heldSeconds += double(keep) / media::kAudioRate;
@@ -1830,7 +1931,14 @@ bool MediaSource::playOnce(Decoder &d)
              * the pace when there is one: a video decoder holds frames back
              * (reordering), so the sound, read alongside, runs ahead of it,
              * and waiting on the sound would starve the picture. */
-            if (!m_network && (video || !moving) && !waitUntil(pts, video ? kLead : 2 * kLead))
+            /* Blending needs the next picture a picture early. */
+            double early = 0;
+            {
+                std::lock_guard lock(m_mutex);
+                if (m_settings.frameBlend != FrameBlend::Off && m_fps > 0)
+                    early = std::min(0.5, 1.0 / (m_fps * d.speed));
+            }
+            if (!m_network && (video || !moving) && !waitUntil(pts, (video ? kLead : 2 * kLead) + early))
                 return false;
             if (video)
                 deliverVideo(frame, time, pts);
@@ -1848,10 +1956,12 @@ bool MediaSource::playOnce(Decoder &d)
             if (video) {
                 const double fps = av_q2d(stream->avg_frame_rate);
                 length = d.frame->duration > 0 ? double(d.frame->duration) * tb : fps > 0 ? 1.0 / fps : 1.0 / 30.0;
-                pts = ts != AV_NOPTS_VALUE ? double(ts) * tb : lastVideo + length;
+                length /= d.speed;
+                pts = ts != AV_NOPTS_VALUE ? double(ts) * tb / d.speed : lastVideo + length;
             } else {
                 length = d.frame->sample_rate > 0 ? double(d.frame->nb_samples) / d.frame->sample_rate : 0.0;
-                pts = ts != AV_NOPTS_VALUE ? double(ts) * tb : lastAudioEnd;
+                length /= d.speed;
+                pts = ts != AV_NOPTS_VALUE ? double(ts) * tb / d.speed : lastAudioEnd;
             }
             const bool ok = process(d.frame, video, pts, length);
             av_frame_unref(d.frame);
@@ -1872,9 +1982,13 @@ bool MediaSource::playOnce(Decoder &d)
             waiting = m_waiting;
             paused = m_paused;
             /* What was decoded ahead plays on; go on from where it ends. */
+            /* For another speed nothing decoded ahead was left: from now. */
+            const bool anew = std::exchange(m_speedChanged, false);
             position = waiting  ? m_waitClock - m_base
                        : paused ? m_pausedPosition
-                                : std::max(0.0, media::now_seconds() + kLead - m_base);
+                                : std::max(0.0, media::now_seconds() + (anew ? kPreroll : kLead) - m_base);
+            if (anew)
+                m_audioEnd = position;
             if (m_duration > 0)
                 position = std::min(position, std::max(0.0, m_duration - 0.05));
             if (paused)
@@ -1885,7 +1999,7 @@ bool MediaSource::playOnce(Decoder &d)
             m_audio->clear();
         }
         if (position > 0) {
-            const std::int64_t target = std::int64_t((startPts + position) * AV_TIME_BASE);
+            const std::int64_t target = std::int64_t((startPts + position) * d.speed * AV_TIME_BASE);
             avformat_seek_file(d.format, -1, INT64_MIN, target, target, 0);
             skipUntil = startPts + position - 0.001;
             if (!paused && !waiting) {
@@ -1992,7 +2106,7 @@ bool MediaSource::playOnce(Decoder &d)
         /* Decoded into memory: the next frame from there. */
         if (cached && cacheIndex < cached->entries.size()) {
             const Decoded::Entry &entry = cached->entries[cacheIndex++];
-            process(entry.frame, entry.video, entry.pts, entry.length);
+            process(entry.frame, entry.video, entry.pts / d.speed, entry.length / d.speed);
             continue;
         }
 
@@ -2084,9 +2198,9 @@ bool MediaSource::playOnce(Decoder &d)
                  * base' + first - start = base + end - start. */
                 const double in = m_playing.in;
                 const double first = in > 0 ? startPts + in : head < 1e299 ? head : startPts;
-                const std::int64_t target = std::int64_t((startPts + in) * AV_TIME_BASE);
+                const std::int64_t target = std::int64_t((startPts + in) * d.speed * AV_TIME_BASE);
                 avformat_seek_file(d.format, -1, INT64_MIN, target, target, 0);
-                d.flush();
+                d.flush(true);
                 cacheIndex = 0;
                 endPts = endVideoPts = startPts;
                 lastVideo = lastAudioEnd = -1e300;
@@ -2133,7 +2247,7 @@ bool MediaSource::playOnce(Decoder &d)
         if (sectionEnd < 1e299) {
             const std::int64_t ts = d.packet->dts != AV_NOPTS_VALUE ? d.packet->dts : d.packet->pts;
             if (ts != AV_NOPTS_VALUE &&
-                double(ts) * av_q2d(d.format->streams[d.packet->stream_index]->time_base) > sectionEnd + 3.0) {
+                double(ts) * av_q2d(d.format->streams[d.packet->stream_index]->time_base) / d.speed > sectionEnd + 3.0) {
                 av_packet_unref(d.packet);
                 atEnd = pastEnd = true;
                 continue;
