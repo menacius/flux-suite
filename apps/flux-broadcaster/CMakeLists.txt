@@ -82,6 +82,12 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/sources/queued-video-source.h
     src/engine/sources/media-source.cpp
     src/engine/sources/media-source.h
+    src/engine/sources/subtitles.cpp
+    src/engine/sources/subtitle-embedded.cpp
+    src/engine/sources/subtitle-embedded.h
+    src/engine/sources/subtitles.h
+    src/engine/sources/subtitle-overlay.cpp
+    src/engine/sources/subtitle-overlay.h
     src/engine/sources/ndi-source.cpp
     src/engine/sources/ndi-source.h
     src/engine/sources/browser-source.cpp
@@ -106,6 +112,12 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/frame-readback.h
     src/engine/media/readback-encoder.cpp
     src/engine/media/readback-encoder.h
+    src/engine/sources/game-capture-protocol.h
+    src/engine/sources/game-capture-source.cpp
+    src/engine/sources/game-capture-source.h
+    src/engine/media/virtual-camera.cpp
+    src/engine/media/virtual-camera.h
+    src/virtual-camera/vcam-shared.h
     src/engine/media/mf-encoder.cpp
     src/engine/media/mf-encoder.h
     src/engine/media/x264-encoder.cpp
@@ -227,7 +239,7 @@ get_filename_component(FLUX_FFMPEG_ROOT "${FLUX_FFMPEG_LIB_DIR}" DIRECTORY)
 set(FLUX_FFMPEG_BIN_DIR "${FLUX_FFMPEG_ROOT}/bin")
 target_link_libraries(flux-broadcaster-engine PUBLIC
     d3d12 dxgi d3d11 d3dcompiler dxguid windowsapp
-    mfplat mfreadwrite mf mfuuid windowscodecs dwmapi avrt ole32 oleaut32 strmiids mmdevapi cfgmgr32)
+    mfplat mfreadwrite mf mfuuid windowscodecs d2d1 dwrite dwmapi avrt ole32 oleaut32 strmiids mmdevapi cfgmgr32)
 target_compile_definitions(flux-broadcaster-engine PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
 if(MSVC)
     target_compile_options(flux-broadcaster-engine PRIVATE /bigobj /W4 /wd4100)
@@ -280,6 +292,17 @@ target_include_directories(flux-broadcaster-engine PRIVATE "${FLUX_BROADCASTER_S
 
 # Tests of the engine parts that need no GPU (ctest -C RelWithDebInfo).
 enable_testing()
+# The virtual camera: a DirectShow filter other programs load, so its C++
+# runtime is linked in.
+add_library(flux-virtualcam MODULE
+    src/virtual-camera/vcam-filter.cpp
+    src/virtual-camera/vcam-filter.def
+    src/virtual-camera/vcam-shared.h)
+set_target_properties(flux-virtualcam PROPERTIES
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+target_compile_definitions(flux-virtualcam PRIVATE UNICODE _UNICODE NOMINMAX)
+target_link_libraries(flux-virtualcam PRIVATE strmiids ole32 oleaut32 uuid advapi32)
+
 add_executable(flux-broadcaster-tests tests/engine-tests.cpp)
 target_link_libraries(flux-broadcaster-tests PRIVATE flux-broadcaster-engine)
 target_include_directories(flux-broadcaster-tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -297,6 +320,13 @@ add_dependencies(flux-broadcaster-tests flux-broadcaster-example-plugin)
 target_compile_definitions(flux-broadcaster-tests PRIVATE
     FLUX_TEST_PLUGIN_DIR="$<TARGET_FILE_DIR:flux-broadcaster-example-plugin>")
 # A test NDI sender ("Flux Test": a flash and a beep every second).
+# "Import from OBS" on its own: converts an OBS folder into a data folder
+# given on the command line (not a test ctest runs: it needs an OBS install).
+add_executable(flux-broadcaster-obs-import-test EXCLUDE_FROM_ALL
+    tests/obs-import-test.cpp src/ui/obs-convert.cpp src/ui/title-store.cpp)
+target_include_directories(flux-broadcaster-obs-import-test PRIVATE src/ui)
+target_link_libraries(flux-broadcaster-obs-import-test PRIVATE Qt6::Core Qt6::Gui)
+
 add_executable(flux-broadcaster-ndi-send tests/ndi-send.cpp)
 target_include_directories(flux-broadcaster-ndi-send SYSTEM PRIVATE "${FLUX_NDI_INCLUDE_DIR}")
 
@@ -370,6 +400,7 @@ set(FLUX_BROADCASTER_QML
     qml/TabGroup.qml
     qml/ScenesDock.qml
     qml/WorkspaceMenu.qml
+    qml/ObsImportWindow.qml
     qml/MonitorPopup.qml
     qml/SettingsDialog.qml
     qml/PluginSettingsPage.qml
@@ -416,6 +447,7 @@ set(FLUX_BROADCASTER_QML
     qml/Screens.qml
     qml/ScreenSettings.qml
     qml/TimersSettings.qml
+    qml/SubtitleOptions.qml
     qml/TimersOverlay.qml
     qml/PrompterView.qml
     qml/TeleprompterWindow.qml
@@ -490,6 +522,10 @@ qt_add_qml_module(flux-broadcaster
         src/ui/workspace.h
         src/ui/title-store.cpp
         src/ui/title-store.h
+        src/ui/obs-convert.cpp
+        src/ui/obs-convert.h
+        src/ui/obs-importer.cpp
+        src/ui/obs-importer.h
         src/ui/projector-timers-controller.cpp
         src/ui/projector-timers-controller.h
         src/ui/scene-switcher.cpp
@@ -601,6 +637,27 @@ foreach(target IN ITEMS flux-broadcaster flux-broadcaster-tests)
                 "${FLUX_BROADCASTER_DEPS}/bin/libx264-164.dll" "$<TARGET_FILE_DIR:${target}>"
         VERBATIM)
 endforeach()
+
+# The virtual camera's filter, next to the program.
+foreach(target IN ITEMS flux-broadcaster flux-broadcaster-tests)
+    add_dependencies(${target} flux-virtualcam)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:flux-virtualcam>" "$<TARGET_FILE_DIR:${target}>"
+        VERBATIM)
+endforeach()
+
+# Game capture's hook, injector and offset programs (OBS Studio's signed files,
+# GPL-2.0 or later, with their SOURCE.txt), in "game-capture" next to the program.
+set(FLUX_GAME_CAPTURE_FILES "${FLUX_REPOSITORY_ROOT}/../Deps/obs-game-capture" CACHE PATH
+    "Folder with OBS Studio's game capture files")
+if(EXISTS "${FLUX_GAME_CAPTURE_FILES}/graphics-hook64.dll")
+    add_custom_command(TARGET flux-broadcaster POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                "${FLUX_GAME_CAPTURE_FILES}" "$<TARGET_FILE_DIR:flux-broadcaster>/game-capture"
+        VERBATIM)
+else()
+    message(WARNING "No game capture files in ${FLUX_GAME_CAPTURE_FILES}: Game Capture will need an installed OBS Studio.")
+endif()
 
 # The virtual sets' models and textures (Flux Motion's), next to the program.
 add_custom_command(TARGET flux-broadcaster POST_BUILD

@@ -25,6 +25,7 @@ QVariantMap defaults()
         {QStringLiteral("confirmExit"), true},
         {QStringLiteral("recordFolder"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation)},
         {QStringLiteral("startMaximized"), true},
+        {QStringLiteral("fullScreenDockWindows"), false}, /* Main.toggleFullScreen takes the dock windows too */
         {QStringLiteral("keepAwake"), false},
         {QStringLiteral("theme"), QStringLiteral("dark")}, /* ThemeManager: system, dark, light, user:<name> */
         {QStringLiteral("uiScale"), 1.0},                 /* the interface's size, from the next start */

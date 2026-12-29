@@ -8,7 +8,10 @@
  *   to), and continues from the next keyframe.
  * - When the network cannot keep up and more than kMaxQueueSeconds of video
  *   wait, queued video is dropped up to the next keyframe (audio is kept),
- *   and counted as dropped frames. */
+ *   and counted as dropped frames.
+ * - A file can be paused: what was captured between pause() and resume() is
+ *   left out, and the file goes on from the next keyframe with no gap in its
+ *   timestamps. The encoders keep running, so other outputs are not touched. */
 
 #include "packet.h"
 
@@ -68,6 +71,9 @@ public:
     Muxer &operator=(const Muxer &) = delete;
 
     void push(const PacketPtr &packet);
+    /* Files only: leaves out what comes from now until resume(). */
+    void pause();
+    void resume();
     /* Network only: drops the connection and opens it again. */
     void reconnect();
     MuxerStats stats() const;
@@ -76,6 +82,9 @@ public:
     static constexpr double kMaxQueueSeconds = 3.0;
 
 private:
+    /* push() past the pause: queues the packet, or not. m_mutex held. */
+    void accept(const PacketPtr &packet);
+    void queue(const PacketPtr &packet);
     void run();
     bool open();
     /* Waits before the next attempt; false when there is to be none. */
@@ -95,6 +104,18 @@ private:
     std::condition_variable m_wake;
     std::deque<PacketPtr> m_queue;
     bool m_dropUntilKeyframe = false;
+
+    /* Pause (m_mutex). Times are the media clock's, as EncodedPacket::time. */
+    enum class Pause { None, Paused, Resuming };
+    Pause m_pause = Pause::None;
+    double m_pausedAt = 0, m_resumedAt = 0;
+    bool m_videoCut = false; /* video is cut in decode order */
+    std::deque<PacketPtr> m_resumeAudio; /* waiting for the keyframe */
+    /* What was left out so far, taken off the timestamps that follow. */
+    std::int64_t m_videoShift = 0, m_audioShift = 0;
+    /* End of the last video queued (encoder's time line) and of the last
+     * audio (the file's). */
+    std::int64_t m_videoEnd = INT64_MIN, m_audioEnd = INT64_MIN;
     std::atomic<bool> m_stopping{false};
     std::atomic<bool> m_abort{false};
     std::atomic<bool> m_restart{false}; /* reconnect() asked */

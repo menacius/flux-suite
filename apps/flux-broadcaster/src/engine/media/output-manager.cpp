@@ -2,6 +2,8 @@
 
 #include "../engine.h"
 #include "media-clock.h"
+#include "audio-monitor.h"
+#include "virtual-camera.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -28,6 +30,8 @@ struct OutputManager::Group {
         std::shared_ptr<ReplayBuffer> replay;
         double startedAt = 0;
         std::uint64_t repeatedAtStart = 0;
+        bool paused = false;
+        double pausedAt = 0, pausedTotal = 0;
     };
     std::map<std::string, Member> members;
 
@@ -66,6 +70,7 @@ OutputManager::OutputManager(engine::Engine &engine) : m_engine(engine), m_mixer
 OutputManager::~OutputManager()
 {
     stopAll();
+    stopVirtualCamera();
     m_mixer.reset();
 }
 
@@ -75,6 +80,8 @@ void OutputManager::updateSinks()
     for (const auto &group : m_groups)
         sinks.push_back(group->encoder);
     sinks.insert(sinks.end(), m_extraSinks.begin(), m_extraSinks.end());
+    if (m_virtualCamera)
+        sinks.push_back(m_virtualCamera);
     m_engine.setVideoSinks(std::move(sinks));
 }
 
@@ -83,6 +90,78 @@ void OutputManager::setExtraSinks(std::vector<std::shared_ptr<VideoFrameSink>> s
     std::lock_guard control(m_mutex);
     m_extraSinks = std::move(sinks);
     updateSinks();
+}
+
+bool OutputManager::startVirtualCamera(std::string &error)
+{
+    std::lock_guard control(m_mutex);
+    if (m_virtualCamera)
+        return true;
+    if (!install_virtual_camera(error))
+        return false;
+    const engine::Canvas canvas = m_engine.canvas();
+    try {
+        m_virtualCamera = VirtualCameraSink::create(m_engine.context(), canvas.width, canvas.height, canvas.fps);
+    } catch (const std::exception &e) {
+        error = e.what();
+        return false;
+    }
+    updateSinks();
+    m_virtualCameraAudio = VirtualCameraAudio::create();
+    tapVirtualCamera();
+    return true;
+}
+
+void OutputManager::setVirtualCameraOutput(const std::string &device)
+{
+    std::lock_guard control(m_mutex);
+    if (device == m_virtualCameraOutput)
+        return;
+    m_virtualCameraOutput = device;
+    if (m_virtualCamera)
+        tapVirtualCamera();
+}
+
+/* m_mutex held. The tap is the master as the outputs hear it. */
+void OutputManager::tapVirtualCamera()
+{
+    if (m_virtualCameraTap)
+        m_mixer->removeTap(m_virtualCameraTap);
+    m_virtualCameraTap = 0;
+    std::shared_ptr<AudioMonitor> output;
+    if (!m_virtualCameraOutput.empty())
+        output = std::make_shared<AudioMonitor>(m_virtualCameraOutput);
+    if (!m_virtualCameraAudio && !output)
+        return;
+    m_virtualCameraTap = m_mixer->addTap({}, [audio = m_virtualCameraAudio, output](const float *samples,
+                                                                                    std::uint32_t frames, double) {
+        if (audio)
+            audio->push(samples, frames);
+        if (output)
+            output->push(samples, frames);
+    });
+}
+
+void OutputManager::stopVirtualCamera()
+{
+    std::shared_ptr<VideoFrameSink> camera;
+    {
+        std::lock_guard control(m_mutex);
+        camera = std::move(m_virtualCamera);
+        m_virtualCamera.reset();
+        if (m_virtualCameraTap)
+            m_mixer->removeTap(m_virtualCameraTap);
+        m_virtualCameraTap = 0;
+        m_virtualCameraAudio.reset();
+        if (camera)
+            updateSinks(); /* returns once the engine let go of it */
+    }
+}
+
+bool OutputManager::virtualCameraActive() const
+{
+    std::lock_guard control(m_mutex);
+    return m_virtualCamera != nullptr;
 }
 
 std::string OutputManager::encoderLabel(const VideoEncoderSettings &v, const std::string &encoder)
@@ -245,6 +324,29 @@ void OutputManager::stopAll()
         stop(id);
 }
 
+void OutputManager::setPaused(const std::string &id, bool paused)
+{
+    std::lock_guard control(m_mutex);
+    for (const auto &group : m_groups) {
+        std::lock_guard lock(group->mutex);
+        const auto found = group->members.find(id);
+        if (found == group->members.end())
+            continue;
+        Group::Member &member = found->second;
+        if (member.kind != OutputKind::Record || !member.muxer || member.paused == paused)
+            return;
+        member.paused = paused;
+        if (paused) {
+            member.pausedAt = now_seconds();
+            member.muxer->pause();
+        } else {
+            member.pausedTotal += now_seconds() - member.pausedAt;
+            member.muxer->resume();
+        }
+        return;
+    }
+}
+
 void OutputManager::reconnect(const std::string &id)
 {
     std::lock_guard control(m_mutex);
@@ -284,6 +386,8 @@ OutputStatus OutputManager::status(const std::string &id) const
         status.encode = int(index);
         status.repeated = group->encoder->stats().repeated - member.repeatedAtStart;
         status.audioTrack = group->audioTrack;
+        status.paused = member.paused;
+        status.pausedSeconds = member.pausedTotal + (member.paused ? now_seconds() - member.pausedAt : 0.0);
         if (member.muxer) {
             status.target = member.muxer->settings();
             status.stats = member.muxer->stats();

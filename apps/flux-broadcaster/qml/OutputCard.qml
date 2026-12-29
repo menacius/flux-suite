@@ -11,6 +11,7 @@ Rectangle {
     signal toggled()
     signal settingsRequested()
     signal saveRequested()
+    signal pauseRequested()
     signal enableRequested(bool on)
     readonly property bool usable: output.enabled !== false
 
@@ -36,6 +37,7 @@ Rectangle {
     function stateText() {
         switch (outputState) {
         case "connecting": return qsTr("Connecting")
+        case "paused": return qsTr("Paused")
         case "live": return kind === "stream" ? qsTr("Live") : kind === "record" ? qsTr("Recording") : qsTr("Buffering")
         case "reconnecting": return qsTr("Reconnecting")
         case "failed": return qsTr("Failed")
@@ -170,6 +172,14 @@ Rectangle {
                 implicitHeight: 22
                 tone: Theme.accent; toneHover: Theme.accentHover; textColor: Theme.onAccent
                 onClicked: card.saveRequested()
+            }
+            IconToggle {
+                visible: card.kind === "record" && card.running
+                name: card.outputState === "paused" ? "play" : "pause"
+                size: 14
+                ToolTip.visible: hovered
+                ToolTip.text: card.outputState === "paused" ? qsTr("Resume recording") : qsTr("Pause recording")
+                onClicked: card.pauseRequested()
             }
             IconToggle {
                 name: "settings"

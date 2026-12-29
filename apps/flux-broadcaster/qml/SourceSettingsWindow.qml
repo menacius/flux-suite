@@ -35,7 +35,7 @@ FluxWindow {
     readonly property bool hasPicture: info.video === true && media.hasVideo !== false
     readonly property bool hasSound: info.audio === true && media.hasAudio !== false
                                      && !(kindId === "camera" && settings.audio === "none")
-                                     && !(kindId === "window" && settings.audio === "0")
+                                     && !((kindId === "window" || kindId === "game_capture") && settings.audio === "0")
     /* general, audio or filters */
     property string tab: "general"
     readonly property var tabs: {
@@ -44,6 +44,8 @@ FluxWindow {
             list.push(["general", qsTr("Settings")])
         if (info.audio && media.hasAudio !== false)
             list.push(["audio", qsTr("Audio")])
+        if (kindId === "media" && !mediaLive && media.hasVideo !== false)
+            list.push(["subtitles", qsTr("Subtitles")])
         if (hasPicture || hasSound)
             list.push(["filters", qsTr("Filters")])
         return list
@@ -270,6 +272,11 @@ FluxWindow {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {}
+            /* Each page from its top. */
+            Connections {
+                target: win
+                function onTabChanged() { scroller.contentY = 0 }
+            }
 
             ColumnLayout {
                 id: body
@@ -454,7 +461,7 @@ FluxWindow {
 
                 /* The picture, as the engine draws the source alone. */
                 Rectangle {
-                    visible: win.tab === "general" && win.hasPicture
+                    visible: (win.tab === "general" || win.tab === "subtitles") && win.hasPicture
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(230, width / Math.max(0.3, preview.aspect))
                     color: "#000000"
@@ -464,7 +471,7 @@ FluxWindow {
                         id: preview
                         anchors.fill: parent
                         anchors.margins: 1
-                        source: win.visible && win.tab === "general" ? win.sourceId : 0
+                        source: win.visible && (win.tab === "general" || win.tab === "subtitles") ? win.sourceId : 0
                     }
                     Text {
                         visible: !preview.hasPicture
@@ -539,15 +546,25 @@ FluxWindow {
                     }
                 }
 
+                SubtitleOptions {
+                    visible: win.tab === "subtitles"
+                    Layout.fillWidth: true
+                    settings: win.settings
+                    media: win.media
+                    playlist: win.inTurn
+                    onChanged: (key, value) => win.set(key, value)
+                }
+
                 /* Which display, window, camera or device. */
                 SettingRow {
                     visible: win.tab === "general" && win.info.device === true
                     label: win.kindId === "camera" ? qsTr("Camera") : win.kindId === "audio_app" ? qsTr("Application")
                            : win.audioKind ? qsTr("Device") : win.kindId === "ndi" ? qsTr("NDI source")
-                           : win.kindId === "window" ? qsTr("Window") : qsTr("Display")
+                           : win.kindId === "window" ? qsTr("Window")
+                           : win.kindId === "game_capture" ? qsTr("Game") : qsTr("Display")
                     SettingChoice {
                         iconName: ({ camera: "source-camera", display: "source-display", window: "source-window",
-                                     ndi: "source-ndi", audio_app: "audio-app", audio_output: "audio-desktop" })[win.kindId]
+                                     game_capture: "source-game", ndi: "source-ndi", audio_app: "audio-app", audio_output: "audio-desktop" })[win.kindId]
                                   || "audio-input"
                         Layout.fillWidth: true
                         options: win.choices
@@ -580,6 +597,24 @@ FluxWindow {
                 Hint {
                     visible: asioRow.visible
                     text: qsTr("While an ASIO device is open here, other programs may not be able to use it. It runs at 48 kHz.")
+                }
+
+                /* Game capture: how it gets into the game. */
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "game_capture"
+                    text: qsTr("Anti-cheat compatible hook")
+                    checked: (win.settings.compatible || "1") === "1"
+                    onToggled: (on) => win.set("compatible", on ? "1" : "0")
+                }
+                FluxSwitch {
+                    visible: win.tab === "general" && win.kindId === "game_capture"
+                    text: qsTr("Capture the game's sound")
+                    checked: (win.settings.audio || "1") === "1"
+                    onToggled: (on) => win.set("audio", on ? "1" : "0")
+                }
+                Hint {
+                    visible: win.tab === "general" && win.kindId === "game_capture"
+                    text: qsTr("The mouse pointer is not in the picture. A game run as administrator needs the Broadcaster run as administrator too.")
                 }
 
                 /* Capture: the cursor and the format. */

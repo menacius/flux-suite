@@ -23,6 +23,7 @@
 #include "engine/sources/frame-health.h"
 #include "engine/sources/image-source.h"
 #include "engine/sources/media-source.h"
+#include "engine/sources/subtitle-overlay.h"
 #include "engine/plugins/plugin-manager.h"
 #include "flux-render/camera-motion.h"
 
@@ -1564,6 +1565,109 @@ std::string projector_timer_rules()
         return "no source, nothing timed";
     return {};
 }
+/* A PGS stream of one white box, shown from 1 s to 3 s. */
+std::string pgs_stream()
+{
+    std::string out;
+    const auto be = [](std::string &to, std::uint32_t value, int bytes) {
+        for (int i = bytes - 1; i >= 0; --i)
+            to.push_back(char((value >> (8 * i)) & 0xFF));
+    };
+    const auto segment = [&](double seconds, int type, const std::string &data) {
+        out += "PG";
+        be(out, std::uint32_t(seconds * 90000), 4);
+        be(out, 0, 4);
+        be(out, std::uint32_t(type), 1);
+        be(out, std::uint32_t(data.size()), 2);
+        out += data;
+    };
+    const auto composition = [&](int number, bool shown) {
+        std::string data;
+        be(data, 1920, 2);
+        be(data, 1080, 2);
+        be(data, 0x10, 1);
+        be(data, std::uint32_t(number), 2);
+        be(data, shown ? 0x80 : 0, 1);
+        be(data, 0, 2);
+        be(data, shown ? 1 : 0, 1);
+        if (shown) {
+            be(data, 0, 2);
+            be(data, 0, 2);
+            be(data, 900, 2); /* x */
+            be(data, 950, 2); /* y */
+        }
+        return data;
+    };
+    std::string window, palette, object, rle;
+    be(window, 1, 1);
+    be(window, 0, 1);
+    be(window, 900, 2);
+    be(window, 950, 2);
+    be(window, 40, 2);
+    be(window, 10, 2);
+    be(palette, 0, 2);
+    for (const int value : {1, 235, 128, 128, 255}) /* index, Y, Cr, Cb, A */
+        be(palette, std::uint32_t(value), 1);
+    for (int line = 0; line < 10; ++line)
+        for (const int value : {0, 0x80 | 40, 1, 0, 0}) /* 40 of colour 1, end of line */
+            be(rle, std::uint32_t(value), 1);
+    be(object, 0, 2);
+    be(object, 0, 1);
+    be(object, 0xC0, 1);
+    be(object, std::uint32_t(rle.size() + 4), 3);
+    be(object, 40, 2);
+    be(object, 10, 2);
+    object += rle;
+    segment(1, 0x16, composition(0, true));
+    segment(1, 0x17, window);
+    segment(1, 0x14, palette);
+    segment(1, 0x15, object);
+    segment(1, 0x80, {});
+    segment(3, 0x16, composition(1, false));
+    segment(3, 0x17, window);
+    segment(3, 0x80, {});
+    return out;
+}
+
+/* Tracks inside a container: FFmpeg takes a subtitle file as one with a
+ * single track. */
+std::string subtitle_tracks_read()
+{
+    using namespace flux::broadcaster::engine;
+    const auto folder = std::filesystem::temp_directory_path();
+    const auto read = [&](const char *name, const std::string &bytes, std::shared_ptr<SubtitleTrack> &track) {
+        const std::filesystem::path file = folder / name;
+        std::ofstream(file, std::ios::binary) << bytes;
+        EmbeddedSubtitles embedded;
+        const bool ok = embedded.open(file.string(), nullptr) && embedded.automatic() == 1 && embedded.choose(1);
+        for (int i = 0; ok && i < 1000 && embedded.read(16); ++i) {
+        }
+        track = ok ? embedded.track() : nullptr;
+        embedded.close();
+        std::error_code ignored;
+        std::filesystem::remove(file, ignored);
+        return ok;
+    };
+    std::shared_ptr<SubtitleTrack> text, picture;
+    if (!read("flux-embedded.srt", "1\n00:00:01,000 --> 00:00:02,500\n<i>one</i>\ntwo\n\n2\n00:00:03,000 --> "
+                                   "00:00:04,000\nthree\n", text))
+        return "a text track could not be opened";
+    if (text->segments.size() != 2 || text->segments[0].text != L"one\ntwo" || text->segments[0].spans.empty() ||
+        !text->segments[0].spans[0].italic || std::abs(text->segments[0].end - 2.5) > 0.01)
+        return "the text track's lines differ";
+    if (!read("flux-embedded.sup", pgs_stream(), picture))
+        return "a PGS track could not be opened";
+    /* The reader counts from the file's first timestamp: here the line's. */
+    if (picture->segments.size() != 1 || !picture->segments[0].picture ||
+        std::abs(picture->segments[0].end - picture->segments[0].start - 2.0) > 0.05)
+        return "the PGS line is wrong";
+    const auto drawn = draw_subtitle(picture->segments[0], {}, 960, 540);
+    if (!drawn || drawn->width != 20 || drawn->height != 5 || drawn->x != 450 || drawn->y != 475 ||
+        drawn->pixels[3] != 255 || drawn->pixels[0] < 240)
+        return "the PGS picture is drawn wrong";
+    return {};
+}
+
 } // namespace
 
 std::string teleprompter_rules()
@@ -2328,6 +2432,84 @@ std::string every_video_encoder_encodes()
     return problems;
 }
 
+std::string subtitle_files_read()
+{
+    using namespace flux::broadcaster::engine;
+    std::string error;
+    const auto read = [&](const char *name, const std::string &bytes, const std::string &encoding = "auto") {
+        return parse_subtitles(bytes, name, encoding, 25.0, error);
+    };
+    const auto srt = read("a.srt", "1\r\n00:00:01,000 --> 00:00:03,500\r\n<i>one</i>\r\ntwo\r\n\r\n"
+                                   "2\r\n00:00:03,000 --> 00:00:04,000\r\nthree\r\n");
+    if (!srt || srt->format != "SubRip" || srt->segments.size() != 3)
+        return "SubRip: " + error;
+    if (srt->segments[0].text != L"one\ntwo" || srt->segments[0].spans.size() != 1 || !srt->segments[0].spans[0].italic)
+        return "SubRip text or italics";
+    if (srt->segments[1].text != L"one\ntwo\nthree" || srt->at(3.2) != 1 || srt->at(0.5) != -1 || srt->at(4.0) != -1)
+        return "overlapping cues";
+    const auto vtt = read("a.vtt", "WEBVTT\n\nNOTE x\n\n00:01.000 --> 00:02.000 align:start\nA &amp; B\n");
+    if (!vtt || vtt->format != "WebVTT" || vtt->segments[0].text != L"A & B")
+        return "WebVTT: " + error;
+    const auto ass = read("a.ass", "[Script Info]\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, "
+                                   "MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,"
+                                   "{\\an8\\c&H0000FF&}red, comma\\Nnext\n");
+    if (!ass || ass->segments[0].text != L"red, comma\nnext" || ass->segments[0].spans.empty() ||
+        ass->segments[0].spans[0].color != 0xFFFF0000u)
+        return "SubStation: " + error;
+    const auto micro = read("a.sub", "{25}{50}first|second\n");
+    if (!micro || micro->format != "MicroDVD" || micro->segments[0].start != 1.0 ||
+        micro->segments[0].text != L"first\nsecond")
+        return "MicroDVD: " + error;
+    const auto viewer = read("a.sub", "00:00:01.00,00:00:02.00\nx[br]y\n\n");
+    if (!viewer || viewer->format != "SubViewer" || viewer->segments[0].text != L"x\ny")
+        return "SubViewer: " + error;
+    const auto mpl = read("a.txt", "[10][20]/x|y\n");
+    if (!mpl || mpl->format != "MPL2" || mpl->segments[0].start != 1.0)
+        return "MPL2: " + error;
+    const auto sami = read("a.smi", "<SAMI><BODY><SYNC Start=1000><P Class=ENCC>hello<br>there\n"
+                                    "<SYNC Start=2000><P Class=ENCC>&nbsp;</BODY></SAMI>");
+    if (!sami || sami->segments.size() != 1 || sami->segments[0].text != L"hello\nthere")
+        return "SAMI: " + error;
+    /* "Kalimera" in Windows-1253, found by itself and by name. */
+    const std::string greek = "1\n00:00:01,000 --> 00:00:02,000\n\xCA\xE1\xEB\xE7\xEC\xDD\xF1\xE1 "
+                              "\xF3\xE1\xF2 \xEA\xE1\xEB\xDE\n";
+    const auto named = read("g.srt", greek, "1253");
+    const auto found = read("g.srt", greek);
+    if (!named || !found || named->segments[0].text.compare(0, 2, L"\x039A\x03B1") != 0 ||
+        (GetACP() == 1252 && found->segments[0].text != named->segments[0].text))
+        return "Greek encoding";
+
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / "flux-subtitle-test";
+    fs::create_directories(folder);
+    for (const char *name : {"film.mp4", "film.en.srt", "film.el.srt", "other.srt"})
+        std::ofstream(folder / name) << "1\n00:00:01,000 --> 00:00:02,000\nx\n";
+    const auto beside = [&] {
+        const std::u8string path = (folder / "film.mp4").u8string();
+        const std::string file = find_subtitle_file({path.begin(), path.end()});
+        return fs::path(std::u8string(file.begin(), file.end())).filename().string();
+    };
+    const std::string greekFirst = beside();
+    std::ofstream(folder / "film.srt") << "x";
+    const std::string exact = beside();
+    fs::remove_all(folder);
+    if (greekFirst != "film.el.srt" || exact != "film.srt")
+        return "the file beside the video: " + greekFirst + ", " + exact;
+
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    SubtitleSettings settings;
+    settings.box = settings.shadow = true;
+    const auto picture = draw_subtitle(srt->segments[0], settings, 1280, 720);
+    if (SUCCEEDED(com))
+        CoUninitialize();
+    if (!picture || std::all_of(picture->pixels.begin(), picture->pixels.end(), [](std::uint8_t v) { return v == 0; }))
+        return "nothing drawn";
+    if (picture->y < 360 || picture->y + int(picture->height) > 725 || picture->x + int(picture->width) / 2 < 600 ||
+        picture->x + int(picture->width) / 2 > 680)
+        return "drawn in the wrong place";
+    return {};
+}
+
 int main(int argc, char **argv)
 {
     const std::vector<std::pair<const char *, std::function<std::string()>>> tests = {
@@ -2380,6 +2562,8 @@ int main(int argc, char **argv)
         {"OpenEXR image decodes", exr_image_decodes},
         {"virtual set camera clock rules", camera_clock_rules},
         {"layer bounds rules", layer_bounds_rules},
+        {"subtitle files read and drawn", subtitle_files_read},
+        {"subtitle tracks inside a file read", subtitle_tracks_read},
         {"GPU stall names the missing signal", gpu_stall_names_the_missing_signal},
     };
     int failed = 0;

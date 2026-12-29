@@ -51,6 +51,24 @@ Item {
     /* Groups side by side (the bottom area, a window) or one under the other. */
     function isRow(area) { return area === "bottom" || areaNames.indexOf(area) < 0 }
     property var dockWindows: ({})      // area id -> DockWindow
+    /* The dock windows are full screen with the main one (Settings →
+     * General). A minimised main window changes nothing. */
+    property bool windowsFullScreen: false
+    readonly property bool fullScreenTogether: AppSettings.values.fullScreenDockWindows === true
+    onFullScreenTogetherChanged: followFullScreen()
+    function followFullScreen() {
+        const v = mainWindow ? mainWindow.visibility : Window.Windowed
+        if (v === Window.Minimized || v === Window.Hidden)
+            return
+        windowsFullScreen = fullScreenTogether && v === Window.FullScreen
+        /* One on the main window's screen stays behind it. */
+        if (windowsFullScreen)
+            Qt.callLater(mainWindow.requestActivate)
+    }
+    Connections {
+        target: manager.mainWindow
+        function onVisibilityChanged() { manager.followFullScreen() }
+    }
     function splitOf(area) { return areas[area] || (dockWindows[area] ? dockWindows[area].split : null) }
     function inWindow(id) { const f = find(id); return f !== null && areaNames.indexOf(f.area) < 0 }
     readonly property var dockNames: withPlugins({

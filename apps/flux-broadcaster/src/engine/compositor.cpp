@@ -128,7 +128,7 @@ DrawConstants layer_constants(const Canvas &canvas, const LayerTransform &t, con
     k.uvRect[3] = 1.0f - t.cropBottom / sh;
     if (t.flipH)
         std::swap(k.uvRect[0], k.uvRect[2]);
-    if (t.flipV)
+    if (t.flipV != picture.flipped)
         std::swap(k.uvRect[1], k.uvRect[3]);
     k.params[0] = std::clamp(t.opacity, 0.0f, 1.0f);
     k.params[3] = W / H;
@@ -565,6 +565,8 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
     if (input.layout != PixelLayout::Linear) {
         const RGHandle decoded = frame.graph.createTexture(desc, name + " decoded");
         DrawConstants k = full_target();
+        if (input.flipped)
+            std::swap(k.uvRect[1], k.uvRect[3]);
         k.color[0] = input.scale;
         k.color[1] = toneMapHdr ? 1.0f : 0.0f;
         k.color[2] = input.layout == PixelLayout::Nv12 ? float(input.yuv) : input.peak;
@@ -674,7 +676,9 @@ const SourcePicture *Compositor::shown(SourceFrameContext &frame, SourceId id, c
     if (!raw || !m_state)
         return raw;
     const auto filters = m_state->sourceFilters.find(id);
-    if (filters == m_state->sourceFilters.end() || !has_enabled(filters->second))
+    const bool none = filters == m_state->sourceFilters.end() || !has_enabled(filters->second);
+    /* A bottom-up picture is turned over before anything takes it as it is. */
+    if (none && !raw->flipped)
         return raw;
     /* Only HDR pictures differ between SDR and HDR canvases. */
     const bool key = raw->layout == PixelLayout::ScRgb && toneMapHdr;
@@ -682,7 +686,9 @@ const SourcePicture *Compositor::shown(SourceFrameContext &frame, SourceId id, c
     if (found == m_filtered.end())
         found = m_filtered
                     .emplace(std::pair{id, key},
-                             applyFilters(frame, *raw, filters->second, toneMapHdr, "Source " + std::to_string(id),
+                             applyFilters(frame, *raw,
+                                          none ? std::vector<VideoFilter>{} : filters->second, toneMapHdr,
+                                          "Source " + std::to_string(id),
                                           "source:" + std::to_string(id)))
                     .first;
     return found->second ? &*found->second : nullptr;

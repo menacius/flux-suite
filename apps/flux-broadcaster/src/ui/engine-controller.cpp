@@ -73,6 +73,7 @@ QString kind_label(SourceKind kind)
     case SourceKind::Color: return QObject::tr("Colour");
     case SourceKind::Display: return QObject::tr("Display capture");
     case SourceKind::Window: return QObject::tr("Window capture");
+    case SourceKind::GameCapture: return QObject::tr("Game capture");
     case SourceKind::Camera: return QObject::tr("Camera");
     case SourceKind::Image: return QObject::tr("Image");
     case SourceKind::Title: return QObject::tr("Graphic");
@@ -96,6 +97,7 @@ QString kind_icon(SourceKind kind)
     switch (kind) {
     case SourceKind::Display: return QStringLiteral("source-display");
     case SourceKind::Window: return QStringLiteral("source-window");
+    case SourceKind::GameCapture: return QStringLiteral("source-game");
     case SourceKind::Camera: return QStringLiteral("source-camera");
     case SourceKind::Image: return QStringLiteral("source-image");
     case SourceKind::Color: return QStringLiteral("source-color");
@@ -615,7 +617,8 @@ QImage SceneThumbnailProvider::requestImage(const QString &id, QSize *size, cons
 
 static bool is_device(SourceKind kind)
 {
-    return kind == SourceKind::Display || kind == SourceKind::Window || kind == SourceKind::Camera ||
+    return kind == SourceKind::Display || kind == SourceKind::Window || kind == SourceKind::GameCapture ||
+           kind == SourceKind::Camera ||
            kind == SourceKind::Ndi || is_audio_only(kind);
 }
 
@@ -1013,9 +1016,19 @@ QVariantMap EngineController::hotkeyTargets() const
                                   {QStringLiteral("items"), items}});
     }
     for (const SourceRecord &record : m_sources)
-        if (record.kind == SourceKind::Media || record.kind == SourceKind::Slideshow)
+        if (record.kind == SourceKind::Media || record.kind == SourceKind::Slideshow) {
+            /* A media playlist's files, in order (two or more make one). */
+            QStringList files;
+            if (record.kind == SourceKind::Media)
+                for (const QString &line : QString::fromStdString(setting_or(record.settings, "playlist", ""))
+                                               .split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+                    if (const QString path = line.section(QLatin1Char('\t'), 0, 0).trimmed(); !path.isEmpty())
+                        files.append(path.section(QLatin1Char('/'), -1).section(QLatin1Char('\\'), -1));
             media.append(QVariantMap{{QStringLiteral("source"), int(record.id)},
-                                     {QStringLiteral("name"), record.name}});
+                                     {QStringLiteral("name"), record.name},
+                                     {QStringLiteral("slideshow"), record.kind == SourceKind::Slideshow},
+                                     {QStringLiteral("files"), files.size() > 1 ? files : QStringList{}}});
+        }
     return {{QStringLiteral("scenes"), scenes}, {QStringLiteral("media"), media}};
 }
 
@@ -1314,6 +1327,10 @@ QVariantList EngineController::targets(const QString &kind) const
     } else if (kind == QLatin1String("window")) {
         for (const CaptureTarget &target : list_capture_windows())
             add(target.id, target.label);
+    } else if (kind == QLatin1String("game_capture")) {
+        add({}, tr("Any full-screen application").toStdString());
+        for (const CaptureTarget &target : list_capture_windows())
+            add(target.id, target.label);
     } else if (kind == QLatin1String("camera")) {
         for (const CameraDevice &camera : list_cameras())
             add(camera.id, camera.name);
@@ -1431,6 +1448,9 @@ int EngineController::addSource(const QString &kind, const QString &target, cons
     case SourceKind::Window:
         settings["target"] = target.toStdString();
         settings["cursor"] = "1";
+        break;
+    case SourceKind::GameCapture:
+        settings["target"] = target.toStdString();
         break;
     case SourceKind::Camera:
         settings["device"] = target.toStdString();
@@ -1665,7 +1685,8 @@ QVariantMap EngineController::sourceInfo(int source) const
         {QStringLiteral("global"), is_global(record->settings)},
         /* It can have sound: the filters tab shows audio filters. */
         {QStringLiteral("audio"), is_audio_only(record->kind) || record->kind == SourceKind::Camera ||
-                                      record->kind == SourceKind::Window || record->kind == SourceKind::Title ||
+                                      record->kind == SourceKind::Window || record->kind == SourceKind::GameCapture ||
+                                      record->kind == SourceKind::Title ||
                                       record->kind == SourceKind::Media || record->kind == SourceKind::Ndi ||
                                       record->kind == SourceKind::WhipInput ||
                                       (record->kind == SourceKind::Browser &&
@@ -1710,7 +1731,7 @@ void EngineController::setSourceSettings(int source, const QVariantMap &wanted)
         for (const char *key : {"in", "out"})
             if (record->settings.count(key))
                 changes.insert(QString::fromLatin1(key), QStringLiteral("0"));
-    bool changed = false, reopen = false, media = false;
+    bool changed = false, reopen = false, media = false, listChanged = false;
     for (auto it = changes.begin(); it != changes.end(); ++it) {
         const std::string key = it.key().toStdString(), value = it.value().toString().toStdString();
         if (key == "stopped")
@@ -1720,6 +1741,9 @@ void EngineController::setSourceSettings(int source, const QVariantMap &wanted)
             continue;
         record->settings[key] = value;
         changed = true;
+        /* The hotkeys list a playlist's items. */
+        if (record->kind == SourceKind::Media && key == "playlist")
+            listChanged = true;
         /* The delay applies as it is, and the projector timer mark is not the
          * source's business; everything else opens the source again. */
         if (key == "projectorTimer" || key == "mediaControls") {
@@ -1743,7 +1767,7 @@ void EngineController::setSourceSettings(int source, const QVariantMap &wanted)
                 g_engine->setSourceSyncOffset(record->id, it.value().toDouble() / 1000.0);
         } else if (record->kind == SourceKind::Media &&
                    (key == "loop" || key == "playlistMode" || key == "restartOnActive" || key == "closeWhenInactive" || key == "preload" ||
-                    key == "hardware" || key == "start")) {
+                    key == "hardware" || key == "start" || it.key().startsWith(QLatin1String("subtitle")))) {
             /* The file plays on where it is. */
             media = true;
         } else if (record->kind == SourceKind::VirtualSet && key != "set") {
@@ -1763,6 +1787,8 @@ void EngineController::setSourceSettings(int source, const QVariantMap &wanted)
         g_engine->updateMediaSettings(record->id, record->settings);
     if (record->kind == SourceKind::Title || record->kind == SourceKind::VirtualSet)
         syncCameraViews(); /* its other cameras, one of which may be on air */
+    if (listChanged)
+        emit mediaListsChanged();
     emit selectionChanged();
     touched();
 }
@@ -2284,7 +2310,31 @@ QVariantMap EngineController::mediaState(int source) const
     if (!media)
         return {};
     const MediaSource::State state = media->state();
-    return QVariantMap{{QStringLiteral("position"), state.position}, {QStringLiteral("duration"), state.duration},
+    const SubtitleOverlay::Info subtitles = media->subtitles();
+    QVariantList tracks;
+    for (const EmbeddedSubtitle &track : subtitles.tracks) {
+        const QString code = QString::fromStdString(track.language);
+        const QLocale::Language language = QLocale::codeToLanguage(code);
+        QStringList parts{language == QLocale::AnyLanguage ? (code.isEmpty() ? tr("Unknown language") : code)
+                          : language == QLocale::Greek     ? QStringLiteral("Ελληνικά")
+                                                           : QLocale::languageToString(language)};
+        if (!track.title.empty())
+            parts << QString::fromStdString(track.title);
+        parts << QString::fromStdString(track.format);
+        if (track.forced)
+            parts << tr("forced");
+        tracks << QVariantMap{{QStringLiteral("id"), QString::number(track.number)},
+                              {QStringLiteral("label"), QStringLiteral("%1 · %2").arg(track.number).arg(parts.join(QStringLiteral(" · ")))}};
+    }
+    return QVariantMap{{QStringLiteral("subtitleTracks"), tracks},
+                       {QStringLiteral("subtitleTrack"), subtitles.track},
+                       {QStringLiteral("subtitleReading"), subtitles.reading},
+                       {QStringLiteral("subtitleFile"), QString::fromStdString(subtitles.file)},
+                       {QStringLiteral("subtitleFormat"), QString::fromStdString(subtitles.format)},
+                       {QStringLiteral("subtitleEncoding"), QString::fromStdString(subtitles.encoding)},
+                       {QStringLiteral("subtitleError"), QString::fromStdString(subtitles.error)},
+                       {QStringLiteral("subtitleLines"), subtitles.lines},
+                       {QStringLiteral("position"), state.position}, {QStringLiteral("duration"), state.duration},
                        {QStringLiteral("fps"), state.fps},
                        {QStringLiteral("in"), state.in},
                        {QStringLiteral("fileDuration"), state.fileDuration},
@@ -2297,6 +2347,20 @@ QVariantMap EngineController::mediaState(int source) const
                        {QStringLiteral("fileAudio"), state.fileAudio},
                        {QStringLiteral("index"), state.index},
                        {QStringLiteral("count"), state.count}};
+}
+
+QVariantList EngineController::sceneMedia(int scene) const
+{
+    if (scene == -1 && !m_studioMode)
+        return {};
+    const SceneId id = scene == 0 ? m_program : scene == -1 ? m_preview : SceneId(scene);
+    QVariantList list;
+    for (const SourceId source : sceneSources(id)) {
+        const SourceRecord *record = findSource(source);
+        if (record && (record->kind == SourceKind::Media || record->kind == SourceKind::Slideshow))
+            list.append(int(source));
+    }
+    return list;
 }
 
 QVariantList EngineController::mediaSources() const
@@ -4643,11 +4707,12 @@ void EngineController::load()
 {
     QFile file(collectionPath());
     if (!file.open(QIODevice::ReadOnly)) {
-        /* A new collection starts with no titles; the very first one of an
-         * install takes those already in Flux Motion. */
-        const bool first = QFileInfo(collectionPath()).dir().entryList({QStringLiteral("*.json")}, QDir::Files).isEmpty();
-        useTitleScope(titlestore::newScope(), first);
+        /* A new collection starts with no titles, also the first one of an
+         * install. */
+        useTitleScope(titlestore::newScope(), false);
         createDefaultCollection();
+        /* The new scope is kept, so what is added to it is found again. */
+        touched();
         return;
     }
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();

@@ -51,6 +51,8 @@ struct OutputStatus {
     int audioTrack = 0;
     /* Pictures repeated (see VideoEncoderStats) since the output started. */
     std::uint64_t repeated = 0;
+    bool paused = false;       /* a recording on hold */
+    double pausedSeconds = 0;  /* on hold since it started */
 };
 
 struct EncodeInfo {
@@ -75,12 +77,24 @@ public:
      * Engine::setVideoSinks, returns once removed ones are no longer used. */
     void setExtraSinks(std::vector<std::shared_ptr<VideoFrameSink>> sinks);
 
+    /* The program of the main canvas as a camera of this computer, for other
+     * programs (virtual-camera.h). False with error when it cannot start. */
+    bool startVirtualCamera(std::string &error);
+    /* The camera's sound also plays on this playback device (a virtual audio
+     * cable, for programs that only take a microphone); empty: on none. */
+    void setVirtualCameraOutput(const std::string &device);
+    void stopVirtualCamera();
+    bool virtualCameraActive() const;
+
     /* Starts output `id` (any string the caller keeps stable). It joins the
      * running encode with the same settings, or starts a new one. Returns
      * false and sets error when the encoders cannot start. */
     bool start(const std::string &id, const OutputConfig &config, std::string &error);
     void stop(const std::string &id);
     void stopAll();
+    /* A recording that runs is put on hold, or goes on; nothing for the
+     * other kinds. */
+    void setPaused(const std::string &id, bool paused);
     /* A stream that runs drops its connection and opens it again. */
     void reconnect(const std::string &id);
 
@@ -107,6 +121,11 @@ private:
     mutable std::mutex m_mutex; /* groups and their membership */
     std::vector<std::shared_ptr<Group>> m_groups;
     std::vector<std::shared_ptr<VideoFrameSink>> m_extraSinks;
+    std::shared_ptr<VideoFrameSink> m_virtualCamera;
+    std::shared_ptr<class VirtualCameraAudio> m_virtualCameraAudio;
+    int m_virtualCameraTap = 0;
+    std::string m_virtualCameraOutput;
+    void tapVirtualCamera();
 };
 
 } // namespace flux::broadcaster::media

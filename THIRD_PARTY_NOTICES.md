@@ -29,6 +29,13 @@ GPL-3.0-or-later. Subdivision Surface is evaluated with OpenSubdiv 3.6.0
 Tomorrow Open Source Technology License 1.0; its license and notice are in
 `LICENSES/OpenSubdiv-License.txt` and `LICENSES/OpenSubdiv-NOTICE.txt`.
 
+Flux Broadcaster's game capture speaks the protocol of the graphics hook of
+OBS Studio (https://github.com/obsproject/obs-studio), GPL-2.0-or-later, used
+here under GPL-3.0-or-later, and runs that project's hook, injector and offset
+programs. The package ships those files unmodified, from OBS Studio 33.0.3, in
+`game-capture`; their source code is at that address, at tag `33.0.3`
+(`game-capture/SOURCE.txt`).
+
 Flux Broadcaster receives WebRTC with libdatachannel 0.24.2
 (https://github.com/paullouisageneau/libdatachannel), copyright (c) Paul-Louis
 Ageneau, Mozilla Public License 2.0, shipped unmodified as `datachannel.dll`;

@@ -188,6 +188,8 @@ bool QueuedVideoSource::addToGraph(SourceFrameContext &frame, SourcePicture &pic
         }
         if (clear)
             dropGpuPicture(frame.frameFenceValue);
+        if (found)
+            m_shownPlace = due.place;
         if (found && due.gpu) {
             /* On the GPU already: the queue waits there for the producer's
              * copy, once. */

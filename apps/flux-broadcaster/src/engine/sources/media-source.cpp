@@ -421,6 +421,7 @@ MediaSource::MediaSource(MediaSettings settings, D3D12Context *gpu)
     /* Not in the mixer until the file shows it has sound. */
     m_audio->setHasSound(false);
     setGpuName("the media file " + m_playing.path);
+    m_subtitles.setSettings(m_settings.subtitles);
     m_thread = std::thread([this] { run(); });
 }
 
@@ -462,6 +463,134 @@ bool MediaSource::starting() const
 {
     const State now = state();
     return (now.preloaded >= 0 && now.preloaded < 1) || (now.decoded >= 0 && now.decoded < 1);
+}
+
+void MediaSource::subtitleMediaLocked()
+{
+    m_subtitles.setMedia(isNetwork(m_playing.path) ? std::string() : m_playing.path, !playlistLocked(), m_fps);
+}
+
+/* The picture, with the subtitle of its moment over it: both into a picture
+ * of the same size, in canvas units. */
+bool MediaSource::addToGraph(SourceFrameContext &frame, SourcePicture &picture)
+{
+    std::erase_if(m_lineRetired,
+                  [&](const auto &entry) { return entry.second <= frame.context.completedFrameValue(); });
+    if (!QueuedVideoSource::addToGraph(frame, picture))
+        return false;
+    double place;
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_network)
+            return true;
+        place = m_still ? placeLocked() : shownPlace();
+    }
+    if (m_composedFrame != frame.frameFenceValue) {
+        const auto line = m_subtitles.at(place, picture.width, picture.height);
+        if (!line)
+            return true;
+        ID3D12Device *device = frame.context.device();
+        if (line != m_lineShown) {
+            if (m_line)
+                m_lineRetired.emplace_back(m_line, frame.frameFenceValue);
+            m_lineShown.reset();
+            m_line = create_texture_2d(device, line->width, line->height, DXGI_FORMAT_B8G8R8A8_UNORM,
+                                       D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
+                                       L"Flux Broadcaster subtitle");
+            if (!m_line)
+                return true;
+            const D3D12_RESOURCE_DESC desc = m_line->GetDesc();
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout;
+            UINT64 total = 0;
+            device->GetCopyableFootprints(&desc, 0, 1, 0, &layout, nullptr, nullptr, &total);
+            auto staging = frame.context.allocateUpload(total);
+            const std::size_t rowBytes = std::size_t(line->width) * 4;
+            for (std::uint32_t row = 0; row < line->height; ++row)
+                std::memcpy(static_cast<std::uint8_t *>(staging.cpu) + std::size_t(row) * layout.Footprint.RowPitch,
+                            line->pixels.data() + std::size_t(row) * rowBytes, rowBytes);
+            D3D12_TEXTURE_COPY_LOCATION to{};
+            to.pResource = m_line.Get();
+            to.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            D3D12_TEXTURE_COPY_LOCATION from{};
+            from.pResource = staging.buffer;
+            from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            from.PlacedFootprint = layout;
+            from.PlacedFootprint.Offset += staging.offset;
+            frame.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+            const auto barrier = transition_barrier(m_line.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
+                                                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            frame.list->ResourceBarrier(1, &barrier);
+            m_lineShown = line;
+        }
+
+        const RGHandle text = frame.graph.importTexture(
+            m_line.Get(), {line->width, line->height, DXGI_FORMAT_B8G8R8A8_UNORM},
+            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, "Subtitle");
+        const RGHandle composed =
+            frame.graph.createTexture({picture.width, picture.height, kCanvasFormat}, "Subtitled picture");
+        /* The unit quad over the whole target, then over the line's place. */
+        DrawConstants whole{};
+        whole.row0[0] = 2.0f;
+        whole.row0[2] = -1.0f;
+        whole.row1[1] = -2.0f;
+        whole.row1[2] = 1.0f;
+        whole.uvRect[2] = whole.uvRect[3] = 1.0f;
+        whole.params[0] = 1.0f;
+        DrawConstants over = whole;
+        over.row0[0] = 2.0f * float(line->width) / float(picture.width);
+        over.row0[2] = 2.0f * float(line->x) / float(picture.width) - 1.0f;
+        over.row1[1] = -2.0f * float(line->height) / float(picture.height);
+        over.row1[2] = 1.0f - 2.0f * float(line->y) / float(picture.height);
+        whole.color[0] = picture.scale;
+        whole.color[2] = picture.layout == PixelLayout::Nv12 ? float(picture.yuv) : picture.peak;
+
+        const SourcePicture base = picture;
+        const CompositorPipelines &pipelines = frame.pipelines;
+        frame.graph
+            .addPass("Subtitle",
+                     [base, text, composed, whole, over, &pipelines](PassContext &pass) {
+                         ID3D12GraphicsCommandList *list = pass.list();
+                         const RGTextureDesc &size = pass.desc(composed);
+                         const D3D12_CPU_DESCRIPTOR_HANDLE rtv = pass.rtv(composed);
+                         list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+                         const D3D12_VIEWPORT viewport{0, 0, float(size.width), float(size.height), 0, 1};
+                         const D3D12_RECT scissor{0, 0, LONG(size.width), LONG(size.height)};
+                         list->RSSetViewports(1, &viewport);
+                         list->RSSetScissorRects(1, &scissor);
+                         list->SetGraphicsRootSignature(pipelines.rootSignature());
+                         list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+                         const auto draw = [&](Pipeline pipeline, const std::vector<SrvRequest> &srvs,
+                                               const DrawConstants &k) {
+                             list->SetPipelineState(pipelines.get(pipeline));
+                             list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                                                  pass.srvTable(srvs));
+                             list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
+                                                                 sizeof(DrawConstants) / 4, &k, 0);
+                             list->DrawInstanced(4, 1, 0, 0);
+                         };
+                         ID3D12Resource *video = pass.resource(base.texture);
+                         if (base.layout == PixelLayout::Nv12)
+                             draw(Pipeline::DecodeNv12,
+                                  {{video, DXGI_FORMAT_R8_UNORM, 0}, {video, DXGI_FORMAT_R8G8_UNORM, 1}}, whole);
+                         else
+                             draw(base.layout == PixelLayout::Rgbx ? Pipeline::DecodeRgbx : Pipeline::DecodeRgba,
+                                  {{video, base.format, 0}, {video, base.format, 0}}, whole);
+                         ID3D12Resource *line = pass.resource(text);
+                         draw(Pipeline::LayerRgbaPremultiplied,
+                              {{line, DXGI_FORMAT_B8G8R8A8_UNORM, 0}, {line, DXGI_FORMAT_B8G8R8A8_UNORM, 0}}, over);
+                     })
+            .read(picture.texture)
+            .read(text)
+            .write(composed);
+        m_composed = composed;
+        m_composedFrame = frame.frameFenceValue;
+    }
+    picture.texture = m_composed;
+    picture.layout = PixelLayout::Linear;
+    picture.format = kCanvasFormat;
+    picture.scale = 1.0f;
+    picture.yuv = 0;
+    return true;
 }
 
 MediaSource::State MediaSource::state() const
@@ -688,8 +817,11 @@ void MediaSource::apply(const MediaSettings &settings)
         m_settings.start = settings.start;
         m_settings.bufferSeconds = settings.bufferSeconds;
         m_settings.playlistMode = settings.playlistMode;
+        m_settings.subtitles = settings.subtitles;
+        m_subtitles.setSettings(settings.subtitles);
         if (std::vector<MediaItem> items = items_of(settings); items != m_items)
             changeItemsLocked(std::move(items));
+        subtitleMediaLocked();
         if (startNow && m_command == Command::Wait)
             m_command = Command::Restart;
         else if (startNow)
@@ -743,6 +875,8 @@ int MediaSource::nextItemLocked()
         return m_item;
     case PlaylistMode::Once:
         return m_item + 1 < count ? m_item + 1 : -1;
+    case PlaylistMode::Manual:
+        return -1;
     case PlaylistMode::Shuffle: {
         static std::mt19937 random{std::random_device{}()};
         const int pick = int(random() % unsigned(count - 1));
@@ -771,10 +905,13 @@ void MediaSource::next()
 {
     {
         std::lock_guard lock(m_mutex);
-        /* Asked for, it is the next one also while an item repeats. */
-        const int item = m_settings.playlistMode == PlaylistMode::RepeatOne && playlistLocked() && !m_detached
-                             ? (m_item + 1) % int(m_items.size())
-                             : nextItemLocked();
+        /* Asked for, it is the next one also while an item repeats or waits
+         * for the user. */
+        const bool manual = m_settings.playlistMode == PlaylistMode::Manual;
+        const bool stays = manual || m_settings.playlistMode == PlaylistMode::RepeatOne;
+        const int item = stays && playlistLocked() && !m_detached ? (m_item + 1) % int(m_items.size())
+                         : manual && m_detached ? (m_item < int(m_items.size()) ? m_item : 0)
+                                                : nextItemLocked();
         if (item < 0)
             return;
         if (m_settings.playlistMode == PlaylistMode::Shuffle && !m_detached)
@@ -1226,6 +1363,9 @@ void MediaSource::run()
                 m_startPts = decoder.format->start_time != AV_NOPTS_VALUE
                                  ? double(decoder.format->start_time) / AV_TIME_BASE
                                  : 0.0;
+                m_still = !decoder.video || (decoder.format->streams[decoder.videoStream]->disposition &
+                                             AV_DISPOSITION_ATTACHED_PIC);
+                subtitleMediaLocked();
             }
             playOnce(decoder);
         } else {
@@ -1501,6 +1641,7 @@ bool MediaSource::playOnce(Decoder &d)
     /* Queues a picture; a file's time is taken here (see fileTime). */
     const auto submitPicture = [&](QueuedFrame q, double pts) {
         std::lock_guard lock(m_mutex);
+        q.place = std::max(0.0, pts - startPts);
         if (!m_network) {
             anchorLocked(pts);
             q.time = fileTime(pts);

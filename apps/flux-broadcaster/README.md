@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v0.8.90-alpha.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v0.8.91-alpha.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -258,7 +258,7 @@ Outputs (phase 2):
   that changes size keeps its scale. Under the picture, for the
   chosen source: snapping (to the canvas and to other sources; a right click
   beside the sources chooses which, hides the distances to the edges or locks the
-  preview), fill, fit, lock aspect and reset. There is no undo, and no scene as a source.
+  preview), fill, fit, lock aspect and reset. There is no undo.
 - Audio tracks: each source with sound goes to any of tracks 1–6 (its Audio
   page), and each recording or stream output takes one track. Outputs show
   their short-term loudness (LUFS). Noise suppression (RNNoise or Speex) is
@@ -485,6 +485,47 @@ download, update and remove what Flux Suite publishes. The list is signed with
 the update feed's key and each package is checked against its SHA-256. A theme
 is ready at once; a plugin is put in place at the next start. Publishing and
 testing a list: `infrastructure/content-catalog/README.md`.
+
+## Virtual camera
+
+The **Virtual Camera** button in the header (also a hotkey, the command palette
+and the remote API) offers the program to Zoom, Teams, Discord, browsers and
+other programs as the camera **Flux Broadcaster Virtual Camera**. It is a
+DirectShow camera (`flux-virtualcam.dll`), registered for the current user the
+first time it starts, without administrator rights. It offers NV12 and YUY2 at
+the canvas's size, 1280×720 and 640×360. It shows grey while the Broadcaster is
+not sending.
+
+Its sound is the master, as the outputs hear it: a second DirectShow device,
+**Flux Broadcaster Virtual Camera Audio**. Zoom, Teams, Discord and browsers
+only take a Windows microphone, so for them install a virtual audio cable,
+choose its input in Settings → Audio → Virtual camera sound, and pick its
+output as the microphone there.
+
+32-bit programs cannot open the camera, and the Windows Camera app, which does
+not read DirectShow cameras, does not list it.
+
+## Pausing a recording
+
+**Pause** beside Record (or on a recording's card, a hotkey or the remote API)
+holds every recording; **Resume** goes on in the same file. What happens in
+between is left out, and the file's duration does not count it. Recording
+resumes at the next keyframe, so it can take up to one keyframe interval.
+Streams and replay buffers go on as before.
+
+## Game capture
+
+The **Game Capture** source takes a game's frames from inside it, as OBS does:
+any application that is full screen in front, or a chosen window. Direct3D 9
+to 12, OpenGL and Vulkan go through OBS's hook. The game's sound can come with it.
+
+OBS Studio does not have to be installed: the Broadcaster ships OBS's signed
+hook, injector and offset programs (GPL-2.0 or later), which anti-cheat systems
+know, in `game-capture` beside the program. Where OBS Studio is not installed,
+their Vulkan layer is registered for the current user. The build takes them
+from `FLUX_GAME_CAPTURE_FILES` (by default `Deps/obs-game-capture`). The mouse
+pointer is not drawn into the picture. A game run as administrator needs the
+Broadcaster run as administrator too. Tested with Direct3D 11 and OpenGL.
 
 ## Video encoders and graphics cards
 

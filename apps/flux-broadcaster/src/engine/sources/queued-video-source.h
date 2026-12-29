@@ -53,6 +53,7 @@ struct QueuedFrame {
     /* Instead of data: the picture on the GPU (Nv12, width x height). */
     std::shared_ptr<GpuFrame> gpu;
     double time = 0; /* media clock seconds */
+    double place = 0; /* files: seconds from the file's start */
 };
 
 class QueuedVideoSource : public Source {
@@ -68,6 +69,8 @@ public:
     std::size_t queuedOnGpu() const;
 
 protected:
+    /* The place in its file of the picture that shows. */
+    double shownPlace() const { return m_shownPlace.load(); }
     /* Any thread. Frames are expected in time order; one earlier than the
      * last queued replaces the queue (a seek or a restart). */
     void submitFrame(QueuedFrame frame);
@@ -99,6 +102,7 @@ private:
     void dropGpuPicture(std::uint64_t frameFence);
 
     std::string m_gpuName = "a video source";
+    std::atomic<double> m_shownPlace{0};
     mutable std::mutex m_mutex;
     std::deque<QueuedFrame> m_queue;
     std::vector<std::vector<std::uint8_t>> m_spare;

@@ -252,6 +252,12 @@ FluxWindow {
                         onToggled: (on) => AppSettings.setValue("startMaximized", on)
                     }
                     Toggle {
+                        text: qsTr("Full screen takes the other windows too")
+                        hint: qsTr("When the main window goes full screen, the windows of docks do as well, each on its own screen; leaving it puts them back.")
+                        checked: dialog.values.fullScreenDockWindows === true
+                        onToggled: (on) => AppSettings.setValue("fullScreenDockWindows", on)
+                    }
+                    Toggle {
                         text: qsTr("Never let the computer sleep")
                         hint: qsTr("While Flux Broadcaster runs, the computer does not go to sleep by itself and the screens stay on. Sleep chosen by hand still works.")
                         checked: dialog.values.keepAwake === true
@@ -771,6 +777,18 @@ FluxWindow {
                                                                     : qsTr("Monitoring: %1").arg(OutputController.monitorStatus)
                     }
                     Hint { text: qsTr("Each source's monitoring and devices are under its headphones in the mixer and in its audio settings; the master and the preview play on the first device. Audio is 48 kHz stereo.") }
+                    Item { Layout.preferredHeight: 6 }
+                    Label { text: qsTr("Virtual camera sound") }
+                    SettingChoice {
+                        iconName: "audio-desktop"
+                        Layout.fillWidth: true
+                        /* The first of the list is the default device: not offered. */
+                        options: [{id: "", label: qsTr("Only the camera's own audio device")}].concat(
+                                     OutputController.audioDevices("desktop").slice(1).map(d => ({id: d.id, label: d.name})))
+                        value: OutputController.virtualCameraOutput
+                        onChosen: (id) => OutputController.virtualCameraOutput = id
+                    }
+                    Hint { text: qsTr("The virtual camera sends the master. Programs that read DirectShow devices find it as “Flux Broadcaster Virtual Camera Audio”. Zoom, Teams, Discord and browsers only take a microphone: install a virtual audio cable, choose its input here and its output as the microphone there.") }
                     Item { Layout.fillHeight: true }
                 }
 

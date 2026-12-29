@@ -32,6 +32,7 @@ enum class SourceKind {
     Scene,            /* another scene, drawn as one picture (the compositor draws it) */
     Slideshow,        /* images shown one after the other */
     VirtualSet,       /* a 3D studio, ray traced by Flux Render */
+    GameCapture,      /* a game's frames, by a hook inside it (game-capture-source.h) */
 };
 
 /* Sources that only make sound (no picture). */
@@ -68,6 +69,7 @@ struct SourcePicture {
     float scale = 1.0f;
     float peak = 1.0f;
     std::uint32_t yuv = 0; /* Nv12: kYuv flags */
+    bool flipped = false;  /* RGB pictures whose first row is the bottom one (OpenGL) */
 };
 
 /* Render thread: a source that took long says where the time went, for the

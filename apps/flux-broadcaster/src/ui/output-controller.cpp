@@ -130,6 +130,11 @@ namespace {
 OutputController *g_outputs = nullptr;
 }
 
+QString OutputController::protectSecret(const QString &text)
+{
+    return protect(text);
+}
+
 OutputController *OutputController::create(QQmlEngine *, QJSEngine *)
 {
     return new OutputController();
@@ -368,6 +373,7 @@ void OutputController::load()
                         audio.value(QStringLiteral("monitorDevice")).toString()});
     m_monitors = std::move(kept);
     m_monitorMaster = audio.value(QStringLiteral("monitorMaster")).toBool(false);
+    m_virtualCameraOutput = audio.value(QStringLiteral("virtualCameraOutput")).toString();
     m_monitorPreview = audio.value(QStringLiteral("monitorPreview")).toBool(false);
     m_masterVolumeDb = std::clamp(audio.value(QStringLiteral("masterVolumeDb")).toDouble(0.0), -60.0, 12.0);
 }
@@ -419,6 +425,7 @@ void OutputController::save()
         {QStringLiteral("audio"), QJsonObject{{QStringLiteral("monitorDevice"), monitorDevice()},
                                               {QStringLiteral("monitors"), monitors},
                                               {QStringLiteral("monitorMaster"), m_monitorMaster},
+                                              {QStringLiteral("virtualCameraOutput"), m_virtualCameraOutput},
                                               {QStringLiteral("masterVolumeDb"), m_masterVolumeDb},
                                               {QStringLiteral("monitorPreview"), m_monitorPreview}}},
     };
@@ -531,7 +538,7 @@ QString OutputController::stateName(const media::OutputStatus &status) const
         return QStringLiteral("off");
     switch (status.stats.state) {
     case media::MuxerState::Connecting: return QStringLiteral("connecting");
-    case media::MuxerState::Active: return QStringLiteral("live");
+    case media::MuxerState::Active: return status.paused ? QStringLiteral("paused") : QStringLiteral("live");
     case media::MuxerState::Reconnecting: return QStringLiteral("reconnecting");
     case media::MuxerState::Failed: return QStringLiteral("failed");
     case media::MuxerState::Stopped: return QStringLiteral("off");
@@ -548,7 +555,7 @@ QVariantMap OutputController::status() const
         const media::MuxerStats &stats = status.stats;
         QVariantMap map;
         map[QStringLiteral("state")] = stateName(status);
-        map[QStringLiteral("time")] = clock_text(status.active ? runningSeconds(o.id) : 0);
+        map[QStringLiteral("time")] = clock_text(status.active ? runningSeconds(o.id) - status.pausedSeconds : 0);
         const auto run = m_runs.find(o.id);
         const bool watched = status.active && run != m_runs.end();
         map[QStringLiteral("quality")] = watched ? run->second.quality : -1;
@@ -625,6 +632,54 @@ bool OutputController::recording() const
     return std::any_of(m_outputs.begin(), m_outputs.end(), [this](const Output &o) {
         return o.kind == QLatin1String("record") && m_manager->active(o.id.toStdString());
     });
+}
+
+bool OutputController::virtualCamera() const
+{
+    return m_manager->virtualCameraActive();
+}
+
+void OutputController::setVirtualCamera(bool on)
+{
+    if (on) {
+        std::string error;
+        if (!m_manager->startVirtualCamera(error))
+            setError(tr("The virtual camera could not start: %1")
+                         .arg(flux::broadcaster::ui::engineText(QString::fromStdString(error))));
+    } else {
+        m_manager->stopVirtualCamera();
+    }
+    emit statusChanged();
+}
+
+bool OutputController::recordingPaused() const
+{
+    bool any = false;
+    for (const Output &o : m_outputs) {
+        if (o.kind != QLatin1String("record"))
+            continue;
+        const media::OutputStatus status = m_manager->status(o.id.toStdString());
+        if (!status.active)
+            continue;
+        if (!status.paused)
+            return false;
+        any = true;
+    }
+    return any;
+}
+
+void OutputController::setRecordingPaused(bool paused)
+{
+    for (const Output &o : m_outputs)
+        if (o.kind == QLatin1String("record"))
+            m_manager->setPaused(o.id.toStdString(), paused);
+    emit statusChanged();
+}
+
+void OutputController::toggleOutputPause(const QString &id)
+{
+    m_manager->setPaused(id.toStdString(), !m_manager->status(id.toStdString()).paused);
+    emit statusChanged();
 }
 
 bool OutputController::live() const
@@ -979,6 +1034,7 @@ void OutputController::toggleKind(const QString &kind)
 void OutputController::stopAll()
 {
     m_manager->stopAll();
+    m_manager->stopVirtualCamera();
     emit statusChanged();
 }
 
@@ -1535,6 +1591,7 @@ void OutputController::applyChannels()
     }
     m_manager->mixer().setMonitors(m_openMonitors);
     m_manager->mixer().setMonitorMaster(m_monitorMaster);
+    m_manager->setVirtualCameraOutput(m_virtualCameraOutput.toStdString());
     m_manager->mixer().setMonitorPreview(m_monitorPreview);
     m_manager->mixer().setMasterGain(float(std::pow(10.0, m_masterVolumeDb / 20.0)));
     std::fprintf(stderr, "[audio] %.3f s: mixer channels set (%zu)\n", media::now_seconds(), mixerChannels.size());
@@ -1588,6 +1645,16 @@ void OutputController::setMonitorMaster(bool on)
     scheduleSave();
 }
 
+void OutputController::setVirtualCameraOutput(const QString &device)
+{
+    if (device == m_virtualCameraOutput)
+        return;
+    m_virtualCameraOutput = device;
+    m_manager->setVirtualCameraOutput(device.toStdString());
+    emit monitorsChanged();
+    scheduleSave();
+}
+
 void OutputController::setMasterVolumeDb(double db)
 {
     db = std::clamp(db, -60.0, 12.0);
@@ -1610,7 +1677,8 @@ void OutputController::setMonitorPreview(bool on)
 
 bool OutputController::anyActive() const
 {
-    return std::any_of(m_outputs.begin(), m_outputs.end(),
+    /* The virtual camera too: it has the canvas's size. */
+    return virtualCamera() || std::any_of(m_outputs.begin(), m_outputs.end(),
                        [this](const Output &output) { return m_manager->active(output.id.toStdString()); });
 }
 
@@ -1627,6 +1695,7 @@ void OutputController::reloadProfile()
     m_nextOutput = 1;
     m_monitors = {Monitor{QStringLiteral("mon1"), QString(), QString()}};
     m_monitorMaster = false;
+    m_virtualCameraOutput.clear();
     m_monitorPreview = false;
     m_masterVolumeDb = 0.0;
     load();

@@ -23,6 +23,7 @@ Popup {
     property string removing: ""
     signal transitionTableRequested()
     signal switcherRequested()
+    signal obsImportRequested()
 
     padding: 6
     width: 300
@@ -215,6 +216,12 @@ Popup {
             iconName: "file-import"
             label: qsTr("Import…")
             onClicked: { menu.close(); importDialog.open() }
+        }
+        SelectableRow {
+            width: menu.width - 12
+            iconName: "file-import"
+            label: qsTr("Import from OBS Studio…")
+            onClicked: { menu.close(); menu.obsImportRequested() }
         }
         SelectableRow {
             width: menu.width - 12

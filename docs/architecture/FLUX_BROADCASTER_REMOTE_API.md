@@ -87,13 +87,19 @@ ToggleOutput.
 
 **Stream:** GetStreamStatus, StartStream, StopStream, ToggleStream.
 
-**Record:** GetRecordStatus, StartRecord, StopRecord, ToggleRecord.
+**Record:** GetRecordStatus, StartRecord, StopRecord, ToggleRecord,
+PauseRecord, ResumeRecord, ToggleRecordPause.
+
+**Virtual camera:** GetVirtualCamStatus, StartVirtualCam, StopVirtualCam,
+ToggleVirtualCam.
 
 **Replay buffer:** GetReplayBufferStatus, StartReplayBuffer, StopReplayBuffer,
 ToggleReplayBuffer, SaveReplayBuffer, GetLastReplayBufferReplay.
 
 **Media inputs:** GetMediaInputStatus, SetMediaInputCursor,
-OffsetMediaInputCursor, TriggerMediaInputAction.
+OffsetMediaInputCursor, TriggerMediaInputAction, FluxSelectMediaInputItem
+(`mediaItemIndex`, from 0: an item of a playlist or slideshow).
+`GetMediaInputStatus` also returns `mediaItemIndex` and `mediaItemCount`.
 
 **UI:** GetStudioModeEnabled, SetStudioModeEnabled.
 
@@ -107,9 +113,10 @@ An unknown request returns 204, as in OBS.
   report them together: active if any is active, the longest duration and the
   sum of bytes and frames. `StartOutput` and the other output requests act on
   one output.
-- **Input kinds** are Flux Broadcaster's: `display`, `window`, `camera`,
+- **Input kinds** are Flux Broadcaster's: `display`, `window`, `game_capture`,
+  `camera`,
   `image`, `color`, `title`, `audio_input`, `audio_output`, `audio_app`,
-  `media`, `ndi`, `plugin`.
+  `media`, `ndi`, `browser`, `whip`, `plugin`.
 - **Special inputs** are the global audio sources (Settings → Audio):
   `desktop1`/`desktop2` are audio output captures, `mic1`…`mic4` audio inputs.
 - **Audio tracks** are 1–6 (OBS has 6 as well). Audio requests on a source
@@ -119,9 +126,13 @@ An unknown request returns 204, as in OBS.
   `outputSkippedFrames` from every output together.
 - `averageFrameRenderTime` of `GetStats` is the GPU's time per frame, the
   Graphics renderer's included.
+- **Filters:** only listing them and turning them on and off. Creating,
+  removing, renaming, reordering and changing their settings is not
+  implemented.
+- `GetHotkeyList` returns an empty list.
 - Not implemented: input settings and properties (`GetInputSettings` and so
-  on), filters, scene item transforms, screenshots, projectors, and any
-  request not listed above. They return 204.
+  on), scene item transforms, screenshots, projectors, and any request not
+  listed above. They return 204.
 
 ### Flux Broadcaster requests
 
@@ -130,7 +141,6 @@ An unknown request returns 204, as in OBS.
 | `FluxGetTitleList` | none | `titles`: for each Flux Motion title source, `inputName`, `inputUuid`, `active` (cued), `inProgram`, `status`. |
 | `FluxCueTitle` | `inputName` or `inputUuid`; optional `row` (number) | Cues the title, or a row of its live text. |
 | `FluxUncueTitle` | `inputName` or `inputUuid` | Plays the title's outro. |
-
 | `FluxGetCameraList` | optional `inputName` or `inputUuid` | `cameras` of the virtual sets and 3D graphics (below), and `cameraAdjustFields`: `id`, `label`, `unit`, `from`, `to`, `base`, `step` of what can be adjusted. |
 | `FluxSelectCamera` | input, camera; optional `cameraTarget` (`preview`, `program`), or `sceneName` or `sceneUuid` | The camera the input is shown through, everywhere or in that scene only. Without a scene, where the scene shown has a camera of its own for the input, it is that one that changes. In studio mode it goes to the preview, and to the program with the next `TriggerStudioModeTransition`, unless `cameraTarget` is `program`. Without a camera: the graphic's own timeline, or (with a scene) the input's camera. |
 | `FluxControlCamera` | input, camera, `cameraAction`; `cameraPosition` (seconds) for `seek` | Plays that camera's move, whichever camera is on air. Actions: `play` (on from where it is held), `forward`, `reverse`, `turn`, `restart`, `pause`, `toggle`, `end`, `reset`, `seek`. |
@@ -167,7 +177,7 @@ returns 702 with the plugin's comment.
 | Scenes (4) | SceneCreated, SceneRemoved, SceneNameChanged, SceneListChanged, CurrentProgramSceneChanged, CurrentPreviewSceneChanged |
 | Inputs (8) | InputMuteStateChanged, InputVolumeChanged, FluxCameraStateChanged (a camera object: it started, stopped, was adjusted, or came on or off air) |
 | Transitions (16) | CurrentSceneTransitionChanged, CurrentSceneTransitionDurationChanged, SceneTransitionStarted, SceneTransitionEnded |
-| Outputs (64) | StreamStateChanged, RecordStateChanged, ReplayBufferStateChanged, ReplayBufferSaved |
+| Outputs (64) | StreamStateChanged, RecordStateChanged, VirtualcamStateChanged, ReplayBufferStateChanged, ReplayBufferSaved |
 | Scene items (128) | SceneItemEnableStateChanged, SceneItemLockStateChanged |
 | UI (1024) | StudioModeStateChanged |
 | Vendors (512) | VendorEvent, sent by plugins |

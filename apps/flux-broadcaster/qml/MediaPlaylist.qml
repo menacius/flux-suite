@@ -155,11 +155,12 @@ ColumnLayout {
         SettingChoice {
             visible: root.items.length > 1
             Layout.preferredWidth: 270
-            icons: ["repeat", "next", "arrows-shuffle", "replay"]
+            icons: ["repeat", "next", "arrows-shuffle", "replay", "keyboard"]
             options: [{id: "loop", label: qsTr("Play on, and start again after the last")},
                       {id: "once", label: qsTr("Play on, stop after the last")},
                       {id: "shuffle", label: qsTr("Shuffle")},
-                      {id: "repeat", label: qsTr("Repeat the item")}]
+                      {id: "repeat", label: qsTr("Repeat the item")},
+                      {id: "manual", label: qsTr("Change by hand (hotkeys)")}]
             value: root.settings.playlistMode || "loop"
             onChosen: (id) => { EngineController.setSourceSettings(root.sourceId, { playlistMode: id }); root.changed() }
         }

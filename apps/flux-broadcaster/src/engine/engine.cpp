@@ -8,6 +8,7 @@
 #include "sources/audio-source.h"
 #include "sources/camera-source.h"
 #include "sources/generator-sources.h"
+#include "sources/game-capture-source.h"
 #include "sources/graphics-capture-source.h"
 #include "sources/image-source.h"
 #include "sources/virtual-set-source.h"
@@ -124,9 +125,54 @@ void Engine::setVideoSinks(std::vector<std::shared_ptr<media::VideoFrameSink>> s
 
 namespace {
 
+/* "#RRGGBB" or "#AARRGGBB". */
+std::uint32_t argb(const std::string &text, std::uint32_t fallback)
+{
+    if ((text.size() != 7 && text.size() != 9) || text[0] != '#')
+        return fallback;
+    const std::uint32_t value = std::uint32_t(std::strtoul(text.c_str() + 1, nullptr, 16));
+    return text.size() == 7 ? value | 0xFF000000u : value;
+}
+
+/* Keys: subtitle...; see the source settings window. */
+SubtitleSettings subtitle_settings(const SourceSettings &settings)
+{
+    SubtitleSettings s;
+    const auto flag = [&](const char *key, bool fallback) { return setting(settings, key, fallback ? "1" : "0") == "1"; };
+    const auto number = [&](const char *key, double fallback) {
+        const std::string value = setting(settings, key);
+        return value.empty() ? fallback : std::atof(value.c_str());
+    };
+    s.show = flag("subtitles", true);
+    s.autoLoad = flag("subtitleAuto", true);
+    s.file = setting(settings, "subtitleFile");
+    s.encoding = setting(settings, "subtitleEncoding", "auto");
+    s.embedded = flag("subtitleEmbedded", true);
+    s.track = std::max(0, int(number("subtitleTrack", 0)));
+    s.font = setting(settings, "subtitleFont", "Arial");
+    s.size = number("subtitleSize", s.size);
+    s.bold = flag("subtitleBold", false);
+    s.italic = flag("subtitleItalic", false);
+    s.color = argb(setting(settings, "subtitleColor"), s.color);
+    s.outlineColor = argb(setting(settings, "subtitleOutlineColor"), s.outlineColor);
+    s.outline = number("subtitleOutline", s.outline);
+    s.shadow = flag("subtitleShadow", false);
+    s.box = flag("subtitleBox", false);
+    s.boxColor = argb(setting(settings, "subtitleBoxColor"), s.boxColor);
+    s.vertical = setting(settings, "subtitleVertical", "bottom");
+    s.align = setting(settings, "subtitleAlign", "center");
+    s.marginV = number("subtitleMarginV", s.marginV);
+    s.marginH = number("subtitleMarginH", s.marginH);
+    s.lineSpacing = number("subtitleLineSpacing", 1.0);
+    s.delay = number("subtitleDelayMs", 0) / 1000.0;
+    s.fileStyles = flag("subtitleFileStyles", true);
+    return s;
+}
+
 MediaSettings media_settings(const SourceSettings &settings)
 {
     MediaSettings media;
+    media.subtitles = subtitle_settings(settings);
     media.path = setting(settings, "path");
     media.loop = setting(settings, "loop", "1") == "1";
     media.hardware = setting(settings, "hardware", "1") == "1";
@@ -180,6 +226,7 @@ MediaSettings media_settings(const SourceSettings &settings)
     media.playlistMode = mode == "once"      ? PlaylistMode::Once
                          : mode == "shuffle" ? PlaylistMode::Shuffle
                          : mode == "repeat"  ? PlaylistMode::RepeatOne
+                         : mode == "manual"  ? PlaylistMode::Manual
                                              : PlaylistMode::Loop;
     return media;
 }
@@ -382,6 +429,11 @@ SourceId Engine::createSource(SourceKind kind, const SourceSettings &settings, s
                                                              setting(settings, "cursor", "1") == "1",
                                                              setting(settings, "captureFormat", "auto"),
                                                              setting(settings, "audio", "1") == "1");
+            break;
+        case SourceKind::GameCapture:
+            source = std::make_shared<GameCaptureSource>(bridge(), setting(settings, "target"),
+                                                         setting(settings, "compatible", "1") == "1",
+                                                         setting(settings, "audio", "1") == "1", canvas().fps);
             break;
         case SourceKind::Camera:
             source = std::make_shared<CameraSource>(*m_context, camera_settings(settings));

@@ -305,7 +305,8 @@ public:
     QVariantMap collectionHotkeys() const { return m_hotkeys; }
     Q_INVOKABLE void setCollectionHotkey(const QString &id, const QStringList &keys);
     Q_INVOKABLE void resetCollectionHotkey(const QString &id);
-    /* {scenes: [{id, name, items: [{source, name}]}], media: [{source, name}]} */
+    /* {scenes: [{id, name, items: [{source, name}]}], media: [{source, name, slideshow,
+     * files: [a playlist's file names]}]} */
     Q_INVOKABLE QVariantMap hotkeyTargets() const;
     /* Every item of the source in the scene, on every canvas. */
     Q_INVOKABLE void setSceneItemVisible(int scene, int source, bool visible);
@@ -408,6 +409,9 @@ public:
     /* The driver's own window: "video", or "crossbar". */
     Q_INVOKABLE void openCameraDialog(int source, const QString &dialog);
     Q_INVOKABLE QVariantMap mediaState(int source) const;
+    /* The media and slideshow sources a scene shows, the ones in its nested
+     * scenes too. 0: the program's scene; -1: the preview's (Studio Mode). */
+    Q_INVOKABLE QVariantList sceneMedia(int scene) const;
     /* In the program now, by itself or inside a scene. */
     Q_INVOKABLE bool sourceOnAir(int source) const;
     /* A media file's {known, opened, duration, video, audio}, for a list of
@@ -751,6 +755,8 @@ signals:
     void audioSourcesChanged();
     void filtersChanged(const QString &target);
     void mediaFileRead(const QString &path);
+    /* A media source's playlist is another. */
+    void mediaListsChanged();
 
 private:
     /* The settings of the built-in effects (engine/video-effects.h). */

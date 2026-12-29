@@ -47,12 +47,19 @@ class OutputController : public QObject {
      * kbps, dropped, droppedPercent, megabytes, error, target, encode
      * ("A", "B"...), encodeLabel, shared (outputs in the same encode),
      * lastSaved, quality (streams, as connectionQuality), congestion (percent).
-     * time: how long the output has been running. */
+     * time: how long the output has been running, without what a recording
+     * was paused; state is "paused" then. */
     Q_PROPERTY(QVariantMap status READ status NOTIFY statusChanged)
     /* Running encodes: letter, label, feedLabel, outputs (names), encodeMs, skipped. */
     Q_PROPERTY(QVariantList encodes READ encodes NOTIFY statusChanged)
     Q_PROPERTY(bool streaming READ streaming NOTIFY statusChanged)
     Q_PROPERTY(bool recording READ recording NOTIFY statusChanged)
+    /* The program is a camera of this computer for other programs. */
+    Q_PROPERTY(bool virtualCamera READ virtualCamera NOTIFY statusChanged)
+    /* The playback device the camera's sound also plays on; empty: none. */
+    Q_PROPERTY(QString virtualCameraOutput READ virtualCameraOutput WRITE setVirtualCameraOutput NOTIFY monitorsChanged)
+    /* Every recording that runs is on hold. */
+    Q_PROPERTY(bool recordingPaused READ recordingPaused NOTIFY statusChanged)
     /* Some output that Go Live starts is running. */
     Q_PROPERTY(bool live READ live NOTIFY statusChanged)
     Q_PROPERTY(QString liveTime READ liveTime NOTIFY statusChanged)
@@ -100,6 +107,8 @@ public:
     QVariantList encodes() const;
     bool streaming() const;
     bool recording() const;
+    bool recordingPaused() const;
+    bool virtualCamera() const;
     bool live() const;
     QString liveTime() const;
     int connectionQuality() const;
@@ -122,6 +131,8 @@ public:
     Q_INVOKABLE void setChannelMonitorOn(const QString &id, const QString &monitor, bool on);
     bool monitorMaster() const { return m_monitorMaster; }
     void setMonitorMaster(bool on);
+    QString virtualCameraOutput() const { return m_virtualCameraOutput; }
+    void setVirtualCameraOutput(const QString &device);
     double masterVolumeDb() const { return m_masterVolumeDb; }
     void setMasterVolumeDb(double db);
     bool monitorPreview() const { return m_monitorPreview; }
@@ -130,6 +141,8 @@ public:
     bool monitorOk() const;
     /* The running controller (QML makes one). */
     static OutputController *instance();
+    /* A stream key as profiles keep it (DPAPI, this Windows user only). */
+    static QString protectSecret(const QString &text);
     Q_INVOKABLE bool anyActive() const;
     /* The longest-running output of a kind (stream, record); -1 when none runs. */
     double elapsedSeconds(const QString &kind) const;
@@ -148,6 +161,13 @@ public:
     /* Starts every output of a kind (record, replay), or stops them when some run. */
     Q_INVOKABLE void toggleKind(const QString &kind);
     Q_INVOKABLE void stopAll();
+    Q_INVOKABLE void setVirtualCamera(bool on);
+    Q_INVOKABLE void toggleVirtualCamera() { setVirtualCamera(!virtualCamera()); }
+    /* Puts every recording on hold, or lets them go on. */
+    Q_INVOKABLE void setRecordingPaused(bool paused);
+    Q_INVOKABLE void toggleRecordingPause() { setRecordingPaused(!recordingPaused()); }
+    /* The same for one recording output. */
+    Q_INVOKABLE void toggleOutputPause(const QString &id);
     Q_INVOKABLE void saveReplay(const QString &id);
     /* One output's hotkeys, kept with it in the profile. */
     Q_INVOKABLE void setOutputHotkeys(const QString &id, const QString &action, const QStringList &keys);
@@ -345,6 +365,7 @@ private:
     QVariantMap m_levels;
     std::vector<Monitor> m_monitors{Monitor{QStringLiteral("mon1"), QString(), QString()}};
     bool m_monitorMaster = false;
+    QString m_virtualCameraOutput;
     double m_masterVolumeDb = 0.0;
     bool m_monitorPreview = false;
     std::array<std::shared_ptr<flux::broadcaster::media::AudioMonitor>, flux::broadcaster::media::kMonitorBuses>

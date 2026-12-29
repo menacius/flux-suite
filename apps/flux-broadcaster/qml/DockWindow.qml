@@ -41,10 +41,25 @@ ApplicationWindow {
         if (!wanted)
             hide()
         else if (!visible && manager.ready) {
-            if (wantsMaximized)
+            if (manager.windowsFullScreen)
+                showFullScreen()
+            else if (wantsMaximized)
                 showMaximized()
             else
                 show()
+        }
+    }
+    readonly property bool followFullScreen: manager.windowsFullScreen
+    onFollowFullScreenChanged: {
+        if (!visible)
+            return
+        if (followFullScreen)
+            showFullScreen()
+        else if (visibility === Window.FullScreen) {
+            if (wantsMaximized)
+                showMaximized()
+            else
+                showNormal()
         }
     }
     /* Writes its place into the layout's entry. */

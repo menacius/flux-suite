@@ -139,6 +139,11 @@ ApplicationWindow {
             () => OutputController.toggleLive(), hotkeys.live)
         add(general, "record", OutputController.recording ? qsTr("Stop recording") : qsTr("Start recording"),
             () => OutputController.toggleKind("record"), hotkeys.record)
+        add(general, OutputController.recordingPaused ? "play" : "pause",
+            OutputController.recordingPaused ? qsTr("Resume recording") : qsTr("Pause recording"),
+            () => OutputController.toggleRecordingPause(), hotkeys.recordPause, OutputController.recording)
+        add(general, "source-camera", OutputController.virtualCamera ? qsTr("Stop the virtual camera") : qsTr("Start the virtual camera"),
+            () => OutputController.toggleVirtualCamera(), hotkeys.virtualCamera)
         add(general, "replay", qsTr("Save replay buffers"), () => window.saveReplays(), hotkeys.replay)
         add(general, "remove", qsTr("Stop every output"), () => OutputController.stopAll(), "", OutputController.live
             || OutputController.recording)
@@ -272,6 +277,11 @@ ApplicationWindow {
         id: workspaceMenu
         onTransitionTableRequested: transitionsDock.openTable()
         onSwitcherRequested: switcherWindow.open()
+        onObsImportRequested: obsImportWindow.open()
+    }
+    ObsImportWindow {
+        id: obsImportWindow
+        transientParent: window
     }
 
     OutputSettingsPopup { id: outputSettings }
@@ -449,12 +459,31 @@ ApplicationWindow {
             }
             Rectangle { width: 1; height: 24; color: Theme.border }
             FluxButton {
+                text: qsTr("Virtual Camera")
+                iconName: "source-camera"
+                tone: OutputController.virtualCamera ? Theme.accent : Theme.button
+                toneHover: OutputController.virtualCamera ? Theme.accentHover : Theme.hover
+                textColor: OutputController.virtualCamera ? Theme.onAccent : Theme.text
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("The program as a camera in Zoom, Teams, Discord or a browser: choose “Flux Broadcaster Virtual Camera” there")
+                onClicked: OutputController.toggleVirtualCamera()
+            }
+            FluxButton {
                 text: OutputController.recording ? qsTr("Stop recording") : qsTr("Record")
                 iconName: "record"
                 tone: OutputController.recording ? Theme.liveDim : Theme.button
                 textColor: OutputController.recording ? Theme.bright : Theme.text
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Starts or stops every recording output")
                 onClicked: OutputController.toggleKind("record")
+            }
+            FluxButton {
+                visible: OutputController.recording
+                text: OutputController.recordingPaused ? qsTr("Resume") : qsTr("Pause")
+                iconName: OutputController.recordingPaused ? "play" : "pause"
+                tone: OutputController.recordingPaused ? Theme.warning : Theme.button
+                textColor: OutputController.recordingPaused ? Theme.onAccent : Theme.text
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Holds every recording: what happens meanwhile is left out of the file")
+                onClicked: OutputController.toggleRecordingPause()
             }
             FluxButton {
                 id: goLiveButton
@@ -1128,6 +1157,7 @@ ApplicationWindow {
                             onEnableRequested: (on) => OutputController.setOutputSetting(modelData.id, "enabled", on)
                             onSettingsRequested: outputSettings.edit(modelData.id)
                             onSaveRequested: OutputController.saveReplay(modelData.id)
+                            onPauseRequested: OutputController.toggleOutputPause(modelData.id)
                         }
                     }
                 }

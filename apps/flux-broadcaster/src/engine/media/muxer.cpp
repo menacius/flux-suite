@@ -133,6 +133,94 @@ MuxerStats Muxer::stats() const
     return m_stats;
 }
 
+void Muxer::pause()
+{
+    std::lock_guard lock(m_mutex);
+    if (m_settings.network || m_pause == Pause::Paused)
+        return;
+    if (m_pause == Pause::None)
+        m_videoCut = false;
+    m_pause = Pause::Paused;
+    m_pausedAt = now_seconds();
+    m_resumeAudio.clear();
+}
+
+void Muxer::resume()
+{
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_pause != Pause::Paused)
+            return;
+        m_pause = Pause::Resuming;
+        m_resumedAt = now_seconds();
+    }
+    if (m_requestKeyframe)
+        m_requestKeyframe();
+}
+
+void Muxer::accept(const PacketPtr &packet)
+{
+    const bool video = packet->type == MediaType::Video;
+    if (m_pause != Pause::None) {
+        /* The encoders run behind the clock: what was captured before the
+         * pause still arrives, and belongs in the file. */
+        if (packet->time < m_pausedAt && (!video || !m_videoCut)) {
+            queue(packet);
+            return;
+        }
+        if (video)
+            m_videoCut = true;
+        if (m_pause == Pause::Paused)
+            return;
+        if (!video) {
+            m_resumeAudio.push_back(packet);
+            while (m_resumeAudio.size() > 300)
+                m_resumeAudio.pop_front();
+            return;
+        }
+        if (!packet->keyframe || packet->time < m_resumedAt)
+            return;
+        if (m_videoEnd != INT64_MIN) {
+            m_videoShift += packet->pts - m_videoEnd;
+            m_audioShift = av_rescale_q(m_videoShift, time_base(m_video), time_base(m_audio));
+        }
+        m_pause = Pause::None;
+        queue(packet);
+        for (const PacketPtr &audio : m_resumeAudio)
+            if (audio->time >= packet->time)
+                queue(audio);
+        m_resumeAudio.clear();
+        return;
+    }
+    queue(packet);
+}
+
+void Muxer::queue(const PacketPtr &packet)
+{
+    const bool video = packet->type == MediaType::Video;
+    const std::int64_t shift = video ? m_videoShift : m_audioShift;
+    if (video) {
+        const std::int64_t frame =
+            packet->duration > 0 ? packet->duration
+                                 : av_rescale_q(1, AVRational{int(m_video.fpsDen), int(std::max(1u, m_video.fpsNum))},
+                                                time_base(m_video));
+        m_videoEnd = std::max(m_videoEnd, packet->pts + frame);
+    } else {
+        /* An audio frame across the join would overlap the one before it. */
+        if (m_audioEnd != INT64_MIN && packet->pts - shift < m_audioEnd - packet->duration / 2)
+            return;
+        m_audioEnd = packet->pts - shift + packet->duration;
+    }
+    if (shift == 0) {
+        m_queue.push_back(packet);
+        return;
+    }
+    auto moved = std::make_shared<EncodedPacket>(*packet);
+    moved->pts -= shift;
+    moved->dts -= shift;
+    m_queue.push_back(std::move(moved));
+}
+
 void Muxer::push(const PacketPtr &packet)
 {
     {
@@ -145,7 +233,7 @@ void Muxer::push(const PacketPtr &packet)
             }
             m_dropUntilKeyframe = false;
         }
-        m_queue.push_back(packet);
+        accept(packet);
 
         /* Congestion: the oldest queued video is too old. */
         if (m_settings.network) {
