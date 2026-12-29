@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "suiteVersion": "2027 - v0.8.90-alpha",
+  "suiteVersion": "2027 - v0.8.92-alpha",
   "channel": "Alpha",
   "products": [
     {
@@ -99,14 +99,14 @@
       "name": "Flux Broadcaster",
       "tagline": "Live production and streaming",
       "description": "Mix scenes, sources and audio, then stream and record with GPU compositing and Flux Motion titles.",
-      "version": "2027 - v0.8.90-alpha",
+      "version": "2027 - v0.8.92-alpha",
       "accent": "#2f7df6",
       "glyph": "FB",
       "icon": ":/flux/icons/flux-broadcaster.svg",
-      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v0.8.90-alpha_windows-x64.zip",
+      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v0.8.92-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "c064b4c216ba051169fbc883822e8ddad731bbe312521555012a7654650c6caf",
-      "size": 89514367,
+      "sha256": "f7760da10990955b47f7380fb8c48a3941b027acb0ad182a60bdc8b92fcdf03f",
+      "size": 91175264,
       "installFolder": "Flux Broadcaster",
       "executable": "Flux Broadcaster.exe",
       "platforms": [
@@ -116,15 +116,15 @@
       "kind": "application",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2027 - v0.8.80-alpha",
-        "version": "2027 - v0.8.90-alpha",
+        "fromVersion": "2027 - v0.8.90-alpha",
+        "version": "2027 - v0.8.92-alpha",
         "entries": [
-          "Video encoder (NVENC, Media Foundation or x264) and graphics card per output, encoding profiles and an internet speed test.",
-          "Playlists and file sections in media sources; camera settings as in OBS; audio fades in transitions.",
-          "Docks in windows of their own; online themes and plugins.",
-          "Fewer lost and repeated frames, and a faster start.",
-          "Plugins can have hotkeys of their own (the new Presentation plugin uses them).",
-          "Update together with Flux Motion."
+          "Virtual camera with sound, game capture, multiview, screenshots and recording pause.",
+          "Several audio tracks, split files, remux, stream delay, subtitles and import from OBS Studio.",
+          "VST3 effects, sidechain, media speed and frame blending, RIST, scale filters.",
+          "NVIDIA noise removal and video effects (with NVIDIA's SDKs installed).",
+          "Shadows and other effects are no longer cut at a source's box.",
+          "Safe mode, browser Interact and docks, date and time in the status bar."
         ]
       }
     },
