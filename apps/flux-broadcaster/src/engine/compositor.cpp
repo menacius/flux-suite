@@ -1,5 +1,6 @@
 #include "compositor.h"
 
+#include "nvidia-vfx.h"
 #include "plugins/video-filters.h"
 
 #include "luma-wipes.h"
@@ -136,6 +137,43 @@ DrawConstants layer_constants(const Canvas &canvas, const LayerTransform &t, con
     k.color[1] = toneMapHdr ? 1.0f : 0.0f;
     k.color[2] = picture.layout == PixelLayout::Nv12 ? float(picture.yuv) : picture.peak;
     return k;
+}
+
+/* A layer whose effects draw outside its picture: the quad grows by the
+ * margin on each side that is not cropped, and reads the larger texture. */
+void spread_layer(const Canvas &canvas, LayerTransform t, const SourcePicture &of, SourcePicture &picture,
+                  DrawConstants &constants, bool toneMapHdr)
+{
+    const float sw = float(std::max(1u, of.width)), sh = float(std::max(1u, of.height));
+    const float u0 = t.cropLeft / sw, u1 = 1.0f - t.cropRight / sw;
+    const float v0 = t.cropTop / sh, v1 = 1.0f - t.cropBottom / sh;
+    if (u1 - u0 <= 0.0f || v1 - v0 <= 0.0f)
+        return;
+    const float left = t.cropLeft <= 0.0f ? of.spreadX : 0.0f, right = t.cropRight <= 0.0f ? of.spreadX : 0.0f;
+    const float top = t.cropTop <= 0.0f ? of.spreadY : 0.0f, bottom = t.cropBottom <= 0.0f ? of.spreadY : 0.0f;
+    /* The same on the screen: a flipped picture's margins change sides. */
+    const float perU = t.width / (u1 - u0), perV = t.height / (v1 - v0);
+    const float toLeft = (t.flipH ? right : left) * perU, toRight = (t.flipH ? left : right) * perU;
+    const float up = (t.flipV ? bottom : top) * perV, down = (t.flipV ? top : bottom) * perV;
+    const float angle = t.rotation * kPi / 180.0f, c = std::cos(angle), s = std::sin(angle);
+    const float dx = (toRight - toLeft) * 0.5f, dy = (down - up) * 0.5f;
+    const float cx = t.x + t.width * 0.5f + c * dx - s * dy, cy = t.y + t.height * 0.5f + s * dx + c * dy;
+    t.width += toLeft + toRight;
+    t.height += up + down;
+    t.x = cx - t.width * 0.5f;
+    t.y = cy - t.height * 0.5f;
+    constants = layer_constants(canvas, t, of, toneMapHdr);
+    const float wide = 1.0f + 2.0f * of.spreadX, high = 1.0f + 2.0f * of.spreadY;
+    float *uv = constants.uvRect;
+    uv[0] = (u0 - left + of.spreadX) / wide;
+    uv[2] = (u1 + right + of.spreadX) / wide;
+    uv[1] = (v0 - top + of.spreadY) / high;
+    uv[3] = (v1 + bottom + of.spreadY) / high;
+    if (t.flipH)
+        std::swap(uv[0], uv[2]);
+    if (t.flipV)
+        std::swap(uv[1], uv[3]);
+    picture.texture = of.spread;
 }
 
 DrawConstants full_target()
@@ -597,9 +635,25 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
         current = decoded;
     }
 
+    /* What effects draw outside the source's picture (a shadow) has a margin
+     * around it, which only the layer shows. */
+    const bool spreads = owner.starts_with("source:");
+    std::uint32_t padX = 0, padY = 0;
+    int place = -1;
     for (const VideoFilter &filter : filters) {
+        ++place;
         if (!filter.enabled)
             continue;
+        if (filter.kind.starts_with("nvidia_")) {
+            const std::uint32_t before = desc.width;
+            current = applyNvidiaFilter(frame, filter, current, desc, name,
+                                        owner + "#" + std::to_string(place));
+            if (desc.width != before) { /* super resolved: the margin with it */
+                padX = std::uint32_t(std::uint64_t(padX) * desc.width / before);
+                padY = std::uint32_t(std::uint64_t(padY) * desc.width / before);
+            }
+            continue;
+        }
         if (VideoEffects::handles(filter.kind)) {
             if (!m_effects)
                 m_effects = m_effectsMaking.valid() ? m_effectsMaking.get()
@@ -607,7 +661,23 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
             RGHandle mask;
             if (filter.kind == "dynamic_mask")
                 mask = maskPicture(frame, SourceId(filter.value("source", 0.0)), toneMapHdr);
-            current = m_effects->apply(frame.graph, filter, current, desc, name, mask);
+            if (spreads) {
+                auto [x, y] = VideoEffects::spread(filter, desc.width - 2 * padX, desc.height - 2 * padY, padX, padY);
+                /* Within what a texture can be. */
+                x = std::min(x, (16384 - (desc.width - 2 * padX)) / 2);
+                y = std::min(y, (16384 - (desc.height - 2 * padY)) / 2);
+                if (x > padX || y > padY) {
+                    x = std::max(x, padX);
+                    y = std::max(y, padY);
+                    desc.width += 2 * (x - padX);
+                    desc.height += 2 * (y - padY);
+                    current = m_effects->window(frame.graph, current, desc, -int(x - padX), -int(y - padY),
+                                                name + " margin");
+                    padX = x;
+                    padY = y;
+                }
+            }
+            current = m_effects->apply(frame.graph, filter, current, desc, name, mask, padX, padY);
             continue;
         }
         ID3D12Resource *lutTexture = nullptr;
@@ -651,7 +721,76 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
     result.format = kCanvasFormat;
     result.width = input.width;
     result.height = input.height;
+    if (padX || padY) {
+        const RGTextureDesc inner{desc.width - 2 * padX, desc.height - 2 * padY, kCanvasFormat};
+        result.spread = current;
+        result.spreadX = float(padX) / float(inner.width);
+        result.spreadY = float(padY) / float(inner.height);
+        /* Built only if something reads it. */
+        result.texture = m_effects->window(frame.graph, current, inner, int(padX), int(padY), name + " without margin");
+    }
     return result;
+}
+
+RGHandle Compositor::applyNvidiaFilter(SourceFrameContext &frame, const VideoFilter &filter, RGHandle from,
+                                       RGTextureDesc &desc, const std::string &name, const std::string &key)
+{
+    using Kind = NvidiaVideoEffects::Kind;
+    const CompositorPipelines &pipelines = frame.pipelines;
+    const int choice = int(filter.value("mode", 0.0));
+    Kind kind = Kind::ArtifactReduction;
+    float scale = 1.0f;
+    int mode = choice;
+    if (filter.kind == "nvidia_background") {
+        kind = filter.value("effect", 0.0) > 0.5 ? Kind::BlurBackground : Kind::RemoveBackground;
+    } else if (filter.kind == "nvidia_denoise") {
+        kind = Kind::Denoise;
+    } else if (filter.kind == "nvidia_upscale") {
+        kind = Kind::SuperResolution;
+        static constexpr float kScales[] = {4.0f / 3.0f, 1.5f, 2.0f, 3.0f, 4.0f};
+        scale = kScales[std::clamp(int(filter.value("factor", 1.0)), 0, 4)];
+    } else if (filter.kind != "nvidia_cleanup") {
+        return from;
+    }
+    const NvidiaVideoEffects::Request request = NvidiaVideoEffects::instance().update(
+        frame.context, frame.graph, key, kind, std::clamp(mode, 0, 1), scale,
+        float(filter.value("strength", 0.5)), desc.width, desc.height);
+
+    if (request.picture.valid()) {
+        const RGHandle picture = request.picture;
+        frame.graph.addPass(name + " to NVIDIA", [from, picture, &pipelines](PassContext &pass) {
+            ID3D12GraphicsCommandList *list = pass.list();
+            bind_target(pass, picture, pipelines);
+            list->SetPipelineState(pipelines.get(Pipeline::MonitorAlpha));
+            list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                                 pass.srvTable({pass.srv(from), pass.srv(from)}));
+            const DrawConstants k = full_target();
+            list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4,
+                                                &k, 0);
+            list->DrawInstanced(4, 1, 0, 0);
+        }).read(from).write(picture);
+    }
+    if (!request.result.valid())
+        return from; /* as it is until the first result */
+
+    /* Back into canvas units; a super resolved picture stays that large. */
+    desc.width = request.resultDesc.width;
+    desc.height = request.resultDesc.height;
+    const RGHandle next = frame.graph.createTexture(desc, name + " " + filter.kind);
+    const RGHandle result = request.result;
+    frame.graph.addPass(name + " from NVIDIA", [result, next, &pipelines](PassContext &pass) {
+        ID3D12GraphicsCommandList *list = pass.list();
+        bind_target(pass, next, pipelines);
+        list->SetPipelineState(pipelines.get(Pipeline::DecodeRgba));
+        list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                             pass.srvTable({pass.srv(result), pass.srv(result)}));
+        DrawConstants k = full_target();
+        k.color[0] = 1.0f;
+        list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter, sizeof(DrawConstants) / 4,
+                                            &k, 0);
+        list->DrawInstanced(4, 1, 0, 0);
+    }).read(result).write(next);
+    return next;
 }
 
 RGHandle Compositor::maskPicture(SourceFrameContext &frame, SourceId id, bool toneMapHdr)
@@ -938,6 +1077,8 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
         std::vector<Draw> &out = group ? grouped : draws;
         const auto layerDraw = [&](const SourcePicture &of, const LayerTransform &at) {
             Draw draw{of, layer_constants(targetSize, at, of, toneMapHdr)};
+            if (of.spread.valid())
+                spread_layer(targetSize, at, of, draw.picture, draw.constants, toneMapHdr);
             draw.blend = layer->blend;
             draw.constants.color[3] = CompositorPipelines::blend_output(layer->blend);
             return draw;
@@ -965,7 +1106,7 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
         }
         /* FSR 1 where the layer is drawn larger than its (cropped) picture; the
          * scale filters wherever it is drawn at another size. */
-        if (transform.scaling != LayerScaling::Bilinear) {
+        if (transform.scaling != LayerScaling::Bilinear && !pic->spread.valid()) {
             const std::uint32_t w = std::uint32_t(std::lround(std::abs(placed.width)));
             const std::uint32_t h = std::uint32_t(std::lround(std::abs(placed.height)));
             const float cropW = float(pic->width) - transform.cropLeft - transform.cropRight;

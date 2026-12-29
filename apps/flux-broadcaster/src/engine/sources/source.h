@@ -70,6 +70,11 @@ struct SourcePicture {
     float peak = 1.0f;
     std::uint32_t yuv = 0; /* Nv12: kYuv flags */
     bool flipped = false;  /* RGB pictures whose first row is the bottom one (OpenGL) */
+    /* A filtered picture with what its effects draw outside it (a shadow):
+     * larger than the picture by these parts of its size on each side. Only
+     * a layer draws it; everything else takes `texture`. */
+    RGHandle spread{};
+    float spreadX = 0.0f, spreadY = 0.0f;
 };
 
 /* Render thread: a source that took long says where the time went, for the

@@ -797,6 +797,7 @@ private:
     QVariantList dynamicMaskParams() const;
     QVariantList customShaderParams() const;
     QVariantList nvidiaFilterKinds() const;
+    QVariantList nvidiaVideoFilterKinds() const;
 
     QVariantMap m_pluginDockBadges;
     QVariantList m_pluginActions;

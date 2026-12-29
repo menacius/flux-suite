@@ -4254,6 +4254,58 @@ Click to measure the integrated loudness again.</source>
         <source>forced</source>
         <translation>forced</translation>
     </message>
+    <message>
+        <source>NVIDIA</source>
+        <translation>NVIDIA</translation>
+    </message>
+    <message>
+        <source>Background removal (NVIDIA)</source>
+        <translation>Αφαίρεση φόντου (NVIDIA)</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Αφαίρεση</translation>
+    </message>
+    <message>
+        <source>Best</source>
+        <translation>Καλύτερη</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Γρήγορη</translation>
+    </message>
+    <message>
+        <source>Blur amount</source>
+        <translation>Ένταση θολώματος</translation>
+    </message>
+    <message>
+        <source>Artifact reduction (NVIDIA)</source>
+        <translation>Μείωση ατελειών συμπίεσης (NVIDIA)</translation>
+    </message>
+    <message>
+        <source>Gentle</source>
+        <translation>Ήπια</translation>
+    </message>
+    <message>
+        <source>Strong</source>
+        <translation>Ισχυρή</translation>
+    </message>
+    <message>
+        <source>Video noise removal (NVIDIA)</source>
+        <translation>Αφαίρεση θορύβου εικόνας (NVIDIA)</translation>
+    </message>
+    <message>
+        <source>Super resolution (NVIDIA)</source>
+        <translation>Super resolution (NVIDIA)</translation>
+    </message>
+    <message>
+        <source>Compressed</source>
+        <translation>Συμπιεσμένη</translation>
+    </message>
+    <message>
+        <source>Clean</source>
+        <translation>Καθαρή</translation>
+    </message>
 </context>
 <context>
     <name>FilterList</name>
@@ -6853,7 +6905,7 @@ Click to measure the integrated loudness again.</source>
     </message>
     <message>
         <location line="+77"/>
-        <source>Loading the NVIDIA noise removal model…</source>
+        <source>Loading the NVIDIA model…</source>
         <translation>Φόρτωση του μοντέλου αφαίρεσης θορύβου της NVIDIA…</translation>
     </message>
 </context>

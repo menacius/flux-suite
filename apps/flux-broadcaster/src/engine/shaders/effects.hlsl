@@ -249,6 +249,17 @@ float4 ps_inset(VSOut i) : SV_Target
     return straight(sum / 16.0);
 }
 
+// A part of the picture from f[0].xy on, the size of the target; transparent
+// where it is not (a negative start adds a margin around it).
+float4 ps_window(VSOut i) : SV_Target
+{
+    int2 size = int2(size_of(tex0));
+    int2 p = int2(i.position.xy) + int2(f[0].xy);
+    if (any(p < 0) || any(p >= size))
+        return 0.0;
+    return tex0.Load(int3(p, 0));
+}
+
 // The distance field by jump flooding (Rong and Tan). Each pixel keeps the
 // offset to the nearest pixel inside the shape (xy) and outside it (zw).
 static const float kNone = 4096.0;
@@ -438,7 +449,8 @@ float4 ps_color_grade(VSOut i) : SV_Target
 // ---- 3D transform ----
 // f[0..2].xyz: the rows of the map from screen coordinates (x across by the
 // aspect, y down, -1..1 high) to the picture's (u, v in -1..1) with its
-// depth; f[3].x the aspect.
+// depth; f[3].x the picture's aspect, f[3].yz the margin around it (px), which
+// is part of what is mapped and of where it may land.
 float4 ps_transform(VSOut i) : SV_Target
 {
     float2 size = size_of(tex0);
@@ -448,11 +460,12 @@ float4 ps_transform(VSOut i) : SV_Target
     for (int y = 0; y < 4; ++y)
         for (int x = 0; x < 4; ++x) {
             float2 pixel = i.position.xy + (float2(x, y) + 0.5) / 4.0 - 0.5;
-            float3 screen = float3((pixel / size * 2.0 - 1.0) * float2(aspect, 1.0), 1.0);
+            float2 inner = size - 2.0 * f[3].yz;
+            float3 screen = float3(((pixel - f[3].yz) / inner * 2.0 - 1.0) * float2(aspect, 1.0), 1.0);
             float3 r = float3(dot(f[0].xyz, screen), dot(f[1].xyz, screen), dot(f[2].xyz, screen));
             if (r.z <= 1e-6)
                 continue;
-            float2 uv = r.xy / r.z * 0.5 + 0.5;
+            float2 uv = ((r.xy / r.z * 0.5 + 0.5) * inner + f[3].yz) / size;
             if (all(uv >= 0.0) && all(uv <= 1.0)) {
                 float4 c = sample0(uv);
                 sum += float4(c.rgb * c.a, c.a);

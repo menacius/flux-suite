@@ -1,6 +1,7 @@
 #include "vst3-catalog.h"
 #include "engine-controller.h"
 #include "engine/media/nvidia-afx.h"
+#include "engine/nvidia-vfx.h"
 #include "language.h"
 
 #include "engine/media/asio-input.h"
@@ -2846,6 +2847,29 @@ QVariantList EngineController::nvidiaFilterKinds() const
                          param(QStringLiteral("intensity"), tr("Amount"), QStringLiteral("number"), 0, 1, 0.01, 1)})};
 }
 
+QVariantList EngineController::nvidiaVideoFilterKinds() const
+{
+    if (!flux::broadcaster::engine::nvidia_video_effects_available())
+        return {};
+    const QString number = QStringLiteral("number"), effect = QStringLiteral("effect"),
+                  mode = QStringLiteral("mode");
+    return grouped(tr("NVIDIA"), {
+        filter_kind(QStringLiteral("nvidia_background"), tr("Background removal (NVIDIA)"),
+                    {choiceParam(effect, tr("Background"), {tr("Remove"), tr("Blur")}, 0),
+                     choiceParam(mode, tr("Quality"), {tr("Best"), tr("Fast")}, 0),
+                     when(param(QStringLiteral("strength"), tr("Blur amount"), number, 0, 1, 0.05, 0.5), effect, {1})}),
+        filter_kind(QStringLiteral("nvidia_cleanup"), tr("Artifact reduction (NVIDIA)"),
+                    {choiceParam(mode, tr("Strength"), {tr("Gentle"), tr("Strong")}, 0)}),
+        filter_kind(QStringLiteral("nvidia_denoise"), tr("Video noise removal (NVIDIA)"),
+                    {choiceParam(mode, tr("Strength"), {tr("Gentle"), tr("Strong")}, 0)}),
+        filter_kind(QStringLiteral("nvidia_upscale"), tr("Super resolution (NVIDIA)"),
+                    {choiceParam(QStringLiteral("factor"), tr("Scale"),
+                                 {QStringLiteral("1.33×"), QStringLiteral("1.5×"), QStringLiteral("2×"),
+                                  QStringLiteral("3×"), QStringLiteral("4×")}, 1),
+                     choiceParam(mode, tr("Picture"), {tr("Compressed"), tr("Clean")}, 0)}),
+    });
+}
+
 QVariantList EngineController::filterKinds(const QString &type) const
 {
     const QString number = QStringLiteral("number"), color = QStringLiteral("color"), file = QStringLiteral("file");
@@ -2948,6 +2972,7 @@ QVariantList EngineController::filterKinds(const QString &type) const
         + grouped(tr("Advanced"), {
             filter_kind(QStringLiteral("custom_shader"), tr("Custom shader"), customShaderParams()),
         })
+        + nvidiaVideoFilterKinds()
         + grouped(tr("Plugins"), pluginVideoFilterKinds());
 }
 

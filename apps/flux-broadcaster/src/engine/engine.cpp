@@ -1,5 +1,6 @@
 #include "engine.h"
 
+#include "nvidia-vfx.h"
 #include "plugins/video-filters.h"
 
 #include "media/media-clock.h"
@@ -69,6 +70,7 @@ Engine::~Engine()
     stop();
     m_context->waitForGpu();
     PluginVideoFilters::instance().clear();
+    NvidiaVideoEffects::instance().clear();
     {
         std::lock_guard lock(m_reaperMutex);
         m_reaperStop = true;
@@ -1815,6 +1817,7 @@ void Engine::renderFrame(const RenderState &state, double time)
         return found == sources.end() ? nullptr : found->second.get();
     };
     PluginVideoFilters::instance().beginFrame(*m_context, state);
+    NvidiaVideoEffects::instance().beginFrame(*m_context);
     m_compositor.beginFrame(state);
     /* The monitors are SDR: HDR sources are tone mapped in this canvas. */
     m_compositor.buildCanvas(frame, state, view, targets, m_ringWidth, m_ringHeight, lookup, true);
@@ -1966,6 +1969,7 @@ void Engine::renderFrame(const RenderState &state, double time)
     for (const ThumbSlot *used : shotSlots)
         copyToReadback(list, *used);
     PluginVideoFilters::instance().record(list);
+    NvidiaVideoEffects::instance().record(list);
 
     m_context->endGpuTimer(list);
     const std::uint64_t fence = m_context->endFrame();
@@ -1983,6 +1987,7 @@ void Engine::renderFrame(const RenderState &state, double time)
                 shot.slot.pending = true;
             }
     PluginVideoFilters::instance().submitted(fence);
+    NvidiaVideoEffects::instance().submitted(fence);
     for (const auto &[signal, value] : frame.afterSubmit)
         m_context->queue()->Signal(signal.Get(), value);
     m_pool->endFrame(fence);

@@ -1431,7 +1431,7 @@ ApplicationWindow {
                 visible: window.stats.nvidiaLoading === true
                 spacing: 8
                 Text {
-                    text: qsTr("Loading the NVIDIA noise removal model…")
+                    text: qsTr("Loading the NVIDIA model…")
                     color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
                 }
                 Rectangle {

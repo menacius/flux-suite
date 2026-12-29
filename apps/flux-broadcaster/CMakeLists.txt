@@ -129,6 +129,7 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/audio-mixer.cpp
     src/engine/media/audio-filters.cpp
     src/engine/media/nvidia-afx.cpp
+    src/engine/nvidia-vfx.cpp
     src/engine/media/audio-filters.h
     src/engine/media/time-stretch.cpp
     src/engine/media/time-stretch.h
@@ -319,7 +320,7 @@ foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_
     list(APPEND FLUX_BROADCASTER_SHADER_HEADERS "${header}")
 endforeach()
 set(FLUX_BROADCASTER_EFFECTS_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/effects.hlsl")
-foreach(entry vs_full ps_premultiply ps_down ps_blur ps_kawase_down ps_kawase_up ps_motion ps_blur_composite ps_shape_mask ps_inset ps_sdf_seed ps_sdf_flood ps_sdf_distance ps_sdf_composite ps_color_grade ps_transform ps_stylize)
+foreach(entry vs_full ps_premultiply ps_down ps_blur ps_kawase_down ps_kawase_up ps_motion ps_blur_composite ps_shape_mask ps_inset ps_window ps_sdf_seed ps_sdf_flood ps_sdf_distance ps_sdf_composite ps_color_grade ps_transform ps_stylize)
     if(entry MATCHES "^vs_")
         set(profile vs_5_1)
     else()

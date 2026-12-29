@@ -31,6 +31,11 @@ production.
 
 - NVIDIA noise and echo removal as an audio filter, on an RTX card with
   NVIDIA's Audio Effects SDK installed (not distributed with us).
+- NVIDIA video filters, on an RTX card with NVIDIA's Video Effects SDK
+  installed (not distributed with us): background removal or blur, artifact
+  reduction, video noise removal and super resolution.
+- A source's shadow, glow, outline, blur and 3D transform are drawn beyond
+  the source's box instead of being cut at its edges.
 - Scale filters for layers: point, bicubic, Lanczos and area besides bilinear
   and FSR 1.
 

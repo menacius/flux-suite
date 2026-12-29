@@ -235,6 +235,10 @@ Outputs (phase 2):
   media source with a rist:// address).
 - NVIDIA noise and room echo removal as an audio filter, on an RTX GPU with
   NVIDIA's Audio Effects redistributable installed (not shipped with us).
+- NVIDIA video filters, on an RTX GPU with NVIDIA's Video Effects
+  redistributable installed (not shipped with us): background removal or blur
+  (from 512 × 288), artifact reduction, video noise removal and super
+  resolution. The filtered picture runs a few frames behind.
 - Date and time in the status bar (Settings), always or only in full screen.
 - Layer scale filtering: point, bicubic, Lanczos and area besides bilinear
   and FSR 1.
