@@ -243,6 +243,10 @@ public:
     Q_INVOKABLE void adoptWindow(QQuickWindow *window);
     Q_INVOKABLE void setProjector(int id, const QString &kind, int sceneId, int canvas, int width, int height, int fps);
     Q_INVOKABLE void removeProjector(int id);
+    /* The program or the preview ("preview") as a PNG in `folder`; empty:
+     * Pictures/Flux Broadcaster. screenshotSaved or lastError follows. */
+    Q_INVOKABLE void takeScreenshot(const QString &which, const QString &folder = {});
+    Q_INVOKABLE QString screenshotFolder(const QString &chosen = {}) const;
     /* The canvas the monitors show. */
     Q_INVOKABLE double canvasAspectOf(int canvas) const;
     Q_INVOKABLE int viewCanvasId() const { return int(m_viewCanvas); }
@@ -718,6 +722,7 @@ public:
     Q_INVOKABLE int graphicsCall(const QString &command, const QVariantList &args = {});
 
 signals:
+    void screenshotSaved(const QString &path);
     void historyChanged();
     /* Another collection was opened: its teleprompter text. */
     void prompterTextLoaded();

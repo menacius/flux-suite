@@ -215,6 +215,12 @@ Outputs (phase 2):
   right click on a monitor, or a scene's menu; full screen on a display or in a
   window. Settings → Projectors: resolution, frame rate, always on top, mouse
   pointer, window without a title bar, reopening projector windows at the next start.
+- Multiview: the preview, the program and the scenes on a display or in a
+  window (Settings → Projectors → Multiview: layout, frame rate of the scenes,
+  names, on-air frames, which scenes). A click on a scene switches to it.
+- Screenshots of the program or the preview: the button over each monitor or a
+  hotkey. PNG at the canvas's size, in Pictures/Flux Broadcaster unless another
+  folder is chosen (Settings → General).
 - Performance stats dock: graphs of CPU, GPU, memory and GPU memory use, the
   program's and the computer's, engine rate against the canvas's, GPU and CPU
   time per frame against the frame's budget, missed and skipped frames; a

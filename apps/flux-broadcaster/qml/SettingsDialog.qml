@@ -26,6 +26,7 @@ FluxWindow {
 
     property int page: 0
     property int projectorTab: 0
+    signal multiviewRequested()
     /* In the order of the pages in the StackLayout below. */
     readonly property var pages: [
         { key: "general", icon: "settings", label: qsTr("General") },
@@ -151,6 +152,12 @@ FluxWindow {
         title: qsTr("Folder for new recordings")
         currentFolder: "file:///" + (dialog.values.recordFolder || "")
         onAccepted: AppSettings.setValue("recordFolder", decodeURIComponent(selectedFolder.toString().replace(/^file:\/{3}/, "")))
+    }
+
+    FolderDialog {
+        id: screenshotDialog
+        title: qsTr("Folder for screenshots")
+        onAccepted: AppSettings.setValue("screenshotFolder", decodeURIComponent(selectedFolder.toString().replace(/^file:\/{3}/, "")))
     }
 
     windowContent: RowLayout {
@@ -328,6 +335,21 @@ FluxWindow {
                             FluxButton { text: qsTr("Browse…"); compact: true; onClicked: folderDialog.open() }
                         }
                         Hint { text: qsTr("Outputs you already have keep their own folder (their settings).") }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Folder for screenshots") }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Field {
+                                Layout.fillWidth: true
+                                readOnly: true
+                                text: EngineController.screenshotFolder(dialog.values.screenshotFolder || "").replace(/\//g, "\\")
+                            }
+                            FluxButton { text: qsTr("Browse…"); compact: true; onClicked: screenshotDialog.open() }
+                        }
                     }
                     Divider {}
                     ColumnLayout {
@@ -956,7 +978,7 @@ FluxWindow {
                         live: dialog.visible && dialog.page === dialog.pageOf("projectors")
                     }
                     FormTabs {
-                        labels: [qsTr("Timers"), qsTr("Options")]
+                        labels: [qsTr("Timers"), qsTr("Multiview"), qsTr("Options")]
                         current: dialog.projectorTab
                         controlled: true
                         onPicked: (index) => {
@@ -976,9 +998,11 @@ FluxWindow {
                         StackLayout {
                             width: projectorScroll.availableWidth - 12
                             /* The shown tab's height, not the longest one's. */
-                            height: currentIndex === 0 ? timersTab.implicitHeight : optionsTab.implicitHeight
+                            height: currentIndex === 0 ? timersTab.implicitHeight
+                                    : currentIndex === 1 ? multiviewTab.implicitHeight : optionsTab.implicitHeight
                             currentIndex: dialog.projectorTab
                             TimersSettings { id: timersTab }
+                            MultiviewSettings { id: multiviewTab; onOpenRequested: dialog.multiviewRequested() }
                             ColumnLayout {
                                 id: optionsTab
                                 spacing: 14

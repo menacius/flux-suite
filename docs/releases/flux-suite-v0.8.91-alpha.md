@@ -26,6 +26,12 @@ production.
 - A Game Capture source for any full-screen application or a chosen window,
   with the game's sound. OBS Studio does not have to be installed.
 
+### Multiview and screenshots
+
+- A multiview of the preview, the program and the scenes, on a display or in a
+  window (Settings → Projectors → Multiview).
+- Screenshots of the program or the preview, with a button or a hotkey.
+
 ### Recording
 
 - A recording can be paused and resumed in the same file.

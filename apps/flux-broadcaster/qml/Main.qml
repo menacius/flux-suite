@@ -258,6 +258,7 @@ ApplicationWindow {
     Connections {
         target: EngineController
         function onLastErrorChanged() { window.toastMessage = EngineController.lastError; toast.show() }
+        function onScreenshotSaved(path) { window.toastMessage = qsTr("Screenshot saved: %1").arg(path); toast.show() }
         function onPluginSettingsRequested(key) {
             settingsDialog.page = settingsDialog.pageOf(key)
             settingsDialog.open()
@@ -1202,6 +1203,7 @@ ApplicationWindow {
     SourceSettingsWindow { id: sourceSettings }
     SettingsDialog {
         id: settingsDialog
+        onMultiviewRequested: projectorManager.open("multiview", 0, EngineController.viewCanvasId(), -1)
         actions: hotkeyActions
         onResetLayoutRequested: dockManager.resetLayout()
         onSourceSettingsRequested: (source) => sourceSettings.edit(source, "audio")

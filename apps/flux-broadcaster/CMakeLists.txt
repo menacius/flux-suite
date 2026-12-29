@@ -443,6 +443,8 @@ set(FLUX_BROADCASTER_QML
     qml/PerformanceView.qml
     qml/ProjectorWindow.qml
     qml/ProjectorManager.qml
+    qml/MultiviewView.qml
+    qml/MultiviewSettings.qml
     qml/SceneSwitcherWindow.qml
     qml/Screens.qml
     qml/ScreenSettings.qml

@@ -174,6 +174,12 @@ Item {
                 onClicked: guidesMenu.visible ? guidesMenu.close() : guidesMenu.open()
             }
             FluxButton {
+                iconName: "screenshot"; compact: true; tone: "transparent"; textColor: Theme.muted
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Screenshot")
+                onClicked: EngineController.takeScreenshot(root.output === VideoMonitorItem.Preview ? "preview" : "program",
+                                                           AppSettings.values.screenshotFolder || "")
+            }
+            FluxButton {
                 iconName: "maximize"; compact: true; tone: "transparent"; textColor: Theme.muted
                 ToolTip.visible: hovered; ToolTip.text: qsTr("Screen projector")
                 onClicked: root.projectorRequested()

@@ -58,6 +58,13 @@ QVariantMap defaults()
         {QStringLiteral("projectorRestore"), false},
         {QStringLiteral("projectorsOpen"), QString()},
         {QStringLiteral("projectorScreens"), QString()},   /* JSON: Screens.qml */
+        {QStringLiteral("multiviewLayout"), QStringLiteral("top8")},
+        {QStringLiteral("multiviewSceneFps"), 15},          /* 0: the program's */
+        {QStringLiteral("multiviewLabels"), true},
+        {QStringLiteral("multiviewTally"), true},
+        {QStringLiteral("multiviewClick"), true},
+        {QStringLiteral("multiviewExcluded"), QString()},   /* JSON: scene names */
+        {QStringLiteral("screenshotFolder"), QString()},    /* empty: Pictures/Flux Broadcaster */
         {QStringLiteral("timersEnabled"), false},
         {QStringLiteral("timersHiddenTargets"), QString()}, /* JSON: screens without it */
         {QStringLiteral("timersFont"), QStringLiteral("Segoe UI")},

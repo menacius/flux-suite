@@ -174,6 +174,10 @@ Item {
         app("virtualCamera", general, qsTr("Virtual camera on / off"), () => OutputController.toggleVirtualCamera())
         app("virtualCameraOn", general, qsTr("Start the virtual camera"), () => OutputController.setVirtualCamera(true))
         app("virtualCameraOff", general, qsTr("Stop the virtual camera"), () => OutputController.setVirtualCamera(false))
+        app("screenshotProgram", general, qsTr("Screenshot of the program"),
+            () => EngineController.takeScreenshot("program", AppSettings.values.screenshotFolder || ""))
+        app("screenshotPreview", general, qsTr("Screenshot of the preview"),
+            () => EngineController.takeScreenshot("preview", AppSettings.values.screenshotFolder || ""))
         app("replayToggle", general, qsTr("Start / stop replay buffers"), () => OutputController.toggleKind("replay"))
         app("replay", general, qsTr("Save replay buffers"), () => root.saveReplaysRequested())
         app("stopAll", general, qsTr("Stop every output"), () => OutputController.stopAll())

@@ -1552,6 +1552,48 @@ void Engine::copyToReadback(ID3D12GraphicsCommandList *list, const ThumbSlot &sl
     list->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
 }
 
+void Engine::takeScreenshot(EngineOutput output, std::function<void(SceneThumbnail &&)> done)
+{
+    std::lock_guard lock(m_shotMutex);
+    m_shotsWanted[std::size_t(output)].push_back(std::move(done));
+}
+
+std::vector<const Engine::ThumbSlot *> Engine::addScreenshotPasses(RenderGraph &graph,
+                                                                  const Compositor::Targets &targets)
+{
+    std::vector<const ThumbSlot *> used;
+    std::lock_guard lock(m_shotMutex);
+    for (std::size_t i = 0; i < m_shots.size(); ++i) {
+        Shot &shot = m_shots[i];
+        if (shot.slot.pending || m_shotsWanted[i].empty() ||
+            !ensureReadback(shot.slot, m_ringWidth, m_ringHeight, L"Flux Broadcaster screenshot"))
+            continue;
+        const RGHandle target = graph.importTexture(shot.slot.texture.Get(), {m_ringWidth, m_ringHeight, kSdrFormat},
+                                                    D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                                    "Screenshot");
+        /* Without studio mode the preview is the program. */
+        addMonitorPass(graph, i == 1 && targets.preview.valid() ? targets.preview : targets.program, target);
+        shot.done = std::move(m_shotsWanted[i]);
+        m_shotsWanted[i].clear();
+        used.push_back(&shot.slot);
+    }
+    return used;
+}
+
+void Engine::collectScreenshots()
+{
+    for (Shot &shot : m_shots) {
+        if (!shot.slot.pending || m_context->completedFrameValue() < shot.slot.fence)
+            continue;
+        SceneThumbnail picture;
+        if (!readBack(shot.slot, picture))
+            picture = {};
+        for (std::size_t i = 0; i < shot.done.size(); ++i)
+            shot.done[i](i + 1 < shot.done.size() ? SceneThumbnail(picture) : std::move(picture));
+        shot.done.clear();
+    }
+}
+
 void Engine::setThumbnailInterval(double seconds)
 {
     m_thumbInterval = seconds < 0.0 ? -1.0 : seconds;
@@ -1713,6 +1755,7 @@ void Engine::renderFrame(const RenderState &state, double time)
         }
     }
     collectThumbnails(state);
+    collectScreenshots();
     {
         std::lock_guard lock(m_ringMutex);
         const std::uint64_t interfaceDone = m_interfaceFence->GetCompletedValue();
@@ -1775,6 +1818,7 @@ void Engine::renderFrame(const RenderState &state, double time)
         addMonitorPass(graph, targets.preview, previewMonitor);
     ThumbSlot *thumbSlot = addThumbnailPass(graph, frame, state, view, lookup);
     const std::vector<ThumbSlot *> previewSlots = addSourcePreviewPasses(graph, frame, sources, lookup);
+    const std::vector<const ThumbSlot *> shotSlots = addScreenshotPasses(graph, targets);
     VirtualSetSource::warmViews(frame);
     const std::vector<ProjectorDraw> projected = dueProjectors(state, time);
 
@@ -1913,6 +1957,8 @@ void Engine::renderFrame(const RenderState &state, double time)
         copyToReadback(list, *thumbSlot);
     for (const ThumbSlot *used : previewSlots)
         copyToReadback(list, *used);
+    for (const ThumbSlot *used : shotSlots)
+        copyToReadback(list, *used);
     PluginVideoFilters::instance().record(list);
 
     m_context->endGpuTimer(list);
@@ -1924,6 +1970,12 @@ void Engine::renderFrame(const RenderState &state, double time)
         used->fence = fence;
         used->pending = true;
     }
+    for (Shot &shot : m_shots)
+        for (const ThumbSlot *used : shotSlots)
+            if (used == &shot.slot) {
+                shot.slot.fence = fence;
+                shot.slot.pending = true;
+            }
     PluginVideoFilters::instance().submitted(fence);
     for (const auto &[signal, value] : frame.afterSubmit)
         m_context->queue()->Signal(signal.Get(), value);

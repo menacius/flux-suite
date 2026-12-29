@@ -36,6 +36,7 @@
 #include <QTextStream>
 #include <QDesktopServices>
 #include <QDir>
+#include <QImage>
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
@@ -3881,6 +3882,50 @@ void EngineController::setProjector(int id, const QString &kind, int sceneId, in
     spec.height = std::uint32_t(std::clamp(height, 0, 4320));
     spec.fps = fps;
     g_engine->setProjector(id, spec);
+}
+
+QString EngineController::screenshotFolder(const QString &chosen) const
+{
+    return chosen.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) +
+                                  QStringLiteral("/Flux Broadcaster")
+                            : chosen;
+}
+
+void EngineController::takeScreenshot(const QString &which, const QString &folder)
+{
+    if (!g_engine)
+        return;
+    const bool preview = which == QLatin1String("preview");
+    const QString directory = screenshotFolder(folder);
+    const QString base = QStringLiteral("%1 %2").arg(
+        QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss")),
+        preview ? QStringLiteral("preview") : QStringLiteral("program"));
+    const QPointer<EngineController> self(this);
+    g_engine->takeScreenshot(
+        preview ? EngineOutput::Preview : EngineOutput::Program,
+        [self, directory, base](auto &&shot) {
+            /* A PNG takes a while: never on the render thread. */
+            QThreadPool::globalInstance()->start(
+                [self, directory, base, shot = std::forward<decltype(shot)>(shot)] {
+                    QDir().mkpath(directory);
+                    QString path = directory + QLatin1Char('/') + base + QStringLiteral(".png");
+                    for (int n = 2; QFile::exists(path); ++n)
+                        path = QStringLiteral("%1/%2 (%3).png").arg(directory, base).arg(n);
+                    const bool ok = !shot.rgba.empty() &&
+                                    QImage(shot.rgba.data(), int(shot.width), int(shot.height), int(shot.width) * 4,
+                                           QImage::Format_RGBX8888)
+                                        .save(path, "PNG");
+                    QMetaObject::invokeMethod(qApp, [self, path, ok] {
+                        if (!self)
+                            return;
+                        const QString shown = QDir::toNativeSeparators(path);
+                        if (ok)
+                            emit self->screenshotSaved(shown);
+                        else
+                            self->setError(EngineController::tr("The screenshot could not be saved: %1").arg(shown));
+                    });
+                });
+        });
 }
 
 void EngineController::removeProjector(int id)
