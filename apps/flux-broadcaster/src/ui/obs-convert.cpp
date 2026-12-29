@@ -1640,7 +1640,7 @@ Result convertProfile(const QString &profileFolder, const std::function<QString(
             id = ini.text("AdvOut/Encoder", QStringLiteral("obs_x264"));
             quality(streamEncoder, stream, 2500);
             stream.insert(QStringLiteral("audioBitrate"), ini.number("AdvOut/Track1Bitrate", 160));
-            stream.insert(QStringLiteral("audioTrack"), std::clamp(ini.number("AdvOut/TrackIndex", 1), 1, 6));
+            stream.insert(QStringLiteral("audioTracks"), 1 << (std::clamp(ini.number("AdvOut/TrackIndex", 1), 1, 6) - 1));
         } else {
             id = ini.text("SimpleOutput/StreamEncoder", QStringLiteral("x264"));
             stream.insert(QStringLiteral("rateControl"), QStringLiteral("cbr"));
@@ -1671,6 +1671,9 @@ Result convertProfile(const QString &profileFolder, const std::function<QString(
             quality(recordEncoder, record, 6000);
         }
         record.insert(QStringLiteral("audioBitrate"), ini.number("AdvOut/Track1Bitrate", 160));
+        /* The recording's tracks, as OBS keeps them: a bit mask. */
+        if (const int tracks = ini.number("AdvOut/RecTracks", 1) & 0x3f)
+            record.insert(QStringLiteral("audioTracks"), tracks);
         const QSize rescale = ini.on("AdvOut/RecUseRescale") ? sizeOf(ini.text("AdvOut/RecRescaleRes")) : QSize();
         if (!rescale.isEmpty()) {
             record.insert(QStringLiteral("width"), rescale.width());

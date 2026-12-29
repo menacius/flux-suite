@@ -16,11 +16,24 @@ struct OutputManager::Group {
     VideoEncoderSettings video;
     std::string audioCodec;
     std::uint32_t audioBitrateKbps = 0;
-    int audioTrack = 0;
+    std::uint32_t audioTracks = 1;
 
     std::shared_ptr<VideoEncoder> encoder;
-    std::unique_ptr<AudioEncoder> audio;
-    int audioListener = 0;
+    std::vector<std::unique_ptr<AudioEncoder>> audio; /* one a track */
+    std::vector<int> audioListeners;
+
+    std::vector<StreamInfo> audioInfo() const
+    {
+        std::vector<StreamInfo> list;
+        int bit = 0;
+        for (const auto &encoder : audio) {
+            while (bit < kAudioTracks && !(audioTracks & (1u << bit)))
+                ++bit;
+            list.push_back(encoder->info());
+            list.back().title = "Track " + std::to_string(++bit);
+        }
+        return list;
+    }
 
     std::mutex mutex; /* members and origin; taken by the encoder threads */
     bool haveOrigin = false;
@@ -35,9 +48,10 @@ struct OutputManager::Group {
     };
     std::map<std::string, Member> members;
 
-    bool matches(const VideoEncoderSettings &v, const std::string &codec, std::uint32_t bitrate, int track) const
+    bool matches(const VideoEncoderSettings &v, const std::string &codec, std::uint32_t bitrate,
+                 std::uint32_t tracks) const
     {
-        return video == v && audioCodec == codec && audioBitrateKbps == bitrate && audioTrack == track;
+        return video == v && audioCodec == codec && audioBitrateKbps == bitrate && audioTracks == tracks;
     }
 
     void dispatch(const PacketPtr &packet)
@@ -46,9 +60,10 @@ struct OutputManager::Group {
         std::vector<std::shared_ptr<ReplayBuffer>> replays;
         {
             std::lock_guard lock(mutex);
-            if (packet->type == MediaType::Video && !haveOrigin && audio) {
+            if (packet->type == MediaType::Video && !haveOrigin && !audio.empty()) {
                 /* Time zero for audio: when video frame 0 was (or would have been). */
-                audio->setOrigin(packet->time - double(packet->pts) * video.fpsDen / video.fpsNum);
+                for (const auto &track : audio)
+                    track->setOrigin(packet->time - double(packet->pts) * video.fpsDen / video.fpsNum);
                 haveOrigin = true;
             }
             for (const auto &[id, member] : members) {
@@ -185,21 +200,29 @@ std::shared_ptr<OutputManager::Group> OutputManager::startGroup(const OutputConf
     group->video = config.video;
     group->audioCodec = config.audioCodec;
     group->audioBitrateKbps = config.audioBitrateKbps;
-    group->audioTrack = config.audioTrack;
+    group->audioTracks = config.audioTracks & kAllAudioTracks ? config.audioTracks & kAllAudioTracks : 1u;
     Group *raw = group.get();
     try {
-        group->audio = std::make_unique<AudioEncoder>(config.audioCodec, config.audioBitrateKbps,
-                                                      [raw](const PacketPtr &p) { raw->dispatch(p); });
+        for (int track = 0; track < kAudioTracks; ++track)
+            if (group->audioTracks & (1u << track))
+                group->audio.push_back(std::make_unique<AudioEncoder>(
+                    config.audioCodec, config.audioBitrateKbps, [raw](const PacketPtr &p) { raw->dispatch(p); },
+                    int(group->audio.size())));
         group->encoder = create_video_encoder(m_engine.context(), config.video,
                                               [raw](const PacketPtr &p) { raw->dispatch(p); });
     } catch (const std::exception &e) {
         error = e.what();
         return nullptr;
     }
-    AudioEncoder *audio = group->audio.get();
-    group->audioListener = m_mixer->addListener(
-        [audio](const float *samples, std::uint32_t frames, double time) { audio->push(samples, frames, time); },
-        config.audioTrack);
+    std::size_t stream = 0;
+    for (int track = 0; track < kAudioTracks; ++track) {
+        if (!(group->audioTracks & (1u << track)))
+            continue;
+        AudioEncoder *audio = group->audio[stream++].get();
+        group->audioListeners.push_back(m_mixer->addListener(
+            [audio](const float *samples, std::uint32_t frames, double time) { audio->push(samples, frames, time); },
+            track));
+    }
     return group;
 }
 
@@ -207,12 +230,11 @@ void OutputManager::stopGroup(const std::shared_ptr<Group> &group)
 {
     /* The engine has let go of the encoder (updateSinks waited); then the
      * mixer lets go of the audio encoder. */
-    if (group->audioListener) {
-        m_mixer->removeListener(group->audioListener);
-        group->audioListener = 0;
-    }
+    for (const int listener : group->audioListeners)
+        m_mixer->removeListener(listener);
+    group->audioListeners.clear();
     group->encoder.reset();
-    group->audio.reset();
+    group->audio.clear();
 }
 
 bool OutputManager::start(const std::string &id, const OutputConfig &requested, std::string &error)
@@ -243,7 +265,8 @@ bool OutputManager::start(const std::string &id, const OutputConfig &requested, 
 
     std::shared_ptr<Group> group;
     for (const auto &candidate : m_groups)
-        if (candidate->matches(v, config.audioCodec, config.audioBitrateKbps, config.audioTrack))
+        if (candidate->matches(v, config.audioCodec, config.audioBitrateKbps,
+                               config.audioTracks & kAllAudioTracks ? config.audioTracks & kAllAudioTracks : 1u))
             group = candidate;
     const bool created = !group;
     if (created) {
@@ -258,11 +281,11 @@ bool OutputManager::start(const std::string &id, const OutputConfig &requested, 
     member.repeatedAtStart = group->encoder->stats().repeated;
     if (config.kind == OutputKind::Replay) {
         member.replay =
-            std::make_shared<ReplayBuffer>(config.replaySeconds, group->encoder->info(), group->audio->info());
+            std::make_shared<ReplayBuffer>(config.replaySeconds, group->encoder->info(), group->audioInfo());
         group->encoder->requestKeyframe();
     } else {
         VideoEncoder *encoder = group->encoder.get();
-        member.muxer = std::make_shared<Muxer>(config.target, group->encoder->info(), group->audio->info(),
+        member.muxer = std::make_shared<Muxer>(config.target, group->encoder->info(), group->audioInfo(),
                                                [encoder] { encoder->requestKeyframe(); });
     }
     {
@@ -385,7 +408,7 @@ OutputStatus OutputManager::status(const std::string &id) const
         status.startedAt = member.startedAt;
         status.encode = int(index);
         status.repeated = group->encoder->stats().repeated - member.repeatedAtStart;
-        status.audioTrack = group->audioTrack;
+        status.audioTracks = group->audioTracks;
         status.paused = member.paused;
         status.pausedSeconds = member.pausedTotal + (member.paused ? now_seconds() - member.pausedAt : 0.0);
         if (member.muxer) {

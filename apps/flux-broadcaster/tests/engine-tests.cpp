@@ -2156,7 +2156,7 @@ std::string stream_gives_up_as_told()
         video.type = media::MediaType::Video;
         audio.type = media::MediaType::Audio;
         const double begin = media::now_seconds();
-        media::Muxer muxer(target, video, audio, {});
+        media::Muxer muxer(target, video, {audio}, {});
         while (muxer.stats().state != media::MuxerState::Failed && media::now_seconds() - begin < 30)
             Sleep(50);
         if (muxer.stats().state != media::MuxerState::Failed)

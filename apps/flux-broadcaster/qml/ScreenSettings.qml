@@ -34,14 +34,14 @@ ColumnLayout {
         }
         return Qt.rect(left, top, right - left, bottom - top)
     }
-    /* [{ label, kind, scene }] */
-    readonly property var contents: [{ label: qsTr("Nothing"), kind: "", scene: "" },
-                                     { label: qsTr("Program"), kind: "program", scene: "" },
-                                     { label: qsTr("Preview"), kind: "preview", scene: "" },
-                                     { label: qsTr("Multiview"), kind: "multiview", scene: "" },
-                                     { label: qsTr("Teleprompter"), kind: "teleprompter", scene: "" }]
+    /* [{ label, kind, scene, icon }] */
+    readonly property var contents: [{ label: qsTr("Nothing"), kind: "", scene: "", icon: "none" },
+                                     { label: qsTr("Program"), kind: "program", scene: "", icon: "source-display" },
+                                     { label: qsTr("Preview"), kind: "preview", scene: "", icon: "source-display" },
+                                     { label: qsTr("Multiview"), kind: "multiview", scene: "", icon: "multiview" },
+                                     { label: qsTr("Teleprompter"), kind: "teleprompter", scene: "", icon: "teleprompter" }]
         .concat(EngineController.scenes.map(s => ({ label: qsTr("Scene: %1").arg(s.name), kind: "scene",
-                                                    scene: s.name })))
+                                                    scene: s.name, icon: "scene" })))
     function pixels(screen) {
         return Math.round(screen.width * screen.devicePixelRatio) + " × "
              + Math.round(screen.height * screen.devicePixelRatio)

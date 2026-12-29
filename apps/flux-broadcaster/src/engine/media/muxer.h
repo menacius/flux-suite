@@ -4,6 +4,11 @@
  * shared encoders' packets on its own thread.
  *
  * - It starts on a video keyframe; its timestamps count from there.
+ * - It carries one video stream and one or more audio streams.
+ * - A file can be split by length or size: the next one starts at the first
+ *   keyframe past the limit, with no sample lost between the two.
+ * - A stream can be delayed: nothing is sent, and no connection is made,
+ *   until the first packet is that old.
  * - A stream reconnects on its own after a network error (unless told not
  *   to), and continues from the next keyframe.
  * - When the network cannot keep up and more than kMaxQueueSeconds of video
@@ -24,6 +29,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 struct AVFormatContext;
 
@@ -41,6 +47,13 @@ struct MuxerSettings {
     double retrySeconds = 2;     /* waited before each new attempt */
     int maxRetries = 0;          /* attempts in a row; 0: no limit */
     double timeoutSeconds = 10;  /* silence after which the connection is lost */
+    double delaySeconds = 0;     /* every packet is sent this much later */
+    /* Files only: a new file past this length or size (0: no limit). Both
+     * calls come on the muxer's thread. */
+    double splitSeconds = 0;
+    std::int64_t splitBytes = 0;
+    std::function<std::string()> nextUrl;                /* the next file's */
+    std::function<void(const std::string &)> fileDone;   /* a file is complete */
 };
 
 enum class MuxerState { Connecting, Active, Reconnecting, Failed, Stopped };
@@ -57,11 +70,14 @@ struct MuxerStats {
     /* Network only: the video waiting to be sent, as a share of
      * kMaxQueueSeconds (0: keeping up, 1: frames are dropped). */
     double congestion = 0;
+    double delayLeft = 0;           /* a delayed stream's, before it sends */
+    std::string file;               /* the one being written (split files) */
 };
 
 class Muxer {
 public:
-    Muxer(MuxerSettings settings, StreamInfo video, StreamInfo audio, std::function<void()> requestKeyframe);
+    Muxer(MuxerSettings settings, StreamInfo video, std::vector<StreamInfo> audio,
+          std::function<void()> requestKeyframe);
     /* Finishes the file (or closes the connection) and returns. */
     ~Muxer();
     /* The same, leaving stats() readable: the final state and error. */
@@ -84,6 +100,15 @@ public:
 private:
     /* push() past the pause: queues the packet, or not. m_mutex held. */
     void accept(const PacketPtr &packet);
+    /* push() past the delay. m_mutex held. */
+    void deliver(const PacketPtr &packet);
+    bool splitting() const { return m_settings.splitSeconds > 0 || m_settings.splitBytes > 0; }
+    bool writeSplitting(const PacketPtr &packet);
+    bool flushSplitAudio(std::int64_t before);
+    bool writeVideo(const PacketPtr &packet);
+    /* The next file, from the keyframe at the head of the held video. */
+    bool rotate();
+    void completeFile();
     void queue(const PacketPtr &packet);
     void run();
     bool open();
@@ -97,12 +122,13 @@ private:
 
     MuxerSettings m_settings;
     StreamInfo m_video;
-    StreamInfo m_audio;
+    std::vector<StreamInfo> m_audio;
     std::function<void()> m_requestKeyframe;
 
     std::mutex m_mutex;
     std::condition_variable m_wake;
     std::deque<PacketPtr> m_queue;
+    std::deque<PacketPtr> m_delayed; /* not old enough yet */
     bool m_dropUntilKeyframe = false;
 
     /* Pause (m_mutex). Times are the media clock's, as EncodedPacket::time. */
@@ -115,7 +141,8 @@ private:
     std::int64_t m_videoShift = 0, m_audioShift = 0;
     /* End of the last video queued (encoder's time line) and of the last
      * audio (the file's). */
-    std::int64_t m_videoEnd = INT64_MIN, m_audioEnd = INT64_MIN;
+    std::int64_t m_videoEnd = INT64_MIN;
+    std::vector<std::int64_t> m_audioEnd;
     std::atomic<bool> m_stopping{false};
     std::atomic<bool> m_abort{false};
     std::atomic<bool> m_restart{false}; /* reconnect() asked */
@@ -131,7 +158,16 @@ private:
     std::int64_t m_videoOffset = 0; /* video time base */
     std::int64_t m_audioOffset = 0; /* audio time base */
     std::int64_t m_lastVideoDts = INT64_MIN;
-    std::int64_t m_lastAudioDts = INT64_MIN;
+    std::vector<std::int64_t> m_lastAudioDts;
+    std::string m_url;                   /* the file or address in use */
+    std::deque<PacketPtr> m_splitAudio;  /* ahead of the video written */
+    /* A cut under way: the video from its keyframe waits until the audio of
+     * every track has got that far. */
+    std::deque<PacketPtr> m_cutVideo;
+    std::uint32_t m_cutReached = 0; /* bit n: audio stream n has */
+    std::int64_t m_videoLast = INT64_MIN; /* latest pts written */
+    std::int64_t m_fileBytes = 0;
+    double m_secondsBefore = 0;           /* in the files before this one */
     std::int64_t m_windowStart = 0;
     std::int64_t m_windowBytes = 0;
     int m_retries = 0; /* attempts since the last connection */

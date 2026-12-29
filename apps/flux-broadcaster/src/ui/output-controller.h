@@ -16,7 +16,11 @@
 #include "engine/media/audio-mixer.h"
 #include "engine/media/encoding-profiles.h"
 
+#include <QHash>
+#include <QHash>
 #include <QObject>
+#include <QThreadPool>
+#include <QThreadPool>
 #include <array>
 #include <QTimer>
 #include <QVariantList>
@@ -28,6 +32,7 @@
 
 class QQmlEngine;
 class QJSEngine;
+class FileNamer;
 
 class PluginBridge;
 
@@ -201,6 +206,11 @@ public:
     /* Stream key, SRT stream id or WHIP bearer token. */
     Q_INVOKABLE void setOutputSecret(const QString &id, const QString &secret);
     Q_INVOKABLE void openOutputFolder(const QString &id) const;
+    /* MKV (or other) recordings into MP4 files beside them, without encoding
+     * again. remuxed or lastError follows for each. */
+    Q_INVOKABLE void remuxFiles(const QList<QUrl> &files);
+    /* What an output's file name template would give now. */
+    Q_INVOKABLE QString fileNamePreview(const QString &id, const QString &pattern) const;
 
     /* Audio devices: kind desktop (playback devices) or input; device "" is
      * the default. */
@@ -222,6 +232,7 @@ public:
 
 signals:
     void masterVolumeChanged();
+    void remuxed(const QString &path);
     void outputsChanged();
     void statusChanged();
     void channelsChanged();
@@ -259,7 +270,15 @@ private:
         QString encoder = QStringLiteral("auto"); /* auto, nvenc, mf, x264 */
         QString gpu;                              /* "": the one that renders */
         int audioBitrate = 160;
-        int audioTrack = 1; /* 1..6: the mixer track it carries */
+        /* The mixer tracks it carries (bit n: track n + 1), an audio
+         * stream each. */
+        int audioTracks = 1;
+        /* Recording and replay files: see file-name.h. "": the default. */
+        QString fileName;
+        int splitMinutes = 0, splitMegabytes = 0; /* 0: one file */
+        bool remux = false;                       /* MKV to MP4 afterwards */
+        int delaySeconds = 0;                     /* streams */
+        std::shared_ptr<FileNamer> namer;         /* while it records */
 
         QString profile;   /* the encoding profile last chosen */
         QString path;      /* the file being recorded */
@@ -337,6 +356,10 @@ private:
     const Output *find(const QString &id) const;
     Output makeOutput(const QString &kind);
     bool startOutput(Output &output);
+    void remux(const QString &path);
+    /* The values of the {names} of a file name template. */
+    QHash<QString, QString> fileNameValues(const Output &output) const;
+    static QString filePattern(const Output &output);
     /* The size of what the output shows, {0, 0} when unknown. */
     std::pair<int, int> sourceSize(const Output &output) const;
     static void copyProfile(Output &output, const flux::broadcaster::media::EncodingProfile &profile,
@@ -372,6 +395,7 @@ private:
         m_openMonitors;
     QString m_lastError;
 
+    QThreadPool m_remuxPool; /* one at a time */
     QTimer m_statusTimer;
     QTimer m_levelTimer;
     QTimer m_saveTimer;

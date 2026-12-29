@@ -221,6 +221,14 @@ Outputs (phase 2):
 - Screenshots of the program or the preview: the button over each monitor or a
   hotkey. PNG at the canvas's size, in Pictures/Flux Broadcaster unless another
   folder is chosen (Settings → General).
+- Several audio tracks in one recording, replay or SRT stream: each chosen
+  mixer track is a sound stream of its own (RTMP and WHIP carry one).
+- Recordings split by length or size, with nothing lost between the files;
+  MKV to MP4 remux, automatic or for chosen files.
+- Stream delay, up to 900 s.
+- File names from a template: date, time, output, scene, collection, profile,
+  resolution, part number and the fields of graphics (`{Graphic.Field}`); a
+  `/` makes a folder.
 - Performance stats dock: graphs of CPU, GPU, memory and GPU memory use, the
   program's and the computer's, engine rate against the canvas's, GPU and CPU
   time per frame against the frame's budget, missed and skipped frames; a

@@ -35,7 +35,7 @@ ColumnLayout {
         text: qsTr("The preview, the program and the scenes on one screen. Choose Multiview for a display above, or open it in a window here or from the projector menu of a monitor.")
     }
     FluxButton {
-        iconName: "app-window"; text: qsTr("Multiview in a window"); compact: true
+        iconName: "multiview"; text: qsTr("Multiview in a window"); compact: true
         onClicked: page.openRequested()
     }
     Caption { text: qsTr("Layout") }

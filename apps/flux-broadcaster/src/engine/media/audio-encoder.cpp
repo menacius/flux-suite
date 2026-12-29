@@ -15,8 +15,9 @@ extern "C" {
 
 namespace flux::broadcaster::media {
 
-AudioEncoder::AudioEncoder(const std::string &codecName, std::uint32_t bitrateKbps, PacketCallback onPacket)
-    : m_onPacket(std::move(onPacket))
+AudioEncoder::AudioEncoder(const std::string &codecName, std::uint32_t bitrateKbps, PacketCallback onPacket,
+                           int track)
+    : m_onPacket(std::move(onPacket)), m_track(track)
 {
     const bool opus = codecName == "opus";
     const AVCodec *codec = opus ? avcodec_find_encoder_by_name("libopus") : avcodec_find_encoder(AV_CODEC_ID_AAC);
@@ -125,6 +126,7 @@ void AudioEncoder::drain()
     while (avcodec_receive_packet(m_codec, m_packet) >= 0) {
         auto packet = std::make_shared<EncodedPacket>();
         packet->type = MediaType::Audio;
+        packet->track = m_track;
         packet->data.assign(m_packet->data, m_packet->data + m_packet->size);
         packet->pts = m_packet->pts;
         packet->dts = m_packet->dts;

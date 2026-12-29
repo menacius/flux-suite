@@ -375,6 +375,7 @@ FluxWindow {
                         onToggled: (on) => AppSettings.setValue("reconnect", on)
                     }
                     NumberField {
+                        wheelNeedsFocus: true
                         enabledEdit: connectionPage.reconnects
                         label: qsTr("Wait before each attempt")
                         suffix: qsTr("s"); from: 1; to: 60
@@ -382,6 +383,7 @@ FluxWindow {
                         onCommitted: (v) => AppSettings.setValue("reconnectDelay", Math.round(v))
                     }
                     NumberField {
+                        wheelNeedsFocus: true
                         enabledEdit: connectionPage.reconnects
                         label: qsTr("Attempts in a row (0: no limit)")
                         from: 0; to: 1000
@@ -389,6 +391,7 @@ FluxWindow {
                         onCommitted: (v) => AppSettings.setValue("reconnectAttempts", Math.round(v))
                     }
                     NumberField {
+                        wheelNeedsFocus: true
                         label: qsTr("Lost after this long without an answer")
                         suffix: qsTr("s"); from: 3; to: 60
                         value: dialog.values.reconnectTimeout
@@ -404,6 +407,7 @@ FluxWindow {
                         onToggled: (on) => AppSettings.setValue("reconnectOnPoor", on)
                     }
                     NumberField {
+                        wheelNeedsFocus: true
                         enabledEdit: connectionPage.reconnects && dialog.values.reconnectOnPoor === true
                         label: qsTr("After being poor for")
                         suffix: qsTr("s"); from: 15; to: 600
@@ -853,6 +857,8 @@ FluxWindow {
                                      Layout.alignment: Qt.AlignTop }
                     }
                     ScrollView {
+                        /* With nothing of its own to scroll, the wheel is the page's. */
+                        wheelEnabled: contentHeight > availableHeight + 1
                         id: devicesScroll
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -988,7 +994,12 @@ FluxWindow {
                     }
                     Divider {}
                     ScrollView {
+                        /* With nothing of its own to scroll, the wheel is the page's. */
+                        wheelEnabled: contentHeight > availableHeight + 1
                         id: projectorScroll
+                        /* As tall as the tab shown, not the longest one. */
+                        contentHeight: projectorTabs.height
+                        Layout.preferredHeight: contentHeight
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
@@ -996,6 +1007,7 @@ FluxWindow {
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
                         StackLayout {
+                            id: projectorTabs
                             width: projectorScroll.availableWidth - 12
                             /* The shown tab's height, not the longest one's. */
                             height: currentIndex === 0 ? timersTab.implicitHeight
@@ -1071,6 +1083,8 @@ FluxWindow {
                     }
                     Divider {}
                     ScrollView {
+                        /* With nothing of its own to scroll, the wheel is the page's. */
+                        wheelEnabled: contentHeight > availableHeight + 1
                         id: prompterScroll
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -1338,6 +1352,8 @@ FluxWindow {
                     Divider { visible: pluginsPage.log !== "" }
                     Label { visible: pluginsPage.log !== ""; text: qsTr("Log") }
                     ScrollView {
+                        /* With nothing of its own to scroll, the wheel is the page's. */
+                        wheelEnabled: contentHeight > availableHeight + 1
                         visible: pluginsPage.log !== ""
                         Layout.fillWidth: true
                         Layout.fillHeight: true

@@ -1,4 +1,6 @@
 #include "output-controller.h"
+#include "file-name.h"
+#include "engine/media/remux.h"
 #include "engine/media/connection-quality.h"
 #include "language.h"
 #include "engine/media/media-clock.h"
@@ -28,6 +30,7 @@
 #include <dpapi.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 
@@ -170,6 +173,7 @@ OutputController::OutputController(QObject *parent) : QObject(parent)
     load();
     applyChannels();
 
+    m_remuxPool.setMaxThreadCount(1);
     m_statusTimer.setInterval(250);
     connect(&m_statusTimer, &QTimer::timeout, this, &OutputController::pollStatus);
     m_statusTimer.start();
@@ -243,6 +247,8 @@ OutputController::~OutputController()
     m_manager.reset();
     if (g_outputs == this)
         g_outputs = nullptr;
+    /* The files just finished may still be being remuxed. */
+    m_remuxPool.waitForDone();
 }
 
 /* ---- settings file ---- */
@@ -348,7 +354,17 @@ void OutputController::load()
             output.audioBitrate = o.value(QStringLiteral("audioBitrate")).toInt(output.audioBitrate);
             output.encoder = o.value(QStringLiteral("encoder")).toString(output.encoder);
             output.gpu = o.value(QStringLiteral("gpu")).toString();
-            output.audioTrack = std::clamp(o.value(QStringLiteral("audioTrack")).toInt(1), 1, media::kAudioTracks);
+            /* Before several could be chosen: one, "audioTrack". */
+            const int single = std::clamp(o.value(QStringLiteral("audioTrack")).toInt(1), 1, media::kAudioTracks);
+            output.audioTracks = o.value(QStringLiteral("audioTracks")).toInt(1 << (single - 1)) &
+                                 int(media::kAllAudioTracks);
+            if (!output.audioTracks)
+                output.audioTracks = 1;
+            output.fileName = o.value(QStringLiteral("fileName")).toString();
+            output.splitMinutes = std::max(0, o.value(QStringLiteral("splitMinutes")).toInt());
+            output.splitMegabytes = std::max(0, o.value(QStringLiteral("splitMegabytes")).toInt());
+            output.remux = o.value(QStringLiteral("remux")).toBool();
+            output.delaySeconds = std::clamp(o.value(QStringLiteral("delaySeconds")).toInt(), 0, 900);
             output.profile = o.value(QStringLiteral("encodingProfile")).toString();
             m_outputs.push_back(std::move(output));
         }
@@ -407,7 +423,12 @@ void OutputController::save()
             {QStringLiteral("preset"), o.preset},
             {QStringLiteral("keyframeSeconds"), o.keyframeSeconds},
             {QStringLiteral("audioBitrate"), o.audioBitrate},
-            {QStringLiteral("audioTrack"), o.audioTrack},
+            {QStringLiteral("audioTracks"), o.audioTracks},
+            {QStringLiteral("fileName"), o.fileName},
+            {QStringLiteral("splitMinutes"), o.splitMinutes},
+            {QStringLiteral("splitMegabytes"), o.splitMegabytes},
+            {QStringLiteral("remux"), o.remux},
+            {QStringLiteral("delaySeconds"), o.delaySeconds},
             {QStringLiteral("encodingProfile"), o.profile},
             {QStringLiteral("encoder"), o.encoder},
             {QStringLiteral("gpu"), o.gpu},
@@ -522,7 +543,12 @@ QVariantList OutputController::outputs() const
             {QStringLiteral("preset"), o.preset},
             {QStringLiteral("keyframeSeconds"), o.keyframeSeconds},
             {QStringLiteral("audioBitrate"), o.audioBitrate},
-            {QStringLiteral("audioTrack"), o.audioTrack},
+            {QStringLiteral("audioTracks"), o.audioTracks},
+            {QStringLiteral("fileName"), o.fileName},
+            {QStringLiteral("splitMinutes"), o.splitMinutes},
+            {QStringLiteral("splitMegabytes"), o.splitMegabytes},
+            {QStringLiteral("remux"), o.remux},
+            {QStringLiteral("delaySeconds"), o.delaySeconds},
             {QStringLiteral("profile"), profileOf(o, profiles)},
             {QStringLiteral("encoder"), o.encoder},
             {QStringLiteral("gpu"), o.gpu},
@@ -572,8 +598,10 @@ QVariantMap OutputController::status() const
         map[QStringLiteral("error")] = flux::broadcaster::ui::engineText(QString::fromStdString(stats.error));
         map[QStringLiteral("target")] = targetText(o);
         map[QStringLiteral("lastSaved")] = QFileInfo(QString::fromStdString(status.lastSaved)).fileName();
-        /* What the output carries: its track's loudness (EBU R 128). */
-        const media::Loudness loud = m_manager->mixer().loudness(o.audioTrack - 1);
+        map[QStringLiteral("delayLeft")] = status.active ? int(std::ceil(stats.delayLeft)) : 0;
+        /* What the output carries: its first track's loudness (EBU R 128). */
+        const media::Loudness loud =
+            m_manager->mixer().loudness(std::countr_zero(unsigned(o.audioTracks ? o.audioTracks : 1)));
         map[QStringLiteral("lufsShort")] = loud.shortTerm;
         map[QStringLiteral("lufsIntegrated")] = loud.integrated;
         if (status.encode >= 0 && status.encode < int(encodes.size())) {
@@ -820,6 +848,12 @@ void OutputController::pollStatus()
             continue;
         }
         watchRun(o, status);
+        if (o.namer) {
+            /* A split recording names its next file with what is on then. */
+            o.namer->setValues(fileNameValues(o));
+            if (!status.stats.file.empty() && o.kind == QLatin1String("record") && o.format != QLatin1String("hls"))
+                o.path = QString::fromUtf8(status.stats.file.c_str());
+        }
         /* Surface new output errors once. */
         const QString error = flux::broadcaster::ui::engineText(QString::fromStdString(status.stats.error));
         if (!error.isEmpty() && error != o.lastError) {
@@ -902,7 +936,12 @@ bool OutputController::startOutput(Output &o)
     v.preset = std::clamp(o.preset, 1, 7);
     v.keyframeSeconds = std::clamp(o.keyframeSeconds, 0.5, 10.0);
     config.audioBitrateKbps = std::uint32_t(std::clamp(o.audioBitrate, 64, 320));
-    config.audioTrack = std::clamp(o.audioTrack, 1, media::kAudioTracks) - 1;
+    config.audioTracks = std::uint32_t(o.audioTracks) & media::kAllAudioTracks;
+    if (!config.audioTracks)
+        config.audioTracks = 1;
+    /* RTMP and WHIP carry one audio stream: the lowest of the chosen. */
+    if (o.kind == QLatin1String("stream") && o.protocol != QLatin1String("srt"))
+        config.audioTracks &= ~config.audioTracks + 1;
     config.replaySeconds = o.replaySeconds;
 
     if (o.kind == QLatin1String("stream")) {
@@ -914,6 +953,7 @@ bool OutputController::startOutput(Output &o)
         }
         media::MuxerSettings &target = config.target;
         target.network = true;
+        target.delaySeconds = std::clamp(o.delaySeconds, 0, 900);
         const QVariantMap settings = AppSettings::instance()->values();
         target.reconnect = settings.value(QStringLiteral("reconnect")).toBool();
         target.retrySeconds = std::clamp(settings.value(QStringLiteral("reconnectDelay")).toDouble(), 1.0, 60.0);
@@ -953,12 +993,16 @@ bool OutputController::startOutput(Output &o)
             return false;
         }
         if (o.kind == QLatin1String("record")) {
-            const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss"));
-            const QString base = QStringLiteral("%1 %2").arg(o.name, stamp);
+            const bool hls = o.format == QLatin1String("hls");
+            const bool mp4 = o.format == QLatin1String("mp4");
             media::MuxerSettings &target = config.target;
-            if (o.format == QLatin1String("hls")) {
-                /* A playlist and its segments in a folder of their own. */
-                const QString folder = QDir(o.folder).filePath(base);
+            /* HLS: a playlist and its segments in a folder of their own. */
+            o.namer = std::make_shared<FileNamer>(o.folder, filePattern(o),
+                                                  hls ? QString() : mp4 ? QStringLiteral(".mp4")
+                                                                        : QStringLiteral(".mkv"));
+            o.namer->setValues(fileNameValues(o));
+            if (hls) {
+                const QString folder = o.namer->next();
                 QDir().mkpath(folder);
                 o.path = QDir(folder).filePath(QStringLiteral("index.m3u8"));
                 target.format = "hls";
@@ -966,9 +1010,13 @@ bool OutputController::startOutput(Output &o)
                 target.options["hls_list_size"] = "0";
                 target.options["hls_segment_type"] = "mpegts";
             } else {
-                const bool mp4 = o.format == QLatin1String("mp4");
-                o.path = QDir(o.folder).filePath(base + (mp4 ? QStringLiteral(".mp4") : QStringLiteral(".mkv")));
+                o.path = o.namer->next();
                 target.format = mp4 ? "mp4" : "matroska";
+                target.splitSeconds = o.splitMinutes * 60.0;
+                target.splitBytes = std::int64_t(o.splitMegabytes) * 1024 * 1024;
+                target.nextUrl = [namer = o.namer] { return namer->next().toUtf8().toStdString(); };
+                if (o.remux && !mp4)
+                    target.fileDone = [this](const std::string &file) { remux(QString::fromUtf8(file.c_str())); };
             }
             target.url = o.path.toUtf8().toStdString(); /* FFmpeg takes UTF-8 paths */
         }
@@ -1044,16 +1092,95 @@ void OutputController::saveReplay(const QString &id)
     if (!o)
         return;
     const bool mp4 = o->format == QLatin1String("mp4");
-    const QString path = QDir(o->folder).filePath(
-        QStringLiteral("%1 %2.%3")
-            .arg(o->name, QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss")),
-                 mp4 ? QStringLiteral("mp4") : QStringLiteral("mkv")));
+    FileNamer namer(o->folder, filePattern(*o), mp4 ? QStringLiteral(".mp4") : QStringLiteral(".mkv"));
+    namer.setValues(fileNameValues(*o));
     media::MuxerSettings target;
-    target.url = path.toUtf8().toStdString();
+    target.url = namer.next().toUtf8().toStdString();
     target.format = mp4 ? "mp4" : "matroska";
+    if (o->remux && !mp4)
+        target.fileDone = [this](const std::string &file) { remux(QString::fromUtf8(file.c_str())); };
     std::string error;
     if (!m_manager->saveReplay(id.toStdString(), target, error))
         setError(tr("%1: %2").arg(o->name, QString::fromStdString(error)));
+}
+
+QString OutputController::filePattern(const Output &o)
+{
+    return o.fileName.trimmed().isEmpty() ? QStringLiteral("{output} {date} {time}") : o.fileName;
+}
+
+QHash<QString, QString> OutputController::fileNameValues(const Output &o) const
+{
+    QHash<QString, QString> values{{QStringLiteral("output"), o.name},
+                                   {QStringLiteral("profile"), Workspace::instance()->profile()},
+                                   {QStringLiteral("collection"), Workspace::instance()->collection()},
+                                   {QStringLiteral("fps"), QString::number(canvasFps())}};
+    EngineController *engine = EngineController::instance();
+    if (!engine)
+        return values;
+    const QVariantList scenes = engine->scenes();
+    const int program = engine->programIndex();
+    if (program >= 0 && program < scenes.size())
+        values.insert(QStringLiteral("scene"), scenes[program].toMap().value(QStringLiteral("name")).toString());
+    const auto size = o.width > 0 && o.height > 0 ? std::pair{o.width, o.height} : sourceSize(o);
+    values.insert(QStringLiteral("resolution"), QStringLiteral("%1x%2").arg(size.first).arg(size.second));
+    /* {Graphic.Field}: that field of the graphic's row last taken;
+     * {Graphic}: its first field. */
+    for (const QVariant &item : engine->graphics()) {
+        const QVariantMap graphic = item.toMap();
+        const QString name = graphic.value(QStringLiteral("name")).toString().trimmed().toLower();
+        const QVariantList rows = graphic.value(QStringLiteral("cells")).toList();
+        const QStringList columns = graphic.value(QStringLiteral("columns")).toStringList();
+        if (name.isEmpty() || rows.isEmpty())
+            continue;
+        const int row = std::clamp(graphic.value(QStringLiteral("row")).toInt(), 0, int(rows.size()) - 1);
+        const QVariantList cells = rows[row].toList();
+        for (qsizetype i = 0; i < cells.size() && i < columns.size(); ++i)
+            values.insert(name + QLatin1Char('.') + columns[i].trimmed().toLower(), cells[i].toString());
+        if (!cells.isEmpty())
+            values.insert(name, cells.first().toString());
+    }
+    return values;
+}
+
+QString OutputController::fileNamePreview(const QString &id, const QString &pattern) const
+{
+    const Output *o = find(id);
+    if (!o)
+        return {};
+    Output shown = *o;
+    shown.fileName = pattern;
+    QHash<QString, QString> values = fileNameValues(shown);
+    values.insert(QStringLiteral("part"), QStringLiteral("1"));
+    return expand_file_name(filePattern(shown), values, QDateTime::currentDateTime());
+}
+
+/* Safe from any thread (the muxers' when a file is complete). */
+void OutputController::remux(const QString &path)
+{
+    m_remuxPool.start([this, path] {
+        const QFileInfo file(path);
+        const QString base = file.dir().filePath(file.completeBaseName());
+        QString target = base + QStringLiteral(".mp4");
+        for (int n = 2; QFile::exists(target); ++n)
+            target = QStringLiteral("%1 (%2).mp4").arg(base).arg(n);
+        std::string error;
+        const bool ok = media::remux_to_mp4(path.toUtf8().toStdString(), target.toUtf8().toStdString(), error);
+        QMetaObject::invokeMethod(this, [this, ok, path, target, error] {
+            if (ok)
+                emit remuxed(QDir::toNativeSeparators(target));
+            else
+                setError(tr("%1 could not be remuxed to MP4: %2")
+                             .arg(QFileInfo(path).fileName(), QString::fromStdString(error)));
+        });
+    });
+}
+
+void OutputController::remuxFiles(const QList<QUrl> &files)
+{
+    for (const QUrl &url : files)
+        if (url.isLocalFile())
+            remux(url.toLocalFile());
 }
 
 void OutputController::setOutputSetting(const QString &id, const QString &key, const QVariant &value)
@@ -1123,8 +1250,21 @@ void OutputController::setOutputSetting(const QString &id, const QString &key, c
         o->keyframeSeconds = value.toDouble();
     else if (key == QLatin1String("audioBitrate"))
         o->audioBitrate = value.toInt();
-    else if (key == QLatin1String("audioTrack"))
-        o->audioTrack = std::clamp(value.toInt(), 1, media::kAudioTracks);
+    else if (key == QLatin1String("audioTracks")) {
+        const int tracks = value.toInt() & int(media::kAllAudioTracks);
+        if (!tracks)
+            return; /* always one */
+        o->audioTracks = tracks;
+    } else if (key == QLatin1String("fileName"))
+        o->fileName = value.toString().trimmed();
+    else if (key == QLatin1String("splitMinutes"))
+        o->splitMinutes = std::clamp(value.toInt(), 0, 24 * 60);
+    else if (key == QLatin1String("splitMegabytes"))
+        o->splitMegabytes = std::clamp(value.toInt(), 0, 1024 * 1024);
+    else if (key == QLatin1String("remux"))
+        o->remux = value.toBool();
+    else if (key == QLatin1String("delaySeconds"))
+        o->delaySeconds = std::clamp(value.toInt(), 0, 900);
     else
         return;
     /* Set by hand: no longer what the profile gave. */

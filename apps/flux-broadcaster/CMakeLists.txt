@@ -145,6 +145,8 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/output-manager.h
     src/engine/media/replay-buffer.cpp
     src/engine/media/replay-buffer.h
+    src/engine/media/remux.cpp
+    src/engine/media/remux.h
     src/engine/plugins/plugin-manager.cpp
     src/engine/plugins/plugin-manager.h
     src/engine/plugins/video-filters.cpp
@@ -491,6 +493,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/performance-monitor.h
         src/ui/sparkline-graph.cpp
         src/ui/sparkline-graph.h
+        src/ui/file-name.cpp
+        src/ui/file-name.h
         src/ui/output-controller.cpp
         src/ui/output-controller.h
         src/ui/encoding-profile-store.cpp

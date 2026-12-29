@@ -35,6 +35,13 @@ production.
 ### Recording
 
 - A recording can be paused and resumed in the same file.
+- Several audio tracks in one recording or SRT stream.
+- Files split by length or size, and MKV to MP4 remux.
+- File names from a template, with fields of graphics.
+
+### Streaming
+
+- A stream can be delayed.
 
 ### Media
 

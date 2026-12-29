@@ -269,6 +269,7 @@ ApplicationWindow {
     Connections {
         target: OutputController
         function onLastErrorChanged() { window.toastMessage = OutputController.lastError; toast.show() }
+        function onRemuxed(path) { window.toastMessage = qsTr("Remuxed: %1").arg(path); toast.show() }
     }
     Connections {
         target: Workspace

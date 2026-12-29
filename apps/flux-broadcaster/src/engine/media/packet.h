@@ -28,6 +28,7 @@ struct StreamInfo {
     std::uint32_t fpsNum = 0, fpsDen = 1;
     VideoColor color = VideoColor::Sdr;
     /* Audio */
+    std::string title; /* shown where an output carries several */
     std::uint32_t sampleRate = 0, channels = 0;
     std::uint32_t frameSize = 0; /* samples per packet */
     /* Codec configuration: SPS/PPS (Annex B), AV1 sequence header OBU or
@@ -42,6 +43,8 @@ struct EncodedPacket {
     std::int64_t dts = 0;
     std::int64_t duration = 0;
     bool keyframe = false;
+    /* Audio: which of the output's audio streams, from 0. */
+    int track = 0;
     /* Media clock time of the packet's first sample, for sync and stats. */
     double time = 0;
 };

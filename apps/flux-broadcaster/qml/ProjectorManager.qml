@@ -222,7 +222,7 @@ Item {
         }
         FluxMenuSeparator {}
         FluxMenuItem {
-            iconName: "view-grid"; text: qsTr("Multiview in a window")
+            iconName: "multiview"; text: qsTr("Multiview in a window")
             onTriggered: manager.open("multiview", 0, EngineController.viewCanvasId(), -1)
         }
     }
