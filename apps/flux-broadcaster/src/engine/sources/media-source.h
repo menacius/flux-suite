@@ -1,7 +1,7 @@
 #pragma once
 
 /* Media files and network streams through FFmpeg: a file (MP4, MKV, MOV,
- * WebM, ...) or a URL (srt://, rtmp://, rtsp://, udp://, http(s) and HLS).
+ * WebM, ...) or a URL (srt://, rist://, rtmp://, rtsp://, udp://, http(s) and HLS).
  *
  * A thread demuxes and decodes, on the GPU when it can (D3D11VA, on a D3D11
  * device of the engine's adapter: an NV12 BT.709 picture is copied on the

@@ -2,6 +2,7 @@
 
 #include "workspace.h"
 
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -40,6 +41,9 @@ QVariantMap defaults()
         {QStringLiteral("previewLocked"), false},     /* nothing on the preview is moved */
         {QStringLiteral("addSourceView"), QString()}, /* ViewButton: JSON {mode, listSize, gridSize} */
         {QStringLiteral("templateView"), QString()},
+        {QStringLiteral("webDocks"), QVariantList()}, /* browser docks: {id, title, url} */
+        {QStringLiteral("statusClock"), false},       /* date and time at the right of the status bar */
+        {QStringLiteral("statusClockFullScreenOnly"), false},
         {QStringLiteral("previewGuides"), QString()},  /* Monitor: the guides drawn over the picture, comma separated (GuidesOverlay) */
         {QStringLiteral("guideStyles"), QStringLiteral("{}")}, /* GuideCatalog: how each guide is drawn */
         {QStringLiteral("guidesPreview"), true},      /* guides on the Preview monitor */
@@ -186,6 +190,11 @@ void AppSettings::resetValue(const QString &key)
     if (key == QLatin1String("keepAwake"))
         apply_keep_awake(value(key).toBool());
     emit changed();
+}
+
+void AppSettings::setRestart(int how)
+{
+    qApp->setProperty("fluxRestart", how);
 }
 
 void AppSettings::openDataFolder() const

@@ -225,6 +225,19 @@ Outputs (phase 2):
   mixer track is a sound stream of its own (RTMP and WHIP carry one).
 - Recordings split by length or size, with nothing lost between the files;
   MKV to MP4 remux, automatic or for chosen files.
+- Browser sources can be clicked and typed into (Interact), and any web page
+  can be a dock of the window (Layout → Browser docks).
+- A window for the collection's missing files: find them one by one or in a
+  folder, or remove their mentions.
+- Safe mode: without plugins, VST3 effects and browser docks. Offered after
+  the program did not close properly, in Settings, or with `--safe-mode`.
+- RIST, sending (a stream output, with AES encryption) and receiving (a
+  media source with a rist:// address).
+- NVIDIA noise and room echo removal as an audio filter, on an RTX GPU with
+  NVIDIA's Audio Effects redistributable installed (not shipped with us).
+- Date and time in the status bar (Settings), always or only in full screen.
+- Layer scale filtering: point, bicubic, Lanczos and area besides bilinear
+  and FSR 1.
 - Stream delay, up to 900 s.
 - VST3 effects as audio filters, with their own windows (the SDK in
   `Deps/vst3sdk`, or `FLUX_VST3_SDK`; VST2 is not supported).

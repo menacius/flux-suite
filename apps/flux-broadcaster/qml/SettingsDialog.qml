@@ -13,6 +13,7 @@ FluxWindow {
     escapeCloses: !Hotkeys.capturing
     onClosed: Hotkeys.cancelCapture()
     signal resetLayoutRequested()
+    signal restartRequested(bool safe)
     signal sourceSettingsRequested(int source)
 
     title: qsTr("Settings")
@@ -265,10 +266,37 @@ FluxWindow {
                         onToggled: (on) => AppSettings.setValue("fullScreenDockWindows", on)
                     }
                     Toggle {
+                        text: qsTr("Date and time in the status bar")
+                        checked: dialog.values.statusClock === true
+                        onToggled: (on) => AppSettings.setValue("statusClock", on)
+                    }
+                    Choices {
+                        visible: dialog.values.statusClock === true
+                        options: [{ value: false, label: qsTr("Always") }, { value: true, label: qsTr("Only in full screen") }]
+                        current: dialog.values.statusClockFullScreenOnly === true
+                        onChosen: (value) => AppSettings.setValue("statusClockFullScreenOnly", value)
+                    }
+                    Toggle {
                         text: qsTr("Never let the computer sleep")
                         hint: qsTr("While Flux Broadcaster runs, the computer does not go to sleep by itself and the screens stay on. Sleep chosen by hand still works.")
                         checked: dialog.values.keepAwake === true
                         onToggled: (on) => AppSettings.setValue("keepAwake", on)
+                    }
+                    Divider {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Label { text: qsTr("Safe mode") }
+                        Hint {
+                            text: fluxSafeMode
+                                  ? qsTr("Flux Broadcaster is in safe mode: plugins, VST3 effects and browser docks are off.")
+                                  : qsTr("Starts without plugins, VST3 effects and browser docks, to find which one causes trouble. Nothing is removed.")
+                        }
+                        FluxButton {
+                            text: fluxSafeMode ? qsTr("Restart normally") : qsTr("Restart in safe mode")
+                            iconName: "refresh"; compact: true
+                            onClicked: dialog.restartRequested(!fluxSafeMode)
+                        }
                     }
                     Divider {}
                     ColumnLayout {

@@ -1631,9 +1631,9 @@ Result convertProfile(const QString &profileFolder, const std::function<QString(
                                 .arg(str(s, "service"));
         else {
             stream.insert(QStringLiteral("server"), server);
-            stream.insert(QStringLiteral("protocol"), server.startsWith(QLatin1String("srt://"))
-                                                          ? QStringLiteral("srt")
-                                                          : QStringLiteral("rtmp"));
+            stream.insert(QStringLiteral("protocol"), server.startsWith(QLatin1String("srt://"))    ? QStringLiteral("srt")
+                                                      : server.startsWith(QLatin1String("rist://")) ? QStringLiteral("rist")
+                                                                                                    : QStringLiteral("rtmp"));
         }
         if (!key.isEmpty())
             stream.insert(QStringLiteral("keyProtected"), protect(key));

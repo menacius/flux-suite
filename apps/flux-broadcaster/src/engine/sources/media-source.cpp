@@ -1328,7 +1328,7 @@ void MediaSource::run()
         if (result >= 0)
             result = avformat_find_stream_info(decoder.format, nullptr);
         if (result < 0) {
-            error = error_text(result);
+            error = m_playing.path.empty() ? "No file chosen" : error_text(result);
         } else {
             decoder.videoStream = av_find_best_stream(decoder.format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
             decoder.audioStream = av_find_best_stream(decoder.format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);

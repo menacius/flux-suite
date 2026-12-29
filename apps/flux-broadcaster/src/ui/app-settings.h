@@ -69,6 +69,9 @@ public:
     Q_INVOKABLE void setValue(const QString &key, const QVariant &value);
     Q_INVOKABLE void resetValue(const QString &key);
     Q_INVOKABLE void openDataFolder() const;
+    /* Once the program has closed, start it again: 1 as usual, 2 in safe
+     * mode (safe-mode.h), 0 not after all. */
+    Q_INVOKABLE void setRestart(int how);
 
 signals:
     void changed();

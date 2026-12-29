@@ -96,6 +96,7 @@ $avformat = Get-CacheValue 'FLUX_avformat_LIBRARY'
 $ffmpegBin = Join-Path (Split-Path (Split-Path $avformat -Parent) -Parent) 'bin'
 $ffmpegDlls = @('avformat-62', 'avcodec-62', 'avutil-60', 'swresample-6', 'swscale-9')
 if (-not (Get-CacheValue 'FLUX_BROADCASTER_FFMPEG')) { $ffmpegDlls += @('zlib', 'librist', 'srt', 'libx264-164') }
+elseif (Test-Path -LiteralPath (Join-Path $ffmpegBin 'librist.dll')) { $ffmpegDlls += 'librist' }
 foreach ($dll in $ffmpegDlls) {
     $path = Join-Path $ffmpegBin "$dll.dll"
     if (-not (Test-Path -LiteralPath $path)) { throw "FFmpeg DLL missing: $path" }

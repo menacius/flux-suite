@@ -608,7 +608,7 @@ FluxWindow {
                         FormField {
                             id: pathField
                             Layout.fillWidth: true
-                            placeholderText: win.kind === "browser" ? "https://" : win.kind === "media" ? qsTr("File, or srt://host:9000") : qsTr("Image file")
+                            placeholderText: win.kind === "browser" ? "https://" : win.kind === "media" ? qsTr("File, or srt://host:9000, rist://@:5000") : qsTr("Image file")
                             font.family: Theme.monoFamily
                             font.pixelSize: Theme.smallFontSize
                             onTextChanged: win.suggest()

@@ -23,6 +23,7 @@
 #include "compositor_ps_unpremultiply.h"
 #include "compositor_ps_fsr_easu.h"
 #include "compositor_ps_fsr_rcas.h"
+#include "compositor_ps_resample.h"
 
 namespace flux::broadcaster::engine {
 
@@ -153,6 +154,7 @@ CompositorPipelines::CompositorPipelines(ID3D12Device *device)
     create(Pipeline::Filter, bytecode(g_ps_filter, sizeof(g_ps_filter)), false, canvas);
     create(Pipeline::FsrEasu, bytecode(g_ps_fsr_easu, sizeof(g_ps_fsr_easu)), false, canvas);
     create(Pipeline::FsrRcas, bytecode(g_ps_fsr_rcas, sizeof(g_ps_fsr_rcas)), false, canvas);
+    create(Pipeline::Resample, bytecode(g_ps_resample, sizeof(g_ps_resample)), false, canvas);
     create(Pipeline::TestPattern, bytecode(g_ps_test_pattern, sizeof(g_ps_test_pattern)), false, kSdrFormat);
     create(Pipeline::ConvertUyvy, bytecode(g_ps_uyvy, sizeof(g_ps_uyvy)), false, kSdrFormat);
     create(Pipeline::Copy, bytecode(g_ps_copy, sizeof(g_ps_copy)), false, canvas);

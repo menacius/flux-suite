@@ -307,7 +307,9 @@ void OutputController::loadVersion1(const QJsonObject &root)
     stream.secret = unprotect(s.value(QStringLiteral("keyProtected")).toString());
     if (stream.secret.isEmpty())
         stream.secret = s.value(QStringLiteral("key")).toString();
-    stream.protocol = stream.server.startsWith(QLatin1String("srt://")) ? QStringLiteral("srt") : QStringLiteral("rtmp");
+    stream.protocol = stream.server.startsWith(QLatin1String("srt://"))    ? QStringLiteral("srt")
+                      : stream.server.startsWith(QLatin1String("rist://")) ? QStringLiteral("rist")
+                                                                           : QStringLiteral("rtmp");
     apply(stream);
     Output record = makeOutput(QStringLiteral("record"));
     const QJsonObject r = root.value(QStringLiteral("record")).toObject();
@@ -970,7 +972,7 @@ bool OutputController::startOutput(Output &o)
     if (!config.audioTracks)
         config.audioTracks = 1;
     /* RTMP and WHIP carry one audio stream: the lowest of the chosen. */
-    if (o.kind == QLatin1String("stream") && o.protocol != QLatin1String("srt"))
+    if (o.kind == QLatin1String("stream") && o.protocol != QLatin1String("srt") && o.protocol != QLatin1String("rist"))
         config.audioTracks &= ~config.audioTracks + 1;
     config.replaySeconds = o.replaySeconds;
 
@@ -999,6 +1001,22 @@ bool OutputController::startOutput(Output &o)
                 url.setQuery(query);
             }
             target.url = url.toString(QUrl::FullyEncoded).toStdString();
+            target.format = "mpegts";
+        } else if (o.protocol == QLatin1String("rist")) {
+            /* The key, when set, is the shared secret: AES-256 unless the
+             * address says otherwise. */
+            QString address = server;
+            if (!key.isEmpty()) {
+                QUrl url(server);
+                QUrlQuery query(url);
+                query.removeQueryItem(QStringLiteral("secret"));
+                query.addQueryItem(QStringLiteral("secret"), QString::fromLatin1(QUrl::toPercentEncoding(key)));
+                if (!query.hasQueryItem(QStringLiteral("aes-type")))
+                    query.addQueryItem(QStringLiteral("aes-type"), QStringLiteral("256"));
+                url.setQuery(query);
+                address = url.toString(QUrl::FullyEncoded);
+            }
+            target.url = address.toStdString();
             target.format = "mpegts";
         } else if (o.protocol == QLatin1String("whip")) {
             target.url = server.toStdString();

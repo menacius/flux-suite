@@ -36,6 +36,12 @@ programs. The package ships those files unmodified, from OBS Studio 33.0.3, in
 `game-capture`; their source code is at that address, at tag `33.0.3`
 (`game-capture/SOURCE.txt`).
 
+Flux Broadcaster sends and receives RIST with librist
+(https://code.videolan.org/rist/librist), copyright (c) the librist authors,
+BSD 2-Clause License, shipped as built by obs-deps
+(https://github.com/obsproject/obs-deps) in `librist.dll`. Its license text is
+in `LICENSES/librist-BSD-2-Clause.txt`.
+
 Flux Broadcaster receives WebRTC with libdatachannel 0.24.2
 (https://github.com/paullouisageneau/libdatachannel), copyright (c) Paul-Louis
 Ageneau, Mozilla Public License 2.0, shipped unmodified as `datachannel.dll`;

@@ -703,18 +703,59 @@ const SourcePicture *Compositor::upscaled(SourceFrameContext &frame, SourceId id
     const float w = std::max(1.0f, float(input.width) - x0 - std::max(0.0f, t.cropRight));
     const float h = std::max(1.0f, float(input.height) - y0 - std::max(0.0f, t.cropBottom));
     const float sharpness = std::exp2(-2.0f * (1.0f - std::clamp(t.fsrSharpness, 0.0f, 1.0f)));
-    char key[160];
-    std::snprintf(key, sizeof key, "%llu %d %u %u %g %g %g %g %g", static_cast<unsigned long long>(id),
-                  input.layout == PixelLayout::ScRgb && toneMapHdr ? 1 : 0, width, height, x0, y0, w, h, sharpness);
+    const bool fsr = t.scaling == LayerScaling::Fsr;
+    char key[180];
+    std::snprintf(key, sizeof key, "%llu %d %d %u %u %g %g %g %g %g", static_cast<unsigned long long>(id),
+                  int(t.scaling), input.layout == PixelLayout::ScRgb && toneMapHdr ? 1 : 0, width, height, x0, y0, w,
+                  h, fsr ? sharpness : 0.0f);
     if (const auto found = m_upscaled.find(key); found != m_upscaled.end())
         return &found->second;
 
-    const std::string name = "Source " + std::to_string(id) + " FSR";
+    const std::string name = "Source " + std::to_string(id) + (fsr ? " FSR" : " scale");
     /* Into canvas units first (filters already did it). */
     const SourcePicture linear = input.layout == PixelLayout::Linear ? input
                                                                      : applyFilters(frame, input, {}, toneMapHdr, name, {});
     const CompositorPipelines &pipelines = frame.pipelines;
     const RGTextureDesc desc{width, height, kCanvasFormat};
+    if (!fsr) {
+        /* Across (into a picture as wide as written, as high as the part
+         * read), then down. */
+        const float cx = std::floor(x0), cy = std::floor(y0), cw = std::round(w), ch = std::round(h);
+        const RGHandle across = frame.graph.createTexture({width, std::uint32_t(ch), kCanvasFormat}, name + " across");
+        const RGHandle done = frame.graph.createTexture(desc, name + " down");
+        const RGHandle source = linear.texture;
+        for (int pass = 0; pass < 2; ++pass) {
+            DrawConstants k = full_target();
+            k.uvRect[0] = cx;
+            k.uvRect[1] = pass ? 0.0f : cy;
+            k.uvRect[2] = cw;
+            k.uvRect[3] = ch;
+            k.params[0] = float(width);
+            k.params[1] = float(height);
+            k.params[2] = float(pass);
+            k.color[3] = float(int(t.scaling)); /* 1 point .. 4 area */
+            const RGHandle from = pass ? across : source, to = pass ? done : across;
+            frame.graph.addPass(name + (pass ? " down" : " across"), [from, to, k, &pipelines](PassContext &context) {
+                ID3D12GraphicsCommandList *list = context.list();
+                bind_target(context, to, pipelines);
+                list->SetPipelineState(pipelines.get(Pipeline::Resample));
+                ID3D12Resource *texture = context.resource(from);
+                const DXGI_FORMAT format = context.desc(from).format;
+                list->SetGraphicsRootDescriptorTable(CompositorPipelines::kTextureTableParameter,
+                                                     context.srvTable({{texture, format, 0}, {texture, format, 0}}));
+                list->SetGraphicsRoot32BitConstants(CompositorPipelines::kConstantsParameter,
+                                                    sizeof(DrawConstants) / 4, &k, 0);
+                list->DrawInstanced(4, 1, 0, 0);
+            }).read(from).write(to);
+        }
+        SourcePicture result;
+        result.texture = done;
+        result.layout = PixelLayout::Linear;
+        result.format = kCanvasFormat;
+        result.width = width;
+        result.height = height;
+        return &m_upscaled.emplace(key, result).first->second;
+    }
     const RGHandle easu = frame.graph.createTexture(desc, name + " EASU");
     const RGHandle rcas = frame.graph.createTexture(desc, name + " RCAS");
 
@@ -836,7 +877,7 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
                                transform.cropBottom == 0;
             const float sx = placed.width / W, sy = placed.height / H;
             if (layer->blend == LayerBlend::Normal && progress >= 1.0 && transform.opacity >= 0.999f && whole && !transform.flipH && !transform.flipV &&
-                std::fmod(transform.rotation, 360.0f) == 0.0f && transform.scaling != LayerScaling::Fsr &&
+                std::fmod(transform.rotation, 360.0f) == 0.0f && transform.scaling == LayerScaling::Bilinear &&
                 sx > 0 && sy > 0 && std::abs(sx - sy) <= 0.001f * std::max(sx, sy)) {
                 if (group != open)
                     closeGroup();
@@ -861,9 +902,10 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             }
             /* The texture at the size the canvas shows at (whole, the crop
              * left out shows larger), in steps of 16 pixels; the full size
-             * while it moves, or for FSR, which reads it by the pixel. */
+             * while it moves, or for FSR and the scale filters, which read
+             * it by the pixel. */
             float shows = 1.0f;
-            if (progress >= 1.0 && transform.scaling != LayerScaling::Fsr) {
+            if (progress >= 1.0 && transform.scaling == LayerScaling::Bilinear) {
                 const float cropW = std::max(1.0f, W - transform.cropLeft - transform.cropRight);
                 const float cropH = std::max(1.0f, H - transform.cropTop - transform.cropBottom);
                 shows = std::min(1.0f, std::max(std::abs(placed.width) / cropW, std::abs(placed.height) / cropH));
@@ -921,14 +963,17 @@ std::vector<Compositor::Draw> Compositor::sceneDraws(SourceFrameContext &frame, 
             out.push_back(layerDraw(*pic, placed));
             continue;
         }
-        /* FSR 1 where the layer is drawn larger than its (cropped) picture. */
-        if (transform.scaling == LayerScaling::Fsr) {
+        /* FSR 1 where the layer is drawn larger than its (cropped) picture; the
+         * scale filters wherever it is drawn at another size. */
+        if (transform.scaling != LayerScaling::Bilinear) {
             const std::uint32_t w = std::uint32_t(std::lround(std::abs(placed.width)));
             const std::uint32_t h = std::uint32_t(std::lround(std::abs(placed.height)));
             const float cropW = float(pic->width) - transform.cropLeft - transform.cropRight;
             const float cropH = float(pic->height) - transform.cropTop - transform.cropBottom;
             if (w >= 1 && h >= 1 && w <= 8192 && h <= 8192 && cropW >= 1 && cropH >= 1 &&
-                (float(w) > cropW * 1.01f || float(h) > cropH * 1.01f)) {
+                (transform.scaling == LayerScaling::Fsr
+                     ? float(w) > cropW * 1.01f || float(h) > cropH * 1.01f
+                     : std::abs(float(w) - cropW) > 0.5f || std::abs(float(h) - cropH) > 0.5f)) {
                 if (const SourcePicture *up = upscaled(frame, layer->pictured(), *pic, transform, w, h, toneMapHdr)) {
                     placed.cropLeft = placed.cropTop = placed.cropRight = placed.cropBottom = 0;
                     out.push_back(layerDraw(*up, placed));

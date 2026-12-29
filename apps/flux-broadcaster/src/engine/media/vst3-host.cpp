@@ -1,5 +1,7 @@
 #include "vst3-host.h"
 
+#include "engine/safe-mode.h"
+
 #include "audio-input.h"
 
 #include <algorithm>
@@ -515,6 +517,8 @@ std::vector<Vst3Class> vst3_probe(const std::string &path)
 std::shared_ptr<Vst3Plugin> vst3_acquire(const std::string &owner, std::uint64_t uid, const std::string &path,
                                          const std::string &classId, const std::string &state)
 {
+    if (safe_mode())
+        return nullptr;
     Held &held = g_plugins[{owner, uid}];
     if (held.path != path || held.classId != classId) {
         held = {nullptr, path, classId};

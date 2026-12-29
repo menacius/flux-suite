@@ -36,7 +36,7 @@ struct AVFormatContext;
 namespace flux::broadcaster::media {
 
 struct MuxerSettings {
-    std::string url;    /* file path, rtmp(s)://, srt:// or a WHIP endpoint */
+    std::string url;    /* file path, rtmp(s)://, srt://, rist:// or a WHIP endpoint */
     std::string format; /* FFmpeg muxer: flv, matroska, mp4, mpegts, hls, whip */
     bool network = false;
     /* Muxer options (FFmpeg names), e.g. WHIP's "authorization" or HLS's

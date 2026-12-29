@@ -265,6 +265,82 @@ float4 ps_zero(VSOut i) : SV_Target
     return 0.0.xxxx;
 }
 
+// ---- Scale filtering (point, bicubic, Lanczos, area) ----
+// Two passes, one per axis, on sRGB values with premultiplied alpha, as OBS
+// scales; values above white keep their curve. uvRect: the part read (x, y,
+// w, h, in texels); params.xy: the size written; params.z: 1 for the vertical
+// (second) pass; color.w: 1 point, 2 bicubic, 3 Lanczos, 4 area.
+
+float3 to_perceptual(float3 c) { c = max(c, 0.0); return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055; }
+float3 from_perceptual(float3 c) { c = max(c, 0.0); return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+
+float scale_weight(float x, int mode)
+{
+    float result = 0.0;
+    x = abs(x);
+    if (mode == 2) { // Catmull-Rom
+        if (x < 1.0)
+            result = (1.5 * x - 2.5) * x * x + 1.0;
+        else if (x < 2.0)
+            result = ((-0.5 * x + 2.5) * x - 4.0) * x + 2.0;
+    } else if (x < 1e-4) {
+        result = 1.0;
+    } else if (x < 3.0) {
+        float a = 3.14159265 * x;
+        result = 3.0 * sin(a) * sin(a / 3.0) / (a * a);
+    }
+    return result;
+}
+
+float4 ps_resample(VSOut i) : SV_Target
+{
+    int mode = int(color.w + 0.5);
+    bool vertical = params.z > 0.5;
+    int axisStart = int(vertical ? uvRect.y : uvRect.x);
+    int axisSize = int(vertical ? uvRect.w : uvRect.z);
+    int2 out_ = int2(i.position.xy);
+    // Texels of the source for one pixel written, and its centre in them.
+    float ratio = (vertical ? uvRect.w : uvRect.z) / (vertical ? params.y : params.x);
+    float centre = (vertical ? i.position.y : i.position.x) * ratio;
+    // The vertical pass reads what the horizontal one wrote: from the origin.
+    int2 other = vertical ? int2(out_.x, 0) : int2(0, out_.y + int(uvRect.y));
+    int2 step_ = vertical ? int2(0, 1) : int2(1, 0);
+    if (vertical)
+        axisStart = 0;
+    float4 sum = 0.0;
+    float total = 0.0;
+    if (mode == 1) {
+        int at = clamp(int(centre), 0, axisSize - 1);
+        sum = tex0.Load(int3(other + step_ * (axisStart + at), 0));
+        if (!vertical)
+            sum = float4(to_perceptual(sum.rgb) * sum.a, sum.a);
+        total = 1.0;
+    } else {
+        // Shrinking widens the filter, so that nothing between is skipped
+        // (to four times: further down it is a matter of taste).
+        float wide = clamp(ratio, 1.0, 4.0);
+        float radius = mode == 4 ? max(ratio, 1.0) * 0.5 : (mode == 2 ? 2.0 : 3.0) * wide;
+        radius = min(radius, 12.0);
+        int first = int(floor(centre - radius)), last = int(ceil(centre + radius));
+        [loop] for (int n = first; n < last; ++n) {
+            float w = mode == 4 ? max(0.0, min(n + 1.0, centre + radius) - max(float(n), centre - radius))
+                                : scale_weight((n + 0.5 - centre) / wide, mode);
+            if (w == 0.0)
+                continue;
+            float4 c = tex0.Load(int3(other + step_ * (axisStart + clamp(n, 0, axisSize - 1)), 0));
+            if (!vertical)
+                c = float4(to_perceptual(c.rgb) * c.a, c.a);
+            sum += c * w;
+            total += w;
+        }
+    }
+    sum /= max(total, 1e-5);
+    if (!vertical)
+        return sum;
+    float a = saturate(sum.a);
+    return float4(from_perceptual(a > 1e-5 ? sum.rgb / a : 0.0.xxx), a);
+}
+
 // ---- Filters ----
 // Each filter pass reads the picture so far (tex0, canvas units, straight
 // alpha) whole and writes the next one. Its values are in uvRect (p0-p3),

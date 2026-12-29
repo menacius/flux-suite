@@ -1,5 +1,6 @@
 #include "vst3-catalog.h"
 #include "engine-controller.h"
+#include "engine/media/nvidia-afx.h"
 #include "language.h"
 
 #include "engine/media/asio-input.h"
@@ -704,7 +705,7 @@ QVariantMap EngineController::layer() const
         {QStringLiteral("cropTop"), qRound(t.cropTop)},
         {QStringLiteral("cropRight"), qRound(t.cropRight)},
         {QStringLiteral("cropBottom"), qRound(t.cropBottom)},
-        {QStringLiteral("scaling"), t.scaling == LayerScaling::Fsr ? QStringLiteral("fsr") : QStringLiteral("bilinear")},
+        {QStringLiteral("scaling"), QString::fromLatin1(layer_scaling_id(t.scaling))},
         {QStringLiteral("sharpness"), qRound(t.fsrSharpness * 100.0f)},
         {QStringLiteral("blend"), QString::fromLatin1(layer_blend_id(layer.blend))},
         {QStringLiteral("live"), source && source->kind == SourceKind::Camera},
@@ -2246,6 +2247,110 @@ void EngineController::openCameraDialog(int source, const QString &dialog)
     }).detach();
 }
 
+namespace {
+
+/* Alt 1, Ctrl 2, Meta 4, Shift 8. */
+int devtools_modifiers(int qt)
+{
+    return (qt & Qt::AltModifier ? 1 : 0) | (qt & Qt::ControlModifier ? 2 : 0) | (qt & Qt::MetaModifier ? 4 : 0) |
+           (qt & Qt::ShiftModifier ? 8 : 0);
+}
+
+/* The Windows virtual key code of a Qt key and, for a key that writes
+ * nothing, its DOM name. */
+std::pair<int, const char *> page_key(int key)
+{
+    if ((key >= Qt::Key_A && key <= Qt::Key_Z) || (key >= Qt::Key_0 && key <= Qt::Key_9) || key == Qt::Key_Space)
+        return {key, ""};
+    if (key >= Qt::Key_F1 && key <= Qt::Key_F12)
+        return {0x70 + key - Qt::Key_F1, ""};
+    switch (key) {
+    case Qt::Key_Return:
+    case Qt::Key_Enter: return {13, "Enter"};
+    case Qt::Key_Backspace: return {8, "Backspace"};
+    case Qt::Key_Tab:
+    case Qt::Key_Backtab: return {9, "Tab"};
+    case Qt::Key_Escape: return {27, "Escape"};
+    case Qt::Key_Delete: return {46, "Delete"};
+    case Qt::Key_Insert: return {45, "Insert"};
+    case Qt::Key_Home: return {36, "Home"};
+    case Qt::Key_End: return {35, "End"};
+    case Qt::Key_PageUp: return {33, "PageUp"};
+    case Qt::Key_PageDown: return {34, "PageDown"};
+    case Qt::Key_Left: return {37, "ArrowLeft"};
+    case Qt::Key_Up: return {38, "ArrowUp"};
+    case Qt::Key_Right: return {39, "ArrowRight"};
+    case Qt::Key_Down: return {40, "ArrowDown"};
+    case Qt::Key_Shift: return {16, "Shift"};
+    case Qt::Key_Control: return {17, "Control"};
+    case Qt::Key_Alt: return {18, "Alt"};
+    default: return {0, ""};
+    }
+}
+
+} // namespace
+
+void EngineController::browserInput(int source, const QVariantMap &event)
+{
+    const auto browser = g_engine ? std::dynamic_pointer_cast<BrowserSource>(g_engine->source(SourceId(source))) : nullptr;
+    if (!browser)
+        return;
+    const QString type = event.value(QStringLiteral("type")).toString();
+    const int modifiers = event.value(QStringLiteral("modifiers")).toInt();
+    QJsonObject call{{QStringLiteral("modifiers"), devtools_modifiers(modifiers)}};
+    const auto send = [&](const char *method) {
+        browser->devtools(method, QJsonDocument(call).toJson(QJsonDocument::Compact).toStdString());
+    };
+    if (type == QLatin1String("keyDown") || type == QLatin1String("keyUp")) {
+        const auto [code, name] = page_key(event.value(QStringLiteral("key")).toInt());
+        QString text = event.value(QStringLiteral("text")).toString();
+        /* Enter submits forms only with its text; control characters (Ctrl
+         * with a letter) are not typed. */
+        if (code == 13)
+            text = QStringLiteral("\r");
+        else if (!text.isEmpty() && (text.at(0).unicode() < 32 || text.at(0).unicode() == 127))
+            text.clear();
+        const bool down = type == QLatin1String("keyDown");
+        call.insert(QStringLiteral("type"), !down ? QStringLiteral("keyUp")
+                                            : text.isEmpty() ? QStringLiteral("rawKeyDown") : QStringLiteral("keyDown"));
+        call.insert(QStringLiteral("windowsVirtualKeyCode"), code);
+        const QString dom = *name ? QString::fromLatin1(name) : text;
+        if (!dom.isEmpty())
+            call.insert(QStringLiteral("key"), dom);
+        if (down && !text.isEmpty()) {
+            call.insert(QStringLiteral("text"), text);
+            call.insert(QStringLiteral("unmodifiedText"), text);
+        }
+        if (down && (modifiers & Qt::ControlModifier)) {
+            const char *command = code == 'A' ? "selectAll" : code == 'C' ? "copy" : code == 'X' ? "cut"
+                                  : code == 'V' ? "paste" : code == 'Z' ? "undo" : nullptr;
+            if (command)
+                call.insert(QStringLiteral("commands"), QJsonArray{QString::fromLatin1(command)});
+        }
+        return send("Input.dispatchKeyEvent");
+    }
+    const int button = event.value(QStringLiteral("button")).toInt();
+    const int buttons = event.value(QStringLiteral("buttons")).toInt();
+    call.insert(QStringLiteral("type"), type == QLatin1String("press")     ? QStringLiteral("mousePressed")
+                                        : type == QLatin1String("release") ? QStringLiteral("mouseReleased")
+                                        : type == QLatin1String("wheel")   ? QStringLiteral("mouseWheel")
+                                                                           : QStringLiteral("mouseMoved"));
+    call.insert(QStringLiteral("x"), event.value(QStringLiteral("x")).toDouble());
+    call.insert(QStringLiteral("y"), event.value(QStringLiteral("y")).toDouble());
+    call.insert(QStringLiteral("button"), button == Qt::LeftButton     ? QStringLiteral("left")
+                                          : button == Qt::RightButton  ? QStringLiteral("right")
+                                          : button == Qt::MiddleButton ? QStringLiteral("middle")
+                                                                       : QStringLiteral("none"));
+    /* Left, right and middle are Qt's own bits. */
+    call.insert(QStringLiteral("buttons"), buttons & 7);
+    call.insert(QStringLiteral("clickCount"), event.value(QStringLiteral("clicks")).toInt());
+    if (type == QLatin1String("wheel")) {
+        call.insert(QStringLiteral("deltaX"), event.value(QStringLiteral("dx")).toDouble());
+        call.insert(QStringLiteral("deltaY"), event.value(QStringLiteral("dy")).toDouble());
+    }
+    send("Input.dispatchMouseEvent");
+}
+
 void EngineController::browserControl(int source, const QString &action)
 {
     const auto browser = g_engine ? std::dynamic_pointer_cast<BrowserSource>(g_engine->source(SourceId(source))) : nullptr;
@@ -2731,6 +2836,16 @@ QString EngineController::shaderError(const QString &file) const
     return QString::fromStdString(flux::broadcaster::engine::VideoEffects::shaderError(file.toStdString()));
 }
 
+/* Only where NVIDIA's runtime is installed. */
+QVariantList EngineController::nvidiaFilterKinds() const
+{
+    if (!flux::broadcaster::media::nvidia_audio_effects_available())
+        return {};
+    return {filter_kind(QStringLiteral("noise_suppress_nvidia"), tr("Noise and echo removal (NVIDIA)"),
+                        {choiceParam(QStringLiteral("mode"), tr("Removes"), {tr("Noise"), tr("Room echo"), tr("Both")}, 0),
+                         param(QStringLiteral("intensity"), tr("Amount"), QStringLiteral("number"), 0, 1, 0.01, 1)})};
+}
+
 QVariantList EngineController::filterKinds(const QString &type) const
 {
     const QString number = QStringLiteral("number"), color = QStringLiteral("color"), file = QStringLiteral("file");
@@ -2770,7 +2885,7 @@ QVariantList EngineController::filterKinds(const QString &type) const
                  {param(QStringLiteral("mix"), tr("Amount"), number, 0, 1, 0.01, 1)}),
             filter_kind(QStringLiteral("noise_suppress_speex"), tr("Noise suppression (Speex)"),
                  {param(QStringLiteral("suppress_db"), tr("Suppression"), number, -60, 0, 1, -30, QStringLiteral("dB"))}),
-        } + pluginAudioFilterKinds() + vst3FilterKinds(tr("VST3 plugins"), tr("Plugin sidechain"));
+        } + nvidiaFilterKinds() + pluginAudioFilterKinds() + vst3FilterKinds(tr("VST3 plugins"), tr("Plugin sidechain"));
     return grouped(tr("Colour"), {
             filter_kind(QStringLiteral("color_correction"), tr("Colour correction"),
                  {param(QStringLiteral("gamma"), tr("Gamma"), number, -3, 3, 0.01, 0),
@@ -3577,7 +3692,7 @@ void EngineController::setLayerProperty(const QString &key, double value)
     else if (key == QLatin1String("cropBottom")) t.cropBottom = std::max(0.0f, v);
     else if (key == QLatin1String("boundsAlign")) t.boundsAlign = std::clamp(int(value), 0, 8);
     else if (key == QLatin1String("boundsCrop")) t.boundsCrop = v >= 0.5f;
-    else if (key == QLatin1String("scaling")) t.scaling = v >= 0.5f ? LayerScaling::Fsr : LayerScaling::Bilinear;
+    else if (key == QLatin1String("scaling")) t.scaling = static_cast<LayerScaling>(std::clamp(int(v), 0, int(LayerScaling::Count) - 1));
     else if (key == QLatin1String("sharpness")) t.fsrSharpness = std::clamp(v / 100.0f, 0.0f, 1.0f);
     else return;
     emit selectionChanged();
@@ -4036,6 +4151,7 @@ void EngineController::pollStats()
         {QStringLiteral("gpuMs"), s.gpuFrameMs},
         {QStringLiteral("shadersDone"), int(s.shadersDone)},
         {QStringLiteral("shadersTotal"), int(s.shadersTotal)},
+        {QStringLiteral("nvidiaLoading"), flux::broadcaster::media::nvidia_audio_is_loading()},
         {QStringLiteral("passes"), int(s.passes)},
         {QStringLiteral("executedPasses"), int(s.executedPasses)},
         {QStringLiteral("frames"), double(s.frames)},
@@ -4952,8 +5068,7 @@ void EngineController::load()
                 t.forHeight = float(l.value(QStringLiteral("forHeight")).toDouble());
                 t.flipH = l.value(QStringLiteral("flipH")).toBool();
                 t.flipV = l.value(QStringLiteral("flipV")).toBool();
-                t.scaling = l.value(QStringLiteral("scaling")).toString() == QLatin1String("fsr") ? LayerScaling::Fsr
-                                                                                                 : LayerScaling::Bilinear;
+                t.scaling = layer_scaling_from_id(l.value(QStringLiteral("scaling")).toString().toStdString());
                 t.fsrSharpness = float(std::clamp(l.value(QStringLiteral("fsrSharpness")).toDouble(0.9), 0.0, 1.0));
                 layers.push_back(layer);
             }
@@ -5062,7 +5177,7 @@ QJsonObject EngineController::contentJson(bool forHistory) const
                 {QStringLiteral("boundsCrop"), t.boundsCrop},
                 {QStringLiteral("forWidth"), t.forWidth},
                 {QStringLiteral("forHeight"), t.forHeight},
-                {QStringLiteral("scaling"), t.scaling == LayerScaling::Fsr ? QStringLiteral("fsr") : QStringLiteral("bilinear")},
+                {QStringLiteral("scaling"), QString::fromLatin1(layer_scaling_id(t.scaling))},
                 {QStringLiteral("fsrSharpness"), t.fsrSharpness},
             });
         }

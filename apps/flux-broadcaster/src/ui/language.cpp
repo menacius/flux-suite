@@ -93,6 +93,7 @@ const char *const kEngineTexts[] = {
     QT_TRANSLATE_NOOP("Engine", "No picture or sound"),
     QT_TRANSLATE_NOOP("Engine", "No decoder for its picture or sound"),
     QT_TRANSLATE_NOOP("Engine", "Playing"),
+    QT_TRANSLATE_NOOP("Engine", "No file chosen"),
     QT_TRANSLATE_NOOP("Engine", "Reconnecting"),
     QT_TRANSLATE_NOOP("Engine", "Stream ended"),
     QT_TRANSLATE_NOOP("Engine", "Media"),

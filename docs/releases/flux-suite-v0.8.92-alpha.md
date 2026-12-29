@@ -24,3 +24,23 @@ production.
 
 - Playback speed from 10 to 400%, with the pitch of the sound kept or not.
 - Frame blending between the pictures of a file.
+- A window for the collection's missing files: find them one by one or in a
+  folder, or remove their mentions.
+
+### Audio and picture
+
+- NVIDIA noise and echo removal as an audio filter, on an RTX card with
+  NVIDIA's Audio Effects SDK installed (not distributed with us).
+- Scale filters for layers: point, bicubic, Lanczos and area besides bilinear
+  and FSR 1.
+
+### Streams
+
+- RIST: sending (with AES encryption) and receiving.
+
+### Interface
+
+- Clicking and typing inside a browser source (Interact).
+- Web pages as docks (Layout → Browser docks).
+- Safe mode, without plugins, VST3 effects and browser docks.
+- Date and time in the status bar, always or only in full screen.

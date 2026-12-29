@@ -24,6 +24,7 @@ Popup {
     signal transitionTableRequested()
     signal switcherRequested()
     signal obsImportRequested()
+    signal missingFilesRequested()
 
     padding: 6
     width: 300
@@ -216,6 +217,13 @@ Popup {
             iconName: "file-import"
             label: qsTr("Import…")
             onClicked: { menu.close(); importDialog.open() }
+        }
+        SelectableRow {
+            visible: menu.collection
+            width: menu.width - 12
+            iconName: "search"
+            label: qsTr("Missing files…")
+            onClicked: { menu.close(); menu.missingFilesRequested() }
         }
         SelectableRow {
             width: menu.width - 12

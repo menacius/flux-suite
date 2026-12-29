@@ -8,6 +8,7 @@ Popup {
     id: menu
     property DockManager manager
     signal hotkeysRequested()
+    signal webDocksRequested()
 
     padding: 6
     width: 280
@@ -33,8 +34,8 @@ Popup {
                 required property string modelData
                 readonly property bool shown: menu.manager && (menu.manager.revision, !menu.manager.isHidden(modelData))
                 width: menu.width - 12
-                iconName: menu.manager.dockIcons[modelData]
-                label: menu.manager.dockNames[modelData]
+                iconName: menu.manager.dockIcons[modelData] || ""
+                label: menu.manager.dockNames[modelData] || ""
                 readonly property bool away: menu.manager && (menu.manager.revision, menu.manager.inWindow(modelData))
                 trailing: Row {
                     spacing: 6
@@ -50,6 +51,12 @@ Popup {
                 }
                 onClicked: menu.manager.setHidden(modelData, shown)
             }
+        }
+        SelectableRow {
+            width: menu.width - 12
+            iconName: "source-browser"
+            label: qsTr("Browser docks…")
+            onClicked: { menu.close(); menu.webDocksRequested() }
         }
         Rectangle { width: menu.width - 12; height: 1; color: Theme.border }
         Heading { text: Theme.capitals(qsTr("Layouts")) }

@@ -1,0 +1,55 @@
+#pragma once
+
+/* A web page inside the interface (a browser dock: chat, a control page),
+ * drawn by the WebView2 runtime in a window of its own that is a child of the
+ * window the item is in and follows the item's place in it. Being a window, it
+ * is over whatever the interface draws there: `covered` puts it away while a
+ * menu or a dialog is in front. */
+
+#include <QQuickItem>
+#include <QTimer>
+#include <QtQml/qqmlregistration.h>
+
+#include <memory>
+
+class WebDockItem : public QQuickItem {
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QString url READ url WRITE setUrl NOTIFY urlChanged)
+    Q_PROPERTY(bool covered READ covered WRITE setCovered NOTIFY coveredChanged)
+    /* Why there is no page; "" while there is one. */
+    Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
+
+public:
+    explicit WebDockItem(QQuickItem *parent = nullptr);
+    ~WebDockItem() override;
+
+    QString url() const { return m_url; }
+    void setUrl(const QString &url);
+    bool covered() const { return m_covered; }
+    void setCovered(bool covered);
+    QString problem() const { return m_problem; }
+
+    Q_INVOKABLE void reload();
+
+signals:
+    void urlChanged();
+    void coveredChanged();
+    void problemChanged();
+
+protected:
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    struct View;
+    void follow();
+    void open();
+    void navigate();
+    void setProblem(const QString &problem);
+
+    QString m_url, m_problem;
+    bool m_covered = false;
+    std::shared_ptr<View> m_view; /* outlives the item while it is being made */
+    QTimer m_timer;
+};

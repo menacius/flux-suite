@@ -239,7 +239,7 @@ Item {
                         }
                         return null
                     }
-                    const beside = id === "transitions" ? holding("scenes") : id === "masks" ? holding("performance") : id === "media" ? holding("sources") : id === "keyer" || id === "teleprompter" || id.startsWith("plugin:") ? holding("titles") : null
+                    const beside = id === "transitions" ? holding("scenes") : id === "masks" ? holding("performance") : id === "media" ? holding("sources") : id === "keyer" || id === "teleprompter" || id.startsWith("plugin:") || id.startsWith("web:") ? holding("titles") : null
                     const above = id === "cues" ? holding("titles") : null
                     if (beside) beside.groups[beside.at].docks.push(id)
                     else if (above) {
@@ -256,6 +256,15 @@ Item {
             if (result.areas[w.id].length === 0) delete result.areas[w.id]
         result.windows = result.windows.filter(w => result.areas[w.id] !== undefined)
         return result
+    }
+
+    /* The set of docks changed (browser docks come and go). */
+    function refreshDocks() {
+        capture()
+        layout = normalized(layout)
+        apply()
+        ++revision
+        store()
     }
 
     /* { area, group, index } of a dock in a layout (default: the current one). */

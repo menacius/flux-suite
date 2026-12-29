@@ -128,6 +128,7 @@ add_library(flux-broadcaster-engine STATIC
     src/engine/media/asio-input.h
     src/engine/media/audio-mixer.cpp
     src/engine/media/audio-filters.cpp
+    src/engine/media/nvidia-afx.cpp
     src/engine/media/audio-filters.h
     src/engine/media/time-stretch.cpp
     src/engine/media/time-stretch.h
@@ -301,7 +302,7 @@ find_program(FLUX_FXC fxc
 set(FLUX_BROADCASTER_HLSL "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/shaders/compositor.hlsl")
 set(FLUX_BROADCASTER_SHADER_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/shaders")
 set(FLUX_BROADCASTER_SHADER_HEADERS)
-foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_uyvy ps_linear ps_zero ps_unpremultiply ps_filter ps_test_pattern ps_copy ps_downscale ps_crossfade ps_monitor ps_monitor_alpha ps_scene_feed ps_luma ps_chroma ps_fsr_easu ps_fsr_rcas)
+foreach(entry vs_quad ps_rgba ps_rgba_premultiplied ps_rgbx ps_scrgb ps_nv12 ps_uyvy ps_linear ps_zero ps_unpremultiply ps_filter ps_test_pattern ps_copy ps_downscale ps_crossfade ps_monitor ps_monitor_alpha ps_scene_feed ps_luma ps_chroma ps_fsr_easu ps_fsr_rcas ps_resample)
     if(entry MATCHES "^vs_")
         set(profile vs_5_1)
     else()
@@ -377,6 +378,8 @@ target_link_libraries(flux-broadcaster-obs-import-test PRIVATE Qt6::Core Qt6::Gu
 add_executable(flux-broadcaster-ndi-send tests/ndi-send.cpp)
 target_include_directories(flux-broadcaster-ndi-send SYSTEM PRIVATE "${FLUX_NDI_INCLUDE_DIR}")
 
+# The browser docks' page (ui/web-dock-item.cpp).
+set_source_files_properties(src/ui/web-dock-item.cpp PROPERTIES INCLUDE_DIRECTORIES "${FLUX_WEBVIEW2_INCLUDE_DIR}")
 qt_add_executable(flux-broadcaster WIN32
     src/app/main.cpp
     resources/flux-broadcaster.rc   # exe icon and version information
@@ -453,6 +456,10 @@ set(FLUX_BROADCASTER_QML
     qml/PluginSettingsPage.qml
     qml/PluginSettingsView.qml
     qml/PluginDock.qml
+    qml/WebDock.qml
+    qml/WebDocksWindow.qml
+    qml/InteractWindow.qml
+    qml/MissingFilesWindow.qml
     qml/FluxWindow.qml
     qml/DockStack.qml
         qml/DockWindow.qml
@@ -591,6 +598,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/video-monitor-item.h
         src/ui/picture-item.cpp
         src/ui/picture-item.h
+        src/ui/web-dock-item.cpp
+        src/ui/web-dock-item.h
         src/ui/source-preview-item.cpp
         src/ui/source-preview-item.h
         src/ui/template-preview-item.cpp
@@ -675,6 +684,10 @@ endif()
 # FFmpeg's DLLs and what they load, next to the executable.
 if(FLUX_BROADCASTER_FFMPEG)
     set(FLUX_FFMPEG_RUNTIME avformat-62 avcodec-62 avutil-60 swresample-6 swscale-9)
+    # RIST: our own build loads librist from beside it.
+    if(EXISTS "${FLUX_FFMPEG_BIN_DIR}/librist.dll")
+        list(APPEND FLUX_FFMPEG_RUNTIME librist)
+    endif()
 else()
     set(FLUX_FFMPEG_RUNTIME avformat-62 avcodec-62 avutil-60 swresample-6 swscale-9 zlib librist srt libx264-164)
 endif()

@@ -48,6 +48,9 @@ public:
     /* Opens the page in an ordinary window with the same cookies, to sign in
      * or set it up; the source loads again when the window closes. */
     void openWindow();
+    /* A DevTools protocol call on the page (input, from the Interact window),
+     * its parameters as JSON. */
+    void devtools(const std::string &method, const std::string &parameters);
 
 private:
     struct Page;

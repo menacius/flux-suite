@@ -50,7 +50,7 @@ FluxWindow {
         const all = EncodingProfiles.profiles
         return all.filter(p => p.recording === recording).concat(all.filter(p => p.recording !== recording))
     }
-    readonly property bool oneTrack: s.kind === "stream" && s.protocol !== "srt"
+    readonly property bool oneTrack: s.kind === "stream" && s.protocol !== "srt" && s.protocol !== "rist"
     function addVariable(name) {
         nameField.insert(nameField.cursorPosition, "{" + name + "}")
         set("fileName", nameField.text)
@@ -228,8 +228,8 @@ FluxWindow {
                 Label { text: qsTr("Protocol") }
                 Choice { iconName: "stream";
                     settingKey: "protocol"
-                    values: ["rtmp", "srt", "whip"]
-                    model: [qsTr("RTMP / RTMPS"), qsTr("SRT"), qsTr("WHIP (WebRTC)")]
+                    values: ["rtmp", "srt", "rist", "whip"]
+                    model: [qsTr("RTMP / RTMPS"), qsTr("SRT"), qsTr("RIST"), qsTr("WHIP (WebRTC)")]
                 }
             }
             RowLayout {
@@ -239,6 +239,7 @@ FluxWindow {
                 Field {
                     text: settingsPopup.s.server || ""
                     placeholderText: settingsPopup.s.protocol === "srt" ? "srt://host:port?latency=200000"
+                                   : settingsPopup.s.protocol === "rist" ? "rist://host:port?buffer=1000"
                                    : settingsPopup.s.protocol === "whip" ? "https://host/whip/endpoint"
                                    : "rtmps://a.rtmp.youtube.com/live2  ·  rtmp://live.twitch.tv/app"
                     onEditingFinished: settingsPopup.set("server", text)
@@ -247,7 +248,7 @@ FluxWindow {
             RowLayout {
                 visible: settingsPopup.s.kind === "stream"
                 Layout.fillWidth: true
-                Label { text: settingsPopup.s.protocol === "whip" ? qsTr("Bearer token") : settingsPopup.s.protocol === "srt" ? qsTr("Stream ID") : qsTr("Stream key") }
+                Label { text: settingsPopup.s.protocol === "whip" ? qsTr("Bearer token") : settingsPopup.s.protocol === "srt" ? qsTr("Stream ID") : settingsPopup.s.protocol === "rist" ? qsTr("Secret (encryption)") : qsTr("Stream key") }
                 Field {
                     echoMode: TextInput.Password
                     placeholderText: settingsPopup.s.hasKey ? qsTr("Saved (encrypted): type to replace")

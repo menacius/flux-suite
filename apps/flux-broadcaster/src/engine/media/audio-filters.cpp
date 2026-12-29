@@ -3,6 +3,8 @@
 #include "vst3-host.h"
 
 #include <rnnoise.h>
+#include <thread>
+#include "nvidia-afx.h"
 #include <speex/speex_preprocess.h>
 
 #include <algorithm>
@@ -436,6 +438,88 @@ private:
     std::array<std::deque<float>, kAudioChannels> m_in, m_out;
 };
 
+/* NVIDIA's noise and room echo removal, each channel through its own stream,
+ * framed in a FIFO like the above. The models load beside the sound (the very
+ * first time the GPU builds them for half a minute); until then, and without
+ * the runtime or a GPU for it, the sound passes as it is. */
+class NvidiaNoiseRemoval final : public AudioFilter {
+public:
+    explicit NvidiaNoiseRemoval(const AudioFilterSpec &spec) : m_mode(mode(spec)), m_shared(std::make_shared<Shared>())
+    {
+        m_shared->intensity = intensity(spec);
+        if (!nvidia_audio_effects_available())
+            return;
+        /* Detached: a filter taken out meanwhile does not wait for it. */
+        nvidia_audio_loading(1);
+        std::thread([shared = m_shared, effect = NvidiaAudioEffect(m_mode)] {
+            static std::mutex one; /* one model at a time */
+            std::lock_guard lock(one);
+            for (auto &stream : shared->streams)
+                if (shared.use_count() > 1)
+                    stream = NvidiaAudioStream::create(effect, shared->intensity);
+            shared->ready = true;
+            nvidia_audio_loading(-1);
+        }).detach();
+    }
+    bool updatable() const override { return true; }
+    /* Another effect is another model: a new filter. */
+    bool accepts(const AudioFilterSpec &spec) const override { return mode(spec) == m_mode; }
+    void update(const AudioFilterSpec &spec) override
+    {
+        m_shared->intensity = intensity(spec);
+        m_changed = true;
+    }
+    void process(float *samples, std::uint32_t frames) override
+    {
+        if (!m_shared->ready)
+            return;
+        for (std::uint32_t c = 0; c < kAudioChannels; ++c) {
+            NvidiaAudioStream *stream = m_shared->streams[c].get();
+            if (!stream)
+                continue;
+            const std::uint32_t size = stream->frameSize();
+            if (m_changed || !m_started)
+                stream->setIntensity(m_shared->intensity);
+            if (!m_started)
+                m_out[c].assign(size, 0.0f); /* the FIFO's delay */
+            for (std::uint32_t i = 0; i < frames; ++i)
+                m_in[c].push_back(samples[std::size_t(i) * kAudioChannels + c]);
+            while (m_in[c].size() >= size) {
+                m_dry.assign(m_in[c].begin(), m_in[c].begin() + size);
+                m_in[c].erase(m_in[c].begin(), m_in[c].begin() + size);
+                m_wet.resize(size);
+                if (!stream->run(m_dry.data(), m_wet.data()))
+                    m_wet = m_dry;
+                m_out[c].insert(m_out[c].end(), m_wet.begin(), m_wet.end());
+            }
+            for (std::uint32_t i = 0; i < frames; ++i) {
+                samples[std::size_t(i) * kAudioChannels + c] = m_out[c].front();
+                m_out[c].pop_front();
+            }
+        }
+        m_started = true;
+        m_changed = false;
+    }
+
+private:
+    /* What the loading thread shares with the filter. */
+    struct Shared {
+        std::array<std::unique_ptr<NvidiaAudioStream>, kAudioChannels> streams;
+        std::atomic<float> intensity{1.0f};
+        std::atomic<bool> ready{false};
+    };
+    static int mode(const AudioFilterSpec &spec) { return std::clamp(int(value(spec, "mode", 0.0)), 0, 2); }
+    static float intensity(const AudioFilterSpec &spec)
+    {
+        return float(std::clamp(value(spec, "intensity", 1.0), 0.0, 1.0));
+    }
+    const int m_mode;
+    std::shared_ptr<Shared> m_shared;
+    bool m_started = false, m_changed = false;
+    std::array<std::deque<float>, kAudioChannels> m_in, m_out;
+    std::vector<float> m_dry, m_wet;
+};
+
 bool is_vst3(const std::string &kind)
 {
     return kind.rfind("vst3:", 0) == 0;
@@ -503,6 +587,8 @@ std::unique_ptr<AudioFilter> make_filter(const AudioFilterSpec &spec, const std:
         return std::make_unique<Equalizer>(spec);
     if (spec.kind == "noise_suppress" || spec.kind == "noise_suppress_speex")
         return std::make_unique<NoiseSuppression>(spec);
+    if (spec.kind == "noise_suppress_nvidia")
+        return std::make_unique<NvidiaNoiseRemoval>(spec);
     if (g_extraMake)
         return g_extraMake(spec);
     return nullptr;
@@ -528,7 +614,7 @@ bool audio_filter_kind_known_builtin(const std::string &kind)
     if (is_vst3(kind))
         return true;
     for (const char *known : {"gain", "invert", "noise_gate", "compressor", "limiter", "expander", "eq3",
-                              "noise_suppress", "noise_suppress_speex"})
+                              "noise_suppress", "noise_suppress_speex", "noise_suppress_nvidia"})
         if (kind == known)
             return true;
     return false;

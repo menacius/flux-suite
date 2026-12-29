@@ -20,7 +20,7 @@ namespace flux::broadcaster::media {
 
 /* A filter as saved: kind ("gain", "invert", "noise_gate", "compressor",
  * "limiter", "expander", "eq3", "noise_suppress" (RNNoise),
- * "noise_suppress_speex"), whether it is on, and its values by key
+ * "noise_suppress_speex", "noise_suppress_nvidia"), whether it is on, and its values by key
  * (dB, ms, ratio; missing keys take the defaults). */
 struct AudioFilterSpec {
     std::string kind;

@@ -59,6 +59,7 @@ FluxWindow {
     minimumWidth: 620
     minimumHeight: 460
 
+    signal interactRequested(int source)
     function edit(id, page) {
         sourceId = id
         media = {}
@@ -840,7 +841,7 @@ FluxWindow {
                         font.pixelSize: Theme.smallFontSize
                         ToolTip.visible: hovered && !activeFocus
                         ToolTip.delay: 600
-                        ToolTip.text: qsTr("A file, or a stream's URL: srt://, rtmp://, rtsp://, udp://, http(s)://")
+                        ToolTip.text: qsTr("A file, or a stream's URL: srt://, rist://, rtmp://, rtsp://, udp://, http(s):// (rist://@:5000 waits for a sender)")
                         onEditingFinished: {
                             const value = text.trim()
                             if (value !== "" && value !== (win.settings.path || "").replace(/\//g, "\\") && value !== win.settings.path)
@@ -1031,6 +1032,12 @@ FluxWindow {
                         iconName: "refresh"; compact: true
                         ToolTip.visible: hovered; ToolTip.text: qsTr("Load the page again")
                         onClicked: EngineController.browserControl(win.sourceId, "refresh")
+                    }
+                    FluxButton {
+                        text: qsTr("Interact"); compact: true
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Click and type in the page of the source itself")
+                        onClicked: win.interactRequested(win.sourceId)
                     }
                     FluxButton {
                         iconName: "app-window"; compact: true

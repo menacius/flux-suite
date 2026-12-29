@@ -280,6 +280,19 @@ ApplicationWindow {
         onTransitionTableRequested: transitionsDock.openTable()
         onSwitcherRequested: switcherWindow.open()
         onObsImportRequested: obsImportWindow.open()
+        onMissingFilesRequested: missingFiles.check(true)
+    }
+    MissingFilesWindow { id: missingFiles }
+    /* Looked for once the program is up, and when another collection opens. */
+    Timer {
+        id: missingCheck
+        interval: 800
+        running: window.appReady
+        onTriggered: missingFiles.check(false)
+    }
+    Connections {
+        target: Workspace
+        function onCollectionChanged() { missingCheck.restart() }
     }
     ObsImportWindow {
         id: obsImportWindow
@@ -328,6 +341,17 @@ ApplicationWindow {
                 width: 28; height: 28
             }
             Text { text: "Flux Broadcaster"; color: Theme.bright; font.family: Theme.fontFamily; font.pixelSize: Theme.titleFontSize; font.weight: Font.Bold }
+            Rectangle {
+                visible: fluxSafeMode
+                Layout.preferredWidth: safeText.implicitWidth + 16; Layout.preferredHeight: 22
+                radius: Theme.r(4); color: "transparent"; border.color: Theme.live
+                Text {
+                    id: safeText
+                    anchors.centerIn: parent
+                    text: qsTr("Safe mode")
+                    color: Theme.live; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold
+                }
+            }
             Item { Layout.preferredWidth: 6 }
             /* The scene collection and the profile in use, right of the name: each opens its menu. */
             Repeater {
@@ -888,24 +912,21 @@ ApplicationWindow {
                         onChosen: (id) => EngineController.setSelectedBlend(id)
                     }
                     Text { text: qsTr("Scaling"); color: Theme.text; font.family: Theme.fontFamily; font.pixelSize: Theme.fontSize; font.weight: Font.DemiBold; topPadding: 6 }
-                    /* Bilinear, or FSR 1 where the layer is drawn larger than its source. */
-                    Row {
-                        spacing: 4
-                        Repeater {
-                            model: [{ value: "bilinear", label: qsTr("Bilinear") }, { value: "fsr", label: qsTr("FSR 1") }]
-                            delegate: FluxButton {
-                                required property var modelData
-                                readonly property bool picked: (props.current.scaling || "bilinear") === modelData.value
-                                text: modelData.label
-                                compact: true
-                                enabled: props.editable
-                                tone: picked ? Theme.selection : Theme.button
-                                textColor: picked ? Theme.bright : Theme.text
-                                ToolTip.visible: hovered && modelData.value === "fsr"
-                                ToolTip.text: qsTr("AMD FSR 1: sharper edges where the source is drawn larger than it is. Costs a little GPU.")
-                                onClicked: EngineController.setLayerProperty("scaling", modelData.value === "fsr" ? 1 : 0)
-                            }
-                        }
+                    /* OBS's scale filtering, and FSR 1. */
+                    SettingChoice {
+                        width: parent.width
+                        enabled: props.editable
+                        iconName: "maximize"
+                        options: [
+                            { id: "bilinear", label: qsTr("Bilinear"), hint: qsTr("Fast, a little soft.") },
+                            { id: "point", label: qsTr("Point"), hint: qsTr("Whole pixels, sharp edges: for pixel art and old games.") },
+                            { id: "bicubic", label: qsTr("Bicubic"), hint: qsTr("Sharper than bilinear, up and down.") },
+                            { id: "lanczos", label: qsTr("Lanczos"), hint: qsTr("The sharpest of the classic filters; costs more GPU.") },
+                            { id: "area", label: qsTr("Area"), hint: qsTr("The mean of what each pixel covers: best when shrinking a lot.") },
+                            { id: "fsr", label: qsTr("FSR 1"), hint: qsTr("AMD FSR 1: sharper edges where the source is drawn larger than it is. Costs a little GPU.") }
+                        ]
+                        value: props.current.scaling || "bilinear"
+                        onChosen: (id) => EngineController.setLayerProperty("scaling", ["bilinear", "point", "bicubic", "lanczos", "area", "fsr"].indexOf(id))
                     }
                     NumberField { visible: props.current.scaling === "fsr"; width: parent.width; label: qsTr("Sharpness"); suffix: "%"; value: props.current.sharpness || 0; enabledEdit: props.editable; onCommitted: (v) => EngineController.setLayerProperty("sharpness", v) }
 
@@ -1195,18 +1216,29 @@ ApplicationWindow {
         shortcutCommands: window.interfaceCommands
         shortcutKeys: hotkeyActions.byId
         onShortcutUndoRedo: (again, focusItem) => window.undoRedo(again, focusItem)
-        pluginDocks: EngineController.pluginDocks
+        pluginDocks: EngineController.pluginDocks.concat(window.webDocks)
         dockBadges: EngineController.pluginDockBadges
     }
     ProjectorManager { id: projectorManager; ready: window.appReady }
-    LayoutMenu { id: layoutMenu; manager: dockManager; onHotkeysRequested: window.openHotkeys() }
+    LayoutMenu {
+        id: layoutMenu; manager: dockManager
+        onHotkeysRequested: window.openHotkeys()
+        onWebDocksRequested: webDocksWindow.open()
+    }
+    WebDocksWindow { id: webDocksWindow }
     SceneSwitcherWindow { id: switcherWindow }
-    SourceSettingsWindow { id: sourceSettings }
+    SourceSettingsWindow { id: sourceSettings; onInteractRequested: (source) => interactWindow.interact(source) }
+    InteractWindow { id: interactWindow }
     SettingsDialog {
         id: settingsDialog
         onMultiviewRequested: projectorManager.open("multiview", 0, EngineController.viewCanvasId(), -1)
         actions: hotkeyActions
         onResetLayoutRequested: dockManager.resetLayout()
+        onRestartRequested: (safe) => {
+            AppSettings.setRestart(safe ? 2 : 1)
+            settingsDialog.close()
+            window.close()
+        }
         onSourceSettingsRequested: (source) => sourceSettings.edit(source, "audio")
     }
     Component {
@@ -1218,19 +1250,66 @@ ApplicationWindow {
             }
         }
     }
+    /* Browser docks, made and removed as their list changes. */
+    property var webDocks: []
+    Component {
+        id: webDockComponent
+        WebDock { manager: dockManager }
+    }
+    function webDockList() {
+        return (AppSettings.values.webDocks || []).map(d => ({ key: "web:" + d.id, title: d.title || d.url,
+                                                              icon: "source-browser", url: d.url }))
+    }
+    function connectDock(docks, id) {
+        const dock = docks[id]
+        dock.closeRequested.connect(() => dockManager.setHidden(id, true))
+        dock.locked = Qt.binding(() => dockManager.locked)
+        dock.dragMoved.connect(p => dockManager.dragMoved(id, p, dock.Window.window))
+        dock.dragFinished.connect(p => dockManager.dragFinished(id, p, dock.Window.window))
+    }
+    function syncWebDocks() {
+        const next = webDockList()
+        if (JSON.stringify(next) === JSON.stringify(webDocks))
+            return
+        const docks = Object.assign({}, dockManager.docks)
+        const added = []
+        for (const key in docks)
+            if (key.startsWith("web:") && !next.some(d => d.key === key)) {
+                dockManager.releaseDock(key)
+                docks[key].destroy()
+                delete docks[key]
+            }
+        for (const info of next) {
+            if (docks[info.key]) {
+                docks[info.key].info = info
+                continue
+            }
+            docks[info.key] = webDockComponent.createObject(dockHolder, { info: info })
+            connectDock(docks, info.key)
+            added.push(info.key)
+        }
+        webDocks = next
+        dockManager.docks = docks
+        dockManager.refreshDocks()
+        for (const key of added)
+            dockManager.setHidden(key, false)
+    }
+    Connections {
+        target: AppSettings
+        function onChanged() { window.syncWebDocks() }
+    }
     Component.onCompleted: {
         SceneSwitcher.start()
         const docks = Object.assign({}, dockManager.docks)
         for (const info of EngineController.pluginDocks)
             docks[info.key] = pluginDockComponent.createObject(dockHolder, { info: info })
+        const web = webDockList()
+        for (const info of web)
+            docks[info.key] = webDockComponent.createObject(dockHolder, { info: info })
+        webDocks = web
         dockManager.docks = docks
-        for (const id in dockManager.docks) {
-            const dock = dockManager.docks[id]
-            dock.closeRequested.connect(() => dockManager.setHidden(id, true))
-            dock.locked = Qt.binding(() => dockManager.locked)
-            dock.dragMoved.connect(p => dockManager.dragMoved(id, p, dock.Window.window))
-            dock.dragFinished.connect(p => dockManager.dragFinished(id, p, dock.Window.window))
-        }
+        for (const id in dockManager.docks)
+            connectDock(dockManager.docks, id)
         dockManager.load()
     }
     /* Closing stops every output: ask first, if the settings say so. */
@@ -1273,7 +1352,7 @@ ApplicationWindow {
             RowLayout {
                 spacing: 8
                 Item { Layout.fillWidth: true }
-                FluxButton { text: qsTr("Keep running"); compact: true; onClicked: exitConfirm.close() }
+                FluxButton { text: qsTr("Keep running"); compact: true; onClicked: { AppSettings.setRestart(0); exitConfirm.close() } }
                 FluxButton {
                     text: qsTr("Stop and close")
                     compact: true
@@ -1346,8 +1425,39 @@ ApplicationWindow {
                     Rectangle { width: parent.width * shaderStatus.percent / 100; height: parent.height; radius: 2; color: Theme.accentText }
                 }
             }
+            /* NVIDIA's model being loaded: no telling how far, so the bar
+             * only moves. Until it is done the sound passes unfiltered. */
+            RowLayout {
+                visible: window.stats.nvidiaLoading === true
+                spacing: 8
+                Text {
+                    text: qsTr("Loading the NVIDIA noise removal model…")
+                    color: Theme.accentText; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize
+                }
+                Rectangle {
+                    Layout.preferredWidth: 90
+                    Layout.preferredHeight: 4
+                    radius: 2
+                    color: Theme.border
+                    clip: true
+                    Rectangle {
+                        width: 30; height: parent.height; radius: 2; color: Theme.accentText
+                        NumberAnimation on x { running: window.stats.nvidiaLoading === true; loops: Animation.Infinite; from: -30; to: 90; duration: 1200 }
+                    }
+                }
+            }
             Item { Layout.fillWidth: true }
             Text { text: fluxDevelopmentVersion ? "Development Version " + fluxDevelopmentVersion : "v" + fluxVersion; color: Theme.muted; font.family: Theme.fontFamily; font.pixelSize: Theme.smallFontSize }
+            /* The date and time, when the settings ask for it. */
+            Text {
+                id: statusClock
+                property date now: new Date()
+                visible: AppSettings.values.statusClock === true
+                         && (AppSettings.values.statusClockFullScreenOnly !== true || window.fullScreen)
+                text: now.toLocaleDateString(Qt.locale(), "ddd d MMM yyyy") + "   " + Qt.formatTime(now, "HH:mm:ss")
+                color: Theme.text; font.family: Theme.monoFamily; font.pixelSize: Theme.smallFontSize; font.weight: Font.Bold
+                Timer { interval: 100; repeat: true; triggeredOnStart: true; running: statusClock.visible; onTriggered: statusClock.now = new Date() }
+            }
         }
     }
 }

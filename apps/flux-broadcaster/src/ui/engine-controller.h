@@ -428,6 +428,11 @@ public:
     /* Browser sources: action refresh, or window (the page in a window with
      * the same cookies, to sign in). */
     Q_INVOKABLE void browserControl(int source, const QString &action);
+    /* What is done in the Interact window, to a browser source's page. type:
+     * press, release, move, wheel (x, y in the page's pixels; button,
+     * buttons, modifiers as Qt has them; clicks; dx, dy), or keyDown, keyUp
+     * (key, text, modifiers). */
+    Q_INVOKABLE void browserInput(int source, const QVariantMap &event);
     /* Where a WHIP input is published to, one URL for each network. */
     Q_INVOKABLE QStringList whipUrls(int source) const;
     Q_INVOKABLE void copyText(const QString &text) const;
@@ -461,6 +466,21 @@ public:
     Q_INVOKABLE void pasteTransform();
     Q_INVOKABLE void copyFilters();
     Q_INVOKABLE void pasteFilters();
+
+    /* Files the collection names that are not where it says: {path, name,
+     * usedBy}. Media, images, slideshows, local pages, filters' files and
+     * stingers (not what is inside a graphic). */
+    Q_INVOKABLE QVariantList missingFiles() const;
+    /* Puts `file` wherever `path` is named, and takes with it the other
+     * missing files that lie in the same folder; how many were found. */
+    Q_INVOKABLE int replaceMissingFile(const QString &path, const QUrl &file);
+    /* Looks for every missing file by its name, under a folder. */
+    Q_INVOKABLE int findMissingFiles(const QUrl &folder);
+    /* Takes the collection's mentions of `path` away (no file is touched):
+     * the source, filter or stinger stays, without it; a playlist and a
+     * slideshow lose the entry. */
+    Q_INVOKABLE void removeMissingFile(const QString &path);
+    Q_INVOKABLE void removeAllMissingFiles();
     Q_INVOKABLE void transformSelected(const QString &action);
     Q_INVOKABLE void setSelectedColor(const QString &color);
     /* Blending modes (ids of scene.h kLayerBlendIds): of the chosen layers, or
@@ -776,6 +796,7 @@ private:
     QVariantList styleParams(const QString &kind) const;
     QVariantList dynamicMaskParams() const;
     QVariantList customShaderParams() const;
+    QVariantList nvidiaFilterKinds() const;
 
     QVariantMap m_pluginDockBadges;
     QVariantList m_pluginActions;
@@ -1056,6 +1077,9 @@ private:
 
     /* Pushes a snapshot to the engine and schedules a save. */
     void commit(bool layersToo = true);
+    /* Each file of the collection -> who names it. */
+    std::map<QString, QStringList> fileReferences() const;
+    void replaceFiles(const std::map<QString, QString> &found); /* to "": removed */
     QJsonObject contentJson(bool forHistory) const;
     /* The edit history (see undo()): called after every change. */
     struct HistoryState {
