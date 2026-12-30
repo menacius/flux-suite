@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import Flux.Broadcaster
 
 /* The header's Layout menu: show or hide each dock, named layouts (apply,
  * save the current one, delete), lock, reset, hotkeys. */
@@ -27,6 +28,19 @@ Popup {
 
     contentItem: Column {
         spacing: 0
+        SelectableRow {
+            width: menu.width - 12
+            iconName: "studio-mode"
+            label: qsTr("Studio mode")
+            onClicked: EngineController.studioMode = !EngineController.studioMode
+            trailing: FluxSwitch { // shows the state; the row takes the click
+                enabled: false
+                width: 36
+                spacing: 0
+                checked: EngineController.studioMode
+            }
+        }
+        Rectangle { width: menu.width - 12; height: 1; color: Theme.border }
         Heading { text: Theme.capitals(qsTr("Docks")) }
         Repeater {
             model: menu.manager ? Object.keys(menu.manager.dockNames) : []

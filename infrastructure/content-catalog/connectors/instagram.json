@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "Instagram",
+  "color": "#D62976",
+  "short": "Ig",
+  "note": {
+    "en": "Instagram gives a new server and key for each live, to accounts that have Live Producer. A vertical canvas suits it.",
+    "el": "Το Instagram δίνει νέο server και κλειδί για κάθε live, σε λογαριασμούς που έχουν Live Producer. Ταιριάζει ο κάθετος καμβάς."
+  },
+  "fields": [],
+  "docks": [
+    {
+      "id": "producer",
+      "title": {
+        "en": "Live Producer",
+        "el": "Live Producer"
+      },
+      "url": "https://www.instagram.com/",
+      "icon": "source-browser"
+    }
+  ],
+  "stream": {
+    "server": "",
+    "keyUrl": "https://www.instagram.com/"
+  }
+}

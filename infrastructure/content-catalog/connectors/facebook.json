@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "name": "Facebook",
+  "color": "#1877F2",
+  "short": "Fb",
+  "note": {
+    "en": "Comments are in Live Producer.",
+    "el": "Τα σχόλια είναι μέσα στο Live Producer."
+  },
+  "fields": [],
+  "docks": [
+    {
+      "id": "producer",
+      "title": {
+        "en": "Live Producer",
+        "el": "Live Producer"
+      },
+      "url": "https://www.facebook.com/live/producer",
+      "icon": "source-browser"
+    }
+  ],
+  "stream": {
+    "server": "rtmps://live-api-s.facebook.com:443/rtmp/",
+    "keyUrl": "https://www.facebook.com/live/producer"
+  }
+}

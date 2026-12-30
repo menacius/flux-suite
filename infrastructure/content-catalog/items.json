@@ -28,5 +28,26 @@
     "source": "../flux-broadcaster-nextcloud-talk/build/RelWithDebInfo", "files": ["flux-nextcloud-talk.dll"] },
   { "type": "plugin", "id": "presentation", "name": "Presentation", "version": "0.1.0",
     "description": "Plays PowerPoint, Impress and PDF presentations.",
-    "source": "../flux-broadcaster-presentation/build/RelWithDebInfo", "files": ["flux-presentation.dll"] }
+    "source": "../flux-broadcaster-presentation/build/RelWithDebInfo", "files": ["flux-presentation.dll"] },
+
+  { "type": "connector", "id": "youtube", "name": "YouTube", "version": "1.0.2",
+    "description": "Live chat, control room and a stream output for YouTube Live." },
+
+  { "type": "connector", "id": "twitch", "name": "Twitch", "version": "1.0.1",
+    "description": "Chat, stream manager, activity feed and a stream output for Twitch." },
+
+  { "type": "connector", "id": "facebook", "name": "Facebook", "version": "1.0.0",
+    "description": "Live Producer and a stream output for Facebook Live." },
+
+  { "type": "connector", "id": "instagram", "name": "Instagram", "version": "1.0.0",
+    "description": "Instagram live in a dock and a stream output for it." },
+
+  { "type": "connector", "id": "tiktok", "name": "TikTok", "version": "1.0.0",
+    "description": "LIVE Producer, your live page with its chat and a stream output for TikTok." },
+
+  { "type": "connector", "id": "x", "name": "X", "version": "1.0.0",
+    "description": "Media Studio Producer and a stream output for live video on X." },
+
+  { "type": "connector", "id": "kick", "name": "Kick", "version": "1.0.0",
+    "description": "Chat, dashboard and a stream output for Kick." }
 ]

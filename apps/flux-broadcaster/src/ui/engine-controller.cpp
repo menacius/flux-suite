@@ -4541,7 +4541,7 @@ int EngineController::graphicsCall(const QString &command, const QVariantList &a
 void EngineController::newGraphic(const QString &name)
 {
     /* As in the Flux Motion dock: a blank title, opened in the editor. */
-    motionRequest({QStringLiteral("new"), name.isEmpty() ? tr("New Title") : name}, [this](bool ok, const QString &id) {
+    motionRequest({QStringLiteral("new"), name.isEmpty() ? tr("New Graphic") : name}, [this](bool ok, const QString &id) {
         if (ok)
             editGraphic(id);
     });
@@ -4654,7 +4654,7 @@ bool EngineController::cueGraphic(const QString &id, int row, bool reload)
 {
     const int source = graphicSource(id);
     if (source < 0) {
-        setError(tr("Add the title to a scene to cue it."));
+        setError(tr("Add the graphic to a scene to cue it."));
         return false;
     }
     if (row >= 0)

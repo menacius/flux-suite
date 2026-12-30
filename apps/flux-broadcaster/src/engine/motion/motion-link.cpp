@@ -633,7 +633,7 @@ void MotionLink::handleLine(const std::string &line)
             listener = found->second;
             m_listeners.erase(found);
         }
-        const std::string message = fields.size() >= 3 ? fields[2] : std::string("Title detached");
+        const std::string message = fields.size() >= 3 ? fields[2] : std::string("Graphic detached");
         if (listener.detached)
             listener.detached(message);
         else if (listener.failed)
@@ -649,7 +649,7 @@ void MotionLink::handleLine(const std::string &line)
             m_listeners.erase(found);
         }
         if (listener.failed)
-            listener.failed(fields.size() >= 3 ? fields[2] : std::string("Title failed"));
+            listener.failed(fields.size() >= 3 ? fields[2] : std::string("Graphic failed"));
     } else if (type == "gpu" && fields.size() >= 2) {
         m_gpuFrameMs = std::atof(fields[1].c_str());
     } else if (type == "shaders" && fields.size() >= 3) {

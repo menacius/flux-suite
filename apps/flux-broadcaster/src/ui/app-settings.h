@@ -6,6 +6,7 @@
  *   confirmExit     ask before closing while an output runs (default true)
  *   recordFolder    where new recording and replay outputs save (default:
  *                   the Videos folder)
+ *   accounts        the accounts of the connectors (Accounts.qml)
  *   startMaximized  open the window maximised (default true)
  *   keepAwake       while the app runs the computer does not sleep and the
  *                   screens stay on (default false)

@@ -21,6 +21,8 @@ Panel {
         id: web
         anchors.fill: parent
         anchors.margins: 1
+        profile: dock.info.profile || ""
+        colorScheme: dock.info.scheme || ""
         url: dock.info.url
         function inFront() {
             if (dock.manager && dock.manager.dragging !== "")

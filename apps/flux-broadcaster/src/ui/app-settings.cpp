@@ -2,6 +2,7 @@
 
 #include "workspace.h"
 
+#include <QJSValue>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
@@ -42,6 +43,7 @@ QVariantMap defaults()
         {QStringLiteral("addSourceView"), QString()}, /* ViewButton: JSON {mode, listSize, gridSize} */
         {QStringLiteral("templateView"), QString()},
         {QStringLiteral("webDocks"), QVariantList()}, /* browser docks: {id, title, url} */
+        {QStringLiteral("accounts"), QVariantList()}, /* Accounts.qml: {id, connector, name, fields, docks} */
         {QStringLiteral("statusClock"), false},       /* date and time at the right of the status bar */
         {QStringLiteral("statusClockFullScreenOnly"), false},
         {QStringLiteral("previewGuides"), QString()},  /* Monitor: the guides drawn over the picture, comma separated (GuidesOverlay) */
@@ -168,8 +170,11 @@ QVariantMap AppSettings::values() const
     return all;
 }
 
-void AppSettings::setValue(const QString &key, const QVariant &value)
+void AppSettings::setValue(const QString &key, const QVariant &given)
 {
+    /* A list or object from QML arrives as a script value, which JSON would
+     * write as null. */
+    const QVariant value = given.metaType() == QMetaType::fromType<QJSValue>() ? given.value<QJSValue>().toVariant() : given;
     if (values().value(key) == value)
         return;
     if (defaults().value(key) == value)

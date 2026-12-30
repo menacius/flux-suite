@@ -59,3 +59,4 @@ Thumbs.db
 *.key
 *.private.json
 secrets/
+infrastructure/content-catalog/secrets.local.json

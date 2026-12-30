@@ -445,6 +445,7 @@ set(FLUX_BROADCASTER_QML
     qml/DockManager.qml
     qml/DockBadge.qml
     qml/DockArea.qml
+    qml/PairHandle.qml
     qml/LayoutMenu.qml
     qml/HotkeyActions.qml
     qml/HotkeySettings.qml
@@ -481,6 +482,8 @@ set(FLUX_BROADCASTER_QML
     qml/FormLabel.qml
     qml/FormNumberBox.qml
     qml/ContentList.qml
+    qml/Accounts.qml
+    qml/AccountsView.qml
     qml/Relief.qml
     qml/FormTabs.qml
     qml/FormTableRow.qml
@@ -527,7 +530,7 @@ foreach(qml_file IN LISTS FLUX_BROADCASTER_QML)
     get_filename_component(qml_name "${qml_file}" NAME)
     set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_name}")
 endforeach()
-set_source_files_properties(qml/Theme.qml qml/Screens.qml qml/BlendModes.qml qml/BoundsTypes.qml qml/MediaTime.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/Theme.qml qml/Screens.qml qml/BlendModes.qml qml/BoundsTypes.qml qml/MediaTime.qml qml/Accounts.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 file(GLOB FLUX_BROADCASTER_ICONS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
      CONFIGURE_DEPENDS resources/icons/*.svg)
@@ -575,6 +578,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/plugin-bridge.h
         src/ui/content-store.cpp
         src/ui/content-store.h
+        src/ui/account-link.cpp
+        src/ui/account-link.h
         src/ui/theme-manager.cpp
         src/ui/theme-manager.h
         src/ui/screen-picker.cpp

@@ -468,20 +468,13 @@ ApplicationWindow {
                 id: layoutButton
                 text: qsTr("Layout")
                 iconName: "layout"
-                ToolTip.visible: hovered; ToolTip.text: qsTr("Docks, saved layouts and hotkeys")
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Studio mode, docks, saved layouts and hotkeys")
                 onClicked: {
                     const p = layoutButton.mapToItem(layoutMenu.parent, 0, layoutButton.height + 4)
                     layoutMenu.x = Math.min(p.x, layoutMenu.parent.width - layoutMenu.width - 8)
                     layoutMenu.y = p.y
                     layoutMenu.open()
                 }
-            }
-            FluxButton {
-                text: qsTr("Studio mode")
-                iconName: "studio-mode"
-                checkable: true
-                checked: EngineController.studioMode
-                onToggled: EngineController.studioMode = checked
             }
             Rectangle { width: 1; height: 24; color: Theme.border }
             FluxButton {
@@ -1234,6 +1227,11 @@ ApplicationWindow {
         onMultiviewRequested: projectorManager.open("multiview", 0, EngineController.viewCanvasId(), -1)
         actions: hotkeyActions
         onResetLayoutRequested: dockManager.resetLayout()
+        onOutputSettingsRequested: (id) => {
+            window.raise()
+            window.requestActivate()
+            outputSettings.edit(id)
+        }
         onRestartRequested: (safe) => {
             AppSettings.setRestart(safe ? 2 : 1)
             settingsDialog.close()
@@ -1259,6 +1257,7 @@ ApplicationWindow {
     function webDockList() {
         return (AppSettings.values.webDocks || []).map(d => ({ key: "web:" + d.id, title: d.title || d.url,
                                                               icon: "source-browser", url: d.url }))
+            .concat(Accounts.docks)
     }
     function connectDock(docks, id) {
         const dock = docks[id]
@@ -1297,6 +1296,10 @@ ApplicationWindow {
     Connections {
         target: AppSettings
         function onChanged() { window.syncWebDocks() }
+    }
+    Connections {
+        target: Accounts
+        function onDocksChanged() { window.syncWebDocks() }
     }
     Component.onCompleted: {
         SceneSwitcher.start()

@@ -23,6 +23,7 @@ struct WebDockItem::View {
     HWND window = nullptr;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> page;
+    std::wstring themeScript; /* its id */
     RECT placed{};
     POINT screen{};
     bool shown = false;
@@ -36,6 +37,7 @@ struct WebDockItem::View {
             controller->Close();
         controller.Reset();
         page.Reset();
+        themeScript.clear();
         if (window && IsWindow(window))
             DestroyWindow(window);
         window = nullptr;
@@ -90,6 +92,67 @@ void WebDockItem::setUrl(const QString &url)
     m_url = url;
     emit urlChanged();
     navigate();
+}
+
+void WebDockItem::setProfile(const QString &profile)
+{
+    /* It names a folder. */
+    QString safe;
+    for (const QChar c : profile)
+        if ((c.unicode() < 128 && c.isLetterOrNumber()) || c == QLatin1Char('-'))
+            safe += c;
+    if (safe == m_profile)
+        return;
+    m_profile = safe;
+    m_view->close(); /* opens again, in that folder */
+    emit urlChanged();
+}
+
+void WebDockItem::setColorScheme(const QString &scheme)
+{
+    if (scheme == m_scheme)
+        return;
+    m_scheme = scheme;
+    emit urlChanged();
+    if (m_view->page)
+        applyScheme();
+}
+
+/* Pages that follow the system's choice are told it; Twitch keeps its own in
+ * the page's storage, which is set before its scripts run. */
+void WebDockItem::applyScheme()
+{
+    const bool dark = m_scheme == QLatin1String("dark");
+    ComPtr<ICoreWebView2_13> page13;
+    ComPtr<ICoreWebView2Profile> profile;
+    if (SUCCEEDED(m_view->page.As(&page13)) && SUCCEEDED(page13->get_Profile(&profile)))
+        profile->put_PreferredColorScheme(m_scheme.isEmpty() ? COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO
+                                          : dark            ? COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+                                                            : COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT);
+    if (!m_view->themeScript.empty()) {
+        m_view->page->RemoveScriptToExecuteOnDocumentCreated(m_view->themeScript.c_str());
+        m_view->themeScript.clear();
+    }
+    if (m_scheme.isEmpty())
+        return navigate();
+    const std::wstring script = std::wstring(L"try { if (/(^|\\.)twitch\\.tv$/.test(location.hostname)) "
+                                             L"localStorage.setItem('twilight.theme', '") +
+                                (dark ? L"1" : L"0") + L"') } catch (e) {}";
+    const std::shared_ptr<View> view = m_view;
+    m_view->page->AddScriptToExecuteOnDocumentCreated(
+        script.c_str(), Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
+                            [this, view](HRESULT result, LPCWSTR id) -> HRESULT {
+                                /* The item is there unless its view says it is gone. */
+                                if (view->gone || !view->page)
+                                    return S_OK;
+                                if (SUCCEEDED(result) && id)
+                                    view->themeScript = id;
+                                /* The page (again), now that the script runs before it: a
+                                 * reload would stop a load that is still on its way. */
+                                navigate();
+                                return S_OK;
+                            })
+                            .Get());
 }
 
 void WebDockItem::setCovered(bool covered)
@@ -204,7 +267,9 @@ void WebDockItem::open()
         return;
     m_view->creating = true;
     setProblem({});
-    const QString folder = QDir::toNativeSeparators(Workspace::instance()->dataRoot() + QStringLiteral("/browser/docks"));
+    const QString folder = QDir::toNativeSeparators(
+        Workspace::instance()->dataRoot() +
+        (m_profile.isEmpty() ? QStringLiteral("/browser/docks") : QStringLiteral("/browser/accounts/") + m_profile));
     QDir().mkpath(folder);
     const std::shared_ptr<View> view = m_view;
     /* The item may be gone by the time the browser answers. */
@@ -236,7 +301,7 @@ void WebDockItem::open()
                                           controller->get_CoreWebView2(&view->page);
                                           view->placed = {};
                                           view->shown = false;
-                                          navigate();
+                                          applyScheme(); /* and the page */
                                           follow();
                                           return S_OK;
                                       })

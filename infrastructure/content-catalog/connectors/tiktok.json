@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "name": "TikTok",
+  "color": "#111111",
+  "short": "Tt",
+  "note": {
+    "en": "TikTok gives the server and key in LIVE Producer, to accounts allowed to stream from a computer. A vertical canvas suits it.",
+    "el": "Το TikTok δίνει server και κλειδί στο LIVE Producer, σε λογαριασμούς που επιτρέπεται να μεταδίδουν από υπολογιστή. Ταιριάζει ο κάθετος καμβάς."
+  },
+  "fields": [
+    {
+      "id": "channel",
+      "label": {
+        "en": "Username",
+        "el": "Όνομα χρήστη"
+      },
+      "match": "tiktok\\.com/@([A-Za-z0-9_.]+)|^@?([A-Za-z0-9_.]+)$"
+    }
+  ],
+  "docks": [
+    {
+      "id": "producer",
+      "title": {
+        "en": "LIVE Producer",
+        "el": "LIVE Producer"
+      },
+      "url": "https://livecenter.tiktok.com/producer",
+      "icon": "source-browser"
+    },
+    {
+      "id": "chat",
+      "title": {
+        "en": "Live page and chat",
+        "el": "Σελίδα live και chat"
+      },
+      "url": "https://www.tiktok.com/@{channel}/live",
+      "icon": "source-browser"
+    }
+  ],
+  "stream": {
+    "server": "",
+    "keyUrl": "https://livecenter.tiktok.com/producer"
+  }
+}

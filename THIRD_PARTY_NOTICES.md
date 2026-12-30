@@ -13,6 +13,10 @@ The user interface icons of Flux Motion and Flux Broadcaster are from Tabler Ico
 The license text is in `LICENSES/Tabler-Icons-MIT.txt` and ships with the icons
 as `apps/flux-motion/data/icons/TABLER-LICENSE.txt`.
 
+The social network logos of Flux Broadcaster's Accounts
+(`apps/flux-broadcaster/resources/icons/brand-*.svg`) are from Simple Icons
+(https://simpleicons.org), CC0 1.0. The logos are trademarks of their owners.
+
 Flux Motion reads compressed Blender scenes with zlib 1.3.1
 (https://zlib.net), copyright (C) Jean-loup Gailly and Mark Adler,
 zlib License, and Zstandard 1.5.6 (https://facebook.github.io/zstd/),

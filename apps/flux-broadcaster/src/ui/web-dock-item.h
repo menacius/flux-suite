@@ -16,6 +16,12 @@ class WebDockItem : public QQuickItem {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString url READ url WRITE setUrl NOTIFY urlChanged)
+    /* Sign-ins are kept by profile: each account has its own; empty is the
+     * one the browser docks share. */
+    Q_PROPERTY(QString profile READ profile WRITE setProfile NOTIFY urlChanged)
+    /* "dark" or "light": what the page is asked to look like; "" leaves it
+     * to the page. */
+    Q_PROPERTY(QString colorScheme READ colorScheme WRITE setColorScheme NOTIFY urlChanged)
     Q_PROPERTY(bool covered READ covered WRITE setCovered NOTIFY coveredChanged)
     /* Why there is no page; "" while there is one. */
     Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
@@ -26,6 +32,10 @@ public:
 
     QString url() const { return m_url; }
     void setUrl(const QString &url);
+    QString profile() const { return m_profile; }
+    void setProfile(const QString &profile);
+    QString colorScheme() const { return m_scheme; }
+    void setColorScheme(const QString &scheme);
     bool covered() const { return m_covered; }
     void setCovered(bool covered);
     QString problem() const { return m_problem; }
@@ -46,9 +56,10 @@ private:
     void follow();
     void open();
     void navigate();
+    void applyScheme(); /* then navigates */
     void setProblem(const QString &problem);
 
-    QString m_url, m_problem;
+    QString m_url, m_problem, m_profile, m_scheme;
     bool m_covered = false;
     std::shared_ptr<View> m_view; /* outlives the item while it is being made */
     QTimer m_timer;

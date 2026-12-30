@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "name": "Twitch",
+  "color": "#9146FF",
+  "short": "Tw",
+  "auth": {
+    "clientId": "ik9ibnrl923i8p5yqldx0fk3jcf9rr"
+  },
+  "fields": [
+    {
+      "id": "channel",
+      "label": {
+        "en": "Channel name",
+        "el": "Όνομα καναλιού"
+      },
+      "match": "twitch\\.tv/(?:popout/)?([A-Za-z0-9_]+)"
+    }
+  ],
+  "docks": [
+    {
+      "id": "chat",
+      "title": {
+        "en": "Chat",
+        "el": "Chat"
+      },
+      "url": "https://www.twitch.tv/popout/{channel}/chat",
+      "icon": "source-browser"
+    },
+    {
+      "id": "manager",
+      "title": {
+        "en": "Stream manager",
+        "el": "Stream manager"
+      },
+      "url": "https://dashboard.twitch.tv/u/{channel}/stream-manager",
+      "icon": "source-browser",
+      "enabled": false
+    },
+    {
+      "id": "activity",
+      "title": {
+        "en": "Activity",
+        "el": "Δραστηριότητα"
+      },
+      "url": "https://dashboard.twitch.tv/popout/u/{channel}/stream-manager/activity-feed",
+      "icon": "source-browser",
+      "enabled": false
+    }
+  ],
+  "stream": {
+    "server": "rtmp://live.twitch.tv/app",
+    "keyUrl": "https://dashboard.twitch.tv/u/{channel}/settings/stream"
+  }
+}

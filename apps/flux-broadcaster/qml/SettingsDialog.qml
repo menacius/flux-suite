@@ -28,10 +28,12 @@ FluxWindow {
     property int page: 0
     property int projectorTab: 0
     signal multiviewRequested()
+    signal outputSettingsRequested(string id)
     /* In the order of the pages in the StackLayout below. */
     readonly property var pages: [
         { key: "general", icon: "settings", label: qsTr("General") },
         { key: "connection", icon: "stream", label: qsTr("Connection") },
+        { key: "accounts", icon: "user-circle", label: qsTr("Accounts") },
         { key: "appearance", icon: "palette", label: qsTr("Appearance") },
         { key: "video", icon: "canvas-main", label: qsTr("Video") },
         { key: "3d", icon: "source-virtual-set", label: qsTr("3D") },
@@ -441,6 +443,33 @@ FluxWindow {
                         suffix: qsTr("s"); from: 15; to: 600
                         value: dialog.values.reconnectPoorSeconds
                         onCommitted: (v) => AppSettings.setValue("reconnectPoorSeconds", Math.round(v))
+                    }
+                    Item { Layout.fillHeight: true }
+                }
+
+                /* Accounts */
+                ColumnLayout {
+                    id: accountsPage
+                    spacing: 14
+                    property int tab: 0
+                    Heading { text: qsTr("Accounts") }
+                    Where { text: qsTr("Kept for the app, whatever the scene collection and profile.") }
+                    FormTabs {
+                        labels: [qsTr("Installed"), qsTr("Get more")]
+                        current: accountsPage.tab
+                        controlled: true
+                        onPicked: (index) => accountsPage.tab = index
+                    }
+                    AccountsView {
+                        visible: accountsPage.tab === 0
+                        Layout.fillWidth: true
+                        onGetMore: accountsPage.tab = 1
+                        onOutputAdded: (id) => dialog.outputSettingsRequested(id)
+                    }
+                    ContentList {
+                        visible: accountsPage.tab === 1
+                        Layout.fillWidth: true
+                        type: "connector"
                     }
                     Item { Layout.fillHeight: true }
                 }
