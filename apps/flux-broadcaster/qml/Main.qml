@@ -247,6 +247,7 @@ ApplicationWindow {
             add(layoutGroup, "layout", qsTr("Use the layout %1").arg(name), () => dockManager.applyProfile(name))
         add(layoutGroup, "refresh", qsTr("Reset to the default layout"), () => dockManager.resetLayout())
         add(layoutGroup, "keyboard", qsTr("Hotkeys…"), () => window.openHotkeys())
+        add(layoutGroup, "star", qsTr("Setup wizard…"), () => setupWizard.open())
         add(layoutGroup, "settings", qsTr("Settings…"), () => settingsDialog.open(), hotkeys.settings)
         add(layoutGroup, fullScreen ? "minimize" : "maximize", fullScreen ? qsTr("Leave full screen") : qsTr("Full screen"),
             () => window.toggleFullScreen(), hotkeys.fullScreen)
@@ -281,6 +282,32 @@ ApplicationWindow {
         onSwitcherRequested: switcherWindow.open()
         onObsImportRequested: obsImportWindow.open()
         onMissingFilesRequested: missingFiles.check(true)
+        onCreateRequested: (kind) => (kind === "collection" ? collectionWizard : profileWizard).open()
+    }
+    SetupWizard {
+        id: setupWizard
+        transientParent: window
+        onObsImportRequested: obsImportWindow.open()
+        onRestartRequested: {
+            AppSettings.setRestart(1)
+            window.close()
+        }
+    }
+    CollectionWizard {
+        id: collectionWizard
+        transientParent: window
+        onObsImportRequested: obsImportWindow.open()
+    }
+    ProfileWizard {
+        id: profileWizard
+        transientParent: window
+        onObsImportRequested: obsImportWindow.open()
+    }
+    /* On a new install, once the window is there to stand on. */
+    Timer {
+        interval: 500
+        running: window.appReady && AppSettings.values.setupPending === true
+        onTriggered: setupWizard.open()
     }
     MissingFilesWindow { id: missingFiles }
     /* Looked for once the program is up, and when another collection opens. */
@@ -977,14 +1004,50 @@ ApplicationWindow {
             readonly property var view: Object.assign({ visibleOnly: true }, (dockManager.views && dockManager.views.mixer) || {})
             readonly property var strips: {
                 const visible = OutputController.channels /* those of what is visible; used, so that it follows them */
-                return view.visibleOnly === true ? visible : OutputController.channelsFor(false)
+                /* The filter on: what is visible or active, less the hidden
+                 * ones. Off: everything, the hidden ones marked. */
+                return view.visibleOnly === true ? visible.filter(c => !c.hidden) : OutputController.channelsFor(false)
+            }
+            /* The channels that have peaked, by id ("master" too), with the
+             * highest dBFS each went, until they are cleared or clicked.
+             * Here, so that it outlives a rebuild of the strips. */
+            property var clipped: ({})
+            /* When each peaked last, for clearing them by themselves; changed
+             * in place, at every peak. */
+            readonly property var clippedAt: ({})
+            readonly property int peakClearSeconds: Number(AppSettings.values.peakClearSeconds || 0)
+            Timer {
+                interval: 200
+                repeat: true
+                running: mixerDock.peakClearSeconds > 0 && Object.keys(mixerDock.clipped).length > 0
+                onTriggered: {
+                    const before = Date.now() - mixerDock.peakClearSeconds * 1000
+                    for (const id in mixerDock.clipped)
+                        if (!(mixerDock.clippedAt[id] > before))
+                            mixerDock.clearClipped(id)
+                }
+            }
+            function setClipped(id, db) {
+                clippedAt[id] = Date.now()
+                if (clipped[id] >= db)
+                    return
+                const next = Object.assign({}, clipped)
+                next[id] = db
+                clipped = next
+            }
+            function clearClipped(id) {
+                if (clipped[id] === undefined)
+                    return
+                const next = Object.assign({}, clipped)
+                delete next[id]
+                clipped = next
             }
             actions: [
                 FluxButton {
                     iconName: "visible"; compact: true; tone: "transparent"
                     checked: mixerDock.view.visibleOnly === true
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Show only the audio of currently visible or active sources and scenes")
+                    ToolTip.text: qsTr("Show only the audio of currently visible or active sources and scenes. Off: every source, the hidden ones too.")
                     onClicked: dockManager.setView("mixer", Object.assign({}, mixerDock.view, { visibleOnly: !mixerDock.view.visibleOnly }))
                 },
                 FluxButton {
@@ -1030,6 +1093,12 @@ ApplicationWindow {
                             global: modelData.global
                             filterCount: modelData.filterCount || 0
                             onSettingsRequested: sourceSettings.edit(modelData.source, "audio")
+                            mixerHidden: !!modelData.hidden
+                            onHiddenToggled: OutputController.setChannelHidden(channelId, !mixerHidden)
+                            clipped: mixerDock.clipped[modelData.id] !== undefined
+                            clippedDb: mixerDock.clipped[modelData.id] ?? 0
+                            onClipDetected: (db) => mixerDock.setClipped(channelId, db)
+                            onClipReset: mixerDock.clearClipped(channelId)
                             volumeDb: modelData.volumeDb
                             muted: modelData.muted
                             status: OutputController.channelStatus[modelData.id] || ""
@@ -1069,6 +1138,12 @@ ApplicationWindow {
                 anchors.margins: 10
                 master: true
                 name: qsTr("Master")
+                filterCount: OutputController.masterFilterCount
+                onSettingsRequested: masterFilters.open()
+                clipped: mixerDock.clipped["master"] !== undefined
+                clippedDb: mixerDock.clipped["master"] ?? 0
+                onClipDetected: (db) => mixerDock.setClipped("master", db)
+                onClipReset: mixerDock.clearClipped("master")
                 volumeDb: OutputController.masterVolumeDb
                 onVolumeMoved: (db) => OutputController.masterVolumeDb = db
                 level: OutputController.levels["master"] || [-90, -90]
@@ -1102,6 +1177,7 @@ ApplicationWindow {
             id: mediaDock
             dockId: "media"
             manager: dockManager
+            settingsWindow: sourceSettings
         }
         TeleprompterDock {
             id: teleprompterDock
@@ -1221,6 +1297,7 @@ ApplicationWindow {
     WebDocksWindow { id: webDocksWindow }
     SceneSwitcherWindow { id: switcherWindow }
     SourceSettingsWindow { id: sourceSettings; onInteractRequested: (source) => interactWindow.interact(source) }
+    MasterFiltersWindow { id: masterFilters }
     InteractWindow { id: interactWindow }
     SettingsDialog {
         id: settingsDialog
@@ -1232,6 +1309,7 @@ ApplicationWindow {
             window.requestActivate()
             outputSettings.edit(id)
         }
+        onSetupRequested: { settingsDialog.close(); setupWizard.open() }
         onRestartRequested: (safe) => {
             AppSettings.setRestart(safe ? 2 : 1)
             settingsDialog.close()
@@ -1254,6 +1332,13 @@ ApplicationWindow {
         id: webDockComponent
         WebDock { manager: dockManager }
     }
+    Component {
+        id: broadcastDockComponent
+        BroadcastDock {}
+    }
+    function createWebDock(info) {
+        return (info.account ? broadcastDockComponent : webDockComponent).createObject(dockHolder, { info: info })
+    }
     function webDockList() {
         return (AppSettings.values.webDocks || []).map(d => ({ key: "web:" + d.id, title: d.title || d.url,
                                                               icon: "source-browser", url: d.url }))
@@ -1266,12 +1351,18 @@ ApplicationWindow {
         dock.dragMoved.connect(p => dockManager.dragMoved(id, p, dock.Window.window))
         dock.dragFinished.connect(p => dockManager.dragFinished(id, p, dock.Window.window))
     }
+    /* The profile whose accounts' docks are shown. */
+    property string docksProfile: Workspace.profile
     function syncWebDocks() {
         const next = webDockList()
+        const switched = docksProfile !== Workspace.profile
+        docksProfile = Workspace.profile
         if (JSON.stringify(next) === JSON.stringify(webDocks))
             return
         const docks = Object.assign({}, dockManager.docks)
         const added = []
+        /* The docks of the profile left keep their places for its return. */
+        dockManager.rememberPlaces(webDocks.map(d => d.key).filter(key => key.startsWith("web:account-") && !next.some(d => d.key === key)))
         for (const key in docks)
             if (key.startsWith("web:") && !next.some(d => d.key === key)) {
                 dockManager.releaseDock(key)
@@ -1283,14 +1374,14 @@ ApplicationWindow {
                 docks[info.key].info = info
                 continue
             }
-            docks[info.key] = webDockComponent.createObject(dockHolder, { info: info })
+            docks[info.key] = createWebDock(info)
             connectDock(docks, info.key)
             added.push(info.key)
         }
         webDocks = next
         dockManager.docks = docks
         dockManager.refreshDocks()
-        for (const key of added)
+        for (const key of (switched ? dockManager.restorePlaces(added) : added))
             dockManager.setHidden(key, false)
     }
     Connections {
@@ -1301,14 +1392,19 @@ ApplicationWindow {
         target: Accounts
         function onDocksChanged() { window.syncWebDocks() }
     }
+    Connections {
+        target: Workspace
+        function onChanged() { window.syncWebDocks() }
+    }
+    /* Automations too wait for the window: they start sources and graphics. */
+    onAppReadyChanged: if (appReady) SceneSwitcher.start()
     Component.onCompleted: {
-        SceneSwitcher.start()
         const docks = Object.assign({}, dockManager.docks)
         for (const info of EngineController.pluginDocks)
             docks[info.key] = pluginDockComponent.createObject(dockHolder, { info: info })
         const web = webDockList()
         for (const info of web)
-            docks[info.key] = webDockComponent.createObject(dockHolder, { info: info })
+            docks[info.key] = createWebDock(info)
         webDocks = web
         dockManager.docks = docks
         for (const id in dockManager.docks)
@@ -1323,6 +1419,7 @@ ApplicationWindow {
             exitConfirm.open()
             return
         }
+        setupWizard.leaving = true
         dockManager.shutdown()
         projectorManager.shutdown()
         /* Their windows go only later: they would keep the program running. */

@@ -1,6 +1,6 @@
 #pragma once
 
-/* Audio filters of a mixer channel, applied in order before the fader (as
+/* Audio filters of a mixer channel or of the master, applied in order before the fader (as
  * OBS does): gain, polarity, noise gate, compressor, limiter, expander, a
  * three-band equaliser and noise suppression. All work on 48 kHz interleaved stereo blocks and
  * keep their state between blocks. */
@@ -48,6 +48,10 @@ public:
     virtual std::uint64_t sidechain() const { return 0; }
     virtual void setKey(const float *) {}
 };
+
+/* The same filters with the same values, on or off alike; names and the state
+ * VST3 plugins keep themselves do not count. */
+bool same_audio_filters(const std::vector<AudioFilterSpec> &a, const std::vector<AudioFilterSpec> &b);
 
 /* The sound of a source by its number, the block being mixed; silence when
  * there is none. */

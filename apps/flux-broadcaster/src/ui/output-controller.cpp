@@ -94,18 +94,6 @@ QString legacy_label(const QString &kind)
     return OutputController::tr("Mic/Aux");
 }
 
-bool same_filters(const std::vector<media::AudioFilterSpec> &a, const std::vector<media::AudioFilterSpec> &b)
-{
-    if (a.size() != b.size())
-        return false;
-    for (std::size_t i = 0; i < a.size(); ++i)
-        if (a[i].kind != b[i].kind || a[i].enabled != b[i].enabled || a[i].values != b[i].values ||
-            (a[i].text.count("path") ? a[i].text.at("path") : std::string()) !=
-                (b[i].text.count("path") ? b[i].text.at("path") : std::string()))
-            return false;
-    return true;
-}
-
 OutputKind output_kind(const QString &kind)
 {
     if (kind == QLatin1String("record"))
@@ -176,6 +164,7 @@ OutputController::OutputController(QObject *parent) : QObject(parent)
     connect(EngineController::instance(), &EngineController::audioSourcesChanged, &m_channelTimer,
             qOverload<>(&QTimer::start));
     load();
+    m_manager->mixer().setMasterFilters(m_masterFilters);
     applyChannels();
 
     m_remuxPool.setMaxThreadCount(1);
@@ -319,14 +308,17 @@ void OutputController::loadVersion1(const QJsonObject &root)
     m_outputs = {stream, record};
 }
 
-void OutputController::load()
+void OutputController::load(bool switched)
 {
     QFile file(settingsPath());
     if (!file.open(QIODevice::ReadOnly)) {
         /* First run: what a streamer usually wants. */
         m_outputs.push_back(makeOutput(QStringLiteral("stream")));
         m_outputs.push_back(makeOutput(QStringLiteral("record")));
-        adoptLegacyChannels({}, true);
+        /* Not for another new profile: the collection's sound is its own,
+         * and a microphone must not come on by itself. */
+        if (!switched)
+            adoptLegacyChannels({}, true);
         return;
     }
     const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
@@ -403,6 +395,7 @@ void OutputController::load()
     m_virtualCameraOutput = audio.value(QStringLiteral("virtualCameraOutput")).toString();
     m_monitorPreview = audio.value(QStringLiteral("monitorPreview")).toBool(false);
     m_masterVolumeDb = std::clamp(audio.value(QStringLiteral("masterVolumeDb")).toDouble(0.0), -60.0, 12.0);
+    m_masterFilters = audio_filters_from_json(audio.value(QStringLiteral("masterFilters")).toArray());
 }
 
 void OutputController::save()
@@ -459,6 +452,7 @@ void OutputController::save()
                                               {QStringLiteral("monitorMaster"), m_monitorMaster},
                                               {QStringLiteral("virtualCameraOutput"), m_virtualCameraOutput},
                                               {QStringLiteral("masterVolumeDb"), m_masterVolumeDb},
+                                              {QStringLiteral("masterFilters"), audio_filters_to_json(m_masterFilters)},
                                               {QStringLiteral("monitorPreview"), m_monitorPreview}}},
     };
 
@@ -821,8 +815,13 @@ bool OutputController::openVstEditor(const QString &target, double uid, const QS
 void OutputController::keepVstStates()
 {
     if (EngineController *engine = EngineController::instance())
-        for (const media::Vst3Change &change : media::vst3_take_changes())
+        for (const media::Vst3Change &change : media::vst3_take_changes()) {
+            if (change.owner == "master")
+                setMasterFilterState(change.uid, change.state);
+            if (change.owner.rfind("master", 0) == 0)
+                continue; /* "master/...": instances that follow the master's */
             engine->setAudioFilterState(QString::fromStdString(change.owner).toULongLong(), change.uid, change.state);
+        }
     media::vst3_collect();
 }
 
@@ -1462,7 +1461,7 @@ QString OutputController::saveProfile(const QString &id, const QString &name)
     return o->profile;
 }
 
-QVariantMap OutputController::suggestProfiles(double uploadKbps) const
+QVariantMap OutputController::suggestProfiles(double uploadKbps, const QVariantMap &planned) const
 {
     media::ProfileRequest request;
     request.uploadKbps = uploadKbps;
@@ -1473,7 +1472,16 @@ QVariantMap OutputController::suggestProfiles(double uploadKbps) const
         request.fps = video.value(QStringLiteral("fps")).toInt();
     }
     bool sized = false;
+    if (!planned.isEmpty()) {
+        request.canvasWidth = planned.value(QStringLiteral("width")).toInt();
+        request.canvasHeight = planned.value(QStringLiteral("height")).toInt();
+        request.fps = planned.value(QStringLiteral("fps")).toInt();
+        request.platforms.push_back(
+            media::platform_of_server(planned.value(QStringLiteral("server")).toString().toStdString()));
+    }
     for (const Output &o : m_outputs) {
+        if (!planned.isEmpty())
+            break;
         if (o.kind != QLatin1String("stream") || !o.goLive || !o.enabled)
             continue;
         request.platforms.push_back(media::platform_of_server(o.server.toStdString()));
@@ -1721,6 +1729,7 @@ void OutputController::applyChannels()
             channel.tracks = info.tracks;
             channel.mono = info.mono;
             channel.pan = info.pan;
+            channel.hidden = info.mixerHidden;
             channel.filterSpecs = std::move(info.filters);
             channel.input = std::move(info.input);
             channel.presence = std::move(info.presence);
@@ -1731,7 +1740,7 @@ void OutputController::applyChannels()
             const auto old = std::find_if(m_channels.begin(), m_channels.end(),
                                           [&](const Channel &c) { return c.id == channel.id; });
             const bool sameInput = old != m_channels.end() && old->input == channel.input;
-            if (sameInput && same_filters(old->filterSpecs, channel.filterSpecs)) {
+            if (sameInput && media::same_audio_filters(old->filterSpecs, channel.filterSpecs)) {
                 channel.filters = old->filters;
             } else if (sameInput && old->filters && old->filters->canUpdate(channel.filterSpecs)) {
                 old->filters->update(channel.filterSpecs);
@@ -1854,6 +1863,29 @@ void OutputController::setMasterVolumeDb(double db)
     scheduleSave();
 }
 
+void OutputController::setMasterFilters(std::vector<media::AudioFilterSpec> filters, bool live)
+{
+    m_masterFilters = std::move(filters);
+    m_manager->mixer().setMasterFilters(m_masterFilters);
+    emit masterFiltersChanged();
+    if (!live)
+        scheduleSave();
+}
+
+void OutputController::setMasterFilterState(std::uint64_t uid, const std::string &state)
+{
+    for (auto &filter : m_masterFilters) {
+        if (!filter.values.count("_uid") || std::uint64_t(filter.values.at("_uid")) != uid ||
+            filter.text["state"] == state)
+            continue;
+        filter.text["state"] = state;
+        /* For the instances made later, and those of the other mixes. */
+        m_manager->mixer().setMasterFilters(m_masterFilters);
+        media::vst3_share_state("master", uid, state);
+        scheduleSave();
+    }
+}
+
 void OutputController::setMonitorPreview(bool on)
 {
     if (on == m_monitorPreview)
@@ -1886,8 +1918,13 @@ void OutputController::reloadProfile()
     m_virtualCameraOutput.clear();
     m_monitorPreview = false;
     m_masterVolumeDb = 0.0;
-    load();
+    m_masterFilters.clear();
+    load(true);
+    m_manager->mixer().setMasterFilters(m_masterFilters);
     emit masterVolumeChanged();
+    emit masterFiltersChanged();
+    if (EngineController *engine = EngineController::instance())
+        emit engine->filtersChanged(QStringLiteral("audio:master"));
     emit monitorsChanged();
     applyChannels();
     emit outputsChanged();
@@ -1964,6 +2001,7 @@ QVariantList OutputController::channelList(bool all, bool visibleOnly) const
                                 {QStringLiteral("tracks"), int(channel.tracks)},
                                 {QStringLiteral("mono"), channel.mono},
                                 {QStringLiteral("pan"), channel.pan},
+                                {QStringLiteral("hidden"), channel.hidden},
                                 {QStringLiteral("active"), channel.inProgram},
                                 {QStringLiteral("preview"), channel.inPreview},
                                 {QStringLiteral("global"), channel.global},
@@ -2075,6 +2113,18 @@ void OutputController::setChannelPan(const QString &id, double pan)
          * control holds its own value. */
         return;
     }
+}
+
+void OutputController::setChannelHidden(const QString &id, bool hidden)
+{
+    for (Channel &channel : m_channels) {
+        if (channel.id != id)
+            continue;
+        channel.hidden = hidden;
+        if (EngineController *engine = EngineController::instance())
+            engine->setSourceAudio(id.toULongLong(), QStringLiteral("mixerHidden"), hidden ? QStringLiteral("1") : QStringLiteral("0"));
+    }
+    emit channelsChanged();
 }
 
 void OutputController::setChannelOffset(const QString &id, double ms)

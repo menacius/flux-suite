@@ -99,6 +99,9 @@ class OutputController : public QObject {
      * kept with the profile. Its own signal: the mixer's strips are not
      * rebuilt while it moves. */
     Q_PROPERTY(double masterVolumeDb READ masterVolumeDb WRITE setMasterVolumeDb NOTIFY masterVolumeChanged)
+    /* How many filters the master has; they are EngineController's
+     * filters("audio:master"), kept with the profile. */
+    Q_PROPERTY(int masterFilterCount READ masterFilterCount NOTIFY masterFiltersChanged)
     Q_PROPERTY(bool monitorPreview READ monitorPreview WRITE setMonitorPreview NOTIFY channelsChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
@@ -140,6 +143,10 @@ public:
     void setVirtualCameraOutput(const QString &device);
     double masterVolumeDb() const { return m_masterVolumeDb; }
     void setMasterVolumeDb(double db);
+    int masterFilterCount() const { return int(m_masterFilters.size()); }
+    const std::vector<flux::broadcaster::media::AudioFilterSpec> &masterFilters() const { return m_masterFilters; }
+    /* live: a slider being dragged, not saved yet. */
+    void setMasterFilters(std::vector<flux::broadcaster::media::AudioFilterSpec> filters, bool live);
     bool monitorPreview() const { return m_monitorPreview; }
     void setMonitorPreview(bool on);
     QString monitorStatus() const;
@@ -202,7 +209,8 @@ public:
     /* What a measured upload speed can carry, for the Go Live streams that
      * run at once: {streams, budgetKbps, profiles: [{id, name, summary,
      * needsFps}]}. */
-    Q_INVOKABLE QVariantMap suggestProfiles(double uploadKbps) const;
+    /* planned {width, height, fps, server}: for one stream not made yet. */
+    Q_INVOKABLE QVariantMap suggestProfiles(double uploadKbps, const QVariantMap &planned = {}) const;
     /* The profile to every stream output that starts with Go Live; how many
      * got it (running ones use it from their next start). */
     Q_INVOKABLE int applyProfileToStreams(const QString &profile);
@@ -230,11 +238,13 @@ public:
      * (right); turns the other side down. */
     Q_INVOKABLE void setChannelMono(const QString &id, bool mono);
     Q_INVOKABLE void setChannelPan(const QString &id, double pan);
+    Q_INVOKABLE void setChannelHidden(const QString &id, bool hidden);
     /* mode: off, only (monitor only, not in the outputs), both (monitor and output). */
     Q_INVOKABLE void setChannelMonitor(const QString &id, const QString &mode);
 
 signals:
     void masterVolumeChanged();
+    void masterFiltersChanged();
     void remuxed(const QString &path);
     void outputsChanged();
     void statusChanged();
@@ -306,6 +316,7 @@ private:
         std::uint32_t tracks = flux::broadcaster::media::kAllAudioTracks;
         bool mono = false;
         double pan = 0; /* -100..100 */
+        bool hidden = false; /* kept out of the mixer; heard all the same */
         std::vector<flux::broadcaster::media::AudioFilterSpec> filterSpecs;
         std::shared_ptr<flux::broadcaster::media::AudioFilterChain> filters;
         std::shared_ptr<flux::broadcaster::media::AudioInput> input;
@@ -344,7 +355,7 @@ private:
     QStringList monitorIds(const Channel &channel) const;
 
     QString settingsPath() const;
-    void load();
+    void load(bool switched = false); /* switched: another profile, not the start */
     void loadVersion1(const QJsonObject &root);
     void save();
     void scheduleSave();
@@ -356,6 +367,7 @@ private:
     void updateLevels();
     void pollStatus();
     void keepVstStates();
+    void setMasterFilterState(std::uint64_t uid, const std::string &state);
     int m_vstPolls = 0;
     Output *find(const QString &id);
     const Output *find(const QString &id) const;
@@ -395,6 +407,7 @@ private:
     bool m_monitorMaster = false;
     QString m_virtualCameraOutput;
     double m_masterVolumeDb = 0.0;
+    std::vector<flux::broadcaster::media::AudioFilterSpec> m_masterFilters;
     bool m_monitorPreview = false;
     std::array<std::shared_ptr<flux::broadcaster::media::AudioMonitor>, flux::broadcaster::media::kMonitorBuses>
         m_openMonitors;

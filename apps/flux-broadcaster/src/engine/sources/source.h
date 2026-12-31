@@ -117,6 +117,12 @@ struct SourceHealth {
     std::string message;
 };
 
+/* While the program starts, its window not yet open: sources load and stand
+ * ready, but none plays, is heard or counts as on air. Set by the program
+ * before the first source is made; clearing it starts them. */
+inline std::atomic<bool> g_sourcesHeld{false};
+inline bool sources_held() { return g_sourcesHeld.load(std::memory_order_relaxed); }
+
 class Source {
 public:
     virtual ~Source() = default;

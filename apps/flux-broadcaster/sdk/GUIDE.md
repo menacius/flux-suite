@@ -1,7 +1,7 @@
 # Flux Broadcaster developer guide
 
 How to extend and control Flux Broadcaster. Written for plugin API version 1,
-as of Flux Broadcaster 0.8.93.
+as of Flux Broadcaster 0.9.0.
 
 There are two interfaces. Choose by where your code runs:
 
@@ -606,6 +606,7 @@ either, the request means the camera the input is on.
 | --- | --- | --- |
 | `FluxGetCameraList` | optional input | `cameras` and `cameraAdjustFields` (`id`, `label`, `unit`, `from`, `to`, `base`, `step`) |
 | `FluxSelectCamera` | input, camera; optional `cameraTarget` (`preview` or `program`), or a scene | Switches camera, everywhere or in that scene only. In studio mode it goes to the preview unless `cameraTarget` is `program` |
+| `FluxShowSceneCamera` | scene, input, camera; optional `cameraTarget` | Switches to a scene and a camera in it together, as `FluxSelectCamera` chooses between preview and program |
 | `FluxControlCamera` | input, camera, `cameraAction`; `cameraPosition` (seconds) for `seek` | Plays the camera's move: `play`, `forward`, `reverse`, `turn`, `restart`, `pause`, `toggle`, `end`, `reset`, `seek` |
 | `FluxAdjustCamera` | input, camera, and any of `cameraMode` (`still`, `once`, `loop`, `bounce`), `cameraReverse`, `cameraSpeed` (percent), `cameraAutoStart`, `cameraAdjust` (`{field: value}`), `cameraAdjustBy` (`{field: change}`), `cameraAdjustReset` | Changes its settings |
 

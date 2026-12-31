@@ -858,6 +858,7 @@ void Engine::updateOnAir(const RenderState &state, double time)
                 projected.merge(inScene);
         }
     }
+    const bool waits = sources_held();
     for (const auto &[id, source] : m_sources) {
         if (!source)
             continue;
@@ -874,13 +875,14 @@ void Engine::updateOnAir(const RenderState &state, double time)
             source->setInUse(true);
             continue;
         }
-        source->presence()->program.set(time, std::max(moving ? level(out, in) : in ? 1.0f : 0.0f,
-                                                       held ? key->second : 0.0f) * (1.0f - state.black(time)));
+        source->presence()->program.set(time, waits ? 0.0f
+                                                    : std::max(moving ? level(out, in) : in ? 1.0f : 0.0f,
+                                                               held ? key->second : 0.0f) * (1.0f - state.black(time)));
         const bool cued = preview.count(id) > 0, cuedNext = previewNext.count(id) > 0;
-        source->presence()->preview.set(time, swaps ? level(cued, cuedNext) : cued ? 1.0f : 0.0f);
+        source->presence()->preview.set(time, waits ? 0.0f : swaps ? level(cued, cuedNext) : cued ? 1.0f : 0.0f);
         /* What leaves goes on until it is gone: its sound goes out with the
          * transition. */
-        source->setOnAir(held || out || (in && !moving) ? OnAir::On : in ? entering : OnAir::Off, time);
+        source->setOnAir(waits ? OnAir::Off : held || out || (in && !moving) ? OnAir::On : in ? entering : OnAir::Off, time);
         const bool pictured = drawn.count(id) || !elsewhere.count(id);
         source->setInUse((pictured && (held || in || out || cued || cuedNext ||
                                        projected.count(id) > 0)) ||

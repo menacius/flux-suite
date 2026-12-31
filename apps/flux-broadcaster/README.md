@@ -8,7 +8,7 @@ The plan is in [docs/architecture/FLUX_BROADCASTER_PLAN.md](../../docs/architect
 
 ## Status
 
-Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v0.8.93-alpha.
+Phases 3 (multiple outputs, canvases, HLS) and 4 (Flux Motion titles: tick-aligned cues, cue rows, title sound, live store reload) done; phase 5 colour and HDR and FSR 1 upscaling done (Maxine and Vulkan wait for their SDKs); phase 6 (docks, palette, remote control API, plugin SDK, installer) done. Version 2027 - v0.9.0-alpha.
 
 Engine (phase 1): a D3D12 engine on its own render thread shares the device
 with Qt Quick. It has a render graph (culling, automatic barriers, pooled
@@ -42,10 +42,13 @@ Outputs (phase 2):
   with a picture and sound are in the mixer too: a camera (its own
   microphone or HDMI sound, another input, or none), a window (its program's
   sound alone, by process loopback) and a Flux Motion title (its sound).
-  The mixer shows every source with sound: meter, fader in dB, mute; the
+  The mixer shows every source with sound: meter, fader in dB (both from
+  +12 to -60 dB, at the same heights), mute; the
   gear opens the source's Audio page (sync offset, monitoring, filters). The
   master shows the loudness (EBU R 128: momentary, short-term, integrated
-  LUFS; click to reset). 48 kHz stereo, AAC-LC.
+  LUFS; click to reset). A channel that peaked shows its highest
+  level in red until it is clicked, or until the time set in Settings →
+  Audio has passed. 48 kHz stereo, AAC-LC.
 - Filters, as in OBS, in a source's settings (Filters and Audio pages) and a
   scene's (Filters… in the scene menu, or the gear in the Scenes dock). The
   Filters tab has the Video Filters and Audio Filters lists on the left (only
@@ -57,6 +60,9 @@ Outputs (phase 2):
   limiter, expander, three-band equaliser, invert polarity) run before the
   fader. Add, turn off, reorder, rename; double-click a slider for its
   default.
+- The master has audio filters too (its gear in the mixer): on everything the
+  outputs hear, on every track, before the master's fader. They are kept with
+  the profile. The monitored master is heard through them.
 - Colours are chosen with Flux Motion's colour picker, in the Broadcaster's
   theme: saturation/brightness field, hue and opacity strips, before/after
   chip, hex, RGB or HSB numbers, recent colours and the Open Color library.
@@ -110,7 +116,8 @@ Outputs (phase 2):
 - A media source plays a file, a section of it (from an In to an Out), or a
   playlist of files and sections: drag to put them in order, drop files from
   Explorer among them, double-click to play one now; also in the source's card
-  in Media Controls. The scissors open the section window: the file is opened
+  in Media Controls, where each card also shows the section that plays and
+  opens its source's properties. The scissors open the section window: the file is opened
   a second time there, with its own timeline, frame steps and sound on the
   monitoring device only, so a section is prepared while the show is on air.
   A change of the list or of a section never interrupts what plays: a section
@@ -120,7 +127,8 @@ Outputs (phase 2):
   (seconds, `out` 0: the end), and in `playlist` a line of path, in and out
   with tabs between them.
 - Scene collections (scenes and sources, `collections/<name>.json`) and
-  profiles (outputs, audio channels and the monitoring device,
+  profiles (canvas size and frame rate, outputs, audio channels, the
+  monitoring device and the accounts,
   `profiles/<name>.json`), as in OBS: the two selectors under the name in the
   header switch, create, duplicate, rename, remove (to the recycle bin),
   import and export them; not while an output runs. `workspace.json` keeps
@@ -266,8 +274,9 @@ Outputs (phase 2):
   (OBS's 34 wipe images, softness, invert) and Stinger, with OBS's settings,
   defaults, timing and sound mixes (durations 50 to 20000 ms). A stinger is a video
   over the change (stretched over the canvas), with its transition point (ms or
-  frame), audio transition duration (ms around the point; 0: the whole
-  transition), monitoring and volume; transparency works with ProRes 4444, QuickTime
+  frame), audio transition In (ms after its start by which the old
+  sound is silent) and Out (ms before its video's end from which the new one
+  comes in; 0: by the point), monitoring and volume; transparency works with ProRes 4444, QuickTime
   Animation or PNG in a .mov (the FFmpeg in use has no libvpx, so a .webm
   shows without it). As in OBS, a stinger can have a track matte (side by side,
   stacked or mask only, invertible) and can be preloaded to RAM (decoded). Studio mode has
@@ -283,7 +292,7 @@ Outputs (phase 2):
   has hotkeys for on and off. Every transition but Cut has an audio fade
   style: fade out then in, fade out then cut, cut then fade in, or crossfade.
   Sources that both scenes have keep their sound as it is, except in a stinger
-  with an audio transition duration.
+  with an audio transition In or Out.
 - Sources, as in OBS: create new or add an existing one; Ctrl and Shift
   selection, dragging, groups, colours, show and hide transitions, copy and
   paste (reference or duplicate, transform, filters), the Transform menu, and
@@ -483,6 +492,30 @@ Environment variables for development:
 To check sync, put the test pattern in program and add the test tone: the
 pattern flashes a white square during the first 100 ms of every second, the
 same moment the tone beeps.
+
+## Wizards
+
+On a new install the setup wizard opens with the window: language and theme,
+canvas and frame rate, stream (platform, key, and an encoding chosen by a
+speed test), recording, sound, and the scenes to begin with. It works on the
+scene collection and the profile in use, and applies everything at its last
+step; "Skip the wizard", or closing its window, leaves them as they are.
+Settings > General runs it again (`setupPending` in `settings.json` is what
+opens it at the start).
+
+The scenes can be dressed in a collection of graphics, a series of the template
+library: all its graphics go to the Graphics dock, a scene with one camera gets
+its lower third, one with two pictures its layout with their scenes in the
+windows (when the collection has one that suits), and its holding or full screen
+becomes a scene of its own. Names and marks stay out of sight until cued;
+layouts and full screens come with their scene. Stingers and virtual sets are
+not part of it.
+
+"New..." in the menus of the scene collection and the profile opens a wizard
+too. Skipping that one makes an empty collection, or a profile with the usual
+outputs, under the name given; closing its window makes nothing. The parts are
+`qml/Wizard*.qml`, shared by `SetupWizard`, `CollectionWizard` and
+`ProfileWizard`.
 
 ## Themes and interface size
 

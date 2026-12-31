@@ -668,6 +668,56 @@ bool EngineController::selectCamera(int source, const QString &camera, const QSt
     return true;
 }
 
+bool EngineController::showSceneCamera(int index, int source, const QString &camera, const QString &target)
+{
+    const SourceRecord *record = findSource(SourceId(source));
+    if (index < 0 || index >= int(m_scenes.size()) || !record)
+        return false;
+    const SceneId scene = m_scenes[std::size_t(index)].id;
+    const std::string id = camera.toStdString();
+    const std::vector<CameraInfo> cameras = sourceCameras(*record);
+    if (std::none_of(cameras.begin(), cameras.end(), [&](const CameraInfo &c) { return c.id == id; }) ||
+        !cameraPlace(scene, record->id))
+        return false;
+    if (m_studioMode && target != QLatin1String("program")) {
+        activateScene(index);
+        return selectCamera(source, camera, QStringLiteral("preview"));
+    }
+    if (target == QLatin1String("preview"))
+        return false;
+    if (scene == m_program)
+        return selectCamera(source, camera, QStringLiteral("program"));
+    takeSceneCamera(scene, record->id, id);
+    return true;
+}
+
+/* As a take of the preview: the camera changes with the scene, and what
+ * leaves keeps the one it had until it is gone. */
+void EngineController::takeSceneCamera(SceneId scene, SourceId source, const std::string &camera)
+{
+    if (deferChange(scene, [this, scene, source, camera] { takeSceneCamera(scene, source, camera); }))
+        return;
+    whenViewReady(QStringLiteral("program"), source, camera, [this, scene, source, camera] {
+        SourceRecord *record = findSourceRecord(source);
+        const auto place = findScene(scene) ? cameraPlace(scene, source) : std::nullopt;
+        if (!record || !place || scene == m_program)
+            return;
+        finishTransition(false); /* before the cameras that leave are noted: it forgets them */
+        m_leavingCameras[source] = {placeCamera(*record, *place), *place};
+        setPlaceCamera(*record, *place, camera);
+        for (const CameraInfo &info : sourceCameras(*record))
+            if (info.id == camera)
+                logEvent(QStringLiteral("camera\t%1 · %2\tprogram").arg(record->name, info.name));
+        transitionTo(scene, true);
+        if (!m_transitionActive) /* a cut */
+            settleCameras();
+        m_selectedLayer = -1;
+        emit selectionChanged();
+        commit();
+        updateTitleSetups();
+    });
+}
+
 /* On the program at once: the camera moves there, or, when the source's own
  * picture is not the one on air, it is a cut. */
 void EngineController::showCamera(SourceId source, std::uint64_t place, const std::string &camera)

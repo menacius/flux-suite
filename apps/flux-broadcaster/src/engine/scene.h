@@ -410,10 +410,12 @@ struct ActiveTransition {
      * and then cut in; or cut at the point and then faded in. */
     enum class AudioFade { Own, OutThenIn, Crossfade, OutThenCut, CutThenIn };
     AudioFade audioFade = AudioFade::Own;
-    /* Stinger: the share of its time that its sound takes from out to in,
-     * around the point (half before it and half after; all before it for
-     * OutThenCut, all after it for CutThenIn). 0: the whole transition. */
-    float audioShare = 0;
+    /* Stinger, as shares of its time: how long after its start the sound that
+     * leaves is silent (faded until then, or cut there), and how long before
+     * its video's end the sound that comes stops being silent (faded in from
+     * there to the end, or cut in there). A crossfade runs between the two.
+     * 0: that side is as without it, by the transition point. */
+    float audioIn = 0, audioOut = 0;
     /* Stinger with a track matte (OBS's): the scenes mix by the matte's
      * brightness instead of cutting at the point (which is then the sound's
      * only). Horizontal: the stinger on the left of the video, the matte on

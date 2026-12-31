@@ -259,6 +259,12 @@ private:
     bool m_waiting = false;
     double m_waitClock = 0;
     bool m_started = false; /* the program has started it (m_settings.start) */
+    bool m_opensHeld = sources_held(); /* waits for the program's window (g_sourcesHeld) */
+    /* With m_mutex held: a file that opens now stands at its start until it is started. */
+    bool waitsLocked() const
+    {
+        return !m_network && !m_started && (m_settings.start != MediaStart::Always || m_opensHeld);
+    }
     bool m_inUse = false;
     bool m_hasVideo = true, m_hasAudio = true;
     bool m_fileVideo = false, m_fileAudio = false;

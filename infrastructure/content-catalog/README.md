@@ -69,6 +69,10 @@ While there is no file there, the app says nothing is offered yet.
   with the network. `"auth": { "clientId": "...", "clientSecret": "..." }`
   gives one to every user; without it each user types their own. A published
   connector is public, secret included.
+  `facebook` and `instagram` sign in too, with one Meta application for both:
+  the same App ID in each as `clientId`, and never its App Secret (the sign-in
+  does not use it, and Meta forbids it in programs). Leave Valid OAuth Redirect URIs empty: Meta
+  takes no Facebook address there, and allows the sign-in's one by itself.
   A secret does not go into the repository: keep it in
   `secrets.local.json` here (ignored by git), `{ "youtube": { "clientId":
   "...", "clientSecret": "..." } }`, and publishing adds it to the connector.

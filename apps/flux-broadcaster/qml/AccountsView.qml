@@ -17,6 +17,10 @@ ColumnLayout {
         function onOutputReady(id) { view.outputAdded(id) }
     }
 
+    /* The sign-in page of a network that gives its answer only to a window of
+     * the program (Facebook, Instagram). */
+    AccountSignInWindow { id: signIn }
+
     component Note: Text {
         color: Theme.muted
         font.family: Theme.fontFamily
@@ -170,7 +174,7 @@ ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 14
                             Repeater {
-                                model: card.modelData.docks || []
+                                model: Accounts.docksOf(card.modelData)
                                 delegate: FormCheck {
                                     required property var modelData
                                     /* Without its field a page has no address. */
@@ -192,7 +196,9 @@ ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 6
                             Note {
-                                text: entry.service.redirect
+                                text: entry.service.window
+                                    ? qsTr("To connect, register an application with Meta once, for Facebook and Instagram together, with Embedded Browser OAuth Login turned on, and paste its App ID here. Never paste the App Secret: it is not needed.")
+                                    : entry.service.redirect
                                     ? qsTr("To connect, register an application with %1 once (redirect address: %2) and paste its client ID and secret here.").arg(card.modelData.name).arg(entry.service.redirect)
                                     : entry.service.secret
                                     ? qsTr("To connect, register an application with %1 once and paste its client ID and secret here.").arg(card.modelData.name)
@@ -204,7 +210,7 @@ ColumnLayout {
                                 Field {
                                     id: clientId
                                     Layout.fillWidth: true
-                                    placeholderText: qsTr("Client ID")
+                                    placeholderText: entry.service.window ? qsTr("App ID") : qsTr("Client ID")
                                 }
                                 Field {
                                     id: clientSecret
@@ -228,12 +234,45 @@ ColumnLayout {
                             visible: entry.linking
                             text: entry.link.code
                                 ? qsTr("Confirm the code %1 on the page that opened in your web browser.").arg(entry.link.code)
+                                : entry.service.window ? qsTr("Finish signing in in the window that opened.")
                                 : qsTr("Finish signing in on the page that opened in your web browser.")
                         }
                         Note {
                             visible: !!entry.link.error
                             color: Theme.warning
                             text: entry.link.error || ""
+                        }
+                        Note {
+                            visible: entry.linked && (entry.link.until || 0) > 0
+                            text: qsTr("The sign-in ends on %1; then connect again.").arg(new Date((entry.link.until || 0) * 1000).toLocaleString(Qt.locale(Languages.current), Locale.ShortFormat))
+                        }
+                        /* The Page or Instagram account, and the next broadcast's title. */
+                        RowLayout {
+                            visible: entry.linked && !!entry.service.broadcasts
+                            Layout.fillWidth: true
+                            spacing: 6
+                            FormChoice {
+                                readonly property var targets: entry.link.targets || []
+                                visible: targets.length > 0
+                                Layout.preferredWidth: 220
+                                iconName: Accounts.icon(card.modelData.id) || "user-circle"
+                                model: targets.map(t => t.name)
+                                currentIndex: targets.findIndex(t => t.id === entry.link.target)
+                                displayText: currentIndex >= 0 ? currentText
+                                    : card.modelData.id === "instagram" ? qsTr("Choose an account…") : qsTr("Choose a Page…")
+                                onActivated: (index) => AccountLink.chooseTarget(entry.modelData, targets[index].id)
+                            }
+                            Field {
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Title of the next broadcast")
+                                text: (entry.account.fields || {}).title || ""
+                                onEditingFinished: Accounts.setField(entry.modelData, "title", text.trim())
+                            }
+                        }
+                        Note {
+                            visible: entry.linked && card.modelData.id === "instagram" && !Accounts.tallCanvas
+                            color: Theme.warning
+                            text: qsTr("Instagram takes only a vertical picture (720×1280): add a vertical canvas first.")
                         }
                         Flow {
                             visible: entry.signsIn
@@ -253,7 +292,10 @@ ColumnLayout {
                                 text: qsTr("Open the page again")
                                 iconName: "link"
                                 compact: true
-                                onClicked: Qt.openUrlExternally(entry.link.url)
+                                onClicked: {
+                                    if (entry.service.window) signIn.begin(entry.modelData)
+                                    else Qt.openUrlExternally(entry.link.url)
+                                }
                             }
                             FluxButton {
                                 visible: entry.linking
@@ -274,17 +316,22 @@ ColumnLayout {
                             }
                             FluxButton {
                                 visible: entry.linked && !!card.modelData.stream
-                                enabled: !entry.link.busy
+                                enabled: !entry.link.busy && (!entry.service.broadcasts || !!entry.link.target)
                                 text: qsTr("Set up stream output")
                                 iconName: "stream"
                                 compact: true
-                                onClicked: AccountLink.fetchStream(entry.modelData)
+                                ToolTip.visible: hovered && !!entry.service.broadcasts
+                                ToolTip.text: qsTr("Makes the next broadcast and puts its key in the output. Every broadcast has a new key.")
+                                onClicked: Accounts.prepare(entry.modelData)
                             }
                             FluxButton {
                                 visible: entry.linked
                                 text: qsTr("Disconnect")
                                 compact: true
                                 tone: "transparent"
+                                readonly property var others: hovered ? Workspace.otherProfilesWith(entry.modelData) : []
+                                ToolTip.visible: others.length > 0
+                                ToolTip.text: qsTr("Also signs it out in: %1").arg(others.join(", "))
                                 onClicked: AccountLink.disconnectAccount(entry.modelData)
                             }
                             FluxButton {

@@ -71,30 +71,28 @@ TransitionLevels transition_levels(const ActiveTransition &transition, double pr
     /* As the picture moves: Swipe and Slide are eased. */
     const float t = transition_picture(transition.kind, progress);
     const float point = std::clamp(float(transition_point(transition)), 0.0001f, 0.9999f);
-    float from = 0.0f, to = 1.0f;
-    const bool timed = stinger && transition.audioShare > 0.0f;
-    if (timed) {
-        const bool oneSided = fade == Fade::OutThenCut || fade == Fade::CutThenIn;
-        const float side = oneSided ? transition.audioShare : transition.audioShare * 0.5f;
-        from = std::max(from, point - side);
-        to = std::min(to, point + side);
-    }
+    const bool timedIn = stinger && transition.audioIn > 0.0f, timedOut = stinger && transition.audioOut > 0.0f;
+    const bool timed = timedIn || timedOut;
+    /* When what leaves is silent, and when what comes starts and is all there. */
+    const float end = timedOut ? std::clamp(transition.videoEnd, 0.0001f, 1.0f) : 1.0f;
+    const float silent = timedIn ? std::min(transition.audioIn, 1.0f) : point;
+    const float back = timedOut ? std::max(end - transition.audioOut, 0.0f) : point;
     const auto across = [t](float a, float b) { return std::clamp((t - a) / std::max(b - a, 1e-6f), 0.0f, 1.0f); };
-    const bool past = t >= point;
 
     TransitionLevels levels;
     if (fade == Fade::Crossfade) {
-        levels.in = across(from, to);
+        const float from = timedIn ? silent : 0.0f;
+        levels.in = across(from, std::max(from, timedOut ? back : 1.0f));
         levels.out = 1.0f - levels.in;
     } else {
         /* Through a colour, as OBS's mix_a and mix_b. */
         const float c = transition.colorPoint;
-        levels.out = fade == Fade::CutThenIn ? (past ? 0.0f : 1.0f)
+        levels.out = fade == Fade::CutThenIn ? (t >= silent ? 0.0f : 1.0f)
                      : color                 ? (1.0f - t) * (1.0f - obs_smoothstep(0.0f, c, t))
-                                             : 1.0f - across(from, point);
-        levels.in = fade == Fade::OutThenCut ? (past ? 1.0f : 0.0f)
+                                             : 1.0f - across(0.0f, silent);
+        levels.in = fade == Fade::OutThenCut ? (t >= back ? 1.0f : 0.0f)
                     : color                  ? t * obs_smoothstep(c, 1.0f, t)
-                                             : across(point, to);
+                                             : across(back, end);
     }
     levels.both = timed ? std::min(1.0f, levels.out + levels.in) : 1.0f;
     return levels;

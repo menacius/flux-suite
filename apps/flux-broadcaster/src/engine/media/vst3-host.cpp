@@ -20,6 +20,7 @@ void vst3_next_block() {}
 void vst3_collect() {}
 bool vst3_open_editor(const std::string &, std::uint64_t, void *, const std::string &) { return false; }
 std::vector<Vst3Change> vst3_take_changes() { return {}; }
+void vst3_share_state(const std::string &, std::uint64_t, const std::string &) {}
 void vst3_shutdown() {}
 } // namespace flux::broadcaster::media
 
@@ -413,12 +414,6 @@ public:
     uint32 PLUGIN_API addRef() override { return 1000; }
     uint32 PLUGIN_API release() override { return 1000; }
 
-private:
-    struct Bus {
-        std::vector<std::vector<float>> samples;
-        std::vector<float *> pointers;
-    };
-
     void restore(const std::string &text)
     {
         if (text.empty())
@@ -439,6 +434,12 @@ private:
             m_controller->setState(&stream);
         }
     }
+
+private:
+    struct Bus {
+        std::vector<std::vector<float>> samples;
+        std::vector<float *> pointers;
+    };
 
     void resizeWindow(const ViewRect &size)
     {
@@ -554,6 +555,13 @@ std::vector<Vst3Change> vst3_take_changes()
         if (held.plugin && held.plugin->takeDirty())
             changes.push_back({key.first, key.second, held.plugin->state()});
     return changes;
+}
+
+void vst3_share_state(const std::string &owner, std::uint64_t uid, const std::string &state)
+{
+    for (const auto &[key, held] : g_plugins)
+        if (held.plugin && key.second == uid && key.first.rfind(owner + "/", 0) == 0)
+            held.plugin->restore(state);
 }
 
 void vst3_shutdown()

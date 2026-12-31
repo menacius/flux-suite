@@ -14,6 +14,7 @@ FluxWindow {
     onClosed: Hotkeys.cancelCapture()
     signal resetLayoutRequested()
     signal restartRequested(bool safe)
+    signal setupRequested()
     signal sourceSettingsRequested(int source)
 
     title: qsTr("Settings")
@@ -288,6 +289,15 @@ FluxWindow {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 6
+                        Label { text: qsTr("Setup wizard") }
+                        Hint { text: qsTr("The questions of the first start again: video, stream, recording, sound and scenes. It starts from what you have now.") }
+                        FluxButton { text: qsTr("Run the wizard…"); iconName: "star"; compact: true
+                                     onClicked: dialog.setupRequested() }
+                    }
+                    Divider {}
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
                         Label { text: qsTr("Safe mode") }
                         Hint {
                             text: fluxSafeMode
@@ -453,7 +463,7 @@ FluxWindow {
                     spacing: 14
                     property int tab: 0
                     Heading { text: qsTr("Accounts") }
-                    Where { text: qsTr("Kept for the app, whatever the scene collection and profile.") }
+                    Where { text: qsTr("Kept with the profile “%1”: another profile has accounts of its own.").arg(Workspace.profile) }
                     FormTabs {
                         labels: [qsTr("Installed"), qsTr("Get more")]
                         current: accountsPage.tab
@@ -655,7 +665,7 @@ FluxWindow {
                 ColumnLayout {
                     spacing: 14
                     Heading { text: qsTr("Video") }
-                    Where { text: qsTr("The main canvas, kept with the scene collection “%1”. Further canvases (a vertical one) are added above the monitors.").arg(Workspace.collection) }
+                    Where { text: qsTr("The main canvas and the frame rate, kept with the profile “%1”. Further canvases (a vertical one) are added above the monitors and kept with the scene collection.").arg(Workspace.profile) }
                     Label { text: qsTr("Canvas size") }
                     Choices {
                         options: [
@@ -839,6 +849,15 @@ FluxWindow {
                         FluxButton { text: qsTr("Add Mic/Aux"); iconName: "audio-input"; compact: true
                                      onClicked: EngineController.addGlobalAudio("audio_input", "", "") }
                     }
+                    Item { Layout.preferredHeight: 6 }
+                    NumberField {
+                        wheelNeedsFocus: true
+                        label: qsTr("Clear the mixer's peaks after")
+                        suffix: qsTr("s"); from: 0; to: 3600
+                        value: dialog.values.peakClearSeconds
+                        onCommitted: (v) => AppSettings.setValue("peakClearSeconds", Math.round(v))
+                    }
+                    Hint { text: qsTr("The red mark of a channel that peaked goes out by itself, so long after its last peak. 0: only with a click on it, which always works too.") }
                     Item { Layout.preferredHeight: 6 }
                     Label { text: qsTr("Monitoring devices") }
                     Where { text: qsTr("Monitoring is kept with the profile “%1”. The same list is under the headphones button of the audio mixer.").arg(Workspace.profile) }

@@ -205,6 +205,43 @@ std::string media_source_waits_for_the_transition()
     return {};
 }
 
+/* While the program's window is not open yet a file that always plays stands
+ * ready at its start; then it plays, in the program or not. FLUX_TEST_MEDIA. */
+std::string media_source_waits_for_the_window()
+{
+    char path[1024] = {};
+    std::size_t length = 0;
+    if (getenv_s(&length, path, sizeof path, "FLUX_TEST_MEDIA") != 0 || length == 0)
+        return {};
+    const auto pause = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    for (const engine::OnAir place : {engine::OnAir::Off, engine::OnAir::On}) {
+        engine::g_sourcesHeld = true;
+        engine::MediaSettings settings;
+        settings.path = path;
+        engine::MediaSource source(settings);
+        for (int i = 0; i < 12; ++i) {
+            source.setOnAir(engine::OnAir::Off, media::now_seconds());
+            pause(100);
+        }
+        const auto before = source.state();
+        engine::g_sourcesHeld = false;
+        if (!before.waiting || before.position > 0.001 || source.queued() < 2)
+            return "played before the window opened, or was not ready";
+        if (source.starting())
+            return "still counts as loading while it waits";
+        const double start = media::now_seconds();
+        source.setOnAir(place, start);
+        pause(700);
+        const auto state = source.state();
+        const double expected = media::now_seconds() - start;
+        std::printf("  %s: position %.3f after %.3f s\n", place == engine::OnAir::On ? "on air" : "off air",
+                    state.position, expected);
+        if (state.waiting || std::abs(state.position - expected) > 0.02)
+            return "did not start with the window";
+    }
+    return {};
+}
+
 /* A file that starts at the transition point: waits before it, plays from
  * it, and goes on if the T-bar is taken back. FLUX_TEST_MEDIA. */
 std::string media_source_starts_at_the_transition_point()
@@ -970,30 +1007,46 @@ std::string transition_rules()
                 return name + ": what both scenes have changes";
         }
     }
-    /* A stinger's own time for its sound: a fifth of it, around the point. */
+    /* A stinger's own times for its sound: silent a tenth after its start, and
+     * back from a fifth before its video's end. */
     stinger.point = 0.5f;
+    stinger.videoEnd = 0.9f;
     stinger.audioFade = Fade::OutThenIn;
     if (engine::transition_levels(stinger, 0.45).both != 1.0f)
         return "without a time for its sound, a stinger changes what both scenes have";
-    stinger.audioShare = 0.2f;
-    const auto is = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
-    const auto l1 = engine::transition_levels(stinger, 0.39), l2 = engine::transition_levels(stinger, 0.45),
-               l3 = engine::transition_levels(stinger, 0.5), l4 = engine::transition_levels(stinger, 0.55),
-               l5 = engine::transition_levels(stinger, 0.61);
-    if (!is(l1.out, 1) || !is(l1.in, 0) || !is(l2.out, 0.5f) || !is(l3.out, 0) || !is(l3.in, 0) ||
-        !is(l4.in, 0.5f) || !is(l5.in, 1) || !is(l5.out, 0))
-        return "a stinger's sound does not keep to its time";
-    if (!is(l1.both, 1) || !is(l2.both, 0.5f) || !is(l3.both, 0) || !is(l4.both, 0.5f) || !is(l5.both, 1))
-        return "what both scenes have does not go out and in with a timed stinger";
+    stinger.audioIn = 0.1f;
+    stinger.audioOut = 0.2f;
+    /* out, in and both at a moment, -1: any */
+    const auto is = [&stinger](double at, float out, float in, float both) {
+        const auto l = engine::transition_levels(stinger, at);
+        const auto same = [](float a, float b) { return b < 0 || std::abs(a - b) < 1e-3f; };
+        return same(l.out, out) && same(l.in, in) && same(l.both, both);
+    };
+    if (!is(0, 1, 0, 1) || !is(0.05, 0.5f, 0, 0.5f) || !is(0.1, 0, 0, 0) || !is(0.5, 0, 0, 0) || !is(0.7, 0, 0, 0) ||
+        !is(0.8, 0, 0.5f, 0.5f) || !is(0.9, 0, 1, 1) || !is(0.95, 0, 1, 1))
+        return "a stinger's sound does not keep to its In and Out";
     stinger.audioFade = Fade::OutThenCut;
-    if (!is(engine::transition_levels(stinger, 0.4).out, 0.5f) || !is(engine::transition_levels(stinger, 0.501).in, 1))
-        return "a timed fade out and cut does not end at the point";
+    if (!is(0.05, 0.5f, 0, -1) || !is(0.69, 0, 0, -1) || !is(0.71, 0, 1, -1))
+        return "a timed fade out does not cut in at its Out";
     stinger.audioFade = Fade::CutThenIn;
-    if (!is(engine::transition_levels(stinger, 0.499).out, 1) || !is(engine::transition_levels(stinger, 0.6).in, 0.5f))
-        return "a timed cut and fade in does not start at the point";
+    if (!is(0.09, 1, 0, -1) || !is(0.11, 0, 0, -1) || !is(0.8, 0, 0.5f, -1))
+        return "a timed cut is not at its In";
     stinger.audioFade = Fade::Crossfade;
-    if (!is(engine::transition_levels(stinger, 0.45).in, 0.25f) || !is(engine::transition_levels(stinger, 0.45).both, 1))
-        return "a timed crossfade is not around the point";
+    if (!is(0.09, 1, 0, 1) || !is(0.4, 0.5f, 0.5f, 1) || !is(0.71, 0, 1, 1))
+        return "a timed crossfade does not run from its In to its Out";
+    /* Each side by itself: the other is as without them. */
+    stinger.audioFade = Fade::OutThenIn;
+    stinger.audioOut = 0;
+    if (!is(0.05, 0.5f, 0, -1) || !is(0.3, 0, 0, 0) || !is(0.75, 0, 0.5f, 0.5f))
+        return "with only an In, the sound does not come in from the point";
+    stinger.audioIn = 0;
+    stinger.audioOut = 0.2f;
+    if (!is(0.25, 0.5f, 0, 0.5f) || !is(0.6, 0, 0, 0) || !is(0.8, 0, 0.5f, 0.5f))
+        return "with only an Out, the sound does not go out to the point";
+    /* Longer than the transition: they overlap, and nothing breaks. */
+    stinger.audioIn = stinger.audioOut = 5.0f;
+    if (!is(0, 1, 0, 1) || !is(0.45, 0.55f, 0.5f, 1) || !is(1, 0, 1, 1))
+        return "an In and Out longer than the stinger are wrong";
 
     /* Every OBS luma wipe is built in and can be read. */
     for (const char *id : {"linear_h", "clock", "iris", "stripes", "stripes_h", "watercolor"}) {
@@ -1100,6 +1153,103 @@ std::string mixer_mono_and_pan()
     if (!is(got, 0.25f, 0.05f))
         return text("master at half", got);
     return {};
+}
+
+/* The master's filters: on every track (one unlike the master has its own),
+ * the program taps and one that leaves a source out, but not on a tap of
+ * chosen sources; before the master's volume; changed and removed live. */
+std::string mixer_master_filters()
+{
+    const auto steady = [](float level) {
+        auto input = std::make_shared<engine::MediaAudioInput>();
+        const std::vector<float> samples(std::size_t(media::kAudioRate) * 3 * media::kAudioChannels, level);
+        input->pushSamples(samples.data(), media::kAudioRate * 3, media::now_seconds() - 0.2);
+        return input;
+    };
+    media::AudioChannel a, b;
+    a.id = "1";
+    a.input = steady(0.1f);
+    b.id = "2";
+    b.input = steady(0.2f);
+    b.tracks = 1; /* on the first track only */
+    media::AudioMixer mixer;
+    std::mutex mutex;
+    std::map<std::string, float> last;
+    float jump = 0.0f;
+    const auto keep = [&](const char *name) {
+        return [&, name = std::string(name)](const float *s, std::uint32_t frames, double) {
+            std::lock_guard lock(mutex);
+            if (name == "track 1")
+                for (std::uint32_t f = 1; f < frames; ++f)
+                    jump = std::max(jump, std::abs(s[f * 2] - s[f * 2 - 2]));
+            last[name] = s[(frames - 1) * 2];
+        };
+    };
+    const int one = mixer.addListener(keep("track 1"), 0), two = mixer.addListener(keep("track 2"), 1),
+              three = mixer.addListener(keep("track 3"), 2);
+    media::AudioTapSpec without, only;
+    without.exclude = {"1"};
+    only.listedOnly = true;
+    only.only = {"1"};
+    const int program = mixer.addTap({}, keep("program")), minus = mixer.addTap(without, keep("without 1")),
+              chosen = mixer.addTap(only, keep("only 1"));
+    const auto gain = [](double db) {
+        return std::vector<media::AudioFilterSpec>{{"gain", "gain", true, {{"db", db}}}};
+    };
+    mixer.setChannels({a, b});
+    const auto check = [&](const char *when, float factor, float volume) -> std::string {
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        std::lock_guard lock(mutex);
+        const std::map<std::string, float> wanted{{"track 1", 0.3f * factor * volume}, {"track 2", 0.1f * factor * volume},
+                                                  {"track 3", 0.1f * factor * volume}, {"program", 0.3f * factor * volume},
+                                                  {"without 1", 0.2f * factor * volume}, {"only 1", 0.1f * volume}};
+        for (const auto &[name, level] : wanted)
+            if (std::abs(last[name] - level) > 2e-3f)
+                return std::string(when) + ": " + name + " is " + std::to_string(last[name]) + ", not " +
+                       std::to_string(level);
+        return {};
+    };
+    std::string error = check("no filters", 1.0f, 1.0f);
+    {
+        std::lock_guard lock(mutex);
+        jump = 0.0f; /* the start itself is a step */
+    }
+    if (error.empty()) {
+        mixer.setMasterFilters(gain(-6.0206));
+        error = check("-6 dB", 0.5f, 1.0f);
+    }
+    if (error.empty()) {
+        mixer.setMasterFilters(gain(6.0206));
+        error = check("changed to +6 dB", 2.0f, 1.0f);
+    }
+    if (error.empty()) {
+        mixer.setMasterGain(0.5f);
+        error = check("with the volume", 2.0f, 0.5f);
+    }
+    if (error.empty()) {
+        a.tracks = 1; /* now track 2 has nothing, and one more routing */
+        b.tracks = media::kAllAudioTracks;
+        mixer.setChannels({a, b});
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        std::lock_guard lock(mutex);
+        if (std::abs(last["track 2"] - 0.2f) > 2e-3f)
+            error = "rerouted: track 2 is " + std::to_string(last["track 2"]);
+        a.tracks = media::kAllAudioTracks;
+        b.tracks = 1;
+    }
+    if (error.empty()) {
+        mixer.setChannels({a, b});
+        mixer.setMasterFilters({});
+        error = check("removed", 1.0f, 0.5f);
+    }
+    for (const int id : {one, two, three})
+        mixer.removeListener(id);
+    for (const int id : {program, minus, chosen})
+        mixer.removeTap(id);
+    /* A step of 0.3 at once would be a click. */
+    if (error.empty() && jump > 0.02f)
+        error = "a change clicks: a step of " + std::to_string(jump);
+    return error;
 }
 
 /* FLUX_TEST_ASIO names an installed ASIO driver (part of its name): it opens
@@ -2522,6 +2672,7 @@ int main(int argc, char **argv)
         {"hidden source keeps few pictures", hidden_source_keeps_few_pictures},
         {"media source decodes on the GPU", media_source_decodes_on_gpu},
         {"media source waits for the transition", media_source_waits_for_the_transition},
+        {"media source waits for the window", media_source_waits_for_the_window},
         {"audio cut does not thump", audio_cut_does_not_thump},
         {"media source starts at the transition point", media_source_starts_at_the_transition_point},
         {"media source plays until it is gone", media_source_plays_until_it_is_gone},
@@ -2547,6 +2698,7 @@ int main(int argc, char **argv)
         {"encoding profile suggestions", encoding_profile_suggestions},
         {"stream gives up as told", stream_gives_up_as_told},
         {"mixer mono and pan", mixer_mono_and_pan},
+        {"mixer master filters", mixer_master_filters},
         {"projector timer rules", projector_timer_rules},
         {"teleprompter rules", teleprompter_rules},
         {"monitoring device routing", monitoring_routes},

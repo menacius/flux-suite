@@ -58,6 +58,9 @@ struct Vst3Change {
     std::string state;
 };
 std::vector<Vst3Change> vst3_take_changes();
+/* Gives a plugin's state to the instances of the same filter under
+ * `owner`/... (the master's, one for each mix that needs its own). */
+void vst3_share_state(const std::string &owner, std::uint64_t uid, const std::string &state);
 /* Closes every window and releases every instance (before quitting). */
 void vst3_shutdown();
 

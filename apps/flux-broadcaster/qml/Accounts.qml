@@ -5,14 +5,14 @@ import Flux.Broadcaster
 
 /* The accounts of Settings → Accounts: each belongs to a connector
  * (ContentStore.connectors: a social network's pages and streaming server)
- * and adds that network's chat and control pages as docks. Kept in
- * settings.json "accounts": [{ id, connector, name, fields, docks, output }].
+ * and adds that network's chat and control pages as docks. Kept in the
+ * profile (Workspace.accounts): [{ id, connector, name, fields, docks, output }].
  * A dock's sign-in is the web page's, kept by its browser; the services with
  * a sign-in through their API (AccountLink) also give the channel's name and
  * the stream key. */
 QtObject {
     id: accounts
-    readonly property var list: AppSettings.values.accounts || []
+    readonly property var list: Workspace.accounts
     readonly property var connectors: ContentStore.connectors
     function connector(id) { return connectors.find(c => c.id === id) || null }
     function of(connectorId) { return list.filter(a => a.connector === connectorId) }
@@ -36,6 +36,13 @@ QtObject {
         const found = typed.match(new RegExp(field.match))
         const part = found ? found.slice(1).find(g => g) : undefined
         return part || typed
+    }
+    /* A connector's docks; also the one of the program itself for a network
+     * whose broadcasts are made through its API (BroadcastDock.qml). */
+    function docksOf(connector) {
+        const own = connector.docks || []
+        return AccountLink.provider(connector.id).broadcasts
+            ? own.concat({ id: "broadcast", title: qsTr("Broadcast and comments"), url: "flux:broadcast", icon: "stream" }) : own
     }
     /* A page's address with the account's fields in it; "" while one that it
      * needs is empty. */
@@ -65,20 +72,21 @@ QtObject {
             const c = connector(account.connector)
             if (!c) continue
             const several = of(account.connector).length > 1
-            for (const dock of (c.docks || [])) {
+            for (const dock of docksOf(c)) {
                 if ((account.docks || []).indexOf(dock.id) < 0) continue
                 const url = address(c, account, dock.url)
                 if (!url) continue
                 all.push({ key: "web:account-" + account.id + "-" + dock.id,
                            title: c.name + " · " + text(dock.title) + (several && account.name ? " (" + account.name + ")" : ""),
                            icon: icon(account.connector) || dock.icon || "source-browser", url: themed(url, dark), profile: account.id,
-                           scheme: dark ? "dark" : "light" })
+                           scheme: dark ? "dark" : "light",
+                           account: dock.id === "broadcast" ? account.id : "" })
             }
         }
         return all
     }
 
-    function save(next) { AppSettings.setValue("accounts", next) }
+    function save(next) { Workspace.setAccounts(next) }
     function add(connectorId) {
         const c = connector(connectorId)
         if (!c) return
@@ -86,7 +94,9 @@ QtObject {
                            docks: (c.docks || []).filter(d => d.enabled !== false).map(d => d.id) }))
     }
     function remove(id) {
-        AccountLink.disconnectAccount(id)
+        /* A copied profile has the same account: it stays signed in there. */
+        if (Workspace.otherProfilesWith(id).length === 0) AccountLink.disconnectAccount(id)
+        else AccountLink.cancel(id)
         save(list.filter(a => a.id !== id))
     }
     function change(id, mutate) {
@@ -121,6 +131,15 @@ QtObject {
         return id
     }
 
+    /* The stream output of the account's next broadcast (or of the one that
+     * has not ended), through the network's API. */
+    function prepare(accountId) {
+        const account = list.find(a => a.id === accountId)
+        if (account) AccountLink.fetchStream(accountId, String((account.fields || {}).title || ""))
+    }
+    /* Instagram takes 720×1280 only. */
+    readonly property var tallCanvas: EngineController.canvases.find(c => c.height > c.width) || null
+
     /* A new output whose settings are to be shown. */
     signal outputReady(string id)
 
@@ -131,6 +150,8 @@ QtObject {
                 if (!a.name) a.name = name
                 a.fields = a.fields || {}
                 if (a.connector === "twitch" || a.connector === "kick") a.fields.channel = login
+                if (AccountLink.provider(a.connector).broadcasts && (a.docks || []).indexOf("broadcast") < 0)
+                    a.docks = (a.docks || []).concat("broadcast")
             })
         }
         function onStreamReady(accountId, server, key, video) {
@@ -138,6 +159,11 @@ QtObject {
             const id = accounts.addOutput(accountId, server)
             if (!id) return
             OutputController.setOutputSecret(id, key)
+            const account = accounts.list.find(a => a.id === accountId)
+            if (account && account.connector === "instagram" && accounts.tallCanvas) {
+                OutputController.setOutputSetting(id, "feed", "canvas:" + accounts.tallCanvas.id)
+                OutputController.setOutputSetting(id, "size", "720x1280")
+            }
             accounts.outputReady(id)
         }
     }

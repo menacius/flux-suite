@@ -3,9 +3,12 @@
   "name": "Facebook",
   "color": "#1877F2",
   "short": "Fb",
+  "auth": {
+    "clientId": "1780325163062693"
+  },
   "note": {
-    "en": "Comments are in Live Producer.",
-    "el": "Τα σχόλια είναι μέσα στο Live Producer."
+    "en": "For Facebook Pages. Every broadcast has a key of its own.",
+    "el": "Για Σελίδες Facebook. Κάθε μετάδοση έχει δικό της κλειδί."
   },
   "fields": [],
   "docks": [

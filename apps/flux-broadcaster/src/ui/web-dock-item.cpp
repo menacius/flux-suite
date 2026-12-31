@@ -164,6 +164,14 @@ void WebDockItem::setCovered(bool covered)
     follow();
 }
 
+void WebDockItem::setStopAt(const QString &address)
+{
+    if (address == m_stopAt)
+        return;
+    m_stopAt = address;
+    emit urlChanged();
+}
+
 void WebDockItem::setProblem(const QString &problem)
 {
     if (problem == m_problem)
@@ -186,6 +194,32 @@ void WebDockItem::navigate()
         return;
     const QString address = QUrl::fromUserInput(m_url).toString(QUrl::FullyEncoded);
     m_view->page->Navigate(reinterpret_cast<const wchar_t *>(address.utf16()));
+}
+
+/* Redirects too are told here, each with its whole address. */
+void WebDockItem::watchAddress()
+{
+    const std::shared_ptr<View> view = m_view;
+    EventRegistrationToken token{};
+    view->page->add_NavigationStarting(
+        Callback<ICoreWebView2NavigationStartingEventHandler>(
+            [this, view](ICoreWebView2 *, ICoreWebView2NavigationStartingEventArgs *args) -> HRESULT {
+                if (view->gone || m_stopAt.isEmpty())
+                    return S_OK;
+                LPWSTR text = nullptr;
+                if (FAILED(args->get_Uri(&text)) || !text)
+                    return S_OK;
+                const QString address = QString::fromWCharArray(text);
+                CoTaskMemFree(text);
+                if (QUrl(address).adjusted(QUrl::RemoveQuery | QUrl::RemoveFragment) != QUrl(m_stopAt))
+                    return S_OK;
+                args->put_Cancel(TRUE);
+                /* Not from within the browser's call: the answer closes it. */
+                QMetaObject::invokeMethod(this, [this, address] { emit arrived(address); }, Qt::QueuedConnection);
+                return S_OK;
+            })
+            .Get(),
+        &token);
 }
 
 /* Another window (a dock window): the page goes with the item, at once, as the
@@ -299,6 +333,7 @@ void WebDockItem::open()
                                           view->creating = false;
                                           view->controller = controller;
                                           controller->get_CoreWebView2(&view->page);
+                                          watchAddress();
                                           view->placed = {};
                                           view->shown = false;
                                           applyScheme(); /* and the page */

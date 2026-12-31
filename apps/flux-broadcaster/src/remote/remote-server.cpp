@@ -680,6 +680,7 @@ QStringList RemoteServer::requestTypes() const
         /* UI */ QStringLiteral("GetStudioModeEnabled"), QStringLiteral("SetStudioModeEnabled"),
         /* Flux Broadcaster */ QStringLiteral("FluxGetTitleList"), QStringLiteral("FluxCueTitle"),
         QStringLiteral("FluxUncueTitle"), QStringLiteral("FluxGetCameraList"), QStringLiteral("FluxSelectCamera"),
+        QStringLiteral("FluxShowSceneCamera"),
         QStringLiteral("FluxControlCamera"), QStringLiteral("FluxAdjustCamera"),
     };
 }
@@ -1547,8 +1548,8 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
         r.data = QJsonObject{{QStringLiteral("cameras"), list}, {QStringLiteral("cameraAdjustFields"), fields}};
         return r;
     }
-    if (type == QLatin1String("FluxSelectCamera") || type == QLatin1String("FluxControlCamera") ||
-        type == QLatin1String("FluxAdjustCamera")) {
+    if (type == QLatin1String("FluxSelectCamera") || type == QLatin1String("FluxShowSceneCamera") ||
+        type == QLatin1String("FluxControlCamera") || type == QLatin1String("FluxAdjustCamera")) {
         const QVariantMap source = find_input(sources, d, r);
         if (source.isEmpty())
             return r;
@@ -1592,6 +1593,21 @@ RemoteServer::Result RemoteServer::handle(const QString &type, const QJsonObject
             if (!engine->selectCamera(sourceId, camera, target))
                 return fail_result(InvalidResourceState,
                                    QStringLiteral("Neither the preview nor the program shows the input."));
+            return r;
+        }
+        if (type == QLatin1String("FluxShowSceneCamera")) {
+            const int index = find_scene(scenes, d, r);
+            if (index < 0)
+                return r;
+            if (camera.isEmpty())
+                return fail_result(MissingRequestField, QStringLiteral("Your request needs `cameraName` or `cameraId`."));
+            const QString target = d.value(QStringLiteral("cameraTarget")).toString();
+            if (!target.isEmpty() && target != QLatin1String("preview") && target != QLatin1String("program"))
+                return fail_result(InvalidRequestField, QStringLiteral("`cameraTarget` is preview or program."));
+            if (target == QLatin1String("preview") && !engine->studioMode())
+                return fail_result(StudioModeNotActive, QStringLiteral("Studio mode is off."));
+            if (!engine->showSceneCamera(index, sourceId, camera, target))
+                return fail_result(ResourceNotFound, QStringLiteral("The scene does not show the input."));
             return r;
         }
         if (type == QLatin1String("FluxControlCamera")) {

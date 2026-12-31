@@ -36,10 +36,10 @@
   { "type": "connector", "id": "twitch", "name": "Twitch", "version": "1.0.1",
     "description": "Chat, stream manager, activity feed and a stream output for Twitch." },
 
-  { "type": "connector", "id": "facebook", "name": "Facebook", "version": "1.0.0",
+  { "type": "connector", "id": "facebook", "name": "Facebook", "version": "1.0.1",
     "description": "Live Producer and a stream output for Facebook Live." },
 
-  { "type": "connector", "id": "instagram", "name": "Instagram", "version": "1.0.0",
+  { "type": "connector", "id": "instagram", "name": "Instagram", "version": "1.0.1",
     "description": "Instagram live in a dock and a stream output for it." },
 
   { "type": "connector", "id": "tiktok", "name": "TikTok", "version": "1.0.0",

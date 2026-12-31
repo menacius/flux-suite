@@ -7,6 +7,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJSValue>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
@@ -20,6 +22,24 @@ Workspace *g_workspace = nullptr;
 bool isCollection(const QString &kind)
 {
     return kind == QLatin1String("collection");
+}
+
+/* A file's JSON object; empty if it has none. */
+QJsonObject read_object(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+}
+
+bool write_object(const QString &path, const QJsonObject &object)
+{
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(object).toJson()) >= 0 && file.commit();
+}
+
+QJsonArray accounts_in(const QJsonObject &profile)
+{
+    return profile.value(QStringLiteral("accounts")).toObject().value(QStringLiteral("list")).toArray();
 }
 
 } // namespace
@@ -72,6 +92,8 @@ Workspace::Workspace()
             current = existing.isEmpty() ? tr("Untitled") : existing.first();
     }
     storeState();
+    migrateAccounts();
+    loadAccounts();
 }
 
 QString Workspace::root()
@@ -135,6 +157,83 @@ void Workspace::migrate()
     };
     adopt(QStringLiteral("collection"), QStringLiteral("scene-collection.json"));
     adopt(QStringLiteral("profile"), QStringLiteral("outputs.json"));
+}
+
+/* The accounts were the app's (settings.json) before they were the profile's:
+ * every profile there is gets them, as they applied to all. Runs before
+ * AppSettings reads its file, which asks for this object first. */
+void Workspace::migrateAccounts() const
+{
+    const QString settingsPath = root() + QStringLiteral("/settings.json");
+    QJsonObject settings = read_object(settingsPath);
+    const QJsonArray before = settings.value(QStringLiteral("accounts")).toArray();
+    if (before.isEmpty())
+        return;
+    QStringList files;
+    const QDir dir(root() + QStringLiteral("/profiles"));
+    for (const QFileInfo &info : dir.entryInfoList({QStringLiteral("*.json")}, QDir::Files))
+        files << info.absoluteFilePath();
+    if (profileFixed() && QFileInfo::exists(m_profileOverride))
+        files << m_profileOverride;
+    bool all = !files.isEmpty();
+    for (const QString &path : files) {
+        QJsonObject profile = read_object(path);
+        if (profile.isEmpty()) {
+            all = false; /* not to be read now: at the next start */
+            continue;
+        }
+        if (profile.contains(QStringLiteral("accounts")))
+            continue;
+        QJsonArray list;
+        for (const QJsonValue &value : before) {
+            QJsonObject account = value.toObject();
+            /* Ids of outputs are a profile's own ("out3" is another one elsewhere). */
+            if (QFileInfo(path) != QFileInfo(profilePath()))
+                account.remove(QStringLiteral("output"));
+            list.append(account);
+        }
+        profile.insert(QStringLiteral("accounts"), QJsonObject{{QStringLiteral("list"), list}});
+        all = write_object(path, profile) && all;
+    }
+    if (!all)
+        return;
+    /* The old list stays in the file, under a name nothing reads. */
+    settings.remove(QStringLiteral("accounts"));
+    settings.insert(QStringLiteral("accountsBeforeProfiles"), before);
+    write_object(settingsPath, settings);
+}
+
+void Workspace::loadAccounts()
+{
+    m_accounts = accounts_in(read_object(profilePath())).toVariantList();
+}
+
+void Workspace::setAccounts(const QVariant &given)
+{
+    /* A list from QML arrives as a script value. */
+    const QVariantList accounts =
+        (given.metaType() == QMetaType::fromType<QJSValue>() ? given.value<QJSValue>().toVariant() : given).toList();
+    if (accounts == m_accounts)
+        return;
+    m_accounts = accounts;
+    setProfileSection(QStringLiteral("accounts"),
+                      QJsonObject{{QStringLiteral("list"), QJsonArray::fromVariantList(accounts)}});
+    emit accountsChanged();
+}
+
+QStringList Workspace::otherProfilesWith(const QString &accountId) const
+{
+    QStringList found;
+    for (const QString &name : profiles()) {
+        if (name == m_profile)
+            continue;
+        for (const QJsonValue &value : accounts_in(read_object(pathFor(QStringLiteral("profile"), name))))
+            if (value.toObject().value(QStringLiteral("id")).toString() == accountId) {
+                found << name;
+                break;
+            }
+    }
+    return found;
 }
 
 void Workspace::storeState() const
@@ -242,10 +341,12 @@ void Workspace::apply(const QString &kind, const QString &name)
         if (EngineController *engine = EngineController::instance())
             engine->reloadCollection();
     } else {
+        loadAccounts();
         if (OutputController *outputs = OutputController::instance())
             outputs->reloadProfile();
         if (EngineController *engine = EngineController::instance())
             engine->reloadProfileSettings();
+        emit accountsChanged();
     }
     emit changed();
 }

@@ -620,6 +620,17 @@ bool audio_filter_kind_known_builtin(const std::string &kind)
     return false;
 }
 
+bool same_audio_filters(const std::vector<AudioFilterSpec> &a, const std::vector<AudioFilterSpec> &b)
+{
+    const auto path = [](const AudioFilterSpec &spec) {
+        const auto found = spec.text.find("path");
+        return found == spec.text.end() ? std::string() : found->second;
+    };
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](const AudioFilterSpec &x, const AudioFilterSpec &y) {
+        return x.kind == y.kind && x.enabled == y.enabled && x.values == y.values && path(x) == path(y);
+    });
+}
+
 AudioFilterChain::AudioFilterChain(const std::vector<AudioFilterSpec> &specs, const std::string &owner)
 {
     for (const AudioFilterSpec &spec : specs) {

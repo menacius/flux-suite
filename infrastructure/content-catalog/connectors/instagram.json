@@ -3,9 +3,12 @@
   "name": "Instagram",
   "color": "#D62976",
   "short": "Ig",
+  "auth": {
+    "clientId": "1780325163062693"
+  },
   "note": {
-    "en": "Instagram gives a new server and key for each live, to accounts that have Live Producer. A vertical canvas suits it.",
-    "el": "Το Instagram δίνει νέο server και κλειδί για κάθε live, σε λογαριασμούς που έχουν Live Producer. Ταιριάζει ο κάθετος καμβάς."
+    "en": "For professional accounts linked to a Facebook Page. Every live has a key of its own and takes a vertical picture (720×1280).",
+    "el": "Για επαγγελματικούς λογαριασμούς συνδεδεμένους με Σελίδα Facebook. Κάθε live έχει δικό του κλειδί και θέλει κάθετη εικόνα (720×1280)."
   },
   "fields": [],
   "docks": [

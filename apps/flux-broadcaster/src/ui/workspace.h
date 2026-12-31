@@ -6,7 +6,8 @@
  * audio channels, the transitions and the hotkeys of them
  * (collections/<name>.json); a profile is everything else that sets up the
  * broadcast: the video (canvas size and frame rate), studio mode, the
- * outputs and the monitoring device (profiles/<name>.json). workspace.json remembers which of each is in use.
+ * outputs, the monitoring device and the accounts (profiles/<name>.json).
+ * workspace.json remembers which of each is in use.
  * All of it is in the app's data folder, next to layouts.json, which stays
  * the same whatever the collection and profile.
  *
@@ -22,6 +23,7 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
 class QQmlEngine;
@@ -38,6 +40,10 @@ class Workspace : public QObject {
     Q_PROPERTY(QStringList profiles READ profiles NOTIFY changed)
     Q_PROPERTY(QString profile READ profile NOTIFY changed)
     Q_PROPERTY(bool profileFixed READ profileFixed CONSTANT)
+    /* The profile's accounts (Accounts.qml): { id, connector, name, fields,
+     * docks, output }. Their sign-ins are AccountLink's, by id, and in no
+     * profile's file: a copied profile shares them. */
+    Q_PROPERTY(QVariantList accounts READ accounts NOTIFY accountsChanged)
 
 public:
     static Workspace *instance();
@@ -81,8 +87,14 @@ public:
     QJsonObject profileSection(const QString &key) const;
     void setProfileSection(const QString &key, const QJsonObject &value);
 
+    QVariantList accounts() const { return m_accounts; }
+    Q_INVOKABLE void setAccounts(const QVariant &accounts);
+    /* The other profiles that have the account too. */
+    Q_INVOKABLE QStringList otherProfilesWith(const QString &accountId) const;
+
 signals:
     void changed();
+    void accountsChanged();
     void error(const QString &message);
 
 private:
@@ -94,6 +106,8 @@ private:
     QStringList names(const QString &folderName) const;
     QString uniqueName(const QString &kind, const QString &base) const;
     void migrate();
+    void migrateAccounts() const;
+    void loadAccounts();
     void storeState() const;
     bool canSwitch(const QString &kind);
     void saveCurrent(const QString &kind);
@@ -103,5 +117,6 @@ private:
     QString m_profileOverride;
     QString m_collection;
     QString m_profile;
+    QVariantList m_accounts;
     bool m_fresh = false;
 };

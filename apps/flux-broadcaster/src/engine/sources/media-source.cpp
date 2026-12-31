@@ -767,7 +767,7 @@ void MediaSource::startLocked(double time)
 void MediaSource::setOnAir(OnAir state, double timeSeconds)
 {
     {
-        std::lock_guard lock(m_mutex);
+        std::unique_lock lock(m_mutex);
         m_onAir = state != OnAir::Off;
         if (m_network)
             return;
@@ -779,8 +779,22 @@ void MediaSource::setOnAir(OnAir state, double timeSeconds)
             /* Once started it goes on, also if the T-bar is taken back. */
             on = state == OnAir::On || state == OnAir::PastPoint ||
                  (m_started && state == OnAir::Entering);
-        if (on == m_started)
+        /* The window is open: a file that waits for nothing else starts, also
+         * outside the program (in it, below). */
+        const bool opened = m_opensHeld && !sources_held();
+        if (opened)
+            m_opensHeld = false;
+        if (on == m_started) {
+            if (!opened || on || m_settings.start != MediaStart::Always || !m_waiting)
+                return;
+            if (m_command == Command::Wait)
+                m_command = Command::Restart;
+            else
+                startLocked(timeSeconds - 0.002);
+            lock.unlock();
+            m_wake.notify_all();
             return;
+        }
         m_started = on;
         if (on) {
             m_keepPaused = false;
@@ -835,7 +849,7 @@ void MediaSource::apply(const MediaSettings &settings)
         std::lock_guard lock(m_mutex);
         const bool reload = settings.hardware != m_settings.hardware || settings.preload != m_settings.preload ||
                             settings.decodeToMemory != m_settings.decodeToMemory;
-        const bool startNow = settings.start == MediaStart::Always && m_waiting;
+        const bool startNow = settings.start == MediaStart::Always && m_waiting && !m_opensHeld;
         m_settings.loop = settings.loop;
         m_settings.hardware = settings.hardware;
         m_settings.preload = settings.preload;
@@ -1549,7 +1563,7 @@ bool MediaSource::playOnce(Decoder &d)
         /* Opened again where it was: its clock goes on as it is. */
         if (!resume) {
             takeSectionLocked();
-            if (!m_network && m_settings.start != MediaStart::Always && !m_started)
+            if (waitsLocked())
                 waitLocked();
             else
                 m_base = media::now_seconds() + kPreroll;
@@ -1662,7 +1676,7 @@ bool MediaSource::playOnce(Decoder &d)
         fromStart = position <= 0;
         std::lock_guard lock(m_mutex);
         const bool wait =
-            then == Then::Wait || (then == Then::ByRule && m_settings.start != MediaStart::Always && !m_started);
+            then == Then::Wait || (then == Then::ByRule && waitsLocked());
         m_waiting = false;
         m_base = media::now_seconds() + kPreroll - position;
         if (wait) {

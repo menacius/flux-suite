@@ -5,12 +5,14 @@ import Flux.Broadcaster
 
 /* Filters as in OBS: the video and audio filter lists on the left, and on
  * the right the source and the selected filter's values. An empty target
- * hides its list; source 0 shows no picture. */
+ * hides its list; source 0 shows no picture, and without hasPicture there
+ * is no room for one (the master's sound). */
 RowLayout {
     id: view
     property string videoTarget
     property string audioTarget
     property int source: 0
+    property bool hasPicture: true
     property var chosen: null
     readonly property var active: chosen && chosen.visible && chosen.selected ? chosen
                                   : videoList.selected ? videoList : audioList.selected ? audioList
@@ -52,6 +54,7 @@ RowLayout {
         Layout.fillHeight: true
         spacing: 8
         Rectangle {
+            visible: view.hasPicture
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 120
@@ -92,6 +95,7 @@ RowLayout {
         Flickable {
             visible: view.active !== null
             Layout.fillWidth: true
+            Layout.fillHeight: !view.hasPicture
             Layout.preferredHeight: Math.min(params.implicitHeight, view.height * 0.5)
             contentHeight: params.implicitHeight
             clip: true
@@ -103,6 +107,7 @@ RowLayout {
                 pane: view.active
             }
         }
+        Item { visible: !view.hasPicture && view.active === null; Layout.fillHeight: true }
         FluxButton {
             text: qsTr("Defaults")
             compact: true

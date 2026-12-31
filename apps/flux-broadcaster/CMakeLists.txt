@@ -453,6 +453,19 @@ set(FLUX_BROADCASTER_QML
     qml/ScenesDock.qml
     qml/WorkspaceMenu.qml
     qml/ObsImportWindow.qml
+    qml/WizardWindow.qml
+    qml/WizardHeading.qml
+    qml/WizardChoices.qml
+    qml/WizardSummary.qml
+    qml/WizardNamePage.qml
+    qml/WizardVideoPage.qml
+    qml/WizardStreamPage.qml
+    qml/WizardRecordingPage.qml
+    qml/WizardSoundPage.qml
+    qml/WizardScenesPage.qml
+    qml/SetupWizard.qml
+    qml/CollectionWizard.qml
+    qml/ProfileWizard.qml
     qml/MonitorPopup.qml
     qml/SettingsDialog.qml
     qml/PluginSettingsPage.qml
@@ -469,6 +482,7 @@ set(FLUX_BROADCASTER_QML
     qml/SourceSettingsWindow.qml
     qml/SceneSettingsWindow.qml
     qml/GroupSettingsWindow.qml
+    qml/MasterFiltersWindow.qml
     qml/GuidesOverlay.qml
     qml/ScreenPickerOverlay.qml
     qml/GuideCatalog.qml
@@ -484,6 +498,8 @@ set(FLUX_BROADCASTER_QML
     qml/ContentList.qml
     qml/Accounts.qml
     qml/AccountsView.qml
+    qml/AccountSignInWindow.qml
+    qml/BroadcastDock.qml
     qml/Relief.qml
     qml/FormTabs.qml
     qml/FormTableRow.qml

@@ -6,7 +6,6 @@
  *   confirmExit     ask before closing while an output runs (default true)
  *   recordFolder    where new recording and replay outputs save (default:
  *                   the Videos folder)
- *   accounts        the accounts of the connectors (Accounts.qml)
  *   startMaximized  open the window maximised (default true)
  *   keepAwake       while the app runs the computer does not sleep and the
  *                   screens stay on (default false)
@@ -29,6 +28,8 @@
  *                   what was open, for projectorRestore
  *   projectorScreens  what each display shows by itself (Screens.qml)
  *   timers...       the timers on projectors (ProjectorTimers)
+ *   peakClearSeconds  seconds after its last peak that a channel's peak mark
+ *                   in the mixer clears itself (default 0: only by a click)
  *   colorRecent     the colour selector's recent colours ("#RRGGBB[AA]")
  *   colorPickerMode the colour picker's numbers: 0 RGB, 1 HSB
  *   deviceNames     the user's names for devices, { id: name }: cameras by
@@ -37,6 +38,9 @@
  *   pluginsDisabled the plugins that are not loaded, by DLL name: {name:
  *                   {title, version, author, description, offers, icon}},
  *                   as they were when turned off (EngineController::plugins)
+ *   setupPending    the setup wizard opens with the window (SetupWizard.qml):
+ *                   set on a new install, cleared when it is finished or
+ *                   skipped
  *   speedTest       the last internet speed test: {downloadKbps, uploadKbps,
  *                   latencyMs, jitterMs, at} (SpeedTest)
  *   remoteEnabled, remotePort, remoteAuth, remotePassword

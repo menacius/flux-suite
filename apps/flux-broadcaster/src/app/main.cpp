@@ -4,6 +4,7 @@
 #include "engine/safe-mode.h"
 #include "ui/content-store.h"
 #include "engine/sources/browser-source.h"
+#include "engine/sources/source.h"
 #include "remote/remote-server.h"
 #include "ui/app-settings.h"
 #include "ui/engine-controller.h"
@@ -291,6 +292,8 @@ int main(int argc, char *argv[])
         return 1;
     }
     EngineController::setEngine(engine.get());
+    /* Sources load behind the splash, and play once the window is open. */
+    flux::broadcaster::engine::g_sourcesHeld = true;
 
     const QString runningPath = Workspace::instance()->dataRoot() + QStringLiteral("/running");
     bool ownsMarker = true;
@@ -384,6 +387,13 @@ int main(int argc, char *argv[])
             startup_note("interface loaded");
             wait_for_sources(*engine, splash.get());
             startup_note("sources ready");
+            const auto play = [] {
+                if (flux::broadcaster::engine::g_sourcesHeld.exchange(false))
+                    startup_note("window open, sources play");
+            };
+            QObject::connect(window, &QQuickWindow::frameSwapped, window, play, Qt::SingleShotConnection);
+            /* A window that draws nothing (minimised, covered) must not keep them. */
+            QTimer::singleShot(2000, window, play);
             /* FLUX_BROADCASTER_START_MINIMIZED=1: long unattended test runs. */
             if (qEnvironmentVariableIntValue("FLUX_BROADCASTER_START_MINIMIZED") == 1)
                 window->showMinimized();
@@ -393,6 +403,8 @@ int main(int argc, char *argv[])
                 window->show();
             /* The projectors and dock windows follow. */
             window->setProperty("appReady", true);
+        } else {
+            flux::broadcaster::engine::g_sourcesHeld = false;
         }
 
         /* The remote API, now that the controllers exist. */

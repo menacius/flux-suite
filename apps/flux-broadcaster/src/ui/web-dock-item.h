@@ -23,6 +23,9 @@ class WebDockItem : public QQuickItem {
      * to the page. */
     Q_PROPERTY(QString colorScheme READ colorScheme WRITE setColorScheme NOTIFY urlChanged)
     Q_PROPERTY(bool covered READ covered WRITE setCovered NOTIFY coveredChanged)
+    /* A sign-in's answer: the page at this address is not opened, arrived()
+     * gives its whole address instead. "" for none. */
+    Q_PROPERTY(QString stopAt READ stopAt WRITE setStopAt NOTIFY urlChanged)
     /* Why there is no page; "" while there is one. */
     Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
 
@@ -38,6 +41,8 @@ public:
     void setColorScheme(const QString &scheme);
     bool covered() const { return m_covered; }
     void setCovered(bool covered);
+    QString stopAt() const { return m_stopAt; }
+    void setStopAt(const QString &address);
     QString problem() const { return m_problem; }
 
     Q_INVOKABLE void reload();
@@ -46,6 +51,7 @@ signals:
     void urlChanged();
     void coveredChanged();
     void problemChanged();
+    void arrived(const QString &address);
 
 protected:
     void itemChange(ItemChange change, const ItemChangeData &value) override;
@@ -56,10 +62,11 @@ private:
     void follow();
     void open();
     void navigate();
+    void watchAddress();
     void applyScheme(); /* then navigates */
     void setProblem(const QString &problem);
 
-    QString m_url, m_problem, m_profile, m_scheme;
+    QString m_url, m_problem, m_profile, m_scheme, m_stopAt;
     bool m_covered = false;
     std::shared_ptr<View> m_view; /* outlives the item while it is being made */
     QTimer m_timer;

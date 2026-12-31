@@ -238,6 +238,8 @@ std::vector<VideoFilter> video_filters_from_json(const QJsonArray &array)
     return filters;
 }
 
+} // namespace
+
 QJsonArray audio_filters_to_json(const std::vector<flux::broadcaster::media::AudioFilterSpec> &filters)
 {
     QJsonArray array;
@@ -280,6 +282,8 @@ std::vector<flux::broadcaster::media::AudioFilterSpec> audio_filters_from_json(c
     }
     return filters;
 }
+
+namespace {
 
 std::string setting_or(const SourceSettings &settings, const char *key, const char *fallback)
 {
@@ -3077,6 +3081,11 @@ QVariantList EngineController::filters(const QString &target) const
     const QString type = target.section(QLatin1Char(':'), 0, 0);
     const qint64 id = target.section(QLatin1Char(':'), 1).toLongLong();
     QJsonArray array;
+    if (target == QLatin1String("audio:master")) {
+        if (const OutputController *outputs = OutputController::instance())
+            array = audio_filters_to_json(outputs->masterFilters());
+        return array.toVariantList();
+    }
     if (type == QLatin1String("group")) {
         /* group:<scene index>:<group> */
         if (const LayerGroup *group = groupByTarget(target))
@@ -3091,12 +3100,31 @@ QVariantList EngineController::filters(const QString &target) const
     return array.toVariantList();
 }
 
+/* A plugin's state is the host's: the list the interface holds may be older. */
+static void keep_plugin_states(std::vector<flux::broadcaster::media::AudioFilterSpec> &next,
+                               const std::vector<flux::broadcaster::media::AudioFilterSpec> &before)
+{
+    for (auto &filter : next)
+        for (const auto &old : before)
+            if (old.kind == filter.kind && old.values.count("_uid") && filter.values.count("_uid") &&
+                old.values.at("_uid") == filter.values.at("_uid"))
+                if (const auto state = old.text.find("state"); state != old.text.end())
+                    filter.text["state"] = state->second;
+}
+
 void EngineController::setFilters(const QString &target, const QVariantList &list, bool live)
 {
     const QString type = target.section(QLatin1Char(':'), 0, 0);
     const qint64 id = target.section(QLatin1Char(':'), 1).toLongLong();
     const QJsonArray array = QJsonArray::fromVariantList(list);
-    if (type == QLatin1String("group")) {
+    if (target == QLatin1String("audio:master")) {
+        OutputController *outputs = OutputController::instance();
+        if (!outputs)
+            return;
+        std::vector<flux::broadcaster::media::AudioFilterSpec> next = audio_filters_from_json(array);
+        keep_plugin_states(next, outputs->masterFilters());
+        outputs->setMasterFilters(std::move(next), live);
+    } else if (type == QLatin1String("group")) {
         LayerGroup *group = const_cast<LayerGroup *>(groupByTarget(target));
         if (!group)
             return;
@@ -3113,14 +3141,7 @@ void EngineController::setFilters(const QString &target, const QVariantList &lis
             return;
         if (type == QLatin1String("audio")) {
             std::vector<flux::broadcaster::media::AudioFilterSpec> next = audio_filters_from_json(array);
-            /* A plugin's state is the host's: the list the interface holds
-             * may be older. */
-            for (auto &filter : next)
-                for (const auto &old : record->audioFilters)
-                    if (old.kind == filter.kind && old.values.count("_uid") && filter.values.count("_uid") &&
-                        old.values.at("_uid") == filter.values.at("_uid"))
-                        if (const auto state = old.text.find("state"); state != old.text.end())
-                            filter.text["state"] = state->second;
+            keep_plugin_states(next, record->audioFilters);
             record->audioFilters = std::move(next);
             /* The mixer takes the filters from the channels. */
             emit audioSourcesChanged();
@@ -3189,6 +3210,7 @@ std::vector<EngineController::AudioSourceInfo> EngineController::audioSources() 
         info.tracks = tracksOk ? (tracks & flux::broadcaster::media::kAllAudioTracks) : flux::broadcaster::media::kAllAudioTracks;
         info.mono = setting_or(record.settings, "mono", "0") == "1";
         info.pan = std::clamp(QString::fromStdString(setting_or(record.settings, "pan", "0")).toDouble(), -100.0, 100.0);
+        info.mixerHidden = setting_or(record.settings, "mixerHidden", "0") == "1";
         info.filters = record.audioFilters;
         list.push_back(std::move(info));
     }
@@ -3201,8 +3223,12 @@ static bool history_ignores(const std::string &key);
 void EngineController::setSourceAudio(SourceId id, const QString &key, const QString &value)
 {
     SourceRecord *record = findSourceRecord(id);
-    if (!record)
+    if (!record) {
+        /* A stinger's sound has no source record: its transition keeps it. */
+        if (key == QLatin1String("mixerHidden"))
+            hideStingerAudio(id, value == QLatin1String("1"));
         return;
+    }
     record->settings[key.toStdString()] = value.toStdString();
     /* Sound settings are no undo step (history_ignores): only saved. Taking
      * one would write out the whole collection on every move of a fader. */
@@ -3893,7 +3919,7 @@ static bool history_ignores(const std::string &key)
     static const std::set<std::string> ignored{"volumeDb", "muted", "pan", "mono", "monitor", "monitorOn",
                                                "camera", /* a set's, on air as a scene is */
                                                "audioOffsetMs", "tracks", "stopped", "projectorTimer",
-                                               "mediaControls"};
+                                               "mediaControls", "mixerHidden"};
     return ignored.count(key) > 0;
 }
 
@@ -4943,6 +4969,19 @@ void EngineController::createDefaultCollection()
     m_preview = first.id;
 }
 
+void EngineController::loadProfileVideo(const QJsonObject &video)
+{
+    const QJsonObject canvas = video.value(QStringLiteral("canvas")).toObject();
+    m_canvas.width = std::uint32_t(std::clamp(canvas.value(QStringLiteral("width")).toInt(1920), 16, 7680));
+    m_canvas.height = std::uint32_t(std::clamp(canvas.value(QStringLiteral("height")).toInt(1080), 16, 4320));
+    m_canvas.fps = std::uint32_t(std::clamp(canvas.value(QStringLiteral("fps")).toInt(60), 1, 240));
+    CameraSource::setCanvasRate(m_canvas.fps);
+    m_studioMode = video.value(QStringLiteral("studioMode")).toBool(true);
+    m_swapScenes = video.value(QStringLiteral("swapScenes")).toBool(true);
+    m_uncueEnabled = video.value(QStringLiteral("uncueBeforeTransition")).toBool(true);
+    emit uncueEnabledChanged();
+}
+
 void EngineController::load()
 {
     QFile file(collectionPath());
@@ -4950,6 +4989,8 @@ void EngineController::load()
         /* A new collection starts with no titles, also the first one of an
          * install. */
         useTitleScope(titlestore::newScope(), false);
+        /* The video is the profile's: it stays with a new collection too. */
+        loadProfileVideo(Workspace::instance()->profileSection(QStringLiteral("video")));
         createDefaultCollection();
         /* The new scope is kept, so what is added to it is found again. */
         touched();
@@ -4971,11 +5012,7 @@ void EngineController::load()
     QJsonObject video = Workspace::instance()->profileSection(QStringLiteral("video"));
     if (video.isEmpty())
         video = root;
-    const QJsonObject canvas = video.value(QStringLiteral("canvas")).toObject();
-    m_canvas.width = std::uint32_t(std::clamp(canvas.value(QStringLiteral("width")).toInt(1920), 16, 7680));
-    m_canvas.height = std::uint32_t(std::clamp(canvas.value(QStringLiteral("height")).toInt(1080), 16, 4320));
-    m_canvas.fps = std::uint32_t(std::clamp(canvas.value(QStringLiteral("fps")).toInt(60), 1, 240));
-    CameraSource::setCanvasRate(m_canvas.fps);
+    loadProfileVideo(video);
     for (const QJsonValue &value : root.value(QStringLiteral("canvases")).toArray()) {
         const QJsonObject object = value.toObject();
         CanvasInfo info;
@@ -4991,11 +5028,7 @@ void EngineController::load()
     m_viewCanvas = CanvasId(root.value(QStringLiteral("viewCanvas")).toInteger());
     if (!std::any_of(m_canvases.begin(), m_canvases.end(), [this](const CanvasInfo &c) { return c.id == m_viewCanvas; }))
         m_viewCanvas = kMainCanvas;
-    m_studioMode = video.value(QStringLiteral("studioMode")).toBool(true);
-    m_uncueEnabled = video.value(QStringLiteral("uncueBeforeTransition")).toBool(true);
-    emit uncueEnabledChanged();
     m_transitionMs = root.value(QStringLiteral("transitionMs")).toInt(300);
-    m_swapScenes = video.value(QStringLiteral("swapScenes")).toBool(true);
 
     closeCameraViews();
     /* Saved source id -> id in this session. */

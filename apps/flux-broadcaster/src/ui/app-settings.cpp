@@ -43,7 +43,7 @@ QVariantMap defaults()
         {QStringLiteral("addSourceView"), QString()}, /* ViewButton: JSON {mode, listSize, gridSize} */
         {QStringLiteral("templateView"), QString()},
         {QStringLiteral("webDocks"), QVariantList()}, /* browser docks: {id, title, url} */
-        {QStringLiteral("accounts"), QVariantList()}, /* Accounts.qml: {id, connector, name, fields, docks} */
+        {QStringLiteral("peakClearSeconds"), 0},      /* the mixer's peak lamps go out so long after the last peak; 0: by a click */
         {QStringLiteral("statusClock"), false},       /* date and time at the right of the status bar */
         {QStringLiteral("statusClockFullScreenOnly"), false},
         {QStringLiteral("previewGuides"), QString()},  /* Monitor: the guides drawn over the picture, comma separated (GuidesOverlay) */
@@ -108,6 +108,7 @@ QVariantMap defaults()
         {QStringLiteral("reconnectOnPoor"), false},
         {QStringLiteral("reconnectPoorSeconds"), 20},
         {QStringLiteral("pluginsDisabled"), QVariantMap{}},
+        {QStringLiteral("setupPending"), false},      /* the setup wizard opens with the window: a new install, until it ends */
         {QStringLiteral("speedTest"), QVariantMap{}}, /* the last one: SpeedTest */
         {QStringLiteral("remoteEnabled"), false},
         {QStringLiteral("remotePort"), 4455},
@@ -147,6 +148,7 @@ AppSettings::AppSettings()
     } else if (Workspace::instance()->freshInstall()) {
         /* A new install has no hotkeys until one is set. */
         m_values.insert(QStringLiteral("standardHotkeys"), false);
+        m_values.insert(QStringLiteral("setupPending"), true);
         save();
     }
     apply_keep_awake(value(QStringLiteral("keepAwake")).toBool());

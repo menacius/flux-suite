@@ -233,6 +233,16 @@ void EngineController::renameTransition(int id, const QString &name)
         }
 }
 
+void EngineController::hideStingerAudio(SourceId id, bool hidden)
+{
+    for (TransitionRecord &record : m_transitions) {
+        if (record.media != id)
+            continue;
+        record.settings.insert(QStringLiteral("mixerHidden"), hidden);
+        m_saveTimer.start();
+    }
+}
+
 int EngineController::wipePatternIndex(const QString &id) const
 {
     const int index = wipe_pattern_index(id.toLatin1().constData());
@@ -246,7 +256,7 @@ void EngineController::resetTransitionSettings(int id)
             continue;
         if (record.kind == TransitionKind::Stinger) {
             const bool preloaded = record.settings.value(QStringLiteral("preload")).toBool();
-            for (const char *key : {"pointType", "point", "audioFade", "audioMs", "monitor", "monitorOn", "volumeDb", "preload", "trackMatte",
+            for (const char *key : {"pointType", "point", "audioFade", "audioInMs", "audioOutMs", "monitor", "monitorOn", "volumeDb", "preload", "trackMatte",
                                     "matteLayout", "invertMatte"})
                 record.settings.remove(QLatin1String(key));
             if (preloaded) {
@@ -585,7 +595,8 @@ bool EngineController::buildTransition(SceneId scene, int forced, int forcedMs, 
     out.media = record->media;
     out.point = float(std::clamp(share, 0.001, 0.999));
     out.videoEnd = float(state.duration / duration);
-    out.audioShare = float(std::max(0.0, number_of(s, "audioMs", 0)) / 1000.0 / duration);
+    out.audioIn = float(std::max(0.0, number_of(s, "audioInMs", 0)) / 1000.0 / duration);
+    out.audioOut = float(std::max(0.0, number_of(s, "audioOutMs", 0)) / 1000.0 / duration);
     if (s.value(QStringLiteral("trackMatte")).toBool()) {
         const QString layout = text_of(s, "matteLayout", "horizontal");
         out.matte = layout == QLatin1String("vertical") ? ActiveTransition::Matte::Vertical
@@ -598,6 +609,8 @@ bool EngineController::buildTransition(SceneId scene, int forced, int forcedMs, 
 
 void EngineController::transitionTo(SceneId scene, bool animate, int forced, int forcedMs, bool manual)
 {
+    /* A scene that still waits for its camera's picture is not wanted now. */
+    ++m_viewTickets[QStringLiteral("program")];
     /* A stinger cut off by another starts its video again. */
     const SourceId playing = m_transitionActive ? m_transition.media : 0;
     finishTransition(false);
@@ -787,6 +800,11 @@ void EngineController::loadTransitions(const QJsonObject &root, const std::map<S
             continue;
         record.name = object.value(QStringLiteral("name")).toString();
         record.settings = object.value(QStringLiteral("settings")).toObject().toVariantMap();
+        /* Up to 0.8.93 one duration, around the point: now one for each side. */
+        if (const QVariant old = record.settings.take(QStringLiteral("audioMs")); old.toDouble() > 0)
+            for (const QString &key : {QStringLiteral("audioInMs"), QStringLiteral("audioOutMs")})
+                if (!record.settings.contains(key))
+                    record.settings.insert(key, old);
         m_nextTransitionId = std::max(m_nextTransitionId, record.id + 1);
         m_transitions.push_back(record);
     }
@@ -876,6 +894,7 @@ void EngineController::addStingerAudio(std::vector<AudioSourceInfo> &list) const
         info.volumeDb = std::clamp(number_of(record.settings, "volumeDb", 0), -96.0, 26.0);
         info.monitor = text_of(record.settings, "monitor", "off");
         info.monitorOn = text_of(record.settings, "monitorOn", "");
+        info.mixerHidden = record.settings.value(QStringLiteral("mixerHidden")).toBool();
         list.push_back(std::move(info));
     }
 }

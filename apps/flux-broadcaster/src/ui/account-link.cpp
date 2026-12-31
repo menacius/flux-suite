@@ -31,6 +31,38 @@ constexpr qint64 kMaxReply = 1 << 20;
 /* Kick wants the redirect address exactly as registered: a port of its own. */
 constexpr quint16 kKickPort = 17563;
 
+/* Meta (Facebook, Instagram): the Graph API's version these calls are written
+ * for, and the only address it gives a desktop program's token to. */
+const QString kGraph = QStringLiteral("/v27.0");
+const QString kMetaRedirectHost = QStringLiteral("www.facebook.com");
+const QString kMetaRedirectPath = QStringLiteral("/connect/login_success.html");
+constexpr int kPollSeconds = 10;
+
+bool is_meta(const QString &provider)
+{
+    return provider == QLatin1String("facebook") || provider == QLatin1String("instagram");
+}
+
+/* Facebook and Instagram are one application. */
+QString app_name(const QString &provider) { return is_meta(provider) ? QStringLiteral("meta") : provider; }
+
+QStringList meta_scopes(const QString &provider)
+{
+    if (provider == QLatin1String("instagram"))
+        return {QStringLiteral("pages_show_list"), QStringLiteral("pages_read_engagement"),
+                QStringLiteral("instagram_basic"), QStringLiteral("instagram_content_publish"),
+                QStringLiteral("business_management")};
+    return {QStringLiteral("pages_show_list"), QStringLiteral("pages_read_engagement"),
+            QStringLiteral("pages_manage_posts"), QStringLiteral("pages_read_user_content"),
+            QStringLiteral("business_management")};
+}
+
+/* Without the others there are only no comments, or no Page of a portfolio. */
+bool optional_scope(const QString &scope)
+{
+    return scope == QLatin1String("pages_read_user_content") || scope == QLatin1String("business_management");
+}
+
 QString accounts_dir() { return Workspace::dataRootPath() + QStringLiteral("/accounts"); }
 
 QString file_of(const QString &name, const QString &suffix)
@@ -105,6 +137,69 @@ QString reason(int status, const QJsonObject &body)
     return text.left(300);
 }
 
+int meta_code(const QJsonObject &body)
+{
+    return body.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt();
+}
+
+bool too_many(const QJsonObject &body)
+{
+    const int code = meta_code(body);
+    return code == 4 || code == 17 || code == 32 || code == 613 || (code >= 80000 && code < 80100);
+}
+
+/* Meta's errors that the user can do something about, in the user's language. */
+QString meta_reason(int status, const QJsonObject &body)
+{
+    const QJsonObject error = body.value(QStringLiteral("error")).toObject();
+    const int code = meta_code(body);
+    const int subcode = error.value(QStringLiteral("error_subcode")).toInt();
+    const QString message = error.value(QStringLiteral("message")).toString();
+    if (code == 190)
+        return AccountLink::tr("The sign-in has expired: sign in again.");
+    if (subcode == 1363120)
+        return AccountLink::tr("Facebook lets an account go live 60 days after it was made.");
+    if (subcode == 1363144)
+        return AccountLink::tr("Facebook lets a Page go live from 100 followers on.");
+    if (code == 10 && message.contains(QLatin1String("eligib")))
+        return AccountLink::tr("Instagram does not let this account go live yet: see Account Status in the Instagram app.");
+    if (code == 10 || (code >= 200 && code < 300))
+        return AccountLink::tr("The application or the account has not the permission for this: %1").arg(message.left(200));
+    if (too_many(body))
+        return AccountLink::tr("Too many requests: the service asks to wait.");
+    const QString user = error.value(QStringLiteral("error_user_msg")).toString();
+    return user.isEmpty() ? reason(status, body) : user.left(300);
+}
+
+/* The Page's own token when Meta gives it: one from a long sign-in does not
+ * expire with it. */
+QJsonObject meta_target(const QJsonObject &auth)
+{
+    const QString chosen = auth.value(QStringLiteral("target")).toString();
+    const QJsonArray targets = auth.value(QStringLiteral("targets")).toArray();
+    for (const QJsonValue &value : targets)
+        if (!chosen.isEmpty() && value.toObject().value(QStringLiteral("id")).toString() == chosen)
+            return value.toObject();
+    return {};
+}
+
+/* What the interface sees of it: no tokens. */
+QVariantMap meta_status(const QJsonObject &auth)
+{
+    QVariantList targets;
+    bool pages = true;
+    for (const QJsonValue &value : auth.value(QStringLiteral("targets")).toArray()) {
+        const QJsonObject target = value.toObject();
+        targets.append(QVariantMap{{QStringLiteral("id"), target.value(QStringLiteral("id")).toString()},
+                                   {QStringLiteral("name"), target.value(QStringLiteral("name")).toString()}});
+        pages = pages && !target.value(QStringLiteral("token")).toString().isEmpty();
+    }
+    const bool lasts = pages && auth.value(QStringLiteral("long")).toBool();
+    return {{QStringLiteral("targets"), targets},
+            {QStringLiteral("target"), auth.value(QStringLiteral("target")).toString()},
+            {QStringLiteral("until"), lasts ? 0.0 : auth.value(QStringLiteral("expires")).toDouble()}};
+}
+
 QJsonObject first(const QJsonObject &body, const char *list)
 {
     return body.value(QLatin1String(list)).toArray().first().toObject();
@@ -128,6 +223,16 @@ AccountLink::AccountLink(QObject *parent) : QObject(parent)
                                         {QStringLiteral("provider"), auth.value(QStringLiteral("provider")).toString()},
                                         {QStringLiteral("name"), auth.value(QStringLiteral("name")).toString()},
                                         {QStringLiteral("login"), auth.value(QStringLiteral("login")).toString()}});
+        if (is_meta(auth.value(QStringLiteral("provider")).toString())) {
+            QVariantMap entry = m_status.value(id).toMap();
+            entry.insert(meta_status(auth));
+            m_status.insert(id, entry);
+            const QString broadcast = auth.value(QStringLiteral("broadcast")).toString();
+            if (!broadcast.isEmpty())
+                m_broadcasts.insert(id, QVariantMap{{QStringLiteral("id"), broadcast},
+                                                    {QStringLiteral("state"), QStringLiteral("waiting")},
+                                                    {QStringLiteral("viewers"), -1}});
+        }
     }
 }
 
@@ -135,8 +240,15 @@ QVariantMap AccountLink::apps() const
 {
     QVariantMap apps;
     const QStringList files = QDir(accounts_dir()).entryList({QStringLiteral("*.app")}, QDir::Files);
-    for (const QString &file : files)
-        apps.insert(file.chopped(4), true);
+    for (const QString &file : files) {
+        const QString name = file.chopped(4);
+        if (name == QLatin1String("meta")) {
+            apps.insert(QStringLiteral("facebook"), true);
+            apps.insert(QStringLiteral("instagram"), true);
+        } else {
+            apps.insert(name, true);
+        }
+    }
     return apps;
 }
 
@@ -154,6 +266,14 @@ QVariantMap AccountLink::provider(const QString &id) const
     if (id == QLatin1String("kick"))
         return make(true, "https://kick.com/settings/developer",
                     QStringLiteral("http://localhost:%1/callback").arg(kKickPort));
+    if (is_meta(id)) {
+        /* Its redirect address is Meta's own, which the application's settings
+         * neither need nor take ("This can't be a Facebook URL"). */
+        QVariantMap meta = make(false, "https://developers.facebook.com/apps/", {});
+        meta.insert(QStringLiteral("window"), true);
+        meta.insert(QStringLiteral("broadcasts"), true);
+        return meta;
+    }
     return {};
 }
 
@@ -269,7 +389,7 @@ void AccountLink::connectAccount(const QString &accountId, const QString &id, co
 
     QString client = clientId.trimmed();
     QString secret = clientSecret.trimmed();
-    const QString appFile = file_of(id, QStringLiteral(".app"));
+    const QString appFile = file_of(app_name(id), QStringLiteral(".app"));
     if (client.isEmpty()) {
         const QJsonObject app = read_sealed(appFile);
         client = app.value(QStringLiteral("clientId")).toString();
@@ -291,7 +411,9 @@ void AccountLink::connectAccount(const QString &accountId, const QString &id, co
                           {QStringLiteral("error"), QString()},
                           {QStringLiteral("code"), QString()},
                           {QStringLiteral("url"), QString()}});
-    if (id == QLatin1String("twitch"))
+    if (is_meta(id))
+        startWindow(accountId);
+    else if (id == QLatin1String("twitch"))
         startDevice(accountId);
     else
         startLoopback(accountId);
@@ -603,11 +725,27 @@ void AccountLink::disconnectAccount(const QString &accountId)
 {
     finish(accountId);
     const QJsonObject auth = load(accountId);
+    dropBroadcast(accountId);
     if (!auth.isEmpty()) {
         const QString service = auth.value(QStringLiteral("provider")).toString();
         const QString access = auth.value(QStringLiteral("access")).toString();
         const Reply ignore = [](int, const QJsonObject &) {};
-        if (service == QLatin1String("twitch")) {
+        if (is_meta(service)) {
+            /* It takes the application's access away from the whole Facebook
+             * user: not while another account here signs in with the same. */
+            bool shared = false;
+            const QStringList files = QDir(accounts_dir()).entryList({QStringLiteral("*.auth")}, QDir::Files);
+            for (const QString &file : files) {
+                const QJsonObject other = load(file.chopped(5));
+                shared = shared || (file.chopped(5) != accountId &&
+                                    is_meta(other.value(QStringLiteral("provider")).toString()) &&
+                                    other.value(QStringLiteral("clientId")) == auth.value(QStringLiteral("clientId")) &&
+                                    other.value(QStringLiteral("userId")) == auth.value(QStringLiteral("userId")));
+            }
+            if (!shared)
+                send("DELETE", url(QStringLiteral("graph.facebook.com"), kGraph + QStringLiteral("/me/permissions")),
+                     {{"Authorization", "Bearer " + access.toUtf8()}}, {}, {}, ignore);
+        } else if (service == QLatin1String("twitch")) {
             postForm(url(QStringLiteral("id.twitch.tv"), QStringLiteral("/oauth2/revoke")),
                      form({{"client_id", auth.value(QStringLiteral("clientId")).toString()}, {"token", access}}), ignore);
         } else if (service == QLatin1String("youtube")) {
@@ -625,18 +763,20 @@ void AccountLink::disconnectAccount(const QString &accountId)
 
 void AccountLink::forgetApp(const QString &id)
 {
-    const QString path = file_of(id, QStringLiteral(".app"));
+    const QString path = file_of(app_name(id), QStringLiteral(".app"));
     if (!path.isEmpty() && QFile::remove(path))
         emit appsChanged();
 }
 
-void AccountLink::fetchStream(const QString &accountId)
+void AccountLink::fetchStream(const QString &accountId, const QString &title)
 {
     const QString service = load(accountId).value(QStringLiteral("provider")).toString();
     if (service.isEmpty() || m_status.value(accountId).toMap().value(QStringLiteral("busy")).toBool())
         return;
     setStatus(accountId, {{QStringLiteral("busy"), true}, {QStringLiteral("error"), QString()}});
-    if (service == QLatin1String("twitch"))
+    if (is_meta(service))
+        metaStream(accountId, title.trimmed());
+    else if (service == QLatin1String("twitch"))
         twitchStream(accountId);
     else if (service == QLatin1String("youtube"))
         youtubeStream(accountId);
@@ -753,4 +893,473 @@ void AccountLink::kickStream(const QString &accountId)
             setStatus(accountId, {{QStringLiteral("busy"), false}});
             emit streamReady(accountId, server, key, {});
         });
+}
+
+/* ---- Meta: Facebook Pages and Instagram ---- */
+
+void AccountLink::startWindow(const QString &accountId)
+{
+    Pending &pending = m_pending[accountId];
+    const int serial = pending.serial;
+    const bool instagram = pending.provider == QLatin1String("instagram");
+    pending.state = random_text();
+    /* A secret typed or given for another service's kind of sign-in is not kept. */
+    pending.clientSecret.clear();
+    const QUrl redirect = url(kMetaRedirectHost, kMetaRedirectPath);
+    pending.redirect = redirect.toString();
+    QUrlQuery query = form({{"client_id", pending.clientId},
+                            {"redirect_uri", pending.redirect},
+                            {"response_type", QStringLiteral("token")},
+                            {"display", instagram ? QStringLiteral("page") : QStringLiteral("popup")},
+                            {"scope", meta_scopes(pending.provider).join(QLatin1Char(','))},
+                            {"state", pending.state},
+                            /* Asks again for what was refused before. */
+                            {"auth_type", QStringLiteral("rerequest")}});
+    if (instagram) /* also links the Instagram account to a Page, if it is not */
+        query.addQueryItem(QStringLiteral("extras"),
+                           QString::fromLatin1(QUrl::toPercentEncoding(
+                               QStringLiteral("{\"setup\":{\"channel\":\"IG_API_ONBOARDING\"}}"))));
+    QUrl page = url(kMetaRedirectHost, kGraph + QStringLiteral("/dialog/oauth"));
+    page.setQuery(query);
+    setStatus(accountId, {{QStringLiteral("stopAt"), pending.redirect},
+                          {QStringLiteral("url"), page.toString(QUrl::FullyEncoded)}});
+    QTimer::singleShot(kSignInSeconds * 1000, this, [this, accountId, serial] {
+        if (current(accountId, serial))
+            fail(accountId, tr("The sign-in was not finished in time."));
+    });
+}
+
+void AccountLink::windowAnswer(const QString &accountId, const QString &address)
+{
+    const auto it = m_pending.constFind(accountId);
+    if (it == m_pending.constEnd() || !is_meta(it->provider))
+        return;
+    /* A token is in the fragment, a refusal in the query. */
+    const QUrl answer(address);
+    const QUrlQuery query(answer.query(QUrl::FullyEncoded));
+    const QUrlQuery fragment(answer.fragment(QUrl::FullyEncoded));
+    const auto value = [&](const char *name) {
+        const QString key = QString::fromLatin1(name);
+        QString text = fragment.queryItemValue(key, QUrl::FullyDecoded);
+        if (text.isEmpty())
+            text = query.queryItemValue(key, QUrl::FullyDecoded);
+        return text;
+    };
+    const QString access = value("access_token");
+    if (access.isEmpty()) {
+        QString said = value("error_message");
+        if (said.isEmpty() && value("error_reason") != QLatin1String("user_denied"))
+            said = value("error_description").replace(QLatin1Char('+'), QLatin1Char(' '));
+        fail(accountId, said.isEmpty() ? tr("The sign-in was refused.") : said.left(300));
+        return;
+    }
+    if (value("state") != it->state) {
+        fail(accountId, tr("The sign-in did not succeed. Try again."));
+        return;
+    }
+    setStatus(accountId, {{QStringLiteral("url"), QString()}, {QStringLiteral("stopAt"), QString()}});
+    /* The long one (about 60 days) comes with some sign-ins; else it is a
+     * matter of an hour or two. */
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    const QString lasting = value("long_lived_token");
+    if (!lasting.isEmpty())
+        metaSignedIn(accountId, lasting, now + 60 * 86400);
+    else
+        metaSignedIn(accountId, access, now + std::max<qint64>(value("expires_in").toLongLong(), 0));
+}
+
+/* Nothing is kept until all of it is known. */
+void AccountLink::metaSignedIn(const QString &accountId, const QString &access, qint64 expires)
+{
+    const Pending &pending = m_pending[accountId];
+    const int serial = pending.serial;
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    const bool lasting = expires > now + 30 * 86400;
+    const QJsonObject auth{{QStringLiteral("provider"), pending.provider},
+                           {QStringLiteral("clientId"), pending.clientId},
+                           {QStringLiteral("access"), access},
+                           {QStringLiteral("long"), lasting},
+                           {QStringLiteral("expires"), double(expires > now ? expires : now + 3600)}};
+    QUrl address = url(QStringLiteral("graph.facebook.com"), kGraph + QStringLiteral("/me"));
+    address.setQuery(form({{"fields", QStringLiteral("id,name,permissions")}}));
+    send("GET", address, {{"Authorization", "Bearer " + access.toUtf8()}}, {}, {},
+         [this, accountId, serial, auth](int status, const QJsonObject &body) {
+             if (!current(accountId, serial))
+                 return;
+             const QString userId = body.value(QStringLiteral("id")).toString();
+             if (status != 200 || userId.isEmpty()) {
+                 fail(accountId, meta_reason(status, body));
+                 return;
+             }
+             QStringList granted;
+             const QJsonArray permissions = body.value(QStringLiteral("permissions")).toObject()
+                                                .value(QStringLiteral("data")).toArray();
+             for (const QJsonValue &value : permissions)
+                 if (value.toObject().value(QStringLiteral("status")).toString() == QLatin1String("granted"))
+                     granted.append(value.toObject().value(QStringLiteral("permission")).toString());
+             QStringList missing;
+             for (const QString &scope : meta_scopes(auth.value(QStringLiteral("provider")).toString()))
+                 if (!granted.contains(scope) && !optional_scope(scope))
+                     missing.append(scope);
+             if (!missing.isEmpty()) {
+                 fail(accountId, tr("These permissions were not given: %1. Connect again and allow them.")
+                                     .arg(missing.join(QStringLiteral(", "))));
+                 return;
+             }
+             QJsonObject next = auth;
+             next.insert(QStringLiteral("userId"), userId);
+             next.insert(QStringLiteral("login"), userId);
+             next.insert(QStringLiteral("name"), body.value(QStringLiteral("name")).toString());
+             metaTargets(accountId, next, {}, {});
+         });
+}
+
+void AccountLink::metaTargets(const QString &accountId, const QJsonObject &auth, const QJsonArray &found,
+                              const QString &after)
+{
+    const int serial = m_pending.value(accountId).serial;
+    const bool instagram = auth.value(QStringLiteral("provider")).toString() == QLatin1String("instagram");
+    QUrl address = url(QStringLiteral("graph.facebook.com"), kGraph + QStringLiteral("/me/accounts"));
+    address.setQuery(form({{"fields", instagram ? QStringLiteral("id,name,access_token,instagram_business_account{id,username}")
+                                                : QStringLiteral("id,name,access_token,tasks")},
+                           {"limit", QStringLiteral("100")},
+                           {"after", after}}));
+    send("GET", address, {{"Authorization", "Bearer " + auth.value(QStringLiteral("access")).toString().toUtf8()}}, {}, {},
+         [this, accountId, serial, auth, found, instagram](int status, const QJsonObject &body) {
+             if (!current(accountId, serial))
+                 return;
+             if (status != 200) {
+                 fail(accountId, meta_reason(status, body));
+                 return;
+             }
+             QJsonArray targets = found;
+             for (const QJsonValue &value : body.value(QStringLiteral("data")).toArray()) {
+                 const QJsonObject page = value.toObject();
+                 const QString token = page.value(QStringLiteral("access_token")).toString();
+                 QString id = page.value(QStringLiteral("id")).toString();
+                 QString name = page.value(QStringLiteral("name")).toString();
+                 if (instagram) {
+                     const QJsonObject account = page.value(QStringLiteral("instagram_business_account")).toObject();
+                     id = account.value(QStringLiteral("id")).toString();
+                     const QString user = account.value(QStringLiteral("username")).toString();
+                     if (!user.isEmpty())
+                         name = QLatin1Char('@') + user;
+                 } else {
+                     /* Only Pages where this user may publish. */
+                     const QJsonValue tasks = page.value(QStringLiteral("tasks"));
+                     if (token.isEmpty() ||
+                         (tasks.isArray() && !tasks.toArray().contains(QStringLiteral("CREATE_CONTENT"))))
+                         continue;
+                 }
+                 if (!id.isEmpty())
+                     targets.append(QJsonObject{{QStringLiteral("id"), id},
+                                                {QStringLiteral("name"), name},
+                                                {QStringLiteral("token"), token}});
+             }
+             const QJsonObject paging = body.value(QStringLiteral("paging")).toObject();
+             const QString next = paging.value(QStringLiteral("cursors")).toObject()
+                                      .value(QStringLiteral("after")).toString();
+             if (paging.contains(QStringLiteral("next")) && !next.isEmpty() && targets.size() < 1000)
+                 metaTargets(accountId, auth, targets, next);
+             else
+                 metaDone(accountId, auth, targets);
+         });
+}
+
+void AccountLink::metaDone(const QString &accountId, QJsonObject auth, const QJsonArray &targets)
+{
+    const QString service = auth.value(QStringLiteral("provider")).toString();
+    if (targets.isEmpty()) {
+        fail(accountId, service == QLatin1String("instagram")
+                            ? tr("No Instagram professional account (business or creator) linked to a Facebook Page was found.")
+                            : tr("No Facebook Page where you may publish was found."));
+        return;
+    }
+    auth.insert(QStringLiteral("targets"), targets);
+    if (!store(accountId, auth)) {
+        fail(accountId, tr("Could not keep the sign-in on this computer."));
+        return;
+    }
+    write_sealed(file_of(app_name(service), QStringLiteral(".app")),
+                 {{QStringLiteral("clientId"), auth.value(QStringLiteral("clientId")).toString()}});
+    emit appsChanged();
+    finish(accountId);
+    QVariantMap status = meta_status(auth);
+    status.insert({{QStringLiteral("state"), QStringLiteral("connected")},
+                   {QStringLiteral("name"), auth.value(QStringLiteral("name")).toString()},
+                   {QStringLiteral("login"), auth.value(QStringLiteral("login")).toString()},
+                   {QStringLiteral("error"), QString()},
+                   {QStringLiteral("busy"), false}});
+    setStatus(accountId, status);
+    /* Several: the user picks. */
+    if (targets.size() == 1)
+        chooseTarget(accountId, targets.first().toObject().value(QStringLiteral("id")).toString());
+}
+
+void AccountLink::chooseTarget(const QString &accountId, const QString &target)
+{
+    QJsonObject auth = load(accountId);
+    if (!is_meta(auth.value(QStringLiteral("provider")).toString()) ||
+        auth.value(QStringLiteral("target")).toString() == target)
+        return;
+    auth.insert(QStringLiteral("target"), target);
+    const QString name = meta_target(auth).value(QStringLiteral("name")).toString();
+    if (name.isEmpty())
+        return;
+    /* The broadcast made for the one before is not this one's. */
+    auth.remove(QStringLiteral("broadcast"));
+    store(accountId, auth);
+    dropBroadcast(accountId);
+    setStatus(accountId, {{QStringLiteral("target"), target}, {QStringLiteral("error"), QString()}});
+    emit connected(accountId, target, name);
+}
+
+/* A call for the chosen Page or account. A sign-in that Meta says has ended is
+ * forgotten. */
+void AccountLink::metaCall(const QString &accountId, const QByteArray &verb, const QString &path, const QUrlQuery &fields,
+                           const std::function<void(bool, const QJsonObject &, const QString &)> &reply)
+{
+    const QJsonObject auth = load(accountId);
+    QString token = meta_target(auth).value(QStringLiteral("token")).toString();
+    if (token.isEmpty())
+        token = auth.value(QStringLiteral("access")).toString();
+    QUrl address = url(QStringLiteral("graph.facebook.com"), kGraph + path);
+    const bool post = verb == "POST";
+    if (!post)
+        address.setQuery(fields);
+    send(verb, address, {{"Authorization", "Bearer " + token.toUtf8()}},
+         post ? fields.toString(QUrl::FullyEncoded).toLatin1() : QByteArray(),
+         post ? QByteArray("application/x-www-form-urlencoded") : QByteArray(),
+         [this, accountId, token, reply](int status, const QJsonObject &body) {
+             /* Disconnected or signed in anew while this ran. */
+             const QJsonObject now = load(accountId);
+             if (now.isEmpty())
+                 return;
+             const bool ok = status >= 200 && status < 300 && !body.contains(QStringLiteral("error"));
+             if (!ok && meta_code(body) == 190 &&
+                 (meta_target(now).value(QStringLiteral("token")).toString() == token ||
+                  now.value(QStringLiteral("access")).toString() == token)) {
+                 QFile::remove(file_of(accountId, QStringLiteral(".auth")));
+                 dropBroadcast(accountId);
+                 fail(accountId, meta_reason(status, body));
+                 return;
+             }
+             reply(ok, body, ok ? QString() : meta_reason(status, body));
+         });
+}
+
+/* Every broadcast has a key of its own. One made before that has not ended is
+ * used again: it may be the one on air. */
+void AccountLink::metaStream(const QString &accountId, const QString &title)
+{
+    const QJsonObject auth = load(accountId);
+    if (meta_target(auth).isEmpty()) {
+        fail(accountId, tr("Choose where to broadcast first."));
+        return;
+    }
+    const QString broadcast = auth.value(QStringLiteral("broadcast")).toString();
+    if (broadcast.isEmpty()) {
+        metaCreate(accountId, title);
+        return;
+    }
+    const bool instagram = auth.value(QStringLiteral("provider")).toString() == QLatin1String("instagram");
+    metaCall(accountId, "GET", QLatin1Char('/') + broadcast,
+             form({{"fields", instagram ? QStringLiteral("id,live_status,ingest_url,ingest_key")
+                                        : QStringLiteral("id,status,secure_stream_url")}}),
+             [this, accountId, title, instagram](bool ok, const QJsonObject &body, const QString &) {
+                 const QString state = body.value(instagram ? QStringLiteral("live_status") : QStringLiteral("status")).toString();
+                 static const QStringList open{QStringLiteral("PREVIEW"), QStringLiteral("STARTED"), QStringLiteral("INTERRUPTED"),
+                                               QStringLiteral("LIVE"), QStringLiteral("LIVE_NOW"), QStringLiteral("UNPUBLISHED")};
+                 if (!ok || !open.contains(state) || !takeBroadcast(accountId, body))
+                     metaCreate(accountId, title);
+             });
+}
+
+void AccountLink::metaCreate(const QString &accountId, const QString &title)
+{
+    const QJsonObject auth = load(accountId);
+    const QString target = meta_target(auth).value(QStringLiteral("id")).toString();
+    const bool instagram = auth.value(QStringLiteral("provider")).toString() == QLatin1String("instagram");
+    /* A Facebook broadcast is published by its first picture; an Instagram
+     * one when it is told to start. */
+    metaCall(accountId, "POST", QLatin1Char('/') + target + (instagram ? QStringLiteral("/live_media") : QStringLiteral("/live_videos")),
+             instagram ? form({{"title", title}}) : form({{"status", QStringLiteral("LIVE_NOW")}, {"title", title}}),
+             [this, accountId](bool ok, const QJsonObject &body, const QString &error) {
+                 if (!ok)
+                     fail(accountId, error);
+                 else if (!takeBroadcast(accountId, body))
+                     fail(accountId, tr("The service gave no stream key."));
+             });
+}
+
+bool AccountLink::takeBroadcast(const QString &accountId, const QJsonObject &body)
+{
+    QString server = body.value(QStringLiteral("ingest_url")).toString();
+    QString key = body.value(QStringLiteral("ingest_key")).toString();
+    if (server.isEmpty()) {
+        /* Facebook's is one address; the key is what follows /rtmp/. */
+        const QString address = body.value(QStringLiteral("secure_stream_url")).toString();
+        const qsizetype cut = address.indexOf(QLatin1String("/rtmp/"));
+        if (cut > 0) {
+            server = address.left(cut + 6);
+            key = address.mid(cut + 6);
+        }
+    }
+    const QString id = body.value(QStringLiteral("id")).toString();
+    if (id.isEmpty() || key.isEmpty() || !server.startsWith(QLatin1String("rtmps://")))
+        return false;
+    QJsonObject auth = load(accountId);
+    if (auth.value(QStringLiteral("broadcast")).toString() != id) {
+        auth.insert(QStringLiteral("broadcast"), id);
+        store(accountId, auth);
+        dropBroadcast(accountId);
+        setBroadcast(accountId, {{QStringLiteral("id"), id},
+                                 {QStringLiteral("state"), QStringLiteral("waiting")},
+                                 {QStringLiteral("viewers"), -1}});
+    }
+    setStatus(accountId, {{QStringLiteral("busy"), false}});
+    emit streamReady(accountId, server, key, {});
+    pollBroadcast(accountId);
+    return true;
+}
+
+void AccountLink::dropBroadcast(const QString &accountId)
+{
+    /* A question on its way about it gets no answer (metaCall). */
+    const auto watch = m_watches.find(accountId);
+    if (watch != m_watches.end())
+        watch->asking = false;
+    if (m_broadcasts.remove(accountId))
+        emit broadcastsChanged();
+}
+
+void AccountLink::setBroadcast(const QString &accountId, const QVariantMap &values)
+{
+    QVariantMap entry = m_broadcasts.value(accountId).toMap();
+    entry.insert(values);
+    if (entry == m_broadcasts.value(accountId).toMap())
+        return;
+    m_broadcasts.insert(accountId, entry);
+    emit broadcastsChanged();
+}
+
+void AccountLink::watchBroadcast(const QString &accountId, bool watch)
+{
+    Watch &entry = m_watches[accountId];
+    entry.docks = std::max(0, entry.docks + (watch ? 1 : -1));
+    if (entry.docks == 0) {
+        if (entry.timer)
+            entry.timer->stop();
+        return;
+    }
+    if (!entry.timer) {
+        entry.timer = new QTimer(this);
+        entry.timer->setSingleShot(true);
+        connect(entry.timer, &QTimer::timeout, this, [this, accountId] { pollBroadcast(accountId); });
+    }
+    pollBroadcast(accountId);
+}
+
+/* State and comments in one request, so as to stay well under the limits. */
+void AccountLink::pollBroadcast(const QString &accountId)
+{
+    const auto it = m_watches.find(accountId);
+    const QVariantMap shown = m_broadcasts.value(accountId).toMap();
+    const QString id = shown.value(QStringLiteral("id")).toString();
+    if (it == m_watches.end() || it->docks == 0 || it->asking || id.isEmpty() ||
+        shown.value(QStringLiteral("state")).toString() == QLatin1String("ended"))
+        return;
+    it->asking = true;
+    it->timer->stop();
+    const bool instagram =
+        m_status.value(accountId).toMap().value(QStringLiteral("provider")).toString() == QLatin1String("instagram");
+    const QString fields = instagram
+        ? QStringLiteral("live_status,current_live_viewer_count,live_url,ingest_is_ready_to_start,"
+                         "comments.limit(50){id,text,username,timestamp}")
+        : QStringLiteral("status,comments.order(reverse_chronological).limit(50){id,from{name},message,created_time}");
+    metaCall(accountId, "GET", QLatin1Char('/') + id, form({{"fields", fields}}),
+             [this, accountId, id, instagram](bool ok, const QJsonObject &body, const QString &error) {
+                 Watch &watch = m_watches[accountId];
+                 watch.asking = false;
+                 watch.wait = too_many(body) ? std::min(600, std::max(60, watch.wait * 2)) : 0;
+                 if (watch.docks > 0 && watch.timer)
+                     watch.timer->start((kPollSeconds + watch.wait) * 1000);
+                 if (m_broadcasts.value(accountId).toMap().value(QStringLiteral("id")).toString() != id)
+                     return;
+                 if (!ok) {
+                     setBroadcast(accountId, {{QStringLiteral("error"), error}});
+                     return;
+                 }
+                 const QString said = body.value(instagram ? QStringLiteral("live_status") : QStringLiteral("status")).toString();
+                 QString state = QStringLiteral("waiting");
+                 if (said == QLatin1String("STARTED") || said == QLatin1String("LIVE"))
+                     state = QStringLiteral("live");
+                 else if (said == QLatin1String("INTERRUPTED"))
+                     state = QStringLiteral("interrupted");
+                 else if (said == QLatin1String("STOPPED") || said == QLatin1String("EXPIRED") || said == QLatin1String("VOD") ||
+                          said == QLatin1String("LIVE_STOPPED") || said == QLatin1String("PROCESSING"))
+                     state = QStringLiteral("ended");
+                 else if (body.value(QStringLiteral("ingest_is_ready_to_start")).toBool())
+                     state = QStringLiteral("ready");
+                 QVariantList comments;
+                 for (const QJsonValue &value : body.value(QStringLiteral("comments")).toObject().value(QStringLiteral("data")).toArray()) {
+                     const QJsonObject comment = value.toObject();
+                     const QString when = comment.value(instagram ? QStringLiteral("timestamp") : QStringLiteral("created_time")).toString();
+                     /* "+0000", which Qt's ISO dates do not read */
+                     const QDateTime time = QDateTime::fromString(QString(when).replace(QLatin1String("+0000"), QLatin1String("Z")), Qt::ISODate);
+                     comments.append(QVariantMap{
+                         {QStringLiteral("id"), comment.value(QStringLiteral("id")).toString()},
+                         {QStringLiteral("name"), instagram ? comment.value(QStringLiteral("username")).toString()
+                                                            : comment.value(QStringLiteral("from")).toObject().value(QStringLiteral("name")).toString()},
+                         {QStringLiteral("text"), comment.value(instagram ? QStringLiteral("text") : QStringLiteral("message")).toString()},
+                         {QStringLiteral("time"), time.isValid() ? double(time.toMSecsSinceEpoch()) : 0.0}});
+                 }
+                 std::stable_sort(comments.begin(), comments.end(), [](const QVariant &a, const QVariant &b) {
+                     return a.toMap().value(QStringLiteral("time")).toDouble() > b.toMap().value(QStringLiteral("time")).toDouble();
+                 });
+                 /* An address for the web browser: only of the network's own. */
+                 const QUrl page(body.value(QStringLiteral("live_url")).toString());
+                 const bool safe = page.scheme() == QLatin1String("https") && page.host().endsWith(QLatin1String("instagram.com"));
+                 setBroadcast(accountId, {{QStringLiteral("state"), state},
+                                          {QStringLiteral("viewers"), body.value(QStringLiteral("current_live_viewer_count")).toInt(-1)},
+                                          {QStringLiteral("url"), safe ? page.toString() : QString()},
+                                          {QStringLiteral("comments"), comments},
+                                          {QStringLiteral("error"), QString()}});
+             });
+}
+
+void AccountLink::broadcastAction(const QString &accountId, const QUrlQuery &fields, const QString &state)
+{
+    const QVariantMap shown = m_broadcasts.value(accountId).toMap();
+    const QString id = shown.value(QStringLiteral("id")).toString();
+    if (id.isEmpty() || shown.value(QStringLiteral("busy")).toBool())
+        return;
+    setBroadcast(accountId, {{QStringLiteral("busy"), true}, {QStringLiteral("error"), QString()}});
+    metaCall(accountId, "POST", QLatin1Char('/') + id, fields,
+             [this, accountId, id, state](bool ok, const QJsonObject &, const QString &error) {
+                 if (m_broadcasts.value(accountId).toMap().value(QStringLiteral("id")).toString() != id)
+                     return;
+                 setBroadcast(accountId, {{QStringLiteral("busy"), false}, {QStringLiteral("error"), error}});
+                 if (!ok)
+                     return;
+                 setBroadcast(accountId, {{QStringLiteral("state"), state}});
+                 if (state == QLatin1String("ended")) {
+                     QJsonObject auth = load(accountId);
+                     auth.remove(QStringLiteral("broadcast"));
+                     store(accountId, auth);
+                 }
+             });
+}
+
+void AccountLink::startBroadcast(const QString &accountId)
+{
+    broadcastAction(accountId, form({{"status", QStringLiteral("started")}}), QStringLiteral("live"));
+}
+
+void AccountLink::endBroadcast(const QString &accountId)
+{
+    const bool instagram =
+        m_status.value(accountId).toMap().value(QStringLiteral("provider")).toString() == QLatin1String("instagram");
+    broadcastAction(accountId, instagram ? form({{"status", QStringLiteral("ended")}}) : form({{"end_live_video", QStringLiteral("true")}}),
+                    QStringLiteral("ended"));
 }
