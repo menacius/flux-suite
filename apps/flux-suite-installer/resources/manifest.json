@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "suiteVersion": "2027 - v0.8.93-alpha",
+  "suiteVersion": "2027 - v0.9.0-alpha",
   "channel": "Alpha",
   "products": [
     {
@@ -99,14 +99,14 @@
       "name": "Flux Broadcaster",
       "tagline": "Live production and streaming",
       "description": "Mix scenes, sources and audio, then stream and record with GPU compositing and Flux Motion titles.",
-      "version": "2027 - v0.8.93-alpha",
+      "version": "2027 - v0.9.0-alpha",
       "accent": "#2f7df6",
       "glyph": "FB",
       "icon": ":/flux/icons/flux-broadcaster.svg",
-      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v0.8.93-alpha_windows-x64.zip",
+      "package": "../Flux Broadcaster/Flux_Broadcaster_2027_-_v0.9.0-alpha_windows-x64.zip",
       "url": "",
-      "sha256": "cfe8715d2e9b42b268a14d7d427c1764ffbc384b23b95d1eead90d99afae3aeb",
-      "size": 91310388,
+      "sha256": "13067d1b332c8d0bcb25fe572e9ad025d9b4ba575b7b92db2fa86fded923c2a9",
+      "size": 103344846,
       "installFolder": "Flux Broadcaster",
       "executable": "Flux Broadcaster.exe",
       "platforms": [
@@ -116,14 +116,15 @@
       "kind": "application",
       "archiveLimit": 3,
       "changelog": {
-        "fromVersion": "2027 - v0.8.92-alpha",
-        "version": "2027 - v0.8.93-alpha",
+        "fromVersion": "2027 - v0.8.93-alpha",
+        "version": "2027 - v0.9.0-alpha",
         "entries": [
-          "Accounts: connectors for YouTube, Twitch, Facebook, Instagram, TikTok, X and Kick, with docks and stream outputs.",
-          "Sign-in to Twitch through its API; YouTube sign-in is for test accounts until Google reviews it.",
-          "Connector docks follow the light or dark theme.",
-          "Dragging between two docks resizes only those two.",
-          "Studio mode is in the Layout menu; the Graphics dock says graphics."
+          "Wizards for the first setup, new scene collections and new profiles; each can be skipped.",
+          "First scenes made with a collection of graphics (needs Flux Motion).",
+          "Accounts belong to the profile; sign-in to Facebook and Instagram with a Meta application of your own.",
+          "Mixer scale, peaks and clip lamp, and audio filters on the master.",
+          "Fixed: media files are decoded by the graphics card again.",
+          "Sources play once the window is open."
         ]
       }
     },
