@@ -1,0 +1,33 @@
+# Blender 4.2.14 LTS MTL File: 'None'
+# www.blender.org
+
+newmtl Television
+Ks 0.500000 0.500000 0.500000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 3
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Kd ../textures/television.jpg
+map_Pm ../textures/television_metallic.jpg
+map_Pr ../textures/television_roughness.jpg
+map_Bump -bm 1.000000 ../textures/television_normal.jpg
+
+newmtl Television_Picture
+Kd 0.000000 0.000000 0.000000
+Ks 0.500000 0.500000 0.500000
+Ni 1.500000
+d 1.000000
+illum 2
+Pr 0.120000
+Pm 0.000000
+Ps 0.000000
+Pc 0.000000
+Pcr 0.030000
+aniso 0.000000
+anisor 0.000000
+map_Ke ../textures/podcast_television.jpg

@@ -501,6 +501,8 @@ set(OBS_FXM_OBS_PLUGIN_LEGACY_RENDERING_HEADERS
 set(OBS_FXM_CORE_SOURCES
     src/core/builtin-templates.cpp
     src/core/builtin-templates-events.cpp
+    src/core/builtin-templates-shows.cpp
+    src/core/builtin-templates-play.cpp
     src/core/builtin-templates-stingers.cpp
     src/core/builtin-templates-virtual-sets.cpp
     src/core/chart-data.cpp

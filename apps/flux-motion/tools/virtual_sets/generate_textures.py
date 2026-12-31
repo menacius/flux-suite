@@ -2,19 +2,24 @@
 the views out of the windows. The photographic surface materials come from
 scanned PBR sets; see import_stock_textures.py.
 
-    python generate_textures.py <Blue Marble map> <venice_sunset.npy> <output folder>
+    python generate_textures.py <Blue Marble map> <venice_sunset.npy> <output folder> [picture...]
 
 The world map is NASA's Blue Marble (public domain); the panorama is Poly
-Haven's venice_sunset (CC0), converted by convert_exr.py.
+Haven's venice_sunset (CC0), converted by convert_exr.py. The pictures of the
+podcast rooms are cut from more Poly Haven panoramas (CC0) in the same folder:
+lakeside_sunrise, autumn_forest_01, kiara_8_sunset, garden_nook and
+small_harbour_sunset (each _1k); the painting is the canvas of its fancy_picture_frame_01
+(fancy_picture_frame_01_canvas_diff_1k.png, copied there too).
 """
 import os
 import sys
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 Image.MAX_IMAGE_PIXELS = None
 EARTH, PANORAMA, OUT = sys.argv[1:4]
+ONLY = sys.argv[4:]
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -203,6 +208,203 @@ def news_loop():
     save("led_studio", a)
 
 
-for draw_ in (news_wall, stage_walls, city_night, panorama_morning, news_loop):
-    draw_()
+def slabs(a, u, v, items, lean):
+    """Slanted sheets of light: position, width, colour, strength."""
+    w = a.shape[1]
+    for at, width, color, power in items:
+        t = u + (v - 0.5) * lean - at
+        inside = 1 / (1 + np.exp(np.clip((np.abs(t) - width / 2) * w * 0.8, -50, 50)))
+        shine = 0.55 + 0.45 * np.clip(t / width + 0.5, 0, 1)
+        # Laid over the base: added to blue, red would turn to magenta.
+        cover = (inside * power)[..., None]
+        a = a * (1 - cover) + cover * shine[..., None] * np.array(color, np.float32) / 255
+    return a
+
+
+def news_centre():
+    """The evening news look, for the news centre's screen and its header."""
+    blue, sky, red = (38, 110, 220), (130, 190, 255), (214, 18, 48)
+    for name, w, h, lean, items in (
+            ("led_centre", 2048, 1152, 0.42, ((0.16, 0.20, blue, 0.45), (0.33, 0.012, sky, 0.8), (0.52, 0.26, blue, 0.35),
+                                              (0.72, 0.045, red, 0.95), (0.785, 0.010, (255, 255, 255), 0.85),
+                                              (0.93, 0.18, blue, 0.5))),
+            ("led_ribbon", 3072, 256, 0.06, ((0.06, 0.10, blue, 0.5), (0.145, 0.006, sky, 0.8), (0.235, 0.022, red, 0.95),
+                                             (0.262, 0.003, (255, 255, 255), 0.8), (0.765, 0.022, red, 0.95),
+                                             (0.738, 0.003, (255, 255, 255), 0.8), (0.855, 0.006, sky, 0.8),
+                                             (0.94, 0.10, blue, 0.5)))):
+        u, v = field(w, h)
+        a = ramp([(0, (4, 14, 44)), (0.5, (14, 52, 128)), (1, (5, 18, 56))], np.clip(0.5 + 0.75 * (u - 0.5) + 0.2 * (v - 0.5), 0, 1))
+        save(name, slabs(a, u, v, items, lean))
+
+
+def affairs_wall():
+    """Two sides of one subject: blue and red light meet on a ring."""
+    w, h = 2560, 1052
+    u, v = field(w, h)
+    x, y = (u - 0.5) * w / h, v - 0.56
+    a = ramp([(0, (10, 46, 132)), (0.36, (10, 26, 78)), (0.5, (22, 14, 34)), (0.64, (82, 12, 26)), (1, (146, 20, 30))], u)
+    a = a * (0.45 + 0.75 * np.exp(-((v - 0.45) / 0.5) ** 2))[..., None]
+    side = ramp([(0, (92, 156, 255)), (0.47, (92, 156, 255)), (0.53, (255, 104, 92)), (1, (255, 104, 92))], u)
+    r, angle = np.hypot(x, y), np.arctan2(y, x)
+    light = np.zeros((h, w), np.float32)
+    # Rings around the middle, each open in other places.
+    for i, (radius, width, power) in enumerate(((0.30, 0.004, 0.9), (0.37, 0.022, 0.38), (0.50, 0.003, 0.6),
+                                                (0.62, 0.040, 0.20), (0.80, 0.004, 0.5), (0.96, 0.060, 0.14))):
+        ring = 1 / (1 + np.exp(np.clip((np.abs(r - radius) - width / 2) * h * 0.8, -50, 50)))
+        light += ring * power * np.clip(0.55 + 0.75 * np.cos(2 * angle + i * 1.3), 0.08, 1)
+    # Fine slanted lines, stronger to the edges.
+    lines = 0.5 + 0.5 * np.cos((x + 0.35 * y) * 2 * np.pi * 26)
+    light += 0.10 * lines ** 8 * np.clip(np.abs(x) - 0.42, 0, 1)
+    a = screen(a, light[..., None] * side)
+    a = screen(a, 0.9 * blur(light, 26)[..., None] * side)
+    save("led_affairs", a)
+
+
+def agency_screens():
+    """What a newsroom watches, five pictures of 16:9 next to each other."""
+    w, h = 768, 432
+    rng = np.random.default_rng(8)
+    pictures = []
+    u, v = field(w, h)
+
+    def sheet(top, bottom):
+        a = ramp([(0, top), (1, bottom)], v)
+        image = Image.fromarray((a * 255).astype(np.uint8))
+        return image, ImageDraw.Draw(image)
+    # A chart of the markets.
+    image, draw = sheet((8, 20, 34), (4, 10, 18))
+    for i in range(1, 6):
+        draw.line((40, i * 66, w - 40, i * 66), fill=(30, 48, 66), width=2)
+    walk = np.cumsum(rng.normal(0.4, 6.5, 80))
+    walk = 330 - (walk - walk.min()) / np.ptp(walk) * 240
+    line = [(40 + i * (w - 80) / 79, y) for i, y in enumerate(walk)]
+    draw.polygon([(40, 380), *line, (w - 40, 380)], fill=(12, 62, 60))
+    draw.line(line, fill=(70, 226, 170), width=6)
+    pictures.append(image)
+    # A weather map in bands of temperature.
+    s = silk(w, h, 1.5, 5)
+    a = ramp([(0, (32, 92, 176)), (0.35, (60, 170, 180)), (0.6, (236, 206, 92)), (0.85, (238, 128, 54)), (1, (206, 60, 40))],
+             np.round(s * 7) / 7)
+    pictures.append(Image.fromarray((a * 215).astype(np.uint8)))
+    # The desk's own picture.
+    pictures.append(Image.open(os.path.join(OUT, "led_centre.jpg")).resize((w, h), Image.LANCZOS))
+    # The running order of the bulletin.
+    image, draw = sheet((26, 32, 44), (18, 22, 32))
+    draw.rectangle((0, 0, w, 54), fill=(170, 20, 40))
+    for i in range(8):
+        y = 74 + i * 43
+        draw.rectangle((30, y, w - 30, y + 34), fill=(52, 64, 86) if i != 2 else (36, 112, 84))
+        draw.rectangle((44, y + 11, 100, y + 22), fill=(150, 166, 190))
+        draw.rectangle((130, y + 11, 130 + int(rng.uniform(200, 460)), y + 22), fill=(206, 214, 228))
+    pictures.append(image)
+    # The harbour at night, live from outside.
+    city = Image.open(os.path.join(OUT, "city_night.jpg"))
+    image = city.crop((300, 420, 300 + 1200, 420 + 675)).resize((w, h), Image.LANCZOS)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, h - 76, w, h - 26), fill=(18, 44, 96))
+    draw.rectangle((0, h - 76, 150, h - 26), fill=(190, 20, 40))
+    draw.rectangle((176, h - 58, 600, h - 44), fill=(226, 232, 242))
+    pictures.append(image)
+    strip = np.concatenate([np.asarray(p, np.float32) / 255 for p in pictures], 1)
+    save("led_agency", strip)
+
+
+def view(name, x0, y0, x1, y1, w, h, exposure=1.0, saturation=1.0, focus=0.0):
+    """A part of a panorama as a camera would take it, 0..1."""
+    a = np.nan_to_num(np.load(os.path.join(os.path.dirname(PANORAMA), name + "_1k.npy")).astype(np.float32), nan=1e3, posinf=1e3)
+    height, width = a.shape[:2]
+    a = a[int(height * y0):int(height * y1), int(width * x0):int(width * x1)].clip(0, 1e3)
+    a = np.stack([np.asarray(Image.fromarray(a[..., i]).resize((w, h), Image.BICUBIC)) for i in range(3)], -1).clip(0)
+    a = a / max(np.percentile(a, 70), 1e-4) * 0.5 * exposure
+    a = a * (1 + a / 9) / (1 + a)
+    grey = a.mean(-1, keepdims=True)
+    a = np.clip(grey + (a - grey) * saturation, 0, 1) ** (1 / 2.2)
+    return blur(a, focus) if focus else a
+
+
+def font(name, size):
+    return ImageFont.truetype(os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", name), size)
+
+
+def printed(a, seed, contrast=0.9, paper=(0.95, 0.925, 0.87)):
+    """Ink on paper: soft blacks, warm whites and grain."""
+    grain = np.random.default_rng(seed).normal(0, 0.028, a.shape[:2])[..., None]
+    return np.clip(0.055 + (np.clip(a, 0, 1) * contrast + grain) * np.array(paper), 0, 1)
+
+
+def mono(a, strength=1.0):
+    grey = (a * np.array([0.4, 0.42, 0.18])).sum(-1, keepdims=True)
+    grey = np.clip(0.5 + (grey - 0.5) * 1.25, 0, 1)
+    return a * (1 - strength) + grey * strength
+
+
+def prints():
+    """What hangs on the walls of the podcast rooms and the sleeves of their
+    records, in one sheet; build_models.py cuts it (PRINTS)."""
+    sheet = np.ones((1536, 2048, 3), np.float32)
+
+    def put(x, y, a):
+        sheet[y:y + a.shape[0], x:x + a.shape[1]] = a
+
+    def lay(w, h, ground, paint):
+        image = ground if isinstance(ground, Image.Image) else Image.new("RGB", (w, h), ground)
+        paint(ImageDraw.Draw(image))
+        return np.asarray(image, np.float32) / 255
+    put(0, 0, printed(mono(view("lakeside_sunrise", 0.50, 0.33, 0.80, 0.73, 768, 512, 0.8)), 1))
+    put(768, 0, printed(view("autumn_forest_01", 0.17, 0.08, 0.36, 0.65, 512, 768, 0.75, 0.75), 2))
+    put(0, 512, printed(view("small_harbour_sunset", 0.40, 0.30, 0.78, 0.68, 768, 512, 0.8, 0.8), 3))
+
+    def poster(draw):
+        heavy, plain = "framd.ttf", "georgia.ttf"
+        for i, line in enumerate(("Tuesday", "night", "sessions")):
+            draw.text((40, 48 + i * 128), line, font=font(heavy, 118), fill=(158, 52, 30))
+        draw.rectangle((40, 474, 472, 480), fill=(44, 36, 32))
+        for i, line in enumerate(("Four bands, one room", "Doors at eight", "Bring a friend")):
+            draw.text((40, 506 + i * 58), line, font=font(plain, 42), fill=(44, 36, 32))
+    put(1280, 0, printed(lay(512, 768, (238, 224, 196), poster), 4))
+
+    def title(text, size, xy, ink, face="georgiab.ttf"):
+        return lambda draw: draw.text(xy, text, font=font(face, size), fill=ink)
+
+    def picture(a):
+        return Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8))
+    put(1792, 0, printed(lay(256, 256, picture(mono(view("kiara_8_sunset", 0.55, 0.30, 0.72, 0.64, 256, 256, 0.7))),
+                             title("Slow Water", 38, (18, 16), (242, 226, 190))), 5))
+
+    def stripes(draw):
+        for i, color in enumerate(((150, 48, 28), (196, 92, 36), (226, 152, 58), (238, 204, 128))):
+            draw.rectangle((0, 116 + i * 24, 256, 128 + i * 24), fill=color)
+        draw.text((18, 24), "Low Tide", font=font("framd.ttf", 48), fill=(240, 220, 180))
+    put(1792, 256, printed(lay(256, 256, (36, 58, 56), stripes), 6))
+
+    def names(draw):
+        for i, line in enumerate(("Marta", "& the", "Evenings")):
+            draw.text((18, 34 + i * 58), line, font=font("georgiaz.ttf", 48), fill=(52, 30, 22))
+    put(1792, 512, printed(lay(256, 256, (222, 162, 64), names), 7))
+    put(768, 768, printed(lay(512, 512, picture(view("kiara_8_sunset", 0.52, 0.25, 0.75, 0.71, 512, 512, 0.8, 1.05)),
+                              title("Kitchen Radio", 60, (34, 406), (250, 232, 200))), 8))
+    save("podcast_prints", sheet[:1280])
+
+
+def podcast_views():
+    """The painting on the living room's screen, the old television's picture
+    and the garden behind the living room's window."""
+    canvas = Image.open(os.path.join(os.path.dirname(PANORAMA), "fancy_picture_frame_01_canvas_diff_1k.png")).convert("RGB")
+    canvas = canvas.crop((34, 250, 990, 788)).resize((1280, 720), Image.LANCZOS)
+    a = np.asarray(canvas, np.float32) / 255
+    save("podcast_painting", np.clip((a - 0.06) * 1.12, 0, 1) * np.array([1.0, 0.95, 0.86]))
+    w, h = 640, 480
+    u, v = field(w, h)
+    a = view("kiara_8_sunset", 0.46, 0.22, 0.78, 0.62, w, h, 0.8, 1.0, 1.4)
+    a = a * np.array([1.0, 0.86, 0.66]) + np.array([0.05, 0.04, 0.03])
+    a = a * (0.95 + 0.05 * np.cos(v * h * np.pi / 2))[..., None]
+    corner = np.clip(1.12 - 1.5 * ((u - 0.5) ** 2 + (v - 0.5) ** 2), 0, 1)
+    save("podcast_television", a * corner[..., None])
+    save("garden_view", np.clip(view("garden_nook", 0.05, 0.18, 0.50, 0.66, 1024, 640, 1.9, 0.85, 5.0), 0, 1) * np.array([1.0, 0.95, 0.82]))
+
+
+for draw_ in (news_wall, stage_walls, city_night, panorama_morning, news_loop, news_centre, affairs_wall, agency_screens,
+              prints, podcast_views):
+    if not ONLY or draw_.__name__ in ONLY:
+        draw_()
 print("pictures written to", OUT)

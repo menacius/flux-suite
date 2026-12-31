@@ -21,6 +21,7 @@
 #include "title-localization.h"
 #include "title-logger.h"
 #include "title-preview-renderer.h"
+#include "ticker-runtime.h"
 #include "timecode-spinbox.h"
 #include "obs-title-preview-renderer.h"
 #include "title-source.h"
@@ -193,12 +194,18 @@ int main(int argc, char **argv)
         QStringLiteral("Only these templates, as 1801,1802."),
         QStringLiteral("ids"));
     builtin_preview_ids_option.setFlags(QCommandLineOption::HiddenFromHelp);
+    QCommandLineOption builtin_preview_times_option(
+        QStringLiteral("builtin-preview-times"),
+        QStringLiteral("Only these moments, in seconds, as 0.2,0.4."),
+        QStringLiteral("times"));
+    builtin_preview_times_option.setFlags(QCommandLineOption::HiddenFromHelp);
     parser.addOptions({title_option, hosted_option, config_option, scope_option,
                        data_option, preferences_option, obs_bin_option,
                        graphics_smoke_option, host_width_option,
                        host_height_option, host_fps_num_option,
                        host_fps_den_option, builtin_previews_option,
-                       builtin_preview_ids_option});
+                       builtin_preview_ids_option,
+                       builtin_preview_times_option});
     parser.addPositionalArgument(
         QStringLiteral("project-file"),
         QStringLiteral("Flux Motion project, title or packed title to open."),
@@ -461,6 +468,19 @@ int main(int argc, char **argv)
                 ++failures;
             }
         };
+        /* A ticker follows the clock and starts off the frame: a still shows
+         * it with its text in view, and clocks at the time they carry. */
+        const auto settle_time = [](Title &title) {
+            for (const auto &layer : title.layers)
+                if (layer->type == LayerType::Ticker) {
+                    layer->ticker_playback_mode =
+                        static_cast<int>(TickerPlaybackMode::CustomPlayback);
+                    layer->ticker_completion = 47.0;
+                } else if (layer->type == LayerType::Clock &&
+                           !layer->text_content.empty()) {
+                    layer->type = LayerType::Text;
+                }
+        };
         std::vector<fxm::templates::BuiltinTemplate> entries;
         const QStringList ids = parser.value(builtin_preview_ids_option)
                                     .split(QLatin1Char(','), Qt::SkipEmptyParts);
@@ -472,8 +492,16 @@ int main(int argc, char **argv)
             title.id = "builtin-preview-" + std::to_string(entry.id);
             title.name = entry.title;
             fxm::templates::build_builtin_template(title, entry.id, entry.default_name);
+            settle_time(title);
             const QString base = QString::number(entry.id) + QLatin1Char('-') +
                 QFileInfo(QString::fromUtf8(entry.file_name)).completeBaseName();
+            const QStringList moments = parser.value(builtin_preview_times_option)
+                                            .split(QLatin1Char(','), Qt::SkipEmptyParts);
+            if (!moments.isEmpty()) {
+                for (const QString &moment : moments)
+                    save(title, moment.toDouble(), base + QStringLiteral("-at%1").arg(moment));
+                continue;
+            }
             if (title.graphic_type == TitleGraphicType::Stinger) {
                 for (const double time : {0.35, 0.6, 0.8, 1.05, 1.3})
                     save(title, time, base + QStringLiteral("-t%1").arg(int(time * 100), 3, 10, QLatin1Char('0')));
@@ -500,17 +528,20 @@ int main(int argc, char **argv)
             }
             save(title, time, base);
         }
+        if (parser.isSet(builtin_preview_times_option))
+            entries.clear();
         /* Every template through the preview renderer the library uses, in
          * the library's order, so a shared render session is exercised. */
         for (const auto &entry : entries) {
             Title title;
             title.id = "builtin-lib-" + std::to_string(entry.id);
             fxm::templates::build_builtin_template(title, entry.id, entry.default_name);
+            settle_time(title);
             const double time = title.playback_mode == 2 ? title.pause_time
                 : (title.playback_mode == 1 ? title.loop_start : title.duration * 0.5);
             const QImage image = render_title_to_image(
                 title, std::clamp(time, 0.0, std::max(0.0, title.duration)));
-            if (entry.id >= 1800 && !image.isNull())
+            if (entry.id / 100 == 18 && !image.isNull())
                 image.save(folder.filePath(QStringLiteral("lib-%1.png").arg(entry.id)));
             /* The preview the library stores, as bundled in data/template-previews. */
             if (image.isNull() ||
@@ -523,7 +554,7 @@ int main(int argc, char **argv)
         /* Virtual sets again through a .fxmt file, the way the template
          * library installs and the editor opens them. */
         for (const auto &entry : entries) {
-            if (entry.id < 1800 || entry.id % 100 >= 90)
+            if (entry.id / 100 != 18 || entry.id % 100 >= 90)
                 continue;
             auto &store = TitleDataStore::instance();
             auto built = store.create_title(entry.title);
