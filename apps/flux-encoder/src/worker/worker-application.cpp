@@ -310,7 +310,7 @@ bool WorkerApplication::runFfmpegAttempt(const QString &ffmpeg,
                 ? QString::fromUtf8(renderer.readAllStandardError()).trimmed()
                 : rendererDiagnostic;
             *errorMessage = rendererError.isEmpty()
-                ? QStringLiteral("Flux Motion renderer exited with code %1").arg(rendererExitCode)
+                ? QStringLiteral("The project's renderer exited with code %1").arg(rendererExitCode)
                 : rendererError;
         } else {
             *errorMessage = lastDiagnostic.isEmpty()
@@ -357,13 +357,13 @@ int WorkerApplication::run(const QString &jobFile)
         if (renderFormat.width <= 0 || renderFormat.height <= 0 ||
             renderFormat.frameRate <= 0.0) {
             emitJson({{"type", "error"},
-                      {"message", "The Flux Motion project format could not be read"}});
+                      {"message", "The project's format could not be read"}});
             return 5;
         }
         renderExecutable = locateRenderProviderExecutable(job.providerId);
         if (renderExecutable.isEmpty()) {
             emitJson({{"type", "error"},
-                      {"message", "The Flux Motion headless render provider is not installed"}});
+                      {"message", "The renderer for this project is not installed"}});
             return 5;
         }
         const qint64 startMs = qMax<qint64>(0, job.profileSnapshot.trimStartMs);
@@ -399,7 +399,7 @@ int WorkerApplication::run(const QString &jobFile)
             return 5;
         }
         const QString audioPath = renderedAudioDirectory->filePath(
-            QStringLiteral("flux-motion-audio.wav"));
+            QStringLiteral("rendered-audio.wav"));
         const qint64 startMs = qMax<qint64>(0, job.profileSnapshot.trimStartMs);
         const qint64 sourceDuration = renderFormat.durationMs > 0
             ? renderFormat.durationMs : job.durationMs;
@@ -410,17 +410,19 @@ int WorkerApplication::run(const QString &jobFile)
             job, renderExecutable, audioPath, startMs, requestedDuration,
             job.profileSnapshot.sampleRate > 0
                 ? job.profileSnapshot.sampleRate : 48000);
-        emitJson({{"type", "log"}, {"message", "Rendering Flux Motion audio"}});
+        emitJson({{"type", "log"}, {"message", "Rendering the project's audio"}});
         QProcess audioRenderer;
         audioRenderer.setProgram(renderExecutable);
         audioRenderer.setArguments(audioArguments);
         audioRenderer.start();
         if (!audioRenderer.waitForStarted(15000) ||
-            !audioRenderer.waitForFinished(300000)) {
+            /* A long film takes longer; never longer than itself. */
+            !audioRenderer.waitForFinished(int(qBound<qint64>(
+                300000, requestedDuration, 24LL * 3600 * 1000)))) {
             audioRenderer.kill();
             audioRenderer.waitForFinished();
             emitJson({{"type", "error"},
-                      {"message", "Flux Motion audio renderer did not finish"}});
+                      {"message", "The audio renderer did not finish"}});
             return 5;
         }
         const QString audioDiagnostics = QString::fromUtf8(
@@ -429,7 +431,7 @@ int WorkerApplication::run(const QString &jobFile)
             audioRenderer.exitCode() != 0 || !QFileInfo::exists(audioPath)) {
             emitJson({{"type", "error"},
                       {"message", audioDiagnostics.isEmpty()
-                          ? QStringLiteral("Flux Motion audio rendering failed")
+                          ? QStringLiteral("Audio rendering failed")
                           : audioDiagnostics.right(1000)}});
             return 5;
         }

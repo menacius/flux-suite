@@ -9,7 +9,6 @@
 #include "scene.h"
 #include "sources/source.h"
 #include "video-effects.h"
-#include "sources/virtual-set-source.h"
 
 #include <functional>
 #include <future>
@@ -126,8 +125,9 @@ private:
                    const std::string &owner);
     const SourcePicture *picture(SourceFrameContext &frame, SourceId id, const SourceLookup &sources,
                                  bool toneMapHdr = false);
-    /* A scene shown inside a virtual set, drawn at the canvas's size. */
-    VirtualSetSource::Input setInput(SourceFrameContext &frame, SceneId scene, const SourceLookup &sources,
+    /* A scene shown inside a source (a virtual set, say), drawn at the
+     * canvas's size. */
+    Source::SceneInput setInput(SourceFrameContext &frame, SceneId scene, const SourceLookup &sources,
                                      bool toneMapHdr);
     /* A scene source: the scene's layers drawn as one picture of the canvas,
      * into a texture of width x height (the canvas's size, or smaller where

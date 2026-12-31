@@ -61,16 +61,11 @@ public:
     static void warmViews(SourceFrameContext &frame);
 
     /* Any thread: the scenes shown in the set, in the order of setInputs. */
-    std::vector<SceneId> inputScenes() const;
+    std::vector<SceneId> inputScenes() const override;
 
-    /* A scene's picture for this frame: straight alpha, canvas units. */
-    struct Input {
-        SceneId scene = 0;
-        RGHandle texture; /* invalid: nothing to show */
-        RGTextureDesc desc;
-    };
+    using Input = SceneInput;
     /* Engine thread, before addToGraph. */
-    void setInputs(std::vector<Input> inputs) { m_inputs = std::move(inputs); }
+    void setInputs(std::vector<Input> inputs) override { m_inputs = std::move(inputs); }
 
 private:
     /* A set on the GPU, for all the sources that show it. */

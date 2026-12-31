@@ -119,9 +119,14 @@ enum class Style {
     DynamicMask,
 };
 
+thread_local double t_moment = -1;
+thread_local bool t_wait = false;
+
 /* Seconds for the effects that move; wraps hourly, so floats stay fine. */
 float clock_seconds()
 {
+    if (t_moment >= 0)
+        return float(std::fmod(t_moment, 3600.0));
     static const auto start = std::chrono::steady_clock::now();
     return float(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), 3600.0));
 }
@@ -247,6 +252,12 @@ ComPtr<ID3D12PipelineState> VideoEffects::createPipeline(const void *code, std::
     ComPtr<ID3D12PipelineState> pipeline;
     m_device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&pipeline));
     return pipeline;
+}
+
+void VideoEffects::setMoment(double seconds, bool wait)
+{
+    t_moment = seconds;
+    t_wait = wait;
 }
 
 bool VideoEffects::handles(const std::string &kind)
@@ -851,6 +862,11 @@ RGHandle VideoEffects::custom(RenderGraph &graph, const VideoFilter &filter, RGH
                 return compiled;
             });
         }
+    }
+    if (t_wait && !shader.pipeline && shader.compiling.valid()) {
+        CustomShader::Compiled compiled = shader.compiling.get();
+        shader.pipeline = compiled.pipeline;
+        set_shader_error(filter.file, compiled.error);
     }
     if (!shader.pipeline)
         return from;

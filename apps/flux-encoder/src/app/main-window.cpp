@@ -442,8 +442,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), runner_(&database
 bool MainWindow::openExportFromIpc(const QJsonObject &source,
                                    const QJsonObject &options, QString *error)
 {
-    if (source.value(QStringLiteral("application")).toString() !=
-        QStringLiteral("flux-motion")) {
+    const QString application = source.value(QStringLiteral("application")).toString();
+    const bool fromVision = application == QStringLiteral("flux-vision");
+    if (!fromVision && application != QStringLiteral("flux-motion")) {
         if (error) *error = flux_text("FluxEncoder.ThisExportSourceIsNotAFlux");
         return false;
     }
@@ -477,15 +478,39 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
         return false;
     }
 
+    const QString providerId = fromVision ? QStringLiteral("org.fluxvision.renderer")
+                                          : QStringLiteral("org.fluxmotion.renderer");
     MotionProjectSource motionSource;
-    if (!findMotionProject(storePath, projectId, &motionSource, error))
+    if (fromVision) {
+        /* Its own file for this export, and the request says what is in it. */
+        const QFileInfo file(storePath);
+        if (!file.isFile() || source.value(QStringLiteral("width")).toInt() <= 0 ||
+            source.value(QStringLiteral("height")).toInt() <= 0 ||
+            source.value(QStringLiteral("frame_rate")).toDouble() <= 0.0 ||
+            source.value(QStringLiteral("duration_ms")).toInteger() <= 0) {
+            if (error) *error = flux_text("FluxEncoder.TheFluxVisionProjectCannotBeRead");
+            return false;
+        }
+        if (locateRenderProviderExecutable(providerId).isEmpty()) {
+            if (error) *error = flux_text("FluxEncoder.TheFluxVisionRendererIsNotInstalled");
+            return false;
+        }
+        motionSource.storeFile = file.absoluteFilePath();
+        motionSource.title = {
+            {QStringLiteral("width"), source.value(QStringLiteral("width"))},
+            {QStringLiteral("height"), source.value(QStringLiteral("height"))},
+            {QStringLiteral("frame_rate"), source.value(QStringLiteral("frame_rate"))},
+            {QStringLiteral("duration"),
+             double(source.value(QStringLiteral("duration_ms")).toInteger()) / 1000.0}};
+    } else if (!findMotionProject(storePath, projectId, &motionSource, error)) {
         return false;
+    }
 
     int row = -1;
     for (int index = 0; index < jobs_.size(); ++index) {
         const QueueJob &candidate = jobs_.at(index);
         if (candidate.sourceType == QStringLiteral("render-provider") &&
-            candidate.providerId == QStringLiteral("org.fluxmotion.renderer") &&
+            candidate.providerId == providerId &&
             candidate.sourceDescriptor.value(QStringLiteral("compositionId")).toString() == projectId &&
             candidate.sourcePath == motionSource.storeFile && jobIsMutable(candidate)) {
             row = index;
@@ -509,7 +534,7 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
         job.uuid = createUuid();
         job.sourcePath = motionSource.storeFile;
         job.sourceType = QStringLiteral("render-provider");
-        job.providerId = QStringLiteral("org.fluxmotion.renderer");
+        job.providerId = providerId;
         RenderSourceDescriptor descriptor;
         descriptor.providerId = job.providerId;
         descriptor.projectUri = QUrl::fromLocalFile(motionSource.storeFile)
@@ -521,6 +546,14 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
             {QStringLiteral("projectStorePath"), QFileInfo(storePath).absoluteFilePath()},
             {QStringLiteral("externalDataMode"), QStringLiteral("snapshot")},
             {QStringLiteral("alphaMode"), QStringLiteral("straight")}};
+        if (fromVision) {
+            descriptor.renderOptions.remove(QStringLiteral("projectStorePath"));
+            descriptor.renderOptions.insert(QStringLiteral("projectFilePath"), motionSource.storeFile);
+            descriptor.renderOptions.insert(QStringLiteral("sourceWidth"), source.value(QStringLiteral("width")));
+            descriptor.renderOptions.insert(QStringLiteral("sourceHeight"), source.value(QStringLiteral("height")));
+            descriptor.renderOptions.insert(QStringLiteral("sourceFrameRate"), source.value(QStringLiteral("frame_rate")));
+            descriptor.renderOptions.insert(QStringLiteral("sourceDurationMs"), source.value(QStringLiteral("duration_ms")));
+        }
         job.sourceDescriptor = descriptor.toJson();
         job.profileSnapshot = smartProfileForSource(motionSource.storeFile);
         job.profileSnapshot.width = motionSource.title.value(QStringLiteral("width"))
@@ -529,6 +562,12 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
                                          .toInt(job.profileSnapshot.height);
         job.profileSnapshot.frameRate = motionSource.title.value(QStringLiteral("frame_rate"))
                                             .toDouble(job.profileSnapshot.frameRate);
+        const qint64 rangeStart = source.value(QStringLiteral("range_start_ms")).toInteger(-1);
+        const qint64 rangeEnd = source.value(QStringLiteral("range_end_ms")).toInteger(-1);
+        if (rangeStart >= 0 && rangeEnd > rangeStart) {
+            job.profileSnapshot.trimStartMs = rangeStart;
+            job.profileSnapshot.trimEndMs = rangeEnd;
+        }
         job.profileUuid = job.profileSnapshot.uuid;
         job.profileRevision = job.profileSnapshot.revision;
         job.durationMs = qRound64(
@@ -559,7 +598,7 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
             showNewIpcExportSettings(job);
             pendingIpcCompositionIds_.remove(projectId);
         });
-        statusBar()->showMessage(flux_text("FluxEncoder.ConfiguringFromFluxMotion")
+        statusBar()->showMessage(flux_text(fromVision ? "FluxEncoder.ConfiguringFromFluxVision" : "FluxEncoder.ConfiguringFromFluxMotion")
                                      .arg(projectName.isEmpty() ? projectId : projectName), 5000);
         if (error) error->clear();
         return true;
@@ -578,7 +617,7 @@ bool MainWindow::openExportFromIpc(const QJsonObject &source,
         if (options.value(QStringLiteral("open_settings")).toBool(true))
             QTimer::singleShot(0, this, [this, row]() { editJobExportSettings(row); });
     }
-    statusBar()->showMessage(flux_text("FluxEncoder.OpenedFromFluxMotion").arg(
+    statusBar()->showMessage(flux_text(fromVision ? "FluxEncoder.OpenedFromFluxVision" : "FluxEncoder.OpenedFromFluxMotion").arg(
                                  projectName.isEmpty() ? projectId : projectName), 5000);
     if (error) error->clear();
     return true;
@@ -1285,7 +1324,7 @@ void MainWindow::addSources(const QStringList &paths){
     for(const QString &path:paths){
         QFileInfo info(path); if(!info.isFile())continue;
         const QString suffix=info.suffix().toLower();
-        if((suffix==QStringLiteral("fxmt")||suffix==QStringLiteral("fxmp"))&&providerCatalog_&&providerCatalog_->providerForPath(path)){
+        if((suffix==QStringLiteral("fxmt")||suffix==QStringLiteral("fxmp")||suffix==QStringLiteral("fxvp"))&&providerCatalog_&&providerCatalog_->providerForPath(path)){
             QString error;if(!addRenderProjectPath(path,&error))errors<<flux_text("FluxEncoder.Text").arg(info.fileName(),error);continue;
         }
         RenderProfile p=smartProfileForSource(path);

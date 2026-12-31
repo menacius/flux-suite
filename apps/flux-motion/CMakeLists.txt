@@ -1124,6 +1124,10 @@ set(OBS_FXM_LIGHTWEIGHT_PLUGIN_SOURCES
     ${OBS_FXM_OBS_PLUGIN_SOURCE_MODULES}
 )
 
+if(MSVC)
+    target_compile_options(flux-motion PRIVATE /bigobj)
+endif()
+
 add_library(flux-motion-obs-plugin MODULE
     ${OBS_FXM_LIGHTWEIGHT_PLUGIN_SOURCES})
 target_include_directories(flux-motion-obs-plugin PRIVATE
@@ -1318,7 +1322,8 @@ set(OBS_FXM_STANDALONE_RENDERER_SOURCES ${OBS_FXM_STANDALONE_EDITOR_SOURCES})
 list(REMOVE_ITEM OBS_FXM_STANDALONE_RENDERER_SOURCES Editor/main.cpp)
 list(APPEND OBS_FXM_STANDALONE_RENDERER_SOURCES Renderer/main.cpp
     Renderer/broadcaster-title-server.cpp
-    Renderer/broadcaster-title-data.cpp)
+    Renderer/broadcaster-title-data.cpp
+    Renderer/vision-frame-server.cpp)
 add_executable(flux-motion-renderer WIN32
     ${OBS_FXM_STANDALONE_RENDERER_SOURCES}
     ${OBS_FXM_SHARED_HEADERS}

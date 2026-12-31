@@ -136,6 +136,17 @@ if(FLUX_ENCODER_BUILD_TESTS)
         flux-encoder-core flux-encoder-widgets Qt6::Widgets Qt6::Network)
     add_test(NAME flux-encoder-startup-ipc-preset-test
         COMMAND flux-encoder-startup-ipc-preset-test)
+    # By hand: takes one export from Flux Vision and encodes it to a file given.
+    add_executable(flux-encoder-vision-export-smoke
+        tests/vision-export-smoke.cpp
+        src/app/export-ipc-server.cpp
+        src/app/main-window.cpp
+        src/app/profile-editor-dialog.cpp
+        src/app/metadata-export-dialog.cpp
+        ${FLUX_ENCODER_RESOURCES})
+    target_include_directories(flux-encoder-vision-export-smoke PRIVATE src)
+    target_link_libraries(flux-encoder-vision-export-smoke PRIVATE
+        flux-encoder-core flux-encoder-widgets Qt6::Widgets Qt6::Network)
     set_tests_properties(flux-encoder-startup-ipc-preset-test PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;FLUX_ENCODER_SKIP_RUNTIME_PROBES=1"
         TIMEOUT 30)

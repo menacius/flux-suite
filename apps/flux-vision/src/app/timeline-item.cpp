@@ -1,0 +1,1242 @@
+#include "timeline-item.h"
+
+#include "theme-manager.h"
+
+#include <QCursor>
+#include <QGuiApplication>
+#include <QMimeData>
+#include <QPainter>
+#include <QPainterPath>
+#include <QStyleHints>
+
+#include <algorithm>
+#include <cmath>
+
+namespace flux::vision {
+
+namespace {
+
+constexpr double kEdge = 7, kVideoRow = 56, kAudioRow = 48, kSplit = 8, kTitle = 16;
+constexpr double kLoud = 15, kQuiet = -40; /* the volume line's range, dB */
+
+QColor token(const char *name) { return QColor(ThemeManager::instance()->tokens().value(QLatin1String(name)).toString()); }
+
+struct Label {
+    const char *id, *name, *color;
+};
+const Label kLabels[] = {
+    {"blue", QT_TRANSLATE_NOOP("Labels", "Blue"), "#3f6fb5"},     {"teal", QT_TRANSLATE_NOOP("Labels", "Teal"), "#2f8f8b"},
+    {"green", QT_TRANSLATE_NOOP("Labels", "Green"), "#3f8a55"},   {"yellow", QT_TRANSLATE_NOOP("Labels", "Yellow"), "#a88a2c"},
+    {"orange", QT_TRANSLATE_NOOP("Labels", "Orange"), "#b36a2e"}, {"red", QT_TRANSLATE_NOOP("Labels", "Red"), "#ad4640"},
+    {"pink", QT_TRANSLATE_NOOP("Labels", "Pink"), "#a84f85"},     {"violet", QT_TRANSLATE_NOOP("Labels", "Violet"), "#7357b8"},
+    {"gray", QT_TRANSLATE_NOOP("Labels", "Grey"), "#66666f"},
+};
+
+QString label_for(const QString &kind)
+{
+    static const QHash<QString, QString> of{
+        {QStringLiteral("title"), QStringLiteral("violet")},   {QStringLiteral("virtual_set"), QStringLiteral("pink")},
+        {QStringLiteral("sequence"), QStringLiteral("teal")},  {QStringLiteral("multicam"), QStringLiteral("orange")},
+        {QStringLiteral("image"), QStringLiteral("yellow")},   {QStringLiteral("adjustment"), QStringLiteral("gray")},
+        {QStringLiteral("color"), QStringLiteral("gray")},     {QStringLiteral("bars"), QStringLiteral("gray")},
+        {QStringLiteral("audio"), QStringLiteral("green")}};
+    return of.value(kind, QStringLiteral("blue"));
+}
+
+} // namespace
+
+QVariantList TimelineItem::labels()
+{
+    QVariantList list;
+    for (const Label &label : kLabels)
+        list.append(QVariantMap{{QStringLiteral("id"), QLatin1String(label.id)},
+                                {QStringLiteral("name"), QCoreApplication::translate("Labels", label.name)},
+                                {QStringLiteral("color"), QLatin1String(label.color)}});
+    return list;
+}
+
+QColor TimelineItem::labelColor(const QString &label, const QString &kind)
+{
+    const QString id = label.isEmpty() ? label_for(kind) : label;
+    for (const Label &l : kLabels)
+        if (id == QLatin1String(l.id))
+            return QColor(QLatin1String(l.color));
+    return QColor(QStringLiteral("#3f6fb5"));
+}
+
+TimelineItem::TimelineItem(QQuickItem *parent) : QQuickPaintedItem(parent)
+{
+    setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
+    setAcceptHoverEvents(true);
+    setFlag(ItemAcceptsDrops);
+    setFlag(ItemIsFocusScope);
+    setOpaquePainting(true);
+    setAntialiasing(true);
+    Editor *editor = Editor::instance();
+    const auto repaint = [this] { QQuickPaintedItem::update(); };
+    connect(editor, &Editor::sequenceChanged, this, [this] {
+        layout();
+        emit viewChanged();
+        QQuickPaintedItem::update();
+    });
+    connect(editor, &Editor::mediaChanged, this, repaint);
+    connect(editor, &Editor::selectionChanged, this, repaint);
+    connect(editor, &Editor::drawn, this, repaint);
+    connect(editor, &Editor::toolChanged, this, repaint);
+    connect(ThemeManager::instance(), &ThemeManager::changed, this, repaint);
+    connect(editor, &Editor::positionChanged, this, [this, editor] {
+        /* While it plays, the next page when the playhead leaves this one. */
+        if (editor->playing() && m_doing == Doing::Nothing) {
+            const double x = xOf(double(editor->position()));
+            if (x > width() - 4 || x < 0)
+                setOrigin(double(editor->position()) - (editor->speed() < 0 ? width() / m_zoom * 0.95 : 0));
+        }
+        emit playheadChanged();
+    });
+    connect(editor, &Editor::fileChanged, this, [this, path = QString(), first = true]() mutable {
+        /* Another project: from its start, all of it in view. */
+        const QString now = Editor::instance()->projectPath();
+        if (!first && now == path)
+            return;
+        first = false;
+        path = now;
+        QMetaObject::invokeMethod(this, &TimelineItem::fit, Qt::QueuedConnection);
+    });
+    m_scroller.setInterval(30);
+    connect(&m_scroller, &QTimer::timeout, this, [this] {
+        /* A drag held at an end of the view goes on. */
+        const double out = m_last.x() > width() - 12 ? m_last.x() - width() + 12 : m_last.x() < 12 ? m_last.x() - 12 : 0;
+        if (out == 0)
+            return;
+        const double before = m_origin;
+        setOrigin(m_origin + std::clamp(out, -40.0, 40.0) / m_zoom);
+        if (m_origin != before)
+            update(m_last, QGuiApplication::queryKeyboardModifiers());
+    });
+    layout();
+}
+
+/* ---- where things are ---- */
+
+void TimelineItem::layout()
+{
+    const Sequence *s = Editor::instance()->active();
+    QList<Row> rows;
+    double y = 0;
+    if (s) {
+        const QList<int> video = s->rows(true), audio = s->rows(false);
+        for (qsizetype i = video.size(); i-- > 0;) {
+            const Track &track = s->tracks[video[i]];
+            const double h = track.height > 0 ? track.height : kVideoRow;
+            rows.append({track.id, video[i], true, y, h});
+            y += h + 1;
+        }
+        m_split = y;
+        y += kSplit;
+        for (const int i : audio) {
+            const Track &track = s->tracks[i];
+            const double h = track.height > 0 ? track.height : kAudioRow;
+            rows.append({track.id, i, false, y, h});
+            y += h + 1;
+        }
+    }
+    const bool same = std::equal(rows.begin(), rows.end(), m_rows.begin(), m_rows.end(), [](const Row &a, const Row &b) {
+        return a.id == b.id && a.y == b.y && a.height == b.height && a.track == b.track;
+    });
+    m_rows = rows;
+    if (!same || m_height != y) {
+        m_height = y;
+        emit rowsChanged();
+        setTop(m_top);
+    }
+}
+
+QVariantList TimelineItem::rows() const
+{
+    QVariantList list;
+    for (const Row &row : m_rows)
+        list.append(QVariantMap{{QStringLiteral("id"), row.id}, {QStringLiteral("y"), row.y},
+                                {QStringLiteral("height"), row.height}, {QStringLiteral("video"), row.video}});
+    return list;
+}
+
+double TimelineItem::span() const
+{
+    const Sequence *s = Editor::instance()->active();
+    const double shown = width() / m_zoom;
+    return std::max(s ? double(s->length()) + shown * 0.6 : 0.0, m_origin + shown);
+}
+
+double TimelineItem::playheadX() const { return xOf(double(Editor::instance()->position())); }
+
+void TimelineItem::moved()
+{
+    emit viewChanged();
+    emit playheadChanged();
+    QQuickPaintedItem::update();
+}
+
+void TimelineItem::setZoom(double zoom)
+{
+    zoom = std::clamp(zoom, 0.0005, 60.0);
+    if (zoom == m_zoom)
+        return;
+    m_zoom = zoom;
+    moved();
+}
+
+void TimelineItem::setOrigin(double origin)
+{
+    origin = std::max(0.0, origin);
+    if (origin == m_origin)
+        return;
+    m_origin = origin;
+    moved();
+}
+
+void TimelineItem::setTop(double top)
+{
+    top = std::clamp(top, 0.0, std::max(0.0, m_height - (height() - rulerHeight())));
+    if (top == m_top)
+        return;
+    m_top = top;
+    moved();
+}
+
+void TimelineItem::zoomBy(double factor, double x)
+{
+    /* About the playhead when it can be seen. */
+    if (x < 0) {
+        x = playheadX();
+        if (x < 0 || x > width())
+            x = width() / 2;
+    }
+    const double at = frameAt(x);
+    m_zoom = std::clamp(m_zoom * factor, 0.0005, 60.0);
+    m_origin = std::max(0.0, at - x / m_zoom);
+    moved();
+}
+
+void TimelineItem::fit()
+{
+    const Sequence *s = Editor::instance()->active();
+    const double length = s && s->length() > 0 ? double(s->length()) : 25.0 * 60;
+    m_origin = 0;
+    m_zoom = std::clamp((width() - 40) / length, 0.0005, 60.0);
+    moved();
+}
+
+void TimelineItem::geometryChange(const QRectF &now, const QRectF &before)
+{
+    QQuickPaintedItem::geometryChange(now, before);
+    setTop(m_top);
+    emit viewChanged();
+}
+
+double TimelineItem::volumeY(const Clip &clip, double time, const Row &row) const
+{
+    const double db = std::clamp(clip.param(QStringLiteral("volume"), time), kQuiet, kLoud);
+    return kTitle + (row.height - kTitle - 2) * (kLoud - db) / (kLoud - kQuiet);
+}
+
+TimelineItem::Hit TimelineItem::hitAt(QPointF at) const
+{
+    Hit hit;
+    hit.frame = std::max<qint64>(0, qint64(std::floor(frameAt(at.x()))));
+    const Sequence *s = Editor::instance()->active();
+    if (!s)
+        return hit;
+    if (at.y() < rulerHeight()) {
+        hit.part = Part::Ruler;
+        for (const Marker &marker : s->markers)
+            if (std::abs(xOf(double(marker.frame)) - at.x()) < 6 && at.y() > rulerHeight() - 14) {
+                hit.part = Part::Marker;
+                hit.id = marker.id;
+            }
+        return hit;
+    }
+    const double y = at.y() - rulerHeight() + m_top;
+    for (int i = 0; i < m_rows.size(); ++i) {
+        const Row &row = m_rows[i];
+        if (y < row.y || y >= row.y + row.height || row.track >= s->tracks.size())
+            continue;
+        hit.row = i;
+        const Track &track = s->tracks[row.track];
+        for (const Transition &x : track.transitions) {
+            const double a = xOf(double(x.start())), b = xOf(double(x.end()));
+            if (at.x() < a - 3 || at.x() > b + 3 || y - row.y < kTitle)
+                continue;
+            hit.id = x.id;
+            hit.part = b - a > 20 && at.x() < a + 5 ? Part::TransitionStart : b - a > 20 && at.x() > b - 5 ? Part::TransitionEnd
+                                                                                                          : Part::Transition;
+            return hit;
+        }
+        /* An edge can be taken from a little outside the clip. */
+        const Clip *best = nullptr;
+        double nearest = kEdge;
+        for (const Clip &clip : track.clips) {
+            const double a = xOf(double(clip.start)), b = xOf(double(clip.end()));
+            if (b < at.x() - kEdge || a > at.x() + kEdge)
+                continue;
+            const double reach = std::min(kEdge, (b - a) / 3);
+            const bool inside = at.x() >= a && at.x() < b;
+            const double da = std::abs(at.x() - a), db = std::abs(at.x() - b);
+            if (da < std::min(nearest, inside ? reach : 3.0)) {
+                nearest = da;
+                hit.part = Part::Start;
+                hit.id = clip.id;
+                best = &clip;
+            }
+            if (db < std::min(nearest, inside ? reach : 3.0)) {
+                nearest = db;
+                hit.part = Part::End;
+                hit.id = clip.id;
+                best = &clip;
+            }
+            if (!best && inside) {
+                hit.part = Part::Body;
+                hit.id = clip.id;
+                if (!row.video && row.height > 40 &&
+                    std::abs(volumeY(clip, clip.mediaTime(frameAt(at.x()), s->rate), row) - (y - row.y)) < 4)
+                    hit.part = Part::Volume;
+            }
+        }
+        if (hit.part == Part::None) {
+            hit.part = Part::Gap;
+        }
+        return hit;
+    }
+    return hit;
+}
+
+/* ---- drawing ---- */
+
+void TimelineItem::paint(QPainter *painter)
+{
+    QPainter &p = *painter;
+    const Sequence *s = Editor::instance()->active();
+    const QColor gutter = token("gutter"), window = token("window"), border = token("border");
+    p.fillRect(QRectF(0, 0, width(), height()), gutter);
+    if (!s)
+        return;
+    QFont font(ThemeManager::instance()->tokens().value(QStringLiteral("fontFamily")).toString());
+    font.setPixelSize(ThemeManager::instance()->tokens().value(QStringLiteral("smallFontSize")).toInt());
+    p.setFont(font);
+
+    p.save();
+    p.setClipRect(QRectF(0, rulerHeight(), width(), height() - rulerHeight()));
+    p.translate(0, rulerHeight() - m_top);
+    const double end = xOf(double(s->length()));
+    for (const Row &row : std::as_const(m_rows)) {
+        if (row.y + row.height < m_top || row.y > m_top + height() || row.track >= s->tracks.size())
+            continue;
+        const Track &track = s->tracks[row.track];
+        p.fillRect(QRectF(0, row.y, width(), row.height), window);
+        for (const Clip &clip : track.clips)
+            if (xOf(double(clip.end())) > -2 && xOf(double(clip.start)) < width() + 2)
+                paintClip(p, track, row, clip);
+        for (const Transition &x : track.transitions) {
+            const double a = xOf(double(x.start())), b = xOf(double(x.end()));
+            if (b < 0 || a > width())
+                continue;
+            const QRectF box(a, row.y + kTitle, std::max(3.0, b - a), row.height - kTitle - 1);
+            const bool chosen = x.id == Editor::instance()->selectedTransition();
+            p.setPen(QPen(chosen ? token("bright") : QColor(255, 255, 255, 90), chosen ? 1.5 : 1));
+            p.setBrush(QColor(20, 20, 26, 170));
+            p.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5));
+            p.drawLine(box.bottomLeft(), box.topRight());
+            if (const TransitionKind *kind = transition_kind(x.kind); kind && box.width() > 46) {
+                p.setPen(token("bright"));
+                p.drawText(box.adjusted(5, 0, -4, 0), Qt::AlignLeft | Qt::AlignVCenter,
+                           p.fontMetrics().elidedText(kind->name, Qt::ElideRight, int(box.width()) - 9));
+            }
+        }
+        if (track.locked)
+            p.fillRect(QRectF(0, row.y, width(), row.height), QBrush(QColor(0, 0, 0, 90), Qt::BDiagPattern));
+        if (track.hidden || track.mute)
+            p.fillRect(QRectF(0, row.y, width(), row.height), QColor(window.red(), window.green(), window.blue(), 130));
+    }
+    if (end < width())
+        p.fillRect(QRectF(end, 0, 1, m_height), border);
+    if (s->in >= 0 || s->out >= 0) {
+        QColor shade = token("accent");
+        shade.setAlpha(26);
+        const double a = xOf(double(std::max<qint64>(0, s->in))), b = s->out >= 0 ? xOf(double(s->out)) : end;
+        p.fillRect(QRectF(a, m_top, b - a, height()), shade);
+    }
+
+    if (m_dropping && (!m_dropMedia.isEmpty() || !m_dropWhat.isEmpty())) {
+        for (const Row &row : std::as_const(m_rows)) {
+            if (row.id != m_dropTrack)
+                continue;
+            QColor accent = token("accent");
+            p.setPen(QPen(accent, 1.5));
+            accent.setAlpha(60);
+            p.setBrush(accent);
+            const double a = xOf(double(m_dropFrame));
+            const double length = m_dropWhat.isEmpty() ? std::max(6.0, double(s->rate.frames(m_dropLength)) * m_zoom) : 6;
+            p.drawRect(QRectF(a, row.y + 1, length, row.height - 2));
+        }
+    }
+    if (m_doing == Doing::Marquee && m_started) {
+        QColor accent = token("accent");
+        p.setPen(accent);
+        accent.setAlpha(40);
+        p.setBrush(accent);
+        const QPointF shift(0, m_top - rulerHeight());
+        p.drawRect(QRectF(m_pressed + shift, m_last + shift).normalized());
+    }
+    p.restore();
+
+    if (m_snapped >= 0) {
+        p.setPen(QPen(token("warning"), 1, Qt::DashLine));
+        const double x = std::floor(xOf(double(m_snapped))) + 0.5;
+        p.drawLine(QPointF(x, rulerHeight()), QPointF(x, height()));
+    }
+    paintRuler(p, *s);
+}
+
+void TimelineItem::paintRuler(QPainter &p, const Sequence &s)
+{
+    const QColor muted = token("muted"), border = token("border"), strong = token("borderStrong");
+    const double h = rulerHeight();
+    p.fillRect(QRectF(0, 0, width(), h), token("raised"));
+    if (s.in >= 0 || s.out >= 0) {
+        QColor accent = token("accent");
+        accent.setAlpha(120);
+        const double a = xOf(double(std::max<qint64>(0, s.in))), b = xOf(double(s.out >= 0 ? s.out : s.length()));
+        p.fillRect(QRectF(a, h - 5, std::max(1.0, b - a), 5), accent);
+    }
+    /* A label about every 110 pixels, at a round time. */
+    const double fps = std::max(1.0, std::round(s.rate.fps()));
+    static const double steps[] = {1, 2, 5, 10, -0.5, -1, -2, -5, -10, -15, -30, -60, -120, -300, -600, -900, -1800, -3600, -7200, -18000};
+    double step = fps * 36000;
+    for (const double candidate : steps) {
+        const double frames = candidate > 0 ? candidate : std::max(1.0, std::round(-candidate * fps));
+        if (frames * m_zoom >= 110) {
+            step = frames;
+            break;
+        }
+    }
+    const int parts = step >= 10 && std::fmod(step, 10) == 0 ? 10 : step >= 5 && std::fmod(step, 5) == 0 ? 5 : step >= 2 ? 2 : 1;
+    QFont font(ThemeManager::instance()->tokens().value(QStringLiteral("monoFamily")).toString());
+    font.setPixelSize(ThemeManager::instance()->tokens().value(QStringLiteral("tinyFontSize")).toInt() + 1);
+    p.setFont(font);
+    p.setRenderHint(QPainter::Antialiasing, false);
+    for (double frame = std::floor(m_origin / step) * step; xOf(frame) < width(); frame += step) {
+        const double x = std::floor(xOf(frame)) + 0.5;
+        p.setPen(strong);
+        p.drawLine(QPointF(x, 4), QPointF(x, h));
+        for (int i = 1; i < parts; ++i) {
+            const double sub = std::floor(xOf(frame + step * i / parts)) + 0.5;
+            p.drawLine(QPointF(sub, h - (parts == 10 && i == 5 ? 9 : 5)), QPointF(sub, h));
+        }
+        p.setPen(muted);
+        p.drawText(QPointF(x + 4, 13), timecode(qint64(frame), s.rate));
+    }
+    p.fillRect(QRectF(0, h - 1, width(), 1), border);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    for (const Marker &marker : s.markers) {
+        const double x = xOf(double(marker.frame));
+        if (x < -10 || x > width() + 10)
+            continue;
+        const QColor color = labelColor(marker.color.isEmpty() ? QStringLiteral("green") : marker.color, {}).lighter(140);
+        QPainterPath flag;
+        flag.moveTo(x - 4, h - 13);
+        flag.lineTo(x + 4, h - 13);
+        flag.lineTo(x + 4, h - 6);
+        flag.lineTo(x, h - 1);
+        flag.lineTo(x - 4, h - 6);
+        flag.closeSubpath();
+        p.fillPath(flag, color);
+    }
+}
+
+void TimelineItem::paintClip(QPainter &p, const Track &track, const Row &row, const Clip &clip)
+{
+    Editor *editor = Editor::instance();
+    const Sequence &s = *editor->active();
+    const MediaItem *item = editor->project().item(clip.media);
+    const bool chosen = editor->selection().contains(clip.id);
+    const double a = xOf(double(clip.start)), b = xOf(double(clip.end()));
+    /* Only what can be seen is drawn: a long clip zoomed in is very wide. */
+    const double left = std::max(a, -20.0), right = std::min(b, width() + 20.0);
+    const QRectF box(left, row.y + 0.5, std::max(1.5, right - left), row.height - 1);
+    const QString kind = !track.video ? QStringLiteral("audio") : item ? QLatin1String(media_kind_id(item->kind)) : QString();
+    QColor color = labelColor(clip.label.isEmpty() && item ? item->label : clip.label, kind);
+    if (!ThemeManager::instance()->dark())
+        color = color.lighter(135);
+    if (!clip.enabled)
+        color = token("button");
+    p.save();
+    QPainterPath shape;
+    shape.addRoundedRect(box, 3, 3);
+    p.setClipPath(shape, Qt::IntersectClip);
+    p.fillRect(box, color.darker(track.video ? 128 : 165));
+    const QRectF body(box.x(), row.y + kTitle, box.width(), row.height - kTitle);
+    const bool missing = !item || (!item->path.isEmpty() && item->video + item->audio == 0);
+    if (item && body.height() > 14 && box.width() > 4) {
+        if (track.video)
+            paintFilm(p, clip, *item, body);
+        else
+            paintWave(p, clip, *item, body);
+    }
+    p.fillRect(QRectF(box.x(), box.y(), box.width(), kTitle), color);
+
+    if (!track.video && row.height > 40 && box.width() > 8) {
+        /* The volume, with its keyframes. */
+        const Param volume = clip.paramOf(QStringLiteral("volume"));
+        p.setPen(QPen(QColor(255, 255, 255, 170), 1));
+        const auto y = [&](double x) { return row.y + volumeY(clip, clip.mediaTime(frameAt(x), s.rate), row); };
+        if (!volume.animated()) {
+            p.drawLine(QPointF(box.left(), y(left)), QPointF(box.right(), y(left)));
+        } else {
+            QPolygonF line;
+            for (double x = box.left(); x < box.right() + 4; x += 4)
+                line << QPointF(x, y(x));
+            p.drawPolyline(line);
+            p.setBrush(token("bright"));
+            for (const Key &key : volume.keys) {
+                const double along = (clip.reverse ? clip.in - key.time : key.time - clip.in) / clip.speed;
+                const double x = a + along / s.rate.seconds(1) * m_zoom;
+                if (x > box.left() && x < box.right())
+                    p.drawEllipse(QPointF(x, y(x)), 2.5, 2.5);
+            }
+        }
+    }
+
+    /* The name stays in view as the clip scrolls. */
+    const double from = std::max(a, 0.0) + 6;
+    if (right - from > 14) {
+        QString name = clip.name.isEmpty() && item ? item->name : clip.name;
+        if (!item)
+            name = QCoreApplication::translate("Timeline", "Missing");
+        if (item && item->kind == MediaKind::Multicam && track.video)
+            name = QStringLiteral("[%1] %2").arg(clip.angle + 1).arg(item->angles.value(clip.angle).name);
+        if (std::abs(clip.speed - 1) > 1e-4 || clip.reverse)
+            name += clip.speed < 1e-3 ? QStringLiteral(" [%1]").arg(QCoreApplication::translate("Timeline", "still"))
+                                      : QStringLiteral(" [%1%2%]").arg(clip.reverse ? QStringLiteral("-") : QString()).arg(clip.speed * 100, 0, 'g', 4);
+        double x = from;
+        if (!clip.effects.isEmpty()) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(255, 255, 255, 210));
+            p.drawRoundedRect(QRectF(x, row.y + 4, 13, 9), 2, 2);
+            QFont tiny = p.font(), was = p.font();
+            tiny.setPixelSize(8);
+            tiny.setBold(true);
+            p.setFont(tiny);
+            p.setPen(color.darker(150));
+            p.drawText(QRectF(x, row.y + 4, 13, 9), Qt::AlignCenter, QStringLiteral("fx"));
+            p.setFont(was);
+            x += 18;
+        }
+        p.setPen(missing ? token("live").lighter(140) : QColor(255, 255, 255, clip.enabled ? 235 : 120));
+        p.drawText(QRectF(x, row.y + 1, right - x - 4, kTitle - 1), Qt::AlignLeft | Qt::AlignVCenter,
+                   p.fontMetrics().elidedText(name, Qt::ElideRight, int(right - x - 4)));
+    }
+    p.restore();
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(chosen ? token("bright") : QColor(0, 0, 0, 120), chosen ? 2 : 1));
+    p.drawRoundedRect(chosen ? box.adjusted(1, 0.5, -1, -1) : box, 3, 3);
+}
+
+void TimelineItem::paintFilm(QPainter &p, const Clip &clip, const MediaItem &item, const QRectF &box)
+{
+    Editor *editor = Editor::instance();
+    const Sequence &s = *editor->active();
+    if (item.kind == MediaKind::Adjustment)
+        return;
+    const bool sized = item.width > 0 && item.height > 0;
+    const double aspect = sized ? double(item.width) / item.height : double(s.width) / s.height;
+    /* A few heights only, so that resizing a row does not draw all again. */
+    const int asked = box.height() <= 40 ? 36 : box.height() <= 80 ? 72 : 144;
+    const double wide = std::max(16.0, box.height() * aspect);
+    const double a = xOf(double(clip.start));
+    const bool still = item.kind == MediaKind::Image || item.kind == MediaKind::Color || item.kind == MediaKind::Bars ||
+                       item.kind == MediaKind::Title || item.kind == MediaKind::VirtualSet;
+    /* One every so many seconds of the media: a power of two, so the same
+     * pictures serve while zooming. */
+    const double each = wide / m_zoom * s.rate.seconds(1) * clip.speed;
+    const double grid = std::pow(2.0, std::ceil(std::log2(std::max(0.05, each / 1.5))));
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    for (double x = a + std::floor((box.left() - a) / wide) * wide; x < box.right(); x += wide) {
+        if (x < a - 1)
+            continue;
+        double seconds = still ? 0 : clip.mediaTime(frameAt(x + 1), s.rate);
+        QString media = clip.media;
+        const MediaItem *shown = &item;
+        if (item.kind == MediaKind::Multicam) {
+            /* The camera that is shown, at its own time. */
+            const AngleAt there = angle_at(editor->project(), item, clip.angle, seconds, true);
+            if (!there.media)
+                continue;
+            shown = there.media;
+            media = shown->id;
+            seconds = shown->still() && shown->kind != MediaKind::Sequence && shown->kind != MediaKind::Multicam ? 0 : there.time;
+        }
+        if (!still)
+            seconds = std::max(0.0, std::round(seconds / grid) * grid);
+        if (shown->duration > 0)
+            seconds = std::min(seconds, std::max(0.0, shown->duration - 0.1));
+        const QImage image = editor->thumbnail(media, seconds, asked);
+        if (image.isNull())
+            continue;
+        QRectF place(x, box.y(), wide - 1, box.height());
+        if (shown != &item)
+            place.setWidth(std::min(place.width(), box.height() * image.width() / image.height()));
+        p.drawImage(place, image);
+    }
+}
+
+void TimelineItem::paintWave(QPainter &p, const Clip &clip, const MediaItem &item, const QRectF &box)
+{
+    Editor *editor = Editor::instance();
+    const Sequence &s = *editor->active();
+    const bool cameras = item.kind == MediaKind::Multicam;
+    if (!cameras && item.kind != MediaKind::File)
+        return;
+    const int angle = angle_of(clip, false);
+    const MediaItem *of = &item;
+    SoundPtr sound = cameras || item.path.isEmpty() ? nullptr : editor->sounds().get(item.path);
+    const double per = double(kSampleRate) / kPeakFrames; /* peaks in a second */
+    const double middle = box.center().y(), half = box.height() / 2 - 1;
+    QVarLengthArray<QLineF, 4096> lines;
+    for (double x = std::floor(box.left()) + 0.5; x < box.right(); x += 1) {
+        double seconds = clip.mediaTime(frameAt(x), s.rate), speed = clip.speed;
+        if (cameras) {
+            /* The sound that is heard there. */
+            const AngleAt there = angle_at(editor->project(), item, angle, seconds, false);
+            if (there.media != of) {
+                of = there.media;
+                sound = of && of->kind == MediaKind::File && !of->path.isEmpty() ? editor->sounds().get(of->path) : nullptr;
+            }
+            seconds = there.time;
+            speed *= there.speed;
+        }
+        if (!sound || !sound->peaks())
+            continue;
+        const Sound::Peak *peaks = sound->peaks();
+        const std::int64_t count = sound->peakCount();
+        const double step = s.rate.seconds(1) / m_zoom * speed * per;
+        double at = seconds * per;
+        if (clip.reverse)
+            at -= step;
+        const std::int64_t from = std::int64_t(std::floor(at)), to = std::max(from + 1, std::int64_t(std::ceil(at + step)));
+        if (to <= 0 || from >= count)
+            continue;
+        int low = 0, high = 0;
+        /* At most so many of them: enough for the eye when far out. */
+        const std::int64_t skip = std::max<std::int64_t>(1, (to - from) / 24);
+        for (std::int64_t i = std::max<std::int64_t>(0, from); i < std::min(count, to); i += skip) {
+            low = std::min({low, int(peaks[i].low[0]), int(peaks[i].low[1])});
+            high = std::max({high, int(peaks[i].high[0]), int(peaks[i].high[1])});
+        }
+        lines.append(QLineF(x, middle - half * high / 32767.0, x, middle - half * low / 32767.0 + 0.6));
+    }
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.setPen(QColor(255, 255, 255, 120));
+    p.drawLines(lines.constData(), int(lines.size()));
+    p.setRenderHint(QPainter::Antialiasing, true);
+}
+
+/* ---- the pointer ---- */
+
+void TimelineItem::say(const QString &text, QPointF at)
+{
+    if (text == m_hint && at == m_hintAt)
+        return;
+    m_hint = text;
+    m_hintAt = at;
+    emit hintChanged();
+}
+
+qint64 TimelineItem::snap(qint64 frame, const edit::Ids &leaveOut)
+{
+    m_snapped = -1;
+    Editor *editor = Editor::instance();
+    if (!editor->snapping())
+        return frame;
+    /* The places things were at when the drag began. */
+    const Sequence *s = editor->dragging() ? editor->dragBase().active() : editor->active();
+    QList<qint64> points = edit::snap_points(*s, leaveOut);
+    if (m_doing != Doing::Scrub)
+        points.append(editor->position());
+    points.append(0);
+    double best = 9;
+    qint64 to = frame;
+    for (const qint64 point : std::as_const(points))
+        if (const double d = std::abs(double(point - frame)) * m_zoom; d < best) {
+            best = d;
+            to = point;
+            m_snapped = point;
+        }
+    return to;
+}
+
+/* Of the moving clips, the end that is nearest to something decides. */
+qint64 TimelineItem::snapMove(qint64 by)
+{
+    const Sequence *s = Editor::instance()->dragging() ? Editor::instance()->dragBase().active() : Editor::instance()->active();
+    double best = 1e9;
+    qint64 to = by, line = -1;
+    for (const Track &track : s->tracks)
+        for (const Clip &clip : track.clips) {
+            if (!m_moving.contains(clip.id))
+                continue;
+            for (const qint64 edge : {clip.start, clip.end()}) {
+                const qint64 there = snap(edge + by, m_moving);
+                if (m_snapped < 0)
+                    continue;
+                if (const double d = std::abs(double(there - edge - by)); d < best) {
+                    best = d;
+                    to = there - edge;
+                    line = m_snapped;
+                }
+            }
+        }
+    m_snapped = line;
+    return to;
+}
+
+void TimelineItem::setCursorFor(const Hit &hit, Qt::KeyboardModifiers modifiers)
+{
+    const QString tool = Editor::instance()->tool();
+    const bool edge = hit.part == Part::Start || hit.part == Part::End;
+    Qt::CursorShape shape = Qt::ArrowCursor;
+    if (hit.part == Part::Ruler)
+        shape = Qt::ArrowCursor;
+    else if (hit.part == Part::Marker)
+        shape = Qt::PointingHandCursor;
+    else if (tool == QLatin1String("razor"))
+        shape = hit.id ? Qt::SplitVCursor : Qt::ForbiddenCursor;
+    else if (tool == QLatin1String("slip") || tool == QLatin1String("slide"))
+        shape = hit.id ? Qt::SizeHorCursor : Qt::ForbiddenCursor;
+    else if (tool == QLatin1String("track"))
+        shape = Qt::PointingHandCursor;
+    else if (hit.part == Part::TransitionStart || hit.part == Part::TransitionEnd)
+        shape = Qt::SizeHorCursor;
+    else if (edge)
+        shape = tool == QLatin1String("ripple") || (modifiers & Qt::ControlModifier) ? Qt::SplitHCursor : Qt::SizeHorCursor;
+    else if (hit.part == Part::Volume)
+        shape = Qt::SizeVerCursor;
+    setCursor(shape);
+}
+
+void TimelineItem::hoverMoveEvent(QHoverEvent *event)
+{
+    if (m_doing == Doing::Nothing)
+        setCursorFor(hitAt(event->position()), event->modifiers());
+}
+
+void TimelineItem::hoverLeaveEvent(QHoverEvent *) { unsetCursor(); }
+
+void TimelineItem::mousePressEvent(QMouseEvent *event)
+{
+    Editor *editor = Editor::instance();
+    const Sequence *s = editor->active();
+    forceActiveFocus(Qt::MouseFocusReason);
+    if (!s || m_doing != Doing::Nothing)
+        return;
+    m_pressed = m_last = event->position();
+    m_started = false;
+    m_snapped = -1;
+    const Hit hit = m_grabbed = hitAt(m_pressed);
+    const Qt::KeyboardModifiers modifiers = event->modifiers();
+    const QString tool = editor->tool();
+    event->accept();
+
+    if (event->button() == Qt::MiddleButton) {
+        m_doing = Doing::Pan;
+        m_panFrom = m_origin;
+        m_topFrom = m_top;
+        return;
+    }
+    if (event->button() == Qt::RightButton) {
+        const bool clip = hit.part == Part::Body || hit.part == Part::Start || hit.part == Part::End || hit.part == Part::Volume;
+        const bool transition = hit.part == Part::Transition || hit.part == Part::TransitionStart || hit.part == Part::TransitionEnd;
+        if (clip && !editor->selection().contains(hit.id))
+            editor->select(editor->together({hit.id}));
+        else if (transition)
+            editor->selectTransition(hit.id);
+        emit menuRequested(clip ? QStringLiteral("clip")
+                           : transition ? QStringLiteral("transition")
+                           : hit.part == Part::Marker ? QStringLiteral("marker")
+                           : hit.part == Part::Ruler ? QStringLiteral("ruler")
+                                                     : QStringLiteral("empty"),
+                           clip || transition || hit.part == Part::Marker ? hit.id : hit.row >= 0 ? m_rows[hit.row].id : 0,
+                           m_pressed.x(), m_pressed.y());
+        return;
+    }
+
+    if (hit.part == Part::Ruler) {
+        m_doing = Doing::Scrub;
+        m_scroller.start();
+        editor->seek(snap(qint64(std::lround(frameAt(m_pressed.x()))), {}), true);
+        m_snapped = -1;
+        return;
+    }
+    if (hit.part == Part::Marker) {
+        m_doing = Doing::MarkerMove;
+        for (const Marker &marker : s->markers)
+            if (marker.id == hit.id) {
+                m_from = marker.frame;
+                editor->seek(marker.frame);
+            }
+        return;
+    }
+    const bool locked = hit.row >= 0 && s->tracks[m_rows[hit.row].track].locked;
+    if (tool == QLatin1String("track")) {
+        edit::Ids all;
+        for (const Track &track : s->tracks)
+            for (const Clip &clip : track.clips)
+                if (!track.locked && clip.end() > hit.frame &&
+                    (!(modifiers & Qt::ShiftModifier) || (hit.row >= 0 && track.id == m_rows[hit.row].id)))
+                    all.insert(clip.id);
+        editor->select(all);
+        m_moving = all;
+        m_doing = all.isEmpty() ? Doing::Nothing : Doing::Move;
+        return;
+    }
+    if (hit.part == Part::Transition || hit.part == Part::TransitionStart || hit.part == Part::TransitionEnd) {
+        editor->selectTransition(hit.id);
+        if (hit.part != Part::Transition && !locked) {
+            m_doing = Doing::Resize;
+            for (const Transition &x : s->tracks[m_rows[hit.row].track].transitions)
+                if (x.id == hit.id)
+                    m_from = hit.part == Part::TransitionStart ? x.start() : x.end();
+        }
+        return;
+    }
+    if (hit.id && !locked && tool == QLatin1String("razor")) {
+        const qint64 at = snap(qint64(std::lround(frameAt(m_pressed.x()))), {});
+        m_snapped = -1;
+        edit::Ids clips = editor->together({hit.id});
+        if (modifiers & Qt::ShiftModifier)
+            for (const Track &track : s->tracks)
+                if (const Clip *clip = track.clipAt(at); clip && !track.locked)
+                    clips.insert(clip->id);
+        editor->change(Editor::tr("Cut"), [&](Project &project, Sequence &q) { edit::razor(project, q, at, clips); });
+        return;
+    }
+    if (hit.id && !locked && (tool == QLatin1String("slip") || tool == QLatin1String("slide"))) {
+        if (!editor->selection().contains(hit.id))
+            editor->select(editor->together({hit.id}));
+        m_doing = tool == QLatin1String("slip") ? Doing::Slip : Doing::Slide;
+        m_moving = editor->together({hit.id});
+        return;
+    }
+    if ((hit.part == Part::Start || hit.part == Part::End) && !locked) {
+        const Clip *clip = s->clip(hit.id);
+        m_edge = hit.part == Part::Start ? edit::Edge::Start : edit::Edge::End;
+        m_from = hit.part == Part::Start ? clip->start : clip->end();
+        m_trim = tool == QLatin1String("ripple") || (tool == QLatin1String("select") && (modifiers & Qt::ControlModifier)) ? edit::Trim::Ripple
+                 : tool == QLatin1String("roll") ? edit::Trim::Roll
+                                                 : edit::Trim::Normal;
+        if (!editor->selection().contains(hit.id))
+            editor->select(modifiers & Qt::AltModifier ? edit::Ids{hit.id} : editor->together({hit.id}));
+        m_doing = tool == QLatin1String("stretch") ? Doing::Stretch : Doing::Trim;
+        m_scroller.start();
+        return;
+    }
+    if (hit.part == Part::Volume && !locked && tool == QLatin1String("select")) {
+        editor->select(editor->together({hit.id}));
+        m_doing = Doing::Volume;
+        return;
+    }
+    if (hit.id) {
+        const edit::Ids group = modifiers & Qt::AltModifier ? edit::Ids{hit.id} : editor->together({hit.id});
+        m_wasSelected = editor->selection().contains(hit.id);
+        if (modifiers & Qt::ShiftModifier) {
+            editor->select(m_wasSelected ? editor->selection() - group : editor->selection() + group);
+            if (m_wasSelected)
+                return;
+        } else if (!m_wasSelected) {
+            editor->select(group);
+        }
+        if (locked)
+            return;
+        m_moving = editor->selection();
+        m_doing = Doing::Move;
+        m_scroller.start();
+        return;
+    }
+    /* Nothing there. */
+    m_before = modifiers & Qt::ShiftModifier ? editor->selection() : edit::Ids{};
+    editor->select(m_before);
+    m_doing = Doing::Marquee;
+}
+
+void TimelineItem::mouseMoveEvent(QMouseEvent *event)
+{
+    m_last = event->position();
+    if (m_doing == Doing::Nothing)
+        return;
+    if (!m_started && m_doing != Doing::Scrub && m_doing != Doing::Pan) {
+        if ((m_last - m_pressed).manhattanLength() < QGuiApplication::styleHints()->startDragDistance() / 2)
+            return;
+        m_started = true;
+    }
+    update(m_last, event->modifiers());
+}
+
+void TimelineItem::update(QPointF at, Qt::KeyboardModifiers modifiers)
+{
+    Editor *editor = Editor::instance();
+    const double moved = frameAt(at.x()) - (m_doing == Doing::Pan ? 0 : m_grabbed.frame);
+    const qint64 by = qint64(std::lround(moved));
+    const auto signedText = [&](qint64 frames) {
+        return (frames < 0 ? QStringLiteral("-") : QStringLiteral("+")) + editor->timecodeOf(std::abs(frames));
+    };
+    m_snapped = -1;
+    switch (m_doing) {
+    case Doing::Nothing:
+        return;
+    case Doing::Scrub: {
+        const qint64 frame = std::max<qint64>(0, qint64(std::lround(frameAt(at.x()))));
+        const qint64 to = modifiers & Qt::ShiftModifier ? snap(frame, {}) : frame;
+        if (to != editor->position())
+            editor->seek(to, true);
+        break;
+    }
+    case Doing::Pan:
+        setOrigin(m_panFrom - (at.x() - m_pressed.x()) / m_zoom);
+        setTop(m_topFrom - (at.y() - m_pressed.y()));
+        return;
+    case Doing::Marquee: {
+        const QRectF area = QRectF(m_pressed, at).normalized();
+        const Sequence *s = editor->active();
+        edit::Ids clips = m_before;
+        for (const Row &row : std::as_const(m_rows)) {
+            const double y = row.y - m_top + rulerHeight();
+            if (y > area.bottom() || y + row.height < area.top() || s->tracks[row.track].locked)
+                continue;
+            for (const Clip &clip : s->tracks[row.track].clips)
+                if (xOf(double(clip.start)) < area.right() && xOf(double(clip.end())) > area.left())
+                    clips.insert(clip.id);
+        }
+        editor->select(modifiers & Qt::AltModifier ? clips : editor->together(clips));
+        break;
+    }
+    case Doing::Move: {
+        const bool copying = modifiers & Qt::AltModifier, inserting = modifiers & Qt::ControlModifier;
+        if (!editor->dragging())
+            editor->beginDrag(copying ? Editor::tr("Duplicate") : Editor::tr("Move"));
+        const qint64 to = snapMove(by);
+        /* Which row it is over now, among those of its kind. */
+        int up = 0;
+        if (m_grabbed.row >= 0) {
+            const bool video = m_rows[m_grabbed.row].video;
+            const double y = at.y() - rulerHeight() + m_top;
+            int now = m_grabbed.row, first = -1, last = -1;
+            for (int i = 0; i < m_rows.size(); ++i) {
+                if (m_rows[i].video != video)
+                    continue;
+                first = first < 0 ? i : first;
+                last = i;
+                if (y >= m_rows[i].y && y < m_rows[i].y + m_rows[i].height + 1)
+                    now = i;
+            }
+            if (y < m_rows[first].y)
+                now = video ? first - 1 : first; /* above the topmost: a new track */
+            if (y > m_rows[last].y + m_rows[last].height)
+                now = video ? last : last + 1;
+            up = video ? m_grabbed.row - now : now - m_grabbed.row;
+        }
+        const bool video = m_grabbed.row >= 0 && m_rows[m_grabbed.row].video;
+        const edit::Ids moving = m_moving;
+        editor->drag([&](Project &project, Sequence &s) {
+            if (up > 0) {
+                const QList<int> rows = s.rows(video);
+                int highest = 0;
+                for (int i = 0; i < rows.size(); ++i)
+                    for (const Clip &clip : std::as_const(s.tracks)[rows[i]].clips)
+                        if (moving.contains(clip.id))
+                            highest = i;
+                for (int i = int(rows.size()); i <= highest + up; ++i)
+                    edit::add_track(project, s, video);
+            }
+            if (!copying) {
+                edit::move(project, s, moving, to, video ? up : 0, video ? 0 : up, inserting);
+                return;
+            }
+            QList<edit::Placed> copies;
+            QHash<qint64, qint64> links;
+            for (const bool kind : {true, false}) {
+                const QList<int> rows = s.rows(kind);
+                for (int i = 0; i < rows.size(); ++i)
+                    for (const Clip &clip : std::as_const(s.tracks)[rows[i]].clips) {
+                        const int row = i + (kind == video ? up : 0);
+                        if (!moving.contains(clip.id) || row < 0 || row >= rows.size() || clip.start + to < 0)
+                            continue;
+                        edit::Placed copy{std::as_const(s.tracks)[rows[row]].id, clip};
+                        copy.clip.id = project.newId();
+                        copy.clip.start += to;
+                        for (Effect &effect : copy.clip.effects)
+                            effect.id = project.newId();
+                        if (clip.link) {
+                            if (!links.contains(clip.link))
+                                links[clip.link] = project.newId();
+                            copy.clip.link = links[clip.link];
+                        }
+                        copies.append(copy);
+                    }
+            }
+            edit::place(project, s, copies, inserting);
+        });
+        say(signedText(to), at);
+        break;
+    }
+    case Doing::Trim:
+    case Doing::Stretch: {
+        if (!editor->dragging())
+            editor->beginDrag(m_doing == Doing::Stretch ? Editor::tr("Rate stretch") : Editor::tr("Trim"));
+        const edit::Ids own = editor->together({m_grabbed.id});
+        const qint64 to = snap(qint64(std::lround(frameAt(at.x()) - frameAt(m_pressed.x()))) + m_from, own) - m_from;
+        const bool linked = editor->property("linking").toBool() && !(modifiers & Qt::AltModifier);
+        qint64 went = 0;
+        editor->drag([&](Project &project, Sequence &s) {
+            went = m_doing == Doing::Stretch ? edit::stretch(project, s, m_grabbed.id, m_edge, to, linked)
+                                             : edit::trim(project, s, m_grabbed.id, m_edge, to, m_trim, linked);
+        });
+        if (went != to)
+            m_snapped = -1;
+        const Clip *clip = editor->active()->clip(m_grabbed.id);
+        say(signedText(went) + (clip ? QStringLiteral("   ") + editor->timecodeOf(clip->length) : QString()), at);
+        break;
+    }
+    case Doing::Slip:
+    case Doing::Slide: {
+        if (!editor->dragging())
+            editor->beginDrag(m_doing == Doing::Slip ? Editor::tr("Slip") : Editor::tr("Slide"));
+        qint64 went = 0;
+        editor->drag([&](Project &project, Sequence &s) {
+            went = m_doing == Doing::Slip ? edit::slip(project, s, m_moving, -by) : edit::slide(project, s, m_grabbed.id, by);
+        });
+        say(signedText(went), at);
+        break;
+    }
+    case Doing::Resize: {
+        if (!editor->dragging())
+            editor->beginDrag(Editor::tr("Transition"));
+        const qint64 to = qint64(std::lround(frameAt(at.x())));
+        qint64 length = 0;
+        editor->drag([&](Project &, Sequence &s) {
+            for (Track &track : s.tracks)
+                for (const Transition &x : std::as_const(track.transitions)) {
+                    if (x.id != m_grabbed.id)
+                        continue;
+                    const bool start = m_grabbed.part == Part::TransitionStart;
+                    const qint64 half = std::max<qint64>(1, start ? x.at - to : to - x.at);
+                    /* Both sides follow when it is across the cut. */
+                    const bool both = x.before > 0 && x.after > 0 && std::abs(x.before - x.after) <= 1 && !(modifiers & Qt::ShiftModifier);
+                    edit::resize_transition(s, x.id, start || both ? half : x.before, !start || both ? half : x.after);
+                    return;
+                }
+        });
+        for (const Track &track : editor->active()->tracks)
+            for (const Transition &x : track.transitions)
+                if (x.id == m_grabbed.id)
+                    length = x.before + x.after;
+        say(editor->timecodeOf(length), at);
+        break;
+    }
+    case Doing::Volume: {
+        if (!editor->dragging())
+            editor->beginDrag(Editor::tr("Volume"));
+        const double db = -(at.y() - m_pressed.y()) / (m_rows[m_grabbed.row].height - kTitle - 2) * (kLoud - kQuiet);
+        double now = 0;
+        editor->drag([&](Project &, Sequence &s) {
+            Clip *clip = s.clip(m_grabbed.id);
+            if (!clip)
+                return;
+            Param param = clip->paramOf(QStringLiteral("volume"));
+            const auto moved = [&](double v) { return std::clamp(std::round((v + db) * 10) / 10, -60.0, kLoud); };
+            param.value = moved(param.value);
+            for (Key &key : param.keys)
+                key.value = moved(key.value);
+            now = param.at(clip->mediaTime(m_grabbed.frame, s.rate));
+            clip->params[QStringLiteral("volume")] = param;
+        });
+        say(QStringLiteral("%1 dB").arg(now, 0, 'f', 1), at);
+        break;
+    }
+    case Doing::MarkerMove: {
+        if (!editor->dragging())
+            editor->beginDrag(Editor::tr("Marker"));
+        const qint64 to = std::max<qint64>(0, qint64(std::lround(frameAt(at.x()))));
+        editor->drag([&](Project &, Sequence &s) {
+            for (Marker &marker : s.markers)
+                if (marker.id == m_grabbed.id)
+                    marker.frame = to;
+        });
+        say(editor->timecodeOf(to), at);
+        break;
+    }
+    case Doing::Edge:
+        break;
+    }
+    QQuickPaintedItem::update();
+}
+
+void TimelineItem::finish(bool keep)
+{
+    Editor *editor = Editor::instance();
+    if (editor->dragging())
+        editor->endDrag(keep);
+    m_doing = Doing::Nothing;
+    m_started = false;
+    m_snapped = -1;
+    m_scroller.stop();
+    say({}, {});
+    QQuickPaintedItem::update();
+}
+
+void TimelineItem::mouseReleaseEvent(QMouseEvent *event)
+{
+    Editor *editor = Editor::instance();
+    /* A click on one of several chosen clips chooses that one. */
+    if (m_doing == Doing::Move && !m_started && m_wasSelected && !(event->modifiers() & Qt::ShiftModifier) && m_grabbed.id &&
+        editor->tool() == QLatin1String("select"))
+        editor->select(event->modifiers() & Qt::AltModifier ? edit::Ids{m_grabbed.id} : editor->together({m_grabbed.id}));
+    finish(true);
+    setCursorFor(hitAt(event->position()), event->modifiers());
+}
+
+void TimelineItem::mouseUngrabEvent()
+{
+    if (m_doing != Doing::Nothing)
+        finish(false);
+}
+
+void TimelineItem::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    const Hit hit = hitAt(event->position());
+    Editor *editor = Editor::instance();
+    if (hit.part == Part::Marker) {
+        emit markerOpened(hit.id);
+        return;
+    }
+    /* Its second press began to move the clip. */
+    m_doing = Doing::Nothing;
+    if (hit.part == Part::Body || hit.part == Part::Volume)
+        if (const Clip *clip = editor->active()->clip(hit.id))
+            if (const MediaItem *item = editor->project().item(clip->media))
+                emit clipOpened(item->id, QLatin1String(media_kind_id(item->kind)));
+}
+
+void TimelineItem::wheelEvent(QWheelEvent *event)
+{
+    const QPoint angle = event->angleDelta();
+    if (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) {
+        const int by = angle.y() ? angle.y() : angle.x();
+        zoomBy(std::pow(1.25, by / 120.0), event->position().x());
+    } else if (angle.x() || (event->modifiers() & Qt::ShiftModifier) || m_height <= height() - rulerHeight() ||
+               event->position().y() < rulerHeight()) {
+        setOrigin(m_origin - (angle.x() ? angle.x() : angle.y()) / 120.0 * 90 / m_zoom);
+    } else {
+        setTop(m_top - angle.y() / 120.0 * 48);
+    }
+    event->accept();
+}
+
+/* ---- dropped on it ---- */
+
+void TimelineItem::dragEnterEvent(QDragEnterEvent *event)
+{
+    const QMimeData *data = event->mimeData();
+    Editor *editor = Editor::instance();
+    m_dropMedia.clear();
+    m_dropWhat.clear();
+    m_dropLength = 5;
+    if (data->hasFormat(QStringLiteral("application/x-flux-media"))) {
+        m_dropMedia = QString::fromUtf8(data->data(QStringLiteral("application/x-flux-media"))).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        double length = 0;
+        for (const QString &id : std::as_const(m_dropMedia))
+            if (const MediaItem *item = editor->project().item(id)) {
+                const double from = std::max(0.0, item->in), whole = editor->project().durationOf(*item);
+                length += item->out > from ? item->out - from : whole > 0 ? whole - from : 5;
+            }
+        m_dropLength = length;
+    } else if (data->hasFormat(QStringLiteral("application/x-flux-effect"))) {
+        /* "video|audio effect|transition <id>" */
+        m_dropWhat = QString::fromUtf8(data->data(QStringLiteral("application/x-flux-effect")));
+        m_dropAudio = m_dropWhat.startsWith(QLatin1String("audio"));
+    } else if (data->hasUrls()) {
+        m_dropMedia = {QString()};
+    } else {
+        event->ignore();
+        return;
+    }
+    m_dropping = true;
+    event->acceptProposedAction();
+}
+
+void TimelineItem::dragMoveEvent(QDragMoveEvent *event)
+{
+    const QPointF at = event->position();
+    const Sequence *s = Editor::instance()->active();
+    const Hit hit = hitAt(at);
+    m_dropTrack = 0;
+    if (!m_dropWhat.isEmpty()) {
+        if (hit.row >= 0 && m_rows[hit.row].video != m_dropAudio) {
+            const Track &track = s->tracks[m_rows[hit.row].track];
+            m_dropFrame = hit.frame;
+            const bool transition = m_dropWhat.section(QLatin1Char(' '), 1, 1) == QLatin1String("transition");
+            if (const Clip *clip = track.clipAt(hit.frame)) {
+                m_dropTrack = track.id;
+                m_dropFrame = !transition ? clip->start : hit.frame - clip->start < clip->length / 2 ? clip->start : clip->end();
+            }
+        }
+        event->setAccepted(m_dropTrack != 0);
+    } else {
+        m_dropFrame = snap(std::max<qint64>(0, qint64(std::lround(frameAt(at.x())))), {});
+        if (hit.row >= 0)
+            m_dropTrack = m_rows[hit.row].id;
+        else if (!m_rows.isEmpty())
+            m_dropTrack = (at.y() < rulerHeight() + m_split - m_top ? m_rows.first() : m_rows.last()).id;
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+        say(event->modifiers() & Qt::ControlModifier ? Editor::tr("Insert") : Editor::tr("Overwrite"), at);
+    }
+    QQuickPaintedItem::update();
+}
+
+void TimelineItem::dragLeaveEvent(QDragLeaveEvent *)
+{
+    m_dropping = false;
+    m_snapped = -1;
+    say({}, {});
+    QQuickPaintedItem::update();
+}
+
+void TimelineItem::dropEvent(QDropEvent *event)
+{
+    Editor *editor = Editor::instance();
+    const bool insert = event->modifiers() & Qt::ControlModifier;
+    if (!m_dropWhat.isEmpty() && m_dropTrack) {
+        const QString what = m_dropWhat.section(QLatin1Char(' '), 1, 1), id = m_dropWhat.section(QLatin1Char(' '), 2);
+        if (what == QLatin1String("transition")) {
+            const qint64 track = m_dropTrack, at = m_dropFrame;
+            qint64 made = 0;
+            editor->change(Editor::tr("Add a transition"), [&](Project &project, Sequence &s) {
+                made = edit::add_transition(project, s, track, at, id, std::max<qint64>(2, s.rate.frames(1)), 0, 2);
+            });
+            if (made)
+                editor->selectTransition(made);
+        } else if (const Clip *clip = editor->active()->track(m_dropTrack)->clipAt(m_dropFrame)) {
+            /* On all the chosen ones, when it is one of them. */
+            if (!editor->selection().contains(clip->id))
+                editor->select(editor->together({clip->id}));
+            editor->addEffect(id, m_dropAudio);
+        }
+    } else if (event->mimeData()->hasUrls() && !event->mimeData()->hasFormat(QStringLiteral("application/x-flux-media"))) {
+        editor->importTo(event->mimeData()->urls(), m_dropTrack, m_dropFrame, insert);
+    } else if (!m_dropMedia.isEmpty()) {
+        editor->putMedia(m_dropMedia, m_dropTrack, m_dropFrame, insert);
+    }
+    event->acceptProposedAction();
+    dragLeaveEvent(nullptr);
+    forceActiveFocus(Qt::MouseFocusReason);
+}
+
+} // namespace flux::vision

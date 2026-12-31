@@ -1,6 +1,6 @@
 # Flux Suite Installer
 
-A native Windows installer, downloader and updater for Flux Encoder, Flux Motion,
+A native Windows installer, downloader and updater for Flux Encoder, Flux Motion, Flux Broadcaster, Flux Vision
 and Flux Motion Plugin for OBS. The interface is a compact creative-suite
 dashboard with per-product state, install/update actions and a shared queue.
 The supplied Flux Suite and product SVG artwork is embedded in the application,

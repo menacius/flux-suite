@@ -1,5 +1,7 @@
 #include "build-info.h"
 #include "broadcaster-title-server.h"
+#include "title-audio-capture.h"
+#include "vision-frame-server.h"
 #include "standalone-editor-host.h"
 #include "standalone-obs-graphics-runtime.h"
 
@@ -59,106 +61,6 @@ void renderer_obs_log_handler(int, const char *message, va_list arguments, void 
     std::fputc('\n', stderr);
 }
 
-class CapturingAudioBackend final : public fxm::audio::IAudioBackend {
-public:
-    CapturingAudioBackend(std::uint32_t sample_rate, std::uint64_t target_frames)
-        : sample_rate_(sample_rate), target_frames_(target_frames) {}
-
-    std::uint32_t sample_rate() const noexcept override { return sample_rate_; }
-
-    bool submit(const fxm::audio::AudioPacketView &packet,
-                std::string *error) override
-    {
-        if (error)
-            error->clear();
-        if (!packet.valid() || packet.sample_rate != sample_rate_ ||
-            packet.channel_layout != fxm::audio::AudioChannelLayout::Stereo) {
-            if (error)
-                *error = "Unexpected Flux Motion audio packet format";
-            return false;
-        }
-        std::lock_guard<std::mutex> lock(mutex_);
-        const std::uint64_t already = pcm_.size() / 2;
-        const std::uint32_t accepted = static_cast<std::uint32_t>(
-            std::min<std::uint64_t>(packet.frames,
-                                    target_frames_ > already
-                                        ? target_frames_ - already : 0));
-        pcm_.reserve(pcm_.size() + static_cast<std::size_t>(accepted) * 2);
-        for (std::uint32_t frame = 0; frame < accepted; ++frame) {
-            pcm_.push_back(packet.planes[0][frame]);
-            pcm_.push_back(packet.planes[1][frame]);
-        }
-        ready_cv_.notify_all();
-        return true;
-    }
-
-    bool wait_until_ready(std::chrono::milliseconds timeout)
-    {
-        std::unique_lock<std::mutex> lock(mutex_);
-        return ready_cv_.wait_for(lock, timeout, [&] {
-            return pcm_.size() / 2 >= target_frames_;
-        });
-    }
-
-    std::vector<float> pcm() const
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        return pcm_;
-    }
-
-private:
-    std::uint32_t sample_rate_ = 48000;
-    std::uint64_t target_frames_ = 0;
-    mutable std::mutex mutex_;
-    std::condition_variable ready_cv_;
-    std::vector<float> pcm_;
-};
-
-bool title_has_audio(const Title &title)
-{
-    return std::any_of(title.layers.begin(), title.layers.end(),
-                       [](const auto &layer) {
-                           return layer && layer->type == LayerType::Audio;
-                       });
-}
-
-bool write_float_wav(const QString &path, std::uint32_t sample_rate,
-                     const std::vector<float> &pcm, QString *error)
-{
-    if (pcm.size() > std::numeric_limits<quint32>::max() / sizeof(float)) {
-        if (error)
-            *error = QStringLiteral("Audio output is too large for WAV");
-        return false;
-    }
-    QFile output(path);
-    if (!output.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        if (error)
-            *error = output.errorString();
-        return false;
-    }
-    const quint32 data_bytes = static_cast<quint32>(pcm.size() * sizeof(float));
-    QDataStream stream(&output);
-    stream.setByteOrder(QDataStream::LittleEndian);
-    stream.setFloatingPointPrecision(QDataStream::SinglePrecision);
-    stream.writeRawData("RIFF", 4);
-    stream << quint32(36 + data_bytes);
-    stream.writeRawData("WAVEfmt ", 8);
-    stream << quint32(16) << quint16(3) << quint16(2)
-           << quint32(sample_rate) << quint32(sample_rate * 8)
-           << quint16(8) << quint16(32);
-    stream.writeRawData("data", 4);
-    stream << data_bytes;
-    for (float sample : pcm)
-        stream << sample;
-    output.close();
-    if (stream.status() != QDataStream::Ok) {
-        if (error)
-            *error = QStringLiteral("Could not finish WAV output");
-        return false;
-    }
-    return true;
-}
-
 int render_audio(const std::shared_ptr<Title> &title, const QString &output_path,
                  qint64 start_ms, qint64 duration_ms,
                  std::uint32_t requested_sample_rate)
@@ -177,28 +79,11 @@ int render_audio(const std::shared_ptr<Title> &title, const QString &output_path
         std::ceil(duration * sample_rate - 0.0000001));
 
     std::vector<float> pcm;
-    if (title_has_audio(*title) && target_frames > 0) {
-        auto backend = std::make_unique<CapturingAudioBackend>(
-            sample_rate, target_frames);
-        CapturingAudioBackend *capture = backend.get();
-        fxm::audio::SourceAudioRuntime runtime(
-            std::move(backend), "Flux Encoder OBS-compatible audio", false);
-        runtime.bind_title(title, 0);
-        runtime.transport(start, true, true, true, false, 1.0);
-        runtime.pump();
-        const auto timeout = std::chrono::milliseconds(
-            std::max<qint64>(120000, duration_ms * 2 + 60000));
-        if (!capture->wait_until_ready(timeout)) {
-            runtime.stop(false);
-            std::fprintf(stderr, "Flux Motion audio capture timed out.\n");
-            return 31;
-        }
-        runtime.stop(false);
-        pcm = capture->pcm();
-    } else {
-        pcm.assign(static_cast<std::size_t>(target_frames) * 2, 0.0f);
+    if (!capture_title_audio(title, start, target_frames, sample_rate,
+                             std::chrono::milliseconds(std::max<qint64>(120000, duration_ms * 2 + 60000)), pcm)) {
+        std::fprintf(stderr, "Flux Motion audio capture timed out.\n");
+        return 31;
     }
-    pcm.resize(static_cast<std::size_t>(target_frames) * 2, 0.0f);
     QString error;
     if (!write_float_wav(output_path, sample_rate, pcm, &error)) {
         std::fprintf(stderr, "Flux Motion audio output failed: %s\n",
@@ -392,7 +277,9 @@ int main(int argc, char **argv)
         QStringLiteral("tick-origin-ns"), QString(), QStringLiteral("ns"), QStringLiteral("0"));
     const QCommandLineOption bake_ao_option(
         QStringLiteral("bake-ambient-occlusion"), QString(), QStringLiteral("path"));
-    parser.addOptions({bake_ao_option, video_option, audio_option, inspect_option,
+    const QCommandLineOption vision_server_option(QStringLiteral("vision-frame-server"));
+    const QCommandLineOption vision_store_option(QStringLiteral("vision-store-server"));
+    parser.addOptions({vision_server_option, vision_store_option, bake_ao_option, video_option, audio_option, inspect_option,
                        project_file_option, title_option, config_option,
                        scope_option, data_option, obs_bin_option, fps_option,
                        start_option, duration_option, audio_output_option,
@@ -408,6 +295,11 @@ int main(int argc, char **argv)
             parser.value(adapter_option), fps_ok ? fps : 60.0,
             parser.value(tick_origin_option).toLongLong());
     }
+
+    if (parser.isSet(vision_server_option) || parser.isSet(vision_store_option))
+        return run_vision_frame_server(parser.value(obs_bin_option), parser.value(config_option),
+                                       parser.value(scope_option), parser.value(data_option),
+                                       parser.value(adapter_option), parser.isSet(vision_store_option));
 
     const bool inspect = parser.isSet(inspect_option);
     const bool render_video_mode = parser.isSet(video_option);

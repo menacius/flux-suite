@@ -304,6 +304,18 @@ void title_gpu_render_session_set_camera_override(
 /* The camera moved by itself (ScopedCameraPlayback): the next draw composites
  * again, with the same layer artwork. */
 void title_gpu_render_session_camera_moved(TitleGpuRenderSession *session);
+/* Pictures for the scene masks and live screens of the session's title, drawn
+ * by whoever renders it frame by frame (Flux Vision): `id` is a mask layer's,
+ * or a scene surface's (fxm::object3d::scene_surfaces). Call it after each
+ * update, with the graphics context, and keep the textures until the frame is
+ * drawn. False when a mask is not ready yet: update and call again. */
+struct TitleSceneInput {
+    std::string id;
+    gs_texture_t *texture = nullptr;
+};
+bool title_gpu_render_session_set_scene_inputs(
+    TitleGpuRenderSession *session, const Title &title, double time,
+    uint64_t model_revision, const std::vector<TitleSceneInput> &inputs);
 void title_gpu_render_session_update_range(TitleGpuRenderSession *session,
                                            const Title &title, double time,
                                            uint64_t model_revision,

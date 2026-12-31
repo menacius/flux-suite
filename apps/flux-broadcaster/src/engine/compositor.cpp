@@ -282,12 +282,11 @@ const SourcePicture *Compositor::picture(SourceFrameContext &frame, SourceId id,
         found = m_pictures.emplace(id, std::nullopt).first;
         std::optional<SourcePicture> result;
         if (Source *source = sources(id)) {
-            if (source->kind() == SourceKind::VirtualSet) {
-                auto *set = static_cast<VirtualSetSource *>(source);
-                std::vector<VirtualSetSource::Input> inputs;
-                for (const SceneId scene : set->inputScenes())
+            if (const std::vector<SceneId> scenes = source->inputScenes(); !scenes.empty()) {
+                std::vector<Source::SceneInput> inputs;
+                for (const SceneId scene : scenes)
                     inputs.push_back(setInput(frame, scene, sources, toneMapHdr));
-                set->setInputs(std::move(inputs));
+                source->setInputs(std::move(inputs));
             }
             SourcePicture picture;
             const auto start = std::chrono::steady_clock::now();
@@ -313,6 +312,14 @@ struct Compositor::Draw {
 };
 
 namespace {
+
+/* The two planes of an NV12 or P010 picture. */
+std::vector<SrvRequest> plane_views(ID3D12Resource *texture)
+{
+    const bool deep = texture->GetDesc().Format == DXGI_FORMAT_P010;
+    return {{texture, deep ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM, 0},
+            {texture, deep ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM, 1}};
+}
 
 /* Where two clip rectangles overlap (possibly nowhere). */
 D3D12_RECT intersect(const D3D12_RECT &a, const D3D12_RECT &b)
@@ -616,7 +623,7 @@ SourcePicture Compositor::applyFilters(SourceFrameContext &frame, const SourcePi
             switch (picture.layout) {
             case PixelLayout::Nv12:
                 pipeline = Pipeline::DecodeNv12;
-                srvs = {{texture, DXGI_FORMAT_R8_UNORM, 0}, {texture, DXGI_FORMAT_R8G8_UNORM, 1}};
+                srvs = plane_views(texture);
                 break;
             case PixelLayout::Rgbx: pipeline = Pipeline::DecodeRgbx; break;
             case PixelLayout::RgbaPremultiplied: pipeline = Pipeline::DecodeRgbaPremultiplied; break;
@@ -1200,7 +1207,7 @@ void Compositor::drawPass(SourceFrameContext &frame, const std::string &name, st
             switch (draw.picture.layout) {
             case PixelLayout::Nv12:
                 pipeline = Pipeline::LayerNv12;
-                srvs = {{texture, DXGI_FORMAT_R8_UNORM, 0}, {texture, DXGI_FORMAT_R8G8_UNORM, 1}};
+                srvs = plane_views(texture);
                 break;
             case PixelLayout::Rgbx:
                 pipeline = Pipeline::LayerRgbx;
@@ -1278,10 +1285,10 @@ Compositor::Draw Compositor::groupDraw(SourceFrameContext &frame, std::vector<Dr
                                       toneMapHdr)};
 }
 
-VirtualSetSource::Input Compositor::setInput(SourceFrameContext &frame, SceneId scene,
+Source::SceneInput Compositor::setInput(SourceFrameContext &frame, SceneId scene,
                                              const SourceLookup &sources, bool toneMapHdr)
 {
-    VirtualSetSource::Input input{scene, {}, {}};
+    Source::SceneInput input{scene, {}, {}};
     const Scene *shown = m_state ? m_state->find(scene) : nullptr;
     const Canvas canvas = m_state ? m_state->canvas : Canvas{};
     if (!shown || m_building.count(scene) || !canvas.width || !canvas.height)

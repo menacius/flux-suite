@@ -1,0 +1,22 @@
+{
+  "id": "org.fluxvision.renderer",
+  "name": "Flux Vision Renderer",
+  "vendor": "Flux",
+  "fluxEncoderProviderAbi": 1,
+  "protocolVersion": 1,
+  "executionMode": "out-of-process",
+  "executable": "renderer/flux-vision-renderer.exe",
+  "linuxExecutable": "renderer/flux-vision-renderer",
+  "projectExtensions": [
+    "*.fxvp"
+  ],
+  "capabilities": [
+    "project-probe",
+    "direct-project-files",
+    "video-frames",
+    "audio-mix",
+    "alpha",
+    "frame-ranges"
+  ],
+  "headless": true
+}

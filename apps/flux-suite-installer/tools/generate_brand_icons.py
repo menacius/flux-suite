@@ -13,6 +13,7 @@ APPS = {  # name: (light, dark)
     "encoder": ("#4fc08a", "#2f8f63"),
     "motion": ("#9a6bff", "#6a2ee8"),
     "broadcaster": ("#5aa2ff", "#2269dd"),
+    "vision": ("#ffb454", "#d9780f"),
 }
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 
@@ -105,12 +106,22 @@ def main():
     render_ico(ROOT / (inst + "flux-encoder.svg"), ROOT / "apps/flux-encoder/resources/flux-encoder.ico", browser)
     render_ico(ROOT / (inst + "flux-motion.svg"), ROOT / "apps/flux-motion/data/icons/flux-motion-icon.ico", browser)
     broadcaster(browser)
+    vision(browser)
 
 
 def broadcaster(browser):
     """Flux Broadcaster only (python -c "import generate_brand_icons as g; g.broadcaster(<browser>)")."""
     svg = write("apps/flux-broadcaster/resources/flux-broadcaster-icon.svg", app_svg(APPS["broadcaster"]))
     render_ico(svg, ROOT / "apps/flux-broadcaster/resources/flux-broadcaster.ico", browser)
+
+
+def vision(browser):
+    """Flux Vision only."""
+    svg = write("apps/flux-vision/resources/flux-vision-icon.svg", app_svg(APPS["vision"]))
+    render_ico(svg, ROOT / "apps/flux-vision/resources/flux-vision.ico", browser)
+    inst = "apps/flux-suite-installer/resources/icons/"
+    write(inst + "flux-vision.svg", app_svg(APPS["vision"]))
+    write(inst + "mime-flux-vision-project.svg", mime_svg(APPS["vision"], True))
 
 
 if __name__ == "__main__":

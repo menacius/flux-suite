@@ -29,6 +29,10 @@ struct ExportRequest {
     QString project_name;
     QString project_store_path;
     QString project_scope;
+    /* Who asks: "flux-motion" or "flux-vision", whose store path is the project
+     * file and which says the film's format in `source`. */
+    QString application = QStringLiteral("flux-motion");
+    QJsonObject source;
 };
 
 class FluxEncoderClient {

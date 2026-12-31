@@ -60,6 +60,15 @@ QList<Association> associationsFor(const Product &product)
              QStringLiteral("flux-encoder-queue.ico")}
         };
     }
+    if (product.id == QStringLiteral("vision")) {
+        return {
+            {QStringLiteral(".fxvp"), QStringLiteral("FluxVision.Project"),
+             flux_text("FluxSetup.FluxVisionProject"),
+             QStringLiteral("application/vnd.omniatv.flux-vision.project+json"),
+             QStringLiteral(":/flux/icons/mime-flux-vision-project.svg"),
+             QStringLiteral("flux-vision-project.ico")}
+        };
+    }
     return {};
 }
 

@@ -30,6 +30,11 @@ public:
 
     static bool handles(const std::string &kind);
 
+    /* For a program that draws moments of a recording, and not now: what time
+     * the effects that move see (below 0: the clock), and that a custom shader
+     * is waited for. For the calling thread, which is the one that draws. */
+    static void setMoment(double seconds, bool wait);
+
     /* Declares the passes of one effect on `from` (canvas units, straight
      * alpha, `desc`). Returns the result, of the same description; `from`
      * itself when the values change nothing. mask: the other source's picture

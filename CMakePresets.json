@@ -57,6 +57,13 @@
       }
     },
     {
+      "name": "vision-windows",
+      "inherits": "base-windows",
+      "cacheVariables": {
+        "FLUX_BUILD_VISION": "ON"
+      }
+    },
+    {
       "name": "motion-linux",
       "inherits": "base-linux",
       "cacheVariables": {
@@ -92,6 +99,7 @@
     { "name": "encoder-windows", "configurePreset": "encoder-windows", "configuration": "RelWithDebInfo" },
     { "name": "installer-windows", "configurePreset": "installer-windows", "configuration": "RelWithDebInfo" },
     { "name": "broadcaster-windows", "configurePreset": "broadcaster-windows", "configuration": "RelWithDebInfo" },
+    { "name": "vision-windows", "configurePreset": "vision-windows", "configuration": "RelWithDebInfo" },
     { "name": "motion-linux", "configurePreset": "motion-linux" },
     { "name": "encoder-linux", "configurePreset": "encoder-linux" },
     { "name": "installer-linux", "configurePreset": "installer-linux" },

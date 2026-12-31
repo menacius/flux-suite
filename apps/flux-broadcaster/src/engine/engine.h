@@ -14,6 +14,7 @@
 
 #include "compositor-pipelines.h"
 #include "compositor.h"
+#include "sources/virtual-set-source.h"
 #include "d3d12/d3d11-bridge.h"
 #include "d3d12/d3d12-context.h"
 #include "late-frame-log.h"

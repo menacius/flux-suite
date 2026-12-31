@@ -800,17 +800,6 @@ signals:
 
 private:
     /* The settings of the built-in effects (engine/video-effects.h). */
-    QVariantList blurParams() const;
-    QVariantList sdfEffectParams() const;
-    QVariantList shapeMaskParams() const;
-    QVariantList colorGradeParams() const;
-    QVariantList transformParams() const;
-    QVariantList sharpenParams() const;
-    QVariantList styleParams(const QString &kind) const;
-    QVariantList dynamicMaskParams() const;
-    QVariantList customShaderParams() const;
-    QVariantList nvidiaFilterKinds() const;
-    QVariantList nvidiaVideoFilterKinds() const;
 
     QVariantMap m_pluginDockBadges;
     QVariantList m_pluginActions;

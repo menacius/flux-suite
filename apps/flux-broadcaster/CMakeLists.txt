@@ -565,6 +565,8 @@ qt_add_qml_module(flux-broadcaster
         src/ui/performance-monitor.h
         src/ui/sparkline-graph.cpp
         src/ui/sparkline-graph.h
+        src/ui/filter-catalog.cpp
+        src/ui/filter-catalog.h
         src/ui/file-name.cpp
         src/ui/file-name.h
         src/ui/vst3-catalog.cpp

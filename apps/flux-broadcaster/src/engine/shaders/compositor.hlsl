@@ -205,7 +205,30 @@ float4 ps_scrgb(VSOut i) : SV_Target
 
 // NV12 camera and media frames: Y in tex0 (R8), CbCr in tex1 (R8G8). color.z
 // holds the picture's flags (SourcePicture::yuv): 1 full range, 2 BT.601,
-// 4 upside down; none is BT.709 limited range.
+// 4 upside down, 8 BT.2020, 16 PQ, 32 HLG; none is BT.709 limited range. The
+// planes of P010 are read the same way (R16, R16G16). HDR pictures are tone
+// mapped into SDR range.
+float3 hdr_to_linear(float3 e, uint flags)
+{
+    float3 nits;
+    if (flags & 16) {
+        nits = float3(nits_from_pq(e.r), nits_from_pq(e.g), nits_from_pq(e.b));
+    } else {
+        const float a = 0.17883277, b = 0.28466892, c = 0.55991073;
+        e = saturate(e);
+        float3 light = float3(e.r <= 0.5 ? e.r * e.r / 3.0 : (exp((e.r - c) / a) + b) / 12.0,
+                              e.g <= 0.5 ? e.g * e.g / 3.0 : (exp((e.g - c) / a) + b) / 12.0,
+                              e.b <= 0.5 ? e.b * e.b / 3.0 : (exp((e.b - c) / a) + b) / 12.0);
+        float y = dot(light, float3(0.2627, 0.6780, 0.0593));
+        nits = 1000.0 * light * pow(max(y, 1e-6), 0.2);
+    }
+    const float3x3 k2020To709 = {
+        1.6604910, -0.5876411, -0.0728499,
+        -0.1245505, 1.1328999, -0.0083494,
+        -0.0181508, -0.1005789, 1.1187297 };
+    return tone_map_sdr(max(mul(k2020To709, nits / 203.0), 0.0), 1000.0 / 203.0);
+}
+
 float4 ps_nv12(VSOut i) : SV_Target
 {
     uint flags = uint(color.z + 0.5);
@@ -218,6 +241,10 @@ float4 ps_nv12(VSOut i) : SV_Target
     }
     float3 rgb = (flags & 2) ? float3(y + 1.4020 * cbcr.y, y - 0.3441 * cbcr.x - 0.7141 * cbcr.y, y + 1.7720 * cbcr.x)
                              : float3(y + 1.5748 * cbcr.y, y - 0.1873 * cbcr.x - 0.4681 * cbcr.y, y + 1.8556 * cbcr.x);
+    if (flags & 8)
+        rgb = float3(y + 1.4746 * cbcr.y, y - 0.16455 * cbcr.x - 0.57135 * cbcr.y, y + 1.8814 * cbcr.x);
+    if (flags & 48)
+        return layer_output(hdr_to_linear(rgb, flags), params.x);
     return layer_output(srgb_to_linear(rgb), params.x);
 }
 
